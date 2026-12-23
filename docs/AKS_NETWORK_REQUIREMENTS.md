@@ -19,31 +19,6 @@ It covers every supported combination of:
 - **Images**: APEX Load published images mirrored to JFrog, or in-house builds.
 - **Infrastructure**: customer landing zone (BYO VNet/subnets/DNS) or APEX Load Terraform.
 
-> **Deployment status note:** All runtime, build, chart, Kustomize, and
-> Terraform capabilities referenced in this guide are merged on `main`:
-> - **PR #598:** This network requirements guide
->   (`docs/AKS_NETWORK_REQUIREMENTS.md`) and aligned AKS README guidance.
-> - **PR #599:** `APEXLOAD_INTEGRATION_PROXY`,
->   `APEXLOAD_HTTP_PROXY_MODE_DEFAULT`, and control-plane gRPC proxy bypass
->   (`grpc.WithNoProxy()` scoped to controller-to-generator `generatorrpc`
->   channels; controller-to-controller peer transport stays proxy-free while gRPC
->   SUT load traffic continues honoring `HTTPS_PROXY`).
-> - **PR #604:** Artifactory build args and BuildKit secret auth
->   (`deployments/ARTIFACTORY_BUILDS.md`).
-> - **PR #601:** Extra pod CA mounts (`/etc/apexload/extra-ca`),
->   `imagePullSecrets`, Helm service/NetworkPolicy/proxy options
->   (`controller.service.*`, `networkPolicy.ingressPodLabels`,
->   `networkPolicy.ingressFrom`, `proxy.*`), and Kustomize components
->   (`deployments/k8s/components/{proxy,ingress-class,ingress-external-nginx,trusted-ca,image-pull-secrets}`).
-> - **PR #603:** UDR/BYO-network/proxy/NSG Terraform variables (including
->   `aks_outbound_type`, `egress_firewall_private_ip`, `aks_http_proxy_config`
->   with `trusted_ca`, `aks_private_cluster_enabled`,
->   `aks_web_app_routing_enabled`, `inbound_source_cidrs`,
->   `inbound_destination_ports`, `inbound_allow_generator_subnet`,
->   `application_proxy_cidrs`, `application_proxy_ports`), default-on (opt-out)
->   Private Endpoint for `file` (`azure_files_private_endpoint_enabled = true`),
->   and opt-in Private Endpoints for `acr` and `eventhubs`.
-
 ---
 
 ## Direct answers to the Solution Architect
@@ -57,9 +32,12 @@ connect to PostgreSQL or Redis.
   `pgx` over plain TCP port `5432` with `sslmode=require`.
 - **Redis** (`APEXLOAD_CACHE_BACKEND=redis`, `APEXLOAD_REDIS_URL`): uses
   `go-redis` (single-node client) over TLS — TCP port `10000` for **Azure
-  Managed Redis** (recommended; must use `clustering_policy = "NoCluster"` so
-  traffic stays on single TLS port `10000`) or TCP port `6380` for legacy
-  **Azure Cache for Redis**.
+  Managed Redis** (recommended) or TCP port `6380` for legacy **Azure Cache
+  for Redis**. On Azure Managed Redis use a single-endpoint clustering policy:
+  `NoCluster` (the repository Terraform default; Microsoft limits it to 25 GB
+  and below) or `EnterpriseCluster`. Do **not** use `OSSCluster`: it needs a
+  cluster-aware client and extra shard ports (`85xx`), which the single-node
+  client and the rules in this guide do not cover.
 - **Cannot traverse an HTTP proxy**: both protocols are raw TCP, not HTTP.
 - **Recommended topology**:
   - Place Private Endpoints for PostgreSQL and Redis in a dedicated private
@@ -68,8 +46,10 @@ connect to PostgreSQL or Redis.
     - `privatelink.postgres.database.azure.com`
     - `privatelink.redis.azure.net` (Azure Managed Redis) or
       `privatelink.redis.cache.windows.net` (legacy Azure Cache for Redis)
-    - Either link the zones to the AKS VNet or forward them through your DNS
-      forwarders / Azure Private Resolver to `168.63.129.16`.
+    - Either link the zones to the AKS VNet, or resolve them through your DNS
+      forwarders / Azure DNS Private Resolver (see
+      [DNS forwarding](#dns-forwarding-for-centrally-owned-zones) for which
+      zone names to forward and where the forwarder must sit).
   - Allow NSG traffic from the **AKS node subnet CIDRs** to the PE subnet:
     - PostgreSQL: TCP `5432`
     - Redis: TCP `10000` (Azure Managed Redis) or TCP `6380` (legacy Azure Cache)
@@ -99,7 +79,12 @@ connect to PostgreSQL or Redis.
      bypasses UDRs on `private-endpoints`. **If using NVA SNAT together with
      `privateEndpointNetworkPolicies = "Enabled"`, add the Bastion NVA's SNAT
      IP/subnet to `private-endpoints` Inbound NSG rules `100`–`140`**, or row
-     `4096` (`Deny Any`) will drop the SNATed traffic. If a single SNAT
+     `4096` (`Deny Any`) will drop the SNATed traffic. The repository
+     Terraform cannot express this: its only extra-source input,
+     `private_endpoint_allowed_source_cidrs`, opens TCP `443` and `5432` only,
+     so Redis (`10000`/`6380`) and SMB (`445`) from a SNAT address would still
+     be denied. For this case set `manage_nsgs = false` and attach a
+     customer-managed NSG to `private-endpoints`. If a single SNAT
      IP/subnet is shared by `aks-system` and `aks-generators`, enforce
      `aks-system`-only access to `5432`, `6380`/`10000`, and `445` in the
      Bastion NVA firewall policy (or assign distinct SNAT IPs per node subnet).
@@ -109,15 +94,19 @@ connect to PostgreSQL or Redis.
     for PostgreSQL Flexible Server high availability. Use Private Endpoints
     instead.
   - **Azure Cache for Redis Basic, Standard, and Premium retire on
-    2028-09-30.** Prefer Azure Managed Redis (port `10000`).
+    2028-09-30** (the Enterprise and Enterprise Flash tiers retire earlier,
+    on 2027-03-31). Prefer Azure Managed Redis (port `10000`).
   - **Authentication**: APEX Load currently supports password authentication
     for PostgreSQL and access-key authentication for Redis. Microsoft Entra
     (AAD) token authentication is not supported for either datastore.
 
 ### 2. Does AKS connect to Blob Storage? Is it write-only or read/write?
 
-**Yes — and the controller both reads and writes.** Load generator pods never
-connect to Blob Storage.
+**Yes — and the controller both reads and writes.** Load generator pods do
+not connect to Blob Storage, with one exception: in images built with the
+`eventhubs_real` tag, an Event Hubs **processor-mode** script stores its
+checkpoints in a Blob container, so generators running such scripts need the
+Blob endpoint and a Blob data role on that checkpoint account.
 
 When `APEXLOAD_ARCHIVE_BACKEND=azure_blob`, the controller uses Blob Storage for:
 
@@ -191,9 +180,21 @@ Required setup:
   (or `login.microsoftonline.us` / `login.chinacloudapi.cn` for sovereign
   clouds) for workload-identity token exchange and Entra SSO sign-in.
 - **AKS control plane & bootstrap:** AKS requires outbound access to Microsoft
-  Container Registry (MCR), `management.azure.com`, `packages.aks.azure.com` /
-  `acs-mirror.azureedge.net`, and `*.hcp.<region>.azmk8s.io`. A **private AKS
-  cluster** removes the API-server path through the egress firewall.
+  Container Registry (`mcr.microsoft.com`, `*.data.mcr.microsoft.com`,
+  `mcr-0001.mcr-msedge.net`), `management.azure.com`,
+  `login.microsoftonline.com`, `packages.microsoft.com`,
+  `packages.aks.azure.com` / `acs-mirror.azureedge.net`, and
+  `*.hcp.<region>.azmk8s.io` (full list under
+  [AKS-required FQDNs](#1-aks-required-fqdns)). A **private AKS cluster**
+  removes the API-server path through the egress firewall.
+- **Cluster identity permission for internal load balancers:** an internal
+  Azure Load Balancer Service on your own VNet (either ingress topology below
+  when it uses an internal LB) needs the AKS **cluster identity** to hold
+  `Network Contributor` on the VNet, or at least read/join on the subnet.
+  Without it the Service stays `Pending`. The repository Terraform creates the
+  cluster with a system-assigned identity and does **not** grant this role
+  yet; grant it after the first apply (a pre-created user-assigned identity
+  would need `aks.tf` edited, because the identity type is fixed).
 - **Load-test traffic (generators -> systems under test):** Generators send
   high-volume HTTP/1.1, HTTP/2, HTTP/3 (UDP `443`), WebSocket, gRPC, or
   messaging traffic to target systems under test (SUTs). If load traffic
@@ -203,8 +204,16 @@ Required setup:
   generator subnet dedicated firewall capacity and bypass rules.
 - **Container images:**
   - **AKS system/bootstrap images** can come only from **MCR** or a private
-    **ACR Artifact Cache** (network-isolated cluster bootstrap profile). JFrog
-    Artifactory is **not** a supported source for AKS system/bootstrap images.
+    **ACR Artifact Cache** (network-isolated cluster bootstrap profile).
+    Microsoft documents no other source, so JFrog Artifactory cannot serve AKS
+    system/bootstrap images. MCR egress is removed only on a network-isolated
+    cluster (outbound type `none`, or `block` in preview); with `userDefinedRouting` (the confirmed
+    topology) keep the MCR entries on the firewall even if an ACR cache is
+    configured.
+  - **Third-party add-on images** you install yourself (cert-manager,
+    kube-prometheus-stack, your NGINX controller) come from `quay.io`,
+    `registry.k8s.io`, `docker.io` or `ghcr.io` by default. Mirror them through
+    JFrog or ACR cache rules and override the image registry in each chart.
   - **APEX Load application images** can be pulled from JFrog Artifactory using
     Kubernetes `imagePullSecrets`. Kubelet managed-identity (`AcrPull`) works
     only for ACR.
@@ -224,9 +233,11 @@ two standard AKS layers rather than contradicting alternatives:
 - **Hybrid two-layer outbound egress:**
   - **Layer 1 — Bastion firewall via UDR (`aks_outbound_type = "userDefinedRouting"`, `0.0.0.0/0 -> VirtualAppliance`):**
     Carries AKS node/OS/kubelet HTTPS and binary/image downloads
-    (`mcr.microsoft.com`, `*.data.mcr.microsoft.com`, `packages.aks.azure.com`,
+    (`mcr.microsoft.com`, `*.data.mcr.microsoft.com`, `mcr-0001.mcr-msedge.net`,
+    `packages.microsoft.com`, `packages.aks.azure.com`,
     `acs-mirror.azureedge.net`, `management.azure.com`,
-    `*.hcp.<region>.azmk8s.io`, NTP UDP `123`) plus non-HTTP ("binary") TCP/UDP
+    `login.microsoftonline.com`, `*.hcp.<region>.azmk8s.io`) plus non-HTTP
+    ("binary") TCP/UDP
     protocols. PostgreSQL (`5432`) and Redis (`10000`/`6380`) remain on VNet
     Private Endpoints whose `/32` system routes bypass the `0.0.0.0/0` UDR.
   - **Layer 2 — Explicit HTTP(S) proxy (pod-level `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`):**
@@ -243,7 +254,8 @@ two standard AKS layers rather than contradicting alternatives:
   - **Keep AKS node-level `aks_http_proxy_config` disabled (`null`):** Enabling
     cluster-level `http_proxy_config` routes node/containerd OS binary and image
     pulls through the application HTTP proxy instead of the Bastion UDR and
-    injects proxy env vars into every `kube-system` pod. Use pod-level Helm
+    injects proxy env vars into every pod in the cluster, `kube-system`
+    included. Use pod-level Helm
     `proxy.*` or Kustomize `deployments/k8s/components/proxy` instead. (If an
     existing cluster already enables AKS `http_proxy_config`, opt pods out with
     annotation `kubernetes.azure.com/no-http-proxy-vars: "true"` and apply only
@@ -256,10 +268,14 @@ two standard AKS layers rather than contradicting alternatives:
        Event Hubs AAD).
     2. `proxy.generatorEnabled: true` + `APEXLOAD_HTTP_PROXY_MODE_DEFAULT=none`
        — generator SDK/Entra token exchange uses `HTTPS_PROXY` while HTTP
-       load-test traffic to SUTs stays direct on Layer 1. Note that
-       **WebSocket and gRPC load-test traffic** (and **OTLP trace exports**
-       when `APEXLOAD_OTEL_ENABLED=true`) still honor environment proxies unless
-       their targets/collector are excluded via `NO_PROXY`. For gRPC SUT load
+       load-test traffic to SUTs stays direct on Layer 1. The mode setting
+       covers the HTTP request engine only. These generator clients **always**
+       honor environment proxies, whatever the mode, unless their targets are
+       excluded via `NO_PROXY`: **WebSocket** and **gRPC** load-test traffic,
+       HTTP-protocol **OAuth token fetches**, **Kafka OAuth** and **schema
+       registry** calls, the **browser session-JWT bridge**, **Appium**
+       WebDriver calls, reverse-connected generator enrollment, and **OTLP
+       trace exports** when `APEXLOAD_OTEL_ENABLED=true`. For gRPC SUT load
        traffic and `otlptracegrpc`, `grpc-go` checks `HTTPS_PROXY` (not
        `HTTP_PROXY` alone) because it builds an `https://` target URL for proxy
        lookup.
@@ -320,6 +336,7 @@ two standard AKS layers rather than contradicting alternatives:
 | --- | --- | --- | --- | --- | --- | --- |
 | Customer NGINX / clients | Controller Service / Ingress | `80`, `443` (or `8080` behind LB) | TCP (HTTP/HTTPS/WS) | Yes | N/A | Inbound dashboard, REST API, and WebSockets (`/api/v1/ws`, `/api/v1/tests/{id}/stream`). Allow `AzureLoadBalancer` health probes. |
 | Prometheus / monitoring | Controller metrics port | `9091` | TCP (HTTP) | Optional | No | Scraped inside the cluster by Prometheus for KEDA scaling and dashboards. Never expose through public ingress. |
+| KEDA operator (`kube-system`) | Prometheus (`monitoring` namespace) | `9090` | TCP (HTTP) | Yes (KEDA autoscaling) | No | In-cluster only. The generator `ScaledObject` queries Prometheus for the scaling metric; if this is blocked the fleet stops scaling and stays at its current replica count. With Azure Monitor managed Prometheus the query goes to `*.prometheus.monitor.azure.com:443` instead. |
 | Controller pods | Generator pods (headless DNS) | `9090` | TCP (gRPC / mTLS) | Yes | **No** | Control-plane RPC. Must bypass HTTP proxies (see `NO_PROXY` template). |
 | Controller pods | Controller pods (scale-out) | `8080`, `8090` | TCP (HTTP/HTTPS) | Optional | **No** | Only when multi-controller scale-out is enabled. Peer listener uses dedicated port `8090`. |
 | Controller pods | PostgreSQL Flexible Server (PE) | `5432` | TCP (PostgreSQL TLS) | Yes | **No** | Plain TCP; `sslmode=require`; password auth only. |
@@ -330,11 +347,11 @@ two standard AKS layers rather than contradicting alternatives:
 | Controller pods | Azure Key Vault (PE) | `443` | TCP (HTTPS) | Yes (if KV enabled) | Bypass via `NO_PROXY` with PE (HTTPS-proxyable only if public) | Managed `AzureKeyVaultStore` (requires `APEXLOAD_AZURE_KEY_VAULT_WRITE_ENABLED=true`; Helm `projectSecrets.provider=azure_key_vault`) reads/rotates pre-provisioned secrets (no allowlist) and optional envelope key wrapping; `{{secret.*}}` interpolation uses `APEXLOAD_AZURE_KEY_VAULT_ALLOWED_SECRETS` / `dataPlatform.keyVaultAllowedSecrets`. |
 | Generator pods | Azure Key Vault (PE) | `443` | TCP (HTTPS) | Optional | Bypass via `NO_PROXY` with PE (HTTPS-proxyable only if public) | Read-only `{{secret.*}}` resolution (when allowlisted). |
 | Controller & generator pods | Entra ID (`login.microsoftonline.com`) | `443` | TCP (HTTPS) | Yes (workload identity / SSO) | Yes | Federated token exchange and optional Entra SSO. |
-| Controller & generator pods | Kubernetes API server | `443` | TCP (HTTPS) | Controller (yes); generator (no) | **No** | In-cluster restart controls and HA EndpointSlice updates. Generator pods do not mount K8s API tokens. |
+| Controller & generator pods | Kubernetes API server | `443` | TCP (HTTPS) | Controller (yes); generator (no) | **No** | In-cluster restart controls and HA EndpointSlice updates. Generator pods do not mount K8s API tokens. On a **non-private** cluster, pods reach the API server by its public **IP**, so an FQDN-only firewall rule blocks them: allow TCP `443` to the API server IP, or annotate the controller pods with `kubernetes.azure.com/set-kube-service-host-fqdn: "true"` so they use the `*.hcp.<region>.azmk8s.io` name. A private cluster avoids this. |
 | AKS nodes | MCR / ACR Artifact Cache / ACR PE | `443` | TCP (HTTPS) | Yes | Optional (Bastion UDR recommended) | System and application image pulls. Keeping AKS node-level `aks_http_proxy_config` disabled keeps node pulls on the Bastion UDR; ACR PE avoids firewall hairpin. |
 | AKS nodes | AKS control plane (`*.hcp.<region>.azmk8s.io`) | `443` | TCP (HTTPS / Konnectivity) | Yes (non-private) | Yes via `aks_http_proxy_config` (no TLS inspection); Layer 1 UDR when `null` | Eliminated on private AKS clusters for API calls (legacy non-Konnectivity clusters also used TCP `9000`). |
 | Generator pods | Systems under test (SUTs) | Target-specific (e.g. `80`, `443`) | TCP / UDP (HTTP/3 `443`) | Yes | Optional for HTTP/WS/gRPC (HTTP/3 UDP `443` and non-HTTP TCP/UDP protocols such as SQL, Kafka, AMQP, DNS/TCP/UDP/FTP/SMTP/POP3/IMAP/LDAP cannot traverse an HTTP proxy) | Prefer direct routing; bastion firewall capacity skews load-test results. |
-| Controller & generator pods | Azure Event Hubs (PE) | `443`, `5671`, `9093` | TCP (HTTPS/AMQP/Kafka) | Optional | **No** | Only when Event Hubs load tests or controller sender roles run against a private namespace. |
+| Controller & generator pods | Azure Event Hubs (PE) | `443`, `5671`, `9093` | TCP (HTTPS/AMQP/Kafka) | Optional | **No** | Only when Event Hubs load tests or controller sender roles run against a private namespace. AMQP `5671` and Kafka `9093` cannot traverse an HTTP proxy. Processor-mode scripts also read and write checkpoints in a Blob container (`443`). |
 | Controller pods | External integrations (GitHub, Dynatrace, Elastic, Prometheus, Grafana, Power BI, Confluence, LLM, webhooks) | `443` (or custom) | TCP (HTTPS) | Optional | Opt-in (`APEXLOAD_INTEGRATION_PROXY=env`) | Direct SSRF-guarded clients by default; opt in to proxy env for explicit-proxy networks. |
 | Controller & generator pods | OTLP collector | `4317`, `4318` (or custom) | TCP (gRPC / HTTP(S)) | Optional | Optional (Go exporters honor env proxies; add internal collector to `NO_PROXY`) | Only when `APEXLOAD_OTEL_ENABLED=true` (`OTEL_EXPORTER_OTLP_ENDPOINT`). |
 | Controller & generator pods | DNS (`kube-dns` / CoreDNS -> `168.63.129.16` / forwarder) | `53` | UDP / TCP | Yes | **No** | Required for service discovery, headless generator DNS, and Private Link resolution. |
@@ -348,7 +365,7 @@ two standard AKS layers rather than contradicting alternatives:
 | PostgreSQL Flexible Server | `postgresqlServer` | `privatelink.postgres.database.azure.com` | TCP `5432` | Controller |
 | Azure Managed Redis (recommended) | `redisEnterprise` | `privatelink.redis.azure.net` | TCP `10000` | Controller |
 | Azure Cache for Redis (legacy) | `redisCache` | `privatelink.redis.cache.windows.net` | TCP `6380` | Controller |
-| Storage Account (Blob archives) | `blob` | `privatelink.blob.core.windows.net` | TCP `443` | Controller |
+| Storage Account (Blob archives) | `blob` | `privatelink.blob.core.windows.net` | TCP `443` | Controller (generators only for Event Hubs processor checkpoints) |
 | Storage Account (Azure Files, `aks-ha`) | `file` | `privatelink.file.core.windows.net` | TCP `445` | Controller (`aks-ha`) |
 | Key Vault | `vault` | `privatelink.vaultcore.azure.net` | TCP `443` | Controller (R/W), Generator (R) |
 | Azure Container Registry (Premium) | `registry` | `privatelink.azurecr.io` | TCP `443` | AKS nodes (kubelet); also allocates regional data-endpoint records (`<registry>.<region>.data.azurecr.io`) requiring an extra private IP per region in the PE subnet |
@@ -366,10 +383,39 @@ two standard AKS layers rather than contradicting alternatives:
 > `existing_private_dns_zone_ids["aks"]` or `aks_private_dns_zone_id` require a
 > `UserAssigned` cluster identity with `Private DNS Zone Contributor`.
 
-If Private DNS zones live in a central hub/landing-zone subscription rather
-than the AKS VNet, either link each zone to the AKS VNet or configure customer
-DNS forwarders / Azure Private Resolver to forward `privatelink.*` queries to
-`168.63.129.16`.
+### DNS forwarding for centrally owned zones
+
+If the Private DNS zones live in a central hub/landing-zone subscription
+rather than the AKS VNet, use one of these:
+
+1. **Link each zone to the AKS VNet.** If the VNet uses Azure-provided DNS,
+   nothing else is needed; Azure DNS (`168.63.129.16`) in that VNet answers
+   with the private address.
+2. **Custom DNS servers on the AKS VNet.** Clients ask for the **public**
+   name (for example `<server>.postgres.database.azure.com`), so the
+   conditional forwarder must be for the **public zone**, not the
+   `privatelink.*` name. A `privatelink`-only forwarder leaves the public name
+   resolving to the public address. Forward these zones:
+
+   | Service | Zone to forward |
+   | --- | --- |
+   | PostgreSQL Flexible Server | `postgres.database.azure.com` |
+   | Azure Managed Redis | `redis.azure.net` |
+   | Azure Cache for Redis (legacy) | `redis.cache.windows.net` |
+   | Blob Storage | `blob.core.windows.net` |
+   | Azure Files | `file.core.windows.net` |
+   | Key Vault | `vault.azure.net` (and `vaultcore.azure.net`) |
+   | Container Registry | `azurecr.io` |
+   | Event Hubs | `servicebus.windows.net` |
+
+   The forwarding **target** must be a DNS forwarder or an Azure DNS Private
+   Resolver inbound endpoint that sits in a VNet **linked to the private
+   zones**. That forwarder in turn asks `168.63.129.16`. On-premises DNS
+   servers cannot query `168.63.129.16` themselves; it answers only from
+   inside an Azure VNet.
+
+Sovereign clouds use different zone names; see Microsoft's private endpoint
+DNS zone list for the Government and China values.
 
 ---
 
@@ -388,6 +434,36 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 → generator gRPC `9090` and scale-out peer `8080`/`8090`), because
 `VirtualNetwork` does not cover a non-VNet overlay Pod CIDR.
 
+> **What NSGs can and cannot do for AKS (Microsoft's limits):** use the
+> **firewall**, not NSGs, to restrict AKS **outbound** traffic. Microsoft does
+> not support locking down AKS egress with NSGs alone, advises against an
+> all-deny outbound NSG on the node subnets, and does not support blocking
+> traffic between nodes inside the cluster subnets. The outbound rows below
+> are the flows the firewall and any outbound NSG must leave open; they are
+> not a recommendation to add an outbound deny.
+
+> **Restricting inbound sources needs an explicit deny.** Azure's default rule
+> `AllowVnetInBound` (priority `65000`) admits everything the `VirtualNetwork`
+> service tag covers: the VNet, every peered VNet, on-premises ranges, and
+> prefixes carried by user-defined routes. With a `0.0.0.0/0` UDR on the
+> subnet that tag can match **any** address. Allow rows alone therefore do
+> not restrict who reaches the nodes. To make row `100` a real restriction,
+> keep the allow rows `100`–`125` and add the deny row `4000` shown below.
+> The repository Terraform creates only a client-source rule (Terraform
+> priority `100`, when `inbound_source_cidrs` is set) and a node-to-node rule
+> (Terraform priority `120`) on each node subnet; on `aks-generators` these
+> numbers differ from the table below, so give added rules other priorities
+> (`110` and `125` are free). It does not create the
+> `AzureLoadBalancer` row, the Pod CIDR row (`125`) or a deny, so
+> `inbound_source_cidrs` does not by itself block other VNet, peered or
+> on-premises sources. Before adding the deny to the managed NSG, first add
+> the `AzureLoadBalancer` row and the Pod CIDR row to **both** node NSGs:
+> a deny at `4000` is evaluated before Azure's default probe rule (`65001`),
+> and the `VirtualNetwork` tag includes the probe address `168.63.129.16` and
+> can include the Pod CIDR, so health probes and cross-node pod traffic would
+> otherwise be dropped. Alternatively use `manage_nsgs = false` with your own
+> NSG.
+
 > **NSG evaluation order under UDR vs. explicit HTTP proxy:** In Azure,
 > outbound NSG rules are evaluated *before* UDR routing against the packet's
 > **original destination IP**.
@@ -403,7 +479,10 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 >   `0.0.0.0/0`), the Bastion NVA firewall must **also** permit `aks-system` /
 >   `aks-generators` to `application_proxy_cidrs` on `application_proxy_ports`.
 
-> **PE subnet NSG prerequisite:** Azure ignores NSG rules on Private Endpoint
+> **PE subnet NSG prerequisite:** NSG support for Private Endpoints is not
+> available in every region (Microsoft lists it as unavailable in the
+> Government and China clouds); check your region before relying on the
+> `private-endpoints` rows. Azure ignores NSG rules on Private Endpoint
 > subnets unless `privateEndpointNetworkPolicies` is set to
 > `NetworkSecurityGroupEnabled` or `Enabled` on `private-endpoints`. Because
 > `NetworkSecurityGroupEnabled` and `RouteTableEnabled` are **mutually
@@ -425,10 +504,11 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 >
 | Subnet NSG | Direction | Priority | Source | Destination | Port / Proto | Action | Purpose |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `aks-system` | Inbound | 100 | Client / upstream reverse-proxy CIDRs (`Internet` service tag for public LB; note Terraform's `inbound_source_cidrs` accepts CIDRs only, not service tags) | `aks-system` | TCP `80`, `443` (or `NodePort`s / `8080` behind LB) | Allow | Client and reverse-proxy traffic to ingress (`inbound_destination_ports`, e.g. `80`/`443` for Case A with Floating IP enabled, `30080`/`30443` for Case B `NodePort`s or Case A with Floating IP disabled) or internal LB Service (`8080`). **Azure Standard LB preserves the original client source IP**, so allowing only the LB VIP/subnet drops all traffic (probes use `AzureLoadBalancer` in row `110`). |
+| `aks-system` | Inbound | 100 | Client / upstream reverse-proxy CIDRs (`Internet` service tag for public LB; note Terraform's `inbound_source_cidrs` accepts CIDRs only, not service tags) | Any (with Floating IP, the default, the packet's destination is the load balancer **frontend IP**, not a node address) | TCP `80`, `443` (or `NodePort`s / `8080` behind LB) | Allow | Client and reverse-proxy traffic to ingress (`inbound_destination_ports`, e.g. `80`/`443` for Case A with Floating IP enabled, `30080`/`30443` for Case B `NodePort`s or Case A with Floating IP disabled) or internal LB Service (`8080`). **Azure Standard LB preserves the original client source IP**, so allowing only the LB VIP/subnet drops all traffic (probes use `AzureLoadBalancer` in row `110`). |
 | `aks-system` | Inbound | 110 | `AzureLoadBalancer` | `aks-system` | Any | Allow | Mandatory Azure LB health probes (do not block). |
-| `aks-system` | Inbound | 120 | `VirtualNetwork` | `aks-system` | Any | Allow | Intra-cluster control-plane, peer, and monitoring traffic (on deny-default NSGs under Azure CNI Overlay, also add row 125 below). |
+| `aks-system` | Inbound | 120 | `aks-system` and `aks-generators` node subnet CIDRs (not the `VirtualNetwork` tag, which also covers peered and on-premises ranges) | `aks-system` | Any | Allow | Intra-cluster node-to-node, control-plane, peer, and monitoring traffic (with the deny row `4000`, also add row 125 below). |
 | `aks-system` | Inbound | 125 | Overlay Pod CIDR, Node CIDRs | Overlay Pod CIDR | Any | Allow | Conditional (deny-default NSGs under Azure CNI Overlay): unencapsulated `Pod CIDR ↔ Pod CIDR` (e.g. CoreDNS, Prometheus/KEDA `9090`/`9091`, peer `8080`/`8090`) and `Node CIDR → Pod CIDR` (e.g. `externalTrafficPolicy: Cluster` forwarding on `8080`). |
+| `aks-system` | Inbound | 4000 | `VirtualNetwork` | Any | Any | Deny | Makes row `100` effective by overriding the default `AllowVnetInBound`. Add only after rows `100`–`125` are in place; row `110` (`AzureLoadBalancer`) must stay above it. With API Server VNet Integration, first add an allow for the API server subnet. On a private cluster whose node subnet has private-endpoint network policies enabled, also allow operator and CI sources to TCP `443` (the API server private endpoint sits in the node subnet). Not created by the repository Terraform today. |
 | `aks-system` | Outbound | 100 | `aks-system` | `private-endpoints` | TCP `5432`, `6380`, `10000`, `443`, `445`, `5671`, `9093` | Allow | Private Endpoints for PostgreSQL, Redis, Blob, Files, Key Vault, ACR, and Event Hubs (HTTPS/AMQP/Kafka). |
 | `aks-system` | Outbound | 105 | `aks-system` (and Pod CIDR) | `aks-generators` (and Pod CIDR) | TCP `9090` | Allow | Controller-to-generator gRPC control plane (pod-to-pod traffic originates from and targets the overlay Pod CIDR under Azure CNI Overlay). |
 | `aks-system` | Outbound | 106 | `aks-system` (and Pod CIDR) | `aks-system` (and Pod CIDR) | TCP `8080`, `8090` | Allow | Scale-out controller-to-controller peer traffic (optional; originates from and targets the overlay Pod CIDR under Azure CNI Overlay). |
@@ -437,9 +517,10 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 | `aks-system` | Outbound | 115 | `aks-system` | Explicit proxy CIDR (`application_proxy_cidrs`) | Proxy port (`application_proxy_ports`, e.g. TCP `3128` / `8080`) | Allow | Active **together with** row `110` in the hybrid Bastion UDR + application HTTP proxy model (and whenever using an explicit HTTP(S) proxy). |
 | `aks-generators` | Inbound | 100 | `aks-system` (and Pod CIDR) | `aks-generators` (and Pod CIDR) | TCP `9090` | Allow | Controller gRPC control plane (port `9092` is node-local kubelet probing inside `aks-generators`; pod-to-pod uses overlay Pod CIDR). |
 | `aks-generators` | Inbound | 110 | `AzureLoadBalancer` | `aks-generators` | Any | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): required if `loadgen` is **not** excluded from external Load Balancers via node-pool label `node.kubernetes.io/exclude-from-external-load-balancers=true` (and for Case A when NGINX does not use `externalTrafficPolicy: Local`). |
-| `aks-generators` | Inbound | 115 | Client / upstream reverse-proxy CIDRs (`Internet` service tag for public LB; Terraform's `inbound_source_cidrs` accepts CIDRs only — set `inbound_allow_generator_subnet = false` to omit this rule when `loadgen` is excluded or `externalTrafficPolicy: Local` is used) | `aks-generators` | TCP `80`, `443` (Case A NGINX) or `8080` (`aks-ha` / `aks-scaleout`), or `NodePort` `30000–32767` if Floating IP disabled | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): required if `loadgen` is **not** excluded from external Load Balancers via node-pool label `node.kubernetes.io/exclude-from-external-load-balancers=true` (use the allocated `NodePort` if `azure-disable-load-balancer-floating-ip: "true"` is set). |
+| `aks-generators` | Inbound | 115 | Client / upstream reverse-proxy CIDRs (`Internet` service tag for public LB; Terraform's `inbound_source_cidrs` accepts CIDRs only — set `inbound_allow_generator_subnet = false` to omit this rule when `loadgen` is excluded or `externalTrafficPolicy: Local` is used) | Any (frontend IP with Floating IP) | TCP `80`, `443` (Case A NGINX) or `8080` (`aks-ha` / `aks-scaleout`), or `NodePort` `30000–32767` if Floating IP disabled | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): required if `loadgen` is **not** excluded from external Load Balancers via node-pool label `node.kubernetes.io/exclude-from-external-load-balancers=true` (use the allocated `NodePort` if `azure-disable-load-balancer-floating-ip: "true"` is set). |
 | `aks-generators` | Inbound | 125 | Overlay Pod CIDR, Node CIDRs | Overlay Pod CIDR, Node CIDRs | Any | Allow | Conditional (deny-default NSGs under Azure CNI Overlay): `Node CIDR ↔ Node CIDR` (e.g. Cilium health probes, node-level metrics scrapes), `Node CIDR → Pod CIDR`, and `Pod CIDR ↔ Pod CIDR` (e.g. controller gRPC `9090` or cluster system DaemonSet/agent traffic). |
-| `aks-generators` | Outbound | 100 | `aks-generators` | `private-endpoints` | TCP `443`, `5671`, `9093` | Allow | Key Vault secrets, ACR image pulls, optional Event Hubs. |
+| `aks-generators` | Inbound | 4000 | `VirtualNetwork` | Any | Any | Deny | Same purpose as `aks-system` row `4000`. Requires rows `100` and `125` (and `110`/`115` when they apply) above it. Not created by the repository Terraform today. |
+| `aks-generators` | Outbound | 100 | `aks-generators` | `private-endpoints` | TCP `443`, `5671`, `9093` | Allow | Key Vault secrets, ACR image pulls, optional Event Hubs (plus the Blob checkpoint account for Event Hubs processor-mode scripts). |
 | `aks-generators` | Outbound | 102 | `aks-generators` | `aks-system` (and Pod CIDR) | TCP `8080` (or Case A NGINX pod ports) | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): cross-node forwarding when `loadgen` is not excluded from external Load Balancers (forwarded destination is the controller or NGINX pod's overlay Pod CIDR IP). |
 | `aks-generators` | Outbound | 104 | Overlay Pod CIDR, Node CIDRs | Overlay Pod CIDR, Node CIDRs | Any | Allow | Conditional (deny-default NSGs under Azure CNI Overlay): `Node CIDR ↔ Node CIDR` (e.g. Cilium health probes), `Node CIDR → Pod CIDR`, and `Pod CIDR ↔ Pod CIDR` (incl. pod-to-CoreDNS `UDP/TCP 53`). |
 | `aks-generators` | Outbound | 105 | `aks-generators` | `VirtualNetwork` / `Internet` (UDR) / `AzurePlatformDNS` (`168.63.129.16`) | TCP `443`, UDP/TCP `53`, UDP `123` | Allow | Node/SNATed DNS (`AzurePlatformDNS` / `168.63.129.16`; pod-to-CoreDNS uses row `104`), Entra ID workload identity, AKS platform endpoints, and NTP (add OTLP collector port, e.g. `4317`/`4318`, if tracing is enabled). |
@@ -450,7 +531,7 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 | `private-endpoints` | Inbound | 120 | `aks-system` | `private-endpoints` | TCP `443`, `5671`, `9093` | Allow | Blob Storage, Key Vault, ACR, and optional Event Hubs (HTTPS/AMQP/Kafka). |
 | `private-endpoints` | Inbound | 130 | `aks-system` | `private-endpoints` | TCP `445` | Allow | Azure Files SMB (`aks-ha` shared PVC). |
 | `private-endpoints` | Inbound | 140 | `aks-generators` | `private-endpoints` | TCP `443`, `5671`, `9093` | Allow | Key Vault read-only, ACR pulls, optional Event Hubs. |
-| `private-endpoints` | Inbound | 4096 | Any | `private-endpoints` | Any | Deny | Default-deny other lateral traffic into PE subnet (if PE traffic crosses a SNATing Bastion NVA, add the NVA SNAT IP/subnet to rows `100`–`140` above; if both node subnets share one SNAT IP/subnet, enforce `aks-system`-only access to `5432`, `6380`/`10000`, and `445` in the NVA firewall policy or use distinct SNAT IPs per subnet). |
+| `private-endpoints` | Inbound | 4096 | Any | `private-endpoints` | Any | Deny | Default-deny other lateral traffic into PE subnet (if PE traffic crosses a SNATing Bastion NVA, add the NVA SNAT IP/subnet to rows `100`–`140` above; if both node subnets share one SNAT IP/subnet, enforce `aks-system`-only access to `5432`, `6380`/`10000`, and `445` in the NVA firewall policy or use distinct SNAT IPs per subnet; the repository Terraform cannot add Redis or SMB ports for a SNAT source, so that case needs a customer-managed NSG). |
 
 ---
 
@@ -458,17 +539,52 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 
 ### 1. AKS-required FQDNs
 
-Required for node provisioning, upgrades, and platform operations when using
-outbound UDR or explicit HTTP proxy (refer to Microsoft Learn AKS outbound rules
-for region-specific additions):
+Required for node provisioning, upgrades, and platform operations whenever the
+outbound type is `loadBalancer` or `userDefinedRouting`, through the UDR
+firewall or the explicit proxy. This is Microsoft's global-Azure list; check
+Microsoft Learn "Outbound network and FQDN rules for AKS clusters" for
+changes and for add-on specific entries (Azure Monitor, Defender, Azure
+Policy, Key Vault CSI).
 
-- `*.hcp.<region>.azmk8s.io` (TCP `443`; not needed through firewall on a private AKS cluster)
-- `mcr.microsoft.com` and `*.data.mcr.microsoft.com` (TCP `443`) — unless using an ACR Artifact Cache bootstrap profile
-- `management.azure.com` (TCP `443`)
-- `login.microsoftonline.com` (TCP `443`) — or sovereign equivalent
-- `packages.aks.azure.com` (TCP `443`)
-- `acs-mirror.azureedge.net` (TCP `443`)
-- `ntp.ubuntu.com` (UDP `123`, time sync)
+| FQDN | Port | Notes |
+| --- | --- | --- |
+| `*.hcp.<region>.azmk8s.io` | TCP `443` | API server. Not needed through the firewall on a private cluster. Never TLS-inspect it. |
+| `mcr.microsoft.com` | TCP `443` | System images. |
+| `*.data.mcr.microsoft.com` | TCP `443` | MCR image layers. |
+| `mcr-0001.mcr-msedge.net` | TCP `443` | MCR content delivery. |
+| `management.azure.com` | TCP `443` | Azure Resource Manager. |
+| `login.microsoftonline.com` | TCP `443` | Entra ID, used by the nodes as well as by application pods. |
+| `packages.microsoft.com` | TCP `443` | Microsoft package repository used by node operations. |
+| `acs-mirror.azureedge.net` | TCP `443` | Node binaries (being replaced by the next entry; allow both). |
+| `packages.aks.azure.com` | TCP `443` | Node binaries. |
+
+The MCR entries can be dropped only on a **network-isolated cluster**
+(outbound type `none`, or `block` in preview, with the ACR cache bootstrap
+profile). With `userDefinedRouting`, keep them even when an ACR cache is
+configured, because Microsoft supports egress-free bootstrap only with a
+network-isolated outbound type and says other types may still generate
+egress traffic.
+
+Network rules that are not FQDN-based:
+
+- TCP `443` to the **API server IP** for pods that call the Kubernetes API
+  (the APEX Load controller does) on a non-private cluster; see the traffic
+  matrix for the FQDN annotation alternative.
+- TCP and UDP `53` to your custom DNS servers, if the VNet uses them.
+- UDP `123` (`ntp.ubuntu.com`) is optional: Microsoft lists it as not required
+  for nodes provisioned after March 2021.
+- UDP `1194` / TCP `9000` are only for older clusters that do not run
+  konnectivity.
+
+Recommended, for node OS security updates: `security.ubuntu.com`,
+`azure.archive.ubuntu.com`, `changelogs.ubuntu.com` (TCP `80`) and
+`snapshot.ubuntu.com` (TCP `443`).
+
+**Sovereign clouds:** the API server, Azure Resource Manager and login hosts
+have different names (for example
+`*.hcp.<region>.cx.aks.containerservice.azure.us` and
+`management.usgovcloudapi.net` in Azure Government), and some other entries
+differ by cloud. Use the per-cloud tables on the same Microsoft page.
 
 ### 2. Application-required FQDNs
 
@@ -480,11 +596,31 @@ for region-specific additions):
 
 Allow only the integrations enabled by your team:
 
-- **GitHub / GitHub Enterprise Server:** `api.github.com`, `github.com`, or your GHES FQDN (TCP `443`)
+- **Entra directory lookups and SSO group resolution:** `graph.microsoft.com` (`graph.microsoft.us` / `microsoftgraph.chinacloudapi.cn` in sovereign clouds) (TCP `443`)
+- **Azure Resource Manager from controller pods:** `management.azure.com` (TCP `443`), only when the controller manages Azure Container Instances / Container Apps generators or reads Azure compute and metrics
+- **GitHub / GitHub Enterprise Server:** `api.github.com`, `github.com`, or your GHES FQDN (TCP `443`); CI sign-in with GitHub Actions OIDC also fetches keys from `token.actions.githubusercontent.com`
 - **Monitoring providers:** Dynatrace (`*.live.dynatrace.com`, `*.apps.dynatrace.com`, `sso.dynatrace.com`), Azure Monitor / Prometheus (`*.monitor.azure.com`, `*.prometheus.monitor.azure.com`), Elasticsearch / OpenSearch endpoint, Grafana endpoint
-- **Reporting & notifications:** Power BI (`api.powerbi.com`, `analysis.windows.net`), Confluence endpoint, outbound webhook receivers
-- **Optional AI agent (disabled by default):** configured LLM provider endpoint (`openai_compatible`, `anthropic`, or `gemini`)
+- **Reporting & notifications:** Power BI (`api.powerbi.com`; `analysis.windows.net` appears in the app only as a token scope and is not a destination), Confluence endpoint, outbound webhook receivers
+- **Optional AI agent (disabled by default):** the configured LLM provider endpoint. Defaults are `api.openai.com` (`openai_compatible`), `api.anthropic.com` (`anthropic`) and `generativelanguage.googleapis.com` (`gemini`); a custom base URL replaces them
 - **Systems under test:** target hostnames/IPs for load and browser tests
+
+> **Security note for `APEXLOAD_INTEGRATION_PROXY=env`:** by default these
+> integration clients connect directly and refuse targets that resolve to
+> private, loopback, link-local or metadata addresses, except hosts or CIDRs
+> an administrator has approved for that integration. With `env`, requests go
+> to the proxy unless `NO_PROXY` matches the target (those still connect
+> directly with the strict check). The controller first applies the same
+> address policy to IP literals, localhost names and any name it can resolve,
+> but if the lookup **fails or times out** (for example a name only the proxy
+> can resolve) the request is forwarded anyway and the proxy does the
+> resolving. In this mode the proxy's own destination policy
+> is the enforcement point for unresolvable names: configure it to refuse
+> internal ranges and the metadata address. The Kustomize `proxy` component
+> turns `env` on; Helm leaves it off unless `proxy.integrationProxy` is set.
+
+For pod-level egress allow-listing inside the cluster, the Helm chart has an
+opt-in `networkPolicy.egress` profile; see
+`deployments/helm/apexload/examples/aks-egress-locked.yaml`.
 
 ---
 
@@ -522,6 +658,14 @@ Allow only the integrations enabled by your team:
      Playwright Node driver). **Concatenate both PEM root CAs into the single
      `ca.crt` file** when both layers inspect TLS, because
      `NODE_EXTRA_CA_CERTS` reads only one file path.
+   - **Java VUser limitation:** the JVM in the Java VUser runner uses its own
+     truststore (`cacerts`), not `SSL_CERT_DIR`. Java scripts that call
+     TLS-inspected targets need the CA imported into the runner image's JDK
+     truststore (`keytool -importcert`), or
+     `-Djavax.net.ssl.trustStore=<path in the runner container>` in the
+     script's Java VM parameters. `JAVA_TOOL_OPTIONS` and similar variables
+     have no effect: the runner removes them before it starts the JVM.
+     Otherwise exclude those targets from inspection.
    - **Browser VUser limitation:** Chromium uses its own NSS certificate database
      rather than `SSL_CERT_DIR`. Stock images set `ENV HOME=/tmp` (`runAsUser:
      65532`, `readOnlyRootFilesystem: true`) and stock controller/generator
@@ -569,7 +713,11 @@ localhost,127.0.0.1,::1,10.244.0.0/16,10.0.0.0/16,10.42.0.0/16,.svc,.svc.cluster
 ```
 
 Replace `10.244.0.0/16` (pod CIDR), `10.0.0.0/16` (service CIDR), and
-`10.42.0.0/16` (VNet CIDR) with your actual allocations. Add only the specific
+`10.42.0.0/16` (VNet CIDR) with your actual allocations. The suffixes are the
+global-Azure names; in a sovereign cloud replace them with that cloud's
+suffixes (for example `.usgovcloudapi.net` storage and vault names). Some
+clients (older curl, some Python libraries) ignore CIDR entries in
+`NO_PROXY`; the Go runtime in the controller and generators honors them. Add only the specific
 RFC 1918 subnets that must bypass the proxy (avoid broad `10.0.0.0/8`,
 `172.16.0.0/12`, or `192.168.0.0/16` entries if any internal corporate targets
 or SUTs must traverse the explicit proxy). Note that Go's control-plane gRPC
@@ -584,7 +732,7 @@ environment proxy.
 
 | Image Category | Option A: ACR / MCR | Option B: JFrog Artifactory |
 | --- | --- | --- |
-| **AKS system & bootstrap images** | Pull directly from `mcr.microsoft.com`, or enable a network-isolated cluster with an **ACR Artifact Cache** (`bootstrap_profile.artifact_source=Cache`, with `container_registry_id` pointing to the private ACR). | **Not supported.** AKS node bootstrap cannot pull system images from JFrog. |
+| **AKS system & bootstrap images** | Pull directly from `mcr.microsoft.com` (required with `userDefinedRouting`, the confirmed topology), or run a **network-isolated cluster** (outbound type `none`, or `block` in preview) with an **ACR Artifact Cache** (`bootstrap_profile.artifact_source=Cache`, with `container_registry_id` pointing to the private ACR). Microsoft does not list JFrog as a supported upstream for ACR cache rules. | **Not available.** Microsoft documents only MCR and a private ACR as sources for node bootstrap and system images. |
 | **APEX Load app images** (`controller`, `generator`, `browser-generator`, `java-vuser-runner`) | Push/import into private ACR (Premium + PE). Kubelet uses managed identity (`AcrPull`) with no pull secrets. | Mirror published digest-pinned images to JFrog (or build in-house from source) and configure `imagePullSecrets` on ServiceAccounts and pod specs. |
 
 For in-house builds behind Artifactory (see `deployments/ARTIFACTORY_BUILDS.md`),
@@ -606,6 +754,59 @@ is accepted as a no-op).
 | **External customer NGINX -> Internal Azure LB** | Expose only HTTP port `8080` via an internal Azure LB Service (`type: LoadBalancer` with `service.beta.kubernetes.io/azure-load-balancer-internal: "true"`, `service.beta.kubernetes.io/azure-load-balancer-internal-subnet`, and optional `service.beta.kubernetes.io/azure-load-balancer-ipv4`). Manually, create a **separate** LB Service rather than patching `Service/apexload-controller`, because `Service/apexload-controller` also carries cluster-internal metrics port `9091`; using the Helm/Kustomize options (`controller.service.*` / `components/ingress-external-nginx`), `metrics` `9091` is split onto `Service/apexload-controller-metrics` so `Service/apexload-controller` itself exposes only `8080`. On the selector-based controller LB Service (single-controller non-HA and `aks-ha` `Service/apexload-controller`), set `externalTrafficPolicy: Local` (**required** when locking `NetworkPolicy/apexload-controller-ingress` via `ipBlock` CIDRs in `networkPolicy.ingressFrom`, so cross-node SNAT does not break source-IP matching) and disable the Kubernetes `Ingress`. **For `aks-ha` / `controller.ha.enabled=true`**, also expose `Service/apexload-controller-active` via its own internal LB Service and mirror the leader-only path split from `deployments/k8s/aks/controller-ingress.yaml`. **Important:** `apexload-controller-active` and `apexload-controller-slot-<n>` are selectorless Services populated by `kubeops.ActiveEndpointPublisher`, whose `EndpointSlice` entries currently omit `nodeName`; setting `externalTrafficPolicy: Local` on those selectorless Services causes LB health checks to fail on every node and drops all traffic. Use `externalTrafficPolicy: Cluster` (enforcing source CIDR restrictions at the Azure NSG) on those selectorless LB Services until `ActiveEndpointPublisher` publishes `nodeName`. Note the NetworkPolicy interaction by mode and dataplane (keeping in mind that `NetworkPolicy/apexload-controller-ingress` selects all `app.kubernetes.io/name: apexload-controller` pods): **(a) Single-controller non-HA (`externalTrafficPolicy: Local`):** allow only the customer NGINX CIDRs (`networkPolicy.ingressFrom`). **(b) `aks-ha` / `aks-scaleout` (mixed `Local` on `apexload-controller` + `Cluster` on selectorless Services):** on **Azure CNI Powered by Cilium** (this repo's Terraform default), standard Kubernetes `NetworkPolicy` `ipBlock` rules do not match node IPs — either keep an explicit allow rule for TCP `8080` with `from` omitted (do **not** omit the rule, because `apexload-default-deny-ingress` blocks port `8080`) and enforce source CIDRs at the Azure NSG, or use a `CiliumNetworkPolicy` with **two separate `ingress:` rule items** (Cilium rejects combining `fromEntities` and `fromCIDR` in the same item) — one with `fromEntities: [remote-node, host]` (for `Cluster`-SNATed traffic) and one with `fromCIDR` for the customer NGINX CIDRs (for `Local` traffic) — **each** scoped with `toPorts: [{ports: [{port: "8080", protocol: TCP}]}]` (otherwise an unscoped L3 item exposes peer port `8090` and metrics port `9091`; also remove/replace the default `app-routing-system` allow in `NetworkPolicy/apexload-controller-ingress`, because standard `NetworkPolicy` and `CiliumNetworkPolicy` are additive). On **Calico / Azure NPM**, include **both** the customer NGINX CIDRs (for `Local` traffic to `apexload-controller`) **and** the node-subnet CIDRs (for `Cluster`-SNATed traffic): either apply node-pool label `node.kubernetes.io/exclude-from-external-load-balancers=true` at the AKS node-pool level (`az aks nodepool add --labels` or `az aks nodepool update --labels`, or Terraform `node_labels` — not `kubectl label node`, which is wiped on reimage/upgrade/scale-out; **warning:** `update --labels` and Terraform `node_labels` replace the entire label map, so always include existing labels such as `apexload.io/node-pool=generators` or generator pods remain `Pending`) on `loadgen` and add `aks-system`, or include both `aks-system` and `aks-generators` node subnet CIDRs (and add the conditional `aks-generators` NSG rows `110`, `115`, and `102` above). In all mixed `Local`+`Cluster` options, widening ingress on `app.kubernetes.io/name: apexload-controller` also widens `Service/apexload-controller`. **For `aks-scaleout` / `controller.scaleOut.enabled=true`**, block `/internal`, keep `apexload-controller-active` for `/api/v1/generator-gateway`, expose each active `Service/apexload-controller-slot-<n>` (`1..maxSlots-1`, none when `maxSlots = 1`, which ship as selectorless `ClusterIP` Services) via its own internal Azure LB Service, match `/api/v1/generator-gateway/slots/<n>` with a segment-bounded NGINX regex location (e.g. `location ~ ^/api/v1/generator-gateway/slots/<n>(?:/\|$)`, so `slots/1` cannot shadow `slots/10` when `maxSlots > 10`) **before** `/api/v1/generator-gateway`, and send other leader-only routes to `apexload-controller`. When Helm's controller-wide TLS (`controller.scaleOut.peerTLSSecretName`) is enabled (unlike Kustomize `aks-scaleout`, which uses peer-port-only TLS on `8090`), configure HTTPS upstreams from NGINX for **all** controller port-`8080` Services (`apexload-controller`, `apexload-controller-active`, and every `apexload-controller-slot-<n>`) with `proxy_ssl_verify on;`, `proxy_ssl_trusted_certificate` pointing to the CA from `peerCASecretName` (key `peerCASecretKey`, default `ca.crt`), `proxy_ssl_server_name on;`, and `proxy_ssl_name` set to `controller.scaleOut.peerTLSServerName` (default `apexload-controller.<namespace>.svc.cluster.local`) unless the LB hostname is in the certificate SAN (raise `proxy_ssl_verify_depth` above default `1` to match the number of intermediate CAs if there are two or more intermediates). | Recommended when the customer runs an external NGINX appliance outside AKS and wants to avoid the retired managed NGINX add-on. |
 | **In-cluster customer NGINX in `kube-system` + Azure LB (primary customer pattern)** | Disable AKS Web App Routing (`aks_web_app_routing_enabled = false` in Terraform). Front the NGINX pods in `kube-system` with either a Kubernetes-managed Azure Standard LB in `MC_*` (Case A: `80`/`443` with Floating IP enabled, or `NodePort`s if Floating IP is disabled) or an IaC-managed Azure LB in the main cluster RG targeting the VMSS backend pool hosting NGINX on `NodePort`s/`hostPort`s (Case B: set `inbound_destination_ports`). With `0.0.0.0/0 -> Bastion NVA`, a public/external LB requires inbound DNAT through the Bastion NVA (or an internal LB) to avoid asymmetric return routing. Set `ingress.className` to the customer NGINX `IngressClass`, and restrict `NetworkPolicy/apexload-controller-ingress` with **both** `networkPolicy.ingressNamespace: kube-system` **and** `networkPolicy.ingressPodLabels` on the **same** `from` peer entry (Helm, or Kustomize `deployments/k8s/components/ingress-class`) so CoreDNS and AKS system pods in `kube-system` cannot reach controller port `8080`. Preserve WebSocket timeouts and body size: OSS `ingress-nginx` uses `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"`, `nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"`, and `nginx.ingress.kubernetes.io/proxy-body-size: "64m"`; for F5 NGINX Ingress Controller, **remove/replace** the default OSS `nginx.ingress.kubernetes.io/*` entries in Helm `ingress.annotations` and set `nginx.org/proxy-read-timeout: "3600s"`, `nginx.org/proxy-send-timeout: "3600s"`, `nginx.org/client-max-body-size: "64m"`, and `nginx.org/websocket-services: "apexload-controller,apexload-controller-active"` (when scale-out is enabled, include the **exact** slot Services declared in the `Ingress` rules — `apexload-controller-slot-1..maxSlots-1` in Helm (none when `maxSlots = 1`) or `apexload-controller-slot-1..7` in Kustomize — not only currently leased slots). Whenever `controller.scaleOut.enabled=true` and `controller.scaleOut.peerTLSSecretName` is set on F5 (regardless of `ingress.className`; Helm additionally auto-injects the ignored OSS annotation `nginx.ingress.kubernetes.io/backend-protocol: HTTPS` when lowercased/trimmed `ingress.className` contains `"nginx"` or equals `"webapprouting.kubernetes.azure.com"`), add `nginx.org/ssl-services` with that same exact Service list for F5 **and** enable backend verification (F5 defaults to `proxy_ssl_verify off;`) via either: (a) an F5 `Policy` (requires F5 NGINX Ingress Controller **`>= v5.5.0`** for `egressMTLS` on `kind: Ingress`; `v5.5.x–v5.6.x` require Secret type `nginx.org/ca`, while `v5.7.0+` also accepts `Opaque` — older `< v5.5.0` releases must upgrade, switch to a `VirtualServer`, or use option (b)) configuring `egressMTLS` with `verifyServer: true`, `serverName: true`, `sslName` set to `controller.scaleOut.peerTLSServerName` (default `apexload-controller.<namespace>.svc.cluster.local`), `verifyDepth` raised above default `1` to match the number of intermediate CAs if there are two or more intermediates, and `trustedCertSecret` holding key `ca.crt` (ignoring custom `peerCASecretKey`), with both the `Policy` and `trustedCertSecret` created in the **same namespace as the `Ingress`** (not `kube-system`) and attached with `nginx.org/policies: "<policy-name>"`; or (b) `nginx.org/location-snippets` (requires controller flag `--enable-snippets` and mounting the `peerCASecretName` CA PEM file into the F5 controller pod) setting `proxy_ssl_verify on;`, `proxy_ssl_server_name on;`, `proxy_ssl_name`, `proxy_ssl_trusted_certificate` pointing to that mounted path, and `proxy_ssl_verify_depth` if there are two or more intermediate CAs (option (a) avoids both `--enable-snippets` and controller pod mounts). | Primary customer topology. Note the lifecycle distinction: upstream `kubernetes/ingress-nginx` retired in March 2026 and AKS managed Web App Routing security patches ended in November 2026, whereas F5's separate `nginxinc/kubernetes-ingress` controller remains maintained. |
 | **In-cluster customer NGINX (dedicated namespace)** | Deploy your own NGINX ingress controller into a dedicated namespace (e.g. `ingress-nginx`), disable Web App Routing, set `ingress.className`, `networkPolicy.ingressNamespace`, and optionally `networkPolicy.ingressPodLabels` to match, and preserve the WebSocket timeout annotations above. | Use when platform teams isolate ingress controllers outside `kube-system`. |
+
+### Settings an external NGINX must carry
+
+The in-cluster rows above set these through Ingress annotations. An external
+NGINX appliance in front of an internal load balancer has to set them itself:
+
+- **WebSocket upgrade:** `proxy_http_version 1.1;`, `proxy_set_header Upgrade
+  $http_upgrade;` and `proxy_set_header Connection $connection_upgrade;`
+  (with the usual `map $http_upgrade $connection_upgrade` block). Without
+  them the live streams on `/api/v1/ws` and `/api/v1/tests/{id}/stream` fail.
+- **Original host and scheme:** `proxy_set_header Host $host;` and
+  `proxy_set_header X-Forwarded-Proto $scheme;`. For dashboard writes and
+  WebSocket upgrades the controller compares both the **scheme and host** of
+  the browser's `Origin` with the request it receives, so keep `Host`
+  unchanged. Because NGINX terminates TLS and forwards plain HTTP, the
+  controller sees `http` while the browser sends an `https://` origin, and it
+  honors `X-Forwarded-Proto` only from a trusted proxy. Set the auth setting
+  `trusted_proxy_cidrs` to the NGINX source addresses (or
+  `trusted_proxy_secret_env_var`, with NGINX sending the
+  `X-APEXLoad-Proxy-Secret` header); without that, `https://` origins are
+  refused with HTTP 403. With Entra sign-in, a redirect URL on the same
+  public host also satisfies the check. `trusted_proxy_cidrs` matches the
+  immediate peer address, so it needs `externalTrafficPolicy: Local`; with
+  `Cluster` the peer is a node address. The same applies to an in-cluster
+  NGINX that terminates TLS: use the shared secret, or the Pod CIDR (the node
+  subnet CIDR if NGINX runs with `hostNetwork: true`). A CIDR trusts every
+  workload in that range, so keep the NetworkPolicy restricted to the NGINX
+  pods. The dashboard shows these two fields only in Trusted Headers mode; in
+  OIDC mode set them under `auth` with `PUT /api/v1/system/settings` from an
+  API client.
+- **Timeouts and body size:** `proxy_read_timeout 3600s;`,
+  `proxy_send_timeout 3600s;` and `client_max_body_size 64m;`.
+- **TLS:** terminate client TLS on the NGINX appliance. The hop from NGINX to
+  the internal load balancer is plain HTTP on `8080` unless the controller's
+  own TLS is enabled (Helm scale-out peer TLS, described in the table).
+- **Leader-only paths in HA:** see the `aks-ha` instructions in the first
+  table row. A single upstream over all controller replicas returns HTTP 503
+  for leader-only calls that reach a follower.
+
+### Internal load balancer checklist
+
+- The Service must carry
+  `service.beta.kubernetes.io/azure-load-balancer-internal: "true"`. The
+  Kustomize `ingress-external-nginx` component sets it. The Helm chart does
+  **not** add it for you: with `controller.service.type: LoadBalancer`, put
+  the annotation in `controller.service.annotations`, or Azure creates a
+  **public** load balancer.
+- The AKS cluster identity needs `Network Contributor` on the VNet (or
+  read/join on the subnet); see "Other connections and platform requirements".
+- `NetworkPolicy/apexload-controller-ingress` must admit the NGINX source
+  (`networkPolicy.ingressFrom` with `externalTrafficPolicy: Local`). The
+  chart default admits only the managed-NGINX namespace, which drops all
+  traffic arriving through the load balancer.
 
 ---
 
