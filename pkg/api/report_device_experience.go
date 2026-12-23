@@ -345,6 +345,9 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		if len(device.ParallelLabels) > 0 {
 			later = append(later, fmt.Sprintf("%s: the VUser's parallel branches drove other devices at the same time (%s); the row's counts include their steps.", device.Name, strings.Join(device.ParallelLabels, ", ")))
 		}
+		for _, note := range device.Evidence.VideoNotes {
+			later = append(later, device.Name+": "+note+".")
+		}
 		if device.CrashesFromMetrics+device.NotRespondingFromMetrics > 0 {
 			later = append(later, fmt.Sprintf("%s: %s no step named (found after its last step or between sessions) %s counted from the device metrics.", device.Name, deviceExperienceCrashText(device.CrashesFromMetrics, device.NotRespondingFromMetrics), pluralVerb(device.CrashesFromMetrics+device.NotRespondingFromMetrics)))
 		}

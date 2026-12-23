@@ -3166,6 +3166,10 @@ export interface DeviceSession {
   thermal_start?: 'nominal' | 'fair' | 'serious' | 'critical' | string
   thermal_end?: 'nominal' | 'fair' | 'serious' | 'critical' | string
   metric_sources?: Record<string, DeviceMetricSource>
+  /** An iPad on its own Appium server: its screen recordings, why it was not recorded, and that a lost one may still be on it. */
+  video_recordings?: number
+  video_unavailable?: string
+  video_cleanup?: string
 }
 
 // An Appium group's VUser that wrote rows but whose device session record
@@ -3274,6 +3278,8 @@ export interface DeviceExperienceEvidence {
   files?: { name: string; kind: string }[]
   files_omitted?: number
   unavailable?: string
+  /** For an iPad on its own Appium server: its screen recordings, and what went wrong with them. */
+  video_notes?: string[]
 }
 
 export interface DeviceExperienceTiming {

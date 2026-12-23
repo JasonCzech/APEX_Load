@@ -234,6 +234,10 @@ type DeviceExperienceEvidence struct {
 	// Unavailable says why the evidence is not known (none was kept for
 	// the run, or its index could not be read).
 	Unavailable string `json:"unavailable,omitempty"`
+	// VideoNotes say, for an iPad on its own Appium server, how many screen
+	// recordings it took, why it was not recorded, and that a lost recording
+	// may still be on it.
+	VideoNotes []string `json:"video_notes,omitempty"`
 }
 
 // DeviceExperienceOmission counts the artifacts of one kind left out for
@@ -1642,6 +1646,7 @@ func deviceExperienceEvidenceFor(sessions []protocol.DeviceEvidenceSession, note
 	}
 	var evidence DeviceExperienceEvidence
 	omitted := map[[2]string]int64{}
+	evidence.VideoNotes = deviceExperienceVideoNotes(sessions)
 	for _, session := range sessions {
 		for _, artifact := range session.Artifacts {
 			switch artifact.Kind {
@@ -1689,6 +1694,31 @@ func deviceExperienceEvidenceFor(sessions []protocol.DeviceEvidenceSession, note
 		evidence.Unavailable = "the evidence index lists no session of this device"
 	}
 	return evidence
+}
+
+// deviceExperienceVideoNotes are a device's DeviceExperienceEvidence
+// VideoNotes, each text once, from its sessions' records.
+func deviceExperienceVideoNotes(sessions []protocol.DeviceEvidenceSession) []string {
+	var recordings int64
+	var notes []string
+	for _, session := range sessions {
+		record, ok := deviceprovider.RecordFromEvidence(session.Record)
+		if !ok || !strings.EqualFold(record.Platform, "ios") {
+			continue
+		}
+		recordings += int64(record.VideoRecordings)
+		if text := record.VideoCleanUp; text != "" && !slices.Contains(notes, text) {
+			notes = append(notes, text)
+		}
+		if text := record.VideoUnavailable; text != "" && !slices.Contains(notes, "no video: "+text) {
+			notes = append(notes, "no video: "+text)
+		}
+	}
+	if recordings > 0 {
+		taken := reportCountNoun(recordings, "screen recording was taken on it", "screen recordings were taken on it")
+		notes = slices.Insert(notes, 0, taken)
+	}
+	return notes
 }
 
 // deviceExperienceFilesText is a device's kept videos and logs by name, as

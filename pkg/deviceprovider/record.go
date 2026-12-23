@@ -108,6 +108,11 @@ type SessionRecord struct {
 	// recorded before it ended (the recorder would not start, again and
 	// again).
 	VideoUnavailable string `json:"video_unavailable,omitempty"`
+	// VideoRecordings counts the recordings an iPad on its own Appium server
+	// started in the session, so that files found on it can be explained.
+	// VideoCleanUp says that one was lost and may still be on it, and why.
+	VideoRecordings int    `json:"video_recordings,omitempty"`
+	VideoCleanUp    string `json:"video_cleanup,omitempty"`
 	// DeviceTag names one device without its serial: the first 6 hex
 	// characters of SHA-256 over deviceTagPrefix and the udid the server
 	// reported; empty when it reported none. See deviceTagBytes for what
@@ -409,6 +414,7 @@ func (r SessionRecord) Evidence() map[string]any {
 		"pixels_withheld":       r.PixelsWithheld,
 		"pixels_kept_despite":   r.PixelsKeptAfterSecret,
 		"video_unavailable":     r.VideoUnavailable,
+		"video_cleanup":         r.VideoCleanUp,
 		"device_tag":            r.DeviceTag,
 		"device_kind":           string(r.DeviceKind),
 		"window_size":           r.WindowSize,
@@ -419,6 +425,9 @@ func (r SessionRecord) Evidence() map[string]any {
 		if value != "" {
 			out[key] = value
 		}
+	}
+	if r.VideoRecordings > 0 {
+		out["video_recordings"] = r.VideoRecordings
 	}
 	if r.KeepPixelsAfterSecret {
 		out["pixels_opt_in"] = true
@@ -491,6 +500,12 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 	}
 	if text, _ := fields["video_unavailable"].(string); text != "" {
 		record.VideoUnavailable = cleanFieldTo(text, maxReasonRunes)
+	}
+	if text, _ := fields["video_cleanup"].(string); text != "" {
+		record.VideoCleanUp = cleanFieldTo(text, maxReasonRunes)
+	}
+	if count, ok := wholeNumber(fields["video_recordings"]); ok && count > 0 {
+		record.VideoRecordings = count
 	}
 	if text, _ := fields["crash_watch_reason"].(string); text != "" {
 		record.CrashWatchReason = cleanFieldTo(text, maxReasonRunes)

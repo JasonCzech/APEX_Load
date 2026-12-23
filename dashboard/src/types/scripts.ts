@@ -855,10 +855,11 @@ export interface AppiumEvidenceConfig {
   // crash; on when unset.
   relaunch_after_crash?: boolean
   // video records the device screen into the run archive as MP4 segments
-  // cut between steps (needs device_video_v1); off when unset.
+  // cut between steps (needs device_video_v1; on an iPad of the script's own
+  // Appium server device_video_ios_v1); off when unset.
   video?: boolean
-  // video_segment_seconds is one segment's length, 10 to 170 (120 when
-  // unset); Android's recorder stops by itself at 180.
+  // video_segment_seconds is one segment's length, 10 to 170 (when unset 120,
+  // or 60 on an iPad of the script's own Appium server); Android's recorder stops by itself at 180.
   video_segment_seconds?: number
   // keep_pixels_after_sensitive_input keeps screenshots and video after a step sends
   // a secret-store value to the device; off when unset, and recorded with

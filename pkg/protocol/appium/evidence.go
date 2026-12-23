@@ -33,7 +33,7 @@ const FeatureDeviceVideoV1 = "device_video_v1"
 
 const (
 	// DefaultVideoSegment is config.appium.evidence.video_segment_seconds'
-	// default.
+	// default (DefaultIOSVideoSegment on an iPad of the script's own server).
 	DefaultVideoSegment = 120 * time.Second
 	// MinVideoSegment is the shortest segment: the DSL validator's lower
 	// bound, kept here too so a config that skipped validation cannot cut
@@ -47,15 +47,16 @@ const (
 	recorderTimeLimit = 180 * time.Second
 	// videoBitRate keeps a 120 s segment near 15 MB.
 	videoBitRate = 1_000_000
-	// recordingCommandTimeout bounds a start or a stop (a stop pulls the
-	// segment off the device).
-	recordingCommandTimeout = 2 * time.Minute
 	// failureScreenshotTimeout bounds the screenshot taken after a failed
 	// step.
 	failureScreenshotTimeout = 10 * time.Second
 	// maxIndexActionRunes bounds an index entry's action name.
 	maxIndexActionRunes = 120
 )
+
+// recordingCommandTimeout bounds a start or a stop (a stop pulls the segment
+// off the device; tests lower it).
+var recordingCommandTimeout = 2 * time.Minute
 
 // Reasons a segment ended early (protocol.DeviceArtifact PartialReason).
 const (
@@ -162,6 +163,9 @@ type deviceEvidence struct {
 	loopNudge chan struct{}
 	// scratchTouched is when dir's time was last refreshed.
 	scratchTouched time.Time
+	// ios is the recorder of an iPad on its own Appium server (ios_video.go);
+	// nil for every other device.
+	ios *iosVideo
 }
 
 // endedSession is a session a renewal replaced.
@@ -179,8 +183,11 @@ type activeRecording struct {
 	truncated bool
 }
 
-func parseDeviceEvidence(config map[string]any) *deviceEvidence {
+func parseDeviceEvidence(config map[string]any, ownIOS bool) *deviceEvidence {
 	evidence := &deviceEvidence{segment: DefaultVideoSegment}
+	if ownIOS {
+		evidence.segment, evidence.ios = DefaultIOSVideoSegment, &iosVideo{}
+	}
 	evidence.video, _ = config["appium_evidence_video"].(bool)
 	evidence.keepPixelsAfterSecret, _ = config["appium_evidence_keep_pixels_after_sensitive_input"].(bool)
 	if seconds := protocol.ConfigInt(config, "appium_evidence_video_segment_seconds"); seconds > 0 {
@@ -443,6 +450,10 @@ func (a *Appium) beginEvidenceSession(ctx context.Context) {
 	e.steps, e.videoSeq, e.videoBytes, e.shotSeq, e.shotsKept = 0, 0, 0, 0, 0
 	e.active, e.retryAt, e.sessionFull = nil, time.Time{}, false
 	e.startFailures, e.videoUnavailable = 0, ""
+	if e.ios != nil {
+		e.ios.settled, e.ios.retryAt = false, time.Time{}
+		e.ios.stopFailures, e.ios.recordings, e.ios.cleanUp = 0, 0, ""
+	}
 	// A secret that only chose the device is not on its screen.
 	if e.pixelsKept() && e.secretInCapabilities(a.device.WithoutEntry(a.capabilities)) {
 		a.withholdPixels(ctx, protocol.DevicePixelsWithheldSecretCapability, false)
@@ -458,11 +469,16 @@ func (a *Appium) applyEvidenceRecord() {
 		return
 	}
 	withheld, kept := e.share.Withheld(), e.share.KeptDespite()
-	changed := a.record.PixelsWithheld != withheld || a.record.KeepPixelsAfterSecret != e.keepPixelsAfterSecret || a.record.PixelsKeptAfterSecret != kept || a.record.VideoUnavailable != e.videoUnavailable
+	recordings, cleanUp := 0, ""
+	if e.ios != nil {
+		recordings, cleanUp = e.ios.recordings, e.ios.cleanUp
+	}
+	changed := a.record.PixelsWithheld != withheld || a.record.KeepPixelsAfterSecret != e.keepPixelsAfterSecret || a.record.PixelsKeptAfterSecret != kept || a.record.VideoUnavailable != e.videoUnavailable || a.record.VideoRecordings != recordings || a.record.VideoCleanUp != cleanUp
 	a.record.PixelsWithheld = withheld
 	a.record.KeepPixelsAfterSecret = e.keepPixelsAfterSecret
 	a.record.PixelsKeptAfterSecret = kept
 	a.record.VideoUnavailable = e.videoUnavailable
+	a.record.VideoRecordings, a.record.VideoCleanUp = recordings, cleanUp
 	if changed {
 		a.recordPending = true
 	}
@@ -489,9 +505,11 @@ func (a *Appium) sessionReady() bool {
 // row the session stops trying and its record says why. A start that fails
 // because the session is gone, or because the run is stopping, is not
 // counted: nothing was recorded, and the session's loss is the step's to
-// report.
+// report. On an iPad a recording still running is stopped first, and a
+// reason that will not pass ends the tries at once.
 func (a *Appium) startSegment(ctx context.Context) {
 	e := a.evidence
+	a.tidyRecorder(ctx)
 	if !e.recordingWanted() || e.active != nil || !a.sessionReady() {
 		return
 	}
@@ -504,6 +522,45 @@ func (a *Appium) startSegment(ctx context.Context) {
 	if sessionVideoByteLimit-e.videoBytes < minSegmentPull || e.share.Remaining() < minSegmentPull {
 		return
 	}
+	if e.ios != nil {
+		if ctx.Err() != nil {
+			// The commands below go on for a moment after ctx.
+			return
+		}
+		if !e.ios.settled {
+			command, cancel := recorderContext(ctx)
+			err := a.settleRecorder(command)
+			cancel()
+			if err != nil {
+				a.startFailed(ctx, err)
+				return
+			}
+			if !e.recordingWanted() {
+				return
+			}
+		}
+	}
+	e.commands++
+	sent := time.Now()
+	var err error
+	frameMs := int64(0)
+	if e.ios != nil {
+		err, frameMs = a.startIPadRecording(ctx), iosFrameMs
+	} else {
+		err = a.startDeviceRecording(ctx)
+	}
+	answered := time.Now()
+	if err != nil {
+		a.startFailed(ctx, err)
+		return
+	}
+	e.retryAt, e.startFailures = time.Time{}, 0
+	half := answered.Sub(sent) / 2
+	e.active = &activeRecording{started: sent.Add(half), errorMs: (half + time.Millisecond - 1).Milliseconds() + frameMs}
+}
+
+// startDeviceRecording starts the server's own recorder.
+func (a *Appium) startDeviceRecording(ctx context.Context) error {
 	startCtx, cancel := context.WithTimeout(ctx, recordingCommandTimeout)
 	defer cancel()
 	options := map[string]any{
@@ -513,32 +570,36 @@ func (a *Appium) startSegment(ctx context.Context) {
 	if !strings.EqualFold(a.launchPlatform(), "ios") {
 		options["bitRate"] = fmt.Sprint(videoBitRate)
 	}
-	e.commands++
-	sent := time.Now()
-	err := a.driver.startRecording(startCtx, a.session, options)
-	answered := time.Now()
-	if err != nil {
-		if ctx.Err() != nil {
-			// The run is stopping: nothing was recorded, nothing lost.
-			return
-		}
-		e.retryAt = answered.Add(e.segment)
-		if isSessionGone(err) {
-			return
-		}
-		e.startFailures++
-		if e.startFailures == 1 {
-			a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedRecordingFailed)
-		}
-		if e.startFailures >= maxStartFailures {
-			e.videoUnavailable = videoUnavailableStartFailed
-			a.applyEvidenceRecord()
-		}
+	return a.driver.startRecording(startCtx, a.session, options)
+}
+
+// startFailed counts a recording that would not start (startSegment).
+func (a *Appium) startFailed(ctx context.Context, err error) {
+	e := a.evidence
+	if ctx.Err() != nil {
+		// The run is stopping: nothing was recorded, nothing lost.
 		return
 	}
-	e.retryAt, e.startFailures = time.Time{}, 0
-	half := answered.Sub(sent) / 2
-	e.active = &activeRecording{started: sent.Add(half), errorMs: (half + time.Millisecond - 1).Milliseconds()}
+	e.retryAt = time.Now().Add(e.segment)
+	if isSessionGone(err) {
+		return
+	}
+	e.startFailures++
+	reason := ""
+	if e.ios != nil {
+		reason = videoFault(err)
+	}
+	if reason == "" && e.startFailures >= maxStartFailures {
+		reason = videoUnavailableStartFailed
+	}
+	if reason != "" && e.videoUnavailable == "" {
+		e.videoUnavailable = reason
+		a.applyEvidenceRecord()
+	}
+	if e.startFailures == 1 {
+		// Counted last: it carries the session record with the reason.
+		a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedRecordingFailed)
+	}
 }
 
 // segmentDue reports a recording whose segment has run its length.
@@ -551,6 +612,10 @@ func (e *deviceEvidence) segmentDue(now time.Time) bool {
 func (a *Appium) discardRecording(ctx context.Context, reason string) {
 	e := a.evidence
 	if e == nil || e.active == nil {
+		return
+	}
+	if e.ios != nil {
+		a.discardIPadRecording(ctx, reason)
 		return
 	}
 	e.active = nil
@@ -589,11 +654,11 @@ func (a *Appium) stopSegment(ctx context.Context, restart bool, partialReason st
 	active := e.active
 	e.active = nil
 	if !a.sessionReady() {
-		a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedSessionLost)
+		a.recordingLostWithSession()
 		return
 	}
 	ended := time.Now()
-	if partialReason == "" && ended.Sub(active.started) > recorderTimeLimit {
+	if e.ios == nil && partialReason == "" && ended.Sub(active.started) > recorderTimeLimit {
 		// The recorder stopped by itself at its limit: the segment holds
 		// its first part only.
 		partialReason = partialTimeLimit
@@ -625,16 +690,32 @@ func (a *Appium) stopSegment(ctx context.Context, restart bool, partialReason st
 		return
 	}
 	e.commands++
-	stopCtx, cancel := context.WithTimeout(ctx, recordingCommandTimeout)
+	stop, bound := a.driver.stopRecording, func(ctx context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, recordingCommandTimeout)
+	}
+	if e.ios != nil {
+		stop, bound = a.driver.stopXCTestRecording, recorderContext
+	}
+	stopCtx, cancel := bound(ctx)
 	scratch := &scratchWriter{reserved: reserved}
+	var asked bool
+	var stopErr error
 	path, size, err := a.writeScratch("video", func(file io.Writer) (int64, error) {
 		scratch.dst = file
-		return a.driver.stopRecording(stopCtx, a.session, scratch, limit)
+		asked = true
+		var streamed int64
+		streamed, stopErr = stop(stopCtx, a.session, scratch, limit)
+		return streamed, stopErr
 	})
 	cancel()
 	reserved = scratch.reserved
 	kept := false
 	switch {
+	case e.ios != nil && !asked:
+		// No file to write to: an iPad's recording is stopped all the same.
+		a.discardIPadRecording(ctx, protocol.DeviceEvidenceOmittedRecordingFailed)
+	case e.ios != nil && !streamAnswered(stopErr):
+		a.stopFailed(stopErr, protocol.DeviceEvidenceOmittedRecordingFailed)
 	case errors.Is(err, errStreamLimit):
 		a.omitArtifact(protocol.ArtifactDeviceVideo, overReason)
 		a.spendLimit(overReason, limit == sessionLeft)
@@ -669,6 +750,9 @@ func (a *Appium) stopSegment(ctx context.Context, restart bool, partialReason st
 	}
 	if !kept {
 		protocol.ReleaseDeviceScratch(reserved)
+	}
+	if e.ios != nil && asked && streamAnswered(stopErr) {
+		e.ios.stopFailures = 0
 	}
 	a.restartSegment(ctx, restart)
 }
@@ -721,6 +805,16 @@ func (a *Appium) restartSegment(ctx context.Context, restart bool) {
 	if restart {
 		a.startSegment(ctx)
 	}
+}
+
+// recordingLostWithSession counts the recording of a session that is gone.
+// On an iPad the file may be there still, which the next session tells.
+func (a *Appium) recordingLostWithSession() {
+	if a.evidence.ios != nil {
+		a.holdClip(protocol.DeviceEvidenceOmittedSessionLost, stopFault(errSessionEnded))
+		return
+	}
+	a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedSessionLost)
 }
 
 // newArtifact is an artifact of the current session.
@@ -1219,6 +1313,7 @@ func (a *Appium) AbandonDeviceArtifacts() {
 	a.stopEvidenceLoop(stopped)
 	a.busy.Lock()
 	a.publishTentative()
+	a.abandonIPadRecording()
 	a.noteEndedSession()
 	abandoned := a.takeAwaiting()
 	for _, branch := range a.takeBranches() {
@@ -1639,6 +1734,7 @@ func (a *Appium) closeEvidence(ctx context.Context) {
 	} else {
 		a.discardRecording(ctx, "")
 	}
+	a.lastStop(ctx)
 	a.noteEndedSession()
 }
 
@@ -1649,6 +1745,10 @@ func (a *Appium) finishEvidence() {
 	defer a.tornDown.Store(true)
 	if a.evidence == nil {
 		return
+	}
+	if a.evidence.ios != nil {
+		// Nobody can ask the iPad any more.
+		a.releaseHeld(false)
 	}
 	deliver(a.takePending())
 	a.removeEvidenceDir()

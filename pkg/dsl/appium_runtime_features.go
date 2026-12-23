@@ -53,6 +53,11 @@ const FeatureDeviceNoAnswerV1 = appiumprotocol.FeatureDeviceNoAnswerV1
 // that asks for either instead of ignoring it.
 const FeatureDeviceVideoV1 = appiumprotocol.FeatureDeviceVideoV1
 
+// FeatureDeviceVideoIOSV1 is the generator feature for recording an iPad on
+// the script's own Appium server, so an older generator refuses the script
+// instead of asking the server for a recorder that needs ffmpeg.
+const FeatureDeviceVideoIOSV1 = appiumprotocol.FeatureDeviceVideoIOSV1
+
 // FeatureDeviceLogV1 is the generator feature for the whole device log
 // (config.appium.evidence.device_log), so an older generator refuses a
 // script that asks for it instead of keeping no log.
@@ -70,7 +75,8 @@ const FeatureDeviceLogV1 = appiumprotocol.FeatureDeviceLogV1
 // waits for samples) alike. An app launch step needs device_launch_v1 (and,
 // as it is timed until its ready element, device_timing_v1). Every device
 // observer script needs device_crash_v1 and device_no_answer_v1: crash
-// detection and the no-answer mark are always on. A
+// detection and the no-answer mark are always on. A script that records an
+// iPad on its own Appium server needs device_video_ios_v1. A
 // script that keeps the whole device log needs device_log_v1.
 func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	if script == nil || !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") {
@@ -101,6 +107,9 @@ func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	features = append(features, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1)
 	if appiumScriptKeepsDeviceEvidence(script) {
 		features = append(features, FeatureDeviceVideoV1)
+	}
+	if video := script.Config.Appium.Evidence.Video; video != nil && *video && deviceprovider.OwnIOS(script.Config.Appium.Provider.Name, script.Config.Appium.Capabilities) {
+		features = append(features, FeatureDeviceVideoIOSV1)
 	}
 	if deviceLog := script.Config.Appium.Evidence.DeviceLog; deviceLog != nil && *deviceLog {
 		features = append(features, FeatureDeviceLogV1)

@@ -80,6 +80,10 @@ const (
 	// DeviceEvidenceOmittedSessionLost: the session ended under the
 	// recording, which went with it.
 	DeviceEvidenceOmittedSessionLost = "session_lost"
+	// DeviceEvidenceOmittedCleanUp: an iPad's recording was lost, and its
+	// file may still be on the iPad (the session record's video_cleanup says
+	// why).
+	DeviceEvidenceOmittedCleanUp = "lost_clean_up_needed"
 	// DeviceEvidenceOmittedNotReady: a device cloud's video was not ready
 	// within evidence fetch time.
 	DeviceEvidenceOmittedNotReady = "not_ready"

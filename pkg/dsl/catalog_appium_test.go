@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
@@ -443,6 +444,35 @@ func TestAppiumDeviceEvidenceKeys(t *testing.T) {
 		if issues := ValidateScriptIssues(script); len(issues) != 1 || !strings.Contains(issues[0], "video_segment_seconds") {
 			t.Errorf("segment %d: issues = %v", seconds, issues)
 		}
+	}
+}
+
+// Video of an iPad on the script's own Appium server needs a generator that
+// records it without ffmpeg; no other script does.
+func TestIOSVideoNeedsItsOwnFeature(t *testing.T) {
+	on, off := true, false
+	ios := map[string]any{"platformName": "iOS", "appium:automationName": "XCUITest"}
+	for name, tc := range map[string]struct {
+		provider     string
+		capabilities map[string]any
+		video        *bool
+		want         bool
+	}{
+		"local iPad":    {deviceprovider.Local, ios, &on, true},
+		"generic iPad":  {"", ios, &on, true},
+		"video off":     {deviceprovider.Local, ios, &off, false},
+		"video unset":   {deviceprovider.Local, ios, nil, false},
+		"Android":       {deviceprovider.Local, map[string]any{"platformName": "Android"}, &on, false},
+		"a cloud's iOS": {deviceprovider.Kobiton, ios, &on, false},
+	} {
+		script := appiumObserverScript()
+		script.Config.Appium.Provider.Name, script.Config.Appium.Capabilities, script.Config.Appium.Evidence.Video = tc.provider, tc.capabilities, tc.video
+		if got := slices.Contains(RequiredAppiumRuntimeFeatures(script), FeatureDeviceVideoIOSV1); got != tc.want {
+			t.Errorf("%s: needs %s %v, want %v", name, FeatureDeviceVideoIOSV1, got, tc.want)
+		}
+	}
+	if features := new(appiumprotocol.Appium).RuntimeCapabilities().Features; !slices.Contains(features, FeatureDeviceVideoIOSV1) {
+		t.Fatalf("this generator offers %v", features)
 	}
 }
 

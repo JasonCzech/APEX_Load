@@ -1,0 +1,378 @@
+package appium
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
+)
+
+// An iPad on its own Appium server records its screen with XCTest's
+// recorder: /appium/start_recording_screen would need ffmpeg on the Mac.
+// The recorder belongs to WebDriverAgent, not to the session. A recording
+// can outlive the session that started it, a second start answers the one
+// already running, and only the driver's own stop takes the file off the
+// iPad. So APEX asks for a running recording before its first start, and
+// after every stop that failed.
+
+// FeatureDeviceVideoIOSV1 is the runtime feature of a generator that records
+// an iPad on its own Appium server. One without it would ask the server for
+// the recorder that needs ffmpeg.
+const FeatureDeviceVideoIOSV1 = "device_video_ios_v1"
+
+const (
+	// DefaultIOSVideoSegment is a segment's length on an iPad when the
+	// script sets none: a moving screen is about 23 MB a minute there.
+	DefaultIOSVideoSegment = 60 * time.Second
+	// iosVideoFPS is the recording's frame rate, and iosFrameMs how long one
+	// frame stands: how much later than the start the first one can be.
+	iosVideoFPS = 10
+	iosFrameMs  = 1000 / iosVideoFPS
+	// maxStopFailures is how many stops in a row may fail before a session
+	// records no more: each may leave a file on the iPad.
+	maxStopFailures = 3
+)
+
+// recorderGrace is how long a recorder command goes on once the run stops,
+// and lastStopTimeout bounds the last try to stop a recording that may still
+// run (tests lower them).
+var (
+	recorderGrace   = 10 * time.Second
+	lastStopTimeout = 5 * time.Second
+)
+
+// What a session record says when an iPad's screen is not recorded. Each
+// fits deviceprovider's bound of a reason.
+const (
+	videoNeedsTunnel   = "video of a held iPad needs iPadOS 18 or newer and the root tunnel: run sudo appium driver run xcuitest tunnel-creation on its Mac, leave it running, then start a new session"
+	videoNeedsNewerOS  = "this iPad cannot record its screen: that needs iPadOS 18 or newer"
+	videoNeedsDriver   = "the Appium server cannot record an iPad's screen: that needs version 11.1 or newer of its XCUITest driver"
+	videoStopsFailed   = "the iPad did not stop or hand over its recordings (3 tries in a row)"
+	videoCleanUpPrefix = "video lost, clean-up needed on the iPad: "
+)
+
+// iosVideo is what the evidence knows of an iPad's recorder. It stays for
+// the virtual user's later sessions; recordings and cleanUp are the current
+// session's.
+type iosVideo struct {
+	// settled: nothing records on the iPad but what this session started.
+	settled bool
+	// held is a clip whose stop got no good answer, or whose session was
+	// lost; nil while no recording can be left on the iPad.
+	held *heldClip
+	// retryAt is when a recording that may still run is asked for again.
+	retryAt      time.Time
+	stopFailures int
+	// recordings counts the recordings started; cleanUp is the first reason
+	// why one may have stayed on the iPad.
+	recordings int
+	cleanUp    string
+}
+
+// heldClip is a clip that is counted once it is known whether its recording
+// is still on the iPad. why is the clean-up's reason.
+type heldClip struct {
+	omission protocol.DeviceArtifact
+	why      string
+	// startOnly is a start without an answer: when nothing runs, nothing was
+	// recorded.
+	startOnly bool
+}
+
+// startXCTestRecording starts XCTest's recorder.
+func (d *webdriver) startXCTestRecording(ctx context.Context, session string) error {
+	return d.execute(ctx, session, "mobile: startXCTestScreenRecording", []any{map[string]any{"fps": iosVideoFPS}}, nil)
+}
+
+// xctestRecording reports whether the recorder runs.
+func (d *webdriver) xctestRecording(ctx context.Context, session string) (bool, error) {
+	var running map[string]any
+	err := d.execute(ctx, session, "mobile: getXCTestScreenRecordingInfo", nil, &running)
+	return running != nil, err
+}
+
+// stopXCTestRecording stops XCTest's recorder and streams the clip into dst,
+// at most limit bytes. The driver answers once the clip is off the iPad
+// (streamAnswered).
+func (d *webdriver) stopXCTestRecording(ctx context.Context, session string, dst io.Writer, limit int64) (int64, error) {
+	body := map[string]any{"script": "mobile: stopXCTestScreenRecording", "args": []any{}}
+	return d.callStreamingBase64(ctx, http.MethodPost, "/session/"+url.PathEscape(session)+"/execute/sync", body, []string{"value", "payload"}, dst, limit)
+}
+
+// recorderContext bounds a recorder command. It goes on for recorderGrace
+// after ctx ended: a start or stop that is cut off leaves the iPad recording
+// with nobody knowing.
+func recorderContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	command, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordingCommandTimeout)
+	grace := recorderGrace
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(grace, cancel) })
+	return command, func() {
+		stop()
+		cancel()
+	}
+}
+
+// videoFault is why an iPad cannot record at all in this session, from the
+// server's error text; empty for a failure that may pass. The driver refuses
+// the start without a tunnel, or below iPadOS 18, and names an option that
+// leaves the files on the iPad; that option is not repeated.
+func videoFault(err error) string {
+	var failure *webdriverError
+	if !errors.As(err, &failure) {
+		return ""
+	}
+	if unknownCommand(err) && !isSessionGone(err) {
+		return videoNeedsDriver
+	}
+	message := strings.ToLower(failure.message)
+	for _, text := range []string{"xctest_screen_record", "tunnel", "remotexpc", "service catalog"} {
+		if strings.Contains(message, text) {
+			return videoNeedsTunnel
+		}
+	}
+	for _, text := range []string{"ios 17", "does not support screen recording"} {
+		if strings.Contains(message, text) {
+			return videoNeedsNewerOS
+		}
+	}
+	return ""
+}
+
+// recorderAnswered reports an error the device side gave: not a lost
+// connection, a deadline or a WebDriverAgent that is gone.
+func recorderAnswered(err error) bool {
+	var failure *webdriverError
+	return errors.As(err, &failure) && !failure.deviceUnreachable() && !isSessionGone(err)
+}
+
+// stopFault says in plain words why a stop failed. The server's own text is
+// not repeated: it holds file names and the udid.
+func stopFault(err error) string {
+	message := ""
+	var failure *webdriverError
+	if errors.As(err, &failure) {
+		message = strings.ToLower(failure.message)
+	}
+	switch {
+	case failure == nil:
+		return "the iPad did not answer the stop in time"
+	case isSessionGone(err):
+		return "the session ended while the iPad was recording"
+	case failure.deviceUnreachable():
+		return "WebDriverAgent stopped while the iPad was recording"
+	case videoFault(err) == videoNeedsTunnel:
+		return "the root tunnel to it was gone. Run sudo appium driver run xcuitest tunnel-creation on its Mac before the next run"
+	case strings.Contains(message, "no active screen recording"):
+		return "WebDriverAgent no longer knew the recording"
+	case strings.Contains(message, "unable to locate"):
+		return "the recording was not found on it"
+	case strings.Contains(message, "to stop screen recording"):
+		return "it did not stop recording in time"
+	}
+	return "Appium could not stop or fetch the recording, and Appium's log says why"
+}
+
+// startIPadRecording starts a recording on an iPad whose recorder is
+// settled. A start that got no answer may have started one.
+func (a *Appium) startIPadRecording(ctx context.Context) error {
+	v := a.evidence.ios
+	command, cancel := recorderContext(ctx)
+	defer cancel()
+	err := a.driver.startXCTestRecording(command, a.session)
+	switch {
+	case err == nil:
+		v.recordings++
+		a.applyEvidenceRecord()
+	case !recorderAnswered(err):
+		v.settled, v.retryAt = false, time.Time{}
+		v.held = &heldClip{omission: a.newArtifact(protocol.ArtifactDeviceVideo, 0), why: "the iPad did not answer the start of a recording, and may have started one", startOnly: true}
+		a.tidyRecorder(ctx)
+	}
+	return err
+}
+
+// settleRecorder makes sure that nothing records on the iPad: it asks, and
+// stops what runs without keeping it. It counts the held clip once that is
+// known. A recording that is gone although no stop of it succeeded left its
+// file on the iPad.
+func (a *Appium) settleRecorder(ctx context.Context) error {
+	e := a.evidence
+	v := e.ios
+	var err error
+	for range 2 {
+		var running bool
+		e.commands++
+		if running, err = a.driver.xctestRecording(ctx, a.session); err != nil {
+			break
+		}
+		if !running {
+			v.settled = true
+			a.releaseHeld(v.held != nil && v.held.startOnly)
+			return nil
+		}
+		e.commands++
+		if _, err = a.driver.stopXCTestRecording(ctx, a.session, io.Discard, 0); streamAnswered(err) {
+			v.settled, v.stopFailures = true, 0
+			a.releaseHeld(true)
+			return nil
+		}
+		a.noteStopFailure(err)
+		if v.held == nil {
+			// A recording an earlier run left behind.
+			v.held = &heldClip{omission: a.newArtifact(protocol.ArtifactDeviceVideo, 0)}
+			v.held.omission.OmittedReason = protocol.DeviceEvidenceOmittedRecordingFailed
+		}
+		v.held.why, v.held.startOnly = stopFault(err), false
+	}
+	v.retryAt = time.Now().Add(e.segment)
+	return err
+}
+
+// tidyRecorder settles an iPad that may still be recording, as soon as it
+// can and then once a segment. Asked right after a command that got no
+// answer, it also waits until the driver is done with that command: the
+// driver takes one at a time, and the next step's would wait inside the
+// step's time.
+func (a *Appium) tidyRecorder(ctx context.Context) {
+	e := a.evidence
+	if e == nil || e.ios == nil || e.ios.held == nil || !a.sessionReady() || ctx.Err() != nil || time.Now().Before(e.ios.retryAt) {
+		return
+	}
+	command, cancel := recorderContext(ctx)
+	defer cancel()
+	_ = a.settleRecorder(command)
+}
+
+// noteStopFailure counts a failed stop, and ends the session's video for a
+// reason that will not pass.
+func (a *Appium) noteStopFailure(err error) {
+	e := a.evidence
+	e.ios.settled = false
+	e.ios.stopFailures++
+	reason := videoFault(err)
+	if reason == "" && e.ios.stopFailures >= maxStopFailures {
+		reason = videoStopsFailed
+	}
+	if reason != "" && e.videoUnavailable == "" {
+		e.videoUnavailable = reason
+		a.applyEvidenceRecord()
+	}
+}
+
+// stopFailed holds the clip whose stop failed until it is known whether the
+// iPad still records or keeps the file (startSegment asks next, before the
+// step); reason is what counts it when neither is so.
+func (a *Appium) stopFailed(err error, reason string) {
+	a.noteStopFailure(err)
+	if isSessionGone(err) {
+		reason = protocol.DeviceEvidenceOmittedSessionLost
+	}
+	a.holdClip(reason, stopFault(err))
+}
+
+func (a *Appium) holdClip(reason, why string) {
+	v := a.evidence.ios
+	v.settled, v.retryAt = false, time.Time{}
+	v.held = &heldClip{omission: a.newArtifact(protocol.ArtifactDeviceVideo, 0), why: why}
+	v.held.omission.OmittedReason = reason
+}
+
+// releaseHeld counts the held clip: under its own reason when the iPad is
+// clean, else as one that needs a clean-up there, which the record of the
+// session that recorded it says too.
+func (a *Appium) releaseHeld(clean bool) {
+	e := a.evidence
+	held := e.ios.held
+	if held == nil {
+		return
+	}
+	e.ios.held = nil
+	omission, current := held.omission, held.omission.Recording == e.recording
+	if !clean {
+		omission.OmittedReason = protocol.DeviceEvidenceOmittedCleanUp
+		text := videoCleanUpPrefix + held.why
+		if current && e.ios.cleanUp == "" {
+			e.ios.cleanUp = text
+			a.applyEvidenceRecord()
+		} else if !current && omission.Session["video_cleanup"] == nil && len(omission.Session) > 0 {
+			omission.Session["video_cleanup"] = text
+		}
+	}
+	if current {
+		omission.Session = a.record.Evidence()
+	}
+	if omission.OmittedReason != "" {
+		e.pending = append(e.pending, omission)
+	}
+}
+
+// discardIPadRecording stops the recording in progress without keeping it
+// and counts it under reason (empty: the run keeps no evidence).
+func (a *Appium) discardIPadRecording(ctx context.Context, reason string) {
+	e := a.evidence
+	e.active = nil
+	if !a.sessionReady() {
+		a.holdClip(reason, stopFault(errSessionEnded))
+		return
+	}
+	command, cancel := recorderContext(ctx)
+	defer cancel()
+	e.commands++
+	if _, err := a.driver.stopXCTestRecording(command, a.session, io.Discard, 0); !streamAnswered(err) {
+		a.stopFailed(err, reason)
+		return
+	}
+	e.ios.stopFailures = 0
+	if reason != "" {
+		a.omitArtifact(protocol.ArtifactDeviceVideo, reason)
+	}
+}
+
+// errSessionEnded is a session that is gone, for stopFault.
+var errSessionEnded = &webdriverError{code: "invalid session id"}
+
+// stopOnAbandoned stops a recording through a lost session the server still
+// holds, before that session is deleted: deleting it stops the recording but
+// leaves its file on the iPad.
+func (a *Appium) stopOnAbandoned(ctx context.Context, session string) {
+	if a.evidence == nil || a.evidence.ios == nil || a.evidence.ios.held == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, lastStopTimeout)
+	defer cancel()
+	if _, err := a.driver.stopXCTestRecording(ctx, session, io.Discard, 0); streamAnswered(err) {
+		a.releaseHeld(true)
+	}
+}
+
+// lastStop tries once more, before the session is deleted, to stop a
+// recording that may still run. The run may have stopped already.
+func (a *Appium) lastStop(ctx context.Context) {
+	e := a.evidence
+	if e.ios == nil || e.ios.held == nil || !a.sessionReady() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastStopTimeout)
+	defer cancel()
+	_ = a.settleRecorder(ctx)
+}
+
+// abandonIPadRecording stops an iPad's recording for a session that gets no
+// teardown.
+func (a *Appium) abandonIPadRecording() {
+	e := a.evidence
+	if e == nil || e.ios == nil {
+		return
+	}
+	if e.active != nil {
+		a.holdClip(protocol.DeviceEvidenceOmittedRunStopped, "the run ended while the iPad was recording")
+		e.active = nil
+	}
+	a.lastStop(context.Background())
+	a.releaseHeld(false)
+}

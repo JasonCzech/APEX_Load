@@ -256,6 +256,7 @@ export function deviceExperienceNotes(experience: RunArchiveDeviceExperience): s
   for (const device of experience.devices ?? []) {
     if (device.other_labels?.length) notes.push(`${device.name}: the VUser's session was renewed on another device (${device.other_labels.join(', ')}); the row describes its latest session.`)
     if (device.parallel_labels?.length) notes.push(`${device.name}: the VUser's parallel branches drove other devices at the same time (${device.parallel_labels.join(', ')}); the row's counts include their steps.`)
+    for (const note of device.evidence?.video_notes ?? []) notes.push(`${device.name}: ${note}.`)
     const fromMetrics = (device.crashes_from_metrics ?? 0) + (device.not_responding_from_metrics ?? 0)
     if (fromMetrics > 0) notes.push(`${device.name}: ${crashText(device.crashes_from_metrics, device.not_responding_from_metrics)} no step named (found after its last step or between sessions) ${isAre(fromMetrics)} counted from the device metrics.`)
   }

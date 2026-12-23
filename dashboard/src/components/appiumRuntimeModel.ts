@@ -144,6 +144,13 @@ function serverHost(serverURL: string): string {
 
 /** Device screen recording segment bounds (config.appium.evidence.video_segment_seconds). */
 export const APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS = 120
+export const APPIUM_DEFAULT_IOS_VIDEO_SEGMENT_SECONDS = 60
+
+/** The segment length a script without one gets: shorter for an iPad on the script's own Appium server. */
+export function appiumDefaultVideoSegmentSeconds(config: AppiumConfig): number {
+  const ios = String(config.capabilities?.platformName ?? '').trim().toLowerCase() === 'ios'
+  return ios && !appiumDeviceCloud(config.provider?.name ?? '') ? APPIUM_DEFAULT_IOS_VIDEO_SEGMENT_SECONDS : APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS
+}
 export const APPIUM_MIN_VIDEO_SEGMENT_SECONDS = 10
 export const APPIUM_MAX_VIDEO_SEGMENT_SECONDS = 170
 

@@ -31,9 +31,9 @@ func AsksForIOS(capabilities map[string]any) bool {
 	return requestedText(capabilities, "bundleId") != "" && requestedText(capabilities, "appPackage") == ""
 }
 
-// ownIOS reports iOS sessions that the named provider opens on the script's
+// OwnIOS reports iOS sessions that the named provider opens on the script's
 // own Appium server, not on a device cloud.
-func ownIOS(provider string, capabilities map[string]any) bool {
+func OwnIOS(provider string, capabilities map[string]any) bool {
 	known, err := Lookup(provider)
 	return err == nil && !slices.Contains(cloudProviders, known.Name()) && AsksForIOS(capabilities)
 }
@@ -48,7 +48,7 @@ const writeUDID = `write the device's udid as appium:udid`
 // warns about it. Of the references in Appium settings the run resolves only
 // {{secret.NAME}}, so any other in a udid would be sent as it is written.
 func ValidateIOSDevice(provider string, devices []DeviceSelector, capabilities map[string]any) []error {
-	if !ownIOS(provider, capabilities) {
+	if !OwnIOS(provider, capabilities) {
 		return nil
 	}
 	known, _ := Lookup(provider)
@@ -123,7 +123,7 @@ func UnnamedIOSDevice(provider string, devices []DeviceSelector, capabilities ma
 // CheckIOSDevice is ValidateIOSDevice for the session about to open, whose
 // references are resolved.
 func CheckIOSDevice(provider string, request SessionRequest) error {
-	if !ownIOS(provider, request.Capabilities) {
+	if !OwnIOS(provider, request.Capabilities) {
 		return nil
 	}
 	if request.Device.Index > 0 {
@@ -310,7 +310,7 @@ func CapabilityNumber(capabilities map[string]any, name string) (number float64,
 // never. ok is false for a script it does not concern, or one whose value only
 // the run knows.
 func IOSNewCommandTimeout(provider string, capabilities map[string]any) (seconds float64, ok bool) {
-	if !ownIOS(provider, capabilities) {
+	if !OwnIOS(provider, capabilities) {
 		return 0, false
 	}
 	if CapabilityWritten(capabilities, newCommandTimeoutCapability) {
@@ -324,7 +324,7 @@ func IOSNewCommandTimeout(provider string, capabilities map[string]any) (seconds
 // before it installs appium:app, unless appium:noReset is true. Empty when
 // nothing is lost. app is config.appium.app.
 func IOSAppDataWarning(provider string, app App, capabilities map[string]any) string {
-	if !ownIOS(provider, capabilities) {
+	if !OwnIOS(provider, capabilities) {
 		return ""
 	}
 	if switchedOn(capabilities, "fullReset") {

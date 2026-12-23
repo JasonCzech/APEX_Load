@@ -200,7 +200,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1, deviceprovider.FeatureDeviceAppV1, deviceprovider.FeatureDeviceMatrixV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceVideoIOSV1, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1, deviceprovider.FeatureDeviceAppV1, deviceprovider.FeatureDeviceMatrixV1}}
 }
 
 // lookupProvider finds a device provider by name (tests add their own).
@@ -284,7 +284,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
 	}
 	a.crash = newCrashWatch(parseEvidenceConfig(config))
 	a.deviceLogs = parseDeviceLogConfig(config, provider.Name())
-	a.evidence = parseDeviceEvidence(config)
+	a.evidence = parseDeviceEvidence(config, a.ownIOS)
 	if a.evidenceShare == nil {
 		a.evidenceShare = protocol.NewDeviceEvidenceShare()
 	}
@@ -983,7 +983,7 @@ func (a *Appium) markSessionLost(cause error) {
 	if a.evidence != nil && a.evidence.active != nil {
 		a.evidence.active = nil
 		a.evidence.retryAt = time.Time{}
-		a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedSessionLost)
+		a.recordingLostWithSession()
 	}
 }
 
@@ -1083,11 +1083,12 @@ func teardownDeleteBudget(ctx context.Context) time.Duration {
 // those it could not delete, so a later renewal or teardown asks again. A
 // server that no longer knows a session has freed it. Each delete is bounded
 // by abandonedDeleteTimeout: a hung hub delays a renewal by that much, not
-// by a full command timeout.
+// by a full command timeout. An iPad's recording is stopped first.
 func (a *Appium) deleteAbandoned(ctx context.Context) error {
 	var kept []string
 	var lastErr error
 	for _, session := range a.abandoned {
+		a.stopOnAbandoned(ctx, session)
 		deleteCtx, cancel := context.WithTimeout(ctx, abandonedDeleteTimeout)
 		err := a.driver.deleteSession(deleteCtx, session)
 		cancel()

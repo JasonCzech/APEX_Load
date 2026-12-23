@@ -82,6 +82,13 @@ type DeviceSession struct {
 	// and app note), or why the metric is unavailable; nil when metrics
 	// were off.
 	MetricSources map[string]deviceprovider.MetricSource `json:"metric_sources,omitempty"`
+	// VideoRecordings counts the screen recordings an iPad on its own Appium
+	// server started, VideoUnavailable says why its screen was not recorded
+	// (any more), and VideoCleanUp that a recording was lost and may still be
+	// on it. They are as the session's last step carried them.
+	VideoRecordings  int    `json:"video_recordings,omitempty"`
+	VideoUnavailable string `json:"video_unavailable,omitempty"`
+	VideoCleanUp     string `json:"video_cleanup,omitempty"`
 }
 
 // DeviceSessionUnopened is a VUser of an Appium group that wrote rows but
@@ -486,7 +493,8 @@ func (a *archiveDeviceSessionAccumulator) result() []DeviceSession {
 			ThermalStart: record.ThermalStart, ThermalEnd: record.ThermalEnd,
 			AppPackage: record.AppPackage, AppPackageFrom: record.AppPackageFrom,
 			AppID: record.AppID, AppVersion: record.AppVersion, AppBuild: record.AppBuild, AppSource: record.AppSource,
-			MetricSources: maps.Clone(record.MetricSources),
+			MetricSources:   maps.Clone(record.MetricSources),
+			VideoRecordings: record.VideoRecordings, VideoUnavailable: record.VideoUnavailable, VideoCleanUp: record.VideoCleanUp,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

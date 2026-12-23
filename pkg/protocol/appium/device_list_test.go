@@ -115,7 +115,7 @@ func TestServerErrorsNameTheDeviceByItsTag(t *testing.T) {
 			t.Fatal(err)
 		}
 		driver.hidden = newDeviceText(tc.provider, "Android", tc.selector)
-		_, streamed := driver.callStreamingBase64(context.Background(), http.MethodPost, "/video", tc.message, io.Discard, 10)
+		_, streamed := driver.callStreamingBase64(context.Background(), http.MethodPost, "/video", tc.message, []string{"value"}, io.Discard, 10)
 		for command, err := range map[string]error{"call": driver.call(context.Background(), http.MethodPost, "/x", tc.message, nil), "stream": streamed} {
 			var failure *webdriverError
 			if !errors.As(err, &failure) || err.Error() != "appium unknown error: "+tc.want {
@@ -125,7 +125,7 @@ func TestServerErrorsNameTheDeviceByItsTag(t *testing.T) {
 		if tc.selector.UDID == "" {
 			continue
 		}
-		_, streamed = driver.callStreamingBase64(context.Background(), http.MethodGet, "/redirect", nil, io.Discard, 10)
+		_, streamed = driver.callStreamingBase64(context.Background(), http.MethodGet, "/redirect", nil, []string{"value"}, io.Discard, 10)
 		for command, err := range map[string]error{"call": driver.call(context.Background(), http.MethodGet, "/redirect", nil, nil), "stream": streamed} {
 			if err == nil || strings.Contains(strings.ToUpper(err.Error()), writtenUDID) || !strings.Contains(err.Error(), "redirected to a ftp URL") {
 				t.Errorf("%s, transport %s: %v", tc.name, command, err)

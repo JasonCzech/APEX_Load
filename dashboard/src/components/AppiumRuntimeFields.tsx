@@ -10,8 +10,8 @@ import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
 import {
   APPIUM_DEFAULT_METRICS_INTERVAL_MS, APPIUM_DEFAULT_STABLE_MS, APPIUM_MAX_METRICS_INTERVAL_MS, APPIUM_MAX_STABLE_MS, APPIUM_MIN_METRICS_INTERVAL_MS,
-  APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS, APPIUM_MAX_VIDEO_SEGMENT_SECONDS, APPIUM_MIN_VIDEO_SEGMENT_SECONDS,
-  APPIUM_DEVICE_CLOUDS, appiumDeviceCloud, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumOptionsForCloud, appiumProviderFor, appiumProviderWithOptions, appiumTimingWith,
+  APPIUM_DEFAULT_IOS_VIDEO_SEGMENT_SECONDS, APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS, APPIUM_MAX_VIDEO_SEGMENT_SECONDS, APPIUM_MIN_VIDEO_SEGMENT_SECONDS,
+  APPIUM_DEVICE_CLOUDS, appiumDefaultVideoSegmentSeconds, appiumDeviceCloud, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumOptionsForCloud, appiumProviderFor, appiumProviderWithOptions, appiumTimingWith,
 } from './appiumRuntimeModel'
 import type { AppiumEvidenceConfig, AppiumMetricsConfig, AppiumTimingConfig } from '../types/scripts'
 
@@ -324,7 +324,7 @@ export default function AppiumRuntimeFields({
               min={APPIUM_MIN_VIDEO_SEGMENT_SECONDS}
               max={APPIUM_MAX_VIDEO_SEGMENT_SECONDS}
               step={1}
-              placeholder={String(APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS)}
+              placeholder={String(appiumDefaultVideoSegmentSeconds(current))}
               disabled={evidence.video !== true}
               value={evidence.video_segment_seconds ?? ''}
               onChange={e => {
@@ -333,7 +333,10 @@ export default function AppiumRuntimeFields({
               }}
             />
             <span className="field-hint">
-              Segments are cut between steps, from {APPIUM_MIN_VIDEO_SEGMENT_SECONDS} to {APPIUM_MAX_VIDEO_SEGMENT_SECONDS} seconds: Android stops a recording by itself at 180.
+              Segments are cut between steps, from {APPIUM_MIN_VIDEO_SEGMENT_SECONDS} to {APPIUM_MAX_VIDEO_SEGMENT_SECONDS} seconds: Android stops a recording by itself at 180. Unset, it is {APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS} seconds, or {APPIUM_DEFAULT_IOS_VIDEO_SEGMENT_SECONDS} on an iPad of your own Appium server.
+            </span>
+            <span className="field-hint">
+              Video shows everything on the screen, notifications and the sign-in included, so use synthetic data. A real iPad on your own Appium server needs iPadOS 18 or newer and a root tunnel on its Mac (Help, Held iPads). Recording may slow the iPad.
             </span>
           </label>
           <label className="checkbox-label" data-catalog-path="config.appium.evidence.keep_pixels_after_sensitive_input">

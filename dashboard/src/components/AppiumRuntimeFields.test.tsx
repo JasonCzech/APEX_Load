@@ -342,6 +342,20 @@ describe('AppiumRuntimeFields', () => {
     expect(appiumEvidenceWith({ relaunch_after_crash: true }, {})).toBeUndefined()
   })
 
+  it('says what video of an iPad needs, and its shorter default segment', async () => {
+    const shown = async (config: AppiumConfig) => {
+      await act(async () => root.render(<AppiumRuntimeFields config={config} onChange={() => {}} />))
+      return container.querySelector('[data-catalog-path="config.appium.evidence.video_segment_seconds"]') as HTMLElement
+    }
+    const server_url = 'http://127.0.0.1:4723'
+    const field = await shown({ server_url, capabilities: { platformName: 'iOS' }, provider: { name: 'local' } })
+    expect(field.querySelector('input')!.placeholder).toBe('60')
+    expect(field.textContent).toContain('iPadOS 18 or newer and a root tunnel')
+    expect(field.textContent).toContain('use synthetic data')
+    expect((await shown({ server_url, capabilities: { platformName: 'Android' } })).querySelector('input')!.placeholder).toBe('120')
+    expect((await shown({ server_url, capabilities: { platformName: 'iOS' }, provider: { name: 'kobiton' } })).querySelector('input')!.placeholder).toBe('120')
+  })
+
   it('edits device video and the pixel opt-in, keeping only what is on', async () => {
     let config: AppiumConfig = { server_url: 'http://127.0.0.1:4723', capabilities: { platformName: 'Android' } }
     const onChange = vi.fn((next: AppiumConfig) => { config = next })

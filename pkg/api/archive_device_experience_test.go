@@ -1090,6 +1090,29 @@ func TestDeviceExperienceNoStepAndLongFailure(t *testing.T) {
 	}
 }
 
+// An iPad's recordings are counted over its sessions, and each problem is
+// said once; an Android device has no such notes.
+func TestDeviceExperienceVideoNotes(t *testing.T) {
+	record := func(platform string, count int, cleanUp, unavailable string) map[string]any {
+		return deviceprovider.SessionRecord{Provider: deviceprovider.Local, Platform: platform, VideoRecordings: count, VideoCleanUp: cleanUp, VideoUnavailable: unavailable}.Evidence()
+	}
+	lost := "video lost, clean-up needed on the iPad: the recording was not found on it"
+	sessions := []protocol.DeviceEvidenceSession{{Record: record("iOS", 2, lost, "")}, {Record: record("iOS", 1, lost, "the tunnel is gone")}, {}}
+	evidence := deviceExperienceEvidenceFor(sessions, "")
+	if want := []string{"3 screen recordings were taken on it", lost, "no video: the tunnel is gone"}; !slices.Equal(evidence.VideoNotes, want) {
+		t.Fatalf("notes %q, want %q", evidence.VideoNotes, want)
+	}
+	if notes := deviceExperienceEvidenceFor([]protocol.DeviceEvidenceSession{{Record: record("Android", 0, "", "the screen recorder would not start")}}, "").VideoNotes; notes != nil {
+		t.Fatalf("Android notes %q", notes)
+	}
+	view := buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: &RunArchiveDeviceExperience{Devices: []DeviceExperienceDevice{{Name: "Store iPad", Started: true, Steps: 1, Evidence: evidence}}}})
+	for _, want := range []string{"Store iPad: 3 screen recordings were taken on it.", "Store iPad: " + lost + "."} {
+		if !slices.Contains(view.Notes, want) {
+			t.Errorf("the report's notes %q lack %q", view.Notes, want)
+		}
+	}
+}
+
 // R3-UI-1: a device's evidence file names with " and N more" fit one
 // report builder table cell whole, with real artifact names.
 func TestDeviceExperienceFilesFitACell(t *testing.T) {

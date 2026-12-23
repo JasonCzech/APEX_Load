@@ -327,6 +327,29 @@ func TestDeviceEntryEvidence(t *testing.T) {
 	}
 }
 
+// A record carries an iPad's video facts through its evidence; one without
+// any is as it was.
+func TestRecordCarriesTheVideoFacts(t *testing.T) {
+	record := DescribeDevice(map[string]any{"platformName": "iOS", "platformVersion": "26.1"})
+	record.Provider = Local
+	for _, key := range []string{"video_recordings", "video_cleanup"} {
+		if _, written := record.Evidence()[key]; written {
+			t.Fatalf("a record without video has %s", key)
+		}
+	}
+	recorded := record
+	recorded.VideoRecordings, recorded.VideoCleanUp = 3, "video lost, clean-up needed on the iPad: the recording was not found on it"
+	if back, ok := RecordFromEvidence(recorded.Evidence()); !ok || !back.Equal(recorded) || back.VideoRecordings != 3 || recorded.Equal(record) {
+		t.Fatalf("back = %#v, %v", back, ok)
+	}
+	// As JSON brings it back, and as nobody wrote it.
+	for count, want := range map[any]int{float64(3): 3, float64(-1): 0, 1.5: 0} {
+		if back, ok := RecordFromEvidence(map[string]any{"provider": "local", "video_recordings": count}); !ok || back.VideoRecordings != want {
+			t.Errorf("%v recordings = %d, %v; want %d", count, back.VideoRecordings, ok, want)
+		}
+	}
+}
+
 // A record carries its list position through its evidence; a listless one
 // has none, and its evidence is as it was.
 func TestRecordCarriesTheDeviceIndex(t *testing.T) {

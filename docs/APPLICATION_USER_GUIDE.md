@@ -1859,7 +1859,7 @@ video of each device session in the run archive.
 
 - **How it is recorded.** Appium records the screen in segments of
   **Video segment length** seconds (`video_segment_seconds`, 120 by default,
-  10 to 170). A segment is cut between steps, also during a long think time
+  60 on an iPad of your own Appium server, 10 to 170). A segment is cut between steps, also during a long think time
   when no step is running, and the cut is never part of a step's time. Each
   segment lists the steps it shows and when each one starts in the video
   (to within the small error the session list gives), and failed steps are
@@ -1879,6 +1879,18 @@ video of each device session in the run archive.
   still being copied off the device (counted as stopped with the run); the
   device session is still closed, but sessions lost earlier in the run are
   not retried.
+- **An iPad on your own Appium server.** Apple's own screen recorder records it, at 10
+  frames a second. The Mac does not need ffmpeg. A real iPad needs iPadOS 18 or newer and
+  a root tunnel on its Mac: see **Video of a held iPad** under [Held iPads](#held-ipads).
+  Without them the steps run as usual, and the session says why it has no video. At the
+  end of a run, also a run that is stopped hard, APEX takes up to 15 seconds more to stop
+  the recording, so that the iPad does not go on recording. A step's place in the video
+  can be off by half the time that the start of the recording took, plus one frame. That
+  was about 0.2 seconds on a simulator. The first start on a real iPad can take longer.
+  The session list gives the value for each segment.
+- **Everything on the screen is recorded.** That includes notifications and what you type
+  by hand, for example when you sign in. APEX cannot recognize a secret that it did not
+  type itself. Use synthetic data and a test account.
 - **Where to find it.** The run report's **Device** area shows it (see
   the run report areas below). Through the API, `GET
   /api/v1/tests/{id}/archive/device/sessions` lists each session's
@@ -2333,6 +2345,38 @@ orientation, each only when known.
 - APEX does not write the iPad's udid, serial number or name into a result, only the
   6-character device tag. What the app itself shows or logs can still hold them, in a
   screenshot or a video for example: see **Where a udid is shown** below.
+
+**Video of a held iPad.** Turn on **Record the device screen** in the script's Appium
+settings (see **Device video and screenshots** under
+[Measuring A Real Device Under Load](#measuring-a-real-device-under-load)). It was checked on a simulated iPad only, never on
+a real one. A simulator needs none of the steps below.
+
+1. The iPad needs iPadOS 18 or newer.
+2. The Mac needs a tunnel to the iPad, made with administrator rights. Connect the iPads,
+   open a second Terminal window on the Mac and run
+   `sudo appium driver run xcuitest tunnel-creation`. Leave it running for the whole run.
+   Start it before the run: Appium looks for it once in each session.
+3. Do not start Appium with an option that allows the feature `xctest_screen_record`,
+   although Appium's own message proposes it. With it Appium also records without the
+   tunnel, but then it leaves every recording on the iPad and says so only in its own log.
+   APEX cannot see that.
+4. Use synthetic data and a test account. The video shows everything on the screen, also
+   notifications and the sign-in screen while you sign in by hand.
+
+- **It may slow the iPad.** Nobody has compared step times with and without video on a real
+  iPad yet. Do that on yours before you trust times that were measured with video on, and
+  never compare a run with video with one without.
+- **No video.** When the tunnel is missing or the iPadOS version is too old, APEX asks once
+  in each session and then goes on without video. The run report says why.
+- **"Video lost, clean-up needed on the iPad".** A recording could not be stopped or
+  fetched, for example because the tunnel or WebDriverAgent stopped. The recording may
+  still be on the iPad, where it takes space and shows what was on the screen. The report
+  names the reason, and the session says how many recordings it took. With the tunnel
+  running and no test on the iPad, `appium driver run xcuitest cleanup-videos -- --udid`
+  followed by the udid deletes the recordings that Xcode's test tools left on that iPad,
+  not only those of APEX. Add `--dry-run` to see them first.
+- **A recording from an earlier run** that still runs is stopped and thrown away before the
+  first new one starts.
 
 **What a simulator can and cannot show.** It is good for writing and checking a script:
 its steps, its `ready` elements and how the results look. It cannot show how fast the iPad

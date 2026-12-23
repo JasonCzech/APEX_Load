@@ -17302,6 +17302,13 @@ paths:
                             type: string
                           thermal_start:
                             type: string
+                          video_cleanup:
+                            type: string
+                          video_recordings:
+                            type: integer
+                            format: int64
+                          video_unavailable:
+                            type: string
                           vuser_id:
                             type: integer
                             format: int64
@@ -576033,6 +576040,10 @@ paths:
                                   format: int64
                                 unavailable:
                                   type: string
+                                video_notes:
+                                  type: array
+                                  items:
+                                    type: string
                                 videos:
                                   type: integer
                                   format: int64
@@ -576442,6 +576453,13 @@ paths:
                         thermal_end:
                           type: string
                         thermal_start:
+                          type: string
+                        video_cleanup:
+                          type: string
+                        video_recordings:
+                          type: integer
+                          format: int64
+                        video_unavailable:
                           type: string
                         vuser_id:
                           type: integer

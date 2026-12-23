@@ -1,0 +1,888 @@
+package appium
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	"github.com/jasonczech/apexload/pkg/protocol"
+)
+
+// fakeRecorder is WebDriverAgent's screen recorder. It belongs to the
+// device, not to the session.
+type fakeRecorder struct {
+	// running is a recording in progress; files counts the recordings on the
+	// device, that one included.
+	running bool
+	files   int
+	// survives keeps it running through a new session.
+	survives bool
+	sessions int
+	// startError refuses each start; startLost starts and drops the answer.
+	startError string
+	startLost  bool
+	// stopErrors are what the next stops answer.
+	stopErrors []fakeStopError
+	// startHold and stopHold are how long a command takes. The fake answers
+	// one command at a time, as the driver does.
+	startHold, stopHold time.Duration
+	// stopEntered is closed when a stop begins; stopRelease lets it end.
+	stopEntered, stopRelease chan struct{}
+	video                    []byte
+	fps                      any
+	// log is the recorder commands and the steps' in order; spans are when
+	// the recorder commands ran.
+	log   []string
+	spans [][2]time.Time
+}
+
+// fakeStopError is a stop that fails: runs leaves the recording running,
+// else it stops and its file stays.
+type fakeStopError struct {
+	message string
+	runs    bool
+}
+
+const (
+	noRecordingText = "There is no active screen recording. Did you start one beforehand?"
+	insecureText    = "Potentially insecure feature 'xctest_screen_record' has not been enabled. If you want to enable this feature and accept the security ramifications, please do so by following the documented instructions"
+	tunnelGoneText  = "No tunnel found for device " + realUDID + ". Please run the tunnel creation script first"
+	notFoundText    = "Unable to locate XCTest screen recording identified by 'AAAABBBB-1111-4222-8333-0123456789AB' for the device " + realUDID
+	stopLateText    = "Did not receive a reply to stop screen recording within 20 seconds"
+)
+
+// quickTime is a clip as XCTest writes it.
+func quickTime(size int) []byte {
+	out := fakeMP4(size)
+	copy(out[8:], "qt  ")
+	return out
+}
+
+func (f *fakeAppium) answerRecorder(script string, body map[string]any, reply func(int, any)) bool {
+	r := &f.xcui.recorder
+	if f.sessions != r.sessions {
+		// A new session ends the old one, and its recording.
+		r.sessions = f.sessions
+		r.running = r.running && r.survives
+	}
+	name := map[string]string{"mobile: getXCTestScreenRecordingInfo": "info", "mobile: startXCTestScreenRecording": "start", "mobile: stopXCTestScreenRecording": "stop"}[script]
+	if name == "" {
+		if script == "mobile: swipe" || script == "mobile: type" {
+			r.log = append(r.log, "step")
+		}
+		return false
+	}
+	r.log = append(r.log, name)
+	span := len(r.spans)
+	r.spans = append(r.spans, [2]time.Time{time.Now()})
+	defer func() { r.spans[span][1] = time.Now() }()
+	fail := func(message string) {
+		reply(500, map[string]any{"error": "unknown error", "message": message})
+	}
+	info := map[string]any{"startedAt": 1766500000.5, "fps": 10, "codec": 0, "uuid": "AAAABBBB-1111-4222-8333-0123456789AB"}
+	switch name {
+	case "info":
+		if !r.running {
+			reply(200, nil)
+			return true
+		}
+		reply(200, info)
+	case "start":
+		args, _ := body["args"].([]any)
+		options, _ := args[0].(map[string]any)
+		r.fps = options["fps"]
+		time.Sleep(r.startHold)
+		if r.startError != "" {
+			fail(r.startError)
+			return true
+		}
+		if !r.running {
+			r.running = true
+			r.files++
+		}
+		if r.startLost {
+			r.startLost = false
+			fail("Could not proxy command to the remote server. Original error: socket hang up")
+			return true
+		}
+		reply(200, info)
+	case "stop":
+		if r.stopEntered != nil {
+			close(r.stopEntered)
+			r.stopEntered = nil
+			<-r.stopRelease
+		}
+		time.Sleep(r.stopHold)
+		if !r.running {
+			fail(noRecordingText)
+			return true
+		}
+		if len(r.stopErrors) > 0 {
+			failure := r.stopErrors[0]
+			r.stopErrors = r.stopErrors[1:]
+			r.running = failure.runs
+			fail(failure.message)
+			return true
+		}
+		r.running = false
+		r.files--
+		video := r.video
+		if video == nil {
+			video = quickTime(2048)
+		}
+		info["payload"] = base64.StdEncoding.EncodeToString(video)
+		reply(200, info)
+	}
+	return true
+}
+
+func (f *fakeAppium) recorderLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.xcui.recorder.log)
+}
+
+func (f *fakeAppium) onRecorder(change func(*fakeRecorder)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(&f.xcui.recorder)
+}
+
+func countLog(log []string, name string) int {
+	count := 0
+	for _, entry := range log {
+		if entry == name {
+			count++
+		}
+	}
+	return count
+}
+
+// heldIPad is a fake that says it is a real iPad.
+func heldIPad() *fakeAppium {
+	return &fakeAppium{xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{realInfo(0)}, width: 820, height: 1180, orientation: "PORTRAIT"}}}
+}
+
+// startVideoIPad starts an iPad with video on.
+func startVideoIPad(t *testing.T, fake *fakeAppium, extra map[string]any) *Appium {
+	t.Helper()
+	config := local(map[string]any{"appium_evidence_video": true})
+	for key, value := range extra {
+		config[key] = value
+	}
+	return startBoundDevice(t, fake, withUDID(realUDID), nil, config)
+}
+
+// evidenceTexts fails when an artifact or record names the device.
+func evidenceTexts(t *testing.T, device *Appium, artifacts []protocol.DeviceArtifact) {
+	t.Helper()
+	noDeviceText(t, "the session record", device.record.Evidence())
+	for _, artifact := range artifacts {
+		noDeviceText(t, "an artifact's session", artifact.Session)
+	}
+}
+
+// finishTeardown tears the device down and returns what it handed off.
+func finishTeardown(t *testing.T, device *Appium, ctx context.Context) []protocol.DeviceArtifact {
+	t.Helper()
+	if err := device.Teardown(ctx); err != nil {
+		t.Fatalf("teardown: %v", err)
+	}
+	return takeArtifacts(t, device)
+}
+
+func TestIOSVideoUsesXCTestRecorder(t *testing.T) {
+	for _, provider := range []string{"local", "generic"} {
+		fake := heldIPad()
+		device := startVideoIPad(t, fake, map[string]any{"appium_provider": provider})
+		if device.evidence.segment != time.Minute {
+			t.Fatalf("%s: a segment is %v long, want 1m", provider, device.evidence.segment)
+		}
+		before := time.Now()
+		if result := run(t, device, quickStep); !result.Success || !result.DevicePixelsSafe {
+			t.Fatalf("%s: step %+v", provider, result)
+		}
+		device.evidence.segment = time.Nanosecond
+		run(t, device, quickStep)
+		artifacts := takeArtifacts(t, device)
+		if want := []string{"info", "start", "step", "stop", "start", "step", "stop"}; !slices.Equal(fake.recorderLog(), want) {
+			t.Fatalf("%s: commands %v, want %v", provider, fake.recorderLog(), want)
+		}
+		if fake.xcui.recorder.fps != float64(10) || fake.recordStarts != 0 || fake.recordStops != 0 {
+			t.Fatalf("%s: fps %v; Appium's own recorder: %d starts, %d stops", provider, fake.xcui.recorder.fps, fake.recordStarts, fake.recordStops)
+		}
+		videos := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)
+		if len(videos) != 2 || len(omittedReasons(artifacts, protocol.ArtifactDeviceVideo)) != 0 {
+			t.Fatalf("%s: artifacts %+v", provider, artifacts)
+		}
+		for i, video := range videos {
+			data, err := os.ReadFile(video.Path)
+			if err != nil || !bytes.Equal(data, quickTime(2048)) || video.ContentType != "video/mp4" || video.Partial {
+				t.Fatalf("%s: clip %d: %v, %d bytes, %+v", provider, i, err, len(data), video)
+			}
+			if len(video.Index) != 1 || video.Index[0].Step != i+1 || video.IndexErrorMs < iosFrameMs || video.StartedAt.After(time.Now()) || video.StartedAt.Before(before.Add(-time.Minute)) {
+				t.Fatalf("%s: clip %d is placed at %v (%d ms), index %+v", provider, i, video.StartedAt, video.IndexErrorMs, video.Index)
+			}
+		}
+		if got := videos[1].Session["video_recordings"]; got != 2 || device.record.VideoRecordings != 2 || device.record.VideoCleanUp != "" {
+			t.Fatalf("%s: the record counts %v and %d recordings, clean-up %q", provider, got, device.record.VideoRecordings, device.record.VideoCleanUp)
+		}
+		evidenceTexts(t, device, artifacts)
+	}
+}
+
+func TestIOSVideoSegmentLength(t *testing.T) {
+	for seconds, want := range map[float64]time.Duration{0: DefaultIOSVideoSegment, 5: MinVideoSegment, 90: 90 * time.Second, 120: 2 * time.Minute, 600: MaxVideoSegment} {
+		if got := parseDeviceEvidence(map[string]any{"appium_evidence_video_segment_seconds": seconds}, true).segment; got != want {
+			t.Errorf("%v s: segment %v, want %v", seconds, got, want)
+		}
+	}
+}
+
+func TestStreamingPayloadInsideObject(t *testing.T) {
+	video := quickTime(1<<20 + 5)
+	payload := `"payload":"` + strings.ReplaceAll(base64.StdEncoding.EncodeToString(video), "/", `\/`) + `"`
+	const before, after = `"startedAt":1766500000.5,"nested":{"payload":"AAAA","list":[1,"]"]}`, `"uuid":"A-1","codec":0,"none":null`
+	for name, tc := range map[string]struct {
+		body    string
+		limit   int64
+		kept    bool
+		stopped bool
+		failure string
+	}{
+		"payload last":              {body: `{"value":{` + before + `,` + payload + `}}`, kept: true, stopped: true},
+		"payload first":             {body: `{"value":{` + payload + `,` + after + `},"sessionId":"s1"}`, kept: true, stopped: true},
+		"payload in the middle":     {body: `{ "sessionId" : "s1", "value" : { ` + before + ` , ` + payload + ` , ` + after + ` } }`, kept: true, stopped: true},
+		"over the limit":            {body: `{"value":{` + payload + `}}`, limit: 1 << 19, stopped: true, failure: errStreamLimit.Error()},
+		"an error object":           {body: `{"value":{"error":"unknown error","message":"` + noRecordingText + `","stacktrace":""}}`, failure: noRecordingText},
+		"an error beside a payload": {body: `{"value":{` + payload + `,"error":"unknown error","message":"no clip"}}`, failure: "no clip"},
+		"no payload":                {body: `{"value":{` + before + `}}`, stopped: true, failure: "no base64 value"},
+		"a payload that is no text": {body: `{"value":{"payload":{"a":1}}}`, stopped: true, failure: "no base64 value"},
+		"a string for the value":    {body: `{"value":"AAAA"}`, stopped: true, failure: "no base64 value"},
+		"null":                      {body: `{"value":null}`, stopped: true, failure: "no base64 value"},
+		"cut off":                   {body: `{"value":{` + payload[:len(payload)/2], stopped: true, failure: "read the streamed answer"},
+		"not base64":                {body: `{"value":{"payload":"%%%%"}}`, stopped: true, failure: "not base64"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, tc.body) }))
+			defer server.Close()
+			driver, err := newWebDriver(server.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			limit := tc.limit
+			if limit == 0 {
+				limit = int64(len(video))
+			}
+			var out bytes.Buffer
+			written, err := driver.stopXCTestRecording(context.Background(), "s1", &out, limit)
+			if tc.kept && (err != nil || written != int64(len(video)) || !bytes.Equal(out.Bytes(), video)) {
+				t.Fatalf("streamed %d bytes, error %v", written, err)
+			}
+			if !tc.kept && (err == nil || !strings.Contains(err.Error(), tc.failure)) {
+				t.Fatalf("error %v, want %q", err, tc.failure)
+			}
+			if streamAnswered(err) != tc.stopped {
+				t.Fatalf("stopped %v, want %v (%v)", streamAnswered(err), tc.stopped, err)
+			}
+			if int64(out.Len()) > limit {
+				t.Fatalf("%d bytes written past a limit of %d", out.Len(), limit)
+			}
+		})
+	}
+}
+
+func TestLeftoverRecordingIsStoppedFirst(t *testing.T) {
+	fake := heldIPad()
+	fake.xcui.recorder = fakeRecorder{running: true, files: 1, survives: true}
+	device := startVideoIPad(t, fake, nil)
+	run(t, device, quickStep)
+	artifacts := finishTeardown(t, device, context.Background())
+	if want := []string{"info", "stop", "start", "step", "stop"}; !slices.Equal(fake.recorderLog(), want) {
+		t.Fatalf("commands %v, want %v", fake.recorderLog(), want)
+	}
+	if len(keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)) != 1 || len(omittedReasons(artifacts, protocol.ArtifactDeviceVideo)) != 0 || device.record.VideoRecordings != 1 {
+		t.Fatalf("the leftover was kept or counted: %d recordings, %+v", device.record.VideoRecordings, artifacts)
+	}
+	if fake.xcui.recorder.files != 0 {
+		t.Fatalf("%d files left on the iPad", fake.xcui.recorder.files)
+	}
+}
+
+// A leftover that will not go away is said, and nothing is recorded over it.
+func TestLeftoverRecordingThatStaysIsReported(t *testing.T) {
+	fake := heldIPad()
+	fake.xcui.recorder = fakeRecorder{running: true, files: 1, survives: true}
+	for range 20 {
+		fake.xcui.recorder.stopErrors = append(fake.xcui.recorder.stopErrors, fakeStopError{message: "the recorder is busy", runs: true})
+	}
+	device := startVideoIPad(t, fake, nil)
+	device.evidence.segment = time.Nanosecond
+	for range 3 {
+		if result := run(t, device, quickStep); !result.Success {
+			t.Fatalf("a recorder that fails failed the step: %s", result.ErrorMessage)
+		}
+	}
+	artifacts := finishTeardown(t, device, context.Background())
+	if countLog(fake.recorderLog(), "start") != 0 {
+		t.Fatalf("a recording was started over the leftover: %v", fake.recorderLog())
+	}
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Contains(reasons, protocol.DeviceEvidenceOmittedCleanUp) || device.record.VideoUnavailable != videoStopsFailed || !strings.HasPrefix(device.record.VideoCleanUp, videoCleanUpPrefix) {
+		t.Fatalf("omissions %v, record %+v", reasons, device.record.Evidence())
+	}
+}
+
+func TestIOSVideoReasonNamesTunnel(t *testing.T) {
+	for name, tc := range map[string]struct{ answer, reason string }{
+		"no tunnel, no iPadOS 18 or no package": {insecureText, videoNeedsTunnel},
+		"iPadOS below 17":                       {"The current OS runtime does not support screen recording. This API requires an iOS 17+ runtime", videoNeedsNewerOS},
+		"a device that cannot":                  {"Your device does not support screen recording", videoNeedsNewerOS},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := heldIPad()
+			fake.xcui.recorder.startError = tc.answer
+			device := startVideoIPad(t, fake, nil)
+			device.evidence.segment = time.Nanosecond
+			for range 4 {
+				if result := run(t, device, quickStep); !result.Success {
+					t.Fatalf("a refused recording failed the step: %s", result.ErrorMessage)
+				}
+			}
+			artifacts := finishTeardown(t, device, context.Background())
+			if starts := countLog(fake.recorderLog(), "start"); starts != 1 {
+				t.Fatalf("%d starts for a reason that lasts, want 1", starts)
+			}
+			if device.record.VideoUnavailable != tc.reason || device.record.VideoCleanUp != "" || device.record.VideoRecordings != 0 {
+				t.Fatalf("record %+v", device.record.Evidence())
+			}
+			if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedRecordingFailed}) || artifacts[0].Session["video_unavailable"] != tc.reason {
+				t.Fatalf("omissions %v, session %v", reasons, artifacts[0].Session)
+			}
+		})
+	}
+	if !strings.Contains(videoNeedsTunnel, "sudo appium driver run xcuitest tunnel-creation") || !strings.Contains(videoNeedsTunnel, "iPadOS 18") {
+		t.Fatalf("reason %q", videoNeedsTunnel)
+	}
+	if got := videoFault(&webdriverError{status: 405, code: "unknown method", message: "Unknown mobile command"}); got != videoNeedsDriver {
+		t.Fatalf("an old driver = %q", got)
+	}
+}
+
+// Every text fits the record's bound, is plain, and never names the option
+// that leaves files on the iPad.
+func TestIOSVideoTexts(t *testing.T) {
+	texts := []string{videoNeedsTunnel, videoNeedsNewerOS, videoNeedsDriver, videoStopsFailed,
+		videoCleanUpPrefix + "the iPad did not answer the start of a recording, and may have started one"}
+	for _, message := range []string{tunnelGoneText, noRecordingText, notFoundText, stopLateText, wdaRefused, "something else"} {
+		texts = append(texts, videoCleanUpPrefix+stopFault(&webdriverError{status: 500, code: "unknown error", message: message}))
+	}
+	for _, err := range []error{context.DeadlineExceeded, errSessionEnded} {
+		texts = append(texts, videoCleanUpPrefix+stopFault(err))
+	}
+	for _, text := range texts {
+		if n := utf8.RuneCountInString(text); n > 240 || strings.ContainsAny(text, "\u2014;") || strings.Contains(text, "insecure") || strings.Contains(text, "xctest_screen_record") {
+			t.Errorf("text (%d characters): %s", n, text)
+		}
+		noDeviceText(t, "a reason", text)
+	}
+}
+
+func TestIOSVideoPullFailureIsReported(t *testing.T) {
+	for name, tc := range map[string]struct {
+		failure     fakeStopError
+		reason, why string
+		unavailable string
+	}{
+		"the tunnel is gone":    {fakeStopError{message: tunnelGoneText}, protocol.DeviceEvidenceOmittedCleanUp, "root tunnel", videoNeedsTunnel},
+		"no such file":          {fakeStopError{message: notFoundText}, protocol.DeviceEvidenceOmittedCleanUp, "not found", ""},
+		"the iPad is late":      {fakeStopError{message: stopLateText}, protocol.DeviceEvidenceOmittedCleanUp, "in time", ""},
+		"another error":         {fakeStopError{message: "boom"}, protocol.DeviceEvidenceOmittedCleanUp, "Appium's log says why", ""},
+		"it runs on, then ends": {fakeStopError{message: "boom", runs: true}, protocol.DeviceEvidenceOmittedRecordingFailed, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := heldIPad()
+			device := startVideoIPad(t, fake, nil)
+			fake.onRecorder(func(r *fakeRecorder) { r.stopErrors = []fakeStopError{tc.failure} })
+			device.evidence.segment = time.Nanosecond
+			result := run(t, device, quickStep)
+			if !result.Success || device.lost {
+				t.Fatalf("a failed stop failed the step: %+v", result)
+			}
+			starts := countLog(fake.recorderLog(), "start")
+			if tc.unavailable != "" && starts != 1 || tc.unavailable == "" && starts != 2 {
+				t.Fatalf("%d starts after the failed stop: %v", starts, fake.recorderLog())
+			}
+			run(t, device, quickStep)
+			artifacts := finishTeardown(t, device, context.Background())
+			reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo)
+			if !slices.Equal(reasons, []string{tc.reason}) || device.record.VideoUnavailable != tc.unavailable {
+				t.Fatalf("omissions %v, record %+v", reasons, device.record.Evidence())
+			}
+			if text := device.record.VideoCleanUp; tc.why == "" && text != "" || tc.why != "" && (!strings.HasPrefix(text, videoCleanUpPrefix) || !strings.Contains(text, tc.why)) {
+				t.Fatalf("clean-up text %q, want one about %q", text, tc.why)
+			}
+			if tc.why == "" && fake.xcui.recorder.files != 0 {
+				t.Fatalf("%d files left", fake.xcui.recorder.files)
+			}
+			evidenceTexts(t, device, artifacts)
+		})
+	}
+}
+
+// The first reason stays, and a recorder that keeps failing is left alone.
+func TestIOSVideoCleanUpIsSaidOnce(t *testing.T) {
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, nil)
+	fake.onRecorder(func(r *fakeRecorder) {
+		r.stopErrors = []fakeStopError{{message: notFoundText}, {message: "boom"}, {message: "boom"}, {message: "boom"}}
+	})
+	device.evidence.segment = time.Nanosecond
+	said := map[any]bool{}
+	for range 6 {
+		result := run(t, device, quickStep)
+		if record, _ := result.ProtocolEvidence[deviceprovider.EvidenceKey].(map[string]any); record["video_cleanup"] != nil {
+			said[record["video_cleanup"]] = true
+		}
+	}
+	if starts := countLog(fake.recorderLog(), "start"); starts != maxStopFailures {
+		t.Fatalf("%d recordings after stops that kept failing", starts)
+	}
+	if !strings.Contains(device.record.VideoCleanUp, "not found") || device.record.VideoUnavailable != videoStopsFailed || len(said) != 1 {
+		t.Fatalf("record %+v, said %v", device.record.Evidence(), said)
+	}
+}
+
+func TestIOSVideoStoppedBeforeSessionDelete(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		step protocol.Action
+		hard bool
+	}{
+		"a normal end":    {ctx: context.Background(), step: quickStep},
+		"a failed step":   {ctx: context.Background(), step: protocol.Action{Name: "Missing", Type: "appium_execute"}},
+		"a cancelled end": {ctx: cancelled, step: quickStep},
+		"a hard stop":     {ctx: cancelled, step: quickStep, hard: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := heldIPad()
+			device := startVideoIPad(t, fake, nil)
+			run(t, device, tc.step)
+			if tc.hard {
+				device.BindRunHardStop(cancelled)
+			}
+			device.FinishDeviceArtifacts(tc.ctx)
+			artifacts := finishTeardown(t, device, tc.ctx)
+			fake.mu.Lock()
+			commands, running, files := slices.Clone(fake.commands), fake.xcui.recorder.running, fake.xcui.recorder.files
+			fake.mu.Unlock()
+			stop, deleted := -1, commandIndex(commands, "DELETE /session/s1", 0)
+			for i, command := range commands {
+				if strings.HasSuffix(command, "/execute/sync") {
+					stop = i
+				}
+			}
+			if log := fake.recorderLog(); log[len(log)-1] != "stop" || deleted < 0 || stop > deleted {
+				t.Fatalf("recorder %v, commands %v", log, commands)
+			}
+			if running || files != 0 {
+				t.Fatalf("the iPad records: %v, files %d", running, files)
+			}
+			if len(keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)) != 1 || device.record.VideoCleanUp != "" {
+				t.Fatalf("artifacts %+v", artifacts)
+			}
+		})
+	}
+}
+
+// overlaps reports a recorder command that ran inside the step's time.
+func (f *fakeAppium) overlaps(result *protocol.Result) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	end := result.StartTime.Add(result.Duration)
+	for _, span := range f.xcui.recorder.spans {
+		if span[0].Before(end) && (span[1].IsZero() || span[1].After(result.StartTime)) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestIOSVideoIsLeftOutOfTheStep(t *testing.T) {
+	fake := heldIPad()
+	fake.xcui.recorder = fakeRecorder{startHold: 100 * time.Millisecond, stopHold: 200 * time.Millisecond}
+	device := startVideoIPad(t, fake, nil)
+	device.evidence.segment = time.Nanosecond
+	for range 2 {
+		result := run(t, device, quickStep)
+		if fake.overlaps(result) {
+			t.Fatal("a recording command ran inside a step's time")
+		}
+		if result.ExcludedTime < 300*time.Millisecond {
+			t.Fatalf("only %v of a 300 ms cut was left out", result.ExcludedTime)
+		}
+	}
+}
+
+// A stop that outlives its wait still holds the driver. The next step's
+// command must not wait for it inside the step's time.
+func TestIOSVideoSlowStopDoesNotReachTheStep(t *testing.T) {
+	timeout := recordingCommandTimeout
+	t.Cleanup(func() { recordingCommandTimeout = timeout })
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, nil)
+	fake.onRecorder(func(r *fakeRecorder) { r.stopHold = 2500 * time.Millisecond })
+	device.evidence.segment = time.Nanosecond
+	recordingCommandTimeout = 2 * time.Second
+	result := run(t, device, quickStep)
+	recordingCommandTimeout = timeout
+	if !result.Success || fake.overlaps(result) {
+		t.Fatalf("the slow stop reached the step: %+v", result)
+	}
+	fake.onRecorder(func(r *fakeRecorder) { r.stopHold = 0 })
+	artifacts := finishTeardown(t, device, context.Background())
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); len(reasons) != 1 || reasons[0] != protocol.DeviceEvidenceOmittedCleanUp || !strings.Contains(device.record.VideoCleanUp, "in time") {
+		t.Fatalf("omissions %v, record %+v", reasons, device.record.Evidence())
+	}
+}
+
+func TestIOSVideoOverTheLimitNeedsNoCleanUp(t *testing.T) {
+	previous := segmentByteLimit
+	segmentByteLimit = 1 << 10
+	t.Cleanup(func() { segmentByteLimit = previous })
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, nil)
+	device.evidence.segment = time.Nanosecond
+	run(t, device, quickStep)
+	artifacts := finishTeardown(t, device, context.Background())
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedTooLarge, protocol.DeviceEvidenceOmittedTooLarge}) {
+		t.Fatalf("omissions %v", reasons)
+	}
+	if device.record.VideoCleanUp != "" || device.record.VideoUnavailable != "" || device.record.VideoRecordings != 2 {
+		t.Fatalf("record %+v", device.record.Evidence())
+	}
+}
+
+// A lost session's recording is looked for in the next one.
+func TestIOSVideoOfALostSession(t *testing.T) {
+	for name, tc := range map[string]struct {
+		survives bool
+		reason   string
+	}{
+		"the recording still runs": {true, protocol.DeviceEvidenceOmittedSessionLost},
+		"the recording is gone":    {false, protocol.DeviceEvidenceOmittedCleanUp},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := heldIPad()
+			fake.xcui.recorder.survives = tc.survives
+			device := startVideoIPad(t, fake, nil)
+			lost := device.evidence.recording
+			run(t, device, quickStep)
+			fake.mu.Lock()
+			fake.ended = true
+			fake.mu.Unlock()
+			run(t, device, quickStep)
+			if !device.lost {
+				t.Fatal("the session was not lost")
+			}
+			if err := device.RenewSession(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			run(t, device, quickStep)
+			artifacts := finishTeardown(t, device, context.Background())
+			var omitted []protocol.DeviceArtifact
+			for _, artifact := range artifacts {
+				if artifact.OmittedReason != "" {
+					omitted = append(omitted, artifact)
+				}
+			}
+			if len(omitted) != 1 || omitted[0].OmittedReason != tc.reason || omitted[0].Recording != lost {
+				t.Fatalf("omitted %+v", omitted)
+			}
+			if text, _ := omitted[0].Session["video_cleanup"].(string); (text != "") == tc.survives {
+				t.Fatalf("the lost session's record says %q", text)
+			}
+			if device.record.VideoCleanUp != "" || device.record.VideoRecordings != 1 || len(keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)) != 1 {
+				t.Fatalf("the new session: %+v", device.record.Evidence())
+			}
+		})
+	}
+}
+
+// WebDriverAgent dies during a clip: the step says so, and the video too.
+func TestIOSVideoWhenWebDriverAgentDies(t *testing.T) {
+	for _, renewed := range []bool{true, false} {
+		fake := heldIPad()
+		device := startVideoIPad(t, fake, nil)
+		fake.mu.Lock()
+		fake.xcui.app.wdaGone = true
+		fake.mu.Unlock()
+		if result := run(t, device, quickStep); result.Success {
+			t.Fatal("a step passed without WebDriverAgent")
+		}
+		if renewed {
+			if err := device.RenewSession(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		artifacts := finishTeardown(t, device, context.Background())
+		cleanUps := 0
+		for _, artifact := range artifacts {
+			if text, _ := artifact.Session["video_cleanup"].(string); artifact.OmittedReason == protocol.DeviceEvidenceOmittedCleanUp && strings.HasPrefix(text, videoCleanUpPrefix) {
+				cleanUps++
+			}
+		}
+		if cleanUps != 1 {
+			t.Fatalf("renewed %v: %d clean-ups said, want 1: %+v", renewed, cleanUps, artifacts)
+		}
+		evidenceTexts(t, device, artifacts)
+	}
+}
+
+// A session given up on is asked to stop the recording before it is deleted.
+func TestIOSVideoStoppedOnAnAbandonedSession(t *testing.T) {
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, nil)
+	device.abandoned = append(device.abandoned, device.session)
+	device.markSessionLost(errWDAStopped)
+	artifacts := finishTeardown(t, device, context.Background())
+	if log := fake.recorderLog(); log[len(log)-1] != "stop" || fake.xcui.recorder.files != 0 || fake.deletes == 0 {
+		t.Fatalf("commands %v, %d files, %d deletes", log, fake.xcui.recorder.files, fake.deletes)
+	}
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedSessionLost}) {
+		t.Fatalf("omissions %v", reasons)
+	}
+}
+
+// The answer of a start is lost, but the recording runs.
+func TestIOSVideoStartWithoutAnAnswer(t *testing.T) {
+	fake := heldIPad()
+	fake.xcui.recorder.startLost = true
+	device := startVideoIPad(t, fake, nil)
+	if want := []string{"info", "start", "info", "stop"}; !slices.Equal(fake.recorderLog(), want) || fake.xcui.recorder.files != 0 {
+		t.Fatalf("commands %v, want %v; %d files", fake.recorderLog(), want, fake.xcui.recorder.files)
+	}
+	device.evidence.retryAt = time.Time{}
+	run(t, device, quickStep)
+	artifacts := finishTeardown(t, device, context.Background())
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedRecordingFailed}) || len(keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)) != 1 || device.record.VideoCleanUp != "" {
+		t.Fatalf("artifacts %+v", artifacts)
+	}
+}
+
+// Typing is the step that sends the secret.
+var typeSecret = protocol.Action{Name: "Type", Type: "appium_execute", Params: map[string]any{"script": "mobile: type", "args": map[string]any{"text": "hunter2-pin"}}}
+
+func TestIOSVideoFollowsThePixelRule(t *testing.T) {
+	for name, failures := range map[string]int{"the stop works": 0, "the stop fails once": 1, "the stop keeps failing": 3} {
+		t.Run(name, func(t *testing.T) {
+			fake := heldIPad()
+			device := startProbedDevice(t, fake, ipad, "hunter2-pin", nil)
+			run(t, device, quickStep)
+			fake.onRecorder(func(r *fakeRecorder) {
+				for range failures {
+					r.stopErrors = append(r.stopErrors, fakeStopError{message: "boom", runs: true})
+				}
+			})
+			if result := run(t, device, typeSecret); result.DevicePixelsSafe {
+				t.Fatal("the typing step is pixels-safe")
+			}
+			log := fake.recorderLog()
+			if stop, typed := slices.Index(log, "stop"), len(log)-1; stop < 0 || log[typed] != "step" || stop > typed {
+				t.Fatalf("the recording was not stopped before the secret: %v", log)
+			}
+			if failures == 1 && fake.xcui.recorder.running {
+				t.Fatalf("the recording was not stopped at the second try: %v", log)
+			}
+			device.evidence.ios.retryAt = time.Time{}
+			run(t, device, quickStep)
+			artifacts := finishTeardown(t, device, context.Background())
+			videos := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)
+			if countLog(fake.recorderLog(), "start") != 1 || fake.xcui.recorder.running || fake.xcui.recorder.files != 0 {
+				t.Fatalf("commands %v, %d files", fake.recorderLog(), fake.xcui.recorder.files)
+			}
+			if failures > 0 && len(videos) != 0 {
+				t.Fatalf("a recording that saw the secret was kept: %+v", videos)
+			}
+			if failures == 0 && (len(videos) != 1 || videos[0].PartialReason != partialSecret || len(videos[0].Index) != 1) {
+				t.Fatalf("videos %+v", videos)
+			}
+		})
+	}
+}
+
+// Another device of the virtual user saw the secret: this clip has frames
+// from after it.
+func TestIOSVideoDroppedAfterAnotherDevicesSecret(t *testing.T) {
+	share := protocol.NewDeviceEvidenceShare()
+	fake := heldIPad()
+	device := startSharedProbedDevice(t, fake, ipad, "hunter2-pin", share, nil)
+	share.Withhold(protocol.DevicePixelsWithheldSecret)
+	run(t, device, quickStep)
+	artifacts := finishTeardown(t, device, context.Background())
+	if len(keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)) != 0 || !slices.Equal(omittedReasons(artifacts, protocol.ArtifactDeviceVideo), []string{protocol.DeviceEvidenceOmittedSecretWithheld}) || fake.xcui.recorder.files != 0 {
+		t.Fatalf("artifacts %+v, %d files", artifacts, fake.xcui.recorder.files)
+	}
+}
+
+// The run ends while the loop fetches a clip: the stop finishes, and the
+// session is deleted after it.
+func TestIOSVideoRunEndsDuringAPull(t *testing.T) {
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	fake.onRecorder(func(r *fakeRecorder) { r.stopEntered, r.stopRelease = entered, release })
+	device.busy.Lock()
+	device.evidence.segment = time.Nanosecond
+	device.busy.Unlock()
+	round, abort := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	device.busy.Lock()
+	go func() {
+		defer close(done)
+		artifacts, handoff, _ := device.guardedEvidenceRound(round, device.evidence)
+		deliver(artifacts, handoff)
+	}()
+	<-entered
+	abort()
+	close(release)
+	<-done
+	artifacts := finishTeardown(t, device, round)
+	if len(keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)) != 1 || fake.xcui.recorder.files != 0 || device.record.VideoCleanUp != "" {
+		t.Fatalf("artifacts %+v, %d files", artifacts, fake.xcui.recorder.files)
+	}
+}
+
+// A device that hangs at the end holds the teardown for a moment only.
+func TestIOSVideoHungStopAtTheEnd(t *testing.T) {
+	grace, last := recorderGrace, lastStopTimeout
+	recorderGrace, lastStopTimeout = 50*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { recorderGrace, lastStopTimeout = grace, last })
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	fake.onRecorder(func(r *fakeRecorder) { r.stopEntered, r.stopRelease = entered, release })
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	device.FinishDeviceArtifacts(cancelled)
+	close(release)
+	artifacts := finishTeardown(t, device, context.Background())
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); len(reasons) != 1 || reasons[0] != protocol.DeviceEvidenceOmittedCleanUp {
+		t.Fatalf("omissions %v", reasons)
+	}
+}
+
+// A session that gets no teardown stops its recording all the same.
+func TestIOSVideoStoppedWhenAbandoned(t *testing.T) {
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, nil)
+	collected, _ := collectors.Load(device)
+	device.AbandonDeviceArtifacts()
+	if fake.xcui.recorder.running || fake.xcui.recorder.files != 0 {
+		t.Fatalf("the iPad records: %v, %d files", fake.xcui.recorder.running, fake.xcui.recorder.files)
+	}
+	if reasons := omittedReasons(collected.(*collector).take(), protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedRunStopped}) {
+		t.Fatalf("omissions %v", reasons)
+	}
+}
+
+// The app crashes and is started again: the screen is recorded through it.
+func TestIOSVideoGoesOnThroughACrash(t *testing.T) {
+	fake := heldIPad()
+	fake.looks = 3
+	device := startVideoIPad(t, fake, map[string]any{"appium_app_id": shopApp})
+	fake.mu.Lock()
+	fake.xcui.app.crashOnTap = true
+	fake.mu.Unlock()
+	run(t, device, protocol.Action{Type: "appium_tap", Target: "Search"})
+	run(t, device, quickStep)
+	artifacts := finishTeardown(t, device, context.Background())
+	videos := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)
+	if countLog(fake.recorderLog(), "start") != 1 || len(videos) != 1 || len(videos[0].Index) != 2 {
+		t.Fatalf("commands %v, videos %+v", fake.recorderLog(), videos)
+	}
+}
+
+// iPads and an Android device in one run each use their own recorder.
+func TestIOSVideoBesideAndroid(t *testing.T) {
+	fakes := []*fakeAppium{heldIPad(), heldIPad(), {}}
+	var devices []*Appium
+	for i, fake := range fakes {
+		if i < 2 {
+			udid := fmt.Sprintf("00008103-001A2B3C4D5E6F7%d", i)
+			info := realInfo(0)
+			info["uuid"] = udid
+			info["lockdownInfo"].(map[string]any)["UniqueDeviceID"] = udid
+			fake.xcui.device.infos = []map[string]any{info}
+			devices = append(devices, startBoundDevice(t, fake, withUDID(udid), nil, local(map[string]any{"appium_evidence_video": true})))
+			continue
+		}
+		devices = append(devices, startBoundDevice(t, fake, androidTablet, nil, map[string]any{"appium_evidence_video": true}))
+	}
+	fakes[0].onRecorder(func(r *fakeRecorder) { r.stopErrors = []fakeStopError{{message: tunnelGoneText}} })
+	for i, device := range devices {
+		run(t, device, quickStep)
+		artifacts := finishTeardown(t, device, context.Background())
+		if kept := len(keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)); kept != min(i, 1) {
+			t.Fatalf("device %d kept %d clips: %+v", i, kept, artifacts)
+		}
+	}
+	android := fakes[2]
+	if len(android.recorderLog()) != 1 || android.recordStarts != 1 || android.recordStops != 1 || android.recordOptions["bitRate"] != fmt.Sprint(videoBitRate) || android.recordOptions["timeLimit"] != "180" || devices[2].record.VideoRecordings != 0 {
+		t.Fatalf("Android: %v, %d starts with %v", android.recorderLog(), android.recordStarts, android.recordOptions)
+	}
+}
+
+// Without an archive, or with video off, the recorder is not touched.
+func TestIOSVideoOffAsksNothing(t *testing.T) {
+	fake := heldIPad()
+	device := startBoundDevice(t, fake, withUDID(realUDID), nil, local(nil))
+	run(t, device, quickStep)
+	finishTeardown(t, device, context.Background())
+	if want := []string{"step"}; !slices.Equal(fake.recorderLog(), want) {
+		t.Fatalf("commands %v", fake.recorderLog())
+	}
+	noArchive := heldIPad()
+	device, err := startAppiumWith(t, noArchive, withUDID(realUDID), local(map[string]any{"appium_evidence_video": true, "appium_timing_settle": "none"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, device, quickStep)
+	if err := device.Teardown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"step"}; !slices.Equal(noArchive.recorderLog(), want) {
+		t.Fatalf("commands %v", noArchive.recorderLog())
+	}
+}
+
+// No scratch file can be made: the recording is stopped all the same.
+func TestIOSVideoStoppedWithoutAScratchFile(t *testing.T) {
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, nil)
+	t.Setenv("TMPDIR", t.TempDir()+"/missing")
+	device.evidence.dir, device.evidence.dirInfo = "", nil
+	artifacts := finishTeardown(t, device, context.Background())
+	if fake.xcui.recorder.running || fake.xcui.recorder.files != 0 || !slices.Equal(omittedReasons(artifacts, protocol.ArtifactDeviceVideo), []string{protocol.DeviceEvidenceOmittedRecordingFailed}) {
+		t.Fatalf("running %v, artifacts %+v", fake.xcui.recorder.running, artifacts)
+	}
+}
+
+func TestStreamAnswered(t *testing.T) {
+	if streamAnswered(errors.New("connection refused")) || streamAnswered(&webdriverError{status: 500, code: "unknown error"}) {
+		t.Fatal("a stop without a good answer counts as done")
+	}
+}

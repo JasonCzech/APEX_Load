@@ -146,7 +146,7 @@ func startRecordingDevice(t *testing.T, fake *fakeAppium, extra map[string]any) 
 	for key, value := range extra {
 		config[key] = value
 	}
-	return startBoundDevice(t, fake, ipad, nil, config)
+	return startBoundDevice(t, fake, androidTablet, nil, config)
 }
 
 func keptArtifacts(artifacts []protocol.DeviceArtifact, kind string) []protocol.DeviceArtifact {
@@ -473,7 +473,7 @@ func TestProviderVideoFetchedPerSessionAfterItEnds(t *testing.T) {
 	evidenceTestDefaults(t)
 	bindCollector(t, device, nil)
 	device.provider = source
-	if _, err := startAppiumOn(t, fake, device, ipad, map[string]any{"appium_timing_settle": "none", "appium_evidence_video": true}); err != nil {
+	if _, err := startAppiumOn(t, fake, device, androidTablet, map[string]any{"appium_timing_settle": "none", "appium_evidence_video": true}); err != nil {
 		t.Fatal(err)
 	}
 	device.provider = source
@@ -548,7 +548,7 @@ func TestProviderVideosAreAskedForInTurn(t *testing.T) {
 	providerVideoFetchTimeout, providerVideoPoll = 200*time.Millisecond, 10*time.Millisecond
 	t.Cleanup(func() { providerVideoFetchTimeout, providerVideoPoll = previousTimeout, previousPoll })
 	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
-	device := startBoundDevice(t, &fakeAppium{}, ipad, nil, map[string]any{"appium_evidence_video": true})
+	device := startBoundDevice(t, &fakeAppium{}, androidTablet, nil, map[string]any{"appium_evidence_video": true})
 	if err := device.Teardown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -718,7 +718,7 @@ func TestProviderVideoRefusalStopsTheNextFetch(t *testing.T) {
 	evidenceTestDefaults(t)
 	bindCollector(t, device, share)
 	device.provider = source
-	if _, err := startAppiumOn(t, fake, device, ipad, map[string]any{"appium_timing_settle": "none", "appium_evidence_video": true}); err != nil {
+	if _, err := startAppiumOn(t, fake, device, androidTablet, map[string]any{"appium_timing_settle": "none", "appium_evidence_video": true}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
@@ -815,7 +815,7 @@ func TestDeviceCloudFromInitToVideo(t *testing.T) {
 	lookupProvider, completeRecordRetry = func(string) (deviceprovider.Provider, error) { return cloud, nil }, 10*time.Millisecond
 	t.Cleanup(func() { lookupProvider, completeRecordRetry = previousLookup, previousRetry })
 	fake := &fakeAppium{}
-	device := startBoundDevice(t, fake, ipad, nil, map[string]any{"appium_evidence_video": true, "appium_provider_options": map[string]any{"device": "Galaxy"}})
+	device := startBoundDevice(t, fake, androidTablet, nil, map[string]any{"appium_evidence_video": true, "appium_provider_options": map[string]any{"device": "Galaxy"}})
 	if cloud.bound.Options["device"] != "Galaxy" || !cloud.bound.Video || cloud.bound.ServerURL == "" {
 		t.Fatalf("bound with %+v", cloud.bound)
 	}
@@ -895,7 +895,7 @@ func TestDeviceCloudVideoOverALimit(t *testing.T) {
 		want      string
 	}{{0, protocol.DeviceEvidenceOmittedTooLarge}, {segmentByteLimit / 2, protocol.DeviceEvidenceOmittedRunBytes}} {
 		share := protocol.NewDeviceEvidenceShare()
-		device := startBoundDevice(t, &fakeAppium{}, ipad, share, map[string]any{"appium_evidence_video": true})
+		device := startBoundDevice(t, &fakeAppium{}, androidTablet, share, map[string]any{"appium_evidence_video": true})
 		device.stopEvidenceLoop(context.Background())
 		takeArtifacts(t, device)
 		if tc.remaining > 0 && !share.Use(share.Remaining()-tc.remaining) {
@@ -1028,7 +1028,7 @@ func startSharedProbedDevice(t *testing.T, fake *fakeAppium, capabilities map[st
 
 func TestHubOnlySecretDoesNotWithholdPixels(t *testing.T) {
 	fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
-	capabilities := map[string]any{"platformName": "iOS", "bstack:options": map[string]any{"userName": "cloud-user", "accessKey": "hub-s3cret"}}
+	capabilities := map[string]any{"platformName": "Android", "bstack:options": map[string]any{"userName": "cloud-user", "accessKey": "hub-s3cret"}}
 	device := startProbedDevice(t, fake, capabilities, "hub-s3cret", nil)
 	result := run(t, device, protocol.Action{Type: "appium_screenshot"})
 	if !result.DevicePixelsSafe || device.record.PixelsWithheld != "" {
@@ -1074,7 +1074,7 @@ func TestSecretInTheDeviceEntryKeepsPixels(t *testing.T) {
 // validation, is clamped, so a run's video is never cut into 1 s pieces.
 func TestVideoSegmentLengthIsClamped(t *testing.T) {
 	for seconds, want := range map[float64]time.Duration{0: DefaultVideoSegment, 1: MinVideoSegment, 9: MinVideoSegment, 10: MinVideoSegment, 60: time.Minute, 170: MaxVideoSegment, 600: MaxVideoSegment} {
-		if got := parseDeviceEvidence(map[string]any{"appium_evidence_video_segment_seconds": seconds}).segment; got != want {
+		if got := parseDeviceEvidence(map[string]any{"appium_evidence_video_segment_seconds": seconds}, false).segment; got != want {
 			t.Errorf("%v s: segment %v, want %v", seconds, got, want)
 		}
 	}
@@ -1107,7 +1107,7 @@ func TestUnlockKeySecretWithholdsPixels(t *testing.T) {
 
 func TestSecretTypedOnDeviceWithholdsPixelsFromThatStep(t *testing.T) {
 	fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
-	device := startProbedDevice(t, fake, ipad, "hunter2-pin", nil)
+	device := startProbedDevice(t, fake, androidTablet, "hunter2-pin", nil)
 	before := run(t, device, protocol.Action{Name: "Before", Type: "appium_screenshot"})
 	typed := run(t, device, protocol.Action{Name: "PIN", Type: "appium_type", Target: "Search", Value: "hunter2-pin"})
 	after := run(t, device, protocol.Action{Name: "After", Type: "appium_screenshot"})
@@ -1152,7 +1152,7 @@ func TestSecretTypedOnDeviceWithholdsPixelsFromThatStep(t *testing.T) {
 
 func TestKeepPixelsAfterSecretOptInKeepsAndRecords(t *testing.T) {
 	fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
-	device := startProbedDevice(t, fake, ipad, "hunter2-pin", map[string]any{"appium_evidence_keep_pixels_after_sensitive_input": true})
+	device := startProbedDevice(t, fake, androidTablet, "hunter2-pin", map[string]any{"appium_evidence_keep_pixels_after_sensitive_input": true})
 	first := run(t, device, quickStep)
 	firstRecord, _ := first.ProtocolEvidence[deviceprovider.EvidenceKey].(map[string]any)
 	if firstRecord["pixels_opt_in"] != true {
@@ -1207,7 +1207,7 @@ func TestTeardownHandsOffAndRemovesScratch(t *testing.T) {
 // recorded and no screenshot becomes an artifact.
 func TestNoArchiveRecordsNothing(t *testing.T) {
 	fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
-	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_settle": "none", "appium_evidence_video": true})
+	device, err := startAppiumWith(t, fake, androidTablet, map[string]any{"appium_timing_settle": "none", "appium_evidence_video": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1231,8 +1231,8 @@ func TestParallelBranchesShareThePixelRule(t *testing.T) {
 			share := protocol.NewDeviceEvidenceShare()
 			parentFake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
 			branchFake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
-			parent := startSharedProbedDevice(t, parentFake, ipad, "hunter2-pin", share, nil)
-			branch := startSharedProbedDevice(t, branchFake, ipad, "hunter2-pin", share, nil)
+			parent := startSharedProbedDevice(t, parentFake, androidTablet, "hunter2-pin", share, nil)
+			branch := startSharedProbedDevice(t, branchFake, androidTablet, "hunter2-pin", share, nil)
 			typing, other, otherFake := branch, parent, parentFake
 			if direction == "parent withholds branch" {
 				typing, other, otherFake = parent, branch, branchFake
@@ -1348,7 +1348,7 @@ func TestVirtualUserBudgetSpansSessions(t *testing.T) {
 	share := protocol.NewDeviceEvidenceShare()
 	share.Use(protocol.MaxDeviceEvidenceRunBytes - (2 << 10))
 	fake := &fakeAppium{video: fakeMP4(3 << 10)}
-	device := startBoundDevice(t, fake, ipad, share, map[string]any{"appium_evidence_video": true})
+	device := startBoundDevice(t, fake, androidTablet, share, map[string]any{"appium_evidence_video": true})
 	device.evidence.segment = time.Nanosecond
 	run(t, device, quickStep)
 	run(t, device, quickStep)
@@ -1368,7 +1368,7 @@ func TestVirtualUserBudgetSpansSessions(t *testing.T) {
 func TestStoppedVideoRecordsNoMoreButKeepsScreenshots(t *testing.T) {
 	share := protocol.NewDeviceEvidenceShare()
 	fake := &fakeAppium{video: fakeMP4(3 << 10), screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
-	device := startBoundDevice(t, fake, ipad, share, map[string]any{"appium_evidence_video": true})
+	device := startBoundDevice(t, fake, androidTablet, share, map[string]any{"appium_evidence_video": true})
 	if fake.recordStarts != 1 {
 		t.Fatalf("premise: %d recordings started", fake.recordStarts)
 	}
@@ -1544,9 +1544,9 @@ func TestFinishDropsSegmentAfterAnotherDevicesSecret(t *testing.T) {
 	for _, path := range []string{"finish", "teardown"} {
 		t.Run(path, func(t *testing.T) {
 			share := protocol.NewDeviceEvidenceShare()
-			typing := startSharedProbedDevice(t, &fakeAppium{}, ipad, "hunter2-pin", share, nil)
+			typing := startSharedProbedDevice(t, &fakeAppium{}, androidTablet, "hunter2-pin", share, nil)
 			otherFake := &fakeAppium{}
-			other := startSharedProbedDevice(t, otherFake, ipad, "hunter2-pin", share, nil)
+			other := startSharedProbedDevice(t, otherFake, androidTablet, "hunter2-pin", share, nil)
 			run(t, other, quickStep)
 			run(t, typing, protocol.Action{Type: "appium_type", Target: "Search", Value: "hunter2-pin"})
 			if path == "finish" {
@@ -1713,7 +1713,7 @@ func TestPullReservesAnEstimateAndGrows(t *testing.T) {
 	}
 	fake := &fakeAppium{video: fakeMP4(9 << 20)}
 	share := protocol.NewDeviceEvidenceShare()
-	device := startBoundDevice(t, fake, ipad, share, map[string]any{"appium_evidence_video": true})
+	device := startBoundDevice(t, fake, androidTablet, share, map[string]any{"appium_evidence_video": true})
 	device.evidence.segment = time.Nanosecond
 	run(t, device, quickStep)
 	c, _ := collectors.Load(device)

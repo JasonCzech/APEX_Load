@@ -528,13 +528,27 @@ var errStreamLimit = errors.New("the streamed content exceeds its limit")
 // maxStreamErrorBytes bounds an error answer read instead of a stream.
 const maxStreamErrorBytes = 1 << 20
 
-// callStreamingBase64 sends one command whose answer's value is a base64
-// string (a screen recording) and decodes that string straight into dst as
-// it arrives, never holding the response in memory: at most limit decoded
-// bytes, past which it stops with errStreamLimit. It returns the decoded
-// bytes written. An error answer comes back as a *webdriverError, as from
-// call.
-func (d *webdriver) callStreamingBase64(ctx context.Context, method, path string, body any, dst io.Writer, limit int64) (int64, error) {
+// streamedAnswerError is a failure to read or keep a streamed answer that
+// began well: the server had carried the command out before it answered.
+type streamedAnswerError struct{ err error }
+
+func (e *streamedAnswerError) Error() string { return e.err.Error() }
+func (e *streamedAnswerError) Unwrap() error { return e.err }
+
+// streamAnswered reports that the server carried out a command whose answer
+// is streamed, whatever became of the content.
+func streamAnswered(err error) bool {
+	var kept *streamedAnswerError
+	return err == nil || errors.As(err, &kept)
+}
+
+// callStreamingBase64 sends one command whose answer holds a base64 string
+// at field (a screen recording: "value", or a member of the value) and
+// decodes that string straight into dst as it arrives, never holding the
+// response in memory: at most limit decoded bytes, past which it stops with
+// errStreamLimit. It returns the decoded bytes written. An error answer
+// comes back as a *webdriverError, as from call.
+func (d *webdriver) callStreamingBase64(ctx context.Context, method, path string, body any, field []string, dst io.Writer, limit int64) (int64, error) {
 	var payload io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -566,21 +580,21 @@ func (d *webdriver) callStreamingBase64(ctx context.Context, method, path string
 	}
 	reader := bufio.NewReaderSize(resp.Body, 64<<10)
 	decoder := &base64StreamWriter{dst: dst, limit: limit}
-	found, other, err := streamJSONStringField(reader, "value", decoder)
+	found, other, err := streamJSONStringField(reader, field, decoder)
 	if err != nil {
 		if errors.Is(err, errStreamLimit) {
-			return decoder.written, err
+			return decoder.written, &streamedAnswerError{err}
 		}
-		return decoder.written, fmt.Errorf("appium %s %s: read the streamed answer: %w", method, path, err)
+		return decoder.written, &streamedAnswerError{fmt.Errorf("appium %s %s: read the streamed answer: %w", method, path, err)}
+	}
+	if isWebDriverError(other) {
+		return 0, d.decodeErrorAnswer(resp.StatusCode, bytes.NewReader([]byte(`{"value":`+string(other)+`}`)), method, path)
 	}
 	if !found {
-		if len(other) > 0 && isWebDriverError(other) {
-			return 0, d.decodeErrorAnswer(resp.StatusCode, bytes.NewReader([]byte(`{"value":`+string(other)+`}`)), method, path)
-		}
-		return 0, fmt.Errorf("appium %s %s: the answer holds no base64 value", method, path)
+		return 0, &streamedAnswerError{fmt.Errorf("appium %s %s: the answer holds no base64 value", method, path)}
 	}
 	if err := decoder.Close(); err != nil {
-		return decoder.written, err
+		return decoder.written, &streamedAnswerError{err}
 	}
 	return decoder.written, nil
 }
@@ -664,13 +678,19 @@ func (w *base64StreamWriter) Close() error {
 }
 
 // streamJSONStringField reads a JSON object from r and streams the
-// contents of its string field key (unescaped) into w, skipping the other
-// fields. When the field is not a string, found is false and other holds
-// its raw JSON (bounded), so an error object can be read.
-func streamJSONStringField(r *bufio.Reader, key string, w io.Writer) (found bool, other []byte, err error) {
+// contents of the string at path (unescaped) into w, skipping everything
+// else wherever it stands. other is the raw JSON of the first member of the
+// path without that string (bounded), so an error object can be read.
+func streamJSONStringField(r *bufio.Reader, path []string, w io.Writer) (found bool, other []byte, err error) {
 	if err := expectJSONByte(r, '{'); err != nil {
 		return false, nil, err
 	}
+	return streamJSONMembers(r, path, w, nil)
+}
+
+// streamJSONMembers is streamJSONStringField after the object's opening
+// brace. It adds the members it skips to skipped, up to maxStreamErrorBytes.
+func streamJSONMembers(r *bufio.Reader, path []string, w io.Writer, skipped *bytes.Buffer) (found bool, other []byte, err error) {
 	for {
 		c, err := nextJSONByte(r)
 		if err != nil {
@@ -696,20 +716,37 @@ func streamJSONStringField(r *bufio.Reader, key string, w io.Writer) (found bool
 		if err != nil {
 			return false, nil, err
 		}
-		if name.String() == key && c == '"' && !found {
-			if err := readJSONString(r, w, -1); err != nil {
-				return false, nil, err
+		if name.String() == path[0] && !found {
+			if len(path) == 1 && c == '"' {
+				if err := readJSONString(r, w, -1); err != nil {
+					return false, nil, err
+				}
+				found = true
+				continue
 			}
-			found = true
-			continue
+			if len(path) > 1 && c == '{' {
+				var rest bytes.Buffer
+				if found, _, err = streamJSONMembers(r, path[1:], w, &rest); err != nil {
+					return false, nil, err
+				}
+				other = append(append([]byte{'{'}, rest.Bytes()...), '}')
+				continue
+			}
 		}
 		var raw bytes.Buffer
 		raw.WriteByte(c)
 		if err := skipJSONValue(r, c, &raw); err != nil {
 			return false, nil, err
 		}
-		if name.String() == key {
+		if name.String() == path[0] {
 			other = raw.Bytes()
+		}
+		if skipped != nil && skipped.Len()+raw.Len() < maxStreamErrorBytes {
+			if skipped.Len() > 0 {
+				skipped.WriteByte(',')
+			}
+			key, _ := json.Marshal(name.String())
+			skipped.Write(append(append(key, ':'), raw.Bytes()...))
 		}
 	}
 }
@@ -873,5 +910,5 @@ func (d *webdriver) startRecording(ctx context.Context, session string, options 
 // stopRecording stops the session's screen recording and streams the
 // video into dst, at most limit bytes.
 func (d *webdriver) stopRecording(ctx context.Context, session string, dst io.Writer, limit int64) (int64, error) {
-	return d.callStreamingBase64(ctx, http.MethodPost, "/session/"+url.PathEscape(session)+"/appium/stop_recording_screen", map[string]any{"options": map[string]any{}}, dst, limit)
+	return d.callStreamingBase64(ctx, http.MethodPost, "/session/"+url.PathEscape(session)+"/appium/stop_recording_screen", map[string]any{"options": map[string]any{}}, []string{"value"}, dst, limit)
 }

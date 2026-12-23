@@ -621,9 +621,11 @@ type AppiumEvidenceConfig struct {
 	// crash or not-responding event; on by default.
 	RelaunchAfterCrash *bool `json:"relaunch_after_crash,omitempty"`
 	// Video records the device screen into the run archive, cut into
-	// segments between steps; off by default.
+	// segments between steps; off by default. A real iPad on the script's own
+	// Appium server needs iPadOS 18 and a root tunnel on its Mac for it.
 	Video *bool `json:"video,omitempty"`
-	// VideoSegmentSeconds is a segment's length (default 120, 10 to 170:
+	// VideoSegmentSeconds is a segment's length (default 120, or 60 on an
+	// iPad of the script's own Appium server; 10 to 170:
 	// Android's recorder stops by itself at 180 s). 0 is the default, so
 	// the catalog's minimum stays 0; the published schema states the
 	// validator's bounds (0, or 10 to 170), set by pkg/dsl/schemagen.

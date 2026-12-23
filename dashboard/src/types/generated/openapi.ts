@@ -6252,6 +6252,9 @@ export interface operations {
               "session_key"?: string;
               "thermal_end"?: string;
               "thermal_start"?: string;
+              "video_cleanup"?: string;
+              "video_recordings"?: number;
+              "video_unavailable"?: string;
               "vuser_id"?: number;
               "window_size"?: string;
             }>;
@@ -110801,6 +110804,7 @@ export interface operations {
                   "omitted"?: Array<Record<string, unknown>>;
                   "screenshots": number;
                   "unavailable"?: string;
+                  "video_notes"?: Array<string>;
                   "videos": number;
                 };
                 "failed_steps": number;
@@ -110946,6 +110950,9 @@ export interface operations {
               "session_key": string;
               "thermal_end"?: string;
               "thermal_start"?: string;
+              "video_cleanup"?: string;
+              "video_recordings"?: number;
+              "video_unavailable"?: string;
               "vuser_id": number;
               "window_size"?: string;
             }>;

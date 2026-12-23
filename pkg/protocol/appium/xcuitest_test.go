@@ -65,6 +65,8 @@ type fakeXCUITest struct {
 	app fakeIOSApp
 	// device answers the questions about the device (ios_device_test.go).
 	device fakeIOSDevice
+	// recorder is WebDriverAgent's screen recorder (ios_video_test.go).
+	recorder fakeRecorder
 	// scripts are the mobile: commands sent on any session, Android's too.
 	scripts []string
 }
@@ -85,7 +87,7 @@ func (f *fakeAppium) answerXCUITest(method, path string, body map[string]any, re
 	if script != "" {
 		x.scripts = append(x.scripts, script)
 	}
-	if f.answerIOSDevice(method, path, script, reply) || f.answerIOSApp(method, path, script, body, reply) {
+	if f.answerIOSDevice(method, path, script, reply) || f.answerIOSApp(method, path, script, body, reply) || f.answerRecorder(script, body, reply) {
 		return true
 	}
 	switch {
