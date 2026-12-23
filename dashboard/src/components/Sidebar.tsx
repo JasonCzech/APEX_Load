@@ -197,6 +197,8 @@ const NAV_GROUPS: { label: string; itemIds: NavPage[] }[] = [
 const RAIL_CONTROL_SELECTOR =
   'a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="dialog"], [tabindex]:not([tabindex="-1"])'
 
+type SidebarMode = 'collapsed' | 'hover' | 'manual' | 'account' | 'pinned'
+
 const SIDEBAR_KEEP_VISIBLE_STORAGE_KEY = 'apexload.sidebarKeepVisible'
 
 function readSidebarKeepVisible(): boolean {
@@ -243,15 +245,15 @@ export default function Sidebar({
   showAccess = false,
   onDevPreviewLogout,
 }: Props) {
-  // Collapsed to the icon rail by default unless pinned visible; expanding
-  // opens the full sidebar cleanly alongside the page.
-  const [keepVisible, setKeepVisible] = useState<boolean>(() => readSidebarKeepVisible())
-  const [collapsed, setCollapsed] = useState<boolean>(() => !readSidebarKeepVisible())
-  const [expandedForAccount, setExpandedForAccount] = useState(false)
-  const keepVisibleRef = useRef(keepVisible)
-  keepVisibleRef.current = keepVisible
+  const [mode, setMode] = useState<SidebarMode>(() => readSidebarKeepVisible() ? 'pinned' : 'collapsed')
+  const [hovering, setHovering] = useState(false)
+  const collapsed = mode === 'collapsed'
+  const keepVisible = mode === 'pinned'
+  const expandForControl = () => {
+    if (collapsed) setMode('manual')
+  }
   const asideRef = useRef<HTMLElement | null>(null)
-  const focusAccountOnExpand = useRef(false)
+  const focusAccountOnExpand = useRef<'card' | 'action' | null>(null)
   const focusAvatarOnCollapse = useRef(false)
   const focusedRailControl = useRef<'avatar' | 'expand' | null>(null)
   const focusedAccount = useRef(false)
@@ -380,10 +382,10 @@ export default function Sidebar({
   }, [collapsed, showIdentity])
   useEffect(() => {
     if (!collapsed && focusAccountOnExpand.current) {
-      focusAccountOnExpand.current = false
       const card = asideRef.current?.querySelector<HTMLElement>('#sidebar-identity')
       const action = card?.querySelector<HTMLElement>('.sidebar-identity-action:not(:disabled)')
-      const target = action || card
+      const target = focusAccountOnExpand.current === 'action' ? action || card : card
+      focusAccountOnExpand.current = null
       target?.focus()
     } else if (collapsed && focusAvatarOnCollapse.current) {
       focusAvatarOnCollapse.current = false
@@ -441,6 +443,98 @@ export default function Sidebar({
     }
   }, [applicationOpen, closeWorkspaceMenus, domainOpen, projectOpen, releaseOpen, workspaceOpen])
 
+  const dialogOpen = showProjectModal || showApplicationModal || showReleaseModal
+
+  // Measure hover at the physical rail. React enter/leave also includes
+  // tooltips and dialogs rendered in portals outside the sidebar.
+  useEffect(() => {
+    const aside = asideRef.current
+    if (!aside) return
+    const enter = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse' && !event.buttons && window.innerWidth > 768) setHovering(true)
+    }
+    const leave = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') setHovering(false)
+    }
+    const handleResize = () => {
+      if (window.innerWidth <= 768) setHovering(false)
+    }
+    aside.addEventListener('pointerenter', enter)
+    aside.addEventListener('pointerleave', leave)
+    window.addEventListener('resize', handleResize)
+    return () => {
+      aside.removeEventListener('pointerenter', enter)
+      aside.removeEventListener('pointerleave', leave)
+      window.removeEventListener('resize', handleResize)
+    }
+  }, [])
+
+  // Only a fresh pointer entry starts a preview. Explicit actions (especially
+  // Hide) cancel the current entry even when the cursor stays over the rail.
+  useEffect(() => {
+    const aside = asideRef.current
+    if (!aside || dialogOpen) return
+    if (collapsed && hovering) {
+      const timer = window.setTimeout(() => {
+        // A shorter footer would clamp scrollTop when the nav is scrolled
+        // to the end, moving the last destination out from under the cursor.
+        const footer = aside.querySelector<HTMLElement>('.sidebar-footer')
+        if (footer) footer.style.setProperty('--rail-footer-height', `${footer.offsetHeight}px`)
+        // Preserve focus when replacing the avatar, without selecting Sign out.
+        if (aside.querySelector('.sidebar-rail-avatar:focus')) focusAccountOnExpand.current = 'card'
+        setMode('hover')
+      }, 100)
+      return () => window.clearTimeout(timer)
+    }
+    if (mode !== 'hover' || hovering) return
+
+    let timer: number
+    const scheduleClose = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        // Keep keyboard users on controls that disappear or become disabled.
+        // The next focus change retries the close after focus has settled.
+        const active = document.activeElement
+        if (aside.contains(active) && active?.matches(':focus-visible') &&
+          active.closest('.workspace-context, .sidebar-identity-action, .dev-view-control')) return
+        focusAvatarOnCollapse.current = !!aside.querySelector('.sidebar-identity:focus')
+        closeWorkspaceMenus()
+        setDevViewOpen(false)
+        setMode('collapsed')
+      }, 150)
+    }
+    scheduleClose()
+    aside.addEventListener('focusout', scheduleClose)
+    return () => {
+      window.clearTimeout(timer)
+      aside.removeEventListener('focusout', scheduleClose)
+    }
+  }, [closeWorkspaceMenus, collapsed, dialogOpen, hovering, mode])
+
+  useEffect(() => {
+    // Let the workspace menu, build details or a dialog handle Escape first.
+    const aside = asideRef.current
+    if (!aside || mode !== 'hover' || dialogOpen || workspaceOpen) return
+    const dismissPreview = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || aside.querySelector('.build-badge-popover')) return
+      if (devViewOpen) {
+        setDevViewOpen(false)
+        if (aside.querySelector('.dev-view-panel:focus-within')) {
+          aside.querySelector<HTMLButtonElement>('.dev-view-toggle')?.focus()
+        }
+        return
+      }
+      if (aside.querySelector('.dev-view-toggle:focus')) {
+        aside.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')?.focus()
+      }
+      focusAvatarOnCollapse.current = !!aside.querySelector('.sidebar-identity:focus-within')
+      setHovering(false)
+      setMode('collapsed')
+    }
+    document.addEventListener('keydown', dismissPreview)
+    return () => document.removeEventListener('keydown', dismissPreview)
+  }, [devViewOpen, dialogOpen, mode, workspaceOpen])
+
   // Empty rail space toggles the sidebar without interfering with controls.
   useEffect(() => {
     const aside = asideRef.current
@@ -450,13 +544,8 @@ export default function Sidebar({
       if (!event.target.matches('.sidebar, .sidebar-nav, .sidebar-nav-group, .sidebar-footer, .sidebar-footer-meta, .sidebar-footer-row')) return
       closeWorkspaceMenus()
       setDevViewOpen(false)
-      if (!keepVisibleRef.current) {
-        setCollapsed(value => {
-          const next = !value
-          if (next) setExpandedForAccount(false)
-          return next
-        })
-      }
+      setHovering(false)
+      setMode(current => current === 'pinned' ? current : current === 'collapsed' ? 'manual' : 'collapsed')
     }
     aside.addEventListener('click', toggleFromEmptySpace)
     return () => aside.removeEventListener('click', toggleFromEmptySpace)
@@ -465,29 +554,24 @@ export default function Sidebar({
   const navigateTo = (page: NavPage) => {
     onNavigate(page)
     closeWorkspaceMenus()
+    setHovering(false)
     if (!keepVisible) {
-      setExpandedForAccount(false)
-      setCollapsed(true)
+      setDevViewOpen(false)
+      setMode('collapsed')
     }
   }
 
-  const willCollapse = keepVisible || (!collapsed && expandedForAccount)
+  const willCollapse = keepVisible || mode === 'account'
 
   const toggleKeepVisible = () => {
+    setHovering(false)
+    writeSidebarKeepVisible(!willCollapse)
     if (willCollapse) {
-      writeSidebarKeepVisible(false)
-      setKeepVisible(false)
-      setExpandedForAccount(false)
       closeWorkspaceMenus()
       setDevViewOpen(false)
       focusAvatarOnCollapse.current = true
-      setCollapsed(true)
-      return
     }
-    writeSidebarKeepVisible(true)
-    setKeepVisible(true)
-    setExpandedForAccount(false)
-    setCollapsed(false)
+    setMode(willCollapse ? 'collapsed' : 'pinned')
   }
 
   const toggleWorkspace = () => {
@@ -496,7 +580,7 @@ export default function Sidebar({
     setProjectOpen(false)
     setApplicationOpen(false)
     setReleaseOpen(false)
-    setCollapsed(false)
+    expandForControl()
   }
 
   // The menus only render expanded, so a click while collapsed has to open the
@@ -507,7 +591,7 @@ export default function Sidebar({
     setProjectOpen(false)
     setApplicationOpen(false)
     setReleaseOpen(false)
-    setCollapsed(false)
+    expandForControl()
   }
 
   const toggleProjectMenu = () => {
@@ -516,7 +600,7 @@ export default function Sidebar({
     setProjectOpen(open => (collapsed ? true : !open))
     setApplicationOpen(false)
     setReleaseOpen(false)
-    setCollapsed(false)
+    expandForControl()
   }
 
   // The 'user' preview emulates an editor, so it is named for that role.
@@ -528,7 +612,7 @@ export default function Sidebar({
     setProjectOpen(false)
     setApplicationOpen(open => (collapsed ? true : !open))
     setReleaseOpen(false)
-    setCollapsed(false)
+    expandForControl()
   }
 
   const toggleReleaseMenu = () => {
@@ -537,7 +621,7 @@ export default function Sidebar({
     setProjectOpen(false)
     setApplicationOpen(false)
     setReleaseOpen(open => (collapsed ? true : !open))
-    setCollapsed(false)
+    expandForControl()
   }
 
   const handleNewProject = async (name: string) => {
@@ -588,8 +672,12 @@ export default function Sidebar({
   }
 
   return (
-    <div className={`sidebar-shell ${collapsed ? '' : 'overlay-open'}`}>
-    <aside ref={asideRef} className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
+    <div className={`sidebar-shell ${collapsed || mode === 'hover' ? '' : 'overlay-open'}`}>
+    <aside
+      ref={asideRef}
+      className={`sidebar ${collapsed ? 'collapsed' : mode === 'hover' ? 'hover-open' : ''}`}
+      onPointerDownCapture={() => { if (collapsed) setHovering(false) }}
+    >
       <button type="button" className="sidebar-brand" onClick={() => navigateTo('dashboard')} aria-label="APEX Load dashboard">
         <Logo size={28} className="brand-icon" title="APEX Load" />
         {!collapsed && <span className="brand-name">APEX Load</span>}
@@ -903,9 +991,8 @@ export default function Sidebar({
                 if (event.relatedTarget || event.currentTarget.isConnected) focusedRailControl.current = null
               }}
               onClick={() => {
-                focusAccountOnExpand.current = true
-                setExpandedForAccount(true)
-                setCollapsed(false)
+                focusAccountOnExpand.current = 'action'
+                setMode('account')
               }}
             >
               <span aria-hidden="true">{identityInitials}</span>
@@ -953,7 +1040,7 @@ export default function Sidebar({
                 aria-controls="sidebar-dev-view-panel"
                 onClick={() => {
                   setDevViewOpen(open => (collapsed ? true : !open))
-                  setCollapsed(false)
+                  expandForControl()
                 }}
               >
                 <span className="dev-view-toggle-badge" aria-hidden="true" />
