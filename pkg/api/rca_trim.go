@@ -24,7 +24,7 @@ const rcaTrimHeadroom = 1 << 10
 const rcaTrimKeptTargets = 5
 
 // trimRCAAssessment cuts an assessment until fits reports true, the least
-// load-bearing parts first: coverage's source lists, validity windows, spikes, signature verdicts,
+// load-bearing parts first: coverage's source lists, coverage guidance, validity windows, spikes, signature verdicts,
 // capacity results,
 // browser baseline results, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
 // the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
@@ -43,6 +43,8 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	for index := range a.Coverage {
 		halve(len(a.Coverage[index].Sources), func(n int) { a.Coverage[index].Sources = a.Coverage[index].Sources[:n] })
 	}
+	// What to connect for a later run explains nothing of this one.
+	halve(len(a.CoverageGuidance), func(n int) { a.CoverageGuidance = a.CoverageGuidance[:n] })
 	// Verdicts restate judgements, so they go before evidence. They are
 	// kept largest symptom first.
 	halve(len(a.Verdicts), func(n int) { a.Verdicts = a.Verdicts[:n] })

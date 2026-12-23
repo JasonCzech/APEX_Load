@@ -8163,6 +8163,11 @@ export interface operations {
                 "sources"?: Array<Record<string, unknown>>;
                 "status"?: string;
               }>;
+              "coverage_guidance"?: Array<{
+                "suggestions"?: Array<string>;
+                "text"?: string;
+                "title"?: string;
+              }>;
               "engine"?: string;
               "errors"?: Array<{
                 "change"?: string;
@@ -36521,6 +36526,12 @@ export interface operations {
                 "evidence": string;
                 "sources"?: Array<Record<string, unknown>>;
                 "status": string;
+              }>;
+              "coverage_guidance"?: Array<{
+                "missing_kinds": Array<string>;
+                "signature": string;
+                "suggestions": Array<Record<string, unknown>>;
+                "text"?: string;
               }>;
               "detection": {
                 "levels": Array<{
@@ -94902,6 +94913,12 @@ export interface operations {
                 "sources"?: Array<Record<string, unknown>>;
                 "status": string;
               }>;
+              "coverage_guidance"?: Array<{
+                "missing_kinds": Array<string>;
+                "signature": string;
+                "suggestions": Array<Record<string, unknown>>;
+                "text"?: string;
+              }>;
               "detection": {
                 "levels": Array<{
                   "end": string;
@@ -95458,6 +95475,12 @@ export interface operations {
                 "evidence": string;
                 "sources"?: Array<Record<string, unknown>>;
                 "status": string;
+              }>;
+              "coverage_guidance"?: Array<{
+                "missing_kinds": Array<string>;
+                "signature": string;
+                "suggestions": Array<Record<string, unknown>>;
+                "text"?: string;
               }>;
               "detection": {
                 "levels": Array<{
@@ -96027,6 +96050,12 @@ export interface operations {
                 "evidence": string;
                 "sources"?: Array<Record<string, unknown>>;
                 "status": string;
+              }>;
+              "coverage_guidance"?: Array<{
+                "missing_kinds": Array<string>;
+                "signature": string;
+                "suggestions": Array<Record<string, unknown>>;
+                "text"?: string;
               }>;
               "detection": {
                 "levels": Array<{
@@ -112698,6 +112727,11 @@ export interface operations {
                 "evidence": string;
                 "sources"?: Array<Record<string, unknown>>;
                 "status": string;
+              }>;
+              "coverage_guidance"?: Array<{
+                "suggestions": Array<string>;
+                "text": string;
+                "title": string;
               }>;
               "engine"?: string;
               "errors"?: Array<{

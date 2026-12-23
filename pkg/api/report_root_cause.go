@@ -49,6 +49,9 @@ type ReportRootCause struct {
 	Acceptance      string                      `json:"acceptance,omitempty"`
 	Hypotheses      []ReportRootCauseHypothesis `json:"hypotheses"`
 	Coverage        []rca.Coverage              `json:"coverage,omitempty"`
+	// CoverageGuidance is what to connect for the causes that could not be
+	// judged.
+	CoverageGuidance []ReportCoverageGuidance `json:"coverage_guidance,omitempty"`
 	// Contributions say which steps account for each transaction's change.
 	Contributions []ReportStepContributions `json:"contributions,omitempty"`
 	// Errors say what failed behind each change.
@@ -73,6 +76,13 @@ type ReportRootCause struct {
 	// BrowserSelection is v2's browser baseline admission receipt
 	// (browser_selection.v1), present even when no baseline comparison ran.
 	BrowserSelection *ReportBrowserSelection `json:"browser_selection,omitempty"`
+}
+
+// ReportCoverageGuidance is a cause nothing measured, and what would.
+type ReportCoverageGuidance struct {
+	Title       string   `json:"title"`
+	Text        string   `json:"text"`
+	Suggestions []string `json:"suggestions"`
 }
 
 // ReportBreachedTarget is one limit the run breached.
@@ -746,6 +756,13 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			considered.Causes = append(considered.Causes, cause)
 		}
 		view.Considered = append(view.Considered, considered)
+	}
+	for _, g := range a.CoverageGuidance {
+		guidance := ReportCoverageGuidance{Title: rcaSignatureTitle(g.Signature), Text: g.Text, Suggestions: []string{}}
+		for _, s := range g.Suggestions {
+			guidance.Suggestions = append(guidance.Suggestions, s.Text)
+		}
+		view.CoverageGuidance = append(view.CoverageGuidance, guidance)
 	}
 	view.BrowserBaseline = reportBrowserBaselineFromV2(a.BrowserBaseline)
 	view.BrowserSelection = reportBrowserSelectionFromV2(a.BrowserSelection, a.Inputs.BrowserSelection)

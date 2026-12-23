@@ -610,3 +610,13 @@ var symptomsOfService = []string{KindLatency, KindErrors, KindThroughput}
 
 // symptomsOfInference are the symptoms an inference-serving cause explains.
 var symptomsOfInference = []string{KindLatency, KindErrors, KindThroughput, KindTTFT, KindTPOT}
+
+// AboutInference reports whether a signature is about serving a model, and
+// AboutMessaging about a message broker or its consumers.
+func AboutInference(name string) bool {
+	return name == KVCacheSaturation.Name || name == GPUComputeSaturation.Name || name == InferenceQueueing.Name
+}
+
+func AboutMessaging(name string) bool {
+	return name == ConsumerLag.Name || name == Rebalance.Name || name == DeadLetters.Name || name == BrokerBacklog.Name
+}

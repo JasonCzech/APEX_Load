@@ -45,6 +45,7 @@ export function normalizeRcaAssessment(a: RcaAssessment): RcaAssessment {
       nodes: list(h.nodes),
     })),
     coverage: list(a.coverage),
+    coverage_guidance: list(a.coverage_guidance).map(g => ({ ...g, missing_kinds: list(g.missing_kinds), suggestions: list(g.suggestions) })),
     verdicts: list(a.verdicts).map(v => ({ ...v, not_applicable: list(v.not_applicable), signatures: list(v.signatures).map(s => ({ ...s, reasons: list(s.reasons), missing: list(s.missing) })) })),
     limitations: list(a.limitations),
     detection: a.detection ? { ...a.detection, levels: list(a.detection.levels), spikes: list(a.detection.spikes) } : undefined,

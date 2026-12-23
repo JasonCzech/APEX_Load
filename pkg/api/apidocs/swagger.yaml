@@ -22417,6 +22417,19 @@ paths:
                                   additionalProperties: true
                               status:
                                 type: string
+                        coverage_guidance:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              suggestions:
+                                type: array
+                                items:
+                                  type: string
+                              text:
+                                type: string
+                              title:
+                                type: string
                         engine:
                           type: string
                         errors:
@@ -582209,6 +582222,23 @@ paths:
                           required:
                             - evidence
                             - status
+                      coverage_guidance:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            suggestions:
+                              type: array
+                              items:
+                                type: string
+                            text:
+                              type: string
+                            title:
+                              type: string
+                          required:
+                            - suggestions
+                            - text
+                            - title
                       engine:
                         type: string
                       errors:
@@ -585411,6 +585441,28 @@ paths:
                           required:
                             - evidence
                             - status
+                      coverage_guidance:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            missing_kinds:
+                              type: array
+                              items:
+                                type: string
+                            signature:
+                              type: string
+                            suggestions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            text:
+                              type: string
+                          required:
+                            - missing_kinds
+                            - signature
+                            - suggestions
                       detection:
                         type: object
                         properties:
@@ -587190,6 +587242,28 @@ paths:
                           required:
                             - evidence
                             - status
+                      coverage_guidance:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            missing_kinds:
+                              type: array
+                              items:
+                                type: string
+                            signature:
+                              type: string
+                            suggestions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            text:
+                              type: string
+                          required:
+                            - missing_kinds
+                            - signature
+                            - suggestions
                       detection:
                         type: object
                         properties:
@@ -588515,6 +588589,28 @@ paths:
                           required:
                             - evidence
                             - status
+                      coverage_guidance:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            missing_kinds:
+                              type: array
+                              items:
+                                type: string
+                            signature:
+                              type: string
+                            suggestions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            text:
+                              type: string
+                          required:
+                            - missing_kinds
+                            - signature
+                            - suggestions
                       detection:
                         type: object
                         properties:
@@ -590704,6 +590800,28 @@ paths:
                           required:
                             - evidence
                             - status
+                      coverage_guidance:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            missing_kinds:
+                              type: array
+                              items:
+                                type: string
+                            signature:
+                              type: string
+                            suggestions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            text:
+                              type: string
+                          required:
+                            - missing_kinds
+                            - signature
+                            - suggestions
                       detection:
                         type: object
                         properties:

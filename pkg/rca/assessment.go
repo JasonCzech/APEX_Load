@@ -68,7 +68,7 @@ func EngineVersion() string {
 			GeneratorMetrics, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, ReplicasShortShare},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
-		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities},
+		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities, MaxCoverageGuidance, MaxCoverageSuggestions},
 		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, RowWindowMinShare, RatePoolRequests, RatePoolBaselineShare, MaxRowSeriesPoints, MaxRowDetailPoints, RowWindowRoom, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
 		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct, ErrorOnsetMinFailures},
@@ -112,9 +112,12 @@ type Assessment struct {
 	Outcome       string         `json:"outcome"`
 	Coverage      []Coverage     `json:"coverage"`
 	// Verdicts are every signature's verdict for the largest symptoms.
-	Verdicts    []SymptomVerdicts `json:"verdicts,omitempty"`
-	Limitations []Limitation      `json:"limitations"`
-	Budget      Budget            `json:"budget"`
+	Verdicts []SymptomVerdicts `json:"verdicts,omitempty"`
+	// CoverageGuidance is what to connect for the signatures no symptom could
+	// be judged for, the most relevant first.
+	CoverageGuidance []CoverageGuidance `json:"coverage_guidance,omitempty"`
+	Limitations      []Limitation       `json:"limitations"`
+	Budget           Budget             `json:"budget"`
 
 	Detection Detection `json:"detection"`
 	Graph     Graph     `json:"graph"`
@@ -328,7 +331,8 @@ type AnalysisInput struct {
 	Targets []Target
 }
 
-// Analyze builds an assessment within budget: acceptance, validity, the
+// Analyze builds an assessment within budget (its coverage guidance names what
+// was not measured, for the caller to suggest sources for and bound): acceptance, validity, the
 // anomalies onset detection finds, the run's typed graph, the hypotheses
 // that explain the anomalies, capacity (latency knees and Little's law at
 // broker hops) and what approving each mapping would do. Each stage starts only within the wall-time and heap
@@ -403,6 +407,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		var limitations []Limitation
 		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases, changes, &out.Validity)
 		out.Limitations = append(out.Limitations, limitations...)
+		out.CoverageGuidance = unmeasuredSignatures(out.Verdicts, out.Hypotheses, input.Detection.Series)
 	}
 	out.Capacity, out.LittlesLaw = []Capacity{}, []LittlesLaw{}
 	if budgeter.Exhausted() {

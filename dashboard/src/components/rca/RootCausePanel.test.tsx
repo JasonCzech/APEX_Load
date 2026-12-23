@@ -345,6 +345,26 @@ describe('RootCausePanel', () => {
     expect(container.textContent).toContain('A project administrator turns it on in Settings › Workspaces › Project analysis.')
   })
 
+  it('says what to connect for the causes it could not judge', async () => {
+    const assessment = rcaTestResponse().assessment!
+    const coverage_guidance = [
+      { signature: 'garbage_collection', missing_kinds: ['gc'], text: 'Nothing measured garbage collection.', suggestions: [{ action: 'add_metric' as const, kind: 'gc', pack: 'prometheus-query', preset: 'jvm_gc_seconds_rate', source_id: 'prom', text: 'Add the preset jvm_gc_seconds_rate.' }] },
+      { signature: 'network_phase', missing_kinds: ['dns'], text: 'Nothing measured DNS lookup time.', suggestions: [{ action: 'run_evidence' as const, kind: 'dns', text: 'The run measures this itself.' }] },
+    ]
+    const render = (monitorSourcesHref?: string) => act(async () => {
+      root.render(<RootCausePanel testId="run-1" model={model(rcaTestResponse({ assessment: { ...assessment, coverage_guidance } }))} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange} monitorSourcesHref={monitorSourcesHref} />)
+    })
+    await render('/monitoring?tab=sources')
+    const causes = [...container.querySelectorAll('[aria-label="What would let more causes be judged"] > li')]
+    expect(causes.map(c => c.textContent)).toEqual([
+      'Garbage collection: Nothing measured garbage collection.Add the preset jvm_gc_seconds_rate. · Monitor sources',
+      'Network phase delay: Nothing measured DNS lookup time.The run measures this itself.',
+    ])
+    expect(causes[0].querySelector('a')?.getAttribute('href')).toBe('/monitoring?tab=sources')
+    await render()
+    expect(container.querySelector('[aria-label="What would let more causes be judged"] a')).toBeNull()
+  })
+
   it('names the monitor sources behind a coverage gap with links to their evidence', async () => {
     const assessment = rcaTestResponse().assessment!
     const coverage = [{ evidence: 'monitor_sources', status: 'partial' as const, detail: '2 sources, 1 incomplete', sources: [{ id: 'elastic-logs', pack: 'elastic-query', state: 'failed', reason: 'query_failed', required: true }, { id: 'prom', pack: 'prometheus', state: 'completed' }] }]

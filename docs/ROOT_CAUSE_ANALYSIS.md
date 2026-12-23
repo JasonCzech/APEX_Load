@@ -1010,6 +1010,36 @@ errors, or falling throughput, on a transaction or action series.
   it moved earlier, moved the other way or was not judged. Every signature's
   verdict for each symptom is kept in the assessment (`verdicts`, at most 50
   symptoms; `signature_verdicts_truncated`).
+- **Coverage guidance.** `coverage_guidance` names what to connect for the
+  signatures that lacked their evidence for every symptom they can explain.
+  Those competing with a hypothesis come first, the best ranked's before the
+  others'; then the rest, with messaging signatures last in a run that used no
+  broker, as are those only the run's own requests or generators can feed. At
+  most 8 are listed (`coverage_guidance_truncated`). Inference signatures are
+  left out unless something measured inference, and `device_app_crash` unless
+  the run drove devices. A kind some series measured is not missing, even when
+  the series was too short to judge. Each entry has its `missing_kinds` (any one
+  is enough, except for `autoscaling_lag`), a `text`, and up to 3
+  `suggestions`, taken in turn from the missing kinds and for each in this
+  order of `action`:
+  1. `check_source`: a source of the run was asked for it, or its pack always
+     reports it, and nothing usable came;
+  2. `add_metric`: a preset, query, selector or metric a source of the run can
+     add, or the provider's events it can collect;
+  3. `add_pack`: a metric pack for the run's Prometheus connection, or another
+     pack for its collector;
+  4. `connect_source`: a source with another pack.
+
+  `custom_metric` says that nothing shipped measures the kind (consumer
+  rebalances) and asks for a query of your own with an `rca_metric_kind`
+  decision; `run_evidence` says that the run measures it itself and recorded
+  none. Suggestions come from the metric semantics table and the sources, with
+  their queries, that the run's archive froze: a project source the run did not
+  use is not known here. A provider asked for its events that answered without
+  any is not a gap. The Root cause panel lists them under **Evidence
+  coverage**, and the report model carries them as `coverage_guidance`. They
+  are cut right after the coverage's source lists when an assessment is too
+  large.
 - **Ordering.** A cause precedes a symptom only when the symptom began later
   by more than both onsets' uncertainty; otherwise they are unordered, and a
   cause that began later by more than that contradicts. An onset within its

@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { RootCauseRouteState } from '../../appRouting'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import { useApi } from '../../hooks/useApi'
-import type { RcaAssessment, RcaCoverage, RcaCritique, RcaHypothesis, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAssessment, RcaCoverage, RcaCoverageGuidance, RcaCritique, RcaHypothesis, ReportRootCauseSummary } from '../../types/rca'
 import { formatNumber } from '../runReport/runReportModel'
 import LoadingState from '../ux/LoadingState'
 import RootCauseInvestigation from './RootCauseInvestigation'
@@ -323,6 +323,23 @@ function RcaCoverageList({ coverage, monitorEvidenceHref, monitorSourcesHref }: 
   )
 }
 
+// RcaCoverageGuidanceList says what to connect, for a later run, for the
+// causes this one could not judge. What a monitor source would measure links to
+// the sources for those who manage them.
+function RcaCoverageGuidanceList({ guidance, monitorSourcesHref }: { guidance: RcaCoverageGuidance[]; monitorSourcesHref?: string }) {
+  if (guidance.length === 0) return null
+  return <>
+    <p><strong>To judge more causes in the next run:</strong></p>
+    <ul className="rca-coverage" aria-label="What would let more causes be judged">{guidance.map(g => (
+      <li key={g.signature}><strong>{rcaSignatureLabel(g.signature)}</strong>{g.text ? `: ${g.text}` : ''}
+        <ul className="rca-coverage-sources">{g.suggestions.map((s, i) => (
+          <li key={i}>{s.text}{monitorSourcesHref && s.action !== 'run_evidence' && <> · <a href={monitorSourcesHref}>Monitor sources</a></>}</li>
+        ))}</ul>
+      </li>
+    ))}</ul>
+  </>
+}
+
 // rcaExplanation is the sentence under the outcome that says how to read it.
 function rcaExplanation(assessment: RcaAssessment): string {
   const changes = rcaChangeCount(assessment)
@@ -496,6 +513,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         <details data-report-focus="rca-coverage">
           <summary>Evidence coverage ({assessment.coverage.filter(c => c.status !== 'complete' && c.status !== 'not_used').length} gaps)</summary>
           <RcaCoverageList coverage={assessment.coverage} monitorEvidenceHref={monitorEvidenceHref} monitorSourcesHref={monitorSourcesHref} />
+          <RcaCoverageGuidanceList guidance={assessment.coverage_guidance || []} monitorSourcesHref={monitorSourcesHref} />
         </details>
         {(assessment.limitations.length > 0 || assessment.validity.limitations.length > 0) && <details data-report-focus="rca-limitations">
           <summary>Limitations ({assessment.limitations.length + assessment.validity.limitations.length})</summary>

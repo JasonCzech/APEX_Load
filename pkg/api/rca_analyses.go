@@ -1409,6 +1409,8 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, input.Detection.Series)
 	attachBoundSources(input.Detection.Series, bindings)
 	assessment := rca.Analyze(input, budgeter)
+	assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics)
+	assessment.Limitations = append(assessment.Limitations, limitations...)
 	assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations)
 	assessment.BrowserSelection = payload.BrowserSelection
 	assessment.AnalysisID, assessment.Revision, assessment.Inputs = analysis.ID, analysis.Revision, payload.Inputs

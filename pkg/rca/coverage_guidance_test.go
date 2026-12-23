@@ -1,0 +1,92 @@
+package rca
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+)
+
+func guidedSignatures(guidance []CoverageGuidance) []string {
+	var out []string
+	for _, g := range guidance {
+		out = append(out, g.Signature)
+	}
+	return out
+}
+
+func lackingVerdicts(kind string, except ...string) []SymptomVerdicts {
+	out := SymptomVerdicts{Symptom: "s"}
+	for _, sig := range signatures.All() {
+		if !slices.Contains(sig.Symptoms, kind) {
+			continue
+		}
+		verdict := signatures.MissingEvidence
+		if slices.Contains(except, sig.Name) {
+			verdict = signatures.Contradicted
+		}
+		out.Signatures = append(out.Signatures, SignatureVerdict{Signature: sig.Name, Verdict: verdict})
+	}
+	return []SymptomVerdicts{out}
+}
+
+func measuring(id, kind string, valid bool) Series {
+	return Series{ID: id, Kind: SeriesProvider, Measures: kind, Points: []SeriesPoint{{At: detectStart, Valid: valid}}}
+}
+
+func TestUnmeasuredSignaturesAreThoseNothingMeasured(t *testing.T) {
+	got := guidedSignatures(unmeasuredSignatures(lackingVerdicts(signatures.KindLatency, "database_wait"), nil, []Series{
+		measuring("gc", signatures.KindGC, true),
+		// One of the two kinds it can be judged by is enough.
+		measuring("disk", signatures.KindDiskQueue, true),
+		// It needs both.
+		measuring("wanted", signatures.KindReplicasDesired, true),
+		// Asked for, and never returned.
+		measuring("pool", signatures.KindPool, false),
+	}))
+	for _, name := range []string{"garbage_collection", "disk_io_saturation", "database_wait", "circuit_breaker", "kv_cache_saturation", "device_app_crash"} {
+		if slices.Contains(got, name) {
+			t.Errorf("%s is guided: %v", name, got)
+		}
+	}
+	for _, name := range []string{"resource_pressure", "autoscaling_lag", "pool_exhaustion"} {
+		if !slices.Contains(got, name) {
+			t.Errorf("%s is not guided: %v", name, got)
+		}
+	}
+	for _, g := range unmeasuredSignatures(lackingVerdicts(signatures.KindLatency), nil, []Series{measuring("wanted", signatures.KindReplicasDesired, true)}) {
+		if g.Signature == "autoscaling_lag" && !slices.Equal(g.MissingKinds, []string{signatures.KindReplicasReady}) {
+			t.Errorf("%+v", g)
+		}
+	}
+	if got := unmeasuredSignatures(nil, nil, nil); got != nil {
+		t.Errorf("guidance without a symptom: %v", got)
+	}
+	// One symptom it could be judged for is enough.
+	both := append(lackingVerdicts(signatures.KindLatency), lackingVerdicts(signatures.KindErrors, "slow_query")...)
+	if got := guidedSignatures(unmeasuredSignatures(both, nil, nil)); slices.Contains(got, "slow_query") {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestUnmeasuredSignaturesPutCompetitorsFirst(t *testing.T) {
+	hypotheses := []Hypothesis{{Signature: "slow_query"}, {Signature: "cpu_throttling"}}
+	got := guidedSignatures(unmeasuredSignatures(lackingVerdicts(signatures.KindLatency, "slow_query", "cpu_throttling"), hypotheses, nil))
+	at := func(name string) int { return slices.Index(got, name) }
+	if at("database_wait") < 0 || at("database_wait") > at("autoscaling_lag") || at("autoscaling_lag") > at("garbage_collection") || at("garbage_collection") > at("rebalance") || at("rebalance") < at("node_pressure") {
+		t.Fatalf("%v", got)
+	}
+	// A run that used a broker may well have trouble with it.
+	got = guidedSignatures(unmeasuredSignatures(lackingVerdicts(signatures.KindLatency), nil, []Series{{ID: "dependency/kafka:orders/messaging/ack_ms", Measures: signatures.KindDownstreamLatency, Role: RoleCause}}))
+	if at("rebalance") > at("node_pressure") {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestInferenceGuidanceNeedsInference(t *testing.T) {
+	ttft := Series{ID: "transaction/chat/ttft_p95_ms", Kind: SeriesLatency, Measures: signatures.KindTTFT}
+	if got := strings.Join(guidedSignatures(unmeasuredSignatures(lackingVerdicts(signatures.KindTTFT), nil, []Series{ttft})), " "); !strings.Contains(got, "kv_cache_saturation") {
+		t.Fatal(got)
+	}
+}

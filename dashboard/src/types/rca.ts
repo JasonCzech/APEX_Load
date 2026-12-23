@@ -272,6 +272,27 @@ export interface RcaCoverageSource {
   required?: boolean
 }
 
+// RcaCoverageGuidance is a cause no symptom could be judged for because
+// nothing measured its evidence, and what would measure it. text states each
+// as the engine words it.
+export interface RcaCoverageGuidance {
+  signature: string
+  missing_kinds: string[]
+  text?: string
+  suggestions: RcaCoverageSuggestion[]
+}
+
+export interface RcaCoverageSuggestion {
+  action: 'check_source' | 'add_metric' | 'add_pack' | 'connect_source' | 'custom_metric' | 'run_evidence'
+  kind: string
+  pack?: string
+  preset?: string
+  metric?: string
+  source_id?: string
+  label?: string
+  text: string
+}
+
 export interface RcaLimitation {
   code: string
   detail?: string
@@ -378,6 +399,9 @@ export interface RcaAssessment {
   outcome: RcaOutcome
   coverage: RcaCoverage[]
   verdicts?: RcaSymptomVerdicts[]
+  // coverage_guidance is what to connect for the causes that could not be
+  // judged, the most relevant first; older analyses have none.
+  coverage_guidance?: RcaCoverageGuidance[]
   limitations: RcaLimitation[]
   detection?: RcaDetection
   graph?: RcaGraph
@@ -506,6 +530,9 @@ export interface ReportRootCause {
   acceptance?: string
   hypotheses: ReportRootCauseHypothesis[]
   coverage?: RcaCoverage[]
+  // coverage_guidance is what to connect for the causes that could not be
+  // judged.
+  coverage_guidance?: { title: string; text: string; suggestions: string[] }[]
   // targets are the limits the run breached, failures first, each with the
   // changes that breached it or that there was none.
   targets?: { target: string; status: string; findings: string[] }[]
