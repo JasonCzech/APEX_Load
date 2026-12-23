@@ -152,7 +152,7 @@ func trimUncitedAnomalies(a *rca.Assessment, fits func() bool, cut *bool) {
 }
 
 func citedAnomalies(a *rca.Assessment) map[string]bool {
-	cited := map[string]bool{}
+	cited, evidence := map[string]bool{}, map[string]bool{}
 	for _, h := range a.Hypotheses {
 		for _, step := range h.Chain {
 			cited[step.From], cited[step.To] = true, true
@@ -160,6 +160,13 @@ func citedAnomalies(a *rca.Assessment) map[string]bool {
 		for _, s := range h.Symptoms {
 			cited[s] = true
 		}
+		for _, e := range slices.Concat(h.Supporting, h.Contradicting) {
+			evidence[e.ID] = true
+		}
+	}
+	// Evidence for or against a hypothesis need not be a step of its chain.
+	for _, x := range a.Anomalies {
+		cited[x.ID] = cited[x.ID] || slices.ContainsFunc(x.Evidence, func(e rca.EvidenceRef) bool { return evidence[e.ID] })
 	}
 	return cited
 }

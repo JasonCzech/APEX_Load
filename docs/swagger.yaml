@@ -584565,6 +584565,9 @@ paths:
                               relative_floor:
                                 type: number
                                 format: double
+                              sampling_errors:
+                                type: number
+                                format: double
                               score_floor:
                                 type: number
                                 format: double
@@ -584597,6 +584600,7 @@ paths:
                               - payload_relative_floor
                               - recovery_buckets
                               - relative_floor
+                              - sampling_errors
                               - score_floor
                               - throughput_floor_per_s
                               - unit_floor
@@ -586159,6 +586163,9 @@ paths:
                               relative_floor:
                                 type: number
                                 format: double
+                              sampling_errors:
+                                type: number
+                                format: double
                               score_floor:
                                 type: number
                                 format: double
@@ -586191,6 +586198,7 @@ paths:
                               - payload_relative_floor
                               - recovery_buckets
                               - relative_floor
+                              - sampling_errors
                               - score_floor
                               - throughput_floor_per_s
                               - unit_floor
@@ -587303,6 +587311,9 @@ paths:
                               relative_floor:
                                 type: number
                                 format: double
+                              sampling_errors:
+                                type: number
+                                format: double
                               score_floor:
                                 type: number
                                 format: double
@@ -587335,6 +587346,7 @@ paths:
                               - payload_relative_floor
                               - recovery_buckets
                               - relative_floor
+                              - sampling_errors
                               - score_floor
                               - throughput_floor_per_s
                               - unit_floor
@@ -589307,6 +589319,9 @@ paths:
                               relative_floor:
                                 type: number
                                 format: double
+                              sampling_errors:
+                                type: number
+                                format: double
                               score_floor:
                                 type: number
                                 format: double
@@ -589339,6 +589354,7 @@ paths:
                               - payload_relative_floor
                               - recovery_buckets
                               - relative_floor
+                              - sampling_errors
                               - score_floor
                               - throughput_floor_per_s
                               - unit_floor

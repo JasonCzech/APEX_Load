@@ -34,6 +34,9 @@ type PhaseGrowth struct {
 	DeltaMs float64
 	// Share is DeltaMs over the transaction's whole extra time.
 	Share float64
+	// FromMs is the phase's time before it grew, when FromKnown.
+	FromMs    float64
+	FromKnown bool
 }
 
 // PhaseShift is where one symptom transaction's extra time went, as its
@@ -107,7 +110,7 @@ func signedMs(v float64) string {
 // it, but only when it is already supported. It runs after every other
 // score change, just before the verdict.
 func (s Signature) judgePhases(shift *PhaseShift, r *Result) {
-	if shift == nil || len(s.Phases) == 0 {
+	if shift == nil || len(s.Phases) == 0 || r.PhaseContradicted {
 		return
 	}
 	if shift.Dominant != "" {

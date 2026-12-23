@@ -81,6 +81,9 @@ type PhaseAttribution struct {
 	DeltaMs     float64 `json:"delta_ms"`
 	// Phases is each request phase's share of DeltaMs, in ms.
 	Phases map[string]float64 `json:"phases"`
+	// ReferencePhases are the reference side's mean time in each phase, in
+	// ms, when known.
+	ReferencePhases map[string]float64 `json:"reference_phases,omitempty"`
 	// Connection reuse and TLS-observed share (percent), each side, when
 	// known: a baseline comparison only.
 	ReusePct                *float64    `json:"reuse_pct,omitempty"`
@@ -116,7 +119,11 @@ func (p PhaseAttribution) Shift() (signatures.PhaseShift, bool) {
 		if !finite(delta) || delta < PhaseMinGrowthMs || delta/p.DeltaMs < PhaseMinShare {
 			continue
 		}
-		shift.Grown = append(shift.Grown, signatures.PhaseGrowth{Phase: phase, DeltaMs: delta, Share: math.Min(1, delta/p.DeltaMs)})
+		growth := signatures.PhaseGrowth{Phase: phase, DeltaMs: delta, Share: math.Min(1, delta/p.DeltaMs)}
+		if was, known := p.ReferencePhases[phase]; known && finite(was) && was >= 0 {
+			growth.FromMs, growth.FromKnown = was, true
+		}
+		shift.Grown = append(shift.Grown, growth)
 	}
 	sort.SliceStable(shift.Grown, func(i, j int) bool { return shift.Grown[i].DeltaMs > shift.Grown[j].DeltaMs })
 	if len(shift.Grown) == 0 {
@@ -193,7 +200,7 @@ func transferLimitation(transactions []string) (Limitation, bool) {
 		return Limitation{}, false
 	}
 	transactions = slices.Compact(slices.Sorted(slices.Values(transactions)))
-	return Limitation{Code: LimitationPhaseTransfer, Detail: fmt.Sprintf("the extra time of %s went mostly to download, and no measured growth of the responses explains it, which points at bandwidth, or at response sizes that were not measured", strings.Join(transactions, ", "))}, true
+	return Limitation{Code: LimitationPhaseTransfer, Detail: fmt.Sprintf("the extra time of %s went mostly to download, and no measured growth of the responses accounts for it, which points at bandwidth, or at response sizes that were not measured", strings.Join(transactions, ", "))}, true
 }
 
 // streamedTransactions are the transaction nodes with their own LLM

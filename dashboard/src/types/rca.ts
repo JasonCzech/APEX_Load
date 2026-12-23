@@ -54,7 +54,7 @@ export interface RcaAnomaly {
   first_failure?: RcaFirstFailure
   // success_shift says whether successful requests slowed with a latency
   // change of something that also failed.
-  success_shift?: 'also_slowed' | 'failures_only' | 'insufficient' | string
+  success_shift?: 'also_slowed' | 'failures_only' | 'insufficient' | 'successes_slowed' | string
 }
 
 // One kind of failure (the engine's error taxonomy) in an anomaly's window.

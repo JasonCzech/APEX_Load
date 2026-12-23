@@ -382,7 +382,7 @@ func TestRCARowWindowsStayWithinTheSeriesBound(t *testing.T) {
 	for i := range counts {
 		counts[i] = 50
 	}
-	if width, share := widthFor(rows.windows, counts, rows.width, rows.base, 5); width != 3*time.Second || share != 1 {
+	if width, share := widthFor(rows.windows, counts, rows.width, rows.base, 5, rca.DefaultBudget.MaxSeriesPoints); width != 3*time.Second || share != 1 {
 		t.Fatalf("%s, %v", width, share)
 	}
 }

@@ -98,7 +98,14 @@ describe('RootCausePanel', () => {
     expect(text).toContain('Failures behind each change (2)')
     expect(text).toContain('HTTP 5xx errors (mostly 503): 75% of the failures, +60 pts')
     expect(text).toContain(' in POST /pay, HTTP 503: payment # unavailable')
-    expect(text).toContain('Successful requests did not slow: the change is in the failed ones')
+    expect(text).toContain('Successful requests did not move with it: the change is in the failed ones')
+    // A trimmed assessment may keep only the first failure.
+    response.assessment!.anomalies[1].errors = []
+    response.assessment!.anomalies[0].success_shift = 'successes_slowed'
+    await render(model({ ...response }))
+    expect(container.textContent).toContain('Failures behind each change (2)')
+    expect(container.textContent).toContain(' in POST /pay, HTTP 503: payment # unavailable')
+    expect(container.textContent).toContain('Successful requests slowed: the fall comes from the failed ones')
   })
 
   it('names the path to a slow dependency', async () => {

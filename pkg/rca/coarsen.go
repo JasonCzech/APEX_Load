@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"math"
 	"slices"
 	"time"
 )
@@ -144,6 +145,9 @@ func merge(s Series, into *SeriesPoint, weight *int32, p SeriesPoint, w int32) {
 		into.Value = (into.Value*float64(*weight) + p.Value*float64(w)) / float64(*weight+w)
 	default:
 		into.Value, *weight = p.Value, 0
+	}
+	if s.Observation != ObservationCumulative {
+		into.Count = int32(min(int64(into.Count)+int64(p.Count), math.MaxInt32))
 	}
 	into.Valid = true
 	*weight += w

@@ -2,6 +2,8 @@ package rca
 
 import (
 	"cmp"
+	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -23,12 +25,18 @@ const (
 	// ErrorDominantShare is the share of the added failures a kind must carry
 	// to favour a signature.
 	ErrorDominantShare = 0.5
-	// Successes slowed when their p95 rose by SuccessShiftMinMs and
-	// SuccessShiftMinRatio of what it was, over at least
-	// SuccessShiftMinInstances on each side.
+	// Successes moved with a latency change when their p95 did by
+	// SuccessMovedShare of it, or by SuccessShiftMinMs and
+	// SuccessShiftMinRatio of what it was; they did not when by less than
+	// SuccessStillShare of it. In between nothing is said. Both sides need
+	// SuccessShiftMinInstances successes, and at least SuccessShiftFailurePct
+	// percent must have failed for failures to move a p95.
 	SuccessShiftMinInstances = 20
 	SuccessShiftMinMs        = 5.0
 	SuccessShiftMinRatio     = 0.1
+	SuccessMovedShare        = 0.5
+	SuccessStillShare        = 0.25
+	SuccessShiftFailurePct   = 1.0
 )
 
 // Success shifts: whether successful requests moved with a latency change.
@@ -36,7 +44,14 @@ const (
 	SuccessAlsoSlowed   = "also_slowed"
 	SuccessFailuresOnly = "failures_only"
 	SuccessInsufficient = "insufficient"
+	// SuccessSlowed: latency fell although successes slowed, so what failed,
+	// or stopped failing, hides it.
+	SuccessSlowed = "successes_slowed"
 )
+
+// LimitationErrorStructureCut: some transactions' failures were not told
+// apart, as they gave way to others within a bound.
+const LimitationErrorStructureCut = "error_class_series_cut"
 
 // ErrorClassShare is one kind of failure in an error anomaly's window.
 type ErrorClassShare struct {
@@ -48,12 +63,17 @@ type ErrorClassShare struct {
 	// DeltaPts is the change of its rate, in points of everything completed,
 	// against what the anomaly was measured against.
 	DeltaPts float64 `json:"delta_pts"`
-	// StatusCode is the status at least half of them ended with, if any.
+	// StatusCode is the status behind at least half of its rise, or that at
+	// least half of them ended with when it did not rise.
 	StatusCode int `json:"status_code,omitempty"`
+	// throttledPts is the part of DeltaPts that HTTP 429 responses are.
+	throttledPts float64
 }
 
 // FirstFailure is the first failure of the kind that rose most, by the time
-// it completed in the anomaly's window.
+// it completed: the first request to fail in the anomaly's window or in the
+// first transaction that failed there, or that transaction when no request
+// names it.
 type FirstFailure struct {
 	At         time.Time `json:"at"`
 	Class      string    `json:"class"`
@@ -63,6 +83,9 @@ type FirstFailure struct {
 	// Action is the request that failed, when its row names the transaction.
 	Action  string `json:"action,omitempty"`
 	EventID string `json:"event_id,omitempty"`
+	// Started is when what failed began: the transaction it failed may have
+	// completed several windows later.
+	Started time.Time `json:"-"`
 }
 
 // ErrorCount counts one window's failures of a class and status.
@@ -77,7 +100,8 @@ type ErrorCell struct {
 	Window int
 	Count  int
 	Errors []ErrorCount
-	// First is the window's first failure of each class.
+	// First is the window's first failure of each class, of a request (with
+	// its Action) and of the transaction itself apart.
 	First []FirstFailure
 }
 
@@ -131,6 +155,12 @@ type errorTotals struct {
 
 func (s *ErrorSeries) totals(in []bool) errorTotals {
 	t := errorTotals{classes: map[string]int{}, statuses: map[string]map[int]int{}, first: map[string]FirstFailure{}}
+	earlier := func(into map[string]FirstFailure, f FirstFailure) {
+		if first, seen := into[f.Class]; !seen || f.At.Before(first.At) {
+			into[f.Class] = f
+		}
+	}
+	whole := map[string]FirstFailure{}
 	for _, c := range s.Cells {
 		if c.Window >= len(in) || !in[c.Window] {
 			continue
@@ -144,11 +174,29 @@ func (s *ErrorSeries) totals(in []bool) errorTotals {
 			}
 			t.statuses[e.Class][e.Status] += e.Count
 		}
-		// Cells are in window order, so an earlier window's stays.
 		for _, f := range c.First {
-			if _, seen := t.first[f.Class]; !seen {
-				t.first[f.Class] = f
+			if f.Action == "" {
+				earlier(whole, f)
+			} else {
+				earlier(t.first, f)
 			}
+		}
+	}
+	// The request that failed the first transaction may have completed
+	// before the window the transaction is counted in.
+	within := map[string]FirstFailure{}
+	for _, c := range s.Cells {
+		for _, f := range c.First {
+			if of, ok := whole[f.Class]; ok && f.Action != "" && !f.At.Before(of.Started) && !f.At.After(of.At) {
+				earlier(within, f)
+			}
+		}
+	}
+	for class, f := range whole {
+		if request, ok := within[class]; ok {
+			t.first[class] = request
+		} else if _, ok := t.first[class]; !ok {
+			t.first[class] = f
 		}
 	}
 	return t
@@ -163,6 +211,7 @@ func describeErrors(anomalies []Anomaly, references map[string][]timeSpan, run, 
 		return nil
 	}
 	current, earlier := run.byID(), baseline.byID()
+	unread := map[string]bool{}
 	for i := range anomalies {
 		a := &anomalies[i]
 		key, latency, ok := explainedSeries(a.Series)
@@ -176,6 +225,11 @@ func describeErrors(anomalies []Anomaly, references map[string][]timeSpan, run, 
 		before, windows := after, run.Windows
 		if a.Scope == ScopeLoad {
 			if before = earlier[key]; before == nil {
+				// The baseline completed some, or nothing would differ
+				// from it.
+				if baseline != nil {
+					unread[key] = true
+				}
 				continue
 			}
 			windows = baseline.Windows
@@ -186,8 +240,12 @@ func describeErrors(anomalies []Anomaly, references map[string][]timeSpan, run, 
 			continue
 		}
 		if latency {
-			if now.failures+then.failures > 0 {
-				a.SuccessShift = successShift(after, before, inAfter, inBefore, a.Direction)
+			failed := now.failurePct()
+			if a.Direction == DirectionDecrease {
+				failed = max(failed, then.failurePct())
+			}
+			if failed >= SuccessShiftFailurePct {
+				a.SuccessShift = successShift(after, before, inAfter, inBefore, a.Effect)
 			}
 			continue
 		}
@@ -198,7 +256,14 @@ func describeErrors(anomalies []Anomaly, references map[string][]timeSpan, run, 
 			}
 		}
 	}
+	if len(unread) > 0 {
+		return []Limitation{{Code: LimitationErrorStructureCut, Detail: fmt.Sprintf("%d transactions that differ from the baseline run were left out of its kinds of failure, so what failed behind their change is not known", len(unread))}}
+	}
 	return nil
+}
+
+func (t errorTotals) failurePct() float64 {
+	return float64(t.failures) / float64(max(t.count, 1)) * 100
 }
 
 func errorShares(now, then errorTotals) []ErrorClassShare {
@@ -206,9 +271,17 @@ func errorShares(now, then errorTotals) []ErrorClassShare {
 	for class, n := range now.classes {
 		share := ErrorClassShare{Class: class, Failures: n, SharePct: float64(n) / float64(now.failures) * 100,
 			DeltaPts: float64(n)/float64(now.count)*100 - float64(then.classes[class])/float64(then.count)*100}
+		rose := func(status int) float64 {
+			return float64(now.statuses[class][status])/float64(now.count)*100 - float64(then.statuses[class][status])/float64(then.count)*100
+		}
+		share.throttledPts = rose(429)
 		for status, count := range now.statuses[class] {
+			most := 2*count >= n
+			if share.DeltaPts > 0 {
+				most = 2*rose(status) >= share.DeltaPts
+			}
 			// The higher of two that tie, so the answer never varies.
-			if status > share.StatusCode && 2*count >= n {
+			if status > share.StatusCode && most {
 				share.StatusCode = status
 			}
 		}
@@ -220,9 +293,10 @@ func errorShares(now, then errorTotals) []ErrorClassShare {
 	return out
 }
 
-// successShift says whether successes slowed too. It is empty when latency
-// fell and successes got faster with it: failures do not explain that.
-func successShift(after, before *ErrorSeries, inAfter, inBefore []bool, direction string) string {
+// successShift says whether successes moved with a latency change of effect
+// ms. It is empty when they got faster with a fall, which failures do not
+// explain, and when they moved too little to count and too much to rule out.
+func successShift(after, before *ErrorSeries, inAfter, inBefore []bool, effect float64) string {
 	if after.SuccessP95 == nil || before.SuccessP95 == nil {
 		return SuccessInsufficient
 	}
@@ -231,31 +305,39 @@ func successShift(after, before *ErrorSeries, inAfter, inBefore []bool, directio
 	if n < SuccessShiftMinInstances || m < SuccessShiftMinInstances {
 		return SuccessInsufficient
 	}
-	material := math.Max(SuccessShiftMinMs, SuccessShiftMinRatio*then)
-	switch delta := now - then; {
+	delta, size := now-then, math.Abs(effect)
+	material := math.Min(math.Max(SuccessShiftMinMs, SuccessShiftMinRatio*then), SuccessMovedShare*size)
+	switch {
+	case delta >= material && effect < 0:
+		return SuccessSlowed
 	case delta >= material:
 		return SuccessAlsoSlowed
-	case direction == DirectionDecrease && delta <= -material:
-		return ""
+	case math.Copysign(delta, delta*effect) < SuccessStillShare*size:
+		return SuccessFailuresOnly
 	}
-	return SuccessFailuresOnly
+	return ""
 }
 
 // dominantErrorClass is the kind of failure behind at least
-// ErrorDominantShare of a rise, as signatures name them, or "".
+// ErrorDominantShare of a rise, as signatures name them, or "". HTTP 429
+// responses are a kind of their own.
 func dominantErrorClass(classes []ErrorClassShare) string {
-	rise := 0.0
+	rises := map[string]float64{}
 	for _, c := range classes {
-		rise += math.Max(c.DeltaPts, 0)
+		rises[signatures.ErrorsRateLimited] += c.throttledPts
+		rises[c.Class] += c.DeltaPts - c.throttledPts
 	}
-	// The class that rose most is first.
-	if rise <= 0 || classes[0].DeltaPts < ErrorDominantShare*rise {
+	total, most := 0.0, ""
+	for _, class := range slices.Sorted(maps.Keys(rises)) {
+		total += math.Max(rises[class], 0)
+		if most == "" || rises[class] > rises[most] {
+			most = class
+		}
+	}
+	if total <= 0 || rises[most] < ErrorDominantShare*total {
 		return ""
 	}
-	if classes[0].StatusCode == 429 {
-		return signatures.ErrorsRateLimited
-	}
-	return classes[0].Class
+	return most
 }
 
 // KeepErrorClasses keeps at most n kinds of failure per anomaly, those that

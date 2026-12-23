@@ -130,8 +130,9 @@ func TestRCAErrorCollectorLeavesOutWhatTheSystemDidNotCause(t *testing.T) {
 		t.Fatalf("%+v", e.Series)
 	}
 	series, limitations := c.series()
-	// One failure is too few for a series of its kind.
-	if len(series) != 1 || series[0].ID != "transaction/Checkout/success_p95_ms" || limitationCodes(limitations) != limitationGeneratorFailuresOut {
+	// One failure is too few for a series of its kind, and one success for a
+	// percentile.
+	if len(series) != 0 || limitationCodes(limitations) != limitationGeneratorFailures {
 		t.Fatalf("%+v %+v", series, limitations)
 	}
 	// A run that authored nothing is judged on its actions.

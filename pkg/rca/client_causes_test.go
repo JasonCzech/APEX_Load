@@ -18,6 +18,48 @@ func clientSeries(label, suffix, kind, unit string, values []float64) Series {
 	return s
 }
 
+// slowDownload is checkout's download taking 380 ms longer than from ms.
+func slowDownload(from float64) PhaseAttribution {
+	a := tailAttribution(map[string]float64{"download": 380})
+	a.ReferencePhases = map[string]float64{"download": from}
+	return a
+}
+
+// Larger responses explain a slow download only as far as they grew.
+func TestPayloadGrowthMustAccountForTheDownload(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, after float64
+		phases        []PhaseAttribution
+		confidence    string
+		transfer      bool
+	}{
+		"doubled with its download":   {50_000, 100_000, []PhaseAttribution{slowDownload(400)}, ConfidenceHigh, false},
+		"two more kilobytes":          {1_000, 3_000, []PhaseAttribution{slowDownload(2)}, ConfidenceMedium, true},
+		"a sixth more":                {100_000, 115_000, []PhaseAttribution{slowDownload(400)}, ConfidenceMedium, true},
+		"download before not known":   {50_000, 100_000, []PhaseAttribution{tailAttribution(map[string]float64{"download": 380})}, ConfidenceMedium, true},
+		"no anatomy":                  {50_000, 100_000, nil, ConfidenceMedium, false},
+		"mixed without a download":    {50_000, 100_000, []PhaseAttribution{tailAttribution(map[string]float64{"server": 180, "connect": 180})}, ConfidenceMedium, false},
+		"the server's time dominates": {50_000, 100_000, []PhaseAttribution{tailAttribution(map[string]float64{"server": 380})}, ConfidenceMedium, false},
+	} {
+		rng := rand.New(rand.NewSource(26))
+		series := []Series{
+			detectSeries("transaction/checkout/p95_ms", stepped(rng, 200, 100, 300, 800, 8)),
+			clientSeries("http:payments", "response_bytes", signatures.KindPayloadSize, "bytes", stepped(rng, 200, 90, c.before, c.after, 40)),
+		}
+		levels := oneLevel(200)
+		anomalies, detection, _ := detect(t, DetectionInput{Series: series, Levels: levels})
+		hypotheses, _, limitations := HypothesizeWithPhases(anomalies, series, detection.Judged, downstreamGraph(t), levels, DefaultDetectParams, c.phases)
+		h := hypothesisFor(hypotheses, "payload_growth")
+		if h == nil || h.Confidence != c.confidence || hasLimitation(limitations, LimitationPhaseTransfer) != c.transfer {
+			t.Errorf("%s: %+v %+v", name, h, limitations)
+		}
+		// Growth that nothing connects to the symptom explains no download.
+		if hypotheses, _, limitations = HypothesizeWithPhases(anomalies, series, detection.Judged, Graph{}, levels, DefaultDetectParams, c.phases); len(c.phases) > 0 && c.phases[0].Phases["download"] > 0 && !hasLimitation(limitations, LimitationPhaseTransfer) {
+			t.Errorf("%s, unconnected: %+v %+v", name, hypotheses, limitations)
+		}
+	}
+}
+
 func TestPayloadGrowthReplacesTheTransferLimitation(t *testing.T) {
 	judged := func(size float64, label string) ([]Hypothesis, []Limitation) {
 		rng := rand.New(rand.NewSource(21))
@@ -27,9 +69,10 @@ func TestPayloadGrowthReplacesTheTransferLimitation(t *testing.T) {
 		}
 		levels := oneLevel(200)
 		anomalies, detection, _ := detect(t, DetectionInput{Series: series, Levels: levels})
-		hypotheses, _, limitations := HypothesizeWithPhases(anomalies, series, detection.Judged, downstreamGraph(t), levels, DefaultDetectParams, []PhaseAttribution{tailAttribution(map[string]float64{"download": 380})})
+		hypotheses, _, limitations := HypothesizeWithPhases(anomalies, series, detection.Judged, downstreamGraph(t), levels, DefaultDetectParams, []PhaseAttribution{slowDownload(400)})
 		return hypotheses, limitations
 	}
+	// 380 ms more to download on top of 400.
 	hypotheses, limitations := judged(100_000, "http:payments")
 	h := hypothesisFor(hypotheses, "payload_growth")
 	if h == nil || hasLimitation(limitations, LimitationPhaseTransfer) || !slices.ContainsFunc(h.Supporting, func(e EvidenceRef) bool { return e.Kind == "time_anatomy" }) {

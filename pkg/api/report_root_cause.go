@@ -143,13 +143,15 @@ var rcaErrorClassTitles = map[string]string{
 	engine.ErrorClassHTTP4xx:          "HTTP 4xx errors",
 	engine.ErrorClassHTTP5xx:          "HTTP 5xx errors",
 	engine.ErrorClassOther:            "other errors",
+	engine.ErrorClassResourceLimit:    "load generator limits",
 	engine.ErrorClassSessionLost:      "lost sessions",
 	engine.ErrorClassTimeout:          "timeouts",
 }
 
 var rcaSuccessShiftTexts = map[string]string{
 	rca.SuccessAlsoSlowed:   "Successful requests slowed too",
-	rca.SuccessFailuresOnly: "Successful requests did not slow: the change is in the failed ones",
+	rca.SuccessFailuresOnly: "Successful requests did not move with it: the change is in the failed ones",
+	rca.SuccessSlowed:       "Successful requests slowed: the fall comes from the failed ones",
 	rca.SuccessInsufficient: "Too few successful requests to say whether they slowed too",
 }
 

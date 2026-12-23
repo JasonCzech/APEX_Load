@@ -36,6 +36,14 @@ const (
 	// DependencyMinRequests is the fewest requests a bucket needs for a
 	// dependency's percentiles and error rate; fewer is a gap.
 	DependencyMinRequests = 5
+	// RatePoolRequests is how many requests a bucket of a rate or a mean
+	// should hold where windows can be widened: with fewer, one request
+	// moves it by more than the changes worth finding.
+	RatePoolRequests = 20
+	// MaxRowSeriesPoints bounds what all the series one collector builds from
+	// a run's rows hold together; with more series each has fewer, wider
+	// buckets.
+	MaxRowSeriesPoints = 1 << 20
 	// A series whose intervals hold too few requests is measured on wider
 	// ones: up to MaxRowWindow, while the run still has MinRowWindows of
 	// them, until RowWindowMinShare of those with any request hold enough.
@@ -381,6 +389,15 @@ func observed(a Anomaly, s Series) string {
 	return DirectionDecrease
 }
 
+// growth is how many times its baseline value a change went to, 0 when that
+// was nothing.
+func (a Anomaly) growth() float64 {
+	if a.from <= 0 {
+		return 0
+	}
+	return (a.from + a.Effect) / a.from
+}
+
 // onsetOrder orders an observation's onset against a symptom's: a precedes
 // b only when b began later by more than both uncertainties.
 func onsetOrder(cause, symptom Anomaly) string {
@@ -612,7 +629,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			ctx.Observations = append(ctx.Observations, signatures.Observation{
 				AnomalyID: a.ID, Series: a.Series, Kind: evidence, Direction: observed(a, s), PeakZ: a.PeakZ,
 				Order: onsetOrder(a, symptom), LoadCoincident: loadCoincident(a, levels, params.LevelSettle), Connected: connected,
-				Entity: named.of(s),
+				Entity: named.of(s), Growth: a.growth(),
 			})
 		}
 		results := make(map[string]signatures.Result, len(all))
@@ -627,9 +644,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				supported = append(supported, sig.Name)
 			}
 		}
-		// Larger responses account for the download time; otherwise what does
-		// is not known.
-		if ctx.Phase != nil && ctx.Phase.Dominant == signatures.PhaseDownload && results[signatures.PayloadGrowth.Name].Verdict != signatures.Supported {
+		// Responses that grew as much as the download time account for it;
+		// otherwise what does is not known.
+		if payload := results[signatures.PayloadGrowth.Name]; ctx.Phase != nil && ctx.Phase.Dominant == signatures.PhaseDownload && (payload.Verdict != signatures.Supported || !payload.PhaseExplained) {
 			transfer = append(transfer, ctx.Phase.Transaction)
 		}
 		became := map[string]string{}

@@ -174,6 +174,8 @@ type dependencyCollector struct {
 	// a series on the wider of the widths they need, as percentiles of few
 	// and of many requests differ by themselves.
 	peer *dependencyCollector
+	// maxPoints bounds each series' points (rowSeriesPoints), set by series.
+	maxPoints int
 }
 
 type dependencyStats struct {
@@ -185,6 +187,11 @@ type dependencyStats struct {
 	// contract, and unsized those of a protocol that measures it without one.
 	sized   [len(rcaByteContracts)]int
 	unsized int
+	// retrySquares, throttledSquares and byteSquares sum the squares of each
+	// request's retries, throttled attempts and response bytes, for their
+	// noise (samplingNoise).
+	retrySquares, throttledSquares float64
+	byteSquares                    [len(rcaByteContracts)]float64
 	// connected are the requests of a protocol that holds connections, and
 	// unclassed those of them whose connection is not known.
 	connected, unclassed int
@@ -201,23 +208,25 @@ func (d *dependencyStats) contract() int {
 	return best
 }
 
+// dependencyCell is one window. Its counts are 32 bits wide: a long run holds
+// one for every second of every dependency.
 type dependencyCell struct {
-	requests, errors int
 	server, total    latencyHistogram
+	requests, errors int32
 	phaseSums        [len(networkPhases)]float64
-	phaseCounts      [len(networkPhases)]int
+	phaseCounts      [len(networkPhases)]int32
 	// attempted are the requests whose attempts the engine recorded, and
 	// attempts, retries and throttled what they add up to.
-	attempted, attempts, retries, throttled int
+	attempted, attempts, retries, throttled int32
 	// bytes and sized are the successful requests' response bytes and their
 	// number, per byte contract.
 	bytes [len(rcaByteContracts)]int64
-	sized [len(rcaByteContracts)]int
+	sized [len(rcaByteContracts)]int32
 	// versioned requests recorded their HTTP version; fellBack of them did
 	// not get the one asked for.
-	versioned, fellBack int
+	versioned, fellBack int32
 	// opened and reused are the requests whose connection is known.
-	opened, reused int
+	opened, reused int32
 }
 
 // rcaByteContracts are the measured byte contracts. Each counts something
@@ -371,23 +380,44 @@ func (c *dependencyCollector) relieve() {
 	c.prune()
 }
 
+// maxRowAttempts bounds the attempts one row may claim.
+const maxRowAttempts = 1000
+
+// servedFromCache reports whether a response's body came from the VUser's
+// simulated cache.
+func servedFromCache(tx *TransactionEvent) bool {
+	for _, key := range []string{"response_content_source", "http_version_source"} {
+		if source, ok := tx.ProtocolEvidence[key].(string); ok && strings.EqualFold(strings.TrimSpace(source), "cache") {
+			return true
+		}
+	}
+	return false
+}
+
 // observe counts what the client saw of a request besides its timing.
 func (d *dependencyStats) observe(cell *dependencyCell, tx *TransactionEvent) {
 	// Attempts are the engine's, retries of the whole action. AttemptCount
 	// counts HTTP attempts inside one of them and is never added to it.
 	if tx.Attempts > 0 {
+		attempts := min(tx.Attempts, maxRowAttempts)
+		throttled := min(max(tx.ThrottledAttempts, 0), attempts)
 		cell.attempted++
-		cell.attempts += tx.Attempts
-		cell.retries += tx.Attempts - 1
-		cell.throttled += min(max(tx.ThrottledAttempts, 0), tx.Attempts)
+		cell.attempts += int32(attempts)
+		cell.retries += int32(attempts - 1)
+		cell.throttled += int32(throttled)
+		d.retrySquares += float64(attempts-1) * float64(attempts-1)
+		d.throttledSquares += float64(throttled) * float64(throttled)
 	}
 	_, transfers := protocol.ExpectedByteEvidenceForProtocol(tx.DependencyType)
 	evidence := strings.TrimSpace(tx.ByteEvidence)
-	if tx.Success {
+	// What came from the client's cache, or only confirmed it, has no size.
+	if tx.Success && !servedFromCache(tx) {
 		if i := slices.Index(rcaByteContracts[:], evidence); i >= 0 {
-			cell.bytes[i] += max(tx.BytesReceived, 0)
+			size := max(tx.BytesReceived, 0)
+			cell.bytes[i] += size
 			cell.sized[i]++
 			d.sized[i]++
+			d.byteSquares[i] += float64(size) * float64(size)
 		} else if transfers && evidence != protocol.ByteEvidenceNone {
 			d.unsized++
 		}
@@ -445,6 +475,10 @@ func (c *dependencyCollector) prune() {
 // series are the busiest dependencies' series, the busiest first: those that
 // can be a cause, apart from the detail that describes them.
 func (c *dependencyCollector) series() (causes, detail []rca.Series, limitations []rca.Limitation) {
+	c.boundPoints()
+	if c.peer != nil {
+		c.peer.boundPoints()
+	}
 	ordered := c.busiest()
 	if len(ordered) > rca.MaxDependencies {
 		limitations = append(limitations, rca.Limitation{Code: limitationDependencySeriesCut, Detail: fmt.Sprintf("the %d busiest of %d dependencies were judged", rca.MaxDependencies, len(ordered))})
@@ -473,9 +507,8 @@ func (c *dependencyCollector) series() (causes, detail []rca.Series, limitations
 		if connectionsUnknown {
 			unclassed++
 		}
-		if _, share := c.widthOf(d, dependencyErrorRate); share < 0.5 {
-			sparse++
-		}
+		_, share := c.widthOf(d, dependencyMeasures[errorRateMeasure])
+		quiet := share < 0.5
 		joined := map[time.Duration]dependencyWindows{}
 		for _, measure := range dependencyMeasures {
 			if c.totalsCut && measure.suffix == dependencyTotalSuffix {
@@ -487,15 +520,20 @@ func (c *dependencyCollector) series() (causes, detail []rca.Series, limitations
 			s, seen := c.measure(d, measure, joined)
 			switch {
 			case !seen:
+				// Recorded, but never enough of it in one window.
+				quiet = quiet || measure.role == rca.RoleCause && measure.need > 1 && c.observations(d, measure) > 0
 			case measure.role == rca.RoleDetail:
 				detail = append(detail, s)
 			default:
 				causes = append(causes, s)
 			}
 		}
+		if quiet {
+			sparse++
+		}
 	}
 	if sparse > 0 {
-		limitations = append(limitations, rca.Limitation{Code: limitationDependencySparse, Detail: fmt.Sprintf("%d dependencies had fewer than %d requests in most windows, however wide, so changes of their server time and error rate may be missed", sparse, rca.DependencyMinRequests)})
+		limitations = append(limitations, rca.Limitation{Code: limitationDependencySparse, Detail: fmt.Sprintf("%d dependencies had fewer than %d requests in most windows, however wide, or never as many whose server time, retries or response size was recorded, so changes of those may be missed", sparse, rca.DependencyMinRequests)})
 	}
 	if sizeless > 0 {
 		limitations = append(limitations, rca.Limitation{Code: limitationByteEvidenceMissing, Detail: fmt.Sprintf("%d successful requests to %d dependencies recorded no measured response size and are not in their mean response size", unsized, sizeless)})
@@ -508,7 +546,8 @@ func (c *dependencyCollector) series() (causes, detail []rca.Series, limitations
 
 const (
 	dependencyTotalSuffix = "total_ms"
-	dependencyErrorRate   = "error_rate"
+	// errorRateMeasure is the error rate's place in dependencyMeasures.
+	errorRateMeasure = 1
 )
 
 // dependencyMeasure is one series a dependency gives. count is how many
@@ -519,6 +558,68 @@ type dependencyMeasure struct {
 	need                               int
 	count                              func(d *dependencyStats, cell *dependencyCell) int
 	value                              func(d *dependencyStats, cell *dependencyCell, seconds float64) float64
+	// noise is set for a rate or a mean of requests.
+	noise *dependencyNoise
+}
+
+// dependencyNoise says how much each request of a rate or mean differs from
+// the next: what a window's requests add up to, and the sum over the run of
+// each one's square (nil for a yes or no, whose square is itself).
+type dependencyNoise struct {
+	mean    bool
+	sum     func(d *dependencyStats, cell *dependencyCell) float64
+	squares func(d *dependencyStats) float64
+}
+
+// setNoise states how far a series moves by chance, from cells of its own
+// width.
+func (m dependencyMeasure) setNoise(s *rca.Series, d *dependencyStats, cells []*dependencyCell) {
+	if m.noise == nil {
+		return
+	}
+	var n samplingNoise
+	total := 0.0
+	for _, cell := range cells {
+		if cell != nil {
+			sum := m.noise.sum(d, cell)
+			n.window(sum, m.count(d, cell))
+			total += sum
+		}
+	}
+	if n.squares = total; m.noise.squares != nil {
+		n.squares = m.noise.squares(d)
+	}
+	switch {
+	case m.noise.mean:
+		s.Noise = n.deviation()
+	case total > 0:
+		s.Dispersion = n.squares / total * 100
+	}
+}
+
+// observations are how many requests a measure rests on over the run.
+func (c *dependencyCollector) observations(d *dependencyStats, m dependencyMeasure) int {
+	n := 0
+	for _, cell := range d.cells {
+		if cell != nil {
+			n += m.count(d, cell)
+		}
+	}
+	return n
+}
+
+// boundPoints shares the points the collector's series may have between them.
+func (c *dependencyCollector) boundPoints() {
+	n := 0
+	ordered := c.busiest()
+	for _, d := range ordered[:min(len(ordered), rca.MaxDependencies)] {
+		for _, m := range dependencyMeasures {
+			if c.observations(d, m) >= max(m.need, 1) {
+				n++
+			}
+		}
+	}
+	c.maxPoints = rowSeriesPoints(n)
 }
 
 var dependencyMeasures = func() []dependencyMeasure {
@@ -526,10 +627,14 @@ var dependencyMeasures = func() []dependencyMeasure {
 	of := func(count func(*dependencyCell) int) func(*dependencyStats, *dependencyCell) int {
 		return func(_ *dependencyStats, cell *dependencyCell) int { return count(cell) }
 	}
-	percent := func(n, of func(*dependencyCell) int) func(*dependencyStats, *dependencyCell, float64) float64 {
-		return func(_ *dependencyStats, cell *dependencyCell, _ float64) float64 {
-			return float64(n(cell)) / float64(max(of(cell), 1)) * 100
-		}
+	// percent is a rate of n in over; squares sums the squares of each
+	// request's part of n (nil for a yes or no).
+	percent := func(suffix, kind, measures, unit, role string, n, over func(*dependencyCell) int, squares func(*dependencyStats) float64) dependencyMeasure {
+		return dependencyMeasure{suffix, kind, measures, unit, role, need, of(over),
+			func(_ *dependencyStats, cell *dependencyCell, _ float64) float64 {
+				return float64(n(cell)) / float64(max(over(cell), 1)) * 100
+			},
+			&dependencyNoise{false, func(_ *dependencyStats, cell *dependencyCell) float64 { return float64(n(cell)) }, squares}}
 	}
 	server := func(cell *dependencyCell) latencyHistogram { return cell.server }
 	total := func(cell *dependencyCell) latencyHistogram { return cell.total }
@@ -538,47 +643,49 @@ var dependencyMeasures = func() []dependencyMeasure {
 			of(func(cell *dependencyCell) int { return histogram(cell).total() }),
 			func(_ *dependencyStats, cell *dependencyCell, _ float64) float64 {
 				return histogram(cell).quantile(.95)
-			}}
+			}, nil}
 	}
-	requests := func(cell *dependencyCell) int { return cell.requests }
+	requests := func(cell *dependencyCell) int { return int(cell.requests) }
 	out := []dependencyMeasure{
 		p95("server_ms", signatures.KindDownstreamLatency, rca.RoleCause, server),
-		{dependencyErrorRate, rca.SeriesErrorRate, signatures.KindDownstreamErrors, "%", rca.RoleCause, need, of(requests),
-			percent(func(cell *dependencyCell) int { return cell.errors }, requests)},
+		percent("error_rate", rca.SeriesErrorRate, signatures.KindDownstreamErrors, "%", rca.RoleCause,
+			func(cell *dependencyCell) int { return int(cell.errors) }, requests, nil),
 	}
 	for i, phase := range networkPhases {
 		// An interval where every connection was reused is a gap.
 		out = append(out, dependencyMeasure{phase.suffix, rca.SeriesLatency, phase.kind, "ms", rca.RoleCause, 1,
-			of(func(cell *dependencyCell) int { return cell.phaseCounts[i] }),
+			of(func(cell *dependencyCell) int { return int(cell.phaseCounts[i]) }),
 			func(_ *dependencyStats, cell *dependencyCell, _ float64) float64 {
 				return cell.phaseSums[i] / float64(max(cell.phaseCounts[i], 1))
-			}})
+			}, nil})
 	}
-	attempted := func(cell *dependencyCell) int { return cell.attempted }
-	attempts := func(cell *dependencyCell) int { return cell.attempts }
-	versioned := func(cell *dependencyCell) int { return cell.versioned }
-	classed := func(cell *dependencyCell) int { return cell.opened + cell.reused }
+	attempted := func(cell *dependencyCell) int { return int(cell.attempted) }
+	attempts := func(cell *dependencyCell) int { return int(cell.attempts) }
+	versioned := func(cell *dependencyCell) int { return int(cell.versioned) }
+	classed := func(cell *dependencyCell) int { return int(cell.opened + cell.reused) }
+	sized := func(d *dependencyStats, cell *dependencyCell) int { return int(cell.sized[d.contract()]) }
 	return append(out,
-		dependencyMeasure{"retry_rate", rca.SeriesClient, signatures.KindRetries, rca.SeriesUnitPer100Requests, rca.RoleCause, need, of(attempted),
-			percent(func(cell *dependencyCell) int { return cell.retries }, attempted)},
-		dependencyMeasure{"throttled_rate", rca.SeriesClient, signatures.KindRateLimit, "%", rca.RoleCause, need, of(attempts),
-			percent(func(cell *dependencyCell) int { return cell.throttled }, attempts)},
-		dependencyMeasure{"response_bytes", rca.SeriesClient, signatures.KindPayloadSize, "bytes", rca.RoleCause, need,
-			func(d *dependencyStats, cell *dependencyCell) int { return cell.sized[d.contract()] },
+		percent("retry_rate", rca.SeriesClient, signatures.KindRetries, rca.SeriesUnitPer100Requests, rca.RoleCause,
+			func(cell *dependencyCell) int { return int(cell.retries) }, attempted, func(d *dependencyStats) float64 { return d.retrySquares }),
+		percent("throttled_rate", rca.SeriesClient, signatures.KindRateLimit, "%", rca.RoleCause,
+			func(cell *dependencyCell) int { return int(cell.throttled) }, attempts, func(d *dependencyStats) float64 { return d.throttledSquares }),
+		dependencyMeasure{"response_bytes", rca.SeriesClient, signatures.KindPayloadSize, "bytes", rca.RoleCause, need, sized,
 			func(d *dependencyStats, cell *dependencyCell, _ float64) float64 {
 				i := d.contract()
 				return float64(cell.bytes[i]) / float64(max(cell.sized[i], 1))
-			}},
-		dependencyMeasure{"fallback_rate", rca.SeriesClient, "", "%", rca.RoleDetail, need, of(versioned),
-			percent(func(cell *dependencyCell) int { return cell.fellBack }, versioned)},
-		dependencyMeasure{rca.SeriesNewConnections, rca.SeriesClient, "", "%", rca.RoleDetail, need, of(classed),
-			percent(func(cell *dependencyCell) int { return cell.opened }, classed)},
+			},
+			&dependencyNoise{true, func(d *dependencyStats, cell *dependencyCell) float64 { return float64(cell.bytes[d.contract()]) },
+				func(d *dependencyStats) float64 { return d.byteSquares[d.contract()] }}},
+		percent("fallback_rate", rca.SeriesClient, "", "%", rca.RoleDetail,
+			func(cell *dependencyCell) int { return int(cell.fellBack) }, versioned, nil),
+		percent(rca.SeriesNewConnections, rca.SeriesClient, "", "%", rca.RoleDetail,
+			func(cell *dependencyCell) int { return int(cell.opened) }, classed, nil),
 		p95(dependencyTotalSuffix, "", rca.RoleDetail, total),
 		// Few requests, or none, are a throughput like any other.
 		dependencyMeasure{"throughput", rca.SeriesThroughput, "", "1/s", rca.RoleDetail, 0, of(requests),
 			func(_ *dependencyStats, cell *dependencyCell, seconds float64) float64 {
 				return float64(cell.requests) / seconds
-			}})
+			}, nil})
 }()
 
 // dependencyWindows are a dependency's cells on windows of one width, from
@@ -598,9 +705,8 @@ func (c *dependencyCollector) reached(d *dependencyStats) dependencyWindows {
 }
 
 // widthOf is the width a measure of a dependency needs in this run, and the
-// share of its windows that then hold enough requests.
-func (c *dependencyCollector) widthOf(d *dependencyStats, suffix string) (time.Duration, float64) {
-	m := dependencyMeasures[slices.IndexFunc(dependencyMeasures, func(m dependencyMeasure) bool { return m.suffix == suffix })]
+// share of its windows that could hold enough requests for a value.
+func (c *dependencyCollector) widthOf(d *dependencyStats, m dependencyMeasure) (time.Duration, float64) {
 	at := c.reached(d)
 	counts := make([]int, len(at.cells))
 	for i, cell := range at.cells {
@@ -608,23 +714,22 @@ func (c *dependencyCollector) widthOf(d *dependencyStats, suffix string) (time.D
 			counts[i] = m.count(d, cell)
 		}
 	}
-	return widthFor(at.windows, counts, c.rows.width, c.rows.base, max(m.need, 1))
+	width, share := widthFor(at.windows, counts, c.rows.width, c.rows.base, max(m.need, 1), c.maxPoints)
+	if m.noise != nil {
+		pooled, _ := widthFor(at.windows, counts, c.rows.width, c.rows.base, rca.RatePoolRequests, c.maxPoints)
+		width = max(width, pooled)
+	}
+	return width, share
 }
 
 // width is the width a measure of a dependency is given on: the wider of what
 // this run and the one it is compared with need.
 func (c *dependencyCollector) width(d *dependencyStats, m dependencyMeasure) time.Duration {
-	if m.need == 0 {
-		width := c.rows.width
-		if c.peer != nil {
-			width = max(width, c.peer.rows.width)
-		}
-		return width
-	}
-	width, _ := c.widthOf(d, m.suffix)
+	width, _ := c.widthOf(d, m)
 	if c.peer != nil {
+		width = max(width, c.peer.rows.width)
 		if other := c.peer.dependencies[d.label]; other != nil {
-			theirs, _ := c.peer.widthOf(other, m.suffix)
+			theirs, _ := c.peer.widthOf(other, m)
 			width = max(width, theirs)
 		}
 	}
@@ -643,6 +748,9 @@ func (c *dependencyCollector) measure(d *dependencyStats, m dependencyMeasure, j
 		Measures: m.measures, Role: m.role, Nodes: []string{rca.DependencyNodeID(d.label)},
 		Evidence: rca.EvidenceRef{Kind: "archive_row", Locator: c.file + "#dependency=" + d.label},
 	}
+	if c.observations(d, m) < m.need {
+		return s, false
+	}
 	width := c.width(d, m)
 	at, done := joined[width]
 	if !done {
@@ -660,7 +768,12 @@ func (c *dependencyCollector) measure(d *dependencyStats, m dependencyMeasure, j
 	if m.measures == signatures.KindPayloadSize {
 		s.Contract = rcaByteContracts[d.contract()]
 	}
-	seen := false
+	m.setNoise(&s, d, at.cells)
+	if !slices.ContainsFunc(at.cells, func(cell *dependencyCell) bool {
+		return cell != nil && m.count(d, cell) >= m.need
+	}) {
+		return s, false
+	}
 	s.Points = make([]rca.SeriesPoint, 0, len(at.cells))
 	for i, cell := range at.cells {
 		if cell == nil {
@@ -668,11 +781,14 @@ func (c *dependencyCollector) measure(d *dependencyStats, m dependencyMeasure, j
 		}
 		point := rca.SeriesPoint{At: at.windows[i].start}
 		if m.count(d, cell) >= m.need {
-			point.Value, point.Valid, seen = m.value(d, cell, at.windows[i].seconds), true, true
+			point.Value, point.Valid = m.value(d, cell, at.windows[i].seconds), true
+			if m.noise != nil {
+				point.Count = int32(m.count(d, cell))
+			}
 		}
 		s.Points = append(s.Points, point)
 	}
-	return s, seen
+	return s, true
 }
 
 // rcaYieldingSeries reports whether a series takes only the room the series

@@ -360,7 +360,7 @@ export default function RootCausePanel({ testId, model, report, history, history
   const outcomeTone = assessment?.outcome === 'supported' && leading ? rcaTone(leading.confidence) : 'warning'
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
   const contributed = (assessment?.anomalies || []).filter(a => a.contributions?.length)
-  const failed = (assessment?.anomalies || []).filter(a => a.errors?.length || a.success_shift)
+  const failed = (assessment?.anomalies || []).filter(a => rcaErrorDetails(a, formatRcaTime).length > 0)
 
   return (
     <section className="run-report-panel rca-panel" aria-label="Root cause" data-report-focus="root-cause">

@@ -111,6 +111,9 @@ type Observation struct {
 	// parent, else the series' source and metric). Replicas of one entity
 	// count once, so a score does not grow with the number of series.
 	Entity string
+	// Growth is how many times its earlier value the series grew to, 0 when
+	// that is not known.
+	Growth float64
 }
 
 // Availability says whether any series measured a kind, and whether one
@@ -223,6 +226,9 @@ type Result struct {
 	// strengthened the signature; PhaseContradicted that it weakened it.
 	PhaseSupported    bool
 	PhaseContradicted bool
+	// PhaseExplained says the size of the change accounts for the phase's
+	// growth, as payload_growth judges it.
+	PhaseExplained bool
 }
 
 // Weights: an observation the graph connects counts fully, one it does not

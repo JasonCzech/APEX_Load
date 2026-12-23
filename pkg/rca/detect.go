@@ -105,7 +105,8 @@ type SeriesPoint struct {
 	// Reset marks a counter sample whose bucket held a counter reset.
 	Reset bool
 	// Count is how many observations a valid value summarizes, when known
-	// (browser document buckets); 0 otherwise. It is an int32 so it packs
+	// (browser document buckets, and rates and means of requests); 0 otherwise. It is
+	// an int32 so it packs
 	// beside Valid and every point stays 40 bytes.
 	Count int32
 }
@@ -123,6 +124,12 @@ type Series struct {
 	// their window.
 	Evidence EvidenceRef
 	Points   []SeriesPoint
+	// Dispersion and Noise say how far a value moves by chance alone, given a
+	// point's Count. Dispersion is for a rate of rare events: the variance of
+	// one observation per unit of the rate (100 for a percentage). Noise is
+	// for a mean: the standard deviation of one observation around it. 0 when
+	// they do not apply or are not known.
+	Dispersion, Noise float64
 	// Native is the bucket the series had before it was coarsened to fit
 	// its point budget, 0 when it was not.
 	Native time.Duration
@@ -893,15 +900,17 @@ type detectOutput struct {
 	sorted, deviations []float64
 }
 
-// reference is a robust location and scale.
+// reference is a robust location and scale. Where a value's movement by
+// chance is known, the location is the mean by count and noise the standard
+// deviation of one observation.
 type reference struct {
-	median, scale float64
+	median, scale, noise float64
 }
 
-func (o *detectOutput) reference(n int, value func(int) float64, s Series) reference {
+func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 	sorted := o.sorted[:0]
-	for i := 0; i < n; i++ {
-		sorted = append(sorted, value(i))
+	for _, p := range points {
+		sorted = append(sorted, p.Value)
 	}
 	sort.Float64s(sorted)
 	median := medianSorted(sorted)
@@ -920,7 +929,42 @@ func (o *detectOutput) reference(n int, value func(int) float64, s Series) refer
 	if scale <= 0 {
 		scale = p.UnitFloor
 	}
-	return reference{median: median, scale: scale}
+	out := reference{median: median, scale: scale, noise: s.Noise}
+	if s.sampled() {
+		// Most buckets of a rare event hold none, so their median says
+		// nothing of its rate.
+		mean, n := weightedMean(points)
+		out.median = mean
+		if s.Dispersion > 0 {
+			// As if one more had happened: none so far is not never.
+			out.noise = math.Sqrt(s.Dispersion * (mean + s.Dispersion/n))
+		}
+	}
+	return out
+}
+
+// sampled reports whether how far the series moves by chance is known.
+func (s Series) sampled() bool { return s.Dispersion > 0 || s.Noise > 0 }
+
+// weightedMean is the points' mean by their counts, and the sum of those.
+func weightedMean(points []SeriesPoint) (float64, float64) {
+	sum, n := 0.0, 0.0
+	for _, p := range points {
+		weight := float64(max(p.Count, 1))
+		sum, n = sum+p.Value*weight, n+weight
+	}
+	n = math.Max(n, 1)
+	return sum / n, n
+}
+
+// score is a point's robust z against a reference, never scaled below the
+// point's own sampling error where that is known.
+func (o *detectOutput) score(ref reference, point SeriesPoint) float64 {
+	scale := ref.scale
+	if ref.noise > 0 && point.Count > 0 {
+		scale = math.Max(scale, o.params.SamplingErrors*ref.noise/math.Sqrt(float64(point.Count)))
+	}
+	return (point.Value - ref.median) / scale
 }
 
 func medianSorted(sorted []float64) float64 {
@@ -1057,7 +1101,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 		judged := false
 		skippedInvalidWindow := false
 		rebuild := func() reference {
-			return o.reference(len(baseline), func(i int) float64 { return baseline[i].Value }, s)
+			return o.reference(baseline, s)
 		}
 		for _, index := range group {
 			if s.Kind == SeriesBrowserDocument {
@@ -1090,7 +1134,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 					continue
 				}
 				d.ref = ref
-				z := (point.Value - ref.median) / ref.scale
+				z := o.score(ref, point)
 				onset := d.observe(point, z)
 				if !onset.IsZero() {
 					// Buckets from the onset on were never baseline.
@@ -1256,36 +1300,32 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 	minimum := p.minBaseline(s)
 	spans := segments(s, levels)
 	baselineSpans := segments(b, baselineLevels)
-	_, _, explained := explainedSeries(s.ID)
+	s.Dispersion, s.Noise = max(s.Dispersion, b.Dispersion), max(s.Noise, b.Noise)
 	short := false
 	for index, level := range levels {
 		if len(spans[index]) == 0 {
 			continue
 		}
-		var values []float64
 		var used []SeriesPoint
 		for bi, bl := range baselineLevels {
 			if sameLoad(level, bl, p.LevelTolerance) {
 				for _, point := range baselineSpans[bi] {
 					if usableForSeries(b, point) {
-						values = append(values, point.Value)
-						if explained {
-							used = append(used, point)
-						}
+						used = append(used, point)
 					}
 				}
 			}
 		}
-		if len(values) < minimum {
+		if len(used) < minimum {
 			short = true
 			continue
 		}
 		d := o.newDetector(s, ScopeLoad, level.Label(), ref, len(spans[index]))
 		d.against = func(time.Time) []timeSpan { return bucketSpans(used, b.Bucket) }
-		d.ref = o.reference(len(values), func(i int) float64 { return values[i] }, s)
+		d.ref = o.reference(used, s)
 		for _, point := range spans[index] {
 			if usableForSeries(s, point) {
-				d.observe(point, (point.Value-d.ref.median)/d.ref.scale)
+				d.observe(point, o.score(d.ref, point))
 			}
 		}
 		d.finish()
@@ -1494,6 +1534,10 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 	}
 	values := pointValues(d.points[dir.onset:end])
 	sort.Float64s(values)
+	level := medianSorted(values)
+	if s.sampled() {
+		level, _ = weightedMean(d.points[dir.onset:end])
+	}
 	direction := DirectionIncrease
 	if dir.sign < 0 {
 		direction = DirectionDecrease
@@ -1503,7 +1547,7 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 	d.o.anomalies = append(d.o.anomalies, Anomaly{
 		ID: id, Series: s.ID, Role: s.role(), Onset: onsetAt.UTC(), End: endAt.UTC(), OnsetUncertainty: dir.uncertainty,
 		Scope: d.scope, Direction: direction, Recovered: recovered, Level: d.level,
-		Effect: medianSorted(values) - dir.ref.median, Unit: s.Unit, PeakZ: dir.sign * dir.peak,
+		Effect: level - dir.ref.median, from: dir.ref.median, Unit: s.Unit, PeakZ: dir.sign * dir.peak,
 		Baseline: d.baseline,
 		Evidence: []EvidenceRef{{ID: stableID("evidence", window), Kind: s.Evidence.Kind, Locator: window}},
 	})

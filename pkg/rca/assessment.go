@@ -147,9 +147,12 @@ type Anomaly struct {
 	Recovered bool   `json:"recovered"`
 	// Level labels the load level the anomaly was found at.
 	Level string `json:"level"`
-	// Effect is the anomaly's median minus the baseline median, in Unit.
+	// Effect is the anomaly's median minus the baseline median, in Unit; for
+	// a rate or mean of counted requests, the means over all of them.
 	Effect float64 `json:"effect"`
 	Unit   string  `json:"unit"`
+	// from is the baseline value Effect is measured from.
+	from float64
 	// PeakZ is the largest robust z-score in the anomaly, signed.
 	PeakZ    float64       `json:"peak_z"`
 	Baseline BaselineRef   `json:"baseline"`
@@ -163,7 +166,8 @@ type Anomaly struct {
 	FirstFailure *FirstFailure     `json:"first_failure,omitempty"`
 	// SuccessShift says whether successful requests slowed too, for a
 	// latency change of something that also failed: also_slowed,
-	// failures_only or insufficient.
+	// failures_only or insufficient, or successes_slowed when latency fell
+	// while they slowed.
 	SuccessShift string `json:"success_shift,omitempty"`
 }
 

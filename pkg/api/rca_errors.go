@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -14,15 +15,15 @@ import (
 )
 
 // Error structure limitations: transactions whose failures were not told
-// apart, and failures left out because the load generator, not the system,
-// refused the request.
+// apart, and failures that are the load generator's own.
 const (
-	limitationErrorClassSeriesCut  = "error_class_series_cut"
-	limitationGeneratorFailuresOut = "generator_failures_excluded"
+	limitationErrorClassSeriesCut = rca.LimitationErrorStructureCut
+	limitationGeneratorFailures   = "generator_limit_failures"
 )
 
-// maxErrorCollectorBytes bounds what one archive's error collector holds; the
-// least busy transactions give way. A variable so tests can reach it.
+// maxErrorCollectorBytes bounds what one archive's error collector holds; over
+// it the windows widen, and then the transactions that never failed and the
+// least busy give way. A variable so tests can reach it.
 var maxErrorCollectorBytes = 64 << 20
 
 // maxErrorSignatureRunes bounds the error text a first failure keeps.
@@ -46,6 +47,8 @@ type errorCollector struct {
 	// peer is the collector of the run this one is compared with
 	// (dependencyCollector.peer).
 	peer *errorCollector
+	// maxPoints bounds each series' points (rowSeriesPoints), set by series.
+	maxPoints int
 }
 
 // errorStats is one transaction or action, by its series prefix.
@@ -80,14 +83,15 @@ func (c *errorCollector) add(tx *TransactionEvent) {
 		// failed, with its status in it.
 		status = errorStatusCode(tx.StatusCode, tx.ErrorMessage)
 		class = engine.ClassifyError(status, tx.ErrorMessage, false)
-		if class == engine.ErrorClassResourceLimit {
-			if population == "action" {
-				c.generatorFailures++
-			}
-			return
-		}
 	}
-	if tx.Interrupted {
+	// A request the generator itself refused or closed is marked interrupted,
+	// but it fails its transaction, and both error rates count it: it is a
+	// kind of failure of its own, which no signature explains.
+	limited := class == engine.ErrorClassResourceLimit
+	if limited && population == "action" {
+		c.generatorFailures++
+	}
+	if tx.Interrupted && !(limited && population == "action") {
 		return
 	}
 	window := c.rows.index(tx)
@@ -159,7 +163,7 @@ func joinErrorCells(cells []*errorCell, to []int32) []*errorCell {
 			}
 		}
 		for _, f := range cell.first {
-			if at := slices.IndexFunc(into.first, func(o rca.FirstFailure) bool { return o.Class == f.Class }); at < 0 {
+			if at := slices.IndexFunc(into.first, func(o rca.FirstFailure) bool { return o.Class == f.Class && (o.Action == "") == (f.Action == "") }); at < 0 {
 				into.first = append(into.first, f)
 			} else if firstFailureBefore(f, into.first[at]) {
 				into.first[at] = f
@@ -213,17 +217,17 @@ func (c *errorCollector) count(dimension, name string, window int, tx *Transacti
 	c.failed(s, cell, tx, class, status, action)
 }
 
-// failed keeps a window's first failure of each class: the request that
-// failed before the transaction it failed, then the earliest to complete.
+// failed keeps a window's first failure of each class to complete, of the
+// requests and of the transaction itself apart.
 func (c *errorCollector) failed(s *errorStats, cell *errorCell, tx *TransactionEvent, class string, status int, action string) {
 	at := tx.Timestamp.UTC().Add(time.Duration(timeAnatomyMsToNs(min(max(timeAnatomyPos(tx.DurationMs), timeAnatomyPos(tx.ElapsedMs)), timeAnatomyMaxSpanMs))))
-	i := slices.IndexFunc(cell.first, func(f rca.FirstFailure) bool { return f.Class == class })
+	i := slices.IndexFunc(cell.first, func(f rca.FirstFailure) bool { return f.Class == class && (f.Action == "") == (action == "") })
 	if i >= 0 {
 		if !firstFailureBefore(rca.FirstFailure{At: at, Action: action, EventID: tx.EventID}, cell.first[i]) {
 			return
 		}
 	}
-	first := rca.FirstFailure{At: at, Class: class, StatusCode: status, Signature: rcaErrorSignature(tx.ErrorMessage), Action: action, EventID: timeAnatomyBoundedID(tx.EventID)}
+	first := rca.FirstFailure{At: at, Class: class, StatusCode: status, Signature: rcaErrorSignature(tx.ErrorMessage), Action: action, EventID: timeAnatomyBoundedID(tx.EventID), Started: tx.Timestamp.UTC()}
 	if i >= 0 {
 		c.grow(s, len(first.Signature)-len(cell.first[i].Signature))
 		cell.first[i] = first
@@ -233,19 +237,17 @@ func (c *errorCollector) failed(s *errorStats, cell *errorCell, tx *TransactionE
 	c.grow(s, int(unsafe.Sizeof(first))+len(first.Signature)+len(first.EventID))
 }
 
-// firstFailureBefore reports whether a names the failure better than b: the
-// request that failed before the transaction it failed, then the earlier.
+// firstFailureBefore reports whether a completed before b.
 func firstFailureBefore(a, b rca.FirstFailure) bool {
-	if (a.Action != "") != (b.Action != "") {
-		return a.Action != ""
-	}
 	return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.EventID, b.EventID)) < 0
 }
 
-// rcaErrorSignature is error text fit to publish: scrubbed again, whatever
-// the archive did, with its numbers and IDs replaced.
+// rcaErrorSignature is error text fit to publish, to agents too: without
+// invisible characters, scrubbed again with the rules for bare tokens the
+// archive leaves out, and with its numbers and IDs replaced.
 func rcaErrorSignature(message string) string {
-	return truncateRunes(normalizeArchiveErrorSignature(scrub.ValueLabel(message, scrub.Policy{})), maxErrorSignatureRunes)
+	text := stripAgentUnsafeRunes(strings.ToValidUTF8(message, "\uFFFD"), true)
+	return truncateRunes(normalizeArchiveErrorSignature(scrub.Value(text, scrub.Policy{})), maxErrorSignatureRunes)
 }
 
 // entry is a transaction's or action's counts, or nil once they gave way.
@@ -281,21 +283,23 @@ func (c *errorCollector) drop(key string) {
 	delete(c.entries, key)
 }
 
-// prune keeps the busiest entries, within MaxErrorTransactions and bytes.
+// prune keeps the entries that failed and then the busiest, within
+// MaxErrorTransactions and bytes.
 func (c *errorCollector) prune(bytes int) {
-	ordered := c.busiest()
+	ordered := c.ranked()
 	for i := len(ordered) - 1; i > 0 && (i >= rca.MaxErrorTransactions || c.bytes > bytes); i-- {
 		c.drop(ordered[i].key)
 	}
 }
 
-func (c *errorCollector) busiest() []*errorStats {
+// ranked lists the entries: those that failed first, then the busiest.
+func (c *errorCollector) ranked() []*errorStats {
 	out := make([]*errorStats, 0, len(c.entries))
 	for _, s := range c.entries {
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b *errorStats) int {
-		return cmp.Or(cmp.Compare(b.count, a.count), cmp.Compare(a.key, b.key))
+		return cmp.Or(cmp.Compare(min(b.failures, 1), min(a.failures, 1)), cmp.Compare(b.count, a.count), cmp.Compare(a.key, b.key))
 	})
 	return out
 }
@@ -319,7 +323,7 @@ func (c *errorCollector) evidence() *rca.ErrorEvidence {
 		return nil
 	}
 	out := &rca.ErrorEvidence{Windows: c.rows.stepWindows()}
-	for _, s := range c.busiest() {
+	for _, s := range c.ranked() {
 		series := rca.ErrorSeries{ID: s.key, SuccessP95: s.successP95}
 		for i, cell := range s.cells {
 			if cell != nil {
@@ -348,54 +352,96 @@ func (s *errorStats) successP95(in []bool) (float64, int) {
 	return merged.quantile(.95), merged.total()
 }
 
+// errorMeasure is one series a transaction or action that failed gives. count
+// is how many instances a window's value rests on, of which it takes
+// rca.SuccessMinInstances. failed is set for a kind of failure's rate.
+type errorMeasure struct {
+	suffix, kind, unit string
+	count              func(*errorCell) int
+	value              func(*errorCell) float64
+	failed             bool
+}
+
+var successMeasure = errorMeasure{"success_p95_ms", rca.SeriesLatency, "ms", func(cell *errorCell) int { return cell.success.total() }, func(cell *errorCell) float64 { return cell.success.quantile(.95) }, false}
+
+func errorClassMeasure(class string) errorMeasure {
+	failed := func(cell *errorCell) int {
+		n := 0
+		for _, e := range cell.errors {
+			if e.Class == class {
+				n += e.Count
+			}
+		}
+		return n
+	}
+	return errorMeasure{"errors/" + class, rca.SeriesErrorRate, "%", func(cell *errorCell) int { return cell.count },
+		func(cell *errorCell) float64 { return float64(failed(cell)) / float64(max(cell.count, 1)) * 100 }, true}
+}
+
+// measures are the series an entry gives, none when it never failed: each
+// kind of failure's rate and the p95 of its successes.
+func (s *errorStats) measures() []errorMeasure {
+	if s.failures == 0 {
+		return nil
+	}
+	totals, succeeded := map[string]int{}, 0
+	for _, cell := range s.cells {
+		if cell != nil {
+			succeeded += cell.success.total()
+			for _, e := range cell.errors {
+				totals[e.Class] += e.Count
+			}
+		}
+	}
+	var out []errorMeasure
+	for _, class := range slices.Sorted(maps.Keys(totals)) {
+		if totals[class] >= rca.ErrorClassMinFailures {
+			out = append(out, errorClassMeasure(class))
+		}
+	}
+	if succeeded >= rca.SuccessMinInstances {
+		out = append(out, successMeasure)
+	}
+	return out
+}
+
+// boundPoints shares the points the collector's series may have between them.
+func (c *errorCollector) boundPoints() {
+	n := 0
+	for _, s := range c.entries {
+		if s.count > 0 {
+			n += len(s.measures())
+		}
+	}
+	c.maxPoints = rowSeriesPoints(n)
+}
+
 // series are, for each transaction that failed, the rate of each kind of
 // failure over everything completed and the p95 of its successes, all detail.
 func (c *errorCollector) series() ([]rca.Series, []rca.Limitation) {
 	c.finish()
+	c.boundPoints()
+	if c.peer != nil {
+		c.peer.finish()
+		c.peer.boundPoints()
+	}
 	var out []rca.Series
-	for _, s := range c.busiest() {
-		if s.failures == 0 {
-			continue
-		}
-		totals := map[string]int{}
-		for _, cell := range s.cells {
-			if cell != nil {
-				for _, e := range cell.errors {
-					totals[e.Class] += e.Count
-				}
+	for _, s := range c.ranked() {
+		for _, m := range s.measures() {
+			if series, seen := c.measure(s, m); seen {
+				out = append(out, series)
 			}
 		}
-		var classes []string
-		for class, n := range totals {
-			if n >= rca.ErrorClassMinFailures {
-				classes = append(classes, class)
-			}
-		}
-		slices.Sort(classes)
-		for _, class := range classes {
-			out = append(out, c.measure(s, "errors/"+class, rca.SeriesErrorRate, "%", 1, func(cell *errorCell) int { return cell.count }, func(cell *errorCell) float64 {
-				n := 0
-				for _, e := range cell.errors {
-					if e.Class == class {
-						n += e.Count
-					}
-				}
-				return float64(n) / float64(max(cell.count, 1)) * 100
-			}))
-		}
-		out = append(out, c.measure(s, "success_p95_ms", rca.SeriesLatency, "ms", rca.SuccessMinInstances, func(cell *errorCell) int { return cell.success.total() }, func(cell *errorCell) float64 {
-			return cell.success.quantile(.95)
-		}))
 	}
 	var limitations []rca.Limitation
 	if n := len(c.dropped); n > 0 {
-		limitations = append(limitations, rca.Limitation{Code: limitationErrorClassSeriesCut, Detail: fmt.Sprintf("the failures of the %d least busy transactions were not told apart", n)})
+		limitations = append(limitations, rca.Limitation{Code: limitationErrorClassSeriesCut, Detail: fmt.Sprintf("the failures of %d transactions, the least busy or without any when they gave way, were not told apart", n)})
 	}
 	if c.rows.width > c.rows.base {
 		limitations = append(limitations, rca.Limitation{Code: limitationRowWindowsWidened, Detail: fmt.Sprintf("kinds of failure were counted on windows of %s instead of %s, to stay within the collector's memory bound", c.rows.width, c.rows.base)})
 	}
 	if c.generatorFailures > 0 {
-		limitations = append(limitations, rca.Limitation{Code: limitationGeneratorFailuresOut, Detail: fmt.Sprintf("%d requests the load generator refused or closed to protect itself are not in the kinds of failure", c.generatorFailures)})
+		limitations = append(limitations, rca.Limitation{Code: limitationGeneratorFailures, Detail: fmt.Sprintf("the load generator refused or closed %d requests to protect itself; the failures they caused say nothing about the system and are a kind of their own", c.generatorFailures)})
 	}
 	return out, limitations
 }
@@ -406,33 +452,38 @@ func (c *errorCollector) reached(s *errorStats) ([]rowWindow, []*errorCell) {
 	return c.rows.windows[first:], s.cells[first:]
 }
 
-// widthOf is the width at which an entry's windows typically hold need of
-// what count counts.
-func (c *errorCollector) widthOf(s *errorStats, need int, count func(*errorCell) int) time.Duration {
+// widthOf is the width at which an entry's windows typically hold enough of
+// what a measure counts: for a rate, enough to pool.
+func (c *errorCollector) widthOf(s *errorStats, m errorMeasure) time.Duration {
 	windows, cells := c.reached(s)
 	counts := make([]int, len(cells))
 	for i, cell := range cells {
 		if cell != nil {
-			counts[i] = count(cell)
+			counts[i] = m.count(cell)
 		}
 	}
-	width, _ := widthFor(windows, counts, c.rows.width, c.rows.base, need)
+	need := rca.SuccessMinInstances
+	if m.failed {
+		need = rca.RatePoolRequests
+	}
+	width, _ := widthFor(windows, counts, c.rows.width, c.rows.base, need, c.maxPoints)
 	return width
 }
 
 // measure builds one series of a transaction or action, on windows wide
-// enough to hold need of what it counts, from its first result.
-func (c *errorCollector) measure(s *errorStats, suffix, kind, unit string, need int, count func(*errorCell) int, value func(*errorCell) float64) rca.Series {
+// enough for what it counts, from its first result, and whether any window
+// had a value.
+func (c *errorCollector) measure(s *errorStats, m errorMeasure) (rca.Series, bool) {
 	name := s.key[len(s.node)+1:]
 	node := rca.TransactionNodeID(name)
 	if s.node == rca.NodeAction {
 		node = rca.ActionNodeID(name)
 	}
 	windows, cells := c.reached(s)
-	width := c.widthOf(s, need, count)
+	width := c.widthOf(s, m)
 	if c.peer != nil {
 		if other := c.peer.entries[s.key]; other != nil && other.count > 0 {
-			width = max(width, c.peer.widthOf(other, need, count))
+			width = max(width, c.peer.widthOf(other, m))
 		}
 	}
 	if width > c.rows.width {
@@ -440,15 +491,32 @@ func (c *errorCollector) measure(s *errorStats, suffix, kind, unit string, need 
 		windows, to = regroup(windows, width, c.rows.base)
 		cells = joinErrorCells(cells, to)
 	}
-	out := rca.Series{ID: s.key + "/" + suffix, Kind: kind, Unit: unit, Observation: rca.ObservationInterval, Role: rca.RoleDetail, Nodes: []string{node},
+	out := rca.Series{ID: s.key + "/" + m.suffix, Kind: m.kind, Unit: m.unit, Observation: rca.ObservationInterval, Role: rca.RoleDetail, Nodes: []string{node},
 		Bucket:   width,
 		Evidence: rca.EvidenceRef{Kind: "archive_row", Locator: c.file + "#" + s.node + "=" + name}}
+	seen := false
+	for _, cell := range cells {
+		if cell == nil {
+			continue
+		}
+		seen = seen || m.count(cell) >= rca.SuccessMinInstances
+	}
+	if !seen {
+		return out, false
+	}
+	if m.failed {
+		out.Dispersion = 100
+	}
+	out.Points = make([]rca.SeriesPoint, 0, len(cells))
 	for i, cell := range cells {
 		point := rca.SeriesPoint{At: windows[i].start}
-		if cell != nil && count(cell) >= need {
-			point.Value, point.Valid = value(cell), true
+		if cell != nil && m.count(cell) >= rca.SuccessMinInstances {
+			point.Value, point.Valid = m.value(cell), true
+			if m.failed {
+				point.Count = int32(m.count(cell))
+			}
 		}
 		out.Points = append(out.Points, point)
 	}
-	return out
+	return out, true
 }

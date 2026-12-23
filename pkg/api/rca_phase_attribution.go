@@ -131,7 +131,7 @@ func rcaPhaseAttributions(current, baseline *RunArchiveTimeAnatomy) []rca.PhaseA
 				Transaction: tx.Name, Source: signatures.PhaseSourceTail, Population: tail.Instances,
 				Instances: tail.Tail.Joined, ReferenceInstances: tail.Median.Joined,
 				JoinCoverage: bandCoverage(tail.Tail), ReferenceJoinCoverage: bandCoverage(tail.Median),
-				ReferenceMs: tail.Median.AvgDurationMs, DeltaMs: tail.Delta.TotalMs, Phases: phases,
+				ReferenceMs: tail.Median.AvgDurationMs, DeltaMs: tail.Delta.TotalMs, Phases: phases, ReferencePhases: phaseMeansByName(tail.Median.Phases),
 				Evidence: timeAnatomyEvidence(tx.Name, signatures.PhaseSourceTail),
 			})
 		}
@@ -152,13 +152,18 @@ func rcaPhaseAttributions(current, baseline *RunArchiveTimeAnatomy) []rca.PhaseA
 				signatures.PhaseServer:   cur.Phases.ServerMs - base.Phases.ServerMs,
 				signatures.PhaseDownload: cur.Phases.DownloadMs - base.Phases.DownloadMs,
 			},
-			Evidence: timeAnatomyEvidence(tx.Name, signatures.PhaseSourceBaseline),
+			ReferencePhases: phaseMeansByName(base.Phases),
+			Evidence:        timeAnatomyEvidence(tx.Name, signatures.PhaseSourceBaseline),
 		}
 		attribution.ReusePct, attribution.TLSObservedPct = transactionConnectionShares(tx)
 		attribution.ReferenceReusePct, attribution.ReferenceTLSObservedPct = transactionConnectionShares(reference)
 		out = append(out, attribution)
 	}
 	return out
+}
+
+func phaseMeansByName(m RunArchivePhaseMeans) map[string]float64 {
+	return map[string]float64{signatures.PhaseDNS: m.DNSMs, signatures.PhaseConnect: m.ConnectMs, signatures.PhaseTLS: m.TLSMs, signatures.PhaseServer: m.ServerMs, signatures.PhaseDownload: m.DownloadMs}
 }
 
 // timeAnatomyAttributedPhases are the tail components that are request

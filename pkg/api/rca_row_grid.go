@@ -1,6 +1,7 @@
 package api
 
 import (
+	"math"
 	"slices"
 	"sort"
 	"time"
@@ -116,12 +117,44 @@ var rowWindowMultiples = []time.Duration{1, 2, 3, 5, 8, 12, 20, 30, 60}
 // longer gap makes onset detection start over.
 var rowGapLimit = rca.DefaultDetectParams.MaxGapBuckets
 
+// rowSeriesPoints is the most points each of n series a collector builds may
+// have. Their points count against the analysis's heap budget, and series no
+// conclusion rests on must not end it.
+func rowSeriesPoints(n int) int {
+	return max(min(rca.MaxRowSeriesPoints/max(n, 1), rca.DefaultBudget.MaxSeriesPoints), 1)
+}
+
+// samplingNoise is the standard deviation of one observation around the value
+// of the window it fell in, from the sum of all their squares and, per
+// window, their sum and number. What differs between windows is not in it.
+type samplingNoise struct {
+	squares, explained float64
+	observations       int
+	windows            int
+}
+
+func (n *samplingNoise) window(sum float64, observations int) {
+	if observations > 0 {
+		n.explained += sum * sum / float64(observations)
+		n.observations += observations
+		n.windows++
+	}
+}
+
+func (n samplingNoise) deviation() float64 {
+	if n.observations <= n.windows {
+		return 0
+	}
+	return math.Sqrt(max(n.squares-n.explained, 0) / float64(n.observations-n.windows))
+}
+
 // widthFor is the narrowest width at which windows typically hold need
 // requests: rca.RowWindowMinShare of those with any do, and no stretch of
 // them that would make detection start over holds too few. Failing that it is
 // the widest allowed. share is how many of the windows with requests held
-// enough at that width. counts are per window.
-func widthFor(windows []rowWindow, counts []int, width, base time.Duration, need int) (time.Duration, float64) {
+// enough at that width. counts are per window, and maxPoints the most windows
+// the series may have.
+func widthFor(windows []rowWindow, counts []int, width, base time.Duration, need, maxPoints int) (time.Duration, float64) {
 	if len(windows) == 0 || width <= 0 {
 		return width, 0
 	}
@@ -159,7 +192,7 @@ func widthFor(windows []rowWindow, counts []int, width, base time.Duration, need
 		}
 		// A longer series would be averaged down later, and the mean of
 		// percentiles is not one.
-		if maxPoints := rca.DefaultBudget.MaxSeriesPoints; maxPoints > 0 && len(sums) > maxPoints {
+		if maxPoints > 0 && len(sums) > maxPoints {
 			best, share = candidate, float64(enough)/float64(used)
 			continue
 		}

@@ -191,8 +191,14 @@ evidence.
   windows in the run, at which 90% of the windows with requests hold five and
   no more than three in a row fall short. The baseline run's series uses the
   same width, since percentiles of few and of many requests differ by
-  themselves. `dependency_requests_sparse` counts the dependencies with too
-  few even so. Requests a stopping VUser or the load generator's own limits
+  themselves. A rate or a mean of requests (error rate and the client-observed
+  series below) is pooled further, to 20 in a window where a minute allows,
+  and judged against its sampling error (see Statistic).
+  `dependency_requests_sparse` counts the dependencies with too few even so,
+  and those with a cause recorded but never five of it in one window. The
+  series of all dependencies together hold at most about a million points, as
+  do those of the error structure, so with many of them each has fewer, wider
+  windows. Requests a stopping VUser or the load generator's own limits
   cut short are not counted. Only action rows count, so a transaction wrapping a
   request does not count it twice. The requests that spent any DNS, connect or
   TLS time also give `dns_ms`, `connect_ms` and `tls_ms`, averaged per
@@ -219,7 +225,8 @@ evidence.
   its retries. Sizes are averaged within one byte contract, the one most of
   the dependency's responses used, and are not compared with a baseline run's
   of another contract; a change must stand out from 1 KiB and a tenth of the
-  size. `byte_evidence_missing` counts successful HTTP, gRPC and WebSocket
+  size. Responses served from the VUser's simulated cache transferred nothing
+  and are left out. `byte_evidence_missing` counts successful HTTP, gRPC and WebSocket
   requests without a measured size. When the connection of over half a
   dependency's requests is unknown, `new_connection_rate` is withheld
   (`connection_class_unknown`): a response that does not report reuse is
@@ -258,21 +265,32 @@ evidence.
   completed, for each class with at least five failures, and
   `transaction/<name>/success_p95_ms`, the p95 of what succeeded (five in the
   window, otherwise a gap; windows widen as a dependency's do). Both are detail. A run that authored no
-  transaction gives them for its actions. The 200 busiest are kept
-  (`error_class_series_cut`, also when the collector's 64 MiB bound, once
-  wider windows did not suffice, or the series budget left some out). Interrupted rows are not counted, nor are
-  requests the load generator refused or closed to protect itself
-  (`generator_failures_excluded`): they say nothing about the system.
+  transaction gives them for its actions. A series no window of which holds
+  five is left out. 200 are kept, those that failed before those that did not
+  and then the busiest (`error_class_series_cut`, also when the collector's
+  64 MiB bound, once wider windows did not suffice, or the series budget left
+  some out, or when the baseline run's side of a changed transaction was).
+  Interrupted rows are not counted, except requests the load generator refused
+  or closed to protect itself: these are in the error rates, so they are a
+  kind of failure of their own (`resource_limit`, shown as "load generator
+  limits") that supports no signature, and `generator_limit_failures` counts
+  them.
   A rising error rate's anomaly carries `errors`, each class's share of the
   window's failures and the change of its rate against the anomaly's
   baseline, the largest rise first, and `first_failure`, the first failure of
   the class that rose most: when it completed, its status, the request that
-  failed and its error text, scrubbed again and with numbers and IDs
-  replaced. A latency anomaly of something that also failed carries
-  `success_shift`: `also_slowed` when the p95 of successes rose by at least
-  5 ms and a tenth, `failures_only` when it did not, `insufficient` with
-  fewer than 20 successes on either side; it is absent when latency fell and
-  successes got faster too.
+  failed and its error text, scrubbed again (bare tokens included) and with
+  numbers and IDs replaced. A transaction can complete several windows after
+  the request that failed it, so the request is looked for from the start of
+  the first transaction that failed; the transaction itself is named only when
+  no request is. A class's `status_code` is the status behind at least half of
+  its rise. A latency anomaly in whose window at least 1% failed (for a fall,
+  in that or its baseline) carries `success_shift`: `also_slowed` when the p95
+  of successes rose by half the anomaly's effect, or by 5 ms and a tenth;
+  `failures_only` when it moved with the anomaly by less than a quarter of the
+  effect; `successes_slowed` when latency fell while successes slowed; and
+  `insufficient` with fewer than 20 successes on either side. It is absent in
+  between, and when successes got faster with a fall.
 - **Joint and imported series.** Joint interval evidence (version 3) becomes
   series on its exact `[action, network profile, hierarchy, phase]` tuple
   (`action_dimensions/<tuple>/p95_ms`, `error_rate`, `throughput`), measuring
@@ -382,7 +400,12 @@ evidence.
   second of throughput, 0.01 of layout shift score (`score_floor`), device
   event series are judged by count (`event_floor` 0.1 scales their peak z;
   `detect.v4`), and for
-  providers the unit's latency or percentage floor. Two-sided CUSUM with k = 0.5 and h = 5. An onset needs three
+  providers the unit's latency or percentage floor. A rate or mean of
+  requests also has a scale of at least two standard errors of the bucket
+  (`sampling_errors`), and its baseline and level are means over all the
+  requests, not medians of buckets: at 1% retries most one-second buckets hold
+  none, and one in ten requests is no change. A small rise of a low rate, such
+  as 1% to 5% at 20 requests per second, can therefore go unseen. Two-sided CUSUM with k = 0.5 and h = 5. An onset needs three
   consecutive buckets beyond k while the alarm is on, so noise just before a
   change cannot complete it. The onset is the maximum-likelihood change point
   since the CUSUM last left zero. Its uncertainty spans every change point
@@ -662,7 +685,10 @@ errors, or falling throughput, on a transaction or action series.
   latency and throughput), `payload_growth` (its responses grew; explains
   latency and throughput; competes with `network_phase` and
   `downstream_slowdown`; falsified when the bytes per response are unchanged,
-  or the time per byte rose instead) and
+  or the time per byte rose instead: when the growth of the connected
+  responses, applied to the download time before, gives less than half of the
+  added download time, that counts against it by 0.5, and without a measured
+  download growth to compare it is at most `medium`) and
   `device_app_crash` (signatures.v4: a burst of a device's app crash or
   not-responding events in the symptom's window, from the lead margin before
   its onset to its end; each device series gives one observation per
@@ -715,7 +741,8 @@ errors, or falling throughput, on a transaction or action series.
   from `high`. Error-rate and throughput symptoms do not read the anatomy.
   Attribution alone never
   supports a signature: it has no onset and no graph path. A change
-  dominated by download that `payload_growth` does not explain points at
+  dominated by download that `payload_growth` does not explain (its responses
+  must be connected and account for at least half of it) points at
   bandwidth, or at sizes that were not measured
   (`phase_transfer_unmodeled`), except on a transaction
   that streamed (its own TTFT or TPOT series has a valid point; the run-level interval-summary fallback does not count), whose tokens all
@@ -732,7 +759,8 @@ errors, or falling throughput, on a transaction or action series.
 - **Kind of failure.** When one kind of failure carries at least half of an
   error symptom's added rate, it adds 0.5 to the signature that explains it,
   under the same rule as a phase (the signature is already supported):
-  connection errors to `network_phase`, HTTP 429 to `rate_limited`, HTTP 5xx
+  connection errors to `network_phase`, HTTP 429 (when the 429 responses
+  themselves are that half) to `rate_limited`, HTTP 5xx
   to `downstream_errors`. The confidence reasons say so.
 - **New connections.** A `network_phase` hypothesis also cites the
   `new_connection_rate` of the dependencies behind it when it rose in the

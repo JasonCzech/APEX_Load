@@ -11,7 +11,8 @@ import "time"
 // detect.v5 judges series longer than their point budget on wider buckets
 // instead of only their start, and marks what it did not judge.
 // detect.v6 judges detail series, which rank last for the series budget and
-// the anomaly cap, and gives response sizes their own floors.
+// the anomaly cap, gives response sizes their own floors, and scales rates and
+// means of few requests by their sampling error (SamplingErrors).
 const DetectParamsVersion = "detect.v6"
 
 // DetectParams are onset detection's starting values.
@@ -37,6 +38,11 @@ type DetectParams struct {
 	// ScoreFloor is the robust scale's floor for unitless scores (layout
 	// shift): a change well below it builds no onset.
 	ScoreFloor float64 `json:"score_floor"`
+	// SamplingErrors is how many standard errors of a bucket's own value a
+	// rate or mean of counted requests (Series.Dispersion, Series.Noise) is
+	// scaled by at least: one retry among ten requests is no change of a 1%
+	// rate.
+	SamplingErrors float64 `json:"sampling_errors"`
 	// EventFloor scales an event series' anomalies (SeriesDevice: a
 	// device's app crashes per bucket): a burst's peak z is its largest
 	// count over EventFloor, so one crash scores 1/EventFloor.
@@ -79,7 +85,7 @@ type DetectParams struct {
 // DefaultDetectParams are the plan's starting values.
 var DefaultDetectParams = DetectParams{
 	Version:  DetectParamsVersion,
-	MADScale: 1.4826, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, ScoreFloor: 0.01, EventFloor: 0.1,
+	MADScale: 1.4826, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, ScoreFloor: 0.01, SamplingErrors: 2, EventFloor: 0.1,
 	K: 0.5, H: 5,
 	MinBaselineBuckets: 10, MinBaselineBucketsFloor: 5, MinBaselineSpan: 5 * time.Minute, MaxBaselineBuckets: 120,
 	ConfirmBuckets: 3, RecoveryBuckets: 3,

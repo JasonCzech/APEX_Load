@@ -11,9 +11,9 @@ import (
 )
 
 // slowDownloads are checkouts whose payment answers as fast as ever but
-// takes 400 ms longer to download from 200 s, returning size bytes.
+// takes 400 ms to download, and twice that from 200 s, returning size bytes.
 func slowDownloads(size func(i int) int64) []checkoutStep {
-	steps := checkoutSteps(460)
+	steps := checkoutSteps(860)
 	for s := range steps {
 		steps[s].mutate = func(_ int, tx *TransactionEvent) {
 			tx.ByteEvidence, tx.BytesReceived = protocol.ByteEvidenceHTTPBody, 2_000
@@ -21,7 +21,12 @@ func slowDownloads(size func(i int) int64) []checkoutStep {
 	}
 	// No two alike, so some lie above the P95.
 	slow := steps[1].ms
-	steps[1].ms = func(i int) float64 { return slow(i) + float64(i)/20 }
+	steps[1].ms = func(i int) float64 {
+		if i < 200 {
+			return slow(i) + 400 + float64(i)/20
+		}
+		return slow(i) + float64(i)/20
+	}
 	steps[1].mutate = func(i int, tx *TransactionEvent) {
 		tx.TTFBMs = 55 + float64(i%7)
 		tx.ByteEvidence, tx.BytesReceived = protocol.ByteEvidenceHTTPBody, size(i)

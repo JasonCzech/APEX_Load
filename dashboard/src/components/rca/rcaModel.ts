@@ -167,6 +167,7 @@ const ERROR_CLASS_LABELS: Record<string, string> = {
   http_4xx: 'HTTP 4xx errors',
   http_5xx: 'HTTP 5xx errors',
   other: 'other errors',
+  resource_limit: 'load generator limits',
   session_lost: 'lost sessions',
   timeout: 'timeouts',
 }
@@ -461,7 +462,8 @@ export function rcaContributionText(anomaly: Pick<RcaAnomaly, 'series'>, c: RcaC
 
 const SUCCESS_SHIFT_TEXT: Record<string, string> = {
   also_slowed: 'Successful requests slowed too',
-  failures_only: 'Successful requests did not slow: the change is in the failed ones',
+  failures_only: 'Successful requests did not move with it: the change is in the failed ones',
+  successes_slowed: 'Successful requests slowed: the fall comes from the failed ones',
   insufficient: 'Too few successful requests to say whether they slowed too',
 }
 
