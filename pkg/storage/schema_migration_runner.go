@@ -124,6 +124,7 @@ var schemaMigrations = []schemaMigration{
 	scaleoutSlotGuardCostMigration(),
 	testsStopAtMigration(),
 	confluenceDataCenterMigration(),
+	intervalDeviceMetricsMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data

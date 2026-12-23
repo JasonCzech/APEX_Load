@@ -438,8 +438,10 @@ describe('SynchronizedTimeline', () => {
       root.render(<SynchronizedTimeline data={[samplePoint('00', 100, 0), samplePoint('01', 100, 0)]} />)
     })
     await act(async () => button('Graphs').click())
-    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(24)
+    // 24 graphs plus the Device group's UI time, CPU and memory (MP4.2).
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(27)
     expect(checkbox('CPU Usage').disabled).toBe(true)
+    expect(checkbox('Device CPU').disabled).toBe(true)
     await act(async () => checkbox('P50 response time').click())
     await act(async () => checkbox('P99 response time').click())
     expect(container.querySelectorAll('[data-testid="mock-chart"]')).toHaveLength(6)

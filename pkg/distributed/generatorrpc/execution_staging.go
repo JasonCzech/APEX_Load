@@ -1311,7 +1311,9 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 	for _, warning := range preflight.Warnings {
 		slog.Warn("assignment runtime preflight warning", "protocol", script.Protocol, "code", normalizedRuntimeWarningCode(warning))
 	}
-	slaJudge := dsl.NewTransactionSLAJudgeFromScriptConfig(script.Config.TransactionSLA, request.GetTransactionResponseTimeSlaMs())
+	// The controller asks for the Appium built-in when its stored policy has
+	// it; an older controller archives none, so it is not judged live either.
+	slaJudge := dsl.NewTransactionSLAJudgeForAssignedScript(&script, request.GetTransactionResponseTimeSlaMs(), request.GetDeviceTransitionSlaBuiltin())
 	results := &transactionBuffer{
 		slaJudge:    slaJudge,
 		lastDrainAt: time.Now(),
@@ -1358,6 +1360,7 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 			AllowZeroVUsers:                   request.GetVuserCount() == 0,
 			InitStrategy:                      plan.validated.initStrategy,
 			TransactionResponseTimeSLAMs:      request.GetTransactionResponseTimeSlaMs(),
+			WithoutDeviceTransitionSLABuiltin: !request.GetDeviceTransitionSlaBuiltin(),
 			ThroughputCapTPS:                  request.GetThroughputCapTps(),
 			ThroughputCapEnabled:              request.GetThroughputCapEnabled(),
 			ThroughputCapInitialCost:          throughputCapInitialCostFromWire(request),
@@ -1504,7 +1507,7 @@ func javaVuserDistributedContainmentError(capabilities protocol.RuntimeCapabilit
 
 func requiredRuntimeFeature(script *dsl.Script) string {
 	base := requiredBaseRuntimeFeature(script)
-	for _, feature := range append(append(append(dsl.RequiredMessagingRuntimeFeatures(script), dsl.RequiredCompositionRuntimeFeatures(script)...), dsl.RequiredBrowserRuntimeFeatures(script)...), dsl.RequiredHTTPRuntimeFeatures(script)...) {
+	for _, feature := range append(append(append(dsl.RequiredMessagingRuntimeFeatures(script), dsl.RequiredCompositionRuntimeFeatures(script)...), dsl.RequiredBrowserRuntimeFeatures(script)...), append(dsl.RequiredHTTPRuntimeFeatures(script), dsl.RequiredAppiumRuntimeFeatures(script)...)...) {
 		if base != "" {
 			base += "+"
 		}

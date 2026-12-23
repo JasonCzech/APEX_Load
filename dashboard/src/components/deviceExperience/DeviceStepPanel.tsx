@@ -1,0 +1,150 @@
+import type { DeviceStepRow } from '../../types'
+import { reportTime } from '../runReport/metricVocabulary'
+import { stepStartedAt, type PlacedStep, type VideoSeek } from './deviceLaneModel'
+import { useDeviceArtifactSource } from './useDeviceArtifactSource'
+
+interface Props {
+  testId: string
+  laneLabel: string
+  step: PlacedStep
+  origin?: number
+  /** Times read as clock times (the timeline's clock axis). */
+  clock?: boolean
+  canDownload: boolean
+  expired?: boolean
+  /** The device evidence list could not be read: what video and screenshots exist, and whether they may be shown, is unknown. */
+  evidenceUnavailable?: boolean
+  /** The device evidence list is still loading: what video and screenshots exist is not known yet. */
+  evidenceLoading?: boolean
+  seek?: VideoSeek
+  onPlayFromHere?: (seek: VideoSeek) => void
+  onClose: () => void
+}
+
+const SETTLE_TEXT: Record<string, string> = {
+  ready: 'Until the ready element appeared',
+  stable: 'Until the screen stopped changing',
+  none: 'Command only (not settled)',
+}
+
+const CRASH_KIND_TEXT: Record<string, string> = {
+  app_crash: 'App crash',
+  app_not_responding: 'App not responding',
+}
+
+function ms(value: number | undefined): string {
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ms` : '—'
+}
+
+function timings(row: DeviceStepRow): Array<[string, string]> {
+  const rows: Array<[string, string]> = [
+    ['UI time', ms(row.ui_ms)],
+    ['Command time', ms(row.command_ms)],
+    ['Hub round trip', ms(row.hub_rtt_ms)],
+    ['Resolution', ms(row.resolution_ms)],
+    ['Recorded time', ms(row.duration_ms)],
+  ]
+  if (typeof row.sent_offset_ms === 'number') rows.push(['Before the command', ms(row.sent_offset_ms)])
+  if (row.settle) rows.push(['Timed', SETTLE_TEXT[row.settle] ?? row.settle])
+  if (row.transition) rows.push(['Transition', row.transition === 'single' ? 'One screen change' : 'Several screen changes'])
+  if (row.network_profile) rows.push(['Network profile', row.network_profile])
+  if (row.launch) {
+    const mode = row.launch.counted_as || row.launch.mode || 'launch'
+    rows.push(['Launch', `${mode}${typeof row.launch.launch_ms === 'number' ? `, ${ms(row.launch.launch_ms)}` : ', not measured'}`])
+  }
+  return rows
+}
+
+function StepScreenshot({ testId, artifact, canDownload, expired, evidenceUnavailable, evidenceLoading }: { testId: string; artifact: string; canDownload: boolean; expired: boolean; evidenceUnavailable: boolean; evidenceLoading: boolean }) {
+  const source = useDeviceArtifactSource(testId, artifact, canDownload && !expired && !evidenceUnavailable && !evidenceLoading)
+  if (evidenceLoading) return <p className="device-video-note">Loading the device evidence list…</p>
+  if (evidenceUnavailable) return <p className="device-video-note">The step kept a screenshot, but the device evidence list could not be loaded, so it cannot be shown.</p>
+  if (expired) return <p className="device-video-note">The step&apos;s screenshot is past its retention.</p>
+  if (!canDownload) return <p className="device-video-note">The step kept a screenshot; viewing it needs editor access.</p>
+  if (source.error) {
+    return (
+      <p className="device-video-note" role="alert">
+        {source.error}{' '}
+        <button type="button" className="btn btn-sm btn-ghost" onClick={source.retry}>Retry</button>
+      </p>
+    )
+  }
+  if (!source.src) return <p className="device-video-note">Loading the screenshot…</p>
+  return <img className="device-step-screenshot" src={source.src} alt="Device screen after the step" />
+}
+
+/**
+ * A selected step: its timings, its screenshot and crash excerpt when it has
+ * them, and "Play from here", which opens the session's video at the step.
+ */
+function seekNote(seek: VideoSeek): string {
+  const where = seek.byTime ? 'Placed by the step’s start time' : `At ${seek.offsetSeconds.toFixed(1)} s in its video segment`
+  const error = Math.max(seek.errorMs ?? 0, seek.byTime ? 1000 : 0)
+  if (error > 0) return `${where} (within about ${error.toLocaleString()} ms)`
+  return seek.approximate ? `${where} (approximate)` : where
+}
+
+export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock = false, canDownload, expired = false, evidenceUnavailable = false, evidenceLoading = false, seek, onPlayFromHere, onClose }: Props) {
+  const { row } = step
+  const crash = row.crash
+  const outcome = step.outcome === 'crashed' ? 'Crashed' : step.outcome === 'failed' ? 'Failed' : 'Passed'
+  const playable = Boolean(seek && canDownload && !expired && !evidenceUnavailable && !evidenceLoading)
+  return (
+    <aside className="device-step-panel run-report-panel" aria-label={`Step ${row.name}`} data-testid="device-step-panel">
+      <div className="device-step-panel-header">
+        <div>
+          <h3>{row.name || 'Step'}</h3>
+          <p className="run-report-muted">
+            {laneLabel}
+            {row.iteration ? ` · Iteration ${row.iteration}` : ''}
+            {` · Started ${reportTime(stepStartedAt(row) ?? step.start, 'hover', { origin, clock })}`}
+          </p>
+        </div>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
+      </div>
+      <p className={`device-step-outcome device-step-outcome-${step.outcome}`}>{outcome}{row.error ? `: ${row.error}` : ''}</p>
+      <dl className="device-step-timings">
+        {timings(row).map(([label, value]) => (
+          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+        ))}
+      </dl>
+      <div className="device-step-actions">
+        <button type="button" className="btn btn-sm btn-secondary" disabled={!playable} onClick={() => seek && onPlayFromHere?.(seek)}>Play from here</button>
+        {seek && playable && <span className="run-report-muted">{seekNote(seek)}</span>}
+        {evidenceLoading && <span className="run-report-muted">Loading the video list…</span>}
+        {evidenceUnavailable && <span className="run-report-muted">The device video list could not be loaded.</span>}
+        {!evidenceUnavailable && !evidenceLoading && !seek && <span className="run-report-muted">No screen video covers this step.</span>}
+        {!evidenceUnavailable && !evidenceLoading && seek && !playable && <span className="run-report-muted">{expired ? 'The video is past its retention.' : 'Video needs editor access.'}</span>}
+      </div>
+      {row.screenshot && (
+        <section className="device-step-section">
+          <h4>Screenshot</h4>
+          <StepScreenshot testId={testId} artifact={row.screenshot} canDownload={canDownload} expired={expired} evidenceUnavailable={evidenceUnavailable} evidenceLoading={evidenceLoading} />
+        </section>
+      )}
+      {(crash || row.has_crash || row.background_crash) && (
+        <section className="device-step-section" aria-label="Crash excerpt">
+          <h4>{CRASH_KIND_TEXT[crash?.kind ?? row.background_crash ?? 'app_crash'] ?? 'App crash'}{row.background_crash && !row.has_crash ? ' in a background app' : ''}</h4>
+          {crash ? (
+            <>
+              <dl className="device-step-timings">
+                {crash.app && <div><dt>App</dt><dd>{crash.app}</dd></div>}
+                {crash.process && crash.process !== crash.app && <div><dt>Process</dt><dd>{crash.process}</dd></div>}
+                {crash.exception && <div><dt>Exception</dt><dd className="cell-mono">{crash.exception}</dd></div>}
+                {(crash.message || crash.reason) && <div><dt>Message</dt><dd>{crash.message || crash.reason}</dd></div>}
+                {crash.timestamp && <div><dt>Device log time</dt><dd>{crash.timestamp} (the device&apos;s clock; the lane&apos;s device log, when kept, maps it onto the generator clock)</dd></div>}
+                {crash.detected_before_step && <div><dt>Found</dt><dd>Before the step began</dd></div>}
+                {crash.events && crash.events > 1 && <div><dt>Events</dt><dd>{crash.events} in this step</dd></div>}
+              </dl>
+              {(crash.frames?.length || crash.lines?.length) ? (
+                <pre className="device-crash-excerpt">{[...(crash.frames ?? []), ...(crash.frames?.length && crash.lines?.length ? [''] : []), ...(crash.lines ?? [])].join('\n')}</pre>
+              ) : null}
+            </>
+          ) : (
+            <p className="run-report-muted">{row.has_crash ? 'The excerpt was left out: this response already carries the most crash excerpts it holds.' : 'The step continued; a watched app behind the one in front crashed.'}</p>
+          )}
+        </section>
+      )}
+    </aside>
+  )
+}

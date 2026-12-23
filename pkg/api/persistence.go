@@ -1924,6 +1924,7 @@ func syncStoredTestGroupSnapshots(current, stored []TestGroup) []TestGroup {
 		next[i].initialVUsers = current[i].initialVUsers
 		next[i].currentVUsers = current[i].currentVUsers
 		next[i].browserHARCaptureRequested = current[i].browserHARCaptureRequested
+		next[i].NoDeviceTransitionTransactions = current[i].NoDeviceTransitionTransactions
 		next[i].script = current[i].script
 		next[i].scheduleOverriddenScriptIterations = current[i].scheduleOverriddenScriptIterations
 		next[i].javaVuserCapacityPlan = current[i].javaVuserCapacityPlan
@@ -2558,6 +2559,7 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	if test.storedRuntimeSettingsError != "" {
 		return fmt.Errorf("stored test runtime settings could not be read: %s", test.storedRuntimeSettingsError)
 	}
+	adoptDeviceTransitionSLABuiltinForStoredTest(test)
 
 	// Legacy rows may contain plaintext runtime overrides even when they already
 	// have a compiled script snapshot. Convert those values (and unrecoverable
@@ -2745,6 +2747,49 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	test.groupSpecs = specs
 	test.runtimeSnapshotRepairRequired = true
 	return nil
+}
+
+// adoptDeviceTransitionSLABuiltinForStoredTest gives a stored Appium group
+// that predates the built-in transition SLA the policy creation gives it
+// now, when the test has not started: its shipped script (no default
+// threshold) would otherwise be judged by the built-in on current
+// generators while the controller and archive, reading the stored policy,
+// judge only what it names (or nothing), and placement would not require
+// the generator feature. A group with no stored policy resolves it fresh; a
+// stored policy with per-transaction entries but no default gets the
+// built-in added (dsl.ApplyDeviceTransitionSLABuiltin, the step resolution
+// ends with), and the shipped copy's transaction_sla is folded again from
+// it. A test that started keeps its stored policy and copy, as its archive
+// does.
+func adoptDeviceTransitionSLABuiltinForStoredTest(test *ManagedTest) {
+	if test == nil || test.StartedAt != nil {
+		return
+	}
+	if test.GoalConfig != nil && test.GoalConfig.TransactionResponseTimeSLAMs != nil {
+		// A legacy blanket resolved a policy at creation.
+		return
+	}
+	for index := range test.Groups {
+		group := &test.Groups[index]
+		if group.TransactionResponseTimeSLAMs != nil || !dsl.ScriptGetsDeviceTransitionSLABuiltin(group.script) {
+			continue
+		}
+		var policy dsl.ResolvedTransactionSLAPolicy
+		if group.ResolvedTransactionSLA == nil {
+			policy = dsl.ResolveScriptTransactionSLAPolicy(group.script, group.script.Config.TransactionSLA, dsl.TransactionSLALayer{}, dsl.TransactionSLALayer{}, nil, nil)
+		} else {
+			policy = dsl.ApplyDeviceTransitionSLABuiltin(group.script, *group.ResolvedTransactionSLA)
+		}
+		group.ResolvedTransactionSLA = &policy
+		// The shipped copy was folded by the old ToScriptConfig, which
+		// dropped entries with no target of their own (a pass share alone):
+		// fold it again so generators judge them with the stored share. The
+		// test has not started, so nothing was staged or hashed from the
+		// old copy (launch hashes the copy it stages).
+		shipped := *group.script
+		shipped.Config.TransactionSLA = policy.ToScriptConfig()
+		group.script = &shipped
+	}
 }
 
 func (tr *TestRunner) restoreManagedTestRuntimeAndRepair(test *ManagedTest) error {
@@ -3038,6 +3083,7 @@ func trimTerminalManagedTestRuntime(test *ManagedTest) {
 		if group.script != nil {
 			group.BrowserDocumentCaptureRequested = dsl.BrowserDocumentCaptureRequested(group.script)
 			group.browserHARCaptureRequested = dsl.BrowserHARCaptureRequested(group.script)
+			group.NoDeviceTransitionTransactions = appiumScriptEmitsNoDeviceTransitions(group.script)
 		}
 		group.script = nil
 		group.baseScript = nil
@@ -3299,6 +3345,7 @@ func intervalSummaryRecordToLiveMetrics(record storage.IntervalSummaryRecord) *L
 		ByRegion:            intervalTransactionRecordsToLiveMetrics(record.ByRegion),
 		Browser:             browserSummaryRecordToLiveMetrics(record.Browser),
 		BrowserByDevice:     browserDeviceSummaryRecordToLiveMetrics(record.BrowserByDevice),
+		Device:              record.Device.Clone(),
 		Latency:             networkLatencyRecordToLiveMetrics(record.Latency),
 	}
 	applyIntervalNetworkPhases(live, record.NetworkPhases)

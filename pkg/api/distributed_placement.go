@@ -444,7 +444,7 @@ func protocolRuntimeAvailableVUsers(snapshot generatorLoadSnapshot, protocolName
 		if !strings.EqualFold(strings.TrimSpace(capacity.Protocol), protocolName) {
 			continue
 		}
-		if capacity.Available && capacity.MaxVUsers == 0 && capacity.Resources != nil {
+		if capacity.Available && capacity.MaxVUsers == 0 && (capacity.Resources != nil || !runtimeCapacityZeroMeansNone(protocolName)) {
 			continue
 		}
 		candidate := int64(0)
@@ -457,6 +457,15 @@ func protocolRuntimeAvailableVUsers(snapshot generatorLoadSnapshot, protocolName
 		found = true
 	}
 	return available, found
+}
+
+// runtimeCapacityZeroMeansNone reports whether an available runtime that
+// states 0 as its VUser limit has no room. Only the java_vuser runner states
+// its dedicated-JVM limit that way; other runtimes that report capabilities
+// (appium, kafka, eventhubs) state no VUser limit at all, and their groups
+// are bounded by the generator's own capacity instead.
+func runtimeCapacityZeroMeansNone(protocolName string) bool {
+	return strings.EqualFold(strings.TrimSpace(protocolName), "java_vuser")
 }
 
 func javaVuserOccupancyModeForGroup(group TestGroup) string {
@@ -754,7 +763,7 @@ func groupRequiredRuntimeFeature(group TestGroup) string {
 		}
 		base += feature
 	}
-	for _, feature := range append(append(append(requiredMessagingFeaturesForGroup(group), dsl.RequiredCompositionRuntimeFeatures(group.script)...), requiredBrowserFeaturesForGroup(group)...), dsl.RequiredHTTPRuntimeFeatures(group.script)...) {
+	for _, feature := range append(append(append(requiredMessagingFeaturesForGroup(group), dsl.RequiredCompositionRuntimeFeatures(group.script)...), requiredBrowserFeaturesForGroup(group)...), append(dsl.RequiredHTTPRuntimeFeatures(group.script), dsl.RequiredAppiumRuntimeFeatures(group.script)...)...) {
 		if base != "" {
 			base += "+"
 		}
@@ -772,6 +781,15 @@ func groupRequiredRuntimeFeature(group TestGroup) string {
 			base += "+"
 		}
 		base += dsl.FeatureTransactionSLAV1
+	}
+	// The Appium built-in is judged live only by generators that derive it;
+	// an older one in the pool would leave its shards' transitions unjudged
+	// while the archive judges them all.
+	if group.ResolvedTransactionSLA != nil && group.ResolvedTransactionSLA.RequiresFeatureDeviceTransitionSLAV1() {
+		if base != "" {
+			base += "+"
+		}
+		base += dsl.FeatureDeviceTransitionSLAV1
 	}
 	if dsl.RequiresJMeterMessaging(group.script) {
 		if base != "" {

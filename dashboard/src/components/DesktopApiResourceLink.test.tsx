@@ -101,6 +101,20 @@ describe('DesktopApiResourceLink', () => {
     expect(downloadBlobMock).not.toHaveBeenCalled()
   })
 
+  it('reports a native save refused with a string as that text', async () => {
+    ;(window as BridgeWindow).go = { main: { App: {} } }
+    setDesktopApiCapability('launch-secret')
+    saveApiResourceViaBridgeMock.mockRejectedValue('desktop API download returned 403 Forbidden: {"error":"editor access required"}')
+    const onError = vi.fn()
+    await act(async () => root.render(
+      <DesktopApiResourceLink href="/api/v1/tests/run-1/archive/report" filename="run-1.pdf" onError={onError}>PDF report</DesktopApiResourceLink>,
+    ))
+
+    await act(async () => { container.querySelector('button')?.click() })
+
+    expect(onError).toHaveBeenCalledWith('desktop API download returned 403 Forbidden: {"error":"editor access required"}')
+  })
+
   it('stops after a cancelled native API save instead of fetching a browser blob', async () => {
     ;(window as BridgeWindow).go = { main: { App: {} } }
     setDesktopApiCapability('launch-secret')
