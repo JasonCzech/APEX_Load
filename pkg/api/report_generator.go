@@ -368,7 +368,7 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 		Verdict:                           verdict,
 		EvidenceGaps:                      reportPresentationEvidenceGaps(report, profile.ID, annotations, verdict),
 		Findings:                          findings,
-		RootCause:                         rootCause,
+		RootCause:                         reportRootCauseForProfile(rootCause, profile),
 		RootCauseHypotheses:               reportRootCauseHypotheses(rootCause, profile),
 		SLARows:                           buildSLAComplianceRows(report),
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), report.TransactionResponseTimeSLAResults...),

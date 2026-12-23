@@ -1209,6 +1209,9 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		if err := readCtx.Err(); err != nil {
 			return nil, nil, readErr(err)
 		}
+		if baselineArchive.comparable() && baselineArchive.rowsErr == nil && baselineArchive.rows != nil {
+			rows.compareWith(baselineArchive.rows)
+		}
 	}
 	// Each transaction's time anatomy, the run's and a comparable
 	// baseline's, says where its extra time went; built from the same
@@ -1614,13 +1617,13 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 // rcaInformationalDetectionLimitations say how the series were read, not
 // that evidence was missing or cut, so they do not make the detection
 // coverage partial.
-var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, rca.LimitationSeriesCoarsened: true,
+var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, rca.LimitationSeriesCoarsened: true,
 	limitationErrorClassSeriesCut: true, limitationGeneratorFailuresOut: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true}
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they
 // were found in.
-var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailuresOut: true,
+var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailuresOut: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says

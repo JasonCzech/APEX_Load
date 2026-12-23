@@ -51,6 +51,8 @@ type ReportRootCause struct {
 	Contributions []ReportStepContributions `json:"contributions,omitempty"`
 	// Errors say what failed behind each change.
 	Errors []ReportErrorStructure `json:"errors,omitempty"`
+	// MoreChanges is how many of both a profile left to the Engineer report.
+	MoreChanges int `json:"-"`
 	// Considered is what every signature concluded for each symptom.
 	Considered  []ReportConsideredCauses `json:"considered,omitempty"`
 	Limitations []string                 `json:"limitations,omitempty"`
@@ -71,16 +73,29 @@ type ReportRootCause struct {
 type ReportStepContributions struct {
 	Change string   `json:"change"`
 	Steps  []string `json:"steps"`
+	// Hypotheses are the ranks of the hypotheses that explain the change.
+	Hypotheses []int `json:"hypotheses,omitempty"`
+}
+
+// reportHypothesesOf maps each symptom to the ranks explaining it.
+func reportHypothesesOf(hypotheses []rca.Hypothesis) map[string][]int {
+	out := map[string][]int{}
+	for _, h := range hypotheses {
+		for _, id := range h.Symptoms {
+			out[id] = append(out[id], h.Rank)
+		}
+	}
+	return out
 }
 
 // reportStepContributions states each anomaly's step contributions.
-func reportStepContributions(anomalies []rca.Anomaly) []ReportStepContributions {
+func reportStepContributions(anomalies []rca.Anomaly, ranks map[string][]int) []ReportStepContributions {
 	var out []ReportStepContributions
 	for _, a := range anomalies {
 		if len(a.Contributions) == 0 {
 			continue
 		}
-		item := ReportStepContributions{Change: rcaChangeText(a)}
+		item := ReportStepContributions{Change: rcaChangeText(a), Hypotheses: ranks[a.ID]}
 		for _, c := range a.Contributions {
 			item.Steps = append(item.Steps, rcaContributionText(c, strings.HasSuffix(a.Series, "/error_rate")))
 		}
@@ -104,13 +119,15 @@ func rcaChangeText(a rca.Anomaly) string {
 type ReportErrorStructure struct {
 	Change  string   `json:"change"`
 	Details []string `json:"details"`
+	// Hypotheses are the ranks of the hypotheses that explain the change.
+	Hypotheses []int `json:"hypotheses,omitempty"`
 }
 
-func reportErrorStructure(anomalies []rca.Anomaly) []ReportErrorStructure {
+func reportErrorStructure(anomalies []rca.Anomaly, ranks map[string][]int) []ReportErrorStructure {
 	var out []ReportErrorStructure
 	for _, a := range anomalies {
 		if details := rcaErrorDetails(a); len(details) > 0 {
-			out = append(out, ReportErrorStructure{Change: rcaChangeText(a), Details: details})
+			out = append(out, ReportErrorStructure{Change: rcaChangeText(a), Details: details, Hypotheses: ranks[a.ID]})
 		}
 	}
 	return out
@@ -177,7 +194,7 @@ func rcaContributionText(c rca.Contribution, failures bool) string {
 	if c.Node == "" {
 		switch {
 		case failures:
-			name = "Other steps"
+			name = "Other steps, and failures no step reported"
 		case c.SharePct < 0:
 			name = "Other steps and overlap between parallel steps"
 		default:
@@ -522,7 +539,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			Falsification: h.Falsification,
 		}
 		for _, reason := range h.ConfidenceReasons {
-			out.Reasons = append(out.Reasons, rcaSentence(reason))
+			out.Reasons = append(out.Reasons, rcaReasonText(reason))
 		}
 		for _, limitation := range h.Limitations {
 			out.Limitations = append(out.Limitations, rcaLimitationSentence(limitation))
@@ -551,7 +568,8 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		}
 		view.Hypotheses = append(view.Hypotheses, out)
 	}
-	view.Contributions, view.Errors = reportStepContributions(a.Anomalies), reportErrorStructure(a.Anomalies)
+	ranks := reportHypothesesOf(a.Hypotheses)
+	view.Contributions, view.Errors = reportStepContributions(a.Anomalies, ranks), reportErrorStructure(a.Anomalies, ranks)
 	for _, symptom := range a.Verdicts {
 		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}}
 		for _, v := range symptom.Signatures {
@@ -601,6 +619,40 @@ func reportRootCauseHypotheses(view *ReportRootCause, profile RunArchiveReportPr
 		return view.Hypotheses[:limit]
 	}
 	return view.Hypotheses
+}
+
+// reportProfileChanges bounds the steps and the failures a profile that limits
+// its hypotheses shows.
+const reportProfileChanges = 3
+
+// reportRootCauseForProfile is the root cause a profile shows. One that limits
+// its hypotheses shows the steps and failures behind the changes those
+// explain, or behind the first changes when nothing explains any.
+func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportProfile) *ReportRootCause {
+	if view == nil || profile.RootCauseHypothesisLimit <= 0 {
+		return view
+	}
+	shown := map[int]bool{}
+	for _, h := range reportRootCauseHypotheses(view, profile) {
+		shown[h.Rank] = true
+	}
+	explained := func(ranks []int) bool {
+		return len(shown) == 0 || slices.ContainsFunc(ranks, func(rank int) bool { return shown[rank] })
+	}
+	out := *view
+	out.Contributions, out.Errors = nil, nil
+	for _, c := range view.Contributions {
+		if explained(c.Hypotheses) && len(out.Contributions) < reportProfileChanges {
+			out.Contributions = append(out.Contributions, c)
+		}
+	}
+	for _, e := range view.Errors {
+		if explained(e.Hypotheses) && len(out.Errors) < reportProfileChanges {
+			out.Errors = append(out.Errors, e)
+		}
+	}
+	out.MoreChanges = len(view.Contributions) + len(view.Errors) - len(out.Contributions) - len(out.Errors)
+	return &out
 }
 
 // rcaAssessmentSummary is the assessment's one-line answer.
@@ -755,6 +807,19 @@ func rcaLimitationSentence(text string) string {
 		return "the competing cause " + rcaSignatureTitle(name) + " could not be judged"
 	})
 	return rcaSentence(text)
+}
+
+// rcaReasonText states an engine reason for people, naming the signatures it
+// lists by their titles; the dashboard's rcaReasonText does the same.
+func rcaReasonText(reason string) string {
+	if names, ok := strings.CutPrefix(reason, rca.ReasonCauseBehind); ok {
+		titles := strings.Split(names, ", ")
+		for i, name := range titles {
+			titles[i] = strings.ToLower(rcaSignatureTitle(name))
+		}
+		reason = rca.ReasonCauseBehind + strings.Join(titles, ", ")
+	}
+	return rcaSentence(reason)
 }
 
 // rcaSentence capitalizes the first letter of an engine phrase.

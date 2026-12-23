@@ -15,7 +15,7 @@ func cpuVerdict(t *testing.T, judged JudgedSeries, cpu ...Anomaly) SignatureVerd
 	t.Helper()
 	anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
 	all := append([]Anomaly{anomalies[0]}, cpu...)
-	_, verdicts, _, _ := hypothesize(all, series, judged, graph, []LoadLevel{{Start: detectStart, End: detectStart.Add(30 * time.Minute), VUsers: 10}}, DefaultDetectParams, nil)
+	_, verdicts, _, _ := hypothesize(all, series, judged, graph, []LoadLevel{{Start: detectStart, End: detectStart.Add(30 * time.Minute), VUsers: 10}}, DefaultDetectParams, nil, nil)
 	if len(verdicts) != 1 {
 		t.Fatalf("%+v", verdicts)
 	}

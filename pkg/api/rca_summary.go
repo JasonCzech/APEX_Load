@@ -78,6 +78,18 @@ var (
 	rcaVerdictCacheLimit = int64(2048)
 )
 
+// rcaChangeCount counts the anomalies a conclusion can rest on, without the
+// detail that only describes them.
+func rcaChangeCount(anomalies []rca.Anomaly) int {
+	n := 0
+	for _, a := range anomalies {
+		if rcaRoleRank(a.Role) < 2 {
+			n++
+		}
+	}
+	return n
+}
+
 // rcaCompletedVerdict reads a completed analysis's verdict, from the cache
 // when it has been read before.
 func rcaCompletedVerdict(store storage.RCAStore, analysis *storage.RCAAnalysis) (*rcaVerdict, bool) {
@@ -93,7 +105,7 @@ func rcaCompletedVerdict(store storage.RCAStore, analysis *storage.RCAAnalysis) 
 		return nil, false
 	}
 	verdict := &rcaVerdict{Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Top: rcaSummaryTop(payload.Assessment),
-		HypothesisCount: len(payload.Assessment.Hypotheses), AnomalyCount: len(payload.Assessment.Anomalies)}
+		HypothesisCount: len(payload.Assessment.Hypotheses), AnomalyCount: rcaChangeCount(payload.Assessment.Anomalies)}
 	// Keep only what the archive-changed check reads.
 	verdict.Payload = rcaAnalysisPayload{Inputs: payload.Inputs, ArchiveManifest: payload.ArchiveManifest}
 	if rcaVerdictCount.Add(1) > rcaVerdictCacheLimit {

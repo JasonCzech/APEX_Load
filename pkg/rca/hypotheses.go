@@ -36,6 +36,12 @@ const (
 	// DependencyMinRequests is the fewest requests a bucket needs for a
 	// dependency's percentiles and error rate; fewer is a gap.
 	DependencyMinRequests = 5
+	// A series whose intervals hold too few requests is measured on wider
+	// ones: up to MaxRowWindow, while the run still has MinRowWindows of
+	// them, until RowWindowMinShare of those with any request hold enough.
+	MaxRowWindow      = time.Minute
+	MinRowWindows     = 20
+	RowWindowMinShare = 0.9
 )
 
 // Confidence levels.
@@ -149,15 +155,13 @@ type graphWalker struct {
 }
 
 func newGraphWalker(g Graph) graphWalker {
-	kinds := make(map[string]string, len(g.Nodes))
-	for _, n := range g.Nodes {
-		kinds[n.ID] = n.Kind
-	}
+	walk := g.walkable()
+	kinds := walk.kinds
 	provider := func(id string) bool {
 		return kinds[id] == NodeProviderEntity || kinds[id] == NodeInfrastructure
 	}
 	next := map[string][]string{}
-	for _, e := range g.Edges {
+	for _, e := range walk.edges {
 		if !e.Used {
 			continue
 		}
@@ -179,6 +183,10 @@ func newGraphWalker(g Graph) graphWalker {
 
 // reach returns the nodes within MaxGraphHops of the start nodes.
 func (w graphWalker) reach(start []string) map[string]bool {
+	return w.reachBy(start, func(id string) []string { return w.next[id] })
+}
+
+func (w graphWalker) reachBy(start []string, next func(string) []string) map[string]bool {
 	reached := map[string]bool{}
 	frontier := []string{}
 	for _, id := range start {
@@ -190,7 +198,7 @@ func (w graphWalker) reach(start []string) map[string]bool {
 	for hop := 0; hop < MaxGraphHops && len(frontier) > 0; hop++ {
 		var following []string
 		for _, id := range frontier {
-			for _, to := range w.next[id] {
+			for _, to := range next(id) {
 				if !reached[to] {
 					reached[to] = true
 					following = append(following, to)
@@ -202,9 +210,9 @@ func (w graphWalker) reach(start []string) map[string]bool {
 	return reached
 }
 
-// path is the shortest way from the start nodes to one of the targets, both
+// pathBy is the shortest way from the start nodes to one of the targets, both
 // ends included, or nil when none is within MaxGraphHops.
-func (w graphWalker) path(start, targets []string) []string {
+func (w graphWalker) pathBy(start, targets []string, next func(string) []string) []string {
 	wanted := map[string]bool{}
 	for _, id := range targets {
 		wanted[w.graph.Resolve(id)] = true
@@ -229,7 +237,7 @@ func (w graphWalker) path(start, targets []string) []string {
 				slices.Reverse(out)
 				return out
 			}
-			for _, to := range w.next[id] {
+			for _, to := range next(id) {
 				if _, seen := parent[to]; !seen {
 					parent[to] = id
 					following = append(following, to)
@@ -239,14 +247,6 @@ func (w graphWalker) path(start, targets []string) []string {
 		frontier = following
 	}
 	return nil
-}
-
-// otherDependency reports whether a run's own dependency evidence is of a
-// dependency the symptom is known not to call: the graph names the
-// dependencies it calls and this is none of them. Without any recorded call
-// nothing is known, and the evidence stays, unconnected.
-func otherDependency(series, evidence string, connected, callsKnown bool) bool {
-	return callsKnown && !connected && callEvidence(series, evidence)
 }
 
 // callEvidence reports whether evidence is of one dependency as the run's own
@@ -284,12 +284,10 @@ type entities struct {
 }
 
 func newEntities(g Graph) entities {
-	kinds := make(map[string]string, len(g.Nodes))
-	for _, n := range g.Nodes {
-		kinds[n.ID] = n.Kind
-	}
+	walk := g.walkable()
+	kinds := walk.kinds
 	parent := map[string]string{}
-	for _, e := range g.Edges {
+	for _, e := range walk.edges {
 		if !e.Used || e.Kind != EdgeContains || (kinds[e.From] != NodeProviderEntity && kinds[e.From] != NodeInfrastructure) {
 			continue
 		}
@@ -424,13 +422,13 @@ func Hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 // where each symptom transaction's extra time went corroborates or weakens
 // the signatures its other evidence judges, and is cited with them.
 func HypothesizeWithPhases(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution) ([]Hypothesis, string, []Limitation) {
-	hypotheses, _, outcome, limitations := hypothesize(anomalies, series, judged, graph, levels, params, attributions)
+	hypotheses, _, outcome, limitations := hypothesize(anomalies, series, judged, graph, levels, params, attributions, nil)
 	return hypotheses, outcome, limitations
 }
 
 // hypothesize is HypothesizeWithPhases with every signature's verdict for
-// each symptom.
-func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
+// each symptom. changes are what the steps say of the symptoms' own calls.
+func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution, changes map[string]*stepChange) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
 	shifts, shiftRefs := phaseShifts(attributions)
 	streamed := streamedTransactions(series)
 	var transfer []string
@@ -439,6 +437,27 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		byID[s.ID] = s
 	}
 	walker := newGraphWalker(graph)
+	walks := map[string]symptomWalk{}
+	// measuredBy are, per scope and evidence kind, the dependencies with a
+	// judged series.
+	measuredBy := map[[2]string]map[string]bool{}
+	for _, s := range series {
+		if !strings.HasPrefix(s.ID, NodeDependency+"/") || s.role() != RoleCause {
+			continue
+		}
+		for _, scope := range []string{ScopeTime, ScopeLoad} {
+			if !judged.Judged(scope, s.ID) {
+				continue
+			}
+			key := [2]string{scope, measures(s)}
+			if measuredBy[key] == nil {
+				measuredBy[key] = map[string]bool{}
+			}
+			for _, n := range seriesNodes(s) {
+				measuredBy[key][n] = true
+			}
+		}
+	}
 	named := newEntities(graph)
 	all := signatures.All()
 	merged := map[string]*Hypothesis{}
@@ -457,11 +476,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			continue
 		}
 		symptoms++
-		reached := walker.reach(seriesNodes(byID[symptom.Series]))
-		callsKnown := false
-		for id := range reached {
-			callsKnown = callsKnown || strings.HasPrefix(id, NodeDependency+":")
+		walk, ok := walks[symptom.Series]
+		if !ok {
+			walk = walker.from(seriesNodes(byID[symptom.Series]))
+			walks[symptom.Series] = walk
 		}
+		reached := walk.reach()
 		ctx := signatures.Context{
 			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle)},
 			Available: map[string]signatures.Availability{},
@@ -502,7 +522,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
-			if otherDependency(s.ID, evidence, connected, callsKnown) {
+			if walk.excludes(s.ID, evidence, connected) {
 				continue
 			}
 			available := ctx.Available[evidence]
@@ -547,7 +567,16 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			available.Unjudged, available.Up, available.Down, available.EarlierUp, available.EarlierDown = state.Unjudged, state.Up, state.Down, state.EarlierUp, state.EarlierDown
 			ctx.Available[kind] = available
 		}
+		// A dependency the symptom calls that nothing measured may be the
+		// cause: the others' silence does not rule it out.
+		for _, kind := range []string{signatures.KindDownstreamLatency, signatures.KindDownstreamErrors} {
+			if available, has := ctx.Available[kind]; has {
+				available.Unmeasured = nameSome(walk.unmeasured(measuredBy[[2]string{symptom.Scope, kind}]))
+				ctx.Available[kind] = available
+			}
+		}
 		causes := map[string]Anomaly{}
+		fits := map[string]dependencyFit{}
 		causeNodes := map[string][]string{}
 		for _, a := range anomalies {
 			if s := byID[a.Series]; s.Kind == SeriesDevice && device[a.Series].ID != a.ID {
@@ -563,8 +592,18 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
-			if otherDependency(s.ID, evidence, connected, callsKnown) {
+			if walk.excludes(s.ID, evidence, connected) {
 				continue
+			}
+			if connected && callEvidence(s.ID, evidence) && observed(a, s) == DirectionIncrease {
+				fit := walk.fit(symptom, a, kind, evidence, changes[symptom.ID])
+				if fit.slight {
+					available := ctx.Available[evidence]
+					available.Slight = append(available.Slight, fit.reason)
+					ctx.Available[evidence] = available
+					continue
+				}
+				fits[a.ID] = fit
 			}
 			causes[a.ID] = a
 			for _, n := range seriesNodes(s) {
@@ -596,9 +635,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		became := map[string]string{}
 		for _, sig := range all {
 			if r := results[sig.Name]; r.Verdict == signatures.Supported {
-				h := buildHypothesis(sig, r, symptom, causes, causeNodes, results, supported, phaseRef)
+				h := buildHypothesis(sig, r, symptom, causes, causeNodes, results, supported, phaseRef, fits, walk, ctx.Available)
 				if best := strongestConnected(r.Supporting); best != nil {
-					h.Path = walker.path(seriesNodes(byID[symptom.Series]), causeNodes[best.AnomalyID])
+					h.Path = walk.path(causeNodes[best.AnomalyID])
 				}
 				if sig.Name == signatures.NetworkPhase.Name {
 					citeNewConnections(&h, r.Supporting, bySeries, symptom, windowStart)
@@ -656,7 +695,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 // hypothesis: its chain of onsets, the evidence for and against it, the
 // hypotheses competing with it and how confident the evidence allows it to
 // be.
-func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anomaly, causes map[string]Anomaly, causeNodes map[string][]string, results map[string]signatures.Result, supported []string, phaseRef *EvidenceRef) Hypothesis {
+func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anomaly, causes map[string]Anomaly, causeNodes map[string][]string, results map[string]signatures.Result, supported []string, phaseRef *EvidenceRef, fits map[string]dependencyFit, walk symptomWalk, available map[string]signatures.Availability) Hypothesis {
 	h := Hypothesis{
 		Signature: sig.Name, Symptoms: []string{symptom.ID},
 		Score: math.Round(r.Score*1000) / 1000, Falsification: sig.Falsification,
@@ -665,7 +704,10 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	connected, precedes, allFollow := false, false, len(r.Supporting) > 0
 	// qualifying is the strongest observation that is itself both connected
 	// and preceding: only one series that is both allows high confidence.
+	// ceiling is the most any connected observation's size allows.
 	var qualifying *signatures.Observation
+	ceiling := ConfidenceLow
+	var sized []string
 	for _, o := range r.Supporting {
 		allFollow = allFollow && o.Order == signatures.Follows
 		h.Nodes = append(h.Nodes, causeNodes[o.AnomalyID]...)
@@ -677,6 +719,18 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		h.Supporting = append(h.Supporting, causes[o.AnomalyID].Evidence...)
 		connected = connected || o.Connected
 		precedes = precedes || o.Order == signatures.Precedes
+		fit := fits[o.AnomalyID]
+		if fit.reason != "" {
+			sized = append(sized, fit.reason)
+		}
+		if o.Connected && (fit.ceiling == "" || confidenceOrder(fit.ceiling) < confidenceOrder(ceiling)) {
+			if ceiling = fit.ceiling; ceiling == "" {
+				ceiling = ConfidenceHigh
+			}
+		}
+		if fit.ceiling != "" && fit.ceiling != ConfidenceHigh {
+			continue
+		}
 		if o.Connected && o.Order == signatures.Precedes && (qualifying == nil || signatures.Weight(o) > signatures.Weight(*qualifying) ||
 			signatures.Weight(o) == signatures.Weight(*qualifying) && o.Series < qualifying.Series) {
 			qualifying = &o
@@ -715,17 +769,22 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	default:
 		h.Confidence = ConfidenceLow
 	}
+	if connected && confidenceOrder(h.Confidence) < confidenceOrder(ceiling) {
+		h.Confidence = ceiling
+	}
 	if qualifying != nil {
 		h.ConfidenceReasons = append(h.ConfidenceReasons, qualifying.Series+" is connected to the symptom through the run's graph and began before the symptom by more than both onsets' uncertainty")
 	} else {
 		if connected {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence is connected to the symptom through the run's graph")
 		} else if !slices.ContainsFunc(r.Supporting, func(o signatures.Observation) bool { return !callEvidence(o.Series, o.Kind) }) {
-			h.ConfidenceReasons = append(h.ConfidenceReasons, "the run recorded no call from the symptom to any dependency, so nothing connects this one to it")
+			h.ConfidenceReasons = append(h.ConfidenceReasons, walk.unconnectedReason())
 		} else {
-			h.ConfidenceReasons = append(h.ConfidenceReasons, "no used graph path connects the evidence to the symptom; approve the dependency's mapping to connect it")
+			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonNoGraphPath)
 		}
 		switch {
+		case precedes && connected && len(sized) > 0:
+			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence began before the symptom by more than both onsets' uncertainty")
 		case precedes && connected:
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "no single series is both connected and earlier: the one that began before the symptom is not the connected one")
 		case precedes:
@@ -736,7 +795,14 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence and the symptom began within their onsets' uncertainty, so their order is unknown")
 		}
 	}
-	h.ConfidenceReasons = append(append(h.ConfidenceReasons, r.Notes...), r.Reasons...)
+	h.ConfidenceReasons = slices.Concat(h.ConfidenceReasons, uniqueSorted(sized), r.Notes, r.Reasons)
+	if signatures.Downstream(sig.Name) {
+		for _, indicator := range sig.Indicators {
+			if names := available[indicator.Kind].Unmeasured; names != "" {
+				h.Limitations = append(h.Limitations, indicator.Kind+" was not measured for "+names+", which the symptom also calls")
+			}
+		}
+	}
 	if len(r.Partial) > 0 {
 		h.Limitations = append(h.Limitations, strings.Join(r.Partial, ", ")+" partly cut in the symptom's window: detection dropped some of its series' events there")
 	}
@@ -817,7 +883,7 @@ func rankDeeperFirst(hypotheses []Hypothesis, walker graphWalker) []Hypothesis {
 			continue
 		}
 		named := hypotheses[i]
-		named.ConfidenceReasons = append(slices.Clone(named.ConfidenceReasons), "a supported cause lies behind this dependency: "+strings.Join(uniqueSorted(names), ", "))
+		named.ConfidenceReasons = append(slices.Clone(named.ConfidenceReasons), ReasonCauseBehind+strings.Join(uniqueSorted(names), ", "))
 		hypotheses = slices.Concat(hypotheses[:i], above, []Hypothesis{named}, below)
 		i += len(above)
 	}

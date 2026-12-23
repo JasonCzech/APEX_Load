@@ -3,6 +3,8 @@ package rca
 import (
 	"math"
 	"math/rand"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,7 +29,7 @@ func stepRun(transaction string, total func(i int) float64, steps map[string]fun
 		}
 		e.Series = append(e.Series, s)
 	}
-	add("", total, nil)
+	add("", total, failures[""])
 	for action, ms := range steps {
 		add(action, ms, failures[action])
 	}
@@ -113,12 +115,26 @@ func TestContributionsOfAddedFailures(t *testing.T) {
 	fails := func(before, after uint32) func(int) uint32 {
 		return func(i int) uint32 { return uint32(stepAt(float64(before), float64(after))(i)) }
 	}
-	_, a := checkoutAnomaly(t, AnalysisInput{
+	input := AnalysisInput{
 		Detection: DetectionInput{Series: []Series{symptom}, Levels: oneLevel(200)},
 		Steps: stepRun("checkout", flat(100), map[string]func(int) float64{"pay": flat(50), "cart": flat(50)},
-			map[string]func(int) uint32{"pay": fails(0, 6), "cart": fails(1, 1)}),
-	})
+			map[string]func(int) uint32{"": fails(1, 7), "pay": fails(0, 6), "cart": fails(1, 1)}),
+	}
+	_, a := checkoutAnomaly(t, input)
 	if len(a.Contributions) != 1 || a.Contributions[0].Action != "pay" || a.Contributions[0].SharePct != 100 || math.Abs(a.Contributions[0].DeltaErrors-600) > 30 {
+		t.Fatalf("%+v", a.Contributions)
+	}
+	// The transaction fails for a reason its requests do not report; one
+	// stray failure of a step accounts for none of it.
+	input.Steps = stepRun("checkout", flat(100), map[string]func(int) float64{"pay": flat(50)}, map[string]func(int) uint32{
+		"": fails(0, 6), "pay": func(i int) uint32 { return uint32(min(max(i-149, 0), 1) * min(max(151-i, 0), 1)) }})
+	out, a := checkoutAnomaly(t, input)
+	if len(a.Contributions) != 0 || !hasLimitation(out.Limitations, LimitationStepsCut) {
+		t.Fatalf("%+v %+v", a.Contributions, out.Limitations)
+	}
+	// A step that reports some of them leaves the rest in the remainder.
+	input.Steps = stepRun("checkout", flat(100), map[string]func(int) float64{"pay": flat(50)}, map[string]func(int) uint32{"": fails(0, 8), "pay": fails(0, 2)})
+	if _, a := checkoutAnomaly(t, input); len(a.Contributions) != 2 || math.Abs(a.Contributions[0].SharePct-25) > 1 || a.Contributions[1].Action != ContributionOther {
 		t.Fatalf("%+v", a.Contributions)
 	}
 }
@@ -157,8 +173,8 @@ func TestContributionGapsAreDisclosed(t *testing.T) {
 	}
 	// Steps were left out over a bound.
 	input.Steps = stepRun("checkout", stepAt(160, 560), map[string]func(int) float64{"pay": stepAt(100, 500)}, nil)
-	input.Steps.Dropped = 3
-	if out, a := checkoutAnomaly(t, input); len(a.Contributions) != 2 || !hasLimitation(out.Limitations, LimitationStepsCut) {
+	input.Steps.Dropped = []StepPair{{Transaction: "checkout", Action: "cart"}, {Transaction: "browse", Action: "search"}, {Transaction: "browse"}}
+	if out, a := checkoutAnomaly(t, input); len(a.Contributions) != 1 || !hasLimitation(out.Limitations, LimitationStepsCut) {
 		t.Fatalf("%+v %+v", a.Contributions, out.Limitations)
 	}
 }
@@ -210,5 +226,62 @@ func TestCapacityIgnoresDetailSeries(t *testing.T) {
 	s.Role = RoleDetail
 	if len(Capacities([]Series{s}, levels, DefaultDetectParams)) != 0 {
 		t.Fatal("a detail series was fitted")
+	}
+}
+
+// loadRun compares a run whose checkout slowed by 100 ms with its baseline.
+func loadRun(t *testing.T, run, baseline *StepEvidence) (Assessment, Anomaly) {
+	rng := rand.New(rand.NewSource(18))
+	series := func(mean float64) []Series {
+		return []Series{detectSeries("transaction/checkout/p95_ms", noisy(rng, 200, mean, 4))}
+	}
+	return checkoutAnomaly(t, AnalysisInput{
+		Detection: DetectionInput{Series: series(500), Levels: oneLevel(200),
+			Baseline: &DetectionBaseline{TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(200), Series: series(200)}},
+		Steps: run, BaselineSteps: baseline,
+	})
+}
+
+// A baseline whose requests name no transaction says nothing of its steps.
+func TestContributionsNeedTheBaselinesStepsNamed(t *testing.T) {
+	out, a := loadRun(t, stepRun("checkout", flat(460), map[string]func(int) float64{"pay": flat(400), "cart": flat(50)}, nil), stepRun("checkout", flat(160), nil, nil))
+	if len(a.Contributions) != 0 || !slices.ContainsFunc(out.Limitations, func(l Limitation) bool {
+		return l.Code == LimitationStepsUnnamed && strings.Contains(l.Detail, "baseline")
+	}) {
+		t.Fatalf("%+v %+v", a.Contributions, out.Limitations)
+	}
+}
+
+// A step one side left out over a bound was not absent there.
+func TestStepsDroppedOnOneSideStayInTheRemainder(t *testing.T) {
+	baseline := stepRun("checkout", flat(1000), map[string]func(int) float64{"cart": flat(50)}, nil)
+	baseline.Dropped = []StepPair{{Transaction: "checkout", Action: "slow"}}
+	_, a := loadRun(t, stepRun("checkout", flat(1100), map[string]func(int) float64{"cart": flat(60), "slow": flat(800)}, nil), baseline)
+	if len(a.Contributions) != 2 || a.Contributions[0].Action != "cart" || a.Contributions[1].Action != ContributionOther || math.Abs(a.Contributions[1].DeltaMs-90) > 1 {
+		t.Fatalf("%+v", a.Contributions)
+	}
+	// All its steps, or the transaction itself, were left out: say that, not
+	// that its requests name no transaction.
+	for _, dropped := range [][]StepPair{{{Transaction: "checkout", Action: "slow"}}, {{Transaction: "checkout"}}} {
+		run := stepRun("checkout", flat(1100), nil, nil)
+		if dropped[0].Action == "" {
+			run = stepRun("browse", flat(10), map[string]func(int) float64{"search": flat(10)}, nil)
+		}
+		run.Dropped = dropped
+		out, a := loadRun(t, run, nil)
+		if len(a.Contributions) != 0 || !hasLimitation(out.Limitations, LimitationStepsCut) || hasLimitation(out.Limitations, LimitationStepsUnnamed) {
+			t.Fatalf("%v: %+v %+v", dropped, a.Contributions, out.Limitations)
+		}
+	}
+	// A transaction missing from the step evidence is said to be.
+	if out, _ := loadRun(t, stepRun("browse", flat(10), map[string]func(int) float64{"search": flat(10)}, nil), nil); !hasLimitation(out.Limitations, LimitationStepsUnnamed) {
+		t.Fatalf("%+v", out.Limitations)
+	}
+}
+
+func TestContributionsOmitARoundingRemainder(t *testing.T) {
+	_, a := loadRun(t, stepRun("checkout", flat(300.1), map[string]func(int) float64{"a": flat(100.1), "b": flat(200)}, nil), stepRun("checkout", flat(200), map[string]func(int) float64{"a": flat(80), "b": flat(120)}, nil))
+	if len(a.Contributions) != 2 || a.Contributions[1].Action == ContributionOther {
+		t.Fatalf("%+v", a.Contributions)
 	}
 }

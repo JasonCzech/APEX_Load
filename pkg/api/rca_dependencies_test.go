@@ -138,6 +138,7 @@ func TestRCADependencySeriesFromArchiveTiming(t *testing.T) {
 	add(25, TransactionEvent{Population: "action", DNSMs: 30, TTFBMs: 70, DurationMs: 90, Success: true})
 	causes, detail, limitations := collector.series()
 	// These rows recorded neither response sizes nor connection reuse.
+	// The widest windows still hold too few in one of three.
 	if limitationCodes(limitations) != limitationByteEvidenceMissing+","+limitationConnectionClassUnknown {
 		t.Fatalf("%+v", limitations)
 	}
@@ -173,11 +174,13 @@ func TestRCADependencySeriesFromArchiveTiming(t *testing.T) {
 // completes, a request belongs to the interval it ended in.
 func TestRCADependencyRowsUseTheTransactionClock(t *testing.T) {
 	tx := TransactionEvent{Timestamp: exemplarFixtureStart.Add(8 * time.Second), DurationMs: 5000}
-	if got := newRCARowWindows(&RunArchiveManifest{}, dependencyTestWindows(3)).index(&tx); got != 0 {
+	rows := newRCARowWindows(&RunArchiveManifest{}, dependencyTestWindows(3))
+	if got := rows.index(&tx); got != 0 {
 		t.Fatalf("rebuilt distributions: interval %d", got)
 	}
 	native := &RunArchiveManifest{IntervalDistributionsFile: "d", IntervalDistributionsSource: intervalDistributionSourceNative}
-	if got := newRCARowWindows(native, dependencyTestWindows(3)).index(&tx); got != 1 {
+	rows = newRCARowWindows(native, dependencyTestWindows(3))
+	if got := rows.index(&tx); got != 1 {
 		t.Fatalf("live distributions: interval %d", got)
 	}
 }
@@ -210,7 +213,7 @@ func TestRCADependencyBoundsAreDisclosed(t *testing.T) {
 	maxDependencyCollectorBytes = 2 << 10
 	defer func() { maxDependencyCollectorBytes = previous }()
 	c := fill(40)
-	if _, _, limitations = c.series(); limitationCodes(limitations) != limitationDependencyCandidatesCut || c.bytes > maxDependencyCollectorBytes || len(c.dependencies) == 0 {
+	if _, _, limitations = c.series(); limitationCodes(limitations) != limitationDependencyCandidatesCut+","+limitationDependencyDetailCut+","+limitationRowWindowsWidened || c.bytes > maxDependencyCollectorBytes || len(c.dependencies) == 0 {
 		t.Fatalf("%d bytes, %d kept, %+v", c.bytes, len(c.dependencies), limitations)
 	}
 }
@@ -240,7 +243,7 @@ func TestRCALatencyHistogramQuantiles(t *testing.T) {
 func TestRCAYieldingSeriesOrder(t *testing.T) {
 	series := []rca.Series{{ID: "transaction/a"}, {ID: "dependency/x/total_ms", Role: rca.RoleDetail}, {ID: rca.SeriesJointPrefix + "1"}, {ID: "imported/x"}}
 	kept, dropped := trimRCAYieldingSeries(series, 3)
-	if len(kept) != 3 || limitationCodes(rcaYieldedLimitations(dropped)) != limitationDependencySeriesCut {
+	if len(kept) != 3 || limitationCodes(rcaYieldedLimitations(dropped)) != limitationDependencyDetailCut || rcaDetectionEvidenceLimited(rcaYieldedLimitations(dropped)) {
 		t.Fatalf("%+v %+v", kept, dropped)
 	}
 	if kept, dropped = trimRCAYieldingSeries(series, 1); len(kept) != 2 || len(dropped) != 2 {

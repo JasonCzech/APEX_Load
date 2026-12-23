@@ -8152,6 +8152,7 @@ export interface operations {
               }>;
               "contributions"?: Array<{
                 "change"?: string;
+                "hypotheses"?: Array<number>;
                 "steps"?: Array<string>;
               }>;
               "coverage"?: Array<{
@@ -8164,6 +8165,7 @@ export interface operations {
               "errors"?: Array<{
                 "change"?: string;
                 "details"?: Array<string>;
+                "hypotheses"?: Array<number>;
               }>;
               "hypotheses"?: Array<{
                 "chain"?: Array<string>;
@@ -36000,6 +36002,7 @@ export interface operations {
                 "onset_uncertainty_ns": number;
                 "peak_z": number;
                 "recovered": boolean;
+                "role"?: string;
                 "scope": string;
                 "series": string;
                 "success_shift"?: string;
@@ -36141,6 +36144,7 @@ export interface operations {
                 "spikes": Array<{
                   "at": string;
                   "level": string;
+                  "role"?: string;
                   "scope": string;
                   "series": string;
                   "value": number;
@@ -94317,6 +94321,7 @@ export interface operations {
                 "onset_uncertainty_ns": number;
                 "peak_z": number;
                 "recovered": boolean;
+                "role"?: string;
                 "scope": string;
                 "series": string;
                 "success_shift"?: string;
@@ -94458,6 +94463,7 @@ export interface operations {
                 "spikes": Array<{
                   "at": string;
                   "level": string;
+                  "role"?: string;
                   "scope": string;
                   "series": string;
                   "value": number;
@@ -94812,6 +94818,7 @@ export interface operations {
                 "onset_uncertainty_ns": number;
                 "peak_z": number;
                 "recovered": boolean;
+                "role"?: string;
                 "scope": string;
                 "series": string;
                 "success_shift"?: string;
@@ -94953,6 +94960,7 @@ export interface operations {
                 "spikes": Array<{
                   "at": string;
                   "level": string;
+                  "role"?: string;
                   "scope": string;
                   "series": string;
                   "value": number;
@@ -95319,6 +95327,7 @@ export interface operations {
                 "onset_uncertainty_ns": number;
                 "peak_z": number;
                 "recovered": boolean;
+                "role"?: string;
                 "scope": string;
                 "series": string;
                 "success_shift"?: string;
@@ -95460,6 +95469,7 @@ export interface operations {
                 "spikes": Array<{
                   "at": string;
                   "level": string;
+                  "role"?: string;
                   "scope": string;
                   "series": string;
                   "value": number;
@@ -112030,6 +112040,7 @@ export interface operations {
               }>;
               "contributions"?: Array<{
                 "change": string;
+                "hypotheses"?: Array<number>;
                 "steps": Array<string>;
               }>;
               "coverage"?: Array<{
@@ -112042,6 +112053,7 @@ export interface operations {
               "errors"?: Array<{
                 "change": string;
                 "details": Array<string>;
+                "hypotheses"?: Array<number>;
               }>;
               "hypotheses": Array<{
                 "chain"?: Array<string>;

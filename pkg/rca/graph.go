@@ -109,10 +109,39 @@ type Graph struct {
 	// Aliases map another ID's node to the entity node it names, such as a
 	// Dynatrace classic ID to its Smartscape entity.
 	Aliases map[string]string `json:"aliases,omitempty"`
+	// calls and walk are what the hypothesis stage follows: which transaction
+	// made which call, and the used edges before the budgets cut them.
+	calls *callMembership
+	walk  *graphWalk
+}
+
+// graphWalk is a graph's edges, its nodes' kinds and its aliases.
+type graphWalk struct {
+	kinds   map[string]string
+	edges   []GraphEdge
+	aliases map[string]string
+}
+
+// walkable is the uncut graph when it was built here, else the graph itself.
+func (g Graph) walkable() graphWalk {
+	if g.walk != nil {
+		return *g.walk
+	}
+	kinds := make(map[string]string, len(g.Nodes))
+	for _, n := range g.Nodes {
+		kinds[n.ID] = n.Kind
+	}
+	return graphWalk{kinds: kinds, edges: g.Edges}
 }
 
 // Resolve maps a node ID through the graph's aliases.
 func (g Graph) Resolve(id string) string {
+	if g.walk != nil {
+		if target, ok := g.walk.aliases[id]; ok {
+			return target
+		}
+		return id
+	}
 	if target, ok := g.Aliases[id]; ok {
 		return target
 	}
@@ -188,12 +217,16 @@ type GraphMapping struct {
 
 // GraphInput is the frozen evidence a run's graph is built from.
 type GraphInput struct {
-	Calls        []GraphCall
-	Sources      []GraphSource
-	Entities     []GraphEntity
-	Relations    []GraphRelation
-	Observations []GraphObservation
-	Mappings     []GraphMapping
+	Calls []GraphCall
+	// Nested are the transactions seen to run inside others, and
+	// CallsIncomplete says some calls could not be placed in a transaction.
+	Nested          []GraphNesting
+	CallsIncomplete bool
+	Sources         []GraphSource
+	Entities        []GraphEntity
+	Relations       []GraphRelation
+	Observations    []GraphObservation
+	Mappings        []GraphMapping
 	// Limitations the caller found while collecting the evidence.
 	Limitations []Limitation
 }
@@ -374,7 +407,7 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 			continue
 		}
 		action := b.node(GraphNode{ID: ActionNodeID(call.Action), Kind: NodeAction, Label: call.Action}).ID
-		if call.Transaction != "" && call.Transaction != call.Action {
+		if call.Transaction != "" {
 			transaction := b.node(GraphNode{ID: TransactionNodeID(call.Transaction), Kind: NodeTransaction, Label: call.Transaction}).ID
 			b.edge(GraphEdge{Kind: EdgeContains, From: transaction, To: action, Confidence: ConfidenceExplicit, Provenance: ProvenanceArchiveRows, Used: true})
 		}
@@ -391,6 +424,15 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 		}
 		dependency := b.node(GraphNode{ID: DependencyNodeID(label), Kind: NodeDependency, Label: label, Type: call.DependencyType, Attributes: attributes}).ID
 		b.edge(GraphEdge{Kind: EdgeCalls, From: action, To: dependency, Confidence: ConfidenceExplicit, Provenance: ProvenanceArchiveRows, Used: true})
+	}
+
+	for _, n := range input.Nested {
+		if n.Outer == "" || n.Inner == "" || n.Outer == n.Inner {
+			continue
+		}
+		outer := b.node(GraphNode{ID: TransactionNodeID(n.Outer), Kind: NodeTransaction, Label: n.Outer}).ID
+		inner := b.node(GraphNode{ID: TransactionNodeID(n.Inner), Kind: NodeTransaction, Label: n.Inner}).ID
+		b.edge(GraphEdge{Kind: EdgeContains, From: outer, To: inner, Confidence: ConfidenceExplicit, Provenance: ProvenanceArchiveRows, Used: true})
 	}
 
 	// What providers reported.
@@ -491,6 +533,7 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 	}
 
 	graph, cut := b.bounded(budgeter)
+	graph.calls, graph.walk = newCallMembership(input), b.walk()
 	if cut != "" {
 		limitations = append(limitations, Limitation{Code: LimitationGraphTruncated, Detail: cut})
 	}
@@ -508,6 +551,26 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 		}
 	}
 	return graph, limitations
+}
+
+// walk is every used edge, whatever the stored graph keeps.
+func (b *graphBuilder) walk() *graphWalk {
+	w := &graphWalk{kinds: make(map[string]string, len(b.nodes)), aliases: map[string]string{}}
+	for alias, target := range b.aliases {
+		if b.nodes[target] != nil {
+			w.aliases[alias] = target
+		}
+	}
+	for id, n := range b.nodes {
+		w.kinds[id] = n.Kind
+	}
+	for _, e := range b.edges {
+		if e.Used {
+			w.edges = append(w.edges, *e)
+		}
+	}
+	sortEdges(w.edges)
+	return w
 }
 
 // mapDependencies links dependencies to provider entities: approved mappings

@@ -363,14 +363,29 @@ func newTransactionSeries(dimension string, scope rcaIdentityScope, limit, maxPo
 	return &transactionSeries{dimension: dimension, scope: scope, reader: newRCASeriesReader(limit, maxPoints), templates: map[string]*transactionTemplates{}}
 }
 
+// reads reports whether a key's series are kept. The engine files a streamed
+// protocol's results under child:<action> or aggregate:<action>
+// (metricActionDimension), while the rows the names come from say <action>.
+func (t *transactionSeries) reads(name string) bool {
+	if t.only == nil || t.only[name] {
+		return true
+	}
+	for _, prefix := range []string{"child:", "aggregate:"} {
+		if action, ok := strings.CutPrefix(name, prefix); ok && t.only[action] {
+			return true
+		}
+	}
+	return false
+}
+
 // restrict drops every key but these; nil keeps them all.
 func (t *transactionSeries) restrict(only map[string]bool) {
 	if t.only = only; only == nil {
 		return
 	}
-	t.names = slices.DeleteFunc(t.names, func(name string) bool { return !only[name] })
+	t.names = slices.DeleteFunc(t.names, func(name string) bool { return !t.reads(name) })
 	for name, templates := range t.templates {
-		if only[name] {
+		if t.reads(name) {
 			continue
 		}
 		delete(t.templates, name)
@@ -431,7 +446,7 @@ func (t *transactionSeries) add(r IntervalDistributionRecord, current distributi
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(present)) {
-		if t.only != nil && !t.only[name] {
+		if !t.reads(name) {
 			continue
 		}
 		metric := present[name]
@@ -449,6 +464,35 @@ func (t *transactionSeries) add(r IntervalDistributionRecord, current distributi
 			t.reader.add(&templates.tpot, rca.SeriesPoint{At: current.start, Value: tpotP95, Valid: streamed && finiteNonNegative(tpotP95)})
 			t.reader.add(&templates.outputTokensPerSec, rca.SeriesPoint{At: current.start, Value: outTokSec, Valid: finiteNonNegative(outTokSec)})
 			t.reader.add(&templates.throttleRate, rca.SeriesPoint{At: current.start, Value: throttlePct, Valid: finiteNonNegative(throttlePct)})
+		}
+	}
+}
+
+// widenStartClock widens the onsets of distributions rebuilt from rows by how
+// long the transaction usually takes. They count a transaction where it
+// started, so one that slowed because of a call it made at its end reads as
+// slow from before that call: which came first cannot be told any closer.
+func (t *transactionSeries) widenStartClock() {
+	for _, templates := range t.templates {
+		latency := t.reader.series[templates.latency.ID]
+		if latency == nil {
+			continue
+		}
+		var values []float64
+		for _, p := range latency.Points {
+			if p.Valid {
+				values = append(values, p.Value)
+			}
+		}
+		if len(values) == 0 {
+			continue
+		}
+		slices.Sort(values)
+		usual := time.Duration(values[len(values)/2] * float64(time.Millisecond))
+		for _, s := range []*rca.Series{&templates.latency, &templates.errorRate, &templates.throughput, &templates.ttft, &templates.tpot, &templates.outputTokensPerSec, &templates.throttleRate} {
+			if kept := t.reader.series[s.ID]; kept != nil {
+				kept.ClockUncertainty += usual
+			}
 		}
 	}
 }
@@ -638,6 +682,9 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 	}
 	if err != nil {
 		return nil, nil, nil, nil, err
+	}
+	if manifest.IntervalDistributionsFile == "" || manifest.IntervalDistributionsSource == intervalDistributionSourceRows {
+		transactions.widenStartClock()
 	}
 	var detail []rca.Series
 	chosen := transactions

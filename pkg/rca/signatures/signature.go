@@ -124,6 +124,12 @@ type Availability struct {
 	// Unjudged means a series of the kind was not judged through the
 	// symptom's window, so its silence there is no contradiction.
 	Unjudged bool
+	// Unmeasured names what the symptom depends on that no series of the kind
+	// measured, so the others' silence is no contradiction either.
+	Unmeasured string
+	// Slight are the kind's changes too small to explain the symptom, each
+	// as a reason.
+	Slight []string
 	// Up and Down say a series of the kind moved that way around the
 	// symptom; EarlierUp and EarlierDown how long before its onset one had
 	// already moved, ahead of the window a cause may begin in.
@@ -295,6 +301,14 @@ func (s Signature) Judge(ctx Context) Result {
 			r.Notes = append(r.Notes, NoteUnderWay)
 			continue
 		}
+		if o.Order == Follows && separateCauses(o.Kind) && slices.ContainsFunc(ctx.Observations, func(other Observation) bool {
+			return other.Kind == o.Kind && other.Order != Follows && s.indicates(other)
+		}) {
+			// Each dependency is a cause of its own: one that slowed later
+			// does not speak against one that slowed in time.
+			r.Notes = append(r.Notes, o.Series+" changed too, but only after the symptom began")
+			continue
+		}
 		if o.Order == Follows {
 			r.Contradicting = append(r.Contradicting, o)
 			late = append(late, contributionOf(o, penaltyFollows))
@@ -315,7 +329,15 @@ func (s Signature) Judge(ctx Context) Result {
 		if !available.Any || available.Partial || moved[indicator.Kind] || len(r.Supporting) > 0 {
 			continue
 		}
+		r.Reasons = append(r.Reasons, available.Slight...)
+		if available.Unmeasured != "" {
+			r.Unjudged = append(r.Unjudged, indicator.Kind)
+			r.Reasons = append(r.Reasons, indicator.Kind+" was not measured for "+available.Unmeasured)
+			continue
+		}
 		switch lead := available.earlier(indicator.Direction); {
+		case len(available.Slight) > 0:
+			explained = true
 		case lead > 0:
 			explained = true
 			r.Reasons = append(r.Reasons, indicator.Kind+" had already moved "+lead.Round(time.Second).String()+" before the symptom, too early to count as its cause")
@@ -359,6 +381,12 @@ func (s Signature) Judge(ctx Context) Result {
 		r.Verdict = Contradicted
 	}
 	return r
+}
+
+// separateCauses reports whether each entity a kind is measured on is a
+// candidate cause by itself, as a dependency is.
+func separateCauses(kind string) bool {
+	return kind == KindDownstreamLatency || kind == KindDownstreamErrors || kind == KindPayloadSize
 }
 
 func (s Signature) indicates(o Observation) bool {

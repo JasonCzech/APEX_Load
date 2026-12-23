@@ -90,7 +90,7 @@ func TestRCAStepCollectorCountsByTransaction(t *testing.T) {
 	for _, tx := range []*TransactionEvent{
 		stepRow("Checkout", "", 100), stepRow("Checkout", "GET /cart", 40), failed, background,
 		// The engine's own per-iteration transaction is not an authored one.
-		stepRow("Shop script", "", 500), stepRow("Shop script", "GET /cart", 40),
+		stepRow("Shop script", "", 500),
 		stepRow("", "GET /health", 5),
 	} {
 		c.add(tx)
@@ -106,9 +106,15 @@ func TestRCAStepCollectorCountsByTransaction(t *testing.T) {
 	// A run with only automatic transactions gives no steps.
 	c = newStepCollector(manifest, dependencyTestWindows(2))
 	c.add(stepRow("Shop script", "", 500))
-	c.add(stepRow("Shop script", "GET /cart", 40))
+	c.add(stepRow("", "GET /cart", 40))
 	if c.evidence() != nil {
 		t.Fatalf("%+v", c.evidence())
+	}
+	// Unless requests name it: an authored transaction can share its
+	// script's name.
+	c.add(stepRow("Shop script", "GET /cart", 40))
+	if e := c.evidence(); e == nil || len(e.Series) != 2 {
+		t.Fatalf("%+v", e)
 	}
 }
 
@@ -120,8 +126,8 @@ func TestRCAStepCollectorBounds(t *testing.T) {
 		c.add(stepRow("Checkout", fmt.Sprintf("step-%05d", i), 1))
 	}
 	e := c.evidence()
-	if len(e.Series) != rca.MaxStepPairs || e.Dropped != 11 || e.Series[0].Action != "" {
-		t.Fatalf("%d series, %d dropped, first %+v", len(e.Series), e.Dropped, e.Series[0])
+	if len(e.Series) != rca.MaxStepPairs || len(e.Dropped) != 11 || e.Dropped[0].Transaction != "Checkout" || e.Dropped[0].Action == "" || e.Series[0].Action != "" {
+		t.Fatalf("%d series, %d dropped, first %+v", len(e.Series), len(e.Dropped), e.Series[0])
 	}
 	if detail := c.detailActions(); len(detail) != maxDetailActions {
 		t.Fatalf("%d detail actions", len(detail))
@@ -133,8 +139,8 @@ func TestRCAStepCollectorBounds(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		c.add(stepRow("Checkout", fmt.Sprintf("step-%05d", i), 1))
 	}
-	if c.cells > maxStepCells || c.evidence().Dropped == 0 {
-		t.Fatalf("%d cells, %d dropped", c.cells, c.evidence().Dropped)
+	if c.cells > maxStepCells || len(c.evidence().Dropped) == 0 {
+		t.Fatalf("%d cells, %d dropped", c.cells, len(c.evidence().Dropped))
 	}
 }
 

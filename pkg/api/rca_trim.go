@@ -42,7 +42,18 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	// kept largest symptom first.
 	halve(len(a.Verdicts), func(n int) { a.Verdicts = a.Verdicts[:n] })
 	halve(len(a.Validity.Windows), func(n int) { a.Validity.Windows = a.Validity.Windows[:n] })
-	halve(len(a.Detection.Spikes), func(n int) { a.Detection.Spikes = a.Detection.Spikes[:n] })
+	if len(a.Detection.Spikes) > 0 && !fits() {
+		// Largest first, detail last, then back in time order.
+		ranked := slices.Clone(a.Detection.Spikes)
+		slices.SortStableFunc(ranked, func(x, y rca.Spike) int {
+			return cmp.Or(cmp.Compare(rcaRoleRank(x.Role), rcaRoleRank(y.Role)), cmp.Compare(math.Abs(y.Z), math.Abs(x.Z)))
+		})
+		halve(len(ranked), func(n int) {
+			kept := slices.Clone(ranked[:n])
+			slices.SortStableFunc(kept, func(x, y rca.Spike) int { return cmp.Or(x.At.Compare(y.At), cmp.Compare(x.Series, y.Series)) })
+			a.Detection.Spikes = kept
+		})
+	}
 	halve(max(len(a.Capacity), len(a.LittlesLaw)), func(n int) {
 		a.Capacity, a.LittlesLaw = a.Capacity[:min(n, len(a.Capacity))], a.LittlesLaw[:min(n, len(a.LittlesLaw))]
 	})
@@ -105,14 +116,28 @@ func trimRCADetails(a *rca.Assessment, fits func() bool) bool {
 	return cut
 }
 
-// trimUncitedAnomalies drops the weakest anomalies no hypothesis cites,
-// keeping the rest in onset order.
+// rcaRoleRank orders what an anomaly or spike is about by what depends on it:
+// symptoms, then causes, then the detail and context no conclusion rests on.
+func rcaRoleRank(role string) int {
+	switch role {
+	case rca.RoleSymptom:
+		return 0
+	case rca.RoleDetail, rca.RoleContext:
+		return 2
+	}
+	return 1
+}
+
+// trimUncitedAnomalies drops anomalies no hypothesis cites, detail first and
+// symptoms last, the weakest of each first, keeping the rest in onset order.
 func trimUncitedAnomalies(a *rca.Assessment, fits func() bool, cut *bool) {
 	if fits() {
 		return
 	}
 	cited, other := splitCited(a.Anomalies, citedAnomalies(a), func(x rca.Anomaly) string { return x.ID })
-	slices.SortStableFunc(other, func(x, y rca.Anomaly) int { return cmp.Compare(math.Abs(y.PeakZ), math.Abs(x.PeakZ)) })
+	slices.SortStableFunc(other, func(x, y rca.Anomaly) int {
+		return cmp.Or(cmp.Compare(rcaRoleRank(x.Role), rcaRoleRank(y.Role)), cmp.Compare(math.Abs(y.PeakZ), math.Abs(x.PeakZ)))
+	})
 	for !fits() && len(other) > 0 {
 		other = other[:len(other)/2]
 		kept := append(slices.Clone(cited), other...)

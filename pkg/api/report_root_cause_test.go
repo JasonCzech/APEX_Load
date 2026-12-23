@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -360,5 +361,48 @@ func TestRootCauseSectionRendersBrowserSelectionWithoutBaselineInEveryFormat(t *
 		if !strings.Contains(csvBody, want) {
 			t.Fatalf("CSV lacks %q:\n%s", want, csvBody)
 		}
+	}
+}
+
+// Fifteen transactions slowed for one cause: a report that shows the leading
+// hypothesis shows the steps behind what it explains, and says there is more.
+func TestReportLimitsStepsWithItsHypotheses(t *testing.T) {
+	a := reportRootCauseTestAssessment()
+	symptom := a.Anomalies[1]
+	a.Anomalies = nil
+	a.Hypotheses[0].Symptoms, a.Hypotheses[1].Symptoms = nil, nil
+	for i := range 15 {
+		symptom.ID, symptom.Series = fmt.Sprintf("anomaly-%02d", i), fmt.Sprintf("transaction/Tx %02d/p95_ms", i)
+		a.Anomalies = append(a.Anomalies, symptom)
+		// The first two are another hypothesis's.
+		h := &a.Hypotheses[min(1, max(0, 2-i))]
+		h.Symptoms = append(h.Symptoms, symptom.ID)
+	}
+	view := reportRootCauseFromV2(a, nil)
+	executive := reportRootCauseForProfile(&view, RunArchiveReportProfile{RootCauseHypothesisLimit: 1})
+	if len(executive.Contributions) != 3 || len(executive.Errors) != 3 || executive.MoreChanges != 24 || !strings.HasPrefix(executive.Contributions[0].Change, "Tx 02") {
+		t.Fatalf("%d more, %+v", executive.MoreChanges, executive.Contributions)
+	}
+	var lines []string
+	pdfRootCauseLines(&lines, executive, reportRootCauseHypotheses(executive, RunArchiveReportProfile{RootCauseHypothesisLimit: 1}))
+	if !slices.Contains(lines, "24 more changes have their steps or failures in the Engineer report.") {
+		t.Fatalf("%v", lines)
+	}
+	if full := reportRootCauseForProfile(&view, RunArchiveReportProfile{}); len(full.Contributions) != 15 || full.MoreChanges != 0 {
+		t.Fatalf("%+v", full)
+	}
+	// Nothing explains the changes: the first ones still say what moved.
+	view.Hypotheses = nil
+	if none := reportRootCauseForProfile(&view, RunArchiveReportProfile{RootCauseHypothesisLimit: 1}); len(none.Contributions) != 3 || !strings.HasPrefix(none.Contributions[0].Change, "Tx 00") {
+		t.Fatalf("%+v", none.Contributions)
+	}
+}
+
+func TestReportReasonsNameSignatures(t *testing.T) {
+	if got := rcaReasonText(rca.ReasonCauseBehind + "database_wait, pool_exhaustion"); got != "A supported cause lies behind this dependency: database wait, pool exhaustion" {
+		t.Fatal(got)
+	}
+	if n := rcaChangeCount([]rca.Anomaly{{Role: rca.RoleSymptom}, {Role: rca.RoleCause}, {Role: rca.RoleDetail}, {Role: rca.RoleContext}}); n != 2 {
+		t.Fatal(n)
 	}
 }

@@ -2,14 +2,16 @@ package api
 
 import (
 	"cmp"
+	"iter"
+	"maps"
 	"slices"
 
 	"github.com/jasonczech/apexload/pkg/rca"
 )
 
 // maxStepCells bounds the per-interval counts one archive's step collector
-// holds (24 bytes each); the least busy steps give way. A variable so tests
-// can reach it.
+// holds (24 bytes each). Over it the windows widen, and only then do the least
+// busy steps give way. A variable so tests can reach it.
 var maxStepCells = 2 << 20
 
 // Bounds on what the collector remembers beside the steps it keeps.
@@ -37,6 +39,12 @@ func (c *rcaRowCollectors) add(tx *TransactionEvent) {
 	c.dependencies.add(tx)
 	c.steps.add(tx)
 	c.errors.add(tx)
+}
+
+// compareWith has two runs' collectors count each series on windows as wide.
+func (c *rcaRowCollectors) compareWith(baseline *rcaRowCollectors) {
+	compareDependencies(c.dependencies, baseline.dependencies)
+	c.errors.peer, baseline.errors.peer = baseline.errors, c.errors
 }
 
 type stepKey struct{ transaction, action string }
@@ -81,6 +89,14 @@ type stepCollector struct {
 	actions map[string]int
 }
 
+// stepOfTransaction reports whether a request row is a step of the
+// transaction it names. One an asynchronous dispatch made is not: the engine
+// gives it only to a transaction opened in that same dispatch
+// (sourceTransactionTakes), which a name alone does not tell.
+func stepOfTransaction(tx *TransactionEvent) bool {
+	return tx.SourceTransaction != "" && !timeAnatomyRequestExcluded(tx) && timeAnatomyDispatchEpoch(tx) == 0
+}
+
 func newStepCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *stepCollector {
 	return &stepCollector{rows: newRCARowWindows(manifest, summaries), automatic: automaticIterationTransactions(manifest),
 		steps: map[stepKey]*stepCount{}, dropped: map[stepKey]bool{}, actions: map[string]int{}}
@@ -97,15 +113,14 @@ func (c *stepCollector) add(tx *TransactionEvent) {
 		if _, seen := c.actions[tx.ActionName]; seen || len(c.actions) < maxRCAActionNames {
 			c.actions[tx.ActionName]++
 		}
-		// The graph's rule: an action naming itself has no transaction.
-		if tx.SourceTransaction == "" || tx.SourceTransaction == tx.ActionName || timeAnatomyRequestExcluded(tx) {
+		if !stepOfTransaction(tx) {
 			return
 		}
 		key = stepKey{transaction: tx.SourceTransaction, action: tx.ActionName}
 	default:
 		return
 	}
-	if c.automatic[key.transaction] || c.dropped[key] {
+	if c.dropped[key] {
 		return
 	}
 	window := c.rows.index(tx)
@@ -124,7 +139,34 @@ func (c *stepCollector) add(tx *TransactionEvent) {
 	}
 	c.cells += step.add(window, timeAnatomyPos(tx.DurationMs), !tx.Success)
 	if len(c.steps) > 2*rca.MaxStepPairs || c.cells > maxStepCells {
+		for c.cells > maxStepCells/4*3 {
+			to := c.rows.widen()
+			if to == nil {
+				break
+			}
+			c.join(to)
+		}
 		c.prune(maxStepCells / 4 * 3)
+	}
+}
+
+// join moves every count to the wider window its own went to.
+func (c *stepCollector) join(to []int32) {
+	c.cells = 0
+	for _, step := range c.steps {
+		out := step.cells[:0]
+		for _, cell := range step.cells {
+			cell.Window = to[cell.Window]
+			if n := len(out); n > 0 && out[n-1].Window == cell.Window {
+				out[n-1].Count += cell.Count
+				out[n-1].Errors += cell.Errors
+				out[n-1].SumMs += cell.SumMs
+				continue
+			}
+			out = append(out, cell)
+		}
+		step.cells = slices.Clone(out)
+		c.cells += len(step.cells)
 	}
 }
 
@@ -150,19 +192,40 @@ func (c *stepCollector) busiest() []stepKey {
 }
 
 // evidence is what the engine divides a transaction's change with, or nil
-// when the run authored no transaction.
+// when the run authored no transaction. A transaction the engine opened by
+// itself around an iteration is not one, unless requests name it: an authored
+// transaction may share its script's name.
 func (c *stepCollector) evidence() *rca.StepEvidence {
-	if c == nil || len(c.steps) == 0 {
+	if c == nil {
 		return nil
 	}
+	named := map[string]bool{}
+	for _, keys := range []iter.Seq[stepKey]{maps.Keys(c.steps), maps.Keys(c.dropped)} {
+		for key := range keys {
+			if key.action != "" {
+				named[key.transaction] = true
+			}
+		}
+	}
+	authored := func(key stepKey) bool { return !c.automatic[key.transaction] || named[key.transaction] }
 	c.prune(maxStepCells)
-	out := &rca.StepEvidence{Dropped: len(c.dropped)}
-	for _, w := range c.rows.windows {
-		out.Windows = append(out.Windows, rca.StepWindow{Start: w.start, End: w.end})
-	}
+	out := &rca.StepEvidence{Windows: c.rows.stepWindows(), MoreDropped: len(c.dropped) >= maxDroppedSteps}
 	for _, key := range c.busiest() {
-		out.Series = append(out.Series, rca.StepSeries{Transaction: key.transaction, Action: key.action, Cells: c.steps[key].cells})
+		if authored(key) {
+			out.Series = append(out.Series, rca.StepSeries{Transaction: key.transaction, Action: key.action, Cells: c.steps[key].cells})
+		}
 	}
+	if len(out.Series) == 0 {
+		return nil
+	}
+	for key := range c.dropped {
+		if authored(key) {
+			out.Dropped = append(out.Dropped, rca.StepPair{Transaction: key.transaction, Action: key.action})
+		}
+	}
+	slices.SortFunc(out.Dropped, func(a, b rca.StepPair) int {
+		return cmp.Or(cmp.Compare(a.Transaction, b.Transaction), cmp.Compare(a.Action, b.Action))
+	})
 	return out
 }
 

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -105,14 +106,46 @@ func loadRCAMappings(store any, project string) ([]rca.GraphMapping, string, err
 	return mappings, hex.EncodeToString(sum[:]), nil
 }
 
-// graphCallCollector keeps a run's distinct archived calls, within bounds.
+// graphCallCollector keeps a run's distinct archived calls, within bounds, and
+// which transactions ran inside which.
+//
+// A request row names at most its innermost transaction, and no row names the
+// one around a transaction, so both are read from time, by the time anatomy's
+// claim rule: what a VUser finished during a transaction, that transaction
+// covers. A VUser's rows are archived as they complete, so a transaction's
+// row comes after everything it covers.
 type graphCallCollector struct {
 	calls     map[rca.GraphCall]bool
+	nested    map[rca.GraphNesting]bool
 	truncated bool
+	// transactions says the run had any.
+	transactions bool
+	// finished are, per VUser, the latest of each request without a
+	// transaction's name and of each transaction.
+	finished map[timeAnatomyIdentity][]finishedWork
+	held     int
+	// unplaced says some rows could not be placed: they carry no VUser, or
+	// there were too many to remember.
+	unplaced bool
 }
 
+type finishedWork struct {
+	// call has an Action for a request and only a Transaction for one.
+	call           rca.GraphCall
+	startNs, endNs int64
+	epoch          int64
+}
+
+// limitationCallMembershipIncomplete: which transaction made every call is
+// not known, so no dependency is ruled out for a transaction.
+const limitationCallMembershipIncomplete = "call_membership_incomplete"
+
+// maxFinishedWork bounds what the collector remembers across VUsers. A
+// variable so tests can reach it.
+var maxFinishedWork = 500_000
+
 func newGraphCallCollector() *graphCallCollector {
-	return &graphCallCollector{calls: map[rca.GraphCall]bool{}}
+	return &graphCallCollector{calls: map[rca.GraphCall]bool{}, nested: map[rca.GraphNesting]bool{}, finished: map[timeAnatomyIdentity][]finishedWork{}}
 }
 
 // add records the call an archived row made: its action, the dependency it
@@ -122,16 +155,27 @@ func (c *graphCallCollector) add(tx *TransactionEvent) {
 	var call rca.GraphCall
 	switch population {
 	case "transaction":
-		call = rca.GraphCall{Transaction: tx.ActionName}
+		call, c.transactions = rca.GraphCall{Transaction: tx.ActionName}, true
 	case "action":
-		call = rca.GraphCall{Action: tx.ActionName, DependencyType: tx.DependencyType, Target: tx.DependencyTarget}
-		if tx.SourceTransaction != tx.ActionName {
-			call.Transaction = tx.SourceTransaction
-		}
+		call = rca.GraphCall{Transaction: tx.SourceTransaction, Action: tx.ActionName, DependencyType: tx.DependencyType, Target: tx.DependencyTarget}
 	default:
 		return
 	}
-	if call.Action == "" && call.Transaction == "" || c.calls[call] {
+	if call.Action == "" && call.Transaction == "" {
+		return
+	}
+	c.record(call)
+	if (call.Action == "" || call.Transaction == "") && !timeAnatomyRequestExcluded(tx) {
+		c.place(tx, call)
+	}
+}
+
+// incomplete reports whether a transaction may have made a call no row ties
+// to it.
+func (c *graphCallCollector) incomplete() bool { return c.unplaced && c.transactions }
+
+func (c *graphCallCollector) record(call rca.GraphCall) {
+	if c.calls[call] {
 		return
 	}
 	if len(c.calls) >= maxGraphCalls {
@@ -141,12 +185,65 @@ func (c *graphCallCollector) add(tx *TransactionEvent) {
 	c.calls[call] = true
 }
 
+// place gives a transaction what its VUser finished during it, and remembers
+// the row for the transactions still open around it.
+func (c *graphCallCollector) place(tx *TransactionEvent, call rca.GraphCall) {
+	identity, quality := timeAnatomyIdentityOf(tx.Group, tx.VUserID, tx.VUserLifetime)
+	start, end, ok := timeAnatomyWindow(tx.Timestamp, tx.DurationMs, tx.ElapsedMs)
+	if quality == timeAnatomyIdentityNone || !ok {
+		c.unplaced = true
+		return
+	}
+	work := finishedWork{call: call, startNs: start, endNs: end, epoch: timeAnatomyDispatchEpoch(tx)}
+	mine := c.finished[identity]
+	if call.Action == "" {
+		for _, w := range mine {
+			// In the clock's slack before the start, only what still ran then.
+			covered := timeAnatomyClaims(start, end, w.startNs) && (w.startNs >= start || w.endNs > start)
+			if !covered || w.call == call || !timeAnatomyDispatchClaimable(work.epoch, w.epoch) {
+				continue
+			}
+			if w.call.Action != "" {
+				inside := w.call
+				inside.Transaction = call.Transaction
+				c.record(inside)
+			} else if nesting := (rca.GraphNesting{Outer: call.Transaction, Inner: w.call.Transaction}); !c.nested[nesting] {
+				if len(c.nested) >= maxGraphCalls {
+					c.truncated = true
+					continue
+				}
+				c.nested[nesting] = true
+			}
+		}
+	}
+	// A transaction still open now covers a row's latest occurrence if it
+	// covers any, so one of each is enough.
+	for i := range mine {
+		if mine[i].call == call {
+			mine[i] = work
+			return
+		}
+	}
+	if c.held >= maxFinishedWork {
+		c.unplaced = true
+		return
+	}
+	c.held++
+	c.finished[identity] = append(mine, work)
+}
+
 func (c *graphCallCollector) list() []rca.GraphCall {
 	out := slices.Collect(maps.Keys(c.calls))
 	slices.SortFunc(out, func(a, b rca.GraphCall) int {
 		return strings.Compare(a.Transaction+"\x00"+a.Action+"\x00"+a.DependencyType+"\x00"+a.Target, b.Transaction+"\x00"+b.Action+"\x00"+b.DependencyType+"\x00"+b.Target)
 	})
 	return out
+}
+
+func (c *graphCallCollector) nestings() []rca.GraphNesting {
+	return slices.SortedFunc(maps.Keys(c.nested), func(a, b rca.GraphNesting) int {
+		return cmp.Or(strings.Compare(a.Outer, b.Outer), strings.Compare(a.Inner, b.Inner))
+	})
 }
 
 // graphObservationCollector records what each monitor source's points name:
@@ -380,8 +477,11 @@ func archiveGraphTopology(manifest *RunArchiveManifest) ([]rca.GraphSource, []rc
 
 // archiveGraphInput gathers a run's frozen graph evidence.
 func archiveGraphInput(manifest *RunArchiveManifest, calls *graphCallCollector, observations *graphObservationCollector, mappings []rca.GraphMapping) rca.GraphInput {
-	input := rca.GraphInput{Calls: calls.list(), Observations: observations.list(), Mappings: mappings}
+	input := rca.GraphInput{Calls: calls.list(), Nested: calls.nestings(), CallsIncomplete: calls.incomplete() || calls.truncated, Observations: observations.list(), Mappings: mappings}
 	input.Sources, input.Entities, input.Relations = archiveGraphTopology(manifest)
+	if calls.incomplete() {
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationCallMembershipIncomplete, Detail: "some rows name no VUser, or were too many to follow, so which transaction made every call is not known and no dependency was ruled out for one"})
+	}
 	if calls.truncated || observations.truncated {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationGraphEvidenceCut, Detail: "the run's distinct calls or a source's observed entities exceeded their bounds"})
 	}

@@ -181,17 +181,30 @@ evidence.
   interval, `dependency/<label>/server_ms` (the p95 of time to first byte less
   DNS, connect and TLS time) and `error_rate`, which can be causes, and
   `total_ms` (p95) and `throughput`, which are detail: detected, never a
-  symptom or a cause. A percentile or rate needs five requests in the interval,
-  otherwise it is a gap; a request without a first-byte time gives no server
-  time rather than zero. Only action rows count, so a transaction wrapping a
+  symptom or a cause. Server time includes waiting for a pooled connection:
+  the engine does not time that wait apart, so an exhausted client pool reads
+  as a slow dependency. A percentile or rate needs five requests in an
+  interval, otherwise it is a gap; a request without a first-byte time gives
+  no server time rather than zero. Archives sample about once a second, so a
+  series whose intervals hold too few is counted on wider windows: the
+  narrowest multiple of the interval, up to a minute and with at least 20
+  windows in the run, at which 90% of the windows with requests hold five and
+  no more than three in a row fall short. The baseline run's series uses the
+  same width, since percentiles of few and of many requests differ by
+  themselves. `dependency_requests_sparse` counts the dependencies with too
+  few even so. Requests a stopping VUser or the load generator's own limits
+  cut short are not counted. Only action rows count, so a transaction wrapping a
   request does not count it twice. The requests that spent any DNS, connect or
   TLS time also give `dns_ms`, `connect_ms` and `tls_ms`, averaged per
   interval. Percentiles are read from buckets 1% wide. A row belongs to the
   interval its transaction series counts it in: the one it completed in beside
   live interval distributions, the one it started in beside rebuilt ones. The
   64 busiest dependencies are judged (`dependency_series_cut`) of up to 256
-  measured (`dependency_candidates_cut`, which also says when the collector's
-  64 MiB bound dropped the least busy). A baseline run's are built the same
+  measured (`dependency_candidates_cut`). Over the collector's 64 MiB bound
+  the total-time detail goes first (`dependency_series_detail_cut`), then
+  every window doubles, up to a minute (`row_windows_widened`), and only then
+  the least busy dependencies (`dependency_candidates_cut`). Only the last
+  limits what can be concluded. A baseline run's are built the same
   way, so they are compared at the same level too.
 - **Client-observed causes.** The same rows give, per dependency,
   `retry_rate` (the engine's attempts beyond the first, per 100 requests),
@@ -215,22 +228,27 @@ evidence.
   rate carries `contributions`: which of its steps account for the change
   (`pkg/rca/contribution.go`). A step is an action whose row names the
   transaction, counted per transaction, so an action two transactions share is
-  a step of each; background and asynchronous requests are not steps. The
+  a step of each; background requests and those an asynchronous callback made
+  are not steps. The
   anomaly's window is compared with the buckets detection used as its
   baseline: earlier intervals at the same load, or the baseline run's same
   level (`basis`). For latency, a step's `delta_ms` is the change of its total
   duration per completed transaction, and `share_pct` that change over the
   change of the transaction's mean; means are used because percentiles do not
   add up. For errors, `delta_errors` is the step's failures beyond its earlier
-  rate, and the share is over all steps' added failures. The ten largest steps
+  rate, and the share is over the transaction's own added failures; what no
+  step reported is in the remainder. The ten largest steps
   with at least 5% are listed, then `other`: the remaining steps and time
   outside requests. Shares are never normalized: steps that run in parallel
   can pass 100% together, `other` is then negative, and a step that got faster
   has a negative share. At most 2,000 (transaction, action) pairs are counted,
-  the busiest kept. `step_contribution_cut` says when pairs were left out, or
-  when a change could not be divided (no instances on one side, or a mean that
-  moved by less than 1 ms or against the percentile);
-  `step_membership_missing` when no request names the transaction. The stage
+  the busiest kept; over the collector's cell bound the windows widen before a
+  pair is dropped. `step_contribution_cut` says when pairs were left out, when
+  a changed transaction lost its steps, when it failed without any step
+  reporting it, or when a change could not be divided (too few instances or
+  added failures on one side, or a mean that hardly moved or moved against the
+  percentile); `step_membership_missing` when no request of the run, or of the
+  baseline run, names the transaction. The stage
   makes one pass over a transaction's steps per anomaly and is listed as
   `stage_skipped` when the budget ran out.
 - **Error structure.** Every failed row is classified by the engine's error
@@ -239,10 +257,10 @@ evidence.
   gives `transaction/<name>/errors/<class>`, the percentage of everything it
   completed, for each class with at least five failures, and
   `transaction/<name>/success_p95_ms`, the p95 of what succeeded (five in the
-  interval, otherwise a gap). Both are detail. A run that authored no
+  window, otherwise a gap; windows widen as a dependency's do). Both are detail. A run that authored no
   transaction gives them for its actions. The 200 busiest are kept
-  (`error_class_series_cut`, also when the collector's 64 MiB bound or the
-  series budget left some out). Interrupted rows are not counted, nor are
+  (`error_class_series_cut`, also when the collector's 64 MiB bound, once
+  wider windows did not suffice, or the series budget left some out). Interrupted rows are not counted, nor are
   requests the load generator refused or closed to protect itself
   (`generator_failures_excluded`): they say nothing about the system.
   A rising error rate's anomaly carries `errors`, each class's share of the
@@ -376,8 +394,16 @@ evidence.
 - **Anomalies** carry a stable ID, series, onset, end, uncertainty, scope,
   direction, level, effect (median minus baseline median, in the series' unit),
   peak z, baseline and an evidence reference to the series window. At most 500
-  anomalies and 200 spikes are kept, the largest first (`anomalies_truncated`,
-  `spikes_truncated`).
+  anomalies and 200 spikes are kept, detail and context giving way first and
+  then the smallest (`anomalies_truncated`, `spikes_truncated`). Each states
+  its series' `role` (`symptom`, `cause`, `context` or `detail`). A document
+  over its size limit is trimmed by role too, symptoms last, and the headline
+  counts of changes leave detail out.
+- **Order beside rebuilt distributions.** An archive without live interval
+  distributions has them rebuilt from its rows, which carry only their start,
+  so a transaction counts where it began. A transaction series' onset is then
+  uncertain by the transaction's typical p95 as well, so a cause at the end of
+  a long transaction reads as `unordered`, not as later than its effect.
 - **Evidence limits.** A sidecar that cannot be read costs its series, not
   the analysis (`detection_evidence_unreadable`). Transaction series take the
   series budget first, provider series then, imported and browser document
@@ -531,7 +557,7 @@ points and the mapping decisions frozen into the evidence revision.
 | Edge | Meaning | Confidence |
 | --- | --- | --- |
 | `calls` | An action reached a dependency; a provider entity calls another (Smartscape, classic `calls`) | explicit (rows) or provider |
-| `contains` | A transaction encloses an action; a tier its nodes; an entity its instances | explicit or provider |
+| `contains` | A transaction encloses an action or another transaction; a tier its nodes; an entity its instances | explicit or provider |
 | `shares_infrastructure` | An entity runs on an infrastructure node; entities on the same node share it | provider |
 | `monitors` | A monitor source measured an entity or infrastructure node | provider |
 | `maps_to` | A dependency is a provider entity | explicit (approved) or inferred |
@@ -558,6 +584,13 @@ points and the mapping decisions frozen into the evidence revision.
   their digest, which is the analysis's `mapping` input. A decision changed
   after the latest revision makes the next POST capture a new one, so the
   same request is a new analysis.
+- **Membership.** A request row names at most its innermost transaction, and
+  no row names the transaction around another. Both are read from time: a
+  transaction's row is archived after everything its VUser did during it, so
+  it takes the unnamed requests and the transactions that VUser finished
+  within it (a callback's only from its own dispatch). When rows name no VUser
+  or pass the bound of 500,000 remembered ones, membership is incomplete
+  (`call_membership_incomplete`) and no dependency is ruled out for a symptom.
 - **Cycles** among used `calls` edges are found (Tarjan) and listed under
   `graph.cycles`; they are allowed.
 - **Bounds.** The graph keeps 5,000 nodes and 20,000 edges (the run's own
@@ -596,9 +629,19 @@ errors, or falling throughput, on a transaction or action series.
   candidates. The graph is walked from the symptom's transaction or action
   through used `calls`, `contains`, `maps_to` and `shares_infrastructure`
   edges (eight hops at most); evidence on a reached node, or on one of its
-  aliases, is connected. Once the run recorded which dependencies the
-  symptom calls, the server time, errors, response size, retries and
-  throttling of any other dependency are not evidence for it. Only series detection judged in the symptom's scope
+  aliases, is connected. The walk uses the whole graph, before its size
+  limits. Once the run recorded which dependencies the
+  symptom calls (itself or through the transactions inside it), the server
+  time, errors, response size, retries and
+  throttling of any other dependency are not evidence for it. A dependency it
+  calls that was not measured keeps the others' silence from contradicting a
+  cause, and is named as a limitation.
+  How much of the symptom a dependency's change can account for limits its
+  confidence: with the calling step's share of the change known, under 5% is
+  no support and under a quarter is at most `low`; without it, the
+  dependency's change over an assumed five calls is judged the same way. A
+  dependency other transactions also call, whose change this one's steps do
+  not confirm, is at most `medium`. Only series detection judged in the symptom's scope
   count as measured: a series it cut, excluded or could not baseline says
   nothing by staying quiet. An indicator "stayed within its baseline" only if
   it was judged through at least 90% of the symptom's window and did not move
@@ -703,6 +746,9 @@ errors, or falling throughput, on a transaction or action series.
   could not be judged, the graph nodes the supporting evidence measured, and
   the `path` through the graph from a symptom to the strongest connected
   evidence (transaction, action, dependency and whatever lies behind it).
+  A cause measured on the symptom's own node has a path of that one node; an
+  empty path means nothing connects it, and the reasons say why: no graph
+  path, no recorded call, or calls the archive cannot place.
   Confidence is `high` when one supporting series is both connected and
   preceding, and nothing contradicts; `medium` when connected; `low` otherwise, with the reasons. Validity caps
   it: an invalid run's hypotheses are all `low`, and a suspect or unknown

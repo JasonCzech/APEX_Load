@@ -22386,6 +22386,11 @@ paths:
                             properties:
                               change:
                                 type: string
+                              hypotheses:
+                                type: array
+                                items:
+                                  type: integer
+                                  format: int64
                               steps:
                                 type: array
                                 items:
@@ -22420,6 +22425,11 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              hypotheses:
+                                type: array
+                                items:
+                                  type: integer
+                                  format: int64
                         hypotheses:
                           type: array
                           items:
@@ -581296,6 +581306,11 @@ paths:
                           properties:
                             change:
                               type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
                             steps:
                               type: array
                               items:
@@ -581335,6 +581350,11 @@ paths:
                               type: array
                               items:
                                 type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
                           required:
                             - change
                             - details
@@ -584119,6 +584139,8 @@ paths:
                               format: double
                             recovered:
                               type: boolean
+                            role:
+                              type: string
                             scope:
                               type: string
                             series:
@@ -584596,6 +584618,8 @@ paths:
                                   type: string
                                   format: date-time
                                 level:
+                                  type: string
+                                role:
                                   type: string
                                 scope:
                                   type: string
@@ -585709,6 +585733,8 @@ paths:
                               format: double
                             recovered:
                               type: boolean
+                            role:
+                              type: string
                             scope:
                               type: string
                             series:
@@ -586186,6 +586212,8 @@ paths:
                                   type: string
                                   format: date-time
                                 level:
+                                  type: string
+                                role:
                                   type: string
                                 scope:
                                   type: string
@@ -586849,6 +586877,8 @@ paths:
                               format: double
                             recovered:
                               type: boolean
+                            role:
+                              type: string
                             scope:
                               type: string
                             series:
@@ -587326,6 +587356,8 @@ paths:
                                   type: string
                                   format: date-time
                                 level:
+                                  type: string
+                                role:
                                   type: string
                                 scope:
                                   type: string
@@ -588849,6 +588881,8 @@ paths:
                               format: double
                             recovered:
                               type: boolean
+                            role:
+                              type: string
                             scope:
                               type: string
                             series:
@@ -589326,6 +589360,8 @@ paths:
                                   type: string
                                   format: date-time
                                 level:
+                                  type: string
+                                role:
                                   type: string
                                 scope:
                                   type: string

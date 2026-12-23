@@ -265,6 +265,9 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 			*lines = append(*lines, "  "+detail)
 		}
 	}
+	if view.MoreChanges > 0 {
+		*lines = append(*lines, fmt.Sprintf("%d more changes have their steps or failures in the Engineer report.", view.MoreChanges))
+	}
 	if b := view.BrowserBaseline; b != nil {
 		*lines = append(*lines, b.Summary)
 		for _, finding := range b.Findings {
@@ -339,6 +342,9 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	for i, e := range view.Errors {
 		key := fmt.Sprintf("error_structure_%d", i+1)
 		rows = append(rows, [3]string{key, "change", e.Change}, [3]string{key, "details", strings.Join(e.Details, "; ")})
+	}
+	if view.MoreChanges > 0 {
+		rows = append(rows, [3]string{"", "note", fmt.Sprintf("%d more changes have their steps or failures in the Engineer report.", view.MoreChanges)})
 	}
 	if b := view.BrowserBaseline; b != nil {
 		rows = append(rows, [3]string{"browser_baseline", "summary", b.Summary})

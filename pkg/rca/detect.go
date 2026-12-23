@@ -414,12 +414,14 @@ type Detection struct {
 
 // Spike is a one-bucket excursion beyond the alarm, with in-band neighbours.
 type Spike struct {
-	Series string    `json:"series"`
-	At     time.Time `json:"at"`
-	Value  float64   `json:"value"`
-	Z      float64   `json:"z"`
-	Scope  string    `json:"scope"`
-	Level  string    `json:"level"`
+	Series string `json:"series"`
+	// Role is the series' role (Anomaly.Role).
+	Role  string    `json:"role,omitempty"`
+	At    time.Time `json:"at"`
+	Value float64   `json:"value"`
+	Z     float64   `json:"z"`
+	Scope string    `json:"scope"`
+	Level string    `json:"level"`
 }
 
 // Detect finds onsets in the run's series against both baselines: earlier
@@ -463,7 +465,9 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		}
 	}
 	out := &detectOutput{params: params, judged: JudgedSeries{}, insufficient: map[string]bool{}, references: map[string][]timeSpan{}}
-	matched := 0
+	// matched counts the series compared with the baseline's: those that can
+	// be a symptom apart from the rest, as only they start an analysis.
+	matched, symptomSeries, symptomsMatched := 0, 0, 0
 	baselineComparableEvaluated := 0
 	qualificationSeen := map[string]bool{}
 	coarsened, widest := 0, time.Duration(0)
@@ -512,14 +516,24 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 			continue
 		}
 		out.inRun(s, detection.Levels)
+		if s.role() == RoleSymptom {
+			symptomSeries++
+		}
 		if b, ok := baseline[s.ID]; ok && b.Contract == s.Contract {
 			matched++
+			if s.role() == RoleSymptom {
+				symptomsMatched++
+			}
 			run, b := comparable(s, b)
 			out.againstBaseline(run, detection.Levels, b, baselineLevels, BaselineRef{TestID: input.Baseline.TestID, Qualification: input.Baseline.Qualification})
 		}
 	}
-	if baseline != nil && matched == 0 && baselineComparableEvaluated > 0 {
+	switch {
+	case baseline == nil || baselineComparableEvaluated == 0:
+	case matched == 0:
 		limitations = append(limitations, Limitation{Code: LimitationBaselineUnmatched, Detail: "no series of the baseline run matches one of this run's, so no level was compared with the baseline"})
+	case symptomSeries > 0 && symptomsMatched == 0:
+		limitations = append(limitations, Limitation{Code: LimitationBaselineUnmatched, Detail: "no transaction or action of the baseline run matches one of this run's, so none was compared with the baseline"})
 	}
 	if coarsened > 0 {
 		limitations = append(limitations, Limitation{Code: LimitationSeriesCoarsened, Detail: fmt.Sprintf("%d series were longer than their point budget and were judged on buckets up to %s wide", coarsened, widest)})
@@ -553,9 +567,26 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		}
 		return anomalies[i].ID < anomalies[j].ID
 	})
-	spikes, cut := strongest(out.spikes, params.MaxSpikes, func(s Spike) float64 { return math.Abs(s.Z) }, func(s Spike) string { return s.Series + s.Scope + s.At.Format(time.RFC3339Nano) })
+	// As for anomalies, detail fills only the room symptoms and causes leave.
+	var primarySpikes, detailSpikes []Spike
+	for _, spike := range out.spikes {
+		if spike.Role == RoleDetail || spike.Role == RoleContext {
+			detailSpikes = append(detailSpikes, spike)
+		} else {
+			primarySpikes = append(primarySpikes, spike)
+		}
+	}
+	size := func(s Spike) float64 { return math.Abs(s.Z) }
+	key := func(s Spike) string { return s.Series + s.Scope + s.At.Format(time.RFC3339Nano) }
+	spikes, cut := strongest(primarySpikes, params.MaxSpikes, size, key)
+	if room := params.MaxSpikes - len(spikes); room > 0 || params.MaxSpikes <= 0 {
+		kept, cutDetail := strongest(detailSpikes, room, size, key)
+		spikes, cut = append(spikes, kept...), cut+cutDetail
+	} else {
+		cut += len(detailSpikes)
+	}
 	if cut > 0 {
-		limitations = append(limitations, Limitation{Code: LimitationSpikesTruncated, Detail: fmt.Sprintf("kept the %d largest of %d spikes", len(spikes), len(spikes)+cut)})
+		limitations = append(limitations, Limitation{Code: LimitationSpikesTruncated, Detail: fmt.Sprintf("kept the %d largest of %d spikes, detail series' last", len(spikes), len(spikes)+cut)})
 	}
 	sort.SliceStable(spikes, func(i, j int) bool {
 		if !spikes[i].At.Equal(spikes[j].At) {
@@ -1120,7 +1151,7 @@ func (o *detectOutput) events(s Series, levels []LoadLevel) {
 			id := stableID("anomaly", s.ID, ScopeTime, DirectionIncrease, onset.UTC().Format(time.RFC3339Nano))
 			window := fmt.Sprintf("%s?from=%s&to=%s", s.Evidence.Locator, onset.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano))
 			o.anomalies = append(o.anomalies, Anomaly{
-				ID: id, Series: s.ID, Onset: onset.UTC(), End: end.UTC(), OnsetUncertainty: uncertainty,
+				ID: id, Series: s.ID, Role: s.role(), Onset: onset.UTC(), End: end.UTC(), OnsetUncertainty: uncertainty,
 				Scope: ScopeTime, Direction: DirectionIncrease, Recovered: recovered, Level: label,
 				Effect: total, Unit: s.Unit, PeakZ: peak / floor,
 				Baseline: BaselineRef{Qualification: BaselineSameRun},
@@ -1470,7 +1501,7 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 	id := stableID("anomaly", s.ID, d.scope, direction, onsetAt.UTC().Format(time.RFC3339Nano))
 	window := fmt.Sprintf("%s?from=%s&to=%s", s.Evidence.Locator, onsetAt.UTC().Format(time.RFC3339Nano), endAt.UTC().Format(time.RFC3339Nano))
 	d.o.anomalies = append(d.o.anomalies, Anomaly{
-		ID: id, Series: s.ID, Onset: onsetAt.UTC(), End: endAt.UTC(), OnsetUncertainty: dir.uncertainty,
+		ID: id, Series: s.ID, Role: s.role(), Onset: onsetAt.UTC(), End: endAt.UTC(), OnsetUncertainty: dir.uncertainty,
 		Scope: d.scope, Direction: direction, Recovered: recovered, Level: d.level,
 		Effect: medianSorted(values) - dir.ref.median, Unit: s.Unit, PeakZ: dir.sign * dir.peak,
 		Baseline: d.baseline,
@@ -1498,7 +1529,7 @@ func bucketSpans(points []SeriesPoint, bucket time.Duration) []timeSpan {
 }
 
 func (d *detector) spikeAt(dir *direction, i int) {
-	d.o.spikes = append(d.o.spikes, Spike{Series: d.series.ID, At: d.points[i].At.UTC(), Value: d.points[i].Value, Z: d.zs[i], Scope: d.scope, Level: d.level})
+	d.o.spikes = append(d.o.spikes, Spike{Series: d.series.ID, Role: d.series.role(), At: d.points[i].At.UTC(), Value: d.points[i].Value, Z: d.zs[i], Scope: d.scope, Level: d.level})
 }
 
 // finish closes what is still open when the span ends.

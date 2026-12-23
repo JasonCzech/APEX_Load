@@ -61,8 +61,8 @@ func EngineVersion() string {
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows},
-		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests},
-		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs},
+		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, MinRowWindows, RowWindowMinShare, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
+		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
 		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio},
 		DefaultBrowserBaselineParams,
 	})
@@ -129,9 +129,13 @@ type Acceptance struct {
 
 // Anomaly is a detected change in one series.
 type Anomaly struct {
-	ID     string    `json:"id"`
-	Series string    `json:"series"`
-	Onset  time.Time `json:"onset"`
+	ID     string `json:"id"`
+	Series string `json:"series"`
+	// Role is what the series is to the analysis: a symptom to explain, a
+	// possible cause, or detail or context no conclusion rests on. Older
+	// assessments have none.
+	Role  string    `json:"role,omitempty"`
+	Onset time.Time `json:"onset"`
 	// End is where in-band buckets resumed when Recovered, otherwise the end
 	// of the level span the anomaly was found in.
 	End              time.Time     `json:"end"`
@@ -283,6 +287,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 	} else {
 		out.Validity = AssessValidity(input.Validity, DefaultValidityRules)
 	}
+	var changes map[string]*stepChange
 	if budgeter.Exhausted() {
 		out.Detection = Detection{Status: DetectionSkipped, ParamsVersion: DetectParamsVersion, Params: DefaultDetectParams, Levels: []LoadLevel{}, Spikes: []Spike{}}
 		out.Limitations = append(out.Limitations, input.Detection.Limitations...)
@@ -292,7 +297,8 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Anomalies, out.Detection, limitations = Detect(input.Detection, DefaultDetectParams, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 		// Which steps account for each transaction's change.
-		out.Limitations = append(out.Limitations, contribute(out.Anomalies, out.Detection.references, input.Steps, input.BaselineSteps, budgeter)...)
+		changes, limitations = contribute(out.Anomalies, out.Detection.references, input.Steps, input.BaselineSteps, budgeter)
+		out.Limitations = append(out.Limitations, limitations...)
 		// What kind of failures rose, and whether successes slowed too.
 		out.Limitations = append(out.Limitations, describeErrors(out.Anomalies, out.Detection.references, input.Errors, input.BaselineErrors, budgeter)...)
 		// Browser document cohorts against the baseline run's: advisory,
@@ -317,7 +323,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "hypotheses: the analysis budget ran out first"})
 	default:
 		var limitations []Limitation
-		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases)
+		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases, changes)
 		out.Limitations = append(out.Limitations, limitations...)
 		if limitation, capped := capConfidenceByValidity(out.Hypotheses, out.Validity); capped {
 			out.Limitations = append(out.Limitations, limitation)
