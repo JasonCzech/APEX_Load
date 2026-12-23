@@ -80,6 +80,17 @@ type harImportRequest struct {
 	// draft still gets its short-lived save attestation, so the reviewed draft
 	// can be saved without uploading the capture again.
 	ValidateOnly bool
+	// Merge describes the captures merged into Data when several were
+	// uploaded together.
+	Merge *har.MergeReport
+	// FileSalvages are the truncation salvages of merged captures, one
+	// warning per salvaged file.
+	FileSalvages []string
+	// extraFiles are the captures after the first, until they are merged.
+	extraFiles []importUploadFile
+	// comparisonDuplicatesFile names the merged capture the comparison HAR
+	// is identical to, if any.
+	comparisonDuplicatesFile string
 }
 
 // applyClientGeneratedUUIDs gives UUIDs the recorded client made up (no
@@ -94,7 +105,18 @@ var applyClientTimestamps = importreview.ApplyClientTimestamps
 
 // noteSalvage records on a converted import that its HAR was truncated.
 func (req *harImportRequest) noteSalvage(result *har.ConvertResult) {
-	if req.Salvage == nil || result == nil {
+	if result == nil {
+		return
+	}
+	if req.Merge != nil {
+		warnings := append(append([]string{}, req.FileSalvages...), req.Merge.Warnings...)
+		result.Warnings = append(warnings, result.Warnings...)
+		result.Unsupported = append(result.Unsupported, diag.Diagnostic{Code: "har_files_merged", Element: "HAR files", Location: "HAR files", Detail: req.Merge.Summary(), Severity: diag.Info})
+		for _, warning := range req.FileSalvages {
+			result.Unsupported = append(result.Unsupported, diag.Diagnostic{Code: "har_truncated_salvaged", Element: "HAR truncation", Location: "HAR files", Detail: warning, Severity: diag.Warning})
+		}
+	}
+	if req.Salvage == nil {
 		return
 	}
 	warning := req.Salvage.Warning()

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jasonczech/apexload/pkg/convert/har"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	recbrowser "github.com/jasonczech/apexload/pkg/recorder/browser"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -311,5 +312,35 @@ func TestCanonicalImportOpenAPIContractIsScopedAndIdempotent(t *testing.T) {
 	second, err = yaml.Marshal(replay)
 	if err != nil || !bytes.Equal(first, second) {
 		t.Fatalf("replay refusal alternatives changed on repeated application: %v", err)
+	}
+}
+
+// The HAR import takes repeated file parts, which it merges; the Salesforce
+// import converts the first one only.
+func TestHARImportOpenAPIDocumentsRepeatedFileParts(t *testing.T) {
+	data, err := GenerateOpenAPIYAML("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec oasDoc
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	fileSchema := func(path string) oasSchema {
+		t.Helper()
+		body := spec.Paths[path]["post"].RequestBody
+		if body == nil {
+			t.Fatalf("%s has no request body", path)
+		}
+		return body.Content["multipart/form-data"].Schema.Properties["file"]
+	}
+	merged := fileSchema("/api/v1/scripts/import/har")
+	if merged.Type != "array" || merged.MaxItems != har.MaxMergeFiles || merged.Items == nil || merged.Items.Type != "string" || merged.Items.Format != "binary" ||
+		!strings.Contains(merged.Description, "up to 20 captures") {
+		t.Fatalf("HAR import file part = %+v, want up to %d binary parts", merged, har.MaxMergeFiles)
+	}
+	single := fileSchema("/api/v1/scripts/import/salesforce")
+	if single.Type != "string" || single.Format != "binary" || !strings.Contains(single.Description, "Only the first file part") {
+		t.Fatalf("Salesforce import file part = %+v, want one binary part", single)
 	}
 }

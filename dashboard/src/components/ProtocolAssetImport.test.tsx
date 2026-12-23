@@ -2296,6 +2296,41 @@ describe('ProtocolAssetImport', () => {
     expect(container.textContent).toContain('HAR replay accounting')
   })
 
+  it('merges more HAR captures into one import and lets one be removed', async () => {
+    await act(async () => {
+      root.render(<ProtocolAssetImport kind="har" projectId="project-1" />)
+    })
+    const pick = async (input: HTMLInputElement, files: File[]) => {
+      await act(async () => {
+        Object.defineProperty(input, 'files', { configurable: true, value: files })
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    }
+    const file = new File(['{"log":{"entries":[]}}'], 'capture.har', { type: 'application/json' })
+    const deviceA = new File(['{"log":{"entries":[]}}'], 'device-a.har', { type: 'application/json' })
+    const deviceB = new File(['{"log":{"entries":[]}}'], 'device-b.har', { type: 'application/json' })
+    const notHAR = new File(['x'], 'notes.txt', { type: 'text/plain' })
+    await pick(container.querySelector('input[type="file"]') as HTMLInputElement, [file])
+    const mergeInput = container.querySelector('input[aria-label="More HAR captures to merge"]') as HTMLInputElement
+    expect(mergeInput.multiple).toBe(true)
+    await pick(mergeInput, [deviceA, deviceB])
+    await pick(mergeInput, [notHAR])
+    expect(container.textContent).toContain('notes.txt is not a supported')
+    const list = container.querySelector('ul[aria-label="Captures to merge"]')
+    expect(list?.textContent).toContain('device-a.har')
+    expect(list?.textContent).toContain('device-b.har')
+    expect(list?.textContent).not.toContain('notes.txt')
+    await act(async () => {
+      container.querySelector('button[aria-label="Remove device-a.har"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const convertButton = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Inspect & review'))
+    await act(async () => {
+      convertButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    expect(apiMock.importHAR).toHaveBeenCalledWith(file, expect.objectContaining({ additional_files: [deviceB], artifact_mode: 'design_har' }))
+  })
+
   it.each([
     { kind: 'har' as const, index: 0, name: 'primary.har', sizeMB: 296, rejected: false, limit: 300 },
     { kind: 'har' as const, index: 0, name: 'zipped-capture.zip', sizeMB: 40, rejected: false, limit: 300 },

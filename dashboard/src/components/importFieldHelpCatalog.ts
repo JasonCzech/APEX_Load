@@ -133,6 +133,17 @@ export const IMPORT_FIELD_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'Comparing baseline and second captures isolates dynamic tokens (CSRF, OAuth, viewstate) automatically for correlation.',
     ],
   },
+  'import.har_merge_files': {
+    id: 'import.har_merge_files',
+    eyebrow: 'HAR · Merge captures',
+    title: 'More captures to merge',
+    summary: 'Extra HAR captures of the same journey, for example from several devices or sessions, converted together with the first file into one script.',
+    points: [
+      'Requests from every file are ordered by their recorded start time, so correlation works across the files.',
+      'A request that an earlier file already holds (same method, URL, start time and body) is dropped once.',
+      'Up to 20 files, 300 MiB in all. The comparison HAR stays a separate recording to compare against.',
+    ],
+  },
   'import.har_retention_days': {
     id: 'import.har_retention_days',
     eyebrow: 'HAR · Evidence',

@@ -40,6 +40,9 @@ func (s *Server) handleImportHAR(w http.ResponseWriter, r *http.Request) {
 // sent, and writes the import response. It runs under
 // runHARImportWithinWindow.
 func (s *Server) importHAR(w http.ResponseWriter, r *http.Request, importReq *harImportRequest) {
+	if len(importReq.extraFiles) > 0 && (!mergeHARImportFiles(w, importReq) || !harImportStageOK(w, r)) {
+		return
+	}
 	profile, err := s.projectRecordingProfile(normalizeProjectID(importReq.ProjectID), importReq.RecordingProfileID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -53,7 +56,7 @@ func (s *Server) importHAR(w http.ResponseWriter, r *http.Request, importReq *ha
 	// truncated copy of the baseline is caught by the comparison job once it
 	// has unwrapped and salvaged the comparison the way the baseline was
 	// (prepareHARComparison), before it converts anything.
-	identicalComparison := len(importReq.SecondaryData) > 0 && identicalHARComparisonPayload(importReq.Data, importReq.SecondaryData)
+	identicalComparison := len(importReq.SecondaryData) > 0 && (importReq.comparisonDuplicatesFile != "" || identicalHARComparisonPayload(importReq.Data, importReq.SecondaryData))
 	// The comparison HAR converts while the baseline does; it reads its own
 	// bytes, the baseline bytes (only to compare them) and a copy of the
 	// options, whose shared pointers (Profile and the option flags) conversion
@@ -82,7 +85,11 @@ func (s *Server) importHAR(w http.ResponseWriter, r *http.Request, importReq *ha
 		return
 	}
 	if identicalComparison {
-		recordDuplicateHARPair(result)
+		reason := identicalHARComparisonReason
+		if importReq.comparisonDuplicatesFile != "" {
+			reason = mergedFileHARComparisonReason(importReq.comparisonDuplicatesFile)
+		}
+		recordDuplicateHARPair(result, reason)
 	} else if comparison != nil {
 		finished := comparison.wait(r.Context(), baselineConversion)
 		if !harImportStageOK(w, r) {
@@ -561,7 +568,7 @@ func (job *harComparisonJob) attach(ctx context.Context, result *har.ConvertResu
 	err := job.err
 	if errors.Is(err, errIdenticalHARComparison) {
 		job.prepared = nil
-		recordDuplicateHARPair(result)
+		recordDuplicateHARPair(result, identicalHARComparisonReason)
 		return
 	}
 	var diff *har.DiffReport
@@ -597,16 +604,17 @@ func recordUncomparedHARPair(result *har.ConvertResult, reason string) {
 }
 
 // duplicateComparisonHARCode is the diagnostic code that marks a pair whose
-// comparison HAR is the baseline capture, so API clients can tell it from the
-// other reasons a pair goes uncompared without matching har_diff.reason.
+// comparison HAR is the baseline capture or, in a multi-file import, one of
+// the merged captures, so API clients can tell it from the other reasons a
+// pair goes uncompared without matching har_diff.reason.
 const duplicateComparisonHARCode = "duplicate_comparison_har"
 
-// recordDuplicateHARPair records a pair whose two captures are the same
-// recording: uncompared, with identicalHARComparisonReason and the
-// duplicateComparisonHARCode diagnostic.
-func recordDuplicateHARPair(result *har.ConvertResult) {
-	recordUncomparedHARPair(result, identicalHARComparisonReason)
-	result.Unsupported = append(result.Unsupported, diag.Diagnostic{Code: duplicateComparisonHARCode, Element: "HAR pair", Location: "comparison HAR file", Detail: identicalHARComparisonReason, Severity: diag.Warning})
+// recordDuplicateHARPair records a pair whose comparison capture is a capture
+// already imported (the baseline, or one of the merged files): uncompared,
+// with reason and the duplicateComparisonHARCode diagnostic.
+func recordDuplicateHARPair(result *har.ConvertResult, reason string) {
+	recordUncomparedHARPair(result, reason)
+	result.Unsupported = append(result.Unsupported, diag.Diagnostic{Code: duplicateComparisonHARCode, Element: "HAR pair", Location: "comparison HAR file", Detail: reason, Severity: diag.Warning})
 }
 
 // dropUnperformedHARPairMode reports a conversion as a single design HAR when
@@ -648,10 +656,14 @@ type harImportUploadPolicy struct {
 	// converts one capture drains a comparison file without keeping it and
 	// only notes that one was sent.
 	keepComparison bool
+	// mergeFiles accepts repeated "file" parts (up to har.MaxMergeFiles,
+	// sharing one file budget) and merges them into one capture before
+	// conversion. A route without it keeps the first "file" part only.
+	mergeFiles bool
 }
 
 var (
-	harPairImportUpload    = harImportUploadPolicy{body: harImportMaxBodyBytes, keepComparison: true}
+	harPairImportUpload    = harImportUploadPolicy{body: harImportMaxBodyBytes, keepComparison: true, mergeFiles: true}
 	salesforceImportUpload = harImportUploadPolicy{body: salesforceImportMaxBodyBytes}
 )
 
@@ -672,6 +684,12 @@ func readHARImportUpload(w http.ResponseWriter, r *http.Request, policy harImpor
 	req, comparisonSent, ok := decodeHARImportRequest(w, r, policy)
 	if !ok {
 		return nil, false, false
+	}
+	if len(req.extraFiles) > 0 {
+		// Several captures: importHAR unzips, salvages and merges them inside
+		// its processing window (mergeHARImportFiles).
+		req.Opts.ArtifactMode = normalizeHARArtifactMode(req.Opts.ArtifactMode, len(req.SecondaryData) > 0)
+		return req, comparisonSent, true
 	}
 	// A capture may arrive zipped; everything after this sees the HAR itself.
 	// The comparison HAR is unwrapped and checked with its conversion
@@ -709,6 +727,9 @@ func decodeHARImportRequest(w http.ResponseWriter, r *http.Request, policy harIm
 		limits.Files = harComparisonFileFields
 	} else {
 		limits.Discard = harComparisonFileFields
+	}
+	if policy.mergeFiles {
+		limits.MaxFileParts = har.MaxMergeFiles
 	}
 	upload, files, ok := decodeImportUploadWithLimits(w, r, limits)
 	if !ok {
@@ -885,6 +906,7 @@ func decodeHARImportRequest(w http.ResponseWriter, r *http.Request, policy harIm
 		Opts:               opts,
 		SecretBindings:     secretBindings,
 		ValidateOnly:       parseBoolDefault(upload.Value("validate_only"), false),
+		extraFiles:         upload.ExtraFiles,
 	}, comparisonSent, true
 }
 
@@ -957,6 +979,13 @@ func harImportBaseURLAccepted(raw string) bool {
 // identicalHARComparisonReason is why a pair whose two captures are the same
 // recording is not compared.
 const identicalHARComparisonReason = "the baseline and comparison HAR uploads are identical captures; record two separate sessions to compare dynamic values"
+
+// mergedFileHARComparisonReason is why a comparison HAR identical to one of
+// the merged captures is not compared: it would compare that capture with
+// itself.
+func mergedFileHARComparisonReason(name string) string {
+	return fmt.Sprintf("the comparison HAR upload is identical to %q, one of the merged HAR files; record a separate session to compare dynamic values", name)
+}
 
 // errIdenticalHARComparison is a comparison job that found the comparison to
 // be the baseline capture once both were unwrapped and salvaged alike.

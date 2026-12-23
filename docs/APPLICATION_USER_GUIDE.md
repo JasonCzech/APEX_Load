@@ -1150,6 +1150,42 @@ To shrink an already-recorded large HAR by 85–95% without losing correlation e
 jq '(.log.entries[] | select(._resourceType == "script" or ._resourceType == "stylesheet" or ._resourceType == "image" or ._resourceType == "font" or ._resourceType == "media") | .response.content.text) |= ""' raw.har > slim.har
 ```
 
+### Merging Several HAR Captures Into One Script
+
+A journey captured in pieces (for example on several devices, or one capture per part
+of the journey) can be imported as one script. Under **More captures to merge**, add up
+to 19 more `.har` or `.zip` files to the primary capture; the API takes the same as
+repeated `file` parts on `/api/v1/scripts/import/har`.
+
+- Each file is unzipped and checked on its own, so a damaged or truncated file is
+  named in the error. **Recover the complete entries of a truncated HAR** applies to
+  every file. One file that cannot be read or recovered fails the whole import: none of
+  the files is converted.
+- A `.zip` holding two `.har` files is read as a baseline and comparison pair only when
+  it is the only file imported. Among several files it is refused: zip one capture per
+  file.
+- Requests from all files are interleaved by their recorded start time, each file
+  keeping its own order (equal times keep upload order), then converted together, so
+  correlation spans the files. The script's source is named after the first file
+  (for example `orders and 2 more.har`).
+- A capture written by the APEX Load Recorder can be merged only with other APEX Load
+  Recorder captures, because the converter reads its response bodies differently from
+  other tools' captures; import a mix separately.
+- A request an earlier file already holds (same method, URL, start time and request
+  body) is dropped once; repeats within one file are kept. The import review lists
+  every file with its entry count and the number dropped. A file with no entries is
+  skipped.
+- When files that overlap in time come from different recorders or devices, or reach
+  different hosts, the review warns that their clocks may differ: check the order.
+- The 300 MB limit applies to all files together, unzipped: each `.zip` is
+  decompressed within what the files before it left.
+- A recorded pause over an hour (for example between captures made on different days)
+  becomes a one-hour think time, the longest a script allows, with a warning.
+- The **Comparison HAR** stays a separate recording to compare against; it is not
+  merged. A comparison HAR identical to one of the merged files is not compared, and
+  the import says which file it duplicates. The Salesforce import route converts the
+  first file only.
+
 ### Comparing Two Salesforce HAR Captures
 
 Supplying a second HAR recorded from an independent session of the same journey turns

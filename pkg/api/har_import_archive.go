@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/convert/har"
 	"github.com/jasonczech/apexload/pkg/internal/archiveingest"
 )
 
@@ -42,16 +43,23 @@ func unwrapHARArchive(data []byte) ([]byte, error) {
 // unpacks into (primary, secondary) sorted deterministically by entry path
 // under a combined 2 * harImportMaxFileBytes decompression budget.
 func unwrapHARArchiveUpload(data []byte, allowPair bool) ([]byte, []byte, error) {
-	if !isZIPUpload(data) {
-		return data, nil, nil
-	}
 	maxTotalBytes := harImportMaxFileBytes
 	if allowPair {
 		maxTotalBytes = 2 * harImportMaxFileBytes
 	}
+	return unwrapHARArchiveWithin(data, allowPair, maxTotalBytes)
+}
+
+// unwrapHARArchiveWithin is unwrapHARArchiveUpload with its decompression
+// budget given: every entry of the archive, not only the capture, counts
+// against maxTotalBytes.
+func unwrapHARArchiveWithin(data []byte, allowPair bool, maxTotalBytes int64) ([]byte, []byte, error) {
+	if !isZIPUpload(data) {
+		return data, nil, nil
+	}
 	files, err := archiveingest.ReadZIP(data, archiveingest.Options{Limits: archiveingest.Limits{
 		MaxEntries:    harArchiveMaxEntries,
-		MaxEntryBytes: harImportMaxFileBytes,
+		MaxEntryBytes: min(harImportMaxFileBytes, maxTotalBytes),
 		MaxTotalBytes: maxTotalBytes,
 	}})
 	if err != nil {
@@ -135,4 +143,92 @@ func unwrapHARImportArchives(w http.ResponseWriter, req *harImportRequest, allow
 		return true, true
 	}
 	return false, true
+}
+
+// mergeHARImportFiles merges the captures of a multi-file HAR import into
+// req.Data. Each file is unzipped (a zip of one capture only) and, when it is
+// truncated, salvaged or refused on its own, so an error names the file. The
+// files share one capture's limit, unzipped: each archive is decompressed
+// within what the files before it left. On success the source name becomes
+// "<first> and N more.har" and req.Merge reports the files. A comparison HAR
+// that, unzipped and salvaged as the comparison job will, is one of the files
+// unzipped and salvaged is marked for the duplicate-pair note.
+func mergeHARImportFiles(w http.ResponseWriter, req *harImportRequest) bool {
+	uploads := append([]importUploadFile{{Filename: req.Opts.SourceFileName, Data: req.Data}}, req.extraFiles...)
+	req.Data, req.extraFiles = nil, nil
+	var comparison []byte
+	if len(req.SecondaryData) > 0 {
+		comparison = unwrappedHARComparison(req.SecondaryData, req.Opts.SalvageTruncated)
+	}
+	inputs := make([]har.MergeInput, 0, len(uploads))
+	names := make([]string, 0, len(uploads))
+	var total int64
+	for i, upload := range uploads {
+		name := upload.Filename
+		if strings.TrimSpace(name) == "" {
+			name = fmt.Sprintf("file %d", i+1)
+		}
+		uploads[i].Data = nil
+		remaining := harImportMaxFileBytes - total
+		if remaining <= 0 && isZIPUpload(upload.Data) {
+			// A zero budget would read as the archive reader's defaults.
+			importUploadTooLarge(w, "the HAR files together (unzipped)", harImportMaxFileBytes)
+			return false
+		}
+		data, _, err := unwrapHARArchiveWithin(upload.Data, false, remaining)
+		if err != nil {
+			status := http.StatusBadRequest
+			var limitErr *harArchiveLimitError
+			if errors.As(err, &limitErr) {
+				status = http.StatusRequestEntityTooLarge
+				if remaining < harImportMaxFileBytes {
+					err = fmt.Errorf("%w (the files share one %d MiB budget, unzipped, and %d MiB of it was left for this one)", err, harImportMaxFileBytes>>20, remaining>>20)
+				}
+			}
+			writeError(w, status, fmt.Sprintf("HAR upload %q: %s", name, err.Error()))
+			return false
+		}
+		total += int64(len(data))
+		if total > harImportMaxFileBytes {
+			importUploadTooLarge(w, "the HAR files together (unzipped)", harImportMaxFileBytes)
+			return false
+		}
+		if salvaged, report, truncated := har.SalvageTruncated(data); truncated {
+			if req.Opts.SalvageTruncated == nil || !*req.Opts.SalvageTruncated {
+				writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("conversion failed: HAR file %q: %s", name, report.Hint()))
+				return false
+			}
+			data = salvaged
+			req.FileSalvages = append(req.FileSalvages, fmt.Sprintf("HAR file %q: %s", name, report.Warning()))
+		}
+		if req.comparisonDuplicatesFile == "" && len(comparison) > 0 && identicalHARComparisonPayload(data, comparison) {
+			req.comparisonDuplicatesFile = name
+		}
+		inputs = append(inputs, har.MergeInput{Name: name, Data: data})
+		names = append(names, name)
+	}
+	merged, report, err := har.MergeHARs(inputs)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "conversion failed: "+err.Error())
+		return false
+	}
+	req.Data = merged
+	req.Merge = &report
+	req.Opts.SourceFileName = har.MergeSourceName(names)
+	return true
+}
+
+// unwrappedHARComparison is a comparison HAR unzipped and, when truncated and
+// salvageTruncated allows it, salvaged, the way prepareHARComparison prepares
+// it, for comparing with the merged captures. A comparison that cannot be
+// unzipped is returned as sent: the comparison job reports its error.
+func unwrappedHARComparison(data []byte, salvageTruncated *bool) []byte {
+	unwrapped, err := unwrapHARArchive(data)
+	if err != nil {
+		return data
+	}
+	if salvaged, _, truncated := har.SalvageTruncated(unwrapped); truncated && salvageTruncated != nil && *salvageTruncated {
+		return salvaged
+	}
+	return unwrapped
 }
