@@ -5,12 +5,16 @@ import {
   rcaCollapseLabels,
   rcaConfidenceLabel,
   rcaOriginLabel,
+  rcaHypothesisAnomalies,
   rcaOutcomeLabel,
+  rcaRankingSentence,
+  rcaSentence,
   rcaSeriesLabel,
   rcaSignatureLabel,
   rcaStatusLabel,
   rcaTone,
   rcaValidityLabel,
+  rcaValidityReasonLabel,
   type RcaTone,
 } from '../../rca/rcaModel'
 import { reportTime, reportTimeZone } from '../metricVocabulary'
@@ -42,7 +46,7 @@ function explanation(assessment: RcaAssessment): string {
   const changes = assessment.anomalies.length
   switch (assessment.outcome) {
     case 'supported':
-      return `${assessment.hypotheses.length === 1 ? 'One hypothesis is' : `${assessment.hypotheses.length} hypotheses are`} ranked; the first explains the most symptoms. Each says what would disprove it.`
+      return rcaRankingSentence(assessment.hypotheses.length)
     case 'no_supported_hypothesis':
       return changes > 0
         ? `${changes === 1 ? 'One series' : `${changes.toLocaleString('en-US')} series`} changed, but no signature explains the symptoms.`
@@ -52,7 +56,16 @@ function explanation(assessment: RcaAssessment): string {
   }
 }
 
-function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis): string[] {
+/** The hypothesis's earliest symptom onset (its earliest cause's when it names no symptom), with its uncertainty. */
+function hypothesisOnset(assessment: RcaAssessment, hypothesis: RcaHypothesis, time: (value: string) => string): string {
+  const involved = rcaHypothesisAnomalies(hypothesis, assessment.anomalies).filter(item => Number.isFinite(Date.parse(item.anomaly.onset)))
+  const symptoms = involved.filter(item => item.role === 'symptom')
+  const [first] = (symptoms.length ? symptoms : involved).map(item => item.anomaly).sort((a, b) => Date.parse(a.onset) - Date.parse(b.onset))
+  if (!first) return 'Not recorded'
+  return `${time(first.onset)}${first.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(first.onset_uncertainty_ns)}` : ''}`
+}
+
+function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, time: (value: string) => string): string[] {
   const label = (id: string) => {
     const anomaly = assessment.anomalies.find(item => item.id === id)
     return anomaly ? rcaSeriesLabel(anomaly.series) : id
@@ -64,6 +77,8 @@ function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis): 
     rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded',
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     hypothesis.contradicting.length ? hypothesis.contradicting.map(ref => ref.locator).join(', ') : 'None found.',
+    hypothesisOnset(assessment, hypothesis, time),
+    hypothesis.confidence_reasons.map(rcaSentence).join('; ') || 'No reason recorded',
   ]
 }
 
@@ -96,13 +111,13 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     snapshotFact('Series judged', detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'),
     snapshotFact('Anomalies', formatNumber(assessment.anomalies.length, 0)),
   ]
-  const notes = [explanation(assessment), ...assessment.validity.reasons]
+  const notes = [explanation(assessment), ...assessment.validity.reasons.map(rcaValidityReasonLabel)]
   const unfiltered = unfilteredNote(ctx, 'the root-cause analysis')
   if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
   const hypotheses = snapshotTable(
-    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }],
-    assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis)),
+    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }, { label: 'Onset' }, { label: 'Confidence reasons' }],
+    assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis, rcaTime)),
     { caption: 'Hypotheses' },
   )
   if (!assessment.hypotheses.length) {

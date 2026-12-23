@@ -42,7 +42,7 @@ func TestCIValidityGateOutcomes(t *testing.T) {
 			if response.Outcome != test.want || response.Validity.Enforced != test.enforced || response.Validity.Gate != test.gate {
 				t.Fatalf("outcome %q enforced %t gate %q, want %q %t %q", response.Outcome, response.Validity.Enforced, response.Validity.Gate, test.want, test.enforced, test.gate)
 			}
-			if test.enforced && (!strings.Contains(response.Error, test.verdict) || !strings.Contains(response.Error, rca.RuleDroppedResults)) {
+			if test.enforced && (!strings.Contains(response.Error, test.verdict) || !strings.Contains(response.Error, "Results were dropped")) {
 				t.Fatalf("gate failure error %q does not name the verdict and its reasons", response.Error)
 			}
 		})

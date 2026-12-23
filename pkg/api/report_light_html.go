@@ -235,6 +235,9 @@ type lightRootCauseHypothesisRow struct {
 	Severity   string   `json:"severity,omitempty"`
 	Detail     string   `json:"detail,omitempty"`
 	Evidence   []string `json:"evidence,omitempty"`
+	// Onset states when it began and the uncertainty, in the payload's zone.
+	Onset   string   `json:"onset,omitempty"`
+	Reasons []string `json:"reasons,omitempty"`
 }
 
 type lightTimeAnatomyRow struct {
@@ -714,7 +717,7 @@ func buildLightDashboardPayload(
 	payload.ErrorPatterns, payload.ErrorsTruncated = buildLightErrorPatterns(report.ErrorPatterns)
 	payload.Findings = buildLightFindings(report, annotations, &renderData)
 	payload.Insights = buildLightInsights(report)
-	payload.RootCause = buildLightRootCause(renderData.RootCause)
+	payload.RootCause = buildLightRootCause(renderData.RootCause, loc)
 	payload.TimeAnatomy = buildLightTimeAnatomy(report.TimeAnatomy)
 	if report.NetworkPhases.Samples > 0 || report.NetworkPhases.Overall.Count > 0 {
 		netCopy := RunArchiveNetworkPhaseSummary{
@@ -1621,7 +1624,7 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 	return out
 }
 
-func buildLightRootCause(rc *ReportRootCause) *lightRootCauseSummary {
+func buildLightRootCause(rc *ReportRootCause, loc *time.Location) *lightRootCauseSummary {
 	if rc == nil {
 		return nil
 	}
@@ -1648,6 +1651,8 @@ func buildLightRootCause(rc *ReportRootCause) *lightRootCauseSummary {
 			Severity:   h.Severity,
 			Detail:     truncateLightRunes(h.Detail, 360),
 			Evidence:   append([]string(nil), ev...),
+			Onset:      h.onsetText(loc),
+			Reasons:    append([]string(nil), h.Reasons...),
 		})
 	}
 	return out

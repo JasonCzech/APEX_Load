@@ -22128,6 +22128,13 @@ paths:
                               type: array
                               items:
                                 type: string
+                            onset:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            onset_uncertainty_ms:
+                              type: integer
+                              format: int64
                             rank:
                               type: integer
                               format: int64
@@ -22139,6 +22146,10 @@ paths:
                               type: string
                             title:
                               type: string
+                            window_end:
+                              type: string
+                              format: date-time
+                              nullable: true
                           nullable: true
                         validity:
                           type: string
@@ -22275,6 +22286,13 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              onset:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              onset_uncertainty_ms:
+                                type: integer
+                                format: int64
                               rank:
                                 type: integer
                                 format: int64
@@ -22286,6 +22304,10 @@ paths:
                                 type: string
                               title:
                                 type: string
+                              window_end:
+                                type: string
+                                format: date-time
+                                nullable: true
                         limitations:
                           type: array
                           items:
@@ -577718,6 +577740,13 @@ paths:
                             type: array
                             items:
                               type: string
+                          onset:
+                            type: string
+                            format: date-time
+                            nullable: true
+                          onset_uncertainty_ms:
+                            type: integer
+                            format: int64
                           rank:
                             type: integer
                             format: int64
@@ -577729,6 +577758,10 @@ paths:
                             type: string
                           title:
                             type: string
+                          window_end:
+                            type: string
+                            format: date-time
+                            nullable: true
                         required:
                           - rank
                           - title
@@ -577899,6 +577932,13 @@ paths:
                               type: array
                               items:
                                 type: string
+                            onset:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            onset_uncertainty_ms:
+                              type: integer
+                              format: int64
                             rank:
                               type: integer
                               format: int64
@@ -577910,6 +577950,10 @@ paths:
                               type: string
                             title:
                               type: string
+                            window_end:
+                              type: string
+                              format: date-time
+                              nullable: true
                           required:
                             - rank
                             - title

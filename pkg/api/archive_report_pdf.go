@@ -584,7 +584,7 @@ var pdfASCIITransliterations = map[rune]string{
 	'•': "*",             // bullet
 	'·': "-",             // middle dot, used as a separator
 	'«': "<<", '»': ">>", // guillemets
-	'≥': ">=", '≤': "<=", '÷': "/", '×': "x", // comparison and arithmetic signs
+	'≥': ">=", '≤': "<=", '÷': "/", '×': "x", '±': "+/-", // comparison and arithmetic signs
 	// Latin letters NFD does not decompose.
 	'ß': "ss", 'ẞ': "SS",
 	'ø': "o", 'Ø': "O",

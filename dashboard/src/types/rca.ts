@@ -373,6 +373,11 @@ export interface ReportRootCauseHypothesis {
   falsification?: string
   limitations?: string[]
   evidence?: string[]
+  // onset is the earliest symptom's start (the earliest cause's when no
+  // symptom is recorded); window_end the latest end among them.
+  onset?: string
+  onset_uncertainty_ms?: number
+  window_end?: string
 }
 
 // ArchivePhaseEvent is one archived load-phase transition

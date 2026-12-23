@@ -443,7 +443,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{with .RootCause}}
 <p class="muted">Generated from archived evidence{{if ne $.Profile.ID "executive"}} · {{rootCauseSource .}}{{end}}. Analyst findings are reported separately.</p>
 <p><strong>{{rootCauseOutcome .Outcome}}.</strong> {{.Summary}}</p>
-{{if .Validity}}<p>Run validity: {{rootCauseOutcome .Validity}}{{range .ValidityReasons}} · {{.}}{{end}}</p>{{end}}
+{{if .Validity}}<p>Run validity: {{rootCauseOutcome .Validity}}{{range .ValidityReasons}} · {{validityReason .}}{{end}}</p>{{end}}
 {{range .Notes}}<p class="muted">{{.}}</p>{{end}}
 {{else}}<p class="muted">No generated root-cause analysis is available for this run.</p>{{end}}
 {{range .RootCauseHypotheses}}
@@ -451,6 +451,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <div class="finding-head"><span class="fid">#{{.Rank}}</span><span class="ft">{{.Title}}</span>{{if .Confidence}}<span class="pill">{{.Confidence}} confidence</span>{{else if .Severity}}<span class="pill">{{rootCauseOutcome .Severity}}</span>{{end}}</div>
   <div class="finding-body"><dl>
     {{if .Explains}}<dt>Explains</dt><dd>{{join .Explains}}</dd>{{end}}
+    {{with $.HypothesisOnset .}}<dt>Onset</dt><dd>{{.}}</dd>{{end}}
     {{if .Detail}}<dt>Detail</dt><dd>{{.Detail}}</dd>{{end}}
     {{range .Chain}}<dt>Evidence</dt><dd>{{.}}</dd>{{end}}
     {{if .Reasons}}<dt>Confidence</dt><dd><ul>{{range .Reasons}}<li>{{.}}</li>{{end}}</ul></dd>{{end}}

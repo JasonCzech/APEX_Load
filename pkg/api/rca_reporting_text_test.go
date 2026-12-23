@@ -1,0 +1,352 @@
+package api
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/csv"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+// dashboardLabelTable reads a string table of the dashboard's rcaModel.ts.
+func dashboardLabelTable(t *testing.T, name string) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile("../../dashboard/src/components/rca/rcaModel.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, ok := strings.Cut(string(raw), "const "+name+": Record<string, string> = {\n")
+	if !ok {
+		t.Fatalf("rcaModel.ts has no %s table", name)
+	}
+	table, _, _ = strings.Cut(table, "\n}")
+	labels := map[string]string{}
+	for _, entry := range regexp.MustCompile(`(?m)^\s*(\w+): (?:'([^']*)'|"([^"]*)"),$`).FindAllStringSubmatch(table, -1) {
+		labels[entry[1]] = entry[2] + entry[3]
+	}
+	return labels
+}
+
+// TestRCASignatureTitlesMatchTheDashboard: every signature has its own title,
+// the same in the exports and on the page.
+func TestRCASignatureTitlesMatchTheDashboard(t *testing.T) {
+	labels := dashboardLabelTable(t, "SIGNATURE_LABELS")
+	all := signatures.All()
+	for _, signature := range all {
+		title, ok := rcaSignatureTitles[signature.Name]
+		if !ok || title == "" {
+			t.Errorf("signature %s has no title", signature.Name)
+		}
+		if labels[signature.Name] != title {
+			t.Errorf("signature %s: the dashboard says %q, the exports %q", signature.Name, labels[signature.Name], title)
+		}
+	}
+	if len(labels) != len(all) || len(rcaSignatureTitles) != len(all) {
+		t.Errorf("%d signatures, %d titles, %d dashboard labels", len(all), len(rcaSignatureTitles), len(labels))
+	}
+}
+
+// TestRCAValidityReasonTextsMatchTheDashboard: every validity rule the engine
+// declares reads as a sentence, the same on every surface.
+func TestRCAValidityReasonTextsMatchTheDashboard(t *testing.T) {
+	labels := dashboardLabelTable(t, "RCA_VALIDITY_REASON_LABELS")
+	var rules []string
+	for _, file := range []string{"../rca/validity.go", "../rca/shared_data.go"} {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range regexp.MustCompile(`(?m)^(?:const )?\s*Rule\w+\s*= "(\w+)"`).FindAllStringSubmatch(string(raw), -1) {
+			rules = append(rules, match[1])
+		}
+	}
+	if !slices.Contains(rules, rca.RuleGeneratorSharedWithOtherRuns) || !slices.Contains(rules, rca.RuleSharedDataUnknown) {
+		t.Fatalf("rules %v", rules)
+	}
+	for _, rule := range rules {
+		wording, ok := validityReasonWordings[rule]
+		if !ok || (wording.threshold == nil) != (wording.detail == "") {
+			t.Errorf("rule %s: wording %+v", rule, wording)
+		}
+		if text := rcaValidityReasonText(rule); strings.Contains(text, "%") || labels[rule] != text {
+			t.Errorf("rule %s: the dashboard says %q, the exports %q", rule, labels[rule], text)
+		}
+	}
+	if len(labels) != len(rules) || len(validityReasonWordings) != len(rules) {
+		t.Errorf("%d rules, %d wordings, %d dashboard labels", len(rules), len(validityReasonWordings), len(labels))
+	}
+	if got := rcaValidityReasonText("some_new_rule"); got != "Some new rule" {
+		t.Errorf("an unknown reason reads %q", got)
+	}
+	// v1 still states the thresholds the verdict used.
+	detail := validityRootCauseDetail(&rca.Validity{Verdict: rca.ValidityInvalid, Rules: rca.DefaultValidityRules, Reasons: []string{rca.RuleDroppedResults, rca.RuleShedArrivals}})
+	if detail != "More than 0.1% of an interval's results were dropped; the open model shed arrivals." {
+		t.Errorf("v1 detail %q", detail)
+	}
+}
+
+// reportOnsetTestAssessment dates the report fixture's symptom and cause.
+func reportOnsetTestAssessment() *rca.Assessment {
+	a := reportRootCauseTestAssessment()
+	a.Validity.Reasons = []string{rca.RuleGeneratorStatsMissing}
+	cause, symptom := &a.Anomalies[0], &a.Anomalies[1]
+	cause.OnsetUncertainty, cause.End = 20*time.Second, symptom.Onset.Add(4*time.Minute)
+	symptom.OnsetUncertainty, symptom.End = 10*time.Second, symptom.Onset.Add(3*time.Minute)
+	return a
+}
+
+func TestReportHypothesisSpan(t *testing.T) {
+	a := reportOnsetTestAssessment()
+	symptomOnset := a.Anomalies[1].Onset
+	top := reportRootCauseFromV2(a, nil).Hypotheses[0]
+	// The onset is the symptom's although the cause began earlier; the window
+	// ends with the cause, which outlasted it.
+	if top.Onset == nil || !top.Onset.Equal(symptomOnset) || top.OnsetUncertaintyMs != 10_000 || top.WindowEnd == nil || !top.WindowEnd.Equal(symptomOnset.Add(4*time.Minute)) {
+		t.Fatalf("span %v ± %d to %v", top.Onset, top.OnsetUncertaintyMs, top.WindowEnd)
+	}
+	// Trimmed symptom: the cause's onset stands in. Nothing left: no span.
+	a.Anomalies = a.Anomalies[:1]
+	if h := reportRootCauseFromV2(a, nil).Hypotheses[0]; h.Onset == nil || !h.Onset.Equal(symptomOnset.Add(-50*time.Second)) || h.OnsetUncertaintyMs != 20_000 {
+		t.Fatalf("cause only: %+v", h)
+	}
+	a.Anomalies = nil
+	if h := reportRootCauseFromV2(a, nil).Hypotheses[0]; h.Onset != nil || h.WindowEnd != nil || h.onsetText(time.UTC) != "" || h.onsetUncertaintyCell() != "" {
+		t.Fatalf("no anomalies: %+v", h)
+	}
+	for ms, want := range map[int64]string{0: "", 400: " ± 400 ms", 10_000: " ± 10 s", 150_000: " ± 3 min"} {
+		h := ReportRootCauseHypothesis{Onset: &symptomOnset, OnsetUncertaintyMs: ms}
+		if got := h.onsetText(time.UTC); got != formatReportDateTime(symptomOnset)+want {
+			t.Errorf("%d ms: %q", ms, got)
+		}
+	}
+}
+
+// TestRootCauseOnsetAndReasonsInEveryFormat: every export states when a
+// hypothesis began, how certain that is and why its confidence is what it is,
+// and names the validity reason in words.
+func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
+	report := consistencyMatrixReport()
+	assessment := reportOnsetTestAssessment()
+	// Enough evidence to fill a slide's card, which must still state these.
+	for i := range 12 {
+		assessment.Hypotheses[0].Supporting = append(assessment.Hypotheses[0].Supporting, rca.EvidenceRef{ID: fmt.Sprint("evidence-", i), Locator: fmt.Sprintf("monitor_points.jsonl#monitor/dynatrace/source/builtin:service.cpu.time/%d", i)})
+	}
+	view := reportRootCauseFromV2(assessment, nil)
+	report.RootCauseView = &view
+	manifest := consistencyMatrixManifest()
+	profile, _ := lookupRunArchiveReportProfile("engineer")
+	const reason, validity = "The evidence is connected to the symptom through the run", "Load generator statistics are missing"
+	onset := formatReportDateTime(*view.Hypotheses[0].Onset) + " ± 10 s"
+	contains := func(format, body string, wants ...string) {
+		t.Helper()
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %q", format, want)
+			}
+		}
+		if strings.Contains(body, rca.RuleGeneratorStatsMissing) {
+			t.Errorf("%s prints the validity code", format)
+		}
+	}
+
+	html, err := renderRunArchiveHTMLReportWithAnnotations(report, "engineer", nil, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains("html", rcaSectionHTML(t, string(html), "rca"), onset, reason, validity)
+	contains("pdf", pdfASCIIText(strings.Join(buildRunArchiveReportPDFLines(report, profile, nil, manifest), " ")), "Onset: "+strings.ReplaceAll(onset, "±", "+/-"), "Confidence: "+reason, validity)
+
+	parts := func(name string, body []byte, prefix string) string {
+		t.Helper()
+		archive, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var text strings.Builder
+		for _, file := range archive.File {
+			if strings.HasPrefix(file.Name, prefix) && strings.HasSuffix(file.Name, ".xml") {
+				text.Write(readDOCXTestPart(t, archive, file.Name))
+			}
+		}
+		if text.Len() == 0 {
+			t.Fatalf("%s has no %s parts", name, prefix)
+		}
+		return text.String()
+	}
+	var docx, pptx bytes.Buffer
+	if err := writeRunArchiveReportDOCXForProfile(report, &docx, profile, nil, manifest); err != nil {
+		t.Fatal(err)
+	}
+	contains("docx", parts("docx", docx.Bytes(), "word/document"), onset, reason, validity)
+	if err := writeReportPPTX(report, &pptx, profile, nil, manifest); err != nil {
+		t.Fatal(err)
+	}
+	contains("pptx", parts("pptx", pptx.Bytes(), "ppt/slides/"), formatReportDateTime(*view.Hypotheses[0].Onset), "10,000", reason)
+	// A card shows what fits; the speaker notes hold the whole hypothesis.
+	if notes := parts("pptx notes", pptx.Bytes(), "ppt/notesSlides/"); !strings.Contains(notes, "builtin:service.cpu.time/11") {
+		t.Error("the speaker notes cut the hypothesis's evidence")
+	}
+	// Each of many hypotheses keeps its own card.
+	many := *report
+	manyView := view
+	manyView.Hypotheses = nil
+	for rank := range 5 {
+		h := view.Hypotheses[0]
+		h.Rank, h.Title = rank+1, fmt.Sprint("Cause ", rank+1)
+		h.Reasons = []string{fmt.Sprint("Reason ", rank+1)}
+		h.Detail, h.Competing, h.Limitations, h.Contradicting = fmt.Sprint("Detail ", rank), []string{fmt.Sprint("Other ", rank)}, []string{fmt.Sprint("Limit ", rank)}, []string{fmt.Sprint("Against ", rank)}
+		h.Explains, h.Chain, h.Evidence, h.Falsification = []string{fmt.Sprint("Symptom ", rank)}, []string{fmt.Sprint("Step ", rank)}, []string{fmt.Sprint("Locator ", rank)}, fmt.Sprint("Check ", rank)
+		manyView.Hypotheses = append(manyView.Hypotheses, h)
+	}
+	many.RootCauseView = &manyView
+	pptx.Reset()
+	if err := writeReportPPTX(&many, &pptx, profile, nil, manifest); err != nil {
+		t.Fatal(err)
+	}
+	contains("pptx with many hypotheses", parts("pptx", pptx.Bytes(), "ppt/slides/"), formatReportDateTime(*view.Hypotheses[0].Onset), "Reason 1", "Reason 5")
+	// The notes of a hypothesis go with the slide that shows its card.
+	block := pptxBlock{Title: "Root cause", Findings: make([]pptxFinding, 20)}
+	for i := range block.Findings {
+		block.Findings[i] = pptxFinding{Title: fmt.Sprint("Cause ", i), Notes: []string{fmt.Sprint("Whole ", i)}}
+	}
+	for _, slide := range pptxSlidesForBlock(block) {
+		for i, finding := range slide.Findings {
+			if len(slide.Notes) != len(slide.Findings) || slide.Notes[i] != finding.Notes[0] {
+				t.Fatalf("slide notes %v for %d cards", slide.Notes, len(slide.Findings))
+			}
+		}
+	}
+
+	light, _, err := renderLightDashboardHTML(report, profile, nil, manifest, lightDashboardRenderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := extractLightDashboardJSON(t, light).RootCause.Hypotheses; rows[0].Onset != onset || !strings.HasPrefix(rows[0].Reasons[0], reason) {
+		t.Errorf("light html hypothesis %+v", rows[0])
+	}
+	contains("light html script", string(light), "'Onset: ' + hy.onset", "hy.reasons.join")
+
+	var flat bytes.Buffer
+	if err := writeRunArchiveReportCSVWithProfileAndAnnotations(report, &flat, "engineer", nil, manifest); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(&flat).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metrics []string
+	values := map[string]string{}
+	for _, row := range rows {
+		if row[0] == "rca" && row[1] == "hypothesis_1" {
+			metrics = append(metrics, row[2])
+			values[row[2]] = row[3]
+		}
+	}
+	added := []string{"onset", "onset_uncertainty_ms", "window_end", "confidence_reasons"}
+	if len(metrics) < 4 || !slices.Equal(metrics[len(metrics)-4:], added) {
+		t.Errorf("csv measures %v", metrics)
+	}
+	if values["onset"] != "2026-10-05T12:03:20Z" || values["onset_uncertainty_ms"] != "10000" || values["window_end"] != "2026-10-05T12:07:20Z" || !strings.HasPrefix(values["confidence_reasons"], reason) {
+		t.Errorf("csv values %v", values)
+	}
+
+	var bundle bytes.Buffer
+	if err := writeRunArchiveAnalysisBundle(report, &bundle, "engineer", nil, manifest); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(bundle.Bytes()), int64(bundle.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := csv.NewReader(bytes.NewReader(readDOCXTestPart(t, archive, "root_cause_hypotheses.csv"))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(table[0]); !slices.Equal(table[0][n-5:], append([]string{"falsification"}, added...)) ||
+		!slices.Equal(table[1][n-4:n-1], []string{"2026-10-05T12:03:20Z", "10000", "2026-10-05T12:07:20Z"}) || !strings.HasPrefix(table[1][n-1], reason) {
+		t.Errorf("analysis zip %v", table)
+	}
+}
+
+// TestRCANotificationLinksAreAbsoluteWithAPublicURL: both root-cause events
+// link the run's root cause at the controller's public address, whole in a
+// CloudEvent too, and say the validity reason in words.
+func TestRCANotificationLinksAreAbsoluteWithAPublicURL(t *testing.T) {
+	const testID, analysisID = "0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+	assessment := reportOnsetTestAssessment()
+	assessment.Hypotheses[0].ID = "hypothesis-0123456789abcdef"
+	path := "/" + rcaReportLink(testID, analysisID, "hypothesis-0123456789abcdef")
+	event := func() NotificationEvent {
+		return rcaAnalysisCompletedEvent(&storage.RCAAnalysis{ID: analysisID, TestID: testID, Revision: 1}, assessment)
+	}
+	t.Setenv("APEXLOAD_PUBLIC_URL", "")
+	if conditions := event().Conditions; !slices.Contains(conditions, "report:"+path) {
+		t.Fatalf("without a public URL: %v", conditions)
+	}
+	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apex-load.performance.example.com/")
+	want := "report:https://apex-load.performance.example.com" + path
+	completed := event()
+	if !slices.Contains(completed.Conditions, want) {
+		t.Fatalf("with a public URL: %v", completed.Conditions)
+	}
+	if sent := buildCloudEventNotificationPayload(NotificationWebhookSettings{}, completed).Data.Event.Conditions; !slices.Contains(sent, want) {
+		t.Fatalf("cloud event conditions %v", sent)
+	}
+
+	server, _ := rcaTestServer(t)
+	received := notificationCapture(t, server, notificationEventRunValidity)
+	server.archiveReadCaches().reports.deleteTest("rca-run")
+	if _, err := server.archiveReadCaches().reports.getOrLoad(runArchiveReportCacheKey(server.runner.archives["rca-run"]), func() (*RunArchiveReport, error) {
+		return &RunArchiveReport{Validity: &rca.Validity{Verdict: rca.ValidityInvalid, Reasons: []string{rca.RuleGeneratorOOMKill}}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { server.archiveReadCaches().reports.deleteTest("rca-run") })
+	server.notifyRunValidity("rca-run")
+	text := fmt.Sprint(expectNotification(t, received))
+	for _, want := range []string{"report:https://apex-load.performance.example.com/#/report/rca-run?section=diagnostics",
+		"run validity invalid: A load generator container was OOM-killed", "reason:" + rca.RuleGeneratorOOMKill} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the validity announcement lacks %q: %s", want, text)
+		}
+	}
+}
+
+// TestRCASentenceSaysReasonCodesInWords: the engine lists an invalid run's
+// reason codes inside a phrase.
+func TestRCASentenceSaysReasonCodesInWords(t *testing.T) {
+	const phrase = "the run is invalid (dropped_results, generator_oom_kill), so its symptoms may come from the load generators"
+	const want = "he run is invalid (results were dropped; a load generator container was OOM-killed), so its symptoms may come from the load generators"
+	if got := rcaSentence(phrase); got != "T"+want {
+		t.Errorf("reason %q", got)
+	}
+	if got := rcaLimitationText(rca.Limitation{Code: "validity_caps_confidence", Detail: phrase}); got != "Validity caps confidence: t"+want {
+		t.Errorf("limitation %q", got)
+	}
+	if got := rcaSentence("the run is invalid (), so"); got != "The run is invalid (), so" {
+		t.Errorf("no codes %q", got)
+	}
+}
+
+// TestCIValidityGateErrorNamesItsReasonsInWords: the error is prose, the
+// reasons beside it stay codes.
+func TestCIValidityGateErrorNamesItsReasonsInWords(t *testing.T) {
+	response := &ciRunResponse{Status: "COMPLETE", ResultsPresent: true,
+		Validity: &ciRunValidity{Verdict: rca.ValidityInvalid, Reasons: []string{rca.RuleDroppedResults, rca.RuleShedArrivals}}}
+	finalizeCIRunOutcome(response, ciRunMetadata{ValidityGate: ciValidityGateInvalid})
+	if response.Outcome != "run_invalid" || !strings.HasSuffix(response.Error, "fails: Results were dropped; The open model shed arrivals") {
+		t.Fatalf("%s: %s", response.Outcome, response.Error)
+	}
+	if !slices.Equal(response.Validity.Reasons, []string{rca.RuleDroppedResults, rca.RuleShedArrivals}) {
+		t.Fatalf("reasons %v", response.Validity.Reasons)
+	}
+}

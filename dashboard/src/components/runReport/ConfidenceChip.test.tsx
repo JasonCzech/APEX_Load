@@ -21,7 +21,7 @@ describe('confidenceSummary levels', () => {
     ['review: coverage below 100%', report({ completeness: { score_pct: 85, status: 'needs_review', findings: [{ dimension: 'telemetry_gaps', severity: 'warning', penalty: 15, message: 'Interval summaries do not include telemetry health samples.' }] } }), 'review'],
     ['review: full coverage with a telemetry warning', report({ completeness: { score_pct: 100, status: 'complete' }, manifest: { telemetry_validity_findings: [telemetryFinding] } }), 'review'],
     ['review: a failed telemetry acceptance is a telemetry warning', report({ completeness: { score_pct: 100, status: 'complete' }, telemetry_acceptance: { outcome: 'fail', mode: 'advisory', criteria: [], reasons: ['loss above 1%'] } }), 'review'],
-    ['review: a suspect run', report({ completeness: { score_pct: 100, status: 'complete' }, validity: { verdict: 'suspect', reasons: ['generator CPU saturated'], rules_version: '1', windows: [], limitations: [] } }), 'review'],
+    ['review: a suspect run', report({ completeness: { score_pct: 100, status: 'complete' }, validity: { verdict: 'suspect', reasons: ['generator_cpu', 'data_exhausted'], rules_version: '1', windows: [], limitations: [] } }), 'review'],
     ['review: no score recorded', report({}), 'review'],
     ['review: exactly 70%', report({ completeness: { score_pct: 70, status: 'incomplete', findings: [] } }), 'review'],
     ['low: below 70%', report({ completeness: { score_pct: 69, status: 'incomplete', findings: [] } }), 'low'],
@@ -50,7 +50,7 @@ describe('confidenceSummary items', () => {
     const summary = confidenceSummary(report({
       completeness: { score_pct: 60, status: 'incomplete', findings },
       manifest: { telemetry_validity_findings: [telemetryFinding] },
-      validity: { verdict: 'suspect', reasons: ['generator CPU saturated'], rules_version: '1', windows: [], limitations: [] },
+      validity: { verdict: 'suspect', reasons: ['generator_cpu', 'data_exhausted'], rules_version: '1', windows: [], limitations: [] },
     }))
     expect(summary.items.slice(0, findings.length).map(item => item.detail)).toEqual(findings.map(finding => finding.message))
     expect(summary.items).toEqual([
@@ -58,7 +58,7 @@ describe('confidenceSummary items', () => {
       { label: 'Run error', penaltyPct: 25, detail: findings[1].message, target: 'evidence' },
       { label: 'Redaction', detail: findings[2].message, target: 'evidence' },
       { label: 'Telemetry', detail: telemetryFinding.summary, target: 'evidence' },
-      { label: 'Run validity', detail: 'Suspect run: generator CPU saturated.', target: 'diagnostics' },
+      { label: 'Run validity', detail: 'Suspect run: A load generator held high CPU; Test data ran out.', target: 'diagnostics' },
     ])
     expect(summary).toMatchObject({ level: 'low', scorePct: 60, telemetryWarnings: 1, breakdownMissing: false })
   })

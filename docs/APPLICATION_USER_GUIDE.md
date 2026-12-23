@@ -2193,10 +2193,12 @@ opens its hypothesis, and error patterns name the hypotheses they overlap.
 **Acting on a hypothesis.** Editors can **Re-analyze** (optionally capturing
 evidence afresh, or against the baseline open in **Compare**; **Baseline
 Comparison** offers the same), **Record as finding** (adds it to the current
-audience's report findings with where it came from), **Annotate timeline** (adds
+audience's report findings with where it came from; severity is info on an
+invalid run, major when acceptance was breached, otherwise minor), **Annotate timeline** (adds
 a run annotation at its earliest symptom) or **Add test note** (opens a note
 drafted from it with its link). **Copy link** copies a link that reopens the
 same analysis, hypothesis and window for anyone with access to the project.
+While an analysis is queued or running, editors can **Cancel analysis**.
 
 **Notifications and CI.** Notification routes can subscribe to *Root-cause
 analysis completed* and *Run validity suspect or invalid*. CI runs report the

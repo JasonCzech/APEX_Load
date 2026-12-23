@@ -1,7 +1,7 @@
 import type { RunArchiveReport, TestSummary } from '../types'
 import { formatDateTime } from '../utils/dateTime'
 import { liveRunErrorPercent } from '../utils/liveErrorRate'
-import { rcaSummaryLine } from './rca/rcaModel'
+import { rcaSummaryLine, rcaValidityReasonLabel } from './rca/rcaModel'
 
 export type AcceptanceState = 'Pass' | 'Fail' | 'Inconclusive' | 'Not assessed' | 'Unavailable' | 'Loading'
 export type DashboardReports = Record<string, RunArchiveReport | null>
@@ -126,7 +126,7 @@ export function buildDashboardAttention(
     const presented = summary?.presented === true
     if (validity === 'invalid' || validity === 'suspect') {
       items.push({ id: `rca-${validity}:${test.id}`, tone: validity === 'invalid' ? 'danger' : 'warning', title: `${test.name} run ${validity}`,
-        detail: report?.validity?.reasons?.[0] || 'The load generators or telemetry could not carry the reported load.', testId: test.id,
+        detail: rcaValidityReasonLabel(report?.validity?.reasons?.[0] || '') || 'The load generators or telemetry could not carry the reported load.', testId: test.id,
         ...(presented ? { destination: 'root-cause' as const, rootCause: { analysis: summary?.analysis_id } } : {}) })
     }
     if (presented && summary?.outcome === 'supported' && summary.top_hypothesis) {

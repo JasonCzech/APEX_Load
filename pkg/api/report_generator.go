@@ -224,6 +224,7 @@ var profileHTMLFuncMap = template.FuncMap{
 	"telemetryExclusion": telemetryExclusionText,
 	"telemetryLabel":     telemetryReportLabel,
 	"rootCauseOutcome":   rcaHumanize,
+	"validityReason":     rcaValidityReasonText,
 	"sub":                func(a, b int) int { return a - b },
 	"sevPill": func(severity string) string {
 		if strings.EqualFold(severity, "major") {

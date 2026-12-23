@@ -10,7 +10,7 @@ export function rcaTestAssessment(): RcaAssessment {
     revision: 2,
     inputs: { archive: 'sha256:archive', evidence_revision: 1, engine: 'apexload.rca.engine.v2+test', signature_set: 'signatures.v1' },
     acceptance: { status: 'breached', details: ['Checkout p95 3,100 ms exceeds 2,000 ms'] },
-    validity: { rules_version: 'validity.v1', verdict: 'unknown', reasons: ['no load generator statistics were archived'], windows: [
+    validity: { rules_version: 'validity.v1', verdict: 'unknown', reasons: ['generator_stats_missing'], windows: [
       { start: '2026-10-05T12:04:30Z', end: '2026-10-05T12:04:40Z', verdict: 'suspect', findings: [{ rule: 'generator_cpu', generator: 'gen-1', value: 92, threshold: 85 }] },
       { start: '2026-10-05T12:04:40Z', end: '2026-10-05T12:04:50Z', verdict: 'valid', findings: [] },
     ], limitations: null as never },
@@ -79,7 +79,7 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
   return {
     source: 'v2', schema_version: 'apexload.root_cause.v2', analysis_id: 'rca-1', revision: 2, engine: 'apexload.rca.engine.v2+test',
     outcome: 'supported', summary: 'Resource pressure is the leading hypothesis for Checkout · p95 latency (medium confidence).',
-    validity: 'unknown', validity_reasons: ['no load generator statistics were archived'], acceptance: 'breached',
+    validity: 'unknown', validity_reasons: ['generator_stats_missing'], acceptance: 'breached',
     hypotheses: [
       { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', explains: ['Checkout · p95 latency'],
         chain: ['builtin:service.cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency'], competing: ['Garbage collection'],
