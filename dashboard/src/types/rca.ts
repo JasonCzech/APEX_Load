@@ -25,6 +25,11 @@ export interface RcaEvidenceRef {
   kind: string
   locator: string
   digest?: string
+  // A provider_event also names the monitor source that recorded it, its
+  // title and the provider's page about it.
+  source?: string
+  title?: string
+  link?: string
 }
 
 export interface RcaAnomaly {

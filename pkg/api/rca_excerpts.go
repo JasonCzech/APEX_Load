@@ -68,6 +68,10 @@ func rcaEvidenceExcerpts(a *rca.Assessment, series []rca.Series) []RCAEvidenceEx
 			points, sampled = sampleExcerptPoints(points, maxRCAExcerptPoints), true
 		}
 		for _, ref := range anomaly.Evidence {
+			if ref.Kind == rca.EvidenceProviderEvent {
+				// The event says it all; the window's excerpt has the counts.
+				continue
+			}
 			out = append(out, RCAEvidenceExcerpt{
 				RefID: ref.ID, AnomalyID: anomaly.ID, Series: anomaly.Series, Unit: s.Unit, Locator: ref.Locator,
 				Points: append([]RCAExcerptPoint{}, points...), Sampled: sampled,

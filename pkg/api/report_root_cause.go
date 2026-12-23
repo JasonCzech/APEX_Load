@@ -560,10 +560,10 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		}
 		out.Chain = rcaChainLines(h.Chain, anomalies, label)
 		for _, ref := range h.Contradicting {
-			out.Contradicting = append(out.Contradicting, ref.Locator)
+			out.Contradicting = append(out.Contradicting, rcaEvidenceText(ref))
 		}
 		for _, ref := range h.Supporting {
-			out.Evidence = append(out.Evidence, ref.Locator)
+			out.Evidence = append(out.Evidence, rcaEvidenceText(ref))
 		}
 		for _, name := range h.Competing {
 			out.Competing = append(out.Competing, rcaSignatureTitle(name))
@@ -673,6 +673,16 @@ func rcaAssessmentSummary(a *rca.Assessment, label func(string) string) string {
 	return fmt.Sprintf("%s is the leading hypothesis%s (%s confidence).", rcaSignatureTitle(top.Signature), subject, top.Confidence)
 }
 
+// rcaEvidenceText names a piece of evidence: a provider's event by its title,
+// anything else by where it is archived. The dashboard's rcaEvidenceLabel does
+// the same.
+func rcaEvidenceText(ref rca.EvidenceRef) string {
+	if ref.Kind == rca.EvidenceProviderEvent && ref.Title != "" {
+		return ref.Title + " (event of " + firstNonEmpty(ref.Source, "a monitor source") + ")"
+	}
+	return ref.Locator
+}
+
 var rcaSignatureTitles = map[string]string{
 	"cold_start":          "Cold start",
 	"consumer_lag":        "Consumer lag",
@@ -685,6 +695,7 @@ var rcaSignatureTitles = map[string]string{
 	"garbage_collection":  "Garbage collection",
 	"network_phase":       "Network phase delay",
 	"pool_exhaustion":     "Pool exhaustion",
+	"provider_event":      "Provider event",
 	"rebalance":           "Consumer rebalance",
 	"resource_pressure":   "Resource pressure",
 	"retries":             "Retries",
@@ -714,10 +725,18 @@ var rcaMetricTitles = map[string]string{
 	"response_bytes":      "response size",
 	"fallback_rate":       "HTTP version fallbacks",
 	"new_connection_rate": "new connections",
+	"problem":             "problems",
+	"alert":               "firing alerts",
+	"alert_pending":       "pending alerts",
+	"target_down":         "targets down",
+	"change_event":        "changes",
+	"event":               "events",
+	"error_log":           "error logs",
 }
 
 // rcaSeriesTitle names a series ID (transaction/<name>/<metric>,
-// action/<name>/<metric>, dependency/<label>/<metric> or
+// action/<name>/<metric>, dependency/<label>/<metric>,
+// event/<source>/<entity>/<kind> or
 // monitor/<provider>/<source>/<metric>/<digest>) for people, as the
 // dashboard's rcaSeriesLabel does.
 func rcaSeriesTitle(id string) string {
@@ -733,6 +752,10 @@ func rcaSeriesTitle(id string) string {
 		return id
 	}
 	metric := parts[len(parts)-1]
+	if parts[0] == rca.SeriesEvent && len(parts) >= 4 {
+		// event/<source>/<entity>/<kind>
+		parts = append([]string{parts[0]}, parts[2:]...)
+	}
 	// transaction/<name>/errors/<class>: one kind of a transaction's failures.
 	if title, ok := rcaErrorClassTitles[metric]; ok && len(parts) >= 4 && parts[len(parts)-2] == "errors" && (parts[0] == rca.NodeTransaction || parts[0] == rca.NodeAction) {
 		return strings.Join(parts[1:len(parts)-2], "/") + " · " + title

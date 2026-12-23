@@ -827,11 +827,13 @@ func trimRCAYieldingSeries(series []rca.Series, limit int) (kept, dropped []rca.
 
 // rcaYieldedLimitations say which series gave way within the series budget.
 func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
-	joint, dependencies, actions, failures := 0, 0, 0, 0
+	joint, dependencies, actions, failures, events := 0, 0, 0, 0, 0
 	for _, s := range dropped {
 		switch {
 		case strings.HasPrefix(s.ID, rca.SeriesJointPrefix):
 			joint++
+		case s.Kind == rca.SeriesEvent:
+			events++
 		case strings.HasPrefix(s.ID, rca.NodeDependency+"/"):
 			dependencies++
 		case s.Evidence.Kind == "archive_row":
@@ -846,6 +848,9 @@ func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
 	}
 	if dependencies > 0 {
 		out = append(out, rca.Limitation{Code: limitationDependencyDetailCut, Detail: fmt.Sprintf("%d dependency detail series (total time, throughput, protocol fallbacks, new connections) gave way within the series budget", dependencies)})
+	}
+	if events > 0 {
+		out = append(out, rca.Limitation{Code: limitationProviderEventsCut, Detail: fmt.Sprintf("%d series of pending alerts gave way within the series budget", events)})
 	}
 	if failures > 0 {
 		out = append(out, rca.Limitation{Code: limitationErrorClassSeriesCut, Detail: fmt.Sprintf("%d series of kinds of failure and of successful requests gave way within the series budget", failures)})

@@ -36118,6 +36118,10 @@ export interface operations {
                   "cusum_k": number;
                   "error_rate_floor_pct": number;
                   "event_floor": number;
+                  "event_min_count": number;
+                  "event_noise_margin": number;
+                  "event_noise_sigmas": number;
+                  "event_surge": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -94438,6 +94442,10 @@ export interface operations {
                   "cusum_k": number;
                   "error_rate_floor_pct": number;
                   "event_floor": number;
+                  "event_min_count": number;
+                  "event_noise_margin": number;
+                  "event_noise_sigmas": number;
+                  "event_surge": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -94936,6 +94944,10 @@ export interface operations {
                   "cusum_k": number;
                   "error_rate_floor_pct": number;
                   "event_floor": number;
+                  "event_min_count": number;
+                  "event_noise_margin": number;
+                  "event_noise_sigmas": number;
+                  "event_surge": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -95446,6 +95458,10 @@ export interface operations {
                   "cusum_k": number;
                   "error_rate_floor_pct": number;
                   "event_floor": number;
+                  "event_min_count": number;
+                  "event_noise_margin": number;
+                  "event_noise_sigmas": number;
+                  "event_surge": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;

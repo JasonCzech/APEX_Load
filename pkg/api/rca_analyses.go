@@ -80,7 +80,9 @@ const (
 // actions are read as detail, and each transaction's steps are counted. What
 // transactions failed with, and the latency of their successes, are detail too.
 // Dependencies also give the retries, throttling, response sizes, protocol
-// fallbacks and new connections the run's requests saw.
+// fallbacks and new connections the run's requests saw. The providers'
+// archived problems, changes, alerts, targets down and error logs become event
+// series, and their archive is part of the input digest.
 const rcaArchiveAdapterVersion = "archive.14"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -292,7 +294,7 @@ func rcaEvidenceDigest(manifest *RunArchiveManifest) (string, error) {
 	read.BrowserHARArtifacts, read.BrowserHARIncomplete, read.BrowserHAROmitted = nil, false, nil
 	read.BrowserInteractionsFile, read.BrowserInteractionRecordCount, read.BrowserInteractionsIncomplete, read.BrowserInteractionsDropped, read.BrowserInteractionsArtifact = "", 0, false, 0, nil
 	inputs := map[string]bool{}
-	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {
+	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.MonitorDiagnosticsFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {
 		if strings.TrimSpace(name) != "" {
 			inputs[name] = true
 		}
@@ -1199,6 +1201,13 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	}); err != nil {
 		return nil, nil, readErr(err)
 	}
+	// So are the provider's problems, alerts and error logs.
+	observations := newGraphObservationCollector()
+	events, eventLimitations, err := readProviderEvents(readCtx, record, manifest, summaries,
+		archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(manifest.Provenance.Workload)), observations.observe)
+	if err != nil {
+		return nil, nil, readErr(err)
+	}
 	// The baseline run's archive is read now too, for the same reason: a
 	// slow download or a long pass over its rows is the archive's size, not
 	// the analysis. What it could not read, the comparison reports.
@@ -1234,9 +1243,19 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		Steps:      rows.steps.evidence(),
 		Errors:     rows.errors.evidence(),
 	}
-	observations := newGraphObservationCollector()
 	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows); err != nil {
 		return nil, nil, err
+	}
+	// What the providers recorded as happening joins as event series.
+	if events != nil {
+		limit := -1
+		if budget.MaxSeries > 0 {
+			limit = max(0, budget.MaxSeries-rcaPrimarySeries(input.Detection.Series))
+		}
+		series, limitations := events.series(limit)
+		eventLimitations = append(eventLimitations, limitations...)
+		input.Detection.Series = append(input.Detection.Series, series...)
+		input.Detection.Limitations = append(input.Detection.Limitations, eventLimitations...)
 	}
 	// Associated analysis datasets join as imported series, at the revisions
 	// the evidence froze, within what the series budget leaves.
@@ -1287,6 +1306,9 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	}
 	input.Graph = archiveGraphInput(manifest, calls, observations, evidence.Mappings)
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
+	if events != nil {
+		input.Coverage = append(input.Coverage, events.coverage(eventLimitations))
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -1350,13 +1372,15 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		intervalStatus = rca.CoverageMissing
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "intervals", Status: intervalStatus, Detail: fmt.Sprintf("%d intervals", len(validity.Intervals))})
-	transactions, dependencies, providers, imported, joint, documents, devices, details := 0, 0, 0, 0, 0, 0, 0, 0
+	transactions, dependencies, providers, imported, joint, documents, devices, events, details := 0, 0, 0, 0, 0, 0, 0, 0, 0
 	for _, series := range detection.Series {
 		switch {
 		case series.Role == rca.RoleDetail:
 			details++
 		case series.Kind == rca.SeriesDevice:
 			devices++
+		case series.Kind == rca.SeriesEvent:
+			events++
 		case series.Kind == rca.SeriesProvider:
 			providers++
 		case series.Kind == rca.SeriesImported:
@@ -1387,6 +1411,9 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	}
 	if devices > 0 {
 		seriesDetail += fmt.Sprintf(", %d device crash series", devices)
+	}
+	if events > 0 {
+		seriesDetail += fmt.Sprintf(", %d event series", events)
 	}
 	if details > 0 {
 		seriesDetail += fmt.Sprintf(", %d detail series", details)
@@ -1619,6 +1646,8 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 // coverage partial.
 var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, rca.LimitationSeriesCoarsened: true,
 	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true,
+	// The provider_events row says these.
+	limitationProviderEventsCut: true, limitationProviderEventSample: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true}
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they

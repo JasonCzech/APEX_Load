@@ -1,0 +1,151 @@
+package rca
+
+import (
+	"math"
+	"math/rand"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+)
+
+// eventSeries is a provider's events per bucket on one service.
+func eventSeries(kind, rule string, node string, counts []float64) Series {
+	s := detectSeries("event/observability/"+node+"/"+kind, counts)
+	s.Kind, s.Events, s.Measures, s.Unit, s.Role = SeriesEvent, rule, signatures.KindProviderEvent, SeriesUnitEvents, RoleCause
+	s.Evidence = EvidenceRef{Kind: "monitor_diagnostics", Locator: "monitor_diagnostics.v1.jsonl#" + kind}
+	s.Nodes = []string{EntityNodeID("dynatrace", node)}
+	return s
+}
+
+// rareEvents counts one event in each bucket given.
+func rareEvents(node string, n int, at ...int) Series {
+	counts := make([]float64, n)
+	for _, i := range at {
+		counts[i]++
+	}
+	s := eventSeries("problem", EventsRare, node, counts)
+	for _, i := range at {
+		s.Records = append(s.Records, SeriesEventRecord{At: detectStart.Add(time.Duration(i)*detectBucket + time.Second), Ref: EvidenceRef{ID: "ref", Kind: EvidenceProviderEvent, Locator: "x", Source: "observability", Title: "Failure rate increase"}})
+	}
+	return s
+}
+
+func poisson(rng *rand.Rand, mean float64) float64 {
+	limit, product, n := math.Exp(-mean), rng.Float64(), 0
+	for product > limit {
+		product *= rng.Float64()
+		n++
+	}
+	return float64(n)
+}
+
+// Eight hours of steady error logs, whatever their rate, are no onset; a burst
+// of them is one, from its first bucket.
+func TestNoisyEventsNeedMoreThanTheUsual(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	const n = 2880
+	for _, rate := range []float64{0, .05, .3, 1, 3, 10, 60} {
+		quiet, found := 0, 0
+		for range 20 {
+			counts := make([]float64, n)
+			for i := range counts {
+				counts[i] = poisson(rng, rate)
+			}
+			steady, _, _ := detect(t, DetectionInput{Levels: oneLevel(n), Series: []Series{eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)}})
+			quiet += len(steady)
+			for i := 2000; i < 2010; i++ {
+				counts[i] += 6*math.Sqrt(rate) + 12
+			}
+			burst, _, _ := detect(t, DetectionInput{Levels: oneLevel(n), Series: []Series{eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)}})
+			if slices.ContainsFunc(burst, func(a Anomaly) bool { return bucketOf(a.Onset) == 2000 && a.Recovered && a.Effect > 60 }) {
+				found++
+			}
+		}
+		if quiet > 1 || found < 19 {
+			t.Errorf("rate %v: %d onsets in 20 steady runs, the burst found in %d", rate, quiet, found)
+		}
+	}
+}
+
+// A problem is an onset, also one raised while the load ramped to the level;
+// a series that raises them all the time tells nothing new.
+func TestRareProviderEvents(t *testing.T) {
+	levels := []LoadLevel{{Start: detectStart.Add(30 * detectBucket), End: detectStart.Add(100 * detectBucket), VUsers: 10}, {Start: detectStart.Add(120 * detectBucket), End: detectStart.Add(400 * detectBucket), VUsers: 20}}
+	anomalies, _, _ := detect(t, DetectionInput{Levels: levels, Series: []Series{rareEvents("SERVICE-1", 400, 110, 300)}})
+	if len(anomalies) != 2 || bucketOf(anomalies[0].Onset) != 110 || bucketOf(anomalies[1].Onset) != 300 {
+		t.Fatalf("%+v", anomalies)
+	}
+	if e := anomalies[0].Evidence; len(e) != 2 || e[1].Kind != EvidenceProviderEvent || e[1].Title == "" {
+		t.Fatalf("%+v", e)
+	}
+	var every []int
+	for i := 0; i < 400; i += 20 {
+		every = append(every, i)
+	}
+	anomalies, _, _ = detect(t, DetectionInput{Levels: levels, Series: []Series{rareEvents("SERVICE-1", 400, every...)}})
+	if len(anomalies) > 3 || bucketOf(anomalies[len(anomalies)-1].Onset) > 60 {
+		t.Fatalf("events every 200 s stay news: %+v", anomalies)
+	}
+}
+
+// eventHypotheses judges the checkout fixture, whose latency rises at 10
+// minutes, beside provider events.
+func eventHypotheses(t *testing.T, withCPU bool, events ...Series) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
+	t.Helper()
+	anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
+	if !withCPU {
+		anomalies, series = anomalies[:1], series[:1]
+	}
+	found, _, _ := detect(t, DetectionInput{Levels: oneLevel(200), Series: events})
+	series = append(series, events...)
+	return hypothesize(append(anomalies, found...), series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil)
+}
+
+func TestProviderEventHypothesis(t *testing.T) {
+	// A problem on the service two minutes before the symptom leads it, at
+	// most at medium.
+	hypotheses, _, outcome, _ := eventHypotheses(t, false, rareEvents("SERVICE-1", 200, 48))
+	h := hypothesisFor(hypotheses, "provider_event")
+	if outcome != OutcomeSupported || h == nil || h.Confidence != ConfidenceMedium || !slices.ContainsFunc(h.Supporting, func(e EvidenceRef) bool { return e.Kind == EvidenceProviderEvent }) {
+		t.Fatalf("%s %+v", outcome, hypotheses)
+	}
+	for name, at := range map[string]int{"open long before": 12, "raised by the slowdown": 70} {
+		if hypotheses, _, _, _ := eventHypotheses(t, false, rareEvents("SERVICE-1", 200, at)); len(hypotheses) != 0 {
+			t.Errorf("%s: %+v", name, hypotheses)
+		}
+	}
+	// On something else it is said, not blamed, and leaves the outcome
+	// without evidence.
+	hypotheses, _, outcome, limitations := eventHypotheses(t, false, rareEvents("SERVICE-9", 200, 48))
+	if len(hypotheses) != 0 || outcome != OutcomeInsufficientEvidence || !hasLimitation(limitations, LimitationProviderEventsUnconnected) {
+		t.Fatalf("%s %+v %+v", outcome, hypotheses, limitations)
+	}
+	// So is a service whose provider recorded nothing.
+	if hypotheses, _, outcome, _ := eventHypotheses(t, false, rareEvents("SERVICE-1", 200)); len(hypotheses) != 0 || outcome != OutcomeInsufficientEvidence {
+		t.Fatalf("%s %+v", outcome, hypotheses)
+	}
+}
+
+// A problem on the service whose CPU rose supports resource pressure instead
+// of competing with it.
+func TestProviderEventSupportsAMetricOnItsEntity(t *testing.T) {
+	alone, _, _, _ := eventHypotheses(t, true)
+	hypotheses, verdicts, _, _ := eventHypotheses(t, true, rareEvents("SERVICE-1", 200, 48))
+	h, before := hypothesisFor(hypotheses, "resource_pressure"), hypothesisFor(alone, "resource_pressure")
+	if len(hypotheses) != 1 || h == nil || h.Score != before.Score+bonusProviderEvent || h.Confidence != before.Confidence || len(h.Competing) != 0 ||
+		!strings.Contains(strings.Join(h.ConfidenceReasons, " "), "also recorded") {
+		t.Fatalf("%+v", hypotheses)
+	}
+	for _, v := range verdicts[0].Signatures {
+		if v.Signature == "provider_event" && v.HypothesisID != h.ID {
+			t.Fatalf("%+v", v)
+		}
+	}
+	// A problem on another connected entity still competes.
+	if hypotheses, _, _, _ = eventHypotheses(t, true, rareEvents("SERVICE-9", 200, 48)); len(hypotheses) != 1 || hypotheses[0].Score != before.Score {
+		t.Fatalf("%+v", hypotheses)
+	}
+}

@@ -12,7 +12,9 @@ import "time"
 // instead of only their start, and marks what it did not judge.
 // detect.v6 judges detail series, which rank last for the series budget and
 // the anomaly cap, gives response sizes their own floors, and scales rates and
-// means of few requests by their sampling error (SamplingErrors).
+// means of few requests by their sampling error (SamplingErrors). It judges
+// every kind of discrete event by count: rare ones as device crashes were,
+// noisy ones against their usual number per bucket.
 const DetectParamsVersion = "detect.v6"
 
 // DetectParams are onset detection's starting values.
@@ -47,6 +49,16 @@ type DetectParams struct {
 	// device's app crashes per bucket): a burst's peak z is its largest
 	// count over EventFloor, so one crash scores 1/EventFloor.
 	EventFloor float64 `json:"event_floor"`
+	// A noisy event series (EventsNoisy: error logs) has an onset where its
+	// count per bucket passes the usual one by EventNoiseSigmas times the
+	// square root of that (or its robust spread, when larger) plus
+	// EventNoiseMargin, and is at least EventMinCount. Two buckets in a row
+	// confirm it, or one that passes by EventSurge times as much: over
+	// hours, chance alone passes the first in some single bucket.
+	EventNoiseSigmas float64 `json:"event_noise_sigmas"`
+	EventNoiseMargin float64 `json:"event_noise_margin"`
+	EventMinCount    float64 `json:"event_min_count"`
+	EventSurge       float64 `json:"event_surge"`
 	// Two-sided CUSUM on robust z-scores: K is the allowance, H the alarm.
 	K float64 `json:"cusum_k"`
 	H float64 `json:"cusum_h"`
@@ -86,6 +98,7 @@ type DetectParams struct {
 var DefaultDetectParams = DetectParams{
 	Version:  DetectParamsVersion,
 	MADScale: 1.4826, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, ScoreFloor: 0.01, SamplingErrors: 2, EventFloor: 0.1,
+	EventNoiseSigmas: 3, EventNoiseMargin: 1, EventMinCount: 5, EventSurge: 2,
 	K: 0.5, H: 5,
 	MinBaselineBuckets: 10, MinBaselineBucketsFloor: 5, MinBaselineSpan: 5 * time.Minute, MaxBaselineBuckets: 120,
 	ConfirmBuckets: 3, RecoveryBuckets: 3,

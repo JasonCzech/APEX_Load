@@ -57,7 +57,8 @@ func EngineVersion() string {
 		Browser    BrowserBaselineParams
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
-		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts},
+		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
+			eventHabitStretches, eventHabitMin, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows},
@@ -212,12 +213,17 @@ type ChainStep struct {
 
 // EvidenceRef points at the evidence a claim rests on. Kind is archive_row,
 // interval, monitor_series, imported_series, browser_document,
-// provider_diagnostic, exemplar or phase_event.
+// provider_diagnostic, provider_event, exemplar or phase_event.
 type EvidenceRef struct {
 	ID      string `json:"id"`
 	Kind    string `json:"kind"`
 	Locator string `json:"locator"`
 	Digest  string `json:"digest,omitempty"`
+	// Source, Title and Link describe a provider_event: the monitor source
+	// that recorded it, its scrubbed title and the provider's page about it.
+	Source string `json:"source,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Link   string `json:"link,omitempty"`
 }
 
 // Coverage says how much of one kind of evidence the assessment had.

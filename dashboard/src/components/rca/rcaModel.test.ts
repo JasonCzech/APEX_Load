@@ -8,6 +8,8 @@ import {
   parseRcaSeries,
   parseRcaWindow,
   rcaErrorPatterns,
+  rcaEvidenceLabel,
+  rcaEvidenceLink,
   rcaHypothesisAnomalies,
   rcaHypothesisWindow,
   rcaLoadSteps,
@@ -45,9 +47,18 @@ describe('rcaModel', () => {
     expect(rcaSeriesLabel('transaction/Checkout/errors/timeout')).toBe('Checkout · timeouts')
     expect(rcaSeriesLabel('transaction/Checkout/success_p95_ms')).toBe('Checkout · p95 latency of successes')
     expect(rcaSeriesLabel('dependency/http:pay/response_bytes')).toBe('http:pay · response size')
+    expect(rcaSeriesLabel('event/prom/checkout/target_down')).toBe('checkout · targets down')
     expect(rcaSeriesLabel('odd')).toBe('odd')
     expect(rcaSeriesPopulation('transaction/Checkout/p95_ms')).toEqual({ population: 'transaction', name: 'Checkout' })
     expect(rcaSeriesPopulation('dependency/http:api/dns_ms')).toBeNull()
+  })
+
+  it('names a provider event by its title and links only to web pages', () => {
+    const ref = { id: 'e', kind: 'provider_event', locator: 'monitor_diagnostics.v1.jsonl#id=1', source: 'prom', title: 'High latency', link: 'https://monitor.shop.local/alerts' }
+    expect(rcaEvidenceLabel(ref)).toBe('High latency (event of prom)')
+    expect(rcaEvidenceLink(ref)).toBe(ref.link)
+    expect(rcaEvidenceLink({ ...ref, link: 'javascript:alert(1)' })).toBeUndefined()
+    expect(rcaEvidenceLabel({ id: 'x', kind: 'interval', locator: 'interval_summaries.jsonl#x' })).toBe('interval_summaries.jsonl#x')
   })
 
   it('formats effects with their units and sign', () => {

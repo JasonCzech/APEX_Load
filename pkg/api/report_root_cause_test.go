@@ -79,6 +79,12 @@ func TestReportRootCauseFromV2(t *testing.T) {
 	if title := rcaSeriesTitle("transaction/Checkout/errors/timeout"); title != "Checkout · timeouts" {
 		t.Fatal(title)
 	}
+	if title := rcaSeriesTitle("event/prom/checkout/target_down"); title != "checkout · targets down" {
+		t.Errorf("event series %q", title)
+	}
+	if text := rcaEvidenceText(rca.EvidenceRef{Kind: rca.EvidenceProviderEvent, Title: "High latency", Source: "prom", Locator: "x"}); text != "High latency (event of prom)" {
+		t.Errorf("event evidence %q", text)
+	}
 	if title := rcaSeriesTitle("dependency/http:pay/response_bytes"); title != "http:pay · response size" {
 		t.Fatal(title)
 	}

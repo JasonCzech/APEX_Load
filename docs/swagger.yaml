@@ -584518,6 +584518,18 @@ paths:
                               event_floor:
                                 type: number
                                 format: double
+                              event_min_count:
+                                type: number
+                                format: double
+                              event_noise_margin:
+                                type: number
+                                format: double
+                              event_noise_sigmas:
+                                type: number
+                                format: double
+                              event_surge:
+                                type: number
+                                format: double
                               latency_floor_ms:
                                 type: number
                                 format: double
@@ -584585,6 +584597,10 @@ paths:
                               - cusum_k
                               - error_rate_floor_pct
                               - event_floor
+                              - event_min_count
+                              - event_noise_margin
+                              - event_noise_sigmas
+                              - event_surge
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -586116,6 +586132,18 @@ paths:
                               event_floor:
                                 type: number
                                 format: double
+                              event_min_count:
+                                type: number
+                                format: double
+                              event_noise_margin:
+                                type: number
+                                format: double
+                              event_noise_sigmas:
+                                type: number
+                                format: double
+                              event_surge:
+                                type: number
+                                format: double
                               latency_floor_ms:
                                 type: number
                                 format: double
@@ -586183,6 +586211,10 @@ paths:
                               - cusum_k
                               - error_rate_floor_pct
                               - event_floor
+                              - event_min_count
+                              - event_noise_margin
+                              - event_noise_sigmas
+                              - event_surge
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -587264,6 +587296,18 @@ paths:
                               event_floor:
                                 type: number
                                 format: double
+                              event_min_count:
+                                type: number
+                                format: double
+                              event_noise_margin:
+                                type: number
+                                format: double
+                              event_noise_sigmas:
+                                type: number
+                                format: double
+                              event_surge:
+                                type: number
+                                format: double
                               latency_floor_ms:
                                 type: number
                                 format: double
@@ -587331,6 +587375,10 @@ paths:
                               - cusum_k
                               - error_rate_floor_pct
                               - event_floor
+                              - event_min_count
+                              - event_noise_margin
+                              - event_noise_sigmas
+                              - event_surge
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -589272,6 +589320,18 @@ paths:
                               event_floor:
                                 type: number
                                 format: double
+                              event_min_count:
+                                type: number
+                                format: double
+                              event_noise_margin:
+                                type: number
+                                format: double
+                              event_noise_sigmas:
+                                type: number
+                                format: double
+                              event_surge:
+                                type: number
+                                format: double
                               latency_floor_ms:
                                 type: number
                                 format: double
@@ -589339,6 +589399,10 @@ paths:
                               - cusum_k
                               - error_rate_floor_pct
                               - event_floor
+                              - event_min_count
+                              - event_noise_margin
+                              - event_noise_sigmas
+                              - event_surge
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance

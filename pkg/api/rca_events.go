@@ -1,0 +1,580 @@
+package api
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"hash/fnv"
+	"maps"
+	"math"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+	"github.com/jasonczech/apexload/pkg/scrub"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+// Provider event limitations.
+const (
+	limitationProviderEventsCut   = "provider_events_cut"
+	limitationProviderEventSample = "provider_event_sampled"
+)
+
+// Kinds of provider event, the last segment of an event series' ID, in the
+// order the series cap keeps them.
+const (
+	eventProblem      = "problem"
+	eventAlert        = "alert"
+	eventTargetDown   = "target_down"
+	eventChange       = "change_event"
+	eventOther        = "event"
+	eventErrorLog     = "error_log"
+	eventAlertPending = "alert_pending"
+)
+
+var eventKindOrder = []string{eventProblem, eventAlert, eventTargetDown, eventChange, eventOther, eventErrorLog, eventAlertPending}
+
+// Bounds on reading a run's diagnostics; variables so tests can reach them.
+var (
+	// maxEventLogCells bounds the (entity, bucket) counts of error logs, and
+	// maxEventLogEntities the entities counted.
+	maxEventLogCells    = 200_000
+	maxEventLogEntities = 1000
+	// maxEventLogsSeen bounds the log IDs remembered so that one two sources
+	// recorded counts once.
+	maxEventLogsSeen = 500_000
+)
+
+const (
+	maxEventTitleRunes = 160
+	maxEventLinkBytes  = 1024
+	maxEventLabelRunes = 80
+)
+
+// eventEntity is what an event is about: the graph nodes of the entities it
+// names, and how its series names them.
+type eventEntity struct {
+	source, label string
+	nodes         []string
+}
+
+// eventStart is one rare event at the time it began.
+type eventStart struct {
+	entity *eventEntity
+	kind   string
+	record rca.SeriesEventRecord
+}
+
+type eventCell struct {
+	count int32
+	first *rca.SeriesEventRecord
+}
+
+type eventLogs struct {
+	entity *eventEntity
+	cells  map[int]*eventCell
+	total  int
+}
+
+// providerEvents are a run's provider diagnostics read as events: what each
+// says happened, on what, and when it began. Error logs are counted per
+// bucket as they are read, and the rest kept, each within its bound.
+type providerEvents struct {
+	file      string
+	levels    []rca.LoadLevel
+	from, to  time.Time
+	bucket    time.Duration
+	providers map[string]string
+	observe   func(analysis.MetricPoint)
+
+	rare  []eventStart
+	seen  map[string]bool
+	logs  map[string]*eventLogs
+	cells int
+	refs  int
+	ids   map[uint64]bool
+
+	// entities are the series' entities by key.
+	entities map[string]*eventEntity
+
+	read, used, outside, undated, repeated int
+	cutRare, cutLogs                       int
+	sampled                                []string
+}
+
+func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, levels []rca.LoadLevel, observe func(analysis.MetricPoint)) *providerEvents {
+	e := &providerEvents{file: manifest.MonitorDiagnosticsFile, levels: levels, bucket: rca.EventMinBucket, providers: map[string]string{}, observe: observe,
+		seen: map[string]bool{}, logs: map[string]*eventLogs{}, ids: map[uint64]bool{}, entities: map[string]*eventEntity{}}
+	for _, c := range manifest.MonitorCoverage {
+		e.providers[c.SourceID] = coverageProvider(c)
+		if eventsSampled(c) {
+			e.sampled = append(e.sampled, printableSource(c.SourceID))
+		}
+	}
+	if len(levels) == 0 {
+		return e
+	}
+	e.from, e.to = levels[0].Start.Add(-rca.LeadMargin), levels[len(levels)-1].End
+	if windows := archiveIntervalWindows(summaries); len(windows) > 0 {
+		e.bucket = max(e.bucket, windows[0].end.Sub(windows[0].start))
+	}
+	// With the most series there may be, their points stay within the bound
+	// the run's own row series have.
+	if limit := rowSeriesPoints(rca.MaxEventSeries); e.to.Sub(e.from) > time.Duration(limit)*e.bucket {
+		e.bucket = (e.to.Sub(e.from)/time.Duration(limit) + time.Second).Truncate(time.Second)
+	}
+	return e
+}
+
+// eventsSampled reports whether a source's diagnostics are known to be only
+// part of what it recorded.
+func eventsSampled(c RunMonitorCoverage) bool {
+	for key, coverage := range c.ProviderCoverage {
+		if coverage.Truncated && (coverage.Evidence > 0 || key == "archive" || key == "alerts" || key == "targets") {
+			return true
+		}
+		if (key == "alerts_polling" || key == "targets_polling") && coverage.Status != "complete" {
+			return true
+		}
+	}
+	return false
+}
+
+// readProviderEvents reads the run's archived diagnostics as events, or nil
+// when it archived none or has no steady level to judge them in. An archive
+// that cannot be read is a limitation; only cancellation fails.
+func readProviderEvents(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, levels []rca.LoadLevel, observe func(analysis.MetricPoint)) (*providerEvents, []rca.Limitation, error) {
+	if strings.TrimSpace(manifest.MonitorDiagnosticsFile) == "" {
+		return nil, nil, nil
+	}
+	e := newProviderEvents(manifest, summaries, levels, observe)
+	if len(levels) == 0 {
+		return e, nil, nil
+	}
+	err := forEachArchiveRecordContext(ctx, record, func(m *RunArchiveManifest) string { return m.MonitorDiagnosticsFile }, func(row *RunMonitorDiagnostic) error {
+		e.add(row.SourceID, row.Diagnostic)
+		return ctx.Err()
+	})
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	if err != nil {
+		return e, []rca.Limitation{{Code: limitationDetectionEvidenceUnreadable, Detail: "the monitor diagnostics could not be read: " + err.Error()}}, nil
+	}
+	return e, nil, nil
+}
+
+func (e *providerEvents) inRange(at time.Time) bool { return !at.Before(e.from) && at.Before(e.to) }
+
+// add reads one diagnostic.
+func (e *providerEvents) add(source string, d monitorprovider.Diagnostic) {
+	e.read++
+	provider := firstNonEmpty(d.Provider, e.providers[source])
+	switch d.Kind {
+	case "log", "error":
+		if d.Kind == "error" || eventErrorLevel(d) {
+			e.addLog(source, provider, d)
+		}
+	case "problem":
+		e.addRare(source, provider, d, eventProblem, d.TimestampUTC)
+	case "event":
+		e.addRare(source, provider, d, eventChangeKind(d.Properties["event_type"]), d.TimestampUTC)
+	case "alert":
+		starts := eventFaultStarts(d)
+		if active, err := time.Parse(time.RFC3339Nano, d.Properties["active_at"]); err == nil && len(starts) == 0 {
+			// Only its latest state is known.
+			if d.Status == "firing" {
+				starts = append(starts, active)
+			} else if d.Status == "pending" {
+				e.addRare(source, provider, d, eventAlertPending, active)
+				return
+			}
+		}
+		if len(starts) == 0 && d.Status == "no_longer_observed" && d.Properties[diagnosticFaultCount] == "" {
+			e.undated++
+		}
+		e.addRare(source, provider, d, eventAlert, starts...)
+	case "target":
+		starts := eventFaultStarts(d)
+		if len(starts) == 0 && d.Status == "down" {
+			// It may have been down since long before.
+			e.undated++
+		}
+		e.addRare(source, provider, d, eventTargetDown, starts...)
+	}
+}
+
+// eventFaultStarts are when an archived alert fired or target went down
+// (projectPrometheusDiagnostic); older archives have none.
+func eventFaultStarts(d monitorprovider.Diagnostic) []time.Time {
+	var out []time.Time
+	for _, value := range strings.Split(d.Properties[diagnosticFaultStarts], ",") {
+		if at, err := time.Parse(time.RFC3339Nano, value); err == nil {
+			out = append(out, at)
+		}
+	}
+	return out
+}
+
+// eventChangeKind tells a provider event about a change (a deployment, a
+// configuration change, a restart) from one about anything else.
+func eventChangeKind(eventType string) string {
+	kind := strings.ToUpper(eventType)
+	for _, word := range []string{"DEPLOY", "CONFIG", "CHANGE", "RESTART", "UPDATE", "UPGRADE", "SCAL", "ROLLOUT", "ROLLBACK"} {
+		if strings.Contains(kind, word) {
+			return eventChange
+		}
+	}
+	return eventOther
+}
+
+func eventErrorLevel(d monitorprovider.Diagnostic) bool {
+	level := d.Status
+	if d.Log != nil {
+		level = firstNonEmpty(d.Log.Level, level)
+	}
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "error", "err", "fatal", "critical", "crit", "severe", "emergency", "emerg", "alert", "panic":
+		return true
+	}
+	return false
+}
+
+// entity is what a diagnostic is about. An alert's name and a trace ID are
+// not entities. primary, for logs, is the first of them alone, so that one
+// service's logs stay one series whichever host wrote them. It is nil past the
+// entities that can be remembered.
+func (e *providerEvents) entity(source, provider string, d monitorprovider.Diagnostic, primary bool) *eventEntity {
+	ids := map[string]string{}
+	for key, value := range d.EntityIDs {
+		if value = strings.TrimSpace(value); value != "" && key != "alertname" && key != "trace_id" {
+			ids[key] = value
+		}
+	}
+	if d.Service != "" && ids["service"] == "" {
+		ids["service"] = d.Service
+	}
+	dimensions := map[string]string{}
+	attribute := func(key, value string) {
+		if infrastructureDimensions[strings.ToLower(key)] != "" && value != "" {
+			dimensions[key] = value
+		}
+	}
+	for key, value := range ids {
+		attribute(key, value)
+	}
+	if d.Log != nil {
+		for key, value := range d.Log.Attributes {
+			if value.Kind == "string" {
+				attribute(key, value.StringValue)
+			}
+		}
+	}
+	keys := slices.SortedFunc(maps.Keys(ids), func(a, b string) int {
+		service := func(k string) bool { return strings.Contains(strings.ToLower(k), "service") }
+		if service(a) != service(b) {
+			if service(a) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a, b)
+	})
+	var names []string
+	for _, key := range keys {
+		if !slices.Contains(names, ids[key]) {
+			names = append(names, ids[key])
+		}
+	}
+	if len(names) == 0 {
+		for _, key := range slices.Sorted(maps.Keys(dimensions)) {
+			names = append(names, dimensions[key])
+		}
+	}
+	key := strings.Join(names, "\x00")
+	label := "unattributed"
+	if len(names) > 0 {
+		if primary {
+			key = names[0]
+		}
+		label = truncateRunes(stripAgentUnsafeRunes(strings.ToValidUTF8(names[0], "\uFFFD"), true), maxEventLabelRunes)
+		if !primary && len(names) > 1 {
+			label += fmt.Sprintf(" and %d more", len(names)-1)
+		}
+	}
+	point := analysis.MetricPoint{Source: source, Dimensions: dimensions, Provider: &analysis.ProviderMeasurement{Name: provider, EntityIDs: ids}}
+	key = source + "\x00" + key
+	entity := e.entities[key]
+	if entity == nil {
+		if len(e.entities) >= rca.MaxEventRecords+maxEventLogEntities {
+			return nil
+		}
+		entity = &eventEntity{source: source, label: label}
+		e.entities[key] = entity
+	}
+	before := len(entity.nodes)
+	if entity.nodes = addSeriesNodes(entity.nodes, pointNodes(point)); len(entity.nodes) > before && e.observe != nil {
+		e.observe(point)
+	}
+	return entity
+}
+
+// reference cites one event: where it was archived, its title fit to publish
+// and the provider's page about it.
+func (e *providerEvents) reference(source string, d monitorprovider.Diagnostic) rca.EvidenceRef {
+	title := d.Summary
+	if title == "" && d.Log != nil {
+		title = d.Log.Message
+	}
+	if title == "" {
+		title = d.Kind + " " + firstNonEmpty(d.Properties["event_type"], d.Status)
+	}
+	locator := e.file + "#id=" + url.QueryEscape(d.ID)
+	return rca.EvidenceRef{ID: "event-" + sha256BytesHex([]byte(source + "\x00" + d.ID))[:16], Kind: rca.EvidenceProviderEvent, Locator: locator,
+		Source: printableSource(source), Title: eventTitle(title), Link: eventLink(d.DeepLink)}
+}
+
+// eventTitle is a title anyone may have written, fit to publish: one line,
+// without invisible characters or bare tokens, and bounded.
+func eventTitle(title string) string {
+	title = strings.Join(strings.Fields(stripAgentUnsafeRunes(strings.ToValidUTF8(title, "\uFFFD"), true)), " ")
+	return truncateRunes(scrub.Value(title, scrub.Policy{}), maxEventTitleRunes)
+}
+
+// eventLink is a provider's link when it is a plain web address.
+func eventLink(link string) string {
+	if link == "" || len(link) > maxEventLinkBytes {
+		return ""
+	}
+	u, err := url.Parse(link)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return u.String()
+}
+
+func (e *providerEvents) addRare(source, provider string, d monitorprovider.Diagnostic, kind string, starts ...time.Time) {
+	if len(starts) == 0 {
+		return
+	}
+	// Counted once however many sources watched the same environment.
+	if key := provider + "\x00" + d.Kind + "\x00" + d.ID; e.seen[key] {
+		e.repeated++
+		return
+	} else if len(e.seen) < 10*rca.MaxEventRecords {
+		e.seen[key] = true
+	}
+	if count, err := strconv.Atoi(d.Properties[diagnosticFaultCount]); err == nil && count > len(starts) {
+		e.cutRare += count - len(starts)
+	}
+	for _, at := range starts {
+		if !e.inRange(at) {
+			e.outside++
+			continue
+		}
+		entity := e.entity(source, provider, d, false)
+		if entity == nil {
+			e.cutRare++
+			continue
+		}
+		e.rare = append(e.rare, eventStart{entity: entity, kind: kind, record: rca.SeriesEventRecord{At: at.UTC(), Ref: e.reference(source, d)}})
+	}
+	if len(e.rare) >= 2*rca.MaxEventRecords {
+		e.boundRare()
+	}
+}
+
+// boundRare keeps the events of the kinds that say most, and of one kind the
+// earliest.
+func (e *providerEvents) boundRare() {
+	slices.SortStableFunc(e.rare, func(a, b eventStart) int {
+		return cmp.Or(cmp.Compare(slices.Index(eventKindOrder, a.kind), slices.Index(eventKindOrder, b.kind)), a.record.At.Compare(b.record.At), cmp.Compare(a.record.Ref.ID, b.record.Ref.ID))
+	})
+	if cut := len(e.rare) - rca.MaxEventRecords; cut > 0 {
+		e.cutRare += cut
+		e.rare = slices.Clip(e.rare[:rca.MaxEventRecords])
+	}
+}
+
+func (e *providerEvents) addLog(source, provider string, d monitorprovider.Diagnostic) {
+	if !e.inRange(d.TimestampUTC) {
+		e.outside++
+		return
+	}
+	hash := fnv.New64a()
+	hash.Write([]byte(provider + "\x00" + d.Index + "\x00" + d.ID))
+	if id := hash.Sum64(); e.ids[id] {
+		e.repeated++
+		return
+	} else if len(e.ids) < maxEventLogsSeen {
+		e.ids[id] = true
+	}
+	entity := e.entity(source, provider, d, true)
+	if entity == nil {
+		e.cutLogs++
+		return
+	}
+	key := entity.source + "\x00" + entity.label
+	logs := e.logs[key]
+	index := int(d.TimestampUTC.Sub(e.from) / e.bucket)
+	if logs == nil {
+		if len(e.logs) >= maxEventLogEntities {
+			e.cutLogs++
+			return
+		}
+		logs = &eventLogs{entity: entity, cells: map[int]*eventCell{}}
+		e.logs[key] = logs
+	}
+	cell := logs.cells[index]
+	if cell == nil {
+		if e.cells >= maxEventLogCells {
+			e.cutLogs++
+			return
+		}
+		e.cells++
+		cell = &eventCell{}
+		logs.cells[index] = cell
+	}
+	cell.count++
+	logs.total++
+	if cell.first == nil && e.refs < rca.MaxEventRecords {
+		e.refs++
+		cell.first = &rca.SeriesEventRecord{At: d.TimestampUTC.UTC(), Ref: e.reference(source, d)}
+	}
+}
+
+// series builds the event series, at most limit of them (negative for no
+// limit), and says what was left out.
+func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
+	e.boundRare()
+	type events struct {
+		entity  *eventEntity
+		kind    string
+		counts  map[int]int32
+		records []rca.SeriesEventRecord
+		total   int
+	}
+	byID := map[string]*events{}
+	at := func(entity *eventEntity, kind string) *events {
+		id := rca.SeriesEvent + "/" + printableSource(entity.source) + "/" + entity.label + "/" + kind
+		found := byID[id]
+		if found == nil {
+			found = &events{entity: entity, kind: kind, counts: map[int]int32{}}
+			byID[id] = found
+		} else if found.entity != entity {
+			// Two sets of entities whose labels read alike.
+			merged := *found.entity
+			merged.nodes = addSeriesNodes(slices.Clone(merged.nodes), entity.nodes)
+			found.entity = &merged
+		}
+		return found
+	}
+	for _, r := range e.rare {
+		s := at(r.entity, r.kind)
+		s.counts[int(r.record.At.Sub(e.from)/e.bucket)]++
+		s.records = append(s.records, r.record)
+		s.total++
+	}
+	for _, key := range slices.Sorted(maps.Keys(e.logs)) {
+		logs := e.logs[key]
+		s := at(logs.entity, eventErrorLog)
+		for index, cell := range logs.cells {
+			s.counts[index] += cell.count
+			if cell.first != nil {
+				s.records = append(s.records, *cell.first)
+			}
+		}
+		s.total += logs.total
+	}
+	ids := slices.SortedFunc(maps.Keys(byID), func(a, b string) int {
+		x, y := byID[a], byID[b]
+		return cmp.Or(cmp.Compare(slices.Index(eventKindOrder, x.kind), slices.Index(eventKindOrder, y.kind)), cmp.Compare(y.total, x.total), cmp.Compare(a, b))
+	})
+	keep := min(len(ids), rca.MaxEventSeries)
+	if limit >= 0 {
+		keep = min(keep, limit)
+	}
+	var out []rca.Series
+	points := int(math.Ceil(float64(e.to.Sub(e.from)) / float64(e.bucket)))
+	for _, id := range ids[:keep] {
+		x := byID[id]
+		s := rca.Series{ID: id, Kind: rca.SeriesEvent, Events: rca.EventsRare, Unit: rca.SeriesUnitEvents, Measures: signatures.KindProviderEvent, Role: rca.RoleCause,
+			// A rare event is placed where its bucket starts, so that one
+			// spanning the end of a level is not lost to both sides of it.
+			Observation: rca.ObservationSnapshot, Bucket: e.bucket, Nodes: slices.Clone(x.entity.nodes), Records: x.records,
+			Evidence: rca.EvidenceRef{Kind: "monitor_diagnostics", Locator: e.file + "#series=" + url.QueryEscape(id)}}
+		switch x.kind {
+		case eventErrorLog:
+			s.Events, s.Observation = rca.EventsNoisy, rca.ObservationInterval
+		case eventTargetDown:
+			s.ClockUncertainty = rca.EventPollUncertainty
+		case eventAlertPending:
+			s.Role = rca.RoleDetail
+		}
+		slices.SortFunc(s.Records, func(a, b rca.SeriesEventRecord) int {
+			return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Ref.ID, b.Ref.ID))
+		})
+		s.Points = make([]rca.SeriesPoint, points)
+		for i := range s.Points {
+			s.Points[i] = rca.SeriesPoint{At: e.from.Add(time.Duration(i) * e.bucket), Value: float64(x.counts[i]), Valid: true}
+		}
+		e.used += x.total
+		out = append(out, s)
+	}
+	return out, e.limitations(len(ids) - keep)
+}
+
+func (e *providerEvents) limitations(seriesCut int) []rca.Limitation {
+	var out []rca.Limitation
+	var cut []string
+	if seriesCut > 0 {
+		cut = append(cut, fmt.Sprintf("%d event series over the limit of %d or the series budget, error logs first", seriesCut, rca.MaxEventSeries))
+	}
+	if e.cutRare > 0 {
+		cut = append(cut, fmt.Sprintf("%d problems, alerts and changes over the limit of %d, or between the first and latest times one alert fired", e.cutRare, rca.MaxEventRecords))
+	}
+	if e.cutLogs > 0 {
+		cut = append(cut, fmt.Sprintf("%d error logs of more entities and times than are counted", e.cutLogs))
+	}
+	if e.undated > 0 {
+		cut = append(cut, fmt.Sprintf("%d alerts and targets whose start the archive does not record", e.undated))
+	}
+	if len(cut) > 0 {
+		out = append(out, rca.Limitation{Code: limitationProviderEventsCut, Detail: "left out " + strings.Join(cut, "; ")})
+	}
+	if len(e.sampled) > 0 {
+		slices.Sort(e.sampled)
+		out = append(out, rca.Limitation{Code: limitationProviderEventSample, Detail: "only part of the events of these sources was recorded, so their counts are lower bounds and quiet times prove nothing: " + nameSources(e.sampled)})
+	}
+	return out
+}
+
+func nameSources(names []string) string {
+	const most = 5
+	if len(names) <= most {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
+}
+
+// coverage is the provider_events coverage row.
+func (e *providerEvents) coverage(limitations []rca.Limitation) rca.Coverage {
+	c := rca.Coverage{Evidence: "provider_events", Status: rca.CoverageComplete, Detail: fmt.Sprintf("%d diagnostics archived, %d events used", e.read, e.used)}
+	if e.outside > 0 {
+		c.Detail += fmt.Sprintf(", %d outside the run's steady load and the %s before it", e.outside, rca.LeadMargin)
+	}
+	switch {
+	case len(e.levels) == 0:
+		c.Status, c.Detail = rca.CoverageNotUsed, "no steady load level to judge events in"
+	case len(limitations) > 0:
+		c.Status = rca.CoveragePartial
+	}
+	return c
+}

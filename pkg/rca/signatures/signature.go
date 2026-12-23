@@ -20,7 +20,8 @@ import (
 // judged through the symptom's window.
 // signatures.v6 adds downstream_slowdown, downstream_errors and payload_growth,
 // judged on the run's own per-dependency series, and lets the kind of failure that rose
-// favour a signature.
+// favour a signature. It also adds
+// provider_event, and signatures that never pass a ceiling of confidence.
 const Version = "signatures.v6"
 
 // Evidence kinds: what a series measures.
@@ -58,6 +59,9 @@ const (
 	KindDownstreamErrors  = "downstream_errors"
 	// KindPayloadSize is the mean size of a dependency's responses.
 	KindPayloadSize = "payload_size"
+	// KindProviderEvent is what a monitoring provider recorded as happening:
+	// problems, changes, firing alerts, targets down, bursts of error logs.
+	KindProviderEvent = "provider_event"
 )
 
 // Directions an anomaly moves in.
@@ -207,6 +211,9 @@ type Signature struct {
 	// crashes keep feeding a symptom already under way); full support needs
 	// one at or before the onset.
 	InWindow bool
+	// Ceiling is the most confidence the signature allows whatever supports
+	// it ("" for no limit), and CeilingReason why.
+	Ceiling, CeilingReason string
 }
 
 // Result is a signature's verdict for one symptom.
@@ -398,7 +405,7 @@ func (s Signature) Judge(ctx Context) Result {
 // separateCauses reports whether each entity a kind is measured on is a
 // candidate cause by itself, as a dependency is.
 func separateCauses(kind string) bool {
-	return kind == KindDownstreamLatency || kind == KindDownstreamErrors || kind == KindPayloadSize
+	return kind == KindDownstreamLatency || kind == KindDownstreamErrors || kind == KindPayloadSize || kind == KindProviderEvent
 }
 
 func (s Signature) indicates(o Observation) bool {
@@ -481,7 +488,7 @@ func All() []Signature {
 		ResourcePressure, GarbageCollection, PoolExhaustion, ConsumerLag, Rebalance,
 		DeadLetters, Retries, ColdStart, DatabaseWait, NetworkPhase,
 		KVCacheSaturation, GPUComputeSaturation, InferenceQueueing, RateLimited,
-		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth,
+		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent,
 	}
 }
 

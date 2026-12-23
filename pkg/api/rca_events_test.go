@@ -1,0 +1,203 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/rand"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/dynatrace"
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+func eventAt(seconds float64) time.Time {
+	return exemplarFixtureStart.Add(time.Duration(seconds * float64(time.Second)))
+}
+
+// eventCollector is a run of one steady hour on one-second windows, settled
+// after half a minute.
+func eventCollector(coverage ...RunMonitorCoverage) *providerEvents {
+	manifest := &RunArchiveManifest{MonitorDiagnosticsFile: "monitor_diagnostics.v1.jsonl", MonitorCoverage: coverage}
+	return newProviderEvents(manifest, secondWindows(3600), []rca.LoadLevel{{Start: eventAt(30), End: eventAt(3600), VUsers: 5}}, nil)
+}
+
+func problemAt(id string, seconds float64, entities ...string) monitorprovider.Diagnostic {
+	d := monitorprovider.Diagnostic{ID: id, Provider: monitorprovider.ProviderDynatrace, Kind: "problem", Status: "OPEN", Summary: "Response time degradation", TimestampUTC: eventAt(seconds), EntityIDs: map[string]string{}, DeepLink: "https://monitor.shop.local/#problems/problemdetails;pid=" + id}
+	for i, e := range entities {
+		d.EntityIDs[fmt.Sprintf("entity_%d", i)] = e
+	}
+	return d
+}
+
+func eventTotal(s rca.Series) (total float64) {
+	for _, p := range s.Points {
+		total += p.Value
+	}
+	return total
+}
+
+// Each event counts once, where it began, however often it was polled and by
+// however many sources.
+func TestRCAEventsCountOnceAtTheirStart(t *testing.T) {
+	e := eventCollector(RunMonitorCoverage{SourceID: "dt"}, RunMonitorCoverage{SourceID: "dt-2"})
+	e.add("dt", problemAt("p1", 1200, "SERVICE-1", "HOST-1"))
+	e.add("dt-2", problemAt("p1", 1200, "SERVICE-1", "HOST-1"))
+	e.add("dt", problemAt("before", -4000, "SERVICE-1"))
+	alert := monitorprovider.Diagnostic{ID: "alert-1", Provider: monitorprovider.ProviderPrometheus, Kind: "alert", Status: "no_longer_observed", Summary: "HighLatency", TimestampUTC: eventAt(3500), EntityIDs: map[string]string{"job": "checkout", "alertname": "HighLatency"},
+		Properties: map[string]string{"active_at": eventAt(2000).Format(time.RFC3339Nano), diagnosticFaultStarts: eventAt(900).Format(time.RFC3339Nano) + "," + eventAt(2000).Format(time.RFC3339Nano), diagnosticFaultCount: "2"}}
+	e.add("prom", alert)
+	pending := alert
+	pending.ID, pending.Status, pending.Properties = "alert-2", "pending", map[string]string{"active_at": eventAt(1000).Format(time.RFC3339Nano), diagnosticFaultCount: "0"}
+	e.add("prom", pending)
+	down := monitorprovider.Diagnostic{ID: "target-1", Provider: monitorprovider.ProviderPrometheus, Kind: "target", Status: "down", TimestampUTC: eventAt(3500), EntityIDs: map[string]string{"job": "checkout", "instance": "10.0.0.7:9090"}}
+	e.add("prom", down)
+	series, limitations := e.series(-1)
+	byID := seriesByID(series)
+	problem := byID["event/dt/SERVICE-1 and 1 more/problem"]
+	if eventTotal(problem) != 1 || len(problem.Nodes) != 2 || len(problem.Records) != 1 || problem.Records[0].Ref.Link == "" || problem.Records[0].Ref.Source != "dt" || !problem.Records[0].At.Equal(eventAt(1200)) {
+		t.Fatalf("%+v", series)
+	}
+	if alert := byID["event/prom/checkout/alert"]; eventTotal(alert) != 2 || len(alert.Nodes) != 1 || alert.Role != rca.RoleCause {
+		t.Fatalf("%+v", alert)
+	}
+	if pending := byID["event/prom/checkout/alert_pending"]; eventTotal(pending) != 1 || pending.Role != rca.RoleDetail {
+		t.Fatalf("%+v", pending)
+	}
+	// An older archive's down target has no start to place it at.
+	if len(series) != 3 || limitationCodes(limitations) != limitationProviderEventsCut || !strings.Contains(limitations[0].Detail, "1 alerts and targets whose start") {
+		t.Fatalf("%d series %+v", len(series), limitations)
+	}
+}
+
+// Titles are text anyone could have written, and links go only to web pages.
+func TestRCAEventTitlesAndLinksAreBounded(t *testing.T) {
+	e := eventCollector()
+	d := problemAt("p1", 1200, "SERVICE-1")
+	d.Summary = "failure\u202e at token=abcdef0123456789abcdef0123456789 \x1b[31m" + strings.Repeat("x", 4000)
+	d.DeepLink = "javascript:alert(1)"
+	ref := e.reference("dt", d)
+	if ref.Link != "" || len([]rune(ref.Title)) > maxEventTitleRunes || strings.ContainsAny(ref.Title, "\u202e\x1b") || strings.Contains(ref.Title, "abcdef0123456789") {
+		t.Fatalf("%+v", ref)
+	}
+	for _, link := range []string{"https://user:pw@monitor.shop.local/x", "file:///etc/hosts", "https://", strings.Repeat("https://a.local/", 100)} {
+		if got := eventLink(link); got != "" {
+			t.Errorf("%q kept as %q", link, got)
+		}
+	}
+}
+
+// More events and entities than an analysis takes are cut to the kinds that
+// say most, and said to be.
+func TestRCAEventsAreBounded(t *testing.T) {
+	e := eventCollector(RunMonitorCoverage{SourceID: "dt", ProviderCoverage: map[string]monitorprovider.Coverage{"logs": {Status: "partial", Truncated: true, Evidence: 100}}})
+	for i := range 2 * rca.MaxEventRecords {
+		d := problemAt(fmt.Sprintf("e%d", i), float64(i%3000), fmt.Sprintf("SERVICE-%d", i%300))
+		d.Kind, d.Properties = "event", map[string]string{"event_type": "CUSTOM_DEPLOYMENT"}
+		e.add("dt", d)
+	}
+	e.add("dt", problemAt("p1", 1200, "SERVICE-1"))
+	series, limitations := e.series(-1)
+	points := 0
+	for _, s := range series {
+		points += len(s.Points)
+	}
+	if len(series) != rca.MaxEventSeries || seriesByID(series)["event/dt/SERVICE-1/problem"].ID == "" || points > rca.MaxRowSeriesPoints || limitationCodes(limitations) != limitationProviderEventsCut+","+limitationProviderEventSample {
+		t.Fatalf("%d series, %d points, %+v", len(series), points, limitations)
+	}
+	if series, _ := e.series(3); len(series) != 3 || !strings.HasSuffix(series[0].ID, "/problem") {
+		t.Fatalf("%d", len(series))
+	}
+	// A day keeps within the points too.
+	day := newProviderEvents(&RunArchiveManifest{}, secondWindows(10), []rca.LoadLevel{{Start: eventAt(0), End: eventAt(24 * 3600)}}, nil)
+	if n := int(day.to.Sub(day.from)/day.bucket) + 1; n > rowSeriesPoints(rca.MaxEventSeries)+1 {
+		t.Fatalf("%d points of %s", n, day.bucket)
+	}
+}
+
+// eventRun archives the checkout run, whose payment slows at 200 s, with the
+// given diagnostics, its payment service known to the provider and mapped.
+func eventRun(t *testing.T, slowed float64, diagnostics []RunMonitorDiagnostic) *rca.Assessment {
+	t.Helper()
+	t.Setenv("APEXLOAD_RCA_V2_PROJECTS", storage.DefaultProjectID)
+	server, store := baselineTestServer(t)
+	record := checkoutArchiveFixture(t, server, store, "rca-run", checkoutSteps(slowed))
+	writeArchiveSidecar(t, record, "monitor_diagnostics.v1.jsonl", diagnostics, func(m *RunArchiveManifest) {
+		m.MonitorDiagnosticsFile, m.MonitorDiagnosticsCount = "monitor_diagnostics.v1.jsonl", int64(len(diagnostics))
+		m.MonitorCoverage = []RunMonitorCoverage{{SourceID: "dt", Dynatrace: &dynatrace.Selection{}, Topology: []monitorprovider.Entity{{ID: "SERVICE-1", Name: "payments", Type: "SERVICE"}, {ID: "SERVICE-9", Name: "reports", Type: "SERVICE"}}}}
+	})
+	body, _ := json.Marshal(rcaMappingDefinition{Dependency: "http:payments.shop.local", Provider: monitorprovider.ProviderDynatrace, EntityID: "SERVICE-1", Decision: rca.MappingApproved})
+	if response := timeslotRequest(t, server, "POST", "/api/v1/analysis/rca-mappings?project_id="+storage.DefaultProjectID, map[string]any{"name": "payments", "definition": json.RawMessage(body)}); response.Code != 200 {
+		t.Fatal(response.Body.String())
+	}
+	return completedRCAAssessment(t, server, "rca-run", map[string]any{})
+}
+
+func errorLogs(rng *rand.Rand, service string, perSecond func(second int) float64) []RunMonitorDiagnostic {
+	var out []RunMonitorDiagnostic
+	for second := range 360 {
+		for at := rng.ExpFloat64() / perSecond(second); at < 1; at += rng.ExpFloat64() / perSecond(second) {
+			out = append(out, RunMonitorDiagnostic{SourceID: "dt", Diagnostic: monitorprovider.Diagnostic{ID: fmt.Sprintf("log-%d-%f", second, at), Provider: monitorprovider.ProviderDynatrace, Kind: "log", Status: "ERROR",
+				TimestampUTC: eventAt(float64(second) + at), EntityIDs: map[string]string{"dt.entity.service": service}, Summary: "payment declined"}})
+		}
+	}
+	return out
+}
+
+func TestRCAProviderEventsInAnAnalysis(t *testing.T) {
+	rng := rand.New(rand.NewSource(3))
+	steady := func(int) float64 { return 2 }
+	problem := RunMonitorDiagnostic{SourceID: "dt", Diagnostic: problemAt("p1", 150, "SERVICE-1")}
+	elsewhere := RunMonitorDiagnostic{SourceID: "dt", Diagnostic: problemAt("p2", 150, "SERVICE-9")}
+
+	a := eventRun(t, 460, append(errorLogs(rng, "SERVICE-1", steady), problem, elsewhere))
+	slow := rcaHypothesis(a, "downstream_slowdown")
+	if slow == nil || slow.Rank != 1 || rcaHypothesis(a, "provider_event") != nil {
+		t.Fatalf("%+v", a.Hypotheses)
+	}
+	if i := slices.IndexFunc(slow.Supporting, func(e rca.EvidenceRef) bool { return e.Kind == rca.EvidenceProviderEvent }); i < 0 || slow.Supporting[i].Title != "Response time degradation" {
+		t.Fatalf("%+v", slow.Supporting)
+	}
+	// The problem elsewhere is said, not blamed; steady logs are nothing.
+	if !rcaLimitation(a, rca.LimitationProviderEventsUnconnected) {
+		t.Fatalf("%+v", a.Limitations)
+	}
+	for _, x := range a.Anomalies {
+		if strings.HasSuffix(x.Series, "/error_log") {
+			t.Fatalf("steady logs: %+v", x)
+		}
+	}
+	if i := slices.IndexFunc(a.Coverage, func(c rca.Coverage) bool { return c.Evidence == "provider_events" }); i < 0 || a.Coverage[i].Status != rca.CoverageComplete {
+		t.Fatalf("%+v", a.Coverage)
+	}
+	// Logs that burst before the slowdown do support it.
+	burst := func(second int) float64 {
+		if second >= 170 && second < 230 {
+			return 12
+		}
+		return 2
+	}
+	a = eventRun(t, 460, errorLogs(rng, "SERVICE-1", burst))
+	if rcaAnomalyOf(a, "event/dt/SERVICE-1/error_log") == nil {
+		t.Fatalf("no burst: %+v", a.Anomalies)
+	}
+	// A run that stayed well has nothing to blame a problem for.
+	a = eventRun(t, 60, []RunMonitorDiagnostic{problem})
+	if len(a.Hypotheses) != 0 || a.Outcome != rca.OutcomeNoSupportedHypothesis {
+		t.Fatalf("healthy: %s %+v", a.Outcome, a.Hypotheses)
+	}
+}
+
+// When an alert fired is kept when it stops being seen, however often it was
+// polled, and where a target went down.
+func TestRCADiagnosticFaultStartsSurvivePolling(t *testing.T) {
+	job := storage.RunMonitorJob{PrometheusDiagnosticTimes: map[string]storage.PrometheusDiagnosticObservationTimes{"k": {First: eventAt(0), Last: eventAt(60), Faults: []time.Time{eventAt(10), eventAt(50)}, FaultCount: 2}}}
+	d := projectPrometheusDiagnostic(monitorprovider.Diagnostic{Kind: "target", Status: "up", TimestampUTC: eventAt(60)}, eventAt(0), job, "k")
+	if starts := eventFaultStarts(d); len(starts) != 2 || !starts[1].Equal(eventAt(50)) || d.Properties[diagnosticFaultCount] != "2" {
+		t.Fatalf("%+v", d)
+	}
+}

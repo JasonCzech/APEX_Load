@@ -388,6 +388,43 @@ evidence.
   from them.
   Device series rank with dependencies under the anomaly cap, ahead of
   joint slices; ones the budget leaves out are `detection_evidence_cut`.
+- **Provider event series.** What the monitoring providers recorded as
+  happening (`monitor_diagnostics.v1.jsonl`, now part of the evidence digest)
+  becomes `event/<source>/<entity>/<kind>` series (`pkg/api/rca_events.go`,
+  unit `events`, evidence kind `provider_event`), one per set of entities an
+  event names: `problem` (Dynatrace problems), `alert` (Prometheus alerts that
+  fired), `target_down`, `change_event` (events whose type names a deployment,
+  configuration, scaling or restart), `event` (any other) and `error_log`
+  (error-level logs of one service or host). `alert_pending`, an alert that
+  never fired, is detail. Spans, healthy targets and other log levels are not
+  events. An event counts once, where it began (a problem's start, an alert's
+  `active_at`), however often it was polled or by how many sources. The
+  archive keeps only an alert's or target's last state, so each also carries
+  `fault_starts_utc`, when it began to fire or was first seen down (the first
+  time and the latest three), and `fault_count`; an older archive's down target
+  has no start and is left out, as is an alert that stopped being seen
+  (`provider_events_cut` counts both).
+  Two rules judge event series (`detect.v6`), neither against a baseline run.
+  *Rare* events (all but `error_log`; device crashes too): any count is an
+  onset, as for device crashes above. A provider's rare events are also read in the ramp before each
+  level, and from five minutes before the first, since what happened then leads
+  the level. A series that already had events in two of the three five-minute
+  stretches before one is not news, and that event is no onset. *Noisy* events
+  (`error_log`): a bucket exceeds its level's usual count, the larger of the
+  median and mean of the first buckets, by more than 3 times the square root of
+  it (or its robust spread, when larger) plus 1, and holds at least 5; two such
+  buckets in a row are an onset, or one that exceeds by twice that and holds
+  10, because over hours chance alone gives single buckets that exceed. Three
+  buckets back in range end it.
+  Events are counted in buckets of the run's interval, at least 10 s, wider
+  on long runs. At most 200 series (error logs giving way first) and 5,000
+  problems, alerts and changes are kept, and 200,000 counts of error logs
+  (`provider_events_cut`). `provider_event_sampled` names sources that recorded
+  only part of their events (a truncated query or polling gaps): their counts
+  are lower bounds. The `provider_events` coverage row says how many
+  diagnostics were used. An anomaly cites up to three of its events, each with
+  its `source`, a scrubbed `title` of at most 160 characters and the provider's
+  `link` when it is a plain web address.
 - **Levels.** Only buckets inside a steady load level are judged: the same
   settled spans validity and baseline comparison use, which skip each level's
   first 30 s. Ramps and pauses are never judged; a run with no steady level
@@ -699,7 +736,8 @@ errors, or falling throughput, on a transaction or action series.
   dependencies took to download before, gives less than half of the added
   download time, or when those calls account for little of the symptom's
   change, that counts against it by 0.5; when the download time cannot be
-  divided between dependencies, or did not grow, it is at most `medium`) and
+  divided between dependencies, or did not grow, it is at most `medium`),
+  `provider_event` (see Provider events below) and
   `device_app_crash` (signatures.v4: a burst of a device's app crash or
   not-responding events in the symptom's window, from the lead margin before
   its onset to its end; each device series gives one observation per
@@ -773,6 +811,19 @@ errors, or falling throughput, on a transaction or action series.
   connection errors to `network_phase`, HTTP 429 (when the 429 responses
   themselves are that half) to `rate_limited`, HTTP 5xx
   to `downstream_errors`. The confidence reasons say so.
+- **Provider events.** `provider_event` explains every service symptom by a
+  problem, alert, change, target down or burst of error logs on something the
+  symptom depends on. It says that something happened, not what, so it is
+  `medium` at most and never ranks as the cause behind a dependency. An event
+  leads only when it started within the lead margin; one that began after the
+  symptom is an effect and contradicts. Where a supported signature's connected
+  evidence measures the same entity (or the dependency mapped to it), the event
+  supports that signature: it adds 0.5 to its score, never to its confidence,
+  is cited with it, and makes no competing hypothesis. Events that nothing in
+  the graph connects to the symptom support nothing and are named in
+  `provider_events_unconnected`. A provider that recorded no event says nothing
+  of what else was measured, so it does not turn `insufficient_evidence` into
+  `no_supported_hypothesis`.
 - **New connections.** A `network_phase` hypothesis also cites the
   `new_connection_rate` of the dependencies behind it when it rose in the
   symptom's window. It adds no weight and supports nothing alone.

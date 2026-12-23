@@ -6,6 +6,7 @@ import type {
   RcaAssessment,
   RcaContribution,
   RcaConfidence,
+  RcaEvidenceRef,
   RcaHypothesis,
   RcaLoadLevel,
   RcaOrigin,
@@ -75,6 +76,7 @@ const SIGNATURE_LABELS: Record<string, string> = {
   garbage_collection: 'Garbage collection',
   network_phase: 'Network phase delay',
   pool_exhaustion: 'Pool exhaustion',
+  provider_event: 'Provider event',
   rebalance: 'Consumer rebalance',
   resource_pressure: 'Resource pressure',
   payload_growth: 'Larger responses',
@@ -132,7 +134,7 @@ export const rcaConfidenceLabel = (confidence: RcaConfidence | string) => `${hum
 
 // RcaSeriesRef is a parsed series ID: transaction/<name>/<metric>,
 // action/<name>/<metric>, dependency/<label>/<phase>,
-// monitor/<provider>/<source>/<metric>/<digest>,
+// monitor/<provider>/<source>/<metric>/<digest>, event/<source>/<entity>/<kind>,
 // imported/<dataset>/<metric>/<digest> or
 // action_dimensions/<JSON tuple>/<metric>.
 export interface RcaSeriesRef {
@@ -153,6 +155,10 @@ export function parseRcaSeries(id: string): RcaSeriesRef {
   // transaction/<name>/errors/<class>: one kind of a transaction's failures.
   if ((parts[0] === 'transaction' || parts[0] === 'action') && parts.length >= 4 && parts[parts.length - 2] === 'errors' && ERROR_CLASS_LABELS[parts[parts.length - 1]]) {
     return { dimension: parts[0], name: parts.slice(1, -2).join('/'), metric: ERROR_CLASS_LABELS[parts[parts.length - 1]] }
+  }
+  // event/<source>/<entity>/<kind>: what a provider or the run recorded as happening.
+  if (parts[0] === 'event' && parts.length >= 4) {
+    return { dimension: 'event', provider: parts[1], name: parts.slice(2, -1).join('/'), metric: parts[parts.length - 1] }
   }
   if (parts.length >= 3) return { dimension: parts[0], name: parts.slice(1, -1).join('/'), metric: parts[parts.length - 1] }
   return { dimension: '', name: id, metric: '' }
@@ -187,6 +193,13 @@ const METRIC_LABELS: Record<string, string> = {
   response_bytes: 'response size',
   fallback_rate: 'HTTP version fallbacks',
   new_connection_rate: 'new connections',
+  problem: 'problems',
+  alert: 'firing alerts',
+  alert_pending: 'pending alerts',
+  target_down: 'targets down',
+  change_event: 'changes',
+  event: 'events',
+  error_log: 'error logs',
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -433,6 +446,18 @@ export function rcaPopulationStats(report: RunArchiveReport | null, population: 
   return population === 'transaction'
     ? report?.by_transaction?.[name]
     : (report?.metric_populations ? report?.by_request?.[name] : report?.by_action?.[name])
+}
+
+// rcaEvidenceLabel names a piece of evidence: a provider's event by its title,
+// anything else by where it is archived (Go rcaEvidenceText).
+export function rcaEvidenceLabel(ref: RcaEvidenceRef): string {
+  return ref.kind === 'provider_event' && ref.title ? `${ref.title} (event of ${ref.source || 'a monitor source'})` : ref.locator
+}
+
+// rcaEvidenceLink is the provider's page about an event, when it is a web
+// address.
+export function rcaEvidenceLink(ref: RcaEvidenceRef): string | undefined {
+  return ref.link && /^https?:\/\//i.test(ref.link) ? ref.link : undefined
 }
 
 // rcaLimitationLabel names a limitation code for people.

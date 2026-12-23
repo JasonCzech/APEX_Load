@@ -35,6 +35,10 @@ const (
 	// besides latency, errors and throughput: retries, throttling, response
 	// sizes, connections. Its unit says what it counts.
 	SeriesClient = "client"
+	// SeriesEvent is a series of discrete events per bucket: a provider's
+	// problems, alerts and error logs, or the run's own failovers. Events
+	// says by which rule it is judged.
+	SeriesEvent = "event"
 )
 
 // SeriesUnitPer100Requests is the unit of a rate that can pass 100%.
@@ -152,6 +156,13 @@ type Series struct {
 	// Semantics is how a provider series' kind and polarity were read;
 	// Measures holds its kind.
 	Semantics signatures.Semantics
+	// Events is the rule an event series is judged by (EventsRare,
+	// EventsNoisy); empty for a series that is not one. A device's crashes
+	// are always rare events.
+	Events string
+	// Records are events behind the series, in time order, for its anomalies
+	// to cite. There may be fewer than its points count.
+	Records []SeriesEventRecord
 	// Nodes are the graph nodes the series measures. Transaction, action
 	// and dependency series default to their own node.
 	Nodes []string
@@ -221,7 +232,7 @@ func (s Series) role() string {
 			return RoleSymptom
 		}
 	}
-	if s.External() || s.Kind == SeriesDevice || strings.HasPrefix(s.ID, NodeDependency+"/") || measures(s) == signatures.KindRateLimit {
+	if s.External() || s.eventRule() != "" || strings.HasPrefix(s.ID, NodeDependency+"/") || measures(s) == signatures.KindRateLimit {
 		return RoleCause
 	}
 	return RoleContext
@@ -546,10 +557,14 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		if s.Kind != SeriesBrowserDocument {
 			baselineComparableEvaluated++
 		}
-		if s.Kind == SeriesDevice {
+		if rule := s.eventRule(); rule != "" {
 			// Events are judged on their own; a baseline run's crashes say
 			// nothing about this run's.
-			out.events(s, detection.Levels)
+			if rule == EventsNoisy {
+				out.noisyEvents(s, detection.Levels)
+			} else {
+				out.events(s, detection.Levels)
+			}
 			continue
 		}
 		out.inRun(s, detection.Levels)
@@ -582,7 +597,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	for _, s := range series {
 		kindOf[s.ID] = s
 	}
-	isDevice := func(a Anomaly) bool { return kindOf[a.Series].Kind == SeriesDevice }
+	isDevice := func(a Anomaly) bool { return kindOf[a.Series].eventRule() != "" }
 	isSymptom := func(a Anomaly) bool { return symptomKind(a, kindOf[a.Series]) != "" }
 	isDetail := func(a Anomaly) bool { return kindOf[a.Series].role() == RoleDetail }
 	out.boundDeviceBursts(isDevice, isSymptom)
@@ -593,7 +608,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		out.judged.markCut(a.Series, a.Onset, a.End)
 	}
 	if out.burstsCut > 0 {
-		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("a device series with more than %d crash bursts kept every burst a symptom needs, its first and last, and up to %d of the rest spread evenly by onset; %d bursts cut, and those series say nothing over the cut bursts' time", maxDeviceBursts+2, maxDeviceBursts, out.burstsCut)})
+		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("an event series with more than %d bursts kept every burst a symptom needs, its first and last, and up to %d of the rest spread evenly by onset; %d bursts cut, and those series say nothing over the cut bursts' time", maxDeviceBursts+2, maxDeviceBursts, out.burstsCut)})
 	}
 	if cut > 0 {
 		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("kept %d of %d anomalies: the primary series' largest first, then the device event bursts each kept primary anomaly's window needs, then the strongest other device bursts, then joint action-dimension slices, then detail series", len(anomalies), len(anomalies)+cut)})
@@ -680,7 +695,7 @@ func seriesRank(s Series) int {
 		return 4
 	case strings.HasPrefix(s.ID, SeriesJointPrefix):
 		return 3
-	case s.External():
+	case s.External(), s.Kind == SeriesEvent:
 		return 2
 	case strings.HasPrefix(s.ID, NodeDependency+"/"), s.Kind == SeriesDevice:
 		return 1
@@ -769,7 +784,7 @@ func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly)
 			detail = append(detail, anomaly)
 		case strings.HasPrefix(anomaly.Series, SeriesJointPrefix):
 			joint = append(joint, anomaly)
-		case strings.HasPrefix(anomaly.Series, SeriesDevice+"/"):
+		case strings.HasPrefix(anomaly.Series, SeriesDevice+"/"), strings.HasPrefix(anomaly.Series, SeriesEvent+"/"):
 			device = append(device, anomaly)
 		default:
 			primary = append(primary, anomaly)
@@ -1251,63 +1266,6 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 	}
 	if short {
 		o.insufficient[s.ID] = true
-	}
-}
-
-// events judges an event series (SeriesDevice: a device's app crashes per
-// bucket). A healthy run counts 0 throughout, which robust statistics cannot
-// scale, so any bucket with a count above zero is an onset and the quiet
-// buckets after it a fresh baseline: consecutive buckets with events are one
-// anomaly (a burst), and a later burst after a quiet bucket is another. Its
-// peak z is the burst's largest count over DetectParams.EventFloor.
-func (o *detectOutput) events(s Series, levels []LoadLevel) {
-	floor := o.params.EventFloor
-	if floor <= 0 {
-		floor = DefaultDetectParams.EventFloor
-	}
-	// Every burst is kept here; boundDeviceBursts bounds the series once
-	// the symptoms are known.
-	uncertainty := s.Bucket + s.ClockUncertainty
-	for index, span := range segments(s, levels) {
-		label := levels[index].Label()
-		var burst []SeriesPoint
-		emit := func(recovered bool) {
-			if len(burst) == 0 {
-				return
-			}
-			onset, end := burst[0].At, burst[len(burst)-1].At.Add(s.Bucket)
-			total, peak := 0.0, 0.0
-			for _, p := range burst {
-				total += p.Value
-				peak = math.Max(peak, p.Value)
-			}
-			id := stableID("anomaly", s.ID, ScopeTime, DirectionIncrease, onset.UTC().Format(time.RFC3339Nano))
-			window := fmt.Sprintf("%s?from=%s&to=%s", s.Evidence.Locator, onset.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano))
-			o.anomalies = append(o.anomalies, Anomaly{
-				ID: id, Series: s.ID, Role: s.role(), Onset: onset.UTC(), End: end.UTC(), OnsetUncertainty: uncertainty,
-				Scope: ScopeTime, Direction: DirectionIncrease, Recovered: recovered, Level: label,
-				Effect: total, Unit: s.Unit, PeakZ: peak / floor,
-				Baseline: BaselineRef{Qualification: BaselineSameRun},
-				Evidence: []EvidenceRef{{ID: stableID("evidence", window), Kind: s.Evidence.Kind, Locator: window}},
-			})
-			burst = burst[:0]
-		}
-		for _, point := range span {
-			if !usableForSeries(s, point) {
-				continue
-			}
-			o.judged.markSpan(ScopeTime, s.ID, point.At, point.At.Add(s.Bucket))
-			switch {
-			case point.Value > 0 && (len(burst) == 0 || point.At.Sub(burst[len(burst)-1].At) <= s.Bucket):
-				burst = append(burst, point)
-			case point.Value > 0:
-				emit(true)
-				burst = append(burst, point)
-			default:
-				emit(true)
-			}
-		}
-		emit(false)
 	}
 }
 

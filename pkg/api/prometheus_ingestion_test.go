@@ -390,7 +390,7 @@ func TestPrometheusPartialDiagnosticSnapshotDoesNotProveAbsence(t *testing.T) {
 	d := monitorprovider.Diagnostic{Kind: "target", Status: "up", TimestampUTC: at}
 	for _, coverage := range []monitorprovider.Coverage{{Status: "partial", ObservedAt: &next}, {Status: "complete", Truncated: true, ObservedAt: &next}, {Status: "complete", ObservedAt: &at}, {Status: "complete", ObservedAt: &next, Warnings: []string{"partial upstream results"}}, {Status: "no_data", ObservedAt: &next, Warnings: []string{"partial upstream results"}}} {
 		job := storage.RunMonitorJob{Coverage: map[string]monitorprovider.Coverage{"targets": coverage}}
-		if got := projectPrometheusDiagnostic(d, at, job); got.Status != "up" || !got.TimestampUTC.Equal(at) {
+		if got := projectPrometheusDiagnostic(d, at, job, ""); got.Status != "up" || !got.TimestampUTC.Equal(at) {
 			t.Fatal("incomplete or cached snapshot established absence", got)
 		}
 	}

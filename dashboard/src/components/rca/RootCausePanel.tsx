@@ -21,6 +21,8 @@ import {
   rcaCollapseLabels,
   rcaContributionText,
   rcaErrorDetails,
+  rcaEvidenceLabel,
+  rcaEvidenceLink,
   rcaConfidenceLabel,
   rcaHypothesisPath,
   rcaHypothesisWindow,
@@ -140,6 +142,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
     chainGroups.set(key, group)
   }
   const path = rcaHypothesisPath(assessment, hypothesis)
+  const events = hypothesis.supporting.filter(ref => ref.kind === 'provider_event')
   const chain = [...chainGroups].map(([key, g]) => ({ key, text: `${g.cause} ${g.relation} ${rcaCollapseLabels(g.effects).join(', ')}` }))
   return (
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
@@ -157,7 +160,11 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>
         <ul>{hypothesis.confidence_reasons.map((reason, i) => <li key={i}>{rcaReasonText(reason)}</li>)}</ul>
       </details>
-      <p><strong>Contradicting evidence:</strong> {hypothesis.contradicting.length ? hypothesis.contradicting.map((ref, i) => <code key={i} className="rca-locator">{ref.locator}</code>) : 'None found.'}</p>
+      <p><strong>Contradicting evidence:</strong> {hypothesis.contradicting.length ? hypothesis.contradicting.map((ref, i) => <code key={i} className="rca-locator">{rcaEvidenceLabel(ref)}</code>) : 'None found.'}</p>
+      {events.length > 0 && <div><strong>Recorded by providers:</strong><ul aria-label="Provider events">{events.map((ref, i) => {
+        const link = rcaEvidenceLink(ref)
+        return <li key={i}>{link ? <a href={link} target="_blank" rel="noopener noreferrer">{rcaEvidenceLabel(ref)}</a> : rcaEvidenceLabel(ref)}</li>
+      })}</ul></div>}
       {hypothesis.competing.length > 0 && <p><strong>Also supported:</strong> {hypothesis.competing.map(rcaSignatureLabel).join(', ')}</p>}
       <p className="rca-falsification"><strong>Would disprove it:</strong> {hypothesis.falsification || 'No falsification check is defined for this signature.'}</p>
       {hypothesis.limitations.length > 0 && <ul className="rca-limitations" aria-label="Hypothesis limitations">{hypothesis.limitations.map((item, i) => <li key={i}>{rcaLimitationText(item)}</li>)}</ul>}

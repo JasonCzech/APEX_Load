@@ -291,13 +291,19 @@ func (w graphWalker) connected(nodes []string, reached map[string]bool) bool {
 type entities struct {
 	graph  Graph
 	parent map[string]string
+	// mapped are the provider entities a dependency is known to be.
+	mapped map[string][]string
 }
 
 func newEntities(g Graph) entities {
 	walk := g.walkable()
 	kinds := walk.kinds
-	parent := map[string]string{}
+	parent, mapped := map[string]string{}, map[string][]string{}
 	for _, e := range walk.edges {
+		if e.Used && e.Kind == EdgeMapsTo {
+			from := g.Resolve(e.From)
+			mapped[from] = append(mapped[from], g.Resolve(e.To))
+		}
 		if !e.Used || e.Kind != EdgeContains || (kinds[e.From] != NodeProviderEntity && kinds[e.From] != NodeInfrastructure) {
 			continue
 		}
@@ -306,7 +312,7 @@ func newEntities(g Graph) entities {
 			parent[child] = from
 		}
 	}
-	return entities{graph: g, parent: parent}
+	return entities{graph: g, parent: parent, mapped: mapped}
 }
 
 func (e entities) of(s Series) string {
@@ -451,6 +457,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	shifts, shiftRefs := phaseShifts(attributions)
 	streamed := streamedTransactions(series)
 	var transfer []string
+	unconnected := unconnectedEvents{}
 	byID := make(map[string]Series, len(series))
 	for _, s := range series {
 		byID[s.ID] = s
@@ -522,17 +529,17 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		windowStart := symptom.Onset.Add(-LeadMargin)
 		loadGroup := levelGroupAt(levels, groups, symptom.Onset)
 		around := map[string]*[2]signatures.Availability{}
-		// Each device event series gives one observation per symptom: its
+		// Each event series gives one observation per symptom: its
 		// strongest burst at or before the onset (unordered with it), else
 		// its strongest after it, so bursts neither flood nor inflate.
-		device := map[string]Anomaly{}
+		bursts := map[string]Anomaly{}
 		for _, a := range anomalies {
 			s := byID[a.Series]
-			if s.Kind != SeriesDevice || a.Scope != symptom.Scope || a.Onset.Before(windowStart) || a.Onset.After(symptom.End) {
+			if s.eventRule() == "" || a.Scope != symptom.Scope || a.Onset.Before(windowStart) || a.Onset.After(symptom.End) {
 				continue
 			}
-			if best, seen := device[a.Series]; !seen || betterDeviceBurst(a, best, symptom) {
-				device[a.Series] = a
+			if best, seen := bursts[a.Series]; !seen || betterDeviceBurst(a, best, symptom) {
+				bursts[a.Series] = a
 			}
 		}
 		for _, s := range series {
@@ -541,17 +548,17 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
-			if walk.excludes(s.ID, evidence, connected) {
+			if walk.excludes(s.ID, evidence, connected) || providerEvent(evidence) && !connected {
 				continue
 			}
 			available := ctx.Available[evidence]
-			if burst, has := device[s.ID]; s.Kind == SeriesDevice && !has && !judged.JudgedOver(symptom.Scope, s.ID, windowStart, symptom.End) {
+			if burst, has := bursts[s.ID]; s.eventRule() != "" && !has && !judged.JudgedOver(symptom.Scope, s.ID, windowStart, symptom.End) {
 				// Detection cut some of its bursts in this window: its
 				// silence here says nothing.
 				available.Partial = true
 				ctx.Available[evidence] = available
 				continue
-			} else if s.Kind == SeriesDevice && has && onsetOrder(burst, symptom) == signatures.Follows && !judged.JudgedOver(symptom.Scope, s.ID, windowStart, partialCheckEnd(symptom, burst, s.Bucket)) {
+			} else if s.eventRule() != "" && has && onsetOrder(burst, symptom) == signatures.Follows && !judged.JudgedOver(symptom.Scope, s.ID, windowStart, partialCheckEnd(symptom, burst, s.Bucket)) {
 				// Only an after-onset burst was kept, and some before it
 				// were cut (before the onset, or within its uncertainty just
 				// after): an earlier, better one may be missing.
@@ -598,7 +605,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		fits := map[string]dependencyFit{}
 		causeNodes := map[string][]string{}
 		for _, a := range anomalies {
-			if s := byID[a.Series]; s.Kind == SeriesDevice && device[a.Series].ID != a.ID {
+			if s := byID[a.Series]; s.eventRule() != "" && bursts[a.Series].ID != a.ID {
 				continue
 			}
 			s := byID[a.Series]
@@ -611,6 +618,13 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
+			if providerEvent(evidence) && !connected {
+				// What happened to something else is said, not blamed.
+				if onsetOrder(a, symptom) != signatures.Follows {
+					unconnected.add(a)
+				}
+				continue
+			}
 			if walk.excludes(s.ID, evidence, connected) {
 				continue
 			}
@@ -642,7 +656,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		for _, sig := range all {
 			r := sig.Judge(ctx)
 			results[sig.Name] = r
-			if r.Verdict != signatures.MissingEvidence && r.Verdict != signatures.NotApplicable {
+			// Providers recording no event says little of what was measured.
+			if r.Verdict != signatures.MissingEvidence && r.Verdict != signatures.NotApplicable && sig.Name != signatures.ProviderEvent.Name {
 				measured++
 			}
 			if r.Verdict == signatures.Supported {
@@ -654,6 +669,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		if payload := results[signatures.PayloadGrowth.Name]; ctx.Phase != nil && ctx.Phase.Dominant == signatures.PhaseDownload && (payload.Verdict != signatures.Supported || !payload.PhaseExplained) {
 			transfer = append(transfer, ctx.Phase.Transaction)
 		}
+		// A provider's event on what a metric signature is about supports that
+		// signature rather than competing with it.
+		corroborated := named.corroborate(all, results, causes, byID)
+		if len(corroborated.absorbed) > 0 {
+			supported = slices.DeleteFunc(supported, func(name string) bool { return name == signatures.ProviderEvent.Name })
+		}
 		became := map[string]string{}
 		for _, sig := range all {
 			if r := results[sig.Name]; r.Verdict == signatures.Supported {
@@ -661,10 +682,17 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if best := strongestConnected(r.Supporting); best != nil {
 					h.Path = walk.path(causeNodes[best.AnomalyID])
 				}
+				if sig.Name == signatures.ProviderEvent.Name && len(corroborated.absorbed) > 0 {
+					continue
+				}
+				corroborated.cite(&h, r)
 				if sig.Name == signatures.NetworkPhase.Name {
 					citeNewConnections(&h, r.Supporting, bySeries, symptom, windowStart)
 				}
 				became[sig.Name] = mergeHypothesis(merged, h, r)
+				if slices.Contains(corroborated.absorbed, sig.Name) && became[signatures.ProviderEvent.Name] == "" {
+					became[signatures.ProviderEvent.Name] = became[sig.Name]
+				}
 			}
 		}
 		verdicts = append(verdicts, symptomVerdicts(symptom, all, results, became))
@@ -697,6 +725,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	}
 	verdicts, cut := boundVerdicts(verdicts, peak, hypotheses)
 	limitations = append(limitations, cut...)
+	if limitation, ok := unconnected.limitation(); ok {
+		limitations = append(limitations, limitation)
+	}
 	if limitation, ok := transferLimitation(transfer); ok {
 		limitations = append(limitations, limitation)
 	}
@@ -794,6 +825,10 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	if connected && confidenceOrder(h.Confidence) < confidenceOrder(ceiling) {
 		h.Confidence = ceiling
 	}
+	if sig.Ceiling != "" && confidenceOrder(h.Confidence) < confidenceOrder(sig.Ceiling) {
+		h.Confidence = sig.Ceiling
+		h.ConfidenceReasons = append(h.ConfidenceReasons, sig.CeilingReason)
+	}
 	if qualifying != nil {
 		h.ConfidenceReasons = append(h.ConfidenceReasons, qualifying.Series+" is connected to the symptom through the run's graph and began before the symptom by more than both onsets' uncertainty")
 	} else {
@@ -884,7 +919,7 @@ func rankDeeperFirst(hypotheses []Hypothesis, walker graphWalker) []Hypothesis {
 			delete(behind, id)
 		}
 		deeper := func(h Hypothesis) bool {
-			return !signatures.Downstream(h.Signature) && slices.ContainsFunc(h.Nodes, func(id string) bool { return behind[id] }) &&
+			return !signatures.Downstream(h.Signature) && h.Signature != signatures.ProviderEvent.Name && slices.ContainsFunc(h.Nodes, func(id string) bool { return behind[id] }) &&
 				slices.ContainsFunc(h.Symptoms, func(id string) bool { return slices.Contains(hypotheses[i].Symptoms, id) })
 		}
 		var above, below []Hypothesis
