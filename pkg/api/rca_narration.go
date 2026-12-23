@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -239,6 +240,16 @@ func rcaBundleFacts(bundle RCABundle) (map[string]bool, []float64, []time.Time) 
 	delete(ids, "")
 	var numbers []float64
 	var times []time.Time
+	// Verdict scores rank signatures internally; a narrative citing one as
+	// evidence would be citing nothing measured.
+	bundle.Assessment.Verdicts = slices.Clone(bundle.Assessment.Verdicts)
+	for i, symptom := range bundle.Assessment.Verdicts {
+		symptom.Signatures = slices.Clone(symptom.Signatures)
+		for j := range symptom.Signatures {
+			symptom.Signatures[j].Score = 0
+		}
+		bundle.Assessment.Verdicts[i] = symptom
+	}
 	body, _ := json.Marshal(bundle)
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()

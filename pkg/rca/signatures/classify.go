@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -25,7 +26,7 @@ var classifiers = []struct {
 }{
 	{KindDeadLetters, []string{"dlq", "deadletter", "deadletters"}, []string{"dead_letter"}},
 	{KindRebalance, []string{"rebalance", "rebalances", "rebalancing"}, nil},
-	{KindConsumerLag, []string{"lag"}, []string{"consumer_lag", "records_lag", "offset_lag"}},
+	{KindConsumerLag, nil, []string{"consumer_lag", "records_lag", "offset_lag"}},
 	{KindRetries, []string{"retry", "retries", "retried", "redelivered", "redeliveries"}, nil},
 	{KindPreemption, []string{"preemption", "preemptions"}, []string{"num_preemptions"}},
 	{KindKVCache, nil, []string{"kv_cache", "gpu_cache_usage", "cpu_cache_usage", "cache_config", "block_table"}},
@@ -50,67 +51,224 @@ var classifiers = []struct {
 // "mem" in DCGM_FI_DEV_MEM_COPY_UTIL, "cpu" in vllm:cpu_cache_usage_perc or
 // "queue_time" in request_queue_time from falling into host memory, host CPU
 // or broker residence-time kinds.
-func classifyInference(set map[string]bool, joined string) string {
+func classifyInference(n tokenized) string {
+	set := n.set
 	switch {
-	case set["preemption"] || set["preemptions"] || strings.Contains(joined, "_num_preemptions_"):
+	case set["preemption"] || set["preemptions"] || n.has("_num_preemptions_"):
 		return KindPreemption
-	case strings.Contains(joined, "_kv_cache_") || strings.Contains(joined, "_gpu_cache_usage_") ||
-		strings.Contains(joined, "_cpu_cache_usage_") || strings.Contains(joined, "_cache_config_") ||
-		strings.Contains(joined, "_block_table_"):
+	case n.has("_kv_cache_") || n.has("_gpu_cache_usage_") ||
+		n.has("_cpu_cache_usage_") || n.has("_cache_config_") ||
+		n.has("_block_table_"):
 		return KindKVCache
-	case strings.Contains(joined, "_dcgm_fi_dev_gpu_util_") || strings.Contains(joined, "_dcgm_fi_dev_mem_copy_util_") ||
-		strings.Contains(joined, "_mem_copy_util_") || strings.Contains(joined, "_sm_active_") ||
-		strings.Contains(joined, "_tensor_active_") || strings.Contains(joined, "_dram_active_") ||
-		strings.Contains(joined, "_gpu_utilization_") || strings.Contains(joined, "_gpu_util_") || set["hbm"]:
+	case n.has("_dcgm_fi_dev_gpu_util_") || n.has("_dcgm_fi_dev_mem_copy_util_") ||
+		n.has("_mem_copy_util_") || n.has("_sm_active_") ||
+		n.has("_tensor_active_") || n.has("_dram_active_") ||
+		n.has("_gpu_utilization_") || n.has("_gpu_util_") || set["hbm"]:
 		return KindGPUCompute
-	case strings.Contains(joined, "_num_requests_waiting_") || strings.Contains(joined, "_request_queue_time_") ||
-		strings.Contains(joined, "_inference_queue_"):
+	case n.has("_num_requests_waiting_") || n.has("_request_queue_time_") ||
+		n.has("_inference_queue_") || n.has("_pending_request_count_"):
 		return KindInferenceQueue
-	case set["ratelimit"] || set["throttled"] || set["429"] || strings.Contains(joined, "_rate_limit_") ||
-		strings.Contains(joined, "_ptu_utilization_") || strings.Contains(joined, "_provisioned_managed_utilization_"):
+	case set["ratelimit"] || n.throttledCalls() || set["429"] || n.has("_rate_limit_") ||
+		n.has("_ptu_utilization_") || n.has("_provisioned_managed_utilization_"):
 		return KindRateLimit
-	case set["ttft"] || strings.Contains(joined, "_time_to_first_token_"):
+	case set["ttft"] || n.has("_time_to_first_token_"):
 		return KindTTFT
-	case set["tpot"] || strings.Contains(joined, "_time_per_output_token_") || strings.Contains(joined, "_inter_token_latency_"):
+	case set["tpot"] || n.has("_time_per_output_token_") || n.has("_inter_token_latency_") || n.has("_time_per_token_"):
 		return KindTPOT
 	}
 	inferenceFamily := set["vllm"] || set["tgi"] || set["nim"] || set["triton"] || set["trt"] ||
-		strings.Contains(joined, "_nv_trt_llm_") || strings.Contains(joined, "_nv_inference_") || strings.Contains(joined, "_gen_ai_")
+		n.has("_nv_trt_llm_") || n.has("_nv_inference_") || n.has("_gen_ai_")
 	if inferenceFamily {
-		if strings.Contains(joined, "_queue_size_") || strings.Contains(joined, "_time_in_queue_") ||
-			strings.Contains(joined, "_queue_time_") || strings.Contains(joined, "_queue_duration_") || set["waiting"] {
+		if n.has("_queue_size_") || n.has("_time_in_queue_") ||
+			n.has("_queue_time_") || n.has("_queue_duration_") || set["waiting"] {
 			return KindInferenceQueue
 		}
-		if strings.Contains(joined, "_cache_usage_") || strings.Contains(joined, "_kv_blocks_") {
+		if n.has("_cache_usage_") || n.has("_kv_blocks_") {
 			return KindKVCache
 		}
 	}
 	return ""
 }
 
+// tokenized is a metric name split into words: as written, at camelCase
+// boundaries, and with plurals made singular, so "consumerLag" and
+// "lock_waits" read like "consumer_lag" and "lock_wait".
+type tokenized struct {
+	set    map[string]bool
+	joined []string
+}
+
+func tokenize(name string) tokenized {
+	split := func(s string) []string {
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	}
+	// "Requests/Second" reads like "requests_per_second".
+	name = perSecondSpellings.Replace(name)
+	camel := split(splitCamel(name))
+	singular := make([]string, len(camel))
+	for i, t := range camel {
+		singular[i] = t
+		if len(t) >= 4 && strings.HasSuffix(t, "s") && !strings.HasSuffix(t, "ss") {
+			singular[i] = strings.TrimSuffix(t, "s")
+		}
+	}
+	n := tokenized{set: map[string]bool{}}
+	for _, tokens := range [][]string{split(name), camel, singular} {
+		for _, t := range tokens {
+			n.set[t] = true
+		}
+		n.joined = append(n.joined, "_"+strings.Join(tokens, "_")+"_")
+	}
+	return n
+}
+
+var perSecondSpellings = strings.NewReplacer("/Second", "_per_second", "/second", "_per_second", "/sec", "_per_sec")
+
+// splitCamel puts a space at each camelCase boundary: before an upper-case
+// letter that follows a lower-case one or a digit, and before the last
+// letter of an upper-case run that starts a word ("DLQMessages").
+func splitCamel(name string) string {
+	runes := []rune(name)
+	var out strings.Builder
+	for i, r := range runes {
+		if i > 0 && unicode.IsUpper(r) && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]) ||
+			unicode.IsUpper(runes[i-1]) && i+1 < len(runes) && unicode.IsLower(runes[i+1])) {
+			out.WriteByte(' ')
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
+// has reports whether any variant contains the phrase, given with its
+// bounding underscores.
+func (n tokenized) has(phrase string) bool {
+	return slices.ContainsFunc(n.joined, func(joined string) bool { return strings.Contains(joined, phrase) })
+}
+
+func (n tokenized) any(tokens []string) bool {
+	return slices.ContainsFunc(tokens, func(t string) bool { return n.set[t] })
+}
+
+// throttledCalls reports throttling of calls. Time spent throttled is a
+// scheduler's measure, not a rate limit; "per second" is only the rate's
+// unit.
+func (n tokenized) throttledCalls() bool {
+	if !n.set["throttled"] || n.any(durationTokens) {
+		return false
+	}
+	return !n.set["second"] || n.has("_per_second_")
+}
+
+var (
+	gpuTokens         = []string{"gpu", "dcgm", "hbm"}
+	gpuComputeTokens  = []string{"bandwidth", "compute", "util", "utilization", "hbm"}
+	gpuComputePhrases = []string{"_sm_active_", "_tensor_active_", "_dram_active_", "_mem_copy_util_"}
+	gpuQueueTokens    = []string{"queue", "waiting"}
+	cacheTokens       = []string{"cache"}
+	messagingTokens   = []string{"consumer", "consumergroup", "kafka", "record", "records", "offset", "topic", "queue", "subscription", "message", "messages"}
+	replicationTokens = []string{"replication", "replica", "replicas"}
+	durationTokens    = []string{"time", "seconds", "duration"}
+	// inverseTokens mark a measure of what is left, which worsens as it
+	// falls; they apply to the capacity kinds in invertible.
+	inverseTokens = []string{"available", "free", "freeable", "idle", "remaining", "headroom"}
+	// waitTokens count waits for what is free, which rise as it runs out.
+	waitTokens = []string{"wait", "waits", "waiting"}
+	invertible = []string{KindCPU, KindMemory, KindPool, KindGPUCompute, KindKVCache, KindRateLimit}
+)
+
+// preclassify settles the names whose words would otherwise read as another
+// kind. It reports false when the tables should decide.
+func preclassify(n tokenized) (string, bool) {
+	switch {
+	case n.set["preemption"] || n.set["preemptions"]:
+		return KindPreemption, true
+	case n.any(gpuTokens):
+		// A GPU's memory and utilization are never the host's.
+		switch {
+		case n.has("_kv_cache_") || n.any(cacheTokens) && n.any([]string{"usage", "utilization"}):
+			return KindKVCache, true
+		case n.any(gpuComputeTokens) || slices.ContainsFunc(gpuComputePhrases, n.has):
+			return KindGPUCompute, true
+		case n.any(gpuQueueTokens):
+			return KindInferenceQueue, true
+		}
+		return "", false
+	case n.any([]string{"cpu", "cfs"}) && n.any([]string{"throttled", "throttling", "throttle"}):
+		return KindCPU, true
+	case n.any([]string{"memory", "heap", "buffer"}) && n.set["pool"]:
+		return KindMemory, true
+	case n.set["lag"] && n.any(replicationTokens):
+		// Replication lag has no signature yet.
+		return "", true
+	case n.set["lag"] && n.any(messagingTokens):
+		return KindConsumerLag, true
+	}
+	return "", false
+}
+
+// Polarity says which way a measure worsens.
+const (
+	HigherIsWorse = "higher_is_worse"
+	LowerIsWorse  = "lower_is_worse"
+)
+
+// SourceKeyword marks semantics read from a metric's name.
+const SourceKeyword = "keyword"
+
+// Semantics is what a metric measures: its evidence kind, which way it
+// worsens and how that was decided. It is zero when no kind applies.
+type Semantics struct {
+	Kind     string
+	Polarity string
+	Source   string
+}
+
+// Describe reads a provider series' semantics from its metric name.
+func Describe(name string) Semantics {
+	n := tokenize(name)
+	kind := classify(n)
+	if kind == "" {
+		return Semantics{}
+	}
+	s := Semantics{Kind: kind, Polarity: HigherIsWorse, Source: SourceKeyword}
+	if slices.Contains(invertible, kind) && n.any(inverseTokens) && !n.any(waitTokens) {
+		s.Polarity = LowerIsWorse
+	}
+	return s
+}
+
 // Classify names the evidence kind a provider series measures from its
 // metric name, or "" when no kind applies. It is a deterministic keyword
 // match; the evaluation corpus checks it with the signatures.
-func Classify(name string) string {
-	tokens := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	joined := "_" + strings.Join(tokens, "_") + "_"
-	set := map[string]bool{}
-	for _, t := range tokens {
-		set[t] = true
+func Classify(name string) string { return classify(tokenize(name)) }
+
+func classify(n tokenized) string {
+	if kind, settled := preclassify(n); settled {
+		return kind
 	}
-	if kind := classifyInference(set, joined); kind != "" {
+	// A GPU's memory, utilization and throttling are never the host's.
+	gpu := n.any(gpuTokens)
+	kind := classifyTables(n)
+	if gpu && (kind == KindCPU || kind == KindMemory || kind == KindRateLimit && !n.set["429"] && !n.set["ratelimit"]) {
+		return ""
+	}
+	return kind
+}
+
+func classifyTables(n tokenized) string {
+	if kind := classifyInference(n); kind != "" {
 		return kind
 	}
 	for _, c := range classifiers {
-		for _, t := range c.tokens {
-			if set[t] {
+		if c.kind == KindRateLimit {
+			if n.set["ratelimit"] || n.throttledCalls() || n.set["429"] || slices.ContainsFunc(c.phrases, func(p string) bool { return n.has("_" + p + "_") }) {
 				return c.kind
 			}
+			continue
 		}
-		for _, p := range c.phrases {
-			if strings.Contains(joined, "_"+p+"_") {
-				return c.kind
-			}
+		if n.any(c.tokens) || slices.ContainsFunc(c.phrases, func(p string) bool { return n.has("_" + p + "_") }) {
+			return c.kind
 		}
 	}
 	return ""
@@ -142,13 +300,14 @@ func Fingerprint() string {
 	for _, c := range classifiers {
 		table = append(table, keywords{c.kind, c.tokens, c.phrases})
 	}
-	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow}
+	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap}
 	body, _ := json.Marshal(struct {
 		Version     string
 		Signatures  []described
 		Classifiers []keywords
+		Rules       [][]string
 		Weights     []float64
-	}{Version, set, table, weights})
+	}{Version, set, table, [][]string{gpuTokens, gpuComputeTokens, gpuComputePhrases, gpuQueueTokens, cacheTokens, messagingTokens, replicationTokens, durationTokens, inverseTokens, waitTokens, invertible}, weights})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:6])
 }

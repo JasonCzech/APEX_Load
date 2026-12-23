@@ -229,6 +229,38 @@ function RcaOverview({ testId, assessment, report, history, historyLoading, wind
   )
 }
 
+const VERDICT_LABELS: Record<string, string> = { supported: 'Supported', contradicted: 'Contradicted', missing_evidence: 'Not measured' }
+
+// RcaCausesConsidered shows what every applicable signature concluded for
+// each symptom, so a cause that was rejected reads differently from one that
+// could not be judged.
+function RcaCausesConsidered({ assessment }: { assessment: RcaAssessment }) {
+  const verdicts = assessment.verdicts || []
+  if (verdicts.length === 0) return null
+  const label = (series: string, id: string) => { const a = assessment.anomalies.find(x => x.id === id); return rcaSeriesLabel(a?.series || series) }
+  return (
+    <details data-report-focus="rca-causes">
+      <summary>Causes considered ({verdicts.length} {verdicts.length === 1 ? 'symptom' : 'symptoms'})</summary>
+      {verdicts.map(v => (
+        <div key={v.symptom} className="table-viewport-wrap">
+          <table className="rca-table" data-table-pagination="off">
+            <caption>{label(v.series, v.symptom)}</caption>
+            <thead><tr><th scope="col">Cause</th><th scope="col">Result</th><th scope="col">Why</th></tr></thead>
+            <tbody>{v.signatures.map(s => (
+              <tr key={s.signature}>
+                <th scope="row">{rcaSignatureLabel(s.signature)}</th>
+                <td>{VERDICT_LABELS[s.verdict] || rcaStatusLabel(s.verdict)}</td>
+                <td>{[...(s.reasons || []).map(rcaSentence), ...(s.missing?.length ? [`Not measured: ${s.missing.map(rcaStatusLabel).join(', ').toLowerCase()}`] : [])].join('; ')}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {(v.not_applicable?.length || 0) > 0 && <p className="run-report-muted">{v.not_applicable!.length} causes cannot explain this kind of change.</p>}
+        </div>
+      ))}
+    </details>
+  )
+}
+
 // RcaCoverageList lists evidence coverage, naming the monitor sources that
 // left a gap with links to their archived evidence and, for those who manage
 // them, the project's monitor sources.
@@ -390,8 +422,9 @@ export default function RootCausePanel({ testId, model, report, history, history
           )}
         </details>
         <RcaBrowserBaselineSection baseline={assessment.browser_baseline} selection={assessment.browser_selection} receiptDigest={assessment.inputs.browser_selection} />
+        <RcaCausesConsidered assessment={assessment} />
         <details data-report-focus="rca-coverage">
-          <summary>Evidence coverage ({assessment.coverage.filter(c => c.status !== 'complete').length} gaps)</summary>
+          <summary>Evidence coverage ({assessment.coverage.filter(c => c.status !== 'complete' && c.status !== 'not_used').length} gaps)</summary>
           <RcaCoverageList coverage={assessment.coverage} monitorEvidenceHref={monitorEvidenceHref} monitorSourcesHref={monitorSourcesHref} />
         </details>
         {(assessment.limitations.length > 0 || assessment.validity.limitations.length > 0) && <details data-report-focus="rca-limitations">

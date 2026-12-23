@@ -67,9 +67,30 @@ export interface RcaHypothesis {
   nodes: string[]
 }
 
+export type RcaVerdict = 'supported' | 'contradicted' | 'missing_evidence'
+
+export interface RcaSignatureVerdict {
+  signature: string
+  verdict: RcaVerdict | string
+  reasons?: string[]
+  missing?: string[]
+  supporting?: string[]
+  contradicting?: string[]
+  score?: number
+  hypothesis_id?: string
+}
+
+// Every signature's verdict for one symptom; older analyses have none.
+export interface RcaSymptomVerdicts {
+  symptom: string
+  series: string
+  not_applicable?: string[]
+  signatures: RcaSignatureVerdict[]
+}
+
 export interface RcaCoverage {
   evidence: string
-  status: 'complete' | 'partial' | 'missing'
+  status: 'complete' | 'partial' | 'missing' | 'not_used'
   detail?: string
   // sources name the monitor sources behind the monitor_sources row,
   // incomplete ones first.
@@ -190,6 +211,7 @@ export interface RcaAssessment {
   hypotheses: RcaHypothesis[]
   outcome: RcaOutcome
   coverage: RcaCoverage[]
+  verdicts?: RcaSymptomVerdicts[]
   limitations: RcaLimitation[]
   detection?: RcaDetection
   graph?: RcaGraph

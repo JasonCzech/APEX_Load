@@ -10,7 +10,7 @@ import (
 // thresholds are the plan's starting values; the evaluation corpus (WP3.9)
 // recalibrates them under a new version. Version 2 adds bounded shared-data
 // evidence without changing the generator thresholds.
-const ValidityRulesVersion = "validity.v2"
+const ValidityRulesVersion = "validity.v3"
 
 // Validity verdicts. A run is valid when its load generators and telemetry
 // could carry the load it reports; missing evidence never yields valid.
@@ -78,10 +78,16 @@ type ValidityRules struct {
 	// MissingFraction of steady intervals without generator stats makes the
 	// run unknown when exceeded.
 	MissingFraction float64 `json:"missing_fraction"`
+	// A closed-model level of at least SlowdownMinIntervals intervals slowed
+	// down when its last third's throughput fell below SlowdownThroughput of
+	// its first third's while latency rose above SlowdownLatency of it.
+	SlowdownMinIntervals int     `json:"slowdown_min_intervals"`
+	SlowdownThroughput   float64 `json:"slowdown_throughput_ratio"`
+	SlowdownLatency      float64 `json:"slowdown_latency_ratio"`
 }
 
 // DefaultValidityRules are the plan's initial thresholds.
-var DefaultValidityRules = ValidityRules{CPUPct: 85, StealPct: 10, ThrottledFraction: 0.10, SustainIntervals: 3, DroppedFraction: 0.001, MissingFraction: 0.10}
+var DefaultValidityRules = ValidityRules{CPUPct: 85, StealPct: 10, ThrottledFraction: 0.10, SustainIntervals: 3, DroppedFraction: 0.001, MissingFraction: 0.10, SlowdownMinIntervals: 6, SlowdownThroughput: 0.9, SlowdownLatency: 1.1}
 
 // ValidityInterval is one archived interval of the whole run.
 type ValidityInterval struct {
@@ -544,7 +550,7 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 	}
 	sort.Strings(out.Reasons)
 
-	out.Anomalies = validityAnomalies(input, intervals, verdicts, judged)
+	out.Anomalies = validityAnomalies(input, rules, intervals, verdicts, judged)
 	for limitation := range limitations {
 		out.Limitations = append(out.Limitations, limitation)
 	}
@@ -554,7 +560,7 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 
 // validityAnomalies applies the throughput rules to intervals whose
 // generators were healthy.
-func validityAnomalies(input ValidityInput, intervals []ValidityInterval, verdicts []string, judged []bool) []ValidityAnomaly {
+func validityAnomalies(input ValidityInput, rules ValidityRules, intervals []ValidityInterval, verdicts []string, judged []bool) []ValidityAnomaly {
 	anomalies := []ValidityAnomaly{}
 	healthy := func(i int) bool { return judged[i] && verdicts[i] == ValidityValid }
 	if input.ArrivalModel == ArrivalOpen || input.ArrivalModel == ArrivalMixed {
@@ -586,13 +592,13 @@ func validityAnomalies(input ValidityInput, intervals []ValidityInterval, verdic
 					inside = append(inside, i)
 				}
 			}
-			if len(inside) < 6 {
+			if len(inside) < max(rules.SlowdownMinIntervals, 3) {
 				continue
 			}
 			third := len(inside) / 3
 			firstTPS, firstLatency := meanOf(intervals, inside[:third])
 			lastTPS, lastLatency := meanOf(intervals, inside[len(inside)-third:])
-			if firstTPS > 0 && firstLatency > 0 && lastTPS < firstTPS*0.9 && lastLatency > firstLatency*1.1 {
+			if firstTPS > 0 && firstLatency > 0 && lastTPS < firstTPS*rules.SlowdownThroughput && lastLatency > firstLatency*rules.SlowdownLatency {
 				anomalies = append(anomalies, ValidityAnomaly{Kind: AnomalyClosedModelSlowdown, Start: level.Start, End: level.End, Value: (lastTPS - firstTPS) / firstTPS * 100})
 			}
 		}

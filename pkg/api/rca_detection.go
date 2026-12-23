@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
@@ -31,6 +33,7 @@ const (
 	limitationActionsJudged                      = "actions_judged"
 	limitationDetectionEvidenceUnreadable        = "detection_evidence_unreadable"
 	limitationCumulativeSeriesRated              = "cumulative_series_rated"
+	limitationActionsNotJudged                   = "actions_not_judged"
 )
 
 // rcaJointDimension is the archive dimension of joint (version 3) interval
@@ -133,14 +136,15 @@ type rcaSeriesReader struct {
 	limit     int
 	maxPoints int
 	series    map[string]*rca.Series
-	offered   map[string]int
-	// Series and points left out.
+	// coarsening widens the buckets of a series longer than maxPoints.
+	coarsening map[string]*rca.Coarsening
+	// left are the series left out over the limit.
+	left          map[string]bool
 	droppedSeries int
-	maxOffered    int
 }
 
 func newRCASeriesReader(limit, maxPoints int) *rcaSeriesReader {
-	return &rcaSeriesReader{limit: limit, maxPoints: maxPoints, series: map[string]*rca.Series{}, offered: map[string]int{}}
+	return &rcaSeriesReader{limit: limit, maxPoints: maxPoints, series: map[string]*rca.Series{}, coarsening: map[string]*rca.Coarsening{}, left: map[string]bool{}}
 }
 
 // add appends a point to a series, creating it from template when it is new.
@@ -148,9 +152,9 @@ func (r *rcaSeriesReader) add(template *rca.Series, point rca.SeriesPoint) {
 	s := r.series[template.ID]
 	if s == nil {
 		if r.limit >= 0 && len(r.series) >= r.limit {
-			if _, seen := r.offered[template.ID]; !seen {
+			if !r.left[template.ID] {
 				r.droppedSeries++
-				r.offered[template.ID] = 0
+				r.left[template.ID] = true
 			}
 			return
 		}
@@ -159,12 +163,12 @@ func (r *rcaSeriesReader) add(template *rca.Series, point rca.SeriesPoint) {
 		s = &created
 		r.series[template.ID] = s
 	}
-	r.offered[template.ID]++
-	r.maxOffered = max(r.maxOffered, r.offered[template.ID])
-	if r.maxPoints > 0 && len(s.Points) >= r.maxPoints {
-		return
+	c := r.coarsening[template.ID]
+	if c == nil {
+		c = &rca.Coarsening{}
+		r.coarsening[template.ID] = c
 	}
-	s.Points = append(s.Points, point)
+	c.Append(s, point, r.maxPoints)
 }
 
 // list returns the series in ID order.
@@ -215,8 +219,8 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	if err != nil {
 		unreadable("the monitor points", err)
 	}
-	if unknown > 0 {
-		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationMonitorSemanticsUnknown, Detail: fmt.Sprintf("%d monitor points came from providers that declare no observation semantics and were not judged", unknown)})
+	if len(unknown) > 0 {
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationMonitorSemanticsUnknown, Detail: skippedMonitorDetail(unknown)})
 	}
 	if rated > 0 {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationCumulativeSeriesRated, Detail: fmt.Sprintf("%d counter series were read as the count added per bucket between samples; a counter reset is a gap", rated)})
@@ -247,7 +251,6 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	}
 	// One record of what the budget cut, across every kind of series.
 	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
-	budgeter.SeriesPoints(max(transactions.maxOffered, monitors.maxOffered, joint.maxOffered, devices.maxOffered))
 	input.Series = append(append(append(transactions.list(), monitors.list()...), jointSeries...), devices.list()...)
 	return input, nil
 }
@@ -533,6 +536,8 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 		return false
 	}
 	read := 0
+	// The distinct actions seen, to say how many go unjudged.
+	actionNames := map[string]bool{}
 	emit := func(r IntervalDistributionRecord) error {
 		if read%1000 == 999 && budgeter.Exhausted() {
 			return errRCADetectionStopped
@@ -546,6 +551,11 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 		transactions.add(r, current, bucket)
 		if r.EvidenceVersion >= 3 {
 			joint.add(r, current, bucket)
+		}
+		for name := range r.Dimensions["action"] {
+			if len(actionNames) < maxRCAActionNames {
+				actionNames[name] = true
+			}
 		}
 		if actions != nil && authored() {
 			actions = nil
@@ -591,10 +601,16 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 				continue
 			}
 			transactions.reader.series[id] = actions.reader.series[id]
-			transactions.reader.maxOffered = max(transactions.reader.maxOffered, actions.reader.offered[id])
 		}
 		transactions.reader.droppedSeries += actions.reader.droppedSeries
 		limitations = append(limitations, rca.Limitation{Code: limitationActionsJudged, Detail: "the run's scripts defined no business transactions, so its actions were judged beside their automatic per-iteration transactions"})
+	}
+	if actions == nil && len(actionNames) > 0 {
+		count := strconv.Itoa(len(actionNames))
+		if len(actionNames) == maxRCAActionNames {
+			count = "at least " + count
+		}
+		limitations = append(limitations, rca.Limitation{Code: limitationActionsNotJudged, Detail: count + " actions were not judged, because the run defines business transactions and those were judged"})
 	}
 	if len(chosen.names) == 0 {
 		limitations = append(limitations, rca.Limitation{Code: limitationIntervalDistributionsMissing, Detail: "no transaction intervals were available, so only provider series were judged"})
@@ -614,11 +630,18 @@ func finiteNonNegative(value float64) bool {
 // as the count added per bucket. It reports whether the budget stopped the
 // read, how many points had no declared semantics and how many counter
 // series were rated.
-func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, reader *rcaSeriesReader, budgeter *rca.Budgeter, observe func(analysis.MetricPoint)) (bool, int, int, error) {
+func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, reader *rcaSeriesReader, budgeter *rca.Budgeter, observe func(analysis.MetricPoint)) (bool, map[skippedMonitor]int, int, error) {
 	if manifest.MonitorEvidenceFile == "" {
-		return false, 0, 0, nil
+		return false, nil, 0, nil
 	}
-	read, unknown := 0, 0
+	read, unknown := 0, map[skippedMonitor]int{}
+	skip := func(source, reason string) {
+		key := skippedMonitor{source: source, reason: reason}
+		if _, seen := unknown[key]; !seen && len(unknown) >= maxRCASkippedSources {
+			key = skippedMonitor{source: otherMonitorSources, reason: reason}
+		}
+		unknown[key]++
+	}
 	project := archiveIdentityScope(manifest).project
 	// Series identities repeat for every bucket; derive each series once.
 	templates := map[string]*rca.Series{}
@@ -633,7 +656,7 @@ func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, ma
 			}
 		}
 		if point.Provider == nil {
-			unknown++
+			skip(point.Source, "no provider semantics")
 			return nil
 		}
 		if observe != nil {
@@ -649,7 +672,7 @@ func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, ma
 			templates[key] = template
 		}
 		if template == nil {
-			unknown++
+			skip(point.Source, "no observation semantics")
 			return nil
 		}
 		if len(point.Provider.EntityIDs) > 0 {
@@ -707,30 +730,83 @@ func rateCumulativeSeries(s rca.Series) (rca.Series, bool) {
 	slices.SortStableFunc(points, func(a, b rca.SeriesPoint) int { return a.At.Compare(b.At) })
 	bucket := s.Bucket
 	if bucket <= 0 {
-		for i := 1; i < len(points); i++ {
-			if step := points[i].At.Sub(points[i-1].At); step > 0 && (bucket <= 0 || step < bucket) {
-				bucket = step
-			}
-		}
+		// The median spacing: one extra poll must not shrink the bucket.
+		bucket = rca.MedianStep(points)
 	}
 	if bucket <= 0 || len(points) < 2 {
 		return s, false
+	}
+	// Counts are per the series' own width, so coarsened buckets, which
+	// average them, keep the same measure.
+	per := bucket
+	if s.Native > 0 {
+		per = s.Native
 	}
 	out := make([]rca.SeriesPoint, 0, len(points)-1)
 	for i := 1; i < len(points); i++ {
 		previous, current := points[i-1], points[i]
 		point := rca.SeriesPoint{At: previous.At}
-		if dt := current.At.Sub(previous.At); previous.Valid && current.Valid && dt > 0 && current.Value >= previous.Value {
-			point.Value, point.Valid = (current.Value-previous.Value)*float64(bucket)/float64(dt), true
+		if dt := current.At.Sub(previous.At); previous.Valid && current.Valid && !current.Reset && dt > 0 && current.Value >= previous.Value {
+			point.Value, point.Valid = (current.Value-previous.Value)*float64(per)/float64(dt), true
 		}
 		out = append(out, point)
 	}
-	unit := "per " + strconv.FormatFloat(bucket.Seconds(), 'f', -1, 64) + " s"
+	unit := "per " + strconv.FormatFloat(per.Seconds(), 'f', -1, 64) + " s"
 	if base := strings.TrimSpace(s.Unit); base != "" && base != "1" {
 		unit = base + " " + unit
 	}
-	s.Points, s.Observation, s.Bucket, s.Unit = out, rca.ObservationInterval, bucket, unit
+	s.Points, s.Observation, s.Bucket, s.Unit, s.Per = out, rca.ObservationInterval, bucket, unit, per
 	return s, true
+}
+
+// skippedMonitor is one source's points left out for one reason.
+type skippedMonitor struct{ source, reason string }
+
+const (
+	// maxRCASkippedSources bounds the sources counted apart, and
+	// maxRCAListedSources those a limitation names.
+	maxRCASkippedSources = 200
+	maxRCAListedSources  = 10
+	maxRCAActionNames    = 10000
+	otherMonitorSources  = "other sources"
+)
+
+// skippedMonitorDetail names the sources whose points went unjudged, those
+// with the most first.
+func skippedMonitorDetail(skipped map[skippedMonitor]int) string {
+	keys := slices.SortedFunc(maps.Keys(skipped), func(a, b skippedMonitor) int {
+		return cmp.Or(cmp.Compare(skipped[b], skipped[a]), cmp.Compare(a.source, b.source), cmp.Compare(a.reason, b.reason))
+	})
+	total := 0
+	for _, n := range skipped {
+		total += n
+	}
+	named := make([]string, 0, maxRCAListedSources+1)
+	for _, key := range keys[:min(len(keys), maxRCAListedSources)] {
+		named = append(named, fmt.Sprintf("%s: %d (%s)", printableSource(key.source), skipped[key], key.reason))
+	}
+	if more := len(keys) - maxRCAListedSources; more > 0 {
+		named = append(named, fmt.Sprintf("%d more", more))
+	}
+	return fmt.Sprintf("%d monitor points were not judged: %s", total, strings.Join(named, "; "))
+}
+
+// printableSource bounds a source name, which a provider chose, and drops
+// what would not print.
+func printableSource(name string) string {
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, name))
+	if runes := []rune(name); len(runes) > 64 {
+		name = string(runes[:64]) + "…"
+	}
+	if name == "" {
+		return "unnamed source"
+	}
+	return name
 }
 
 // monitorSeriesKey is a cheap key over every field a point's measurement
@@ -772,10 +848,11 @@ func monitorSeriesTemplate(point analysis.MetricPoint, project, file string) (rc
 		return rca.Series{}, false
 	}
 	observation := descriptor.Observation
-	if m.WindowKind == "instant" {
-		observation = rca.ObservationSnapshot
-	} else if point.Kind == analysis.KindCounter || m.Statistic == "counter" {
+	// A counter read at an instant still accumulates from its origin.
+	if point.Kind == analysis.KindCounter || m.Statistic == "counter" {
 		observation = rca.ObservationCumulative
+	} else if m.WindowKind == "instant" {
+		observation = rca.ObservationSnapshot
 	}
 	seconds := m.ResolutionSeconds
 	if m.WindowKind == "instant" {
@@ -816,12 +893,13 @@ func monitorSeriesTemplate(point analysis.MetricPoint, project, file string) (rc
 		digest := sha256.Sum256([]byte(strings.Join(legacy, "\x00")))
 		digestOf = hex.EncodeToString(digest[:])
 	}
+	semantics := signatures.Describe(point.MetricName + " " + m.MetricID)
 	id := fmt.Sprintf("monitor/%s/%s/%s/%s", m.Name, point.Source, point.MetricName, digestOf[:12])
 	return rca.Series{
 		ID: id, Kind: rca.SeriesProvider, Unit: point.Unit, Observation: observation, Identity: identity.SHA256,
 		Bucket: time.Duration(seconds) * time.Second, ClockUncertainty: pointClockUncertainty(point),
 		Evidence: rca.EvidenceRef{Kind: "monitor_series", Locator: file + "#" + id},
-		Measures: signatures.Classify(point.MetricName + " " + m.MetricID), Nodes: pointNodes(point),
+		Measures: semantics.Kind, Semantics: semantics, Nodes: pointNodes(point),
 	}, true
 }
 

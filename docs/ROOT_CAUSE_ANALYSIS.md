@@ -33,7 +33,7 @@ association as proof of cause. Missing and bounded-scan coverage are visible.
 
 ## Run validity
 
-Every archived run report carries `validity` (rules `validity.v1`): whether the
+Every archived run report carries `validity` (rules `validity.v3`): whether the
 load generators and telemetry could carry the load the run reports. It is one
 of `valid`, `suspect`, `invalid` or `unknown`, with the rules behind it, the
 intervals that were not valid and any limitations.
@@ -140,7 +140,7 @@ Rerun with `go test ./pkg/rca -run '^$' -bench BenchmarkRCA -benchtime 5x`.
 
 ## Root-cause onset detection
 
-Onset detection (`pkg/rca/detect.go`, parameters `detect.v2` in
+Onset detection (`pkg/rca/detect.go`, parameters `detect.v5` in
 `detect_params.go`, recorded in each assessment's `detection` block) finds
 where a series changed and whether it recovered. It reads only frozen
 evidence.
@@ -162,9 +162,15 @@ evidence.
   without a project belongs to the run's, and a point whose identity fields
   are incomplete keeps the earlier provider/source/metric/query/statistic/
   dimension key with no identity. Interval and snapshot providers are compared
-  bucket to bucket. Counters and cumulative providers are excluded
-  (`cumulative_series_excluded`), and points from providers that declare no
-  observation semantics are skipped (`monitor_semantics_unknown`). Every
+  bucket to bucket. A counter, including one read at an instant, is judged as
+  the count it added per bucket between samples (`cumulative_series_rated`),
+  the bucket being the median spacing where none is declared; one with fewer
+  than two samples is excluded (`cumulative_series_excluded`). Points from
+  providers that declare no observation semantics are skipped, and the sources
+  are named with their counts (`monitor_semantics_unknown`). A series longer
+  than the point budget is judged on wider buckets over its whole span, not
+  cut at its start (`series_coarsened`). Actions left unjudged because the run
+  authored business transactions are counted (`actions_not_judged`). Every
   transaction and action series also carries the identity of its MetricPoint
   projection; its readable ID is unchanged. Equal identities name the same
   measurement but never by themselves authorize a baseline comparison, which
@@ -480,12 +486,18 @@ points and the mapping decisions frozen into the evidence revision.
 
 ## Root-cause hypotheses and capacity
 
-Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v4` in
+Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v5` in
 `pkg/rca/signatures/`, one file each) explain symptoms: rising latency (including LLM `ttft` and `tpot`), rising
 errors, or falling throughput, on a transaction or action series.
 
 - **Evidence kinds.** Provider series are classified by keywords in their
-  metric names (`signatures.Classify`): CPU, memory, GC, pool, consumer lag,
+  metric names (`signatures.Classify`), written with underscores or camel case,
+  singular or plural. A measure of what is left (available, free, idle,
+  remaining, headroom) worsens as it falls, so for CPU, memory, pool, GPU,
+  KV cache and rate-limit evidence its fall supports the signature. CPU
+  throttling is CPU evidence, a memory or buffer pool is memory, a GPU's
+  memory is never the host's, and replication lag is not consumer lag. The
+  kinds are CPU, memory, GC, pool, consumer lag,
   rebalances, dead letters, retries, scaling (replicas, restarts, OOM kills,
   cold starts), database wait, LLM inference signals (KV cache usage, GPU compute/tensor/HBM utilization, inference queue depth/time, KV-cache preemption, rate-limit throttling), app crashes (`app_crash`: crash,
   crashes, crashed, ANR, not responding; after scaling, so a pod's restarts
@@ -505,7 +517,12 @@ errors, or falling throughput, on a transaction or action series.
   edges (eight hops at most); evidence on a reached node, or on one of its
   aliases, is connected. Only series detection judged in the symptom's scope
   count as measured: a series it cut, excluded or could not baseline says
-  nothing by staying quiet.
+  nothing by staying quiet. An indicator "stayed within its baseline" only if
+  it was judged through at least 90% of the symptom's window and did not move
+  in either direction in the 15 minutes before it; otherwise the reason says
+  it moved earlier, moved the other way or was not judged. Every signature's
+  verdict for each symptom is kept in the assessment (`verdicts`, at most 50
+  symptoms; `signature_verdicts_truncated`).
 - **Ordering.** A cause precedes a symptom only when the symptom began later
   by more than both onsets' uncertainty; otherwise they are unordered, and a
   cause that began later by more than that contradicts. An onset within its
@@ -532,9 +549,11 @@ errors, or falling throughput, on a transaction or action series.
   applicable. Each indicator that moved the right way no later than the
   symptom adds weight: more for a strong anomaly, half when unconnected, 0.6
   when unordered. One that followed the symptom subtracts 0.5. When nothing
-  supports the signature, each indicator measured on the path that stayed in
-  band subtracts 1 (0.25 off the path). A signature is supported with any
-  support and a positive score. A cold start scores higher when the symptom
+  supports the signature, each indicator measured on the path that stayed flat
+  subtracts 1 (0.25 off the path). A signature is supported with any
+  support and a positive score. Support counts once per entity, the strongest
+  series standing for it, and each further entity adds half as much as the one
+  before, so ten replicas do not outweigh one decisive series. A cold start scores higher when the symptom
   began at a load step.
 - **Phase attribution.** A latency symptom (TTFT and TPOT included) on a
   business transaction also reads that
@@ -584,12 +603,14 @@ errors, or falling throughput, on a transaction or action series.
   and contradicting evidence, the other supported signatures for the same
   symptoms, the falsification check, limitations naming competitors that
   could not be judged, and the graph nodes the supporting evidence measured.
-  Confidence is `high` when connected, preceding and uncontradicted;
-  `medium` when connected; `low` otherwise, with the reasons. Validity caps
+  Confidence is `high` when one supporting series is both connected and
+  preceding, and nothing contradicts; `medium` when connected; `low` otherwise, with the reasons. Validity caps
   it: an invalid run's hypotheses are all `low`, and a suspect or unknown
   run's at most `medium`, because its symptoms may come from the load
-  generators (`validity_caps_confidence`). The 100 strongest are kept, best
-  first.
+  generators (`validity_caps_confidence`). They are ranked by confidence,
+  then score, then the number of symptoms explained, and the best 100 kept;
+  the validity cap is applied after ranking, so a capped run keeps the order
+  its evidence earned.
 - **Outcome.** `supported` with any hypothesis; `insufficient_evidence` when
   detection could not run (no steady level, or no budget left) or no
   signature's evidence was measured (`signatures_unmeasured`);
@@ -691,7 +712,9 @@ returning v1.
   evidence; `archive.3` keys provider series by measurement identity, gives
   every series an identity, adds joint, imported and browser document series,
   and reads unscored telemetry as unknown rather than healthy; `archive.12`
-  adds the device crash series). Changing a value makes a new analysis; a change to
+  adds the device crash series; `archive.13` coarsens long series, rates
+  counters read at an instant, counts only action rows in dependency timing
+  and says which evidence was skipped or not read). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

@@ -124,7 +124,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (firstTime) notes.push(`Times in ${reportTimeZone(firstTime, ctx.timeZone)}.`)
   const truncated = hypotheses.truncated + anomalies.truncated
   if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
-  const gaps = assessment.coverage.filter(item => item.status !== 'complete')
+  const gaps = assessment.coverage.filter(item => item.status !== 'complete' && item.status !== 'not_used')
   if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
   return finishSnapshot({
     scope: `Whole run · ${rcaOriginLabel(response?.origin).toLowerCase()} analysis, revision ${response?.revision ?? assessment.revision}${response?.completed_at ? ` · ${rcaTime(response.completed_at)}` : ''}`,

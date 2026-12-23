@@ -8,13 +8,17 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"time"
 )
 
 // Version identifies the signature set; it is part of every analysis's
 // frozen inputs.
 //
 // signatures.v4 added device_app_crash and the app_crash evidence kind.
-const Version = "signatures.v4"
+// signatures.v5 groups support by the entity measured, reads metric names
+// more exactly, with their polarity, and says "stayed flat" only of evidence
+// judged through the symptom's window.
+const Version = "signatures.v5"
 
 // Evidence kinds: what a series measures.
 const (
@@ -83,6 +87,10 @@ type Observation struct {
 	// Connected means the series was reached through the run's graph from
 	// the symptom's dependencies.
 	Connected bool
+	// Entity is what the series measures (a graph node rolled up to its
+	// parent, else the series' source and metric). Replicas of one entity
+	// count once, so a score does not grow with the number of series.
+	Entity string
 }
 
 // Availability says whether any series measured a kind, and whether one
@@ -93,6 +101,31 @@ type Availability struct {
 	Any       bool
 	Connected bool
 	Partial   bool
+	// Unjudged means a series of the kind was not judged through the
+	// symptom's window, so its silence there is no contradiction.
+	Unjudged bool
+	// Up and Down say a series of the kind moved that way around the
+	// symptom; EarlierUp and EarlierDown how long before its onset one had
+	// already moved, ahead of the window a cause may begin in.
+	Up, Down               bool
+	EarlierUp, EarlierDown time.Duration
+}
+
+// earlier is how long before the symptom the kind had already moved in a
+// direction; "" is either.
+func (a Availability) earlier(direction string) time.Duration {
+	switch direction {
+	case Increase:
+		return a.EarlierUp
+	case Decrease:
+		return a.EarlierDown
+	}
+	return max(a.EarlierUp, a.EarlierDown)
+}
+
+// otherWay reports whether the kind moved against a direction.
+func (a Availability) otherWay(direction string) bool {
+	return direction == Increase && a.Down || direction == Decrease && a.Up
 }
 
 // Context is what a signature judges for one symptom.
@@ -151,7 +184,10 @@ type Result struct {
 	// Partial are the signature's kinds whose series detection partly cut
 	// in the symptom's window (Availability.Partial).
 	Partial []string
-	Score   float64
+	// Unjudged are the indicator kinds that were not judged through the
+	// symptom's window.
+	Unjudged []string
+	Score    float64
 	// PhaseSupported says the symptom transaction's phase shift
 	// strengthened the signature; PhaseContradicted that it weakened it.
 	PhaseSupported    bool
@@ -172,6 +208,13 @@ const (
 	// symptom's onset: weaker than an unordered one (0.6). Their sum is
 	// capped at one unordered observation's weight.
 	weightFollowsInWindow = 0.3
+	// supportDecay scales each further entity of one evidence kind: the
+	// i-th strongest counts supportDecay^i of its weight, so a kind adds
+	// under twice its strongest however many entities show it.
+	supportDecay = 0.5
+	// weightZCap is the peak z at which a stronger anomaly stops counting
+	// for more.
+	weightZCap = 20
 )
 
 // NoteUnderWay explains support from an InWindow indicator that began after
@@ -204,6 +247,7 @@ func (s Signature) Judge(ctx Context) Result {
 		return r
 	}
 	moved := map[string]bool{}
+	var support, late []contribution
 	// After-onset (InWindow) support is weak and, however many series give
 	// it (one per device), adds at most what one unordered observation
 	// would: the strongest's weight as if unordered.
@@ -216,36 +260,52 @@ func (s Signature) Judge(ctx Context) Result {
 		moved[o.Kind] = true
 		if o.Order == Follows && s.InWindow {
 			r.Supporting = append(r.Supporting, o)
-			underWay += weight(o) * weightFollowsInWindow
+			underWay += Weight(o) * weightFollowsInWindow
 			unordered := o
 			unordered.Order = Unordered
-			underWayCap = math.Max(underWayCap, weight(unordered))
+			underWayCap = math.Max(underWayCap, Weight(unordered))
 			r.Notes = append(r.Notes, NoteUnderWay)
 			continue
 		}
 		if o.Order == Follows {
 			r.Contradicting = append(r.Contradicting, o)
-			r.Score -= penaltyFollows
+			late = append(late, contributionOf(o, penaltyFollows))
 			continue
 		}
 		r.Supporting = append(r.Supporting, o)
-		r.Score += weight(o)
+		support = append(support, contributionOf(o, Weight(o)))
 	}
+	r.Score += grouped(support) - grouped(late)
 	r.Score += math.Min(underWay, underWayCap)
-	// A measured indicator that never moved contradicts, unless another of
-	// the signature's indicators supports it: CPU pressure needs no memory
-	// pressure beside it.
+	// An indicator that stayed flat contradicts, unless another of the
+	// signature's indicators supports it: CPU pressure needs no memory
+	// pressure beside it. It stayed flat only if it was judged through the
+	// window and had not already moved.
+	explained := false
 	for _, indicator := range s.Indicators {
 		available := ctx.Available[indicator.Kind]
 		if !available.Any || available.Partial || moved[indicator.Kind] || len(r.Supporting) > 0 {
 			continue
 		}
-		if available.Connected {
-			r.Score -= penaltyFlat
-		} else {
-			r.Score -= penaltyFlatLoose
+		switch lead := available.earlier(indicator.Direction); {
+		case lead > 0:
+			explained = true
+			r.Reasons = append(r.Reasons, indicator.Kind+" had already moved "+lead.Round(time.Second).String()+" before the symptom, too early to count as its cause")
+		case available.otherWay(indicator.Direction):
+			explained = true
+			r.Reasons = append(r.Reasons, indicator.Kind+" moved the other way")
+		case available.Unjudged:
+			r.Unjudged = append(r.Unjudged, indicator.Kind)
+			r.Reasons = append(r.Reasons, indicator.Kind+" was not judged through the symptom's window")
+		default:
+			explained = true
+			if available.Connected {
+				r.Score -= penaltyFlat
+			} else {
+				r.Score -= penaltyFlatLoose
+			}
+			r.Reasons = append(r.Reasons, indicator.Kind+" stayed within its baseline")
 		}
-		r.Reasons = append(r.Reasons, indicator.Kind+" stayed within its baseline")
 	}
 	if s.Extra != nil {
 		s.Extra(ctx, &r)
@@ -253,10 +313,15 @@ func (s Signature) Judge(ctx Context) Result {
 	// Phase attribution only strengthens a signature the rest of its
 	// evidence already supports, so it is applied last.
 	s.judgePhases(ctx.Phase, &r)
-	r.Reasons, r.Notes = uniqueSorted(r.Reasons), uniqueSorted(r.Notes)
-	if len(r.Supporting) > 0 && r.Score > 0 {
+	r.Reasons, r.Notes, r.Unjudged = uniqueSorted(r.Reasons), uniqueSorted(r.Notes), uniqueSorted(r.Unjudged)
+	switch {
+	case len(r.Supporting) > 0 && r.Score > 0:
 		r.Verdict = Supported
-	} else {
+	case len(r.Supporting) == 0 && len(r.Contradicting) == 0 && !explained && len(r.Unjudged) > 0:
+		// Nothing moved, and nothing was watched closely enough to say it
+		// stayed flat.
+		r.Verdict, r.Score = MissingEvidence, 0
+	default:
 		r.Verdict = Contradicted
 	}
 	return r
@@ -271,9 +336,57 @@ func (s Signature) indicates(o Observation) bool {
 	return false
 }
 
-// weight scores one supporting observation, larger for stronger anomalies.
-func weight(o Observation) float64 {
-	w := 1 + math.Min(math.Abs(o.PeakZ), 20)/20
+// contribution is one observation's part of a score.
+type contribution struct {
+	kind, entity, anomaly string
+	weight                float64
+}
+
+func contributionOf(o Observation, weight float64) contribution {
+	entity := o.Entity
+	if entity == "" {
+		entity = o.Series
+	}
+	if entity == "" {
+		entity = o.AnomalyID
+	}
+	return contribution{kind: o.Kind, entity: entity, anomaly: o.AnomalyID, weight: weight}
+}
+
+// grouped sums contributions with diminishing returns: the strongest per
+// (kind, entity), then within a kind the i-th strongest entity scaled by
+// supportDecay^i, and the kinds added together.
+func grouped(items []contribution) float64 {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if a.kind != b.kind {
+			return a.kind < b.kind
+		}
+		if a.weight != b.weight {
+			return a.weight > b.weight
+		}
+		return a.anomaly < b.anomaly
+	})
+	total, scale, kind := 0.0, 1.0, ""
+	seen := map[string]bool{}
+	for _, c := range items {
+		if c.kind != kind {
+			kind, scale = c.kind, 1.0
+			clear(seen)
+		}
+		if seen[c.entity] {
+			continue
+		}
+		seen[c.entity] = true
+		total += c.weight * scale
+		scale *= supportDecay
+	}
+	return total
+}
+
+// Weight scores one supporting observation, larger for stronger anomalies.
+func Weight(o Observation) float64 {
+	w := 1 + math.Min(math.Abs(o.PeakZ), weightZCap)/weightZCap
 	if !o.Connected {
 		w *= weightUnconnected
 	}

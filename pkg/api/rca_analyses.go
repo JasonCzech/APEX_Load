@@ -70,7 +70,10 @@ const (
 // archive.9: latest-compatible admission freezes its selection/rejection receipt.
 // archive.11: distributed browser clock envelopes project multi-generator steady spans and document windows.
 // archive.12: device crash and not-responding counts per interval window per device label.
-const rcaArchiveAdapterVersion = "archive.12"
+// archive.13: long series are coarsened, not cut; counters read at an instant
+// are rated; dependency timing counts action rows only; provider metrics carry
+// their polarity; and coverage says what was skipped or not read.
+const rcaArchiveAdapterVersion = "archive.13"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
 // names.
@@ -1388,7 +1391,7 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			coverage = append(coverage, rca.Coverage{Evidence: name, Status: map[string]string{"present": rca.CoverageComplete, "truncated": rca.CoveragePartial, "absent": rca.CoverageMissing}[evidence.Sidecars[name]]})
+			coverage = append(coverage, rcaSidecarCoverage(name, evidence.Sidecars[name]))
 		}
 		monitor := rca.CoverageComplete
 		incomplete := 0
@@ -1413,6 +1416,24 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		coverage = append(coverage, baselineCoverage)
 	}
 	return coverage, baseline
+}
+
+// rcaSidecarsRead names the evidence sidecars the analysis reads. One that
+// starts reading another adds it here.
+var rcaSidecarsRead = map[string]bool{"interval_distributions": true}
+
+// rcaSidecarCoverage says what a sidecar contributed: nothing is complete
+// unless it was read. state is present, truncated or absent.
+func rcaSidecarCoverage(name, state string) rca.Coverage {
+	switch {
+	case state == "absent":
+		return rca.Coverage{Evidence: name, Status: rca.CoverageMissing}
+	case !rcaSidecarsRead[name]:
+		return rca.Coverage{Evidence: name, Status: rca.CoverageNotUsed, Detail: "archived, not read by this analysis"}
+	case state == "truncated":
+		return rca.Coverage{Evidence: name, Status: rca.CoveragePartial}
+	}
+	return rca.Coverage{Evidence: name, Status: rca.CoverageComplete}
 }
 
 // rcaBaselineArchive is the baseline run's archive as the assessment reads it
@@ -1555,11 +1576,15 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 			}
 			// What limited the baseline's own evidence limits every
 			// comparison with it.
-			if len(evidence.Limitations) > 0 {
-				codes := make([]string, 0, len(evidence.Limitations))
-				for _, l := range evidence.Limitations {
+			codes := make([]string, 0, len(evidence.Limitations))
+			for _, l := range evidence.Limitations {
+				// A longer baseline is coarsened, and its unjudged actions are
+				// the run's own; neither limits the comparison.
+				if l.Code != rca.LimitationSeriesCoarsened && l.Code != limitationActionsNotJudged {
 					codes = append(codes, l.Code)
 				}
+			}
+			if len(codes) > 0 {
 				coverage.Status = rca.CoveragePartial
 				coverage.Detail += "; baseline evidence: " + strings.Join(slices.Compact(slices.Sorted(slices.Values(codes))), ", ")
 			}
@@ -1574,7 +1599,7 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 // rcaInformationalDetectionLimitations say how the series were read, not
 // that evidence was missing or cut, so they do not make the detection
 // coverage partial.
-var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true}
+var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionsNotJudged: true, rca.LimitationSeriesCoarsened: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says
 // evidence was missing, cut or unreadable.

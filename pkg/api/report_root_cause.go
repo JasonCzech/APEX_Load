@@ -46,8 +46,10 @@ type ReportRootCause struct {
 	Acceptance      string                      `json:"acceptance,omitempty"`
 	Hypotheses      []ReportRootCauseHypothesis `json:"hypotheses"`
 	Coverage        []rca.Coverage              `json:"coverage,omitempty"`
-	Limitations     []string                    `json:"limitations,omitempty"`
-	NextActions     []string                    `json:"next_actions,omitempty"`
+	// Considered is what every signature concluded for each symptom.
+	Considered  []ReportConsideredCauses `json:"considered,omitempty"`
+	Limitations []string                 `json:"limitations,omitempty"`
+	NextActions []string                 `json:"next_actions,omitempty"`
 	// Notes say why this source was chosen when it is not the one asked for.
 	Notes []string `json:"notes,omitempty"`
 	// BrowserBaseline is v2's comparison of the run's browser document
@@ -57,6 +59,21 @@ type ReportRootCause struct {
 	// BrowserSelection is v2's browser baseline admission receipt
 	// (browser_selection.v1), present even when no baseline comparison ran.
 	BrowserSelection *ReportBrowserSelection `json:"browser_selection,omitempty"`
+}
+
+// ReportConsideredCauses is what each applicable signature concluded about
+// one symptom.
+type ReportConsideredCauses struct {
+	Symptom string                  `json:"symptom"`
+	Causes  []ReportConsideredCause `json:"causes"`
+}
+
+// ReportConsideredCause is one signature's conclusion: supported,
+// contradicted or missing_evidence.
+type ReportConsideredCause struct {
+	Title   string   `json:"title"`
+	Verdict string   `json:"verdict"`
+	Reasons []string `json:"reasons,omitempty"`
 }
 
 // ReportBrowserSelection presents the assessment's browser baseline admission
@@ -391,6 +408,20 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			out.Competing = append(out.Competing, rcaSignatureTitle(name))
 		}
 		view.Hypotheses = append(view.Hypotheses, out)
+	}
+	for _, symptom := range a.Verdicts {
+		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}}
+		for _, v := range symptom.Signatures {
+			cause := ReportConsideredCause{Title: rcaSignatureTitle(v.Signature), Verdict: v.Verdict}
+			for _, reason := range v.Reasons {
+				cause.Reasons = append(cause.Reasons, rcaSentence(reason))
+			}
+			if len(v.Missing) > 0 {
+				cause.Reasons = append(cause.Reasons, rcaSentence("not measured: "+strings.Join(v.Missing, ", ")))
+			}
+			considered.Causes = append(considered.Causes, cause)
+		}
+		view.Considered = append(view.Considered, considered)
 	}
 	view.BrowserBaseline = reportBrowserBaselineFromV2(a.BrowserBaseline)
 	view.BrowserSelection = reportBrowserSelectionFromV2(a.BrowserSelection, a.Inputs.BrowserSelection)

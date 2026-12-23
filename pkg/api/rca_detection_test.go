@@ -590,3 +590,95 @@ func TestRCADetectionLLMSeriesAndGPUReadinessProfile(t *testing.T) {
 		t.Fatalf("unexpected gpuInferenceMonitoringProfile: %+v", profile)
 	}
 }
+
+// Elastic reads every health value at an instant, counters included; a
+// counter still accumulates, so it is rated rather than judged as a snapshot.
+func TestRCAInstantCounterIsCumulative(t *testing.T) {
+	point := analysis.MetricPoint{Source: "elastic-source", MetricName: "indexing_total", Kind: analysis.KindCounter, Unit: "count", Provider: &analysis.ProviderMeasurement{Name: "elasticsearch", QueryID: "health-query", MetricID: "health-query", Statistic: "value", WindowKind: "instant"}}
+	series, ok := monitorSeriesTemplate(point, storage.DefaultProjectID, "monitor-evidence")
+	if !ok || series.Observation != rca.ObservationCumulative {
+		t.Fatalf("%+v", series)
+	}
+	// A steady counter polled unevenly is a flat rate.
+	for _, seconds := range []int{0, 30, 60, 62, 90, 120} {
+		series.Points = append(series.Points, rca.SeriesPoint{At: exemplarFixtureStart.Add(time.Duration(seconds) * time.Second), Value: float64(10 * seconds), Valid: true})
+	}
+	rated, ok := rateCumulativeSeries(series)
+	if !ok || rated.Bucket != 30*time.Second {
+		t.Fatalf("bucket %s", rated.Bucket)
+	}
+	for _, p := range rated.Points {
+		if !p.Valid || p.Value != 300 {
+			t.Fatalf("%+v", rated.Points)
+		}
+	}
+}
+
+func TestRCASeriesReaderCoarsensLongSeries(t *testing.T) {
+	reader := newRCASeriesReader(-1, 100)
+	template := &rca.Series{ID: "monitor/p/s/cpu/1", Kind: rca.SeriesProvider, Bucket: time.Second, Observation: rca.ObservationInterval}
+	for i := range 250 {
+		reader.add(template, rca.SeriesPoint{At: exemplarFixtureStart.Add(time.Duration(i) * time.Second), Value: float64(i), Valid: true})
+	}
+	series := reader.list()
+	last := series[0].Points[len(series[0].Points)-1]
+	if len(series[0].Points) > 100 || series[0].Native != time.Second || series[0].Bucket != 4*time.Second || last.Value < 245 {
+		t.Fatalf("native %s bucket %s, %d points, last %+v", series[0].Native, series[0].Bucket, len(series[0].Points), last)
+	}
+}
+
+func TestRCASidecarCoverageNeverCallsUnreadEvidenceComplete(t *testing.T) {
+	for _, c := range []struct{ name, state, want string }{
+		{"interval_distributions", "present", rca.CoverageComplete},
+		{"interval_distributions", "truncated", rca.CoveragePartial},
+		{"interval_distributions", "absent", rca.CoverageMissing},
+		{"exemplars", "present", rca.CoverageNotUsed},
+		{"exemplars", "truncated", rca.CoverageNotUsed},
+		{"exemplars", "absent", rca.CoverageMissing},
+	} {
+		if got := rcaSidecarCoverage(c.name, c.state); got.Status != c.want {
+			t.Errorf("%s %s: %s, want %s", c.name, c.state, got.Status, c.want)
+		}
+	}
+}
+
+func TestRCASkippedMonitorDetail(t *testing.T) {
+	skipped := map[skippedMonitor]int{{"host\nagent", "no provider semantics"}: 40, {"elastic", "no observation semantics"}: 7}
+	for i := range 11 {
+		skipped[skippedMonitor{fmt.Sprintf("source-%02d", i), "no provider semantics"}] = 1
+	}
+	got := skippedMonitorDetail(skipped)
+	if !strings.HasPrefix(got, "58 monitor points were not judged: hostagent: 40 (no provider semantics); elastic: 7 (no observation semantics); source-00: 1") || !strings.HasSuffix(got, "; 3 more") {
+		t.Fatal(got)
+	}
+}
+
+// A long counter is coarsened before it is rated, and stays a count per its
+// own width; a reset inside a wide bucket is a gap.
+func TestRCACoarsenedCounterKeepsItsMeasure(t *testing.T) {
+	reader := newRCASeriesReader(-1, 100)
+	template := &rca.Series{ID: "monitor/p/s/requests/1", Kind: rca.SeriesProvider, Bucket: time.Second, Observation: rca.ObservationCumulative}
+	for i := range 250 {
+		value := float64(10 * i)
+		if i >= 100 {
+			value = float64(10 * (i - 100))
+		}
+		reader.add(template, rca.SeriesPoint{At: exemplarFixtureStart.Add(time.Duration(i) * time.Second), Value: value, Valid: true})
+	}
+	rated, ok := rateCumulativeSeries(reader.list()[0])
+	if !ok || rated.Per != time.Second || rated.Unit != "per 1 s" || rated.Bucket != 4*time.Second {
+		t.Fatalf("%v per %s unit %q bucket %s", ok, rated.Per, rated.Unit, rated.Bucket)
+	}
+	gaps := 0
+	for _, p := range rated.Points {
+		switch {
+		case !p.Valid:
+			gaps++
+		case math.Abs(p.Value-10) > 1e-9:
+			t.Fatalf("%+v", p)
+		}
+	}
+	if gaps != 1 {
+		t.Fatalf("%d gaps, want the reset's", gaps)
+	}
+}

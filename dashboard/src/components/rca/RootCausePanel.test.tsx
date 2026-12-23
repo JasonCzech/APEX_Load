@@ -86,6 +86,17 @@ describe('RootCausePanel', () => {
     expect(cards[1].textContent).toContain('jvm_gc_seconds_rate')
     expect(text).toContain('Evidence coverage (1 gaps)')
     expect(text).toContain('Validity caps confidence')
+    // Rejected and unmeasured causes read differently.
+    expect(text).toContain('Causes considered (1 symptom)')
+    expect(text).toContain('Not measured: db wait')
+    expect(text).toContain('1 causes cannot explain this kind of change.')
+  })
+
+  it('shows no causes table for an analysis stored without verdicts', async () => {
+    const response = rcaTestResponse()
+    delete response.assessment!.verdicts
+    await render(model(response))
+    expect(container.textContent).not.toContain('Causes considered')
   })
 
   it('pins the analysis, hypothesis and window in the route when investigating', async () => {

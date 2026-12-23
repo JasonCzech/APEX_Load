@@ -8145,6 +8145,10 @@ export interface operations {
               }) | null;
               "completed_at"?: (string) | null;
               "confidence"?: string;
+              "considered"?: Array<{
+                "causes"?: Array<Record<string, unknown>>;
+                "symptom"?: string;
+              }>;
               "coverage"?: Array<{
                 "detail"?: string;
                 "evidence"?: string;
@@ -8652,6 +8656,9 @@ export interface operations {
                 "cpu_pct"?: number;
                 "dropped_fraction"?: number;
                 "missing_fraction"?: number;
+                "slowdown_latency_ratio"?: number;
+                "slowdown_min_intervals"?: number;
+                "slowdown_throughput_ratio"?: number;
                 "steal_pct"?: number;
                 "sustain_intervals"?: number;
                 "throttled_fraction"?: number;
@@ -36202,6 +36209,9 @@ export interface operations {
                   "cpu_pct": number;
                   "dropped_fraction": number;
                   "missing_fraction": number;
+                  "slowdown_latency_ratio": number;
+                  "slowdown_min_intervals": number;
+                  "slowdown_throughput_ratio": number;
                   "steal_pct": number;
                   "sustain_intervals": number;
                   "throttled_fraction": number;
@@ -36226,6 +36236,12 @@ export interface operations {
                   "verdict": string;
                 }>;
               };
+              "verdicts"?: Array<{
+                "not_applicable"?: Array<string>;
+                "series": string;
+                "signatures": Array<Record<string, unknown>>;
+                "symptom": string;
+              }>;
             }) | null;
             "auto_analyze"?: boolean;
             "completed_at"?: (string) | null;
@@ -94496,6 +94512,9 @@ export interface operations {
                   "cpu_pct": number;
                   "dropped_fraction": number;
                   "missing_fraction": number;
+                  "slowdown_latency_ratio": number;
+                  "slowdown_min_intervals": number;
+                  "slowdown_throughput_ratio": number;
                   "steal_pct": number;
                   "sustain_intervals": number;
                   "throttled_fraction": number;
@@ -94520,6 +94539,12 @@ export interface operations {
                   "verdict": string;
                 }>;
               };
+              "verdicts"?: Array<{
+                "not_applicable"?: Array<string>;
+                "series": string;
+                "signatures": Array<Record<string, unknown>>;
+                "symptom": string;
+              }>;
             }) | null;
             "auto_analyze"?: boolean;
             "completed_at"?: (string) | null;
@@ -94968,6 +94993,9 @@ export interface operations {
                   "cpu_pct": number;
                   "dropped_fraction": number;
                   "missing_fraction": number;
+                  "slowdown_latency_ratio": number;
+                  "slowdown_min_intervals": number;
+                  "slowdown_throughput_ratio": number;
                   "steal_pct": number;
                   "sustain_intervals": number;
                   "throttled_fraction": number;
@@ -94992,6 +95020,12 @@ export interface operations {
                   "verdict": string;
                 }>;
               };
+              "verdicts"?: Array<{
+                "not_applicable"?: Array<string>;
+                "series": string;
+                "signatures": Array<Record<string, unknown>>;
+                "symptom": string;
+              }>;
             }) | null;
             "auto_analyze"?: boolean;
             "completed_at"?: (string) | null;
@@ -95452,6 +95486,9 @@ export interface operations {
                   "cpu_pct": number;
                   "dropped_fraction": number;
                   "missing_fraction": number;
+                  "slowdown_latency_ratio": number;
+                  "slowdown_min_intervals": number;
+                  "slowdown_throughput_ratio": number;
                   "steal_pct": number;
                   "sustain_intervals": number;
                   "throttled_fraction": number;
@@ -95476,6 +95513,12 @@ export interface operations {
                   "verdict": string;
                 }>;
               };
+              "verdicts"?: Array<{
+                "not_applicable"?: Array<string>;
+                "series": string;
+                "signatures": Array<Record<string, unknown>>;
+                "symptom": string;
+              }>;
             };
             "evidence"?: (unknown) | null;
             "evidence_revision": number;
@@ -111914,6 +111957,10 @@ export interface operations {
               }) | null;
               "completed_at"?: (string) | null;
               "confidence"?: string;
+              "considered"?: Array<{
+                "causes": Array<Record<string, unknown>>;
+                "symptom": string;
+              }>;
               "coverage"?: Array<{
                 "detail"?: string;
                 "evidence": string;
@@ -112546,6 +112593,9 @@ export interface operations {
                 "cpu_pct": number;
                 "dropped_fraction": number;
                 "missing_fraction": number;
+                "slowdown_latency_ratio": number;
+                "slowdown_min_intervals": number;
+                "slowdown_throughput_ratio": number;
                 "steal_pct": number;
                 "sustain_intervals": number;
                 "throttled_fraction": number;

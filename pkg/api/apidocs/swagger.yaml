@@ -22362,6 +22362,19 @@ paths:
                           nullable: true
                         confidence:
                           type: string
+                        considered:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              causes:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: ReportConsideredCause'
+                                  additionalProperties: true
+                              symptom:
+                                type: string
                         coverage:
                           type: array
                           items:
@@ -23750,6 +23763,15 @@ paths:
                               type: number
                               format: double
                             missing_fraction:
+                              type: number
+                              format: double
+                            slowdown_latency_ratio:
+                              type: number
+                              format: double
+                            slowdown_min_intervals:
+                              type: integer
+                              format: int64
+                            slowdown_throughput_ratio:
                               type: number
                               format: double
                             steal_pct:
@@ -581218,6 +581240,21 @@ paths:
                         nullable: true
                       confidence:
                         type: string
+                      considered:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            causes:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            symptom:
+                              type: string
+                          required:
+                            - causes
+                            - symptom
                       coverage:
                         type: array
                         items:
@@ -583275,6 +583312,15 @@ paths:
                           missing_fraction:
                             type: number
                             format: double
+                          slowdown_latency_ratio:
+                            type: number
+                            format: double
+                          slowdown_min_intervals:
+                            type: integer
+                            format: int64
+                          slowdown_throughput_ratio:
+                            type: number
+                            format: double
                           steal_pct:
                             type: number
                             format: double
@@ -583288,6 +583334,9 @@ paths:
                           - cpu_pct
                           - dropped_fraction
                           - missing_fraction
+                          - slowdown_latency_ratio
+                          - slowdown_min_intervals
+                          - slowdown_throughput_ratio
                           - steal_pct
                           - sustain_intervals
                           - throttled_fraction
@@ -584738,6 +584787,15 @@ paths:
                               missing_fraction:
                                 type: number
                                 format: double
+                              slowdown_latency_ratio:
+                                type: number
+                                format: double
+                              slowdown_min_intervals:
+                                type: integer
+                                format: int64
+                              slowdown_throughput_ratio:
+                                type: number
+                                format: double
                               steal_pct:
                                 type: number
                                 format: double
@@ -584751,6 +584809,9 @@ paths:
                               - cpu_pct
                               - dropped_fraction
                               - missing_fraction
+                              - slowdown_latency_ratio
+                              - slowdown_min_intervals
+                              - slowdown_throughput_ratio
                               - steal_pct
                               - sustain_intervals
                               - throttled_fraction
@@ -584832,6 +584893,28 @@ paths:
                           - rules_version
                           - verdict
                           - windows
+                      verdicts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            not_applicable:
+                              type: array
+                              items:
+                                type: string
+                            series:
+                              type: string
+                            signatures:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            symptom:
+                              type: string
+                          required:
+                            - series
+                            - signatures
+                            - symptom
                     required:
                       - acceptance
                       - analysis_id
@@ -586249,6 +586332,15 @@ paths:
                               missing_fraction:
                                 type: number
                                 format: double
+                              slowdown_latency_ratio:
+                                type: number
+                                format: double
+                              slowdown_min_intervals:
+                                type: integer
+                                format: int64
+                              slowdown_throughput_ratio:
+                                type: number
+                                format: double
                               steal_pct:
                                 type: number
                                 format: double
@@ -586262,6 +586354,9 @@ paths:
                               - cpu_pct
                               - dropped_fraction
                               - missing_fraction
+                              - slowdown_latency_ratio
+                              - slowdown_min_intervals
+                              - slowdown_throughput_ratio
                               - steal_pct
                               - sustain_intervals
                               - throttled_fraction
@@ -586343,6 +586438,28 @@ paths:
                           - rules_version
                           - verdict
                           - windows
+                      verdicts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            not_applicable:
+                              type: array
+                              items:
+                                type: string
+                            series:
+                              type: string
+                            signatures:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            symptom:
+                              type: string
+                          required:
+                            - series
+                            - signatures
+                            - symptom
                     required:
                       - acceptance
                       - analysis_id
@@ -587310,6 +587427,15 @@ paths:
                               missing_fraction:
                                 type: number
                                 format: double
+                              slowdown_latency_ratio:
+                                type: number
+                                format: double
+                              slowdown_min_intervals:
+                                type: integer
+                                format: int64
+                              slowdown_throughput_ratio:
+                                type: number
+                                format: double
                               steal_pct:
                                 type: number
                                 format: double
@@ -587323,6 +587449,9 @@ paths:
                               - cpu_pct
                               - dropped_fraction
                               - missing_fraction
+                              - slowdown_latency_ratio
+                              - slowdown_min_intervals
+                              - slowdown_throughput_ratio
                               - steal_pct
                               - sustain_intervals
                               - throttled_fraction
@@ -587404,6 +587533,28 @@ paths:
                           - rules_version
                           - verdict
                           - windows
+                      verdicts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            not_applicable:
+                              type: array
+                              items:
+                                type: string
+                            series:
+                              type: string
+                            signatures:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            symptom:
+                              type: string
+                          required:
+                            - series
+                            - signatures
+                            - symptom
                     required:
                       - acceptance
                       - analysis_id
@@ -589231,6 +589382,15 @@ paths:
                               missing_fraction:
                                 type: number
                                 format: double
+                              slowdown_latency_ratio:
+                                type: number
+                                format: double
+                              slowdown_min_intervals:
+                                type: integer
+                                format: int64
+                              slowdown_throughput_ratio:
+                                type: number
+                                format: double
                               steal_pct:
                                 type: number
                                 format: double
@@ -589244,6 +589404,9 @@ paths:
                               - cpu_pct
                               - dropped_fraction
                               - missing_fraction
+                              - slowdown_latency_ratio
+                              - slowdown_min_intervals
+                              - slowdown_throughput_ratio
                               - steal_pct
                               - sustain_intervals
                               - throttled_fraction
@@ -589325,6 +589488,28 @@ paths:
                           - rules_version
                           - verdict
                           - windows
+                      verdicts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            not_applicable:
+                              type: array
+                              items:
+                                type: string
+                            series:
+                              type: string
+                            signatures:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            symptom:
+                              type: string
+                          required:
+                            - series
+                            - signatures
+                            - symptom
                     required:
                       - acceptance
                       - analysis_id

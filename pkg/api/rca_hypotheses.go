@@ -32,7 +32,9 @@ var networkPhases = []struct {
 
 // networkPhaseCollector averages each dependency's DNS, connect and TLS
 // times per archived interval, over the requests that spent any; an
-// interval where every connection was reused is a gap.
+// interval where every connection was reused is a gap. Only action rows
+// count: a transaction row copies its source action's dependency and phase
+// times, so taking it too would count one request twice.
 type networkPhaseCollector struct {
 	windows      []intervalWindow
 	dependencies map[string]*phaseSums
@@ -52,6 +54,9 @@ func newNetworkPhaseCollector(summaries []IntervalSummaryRecord, file string) *n
 }
 
 func (c *networkPhaseCollector) add(tx *TransactionEvent) {
+	if eventPopulation(tx.Population, tx.BusinessTransaction, tx.DependencyType) != "action" {
+		return
+	}
 	if tx.DependencyTarget == "" || tx.DNSMs <= 0 && tx.ConnectMs <= 0 && tx.TLSMs <= 0 {
 		return
 	}

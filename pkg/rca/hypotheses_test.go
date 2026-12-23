@@ -40,8 +40,8 @@ func hypothesisFixture(cpuOnset time.Duration, uncertainty time.Duration, mapped
 func allJudged(series []Series) JudgedSeries {
 	judged := JudgedSeries{}
 	for _, s := range series {
-		judged.mark(ScopeTime, s.ID)
-		judged.mark(ScopeLoad, s.ID)
+		judged.markSpan(ScopeTime, s.ID, detectStart.Add(-time.Hour), detectStart.Add(24*time.Hour))
+		judged.markSpan(ScopeLoad, s.ID, detectStart.Add(-time.Hour), detectStart.Add(24*time.Hour))
 	}
 	return judged
 }

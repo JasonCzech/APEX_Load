@@ -5,10 +5,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // Series kinds. Transaction series come from the archived interval
@@ -88,6 +91,8 @@ type SeriesPoint struct {
 	At    time.Time
 	Value float64
 	Valid bool
+	// Reset marks a counter sample whose bucket held a counter reset.
+	Reset bool
 	// Count is how many observations a valid value summarizes, when known
 	// (browser document buckets); 0 otherwise. It is an int32 so it packs
 	// beside Valid and every point stays 40 bytes.
@@ -107,9 +112,21 @@ type Series struct {
 	// their window.
 	Evidence EvidenceRef
 	Points   []SeriesPoint
+	// Native is the bucket the series had before it was coarsened to fit
+	// its point budget, 0 when it was not.
+	Native time.Duration
+	// Per is the width a rated counter's values are counts per, 0 for any
+	// other series.
+	Per time.Duration
+	// Role says what the hypothesis stage may do with the series; empty
+	// takes the default for its ID and kind (role).
+	Role string
 	// Measures is the evidence kind the series measures (signatures.Kind*),
 	// or "" when none applies; transaction series default by Kind.
 	Measures string
+	// Semantics is how a provider series' kind and polarity were read;
+	// Measures holds its kind.
+	Semantics signatures.Semantics
 	// Nodes are the graph nodes the series measures. Transaction, action
 	// and dependency series default to their own node.
 	Nodes []string
@@ -125,6 +142,38 @@ type Series struct {
 	// under a transaction for want of a per-key one (the interval-summary
 	// LLM fallback): it does not describe that transaction.
 	RunLevel bool
+}
+
+// Series roles.
+const (
+	// RoleSymptom is a change in what the run's users saw, to be explained.
+	RoleSymptom = "symptom"
+	// RoleCause may explain a symptom.
+	RoleCause = "cause"
+	// RoleDetail describes a symptom or cause and is neither.
+	RoleDetail = "detail"
+	// RoleContext is shown beside the analysis and takes no part in it.
+	RoleContext = "context"
+)
+
+// role is the series' Role, or its default: transaction and action latency,
+// errors and throughput are symptoms; providers, imported datasets,
+// dependency timings, device events and rate limiting are causes; anything
+// else is context.
+func (s Series) role() string {
+	if s.Role != "" {
+		return s.Role
+	}
+	if strings.HasPrefix(s.ID, NodeTransaction+"/") || strings.HasPrefix(s.ID, NodeAction+"/") {
+		switch measures(s) {
+		case signatures.KindLatency, signatures.KindTTFT, signatures.KindTPOT, signatures.KindErrors, signatures.KindThroughput:
+			return RoleSymptom
+		}
+	}
+	if s.External() || s.Kind == SeriesDevice || strings.HasPrefix(s.ID, NodeDependency+"/") || measures(s) == signatures.KindRateLimit {
+		return RoleCause
+	}
+	return RoleContext
 }
 
 // External reports whether a series measures the system under test from
@@ -209,8 +258,10 @@ type DetectionInput struct {
 // neither does one over a time span whose anomalies detection cut.
 type JudgedSeries struct {
 	scopes map[string]map[string]bool
+	// spans are, per scope and series, the stretches of time it judged.
+	spans map[string]map[string][]timeSpan
 	// cut are, per series, the time spans of anomalies detection dropped
-	// (device event bursts over a bound).
+	// over a bound.
 	cut map[string][]timeSpan
 }
 
@@ -223,15 +274,18 @@ func (j JudgedSeries) Judged(scope, series string) bool { return j.scopes[scope]
 // JudgedOver reports whether detection judged a series in a scope over
 // [from, to]: it judged the series, and cut none of its anomalies there.
 func (j JudgedSeries) JudgedOver(scope, series string, from, to time.Time) bool {
-	if !j.Judged(scope, series) {
-		return false
-	}
+	return j.Judged(scope, series) && !j.CutWithin(series, from, to)
+}
+
+// CutWithin reports whether detection dropped one of a series' anomalies
+// inside a span.
+func (j JudgedSeries) CutWithin(series string, from, to time.Time) bool {
 	for _, span := range j.cut[series] {
 		if !span.to.Before(from) && !span.from.After(to) {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func (j *JudgedSeries) mark(scope, series string) {
@@ -242,6 +296,69 @@ func (j *JudgedSeries) mark(scope, series string) {
 		j.scopes[scope] = map[string]bool{}
 	}
 	j.scopes[scope][series] = true
+}
+
+// markSpan records that detection judged a series over one bucket.
+func (j *JudgedSeries) markSpan(scope, series string, from, to time.Time) {
+	j.mark(scope, series)
+	if j.spans == nil {
+		j.spans = map[string]map[string][]timeSpan{}
+	}
+	if j.spans[scope] == nil {
+		j.spans[scope] = map[string][]timeSpan{}
+	}
+	spans := j.spans[scope][series]
+	// Coalesce consecutive buckets, allowing a tenth of a bucket of jitter.
+	if n := len(spans); n > 0 && !from.Before(spans[n-1].from) && !from.After(spans[n-1].to.Add(to.Sub(from)/10)) {
+		if to.After(spans[n-1].to) {
+			spans[n-1].to = to
+		}
+		return
+	}
+	j.spans[scope][series] = append(spans, timeSpan{from, to})
+}
+
+// JudgedThrough reports whether detection judged a series in a scope through
+// [from, to]: at least minimum of the part of it inside a load level, with no
+// anomaly cut there. Ramps between levels are never judged, so they do not
+// count.
+func (j JudgedSeries) JudgedThrough(scope, series string, from, to time.Time, levels []LoadLevel, minimum float64) bool {
+	if !j.JudgedOver(scope, series, from, to) {
+		return false
+	}
+	var steady, judged time.Duration
+	for _, l := range levels {
+		start, end := latest(from, l.Start), earliest(to, l.End)
+		if !end.After(start) {
+			continue
+		}
+		steady += end.Sub(start)
+		spans := j.spans[scope][series]
+		// Spans are recorded in time order.
+		for _, span := range spans[sort.Search(len(spans), func(i int) bool { return spans[i].to.After(start) }):] {
+			if !span.from.Before(end) {
+				break
+			}
+			if overlap := earliest(end, span.to).Sub(latest(start, span.from)); overlap > 0 {
+				judged += overlap
+			}
+		}
+	}
+	return steady > 0 && float64(judged) >= minimum*float64(steady)
+}
+
+func earliest(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // markCut records that detection dropped a series' anomaly over a span.
@@ -332,6 +449,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	matched := 0
 	baselineComparableEvaluated := 0
 	qualificationSeen := map[string]bool{}
+	coarsened, widest := 0, time.Duration(0)
 	for _, s := range series {
 		if budgeter.Exhausted() {
 			detection.Status = DetectionPartial
@@ -359,8 +477,12 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 			}
 		}
 		offered := len(s.Points)
-		if s = boundedSeries(s, budgeter); len(s.Points) < offered {
+		if s = boundedSeries(s, budgeter); len(s.Points) < offered && s.Native == 0 {
 			detection.Status = DetectionPartial
+		}
+		if s.Native > 0 {
+			coarsened++
+			widest = max(widest, s.Bucket)
 		}
 		detection.SeriesEvaluated++
 		if s.Kind != SeriesBrowserDocument {
@@ -375,11 +497,15 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		out.inRun(s, detection.Levels)
 		if b, ok := baseline[s.ID]; ok {
 			matched++
-			out.againstBaseline(s, detection.Levels, b, baselineLevels, BaselineRef{TestID: input.Baseline.TestID, Qualification: input.Baseline.Qualification})
+			run, b := comparable(s, b)
+			out.againstBaseline(run, detection.Levels, b, baselineLevels, BaselineRef{TestID: input.Baseline.TestID, Qualification: input.Baseline.Qualification})
 		}
 	}
 	if baseline != nil && matched == 0 && baselineComparableEvaluated > 0 {
 		limitations = append(limitations, Limitation{Code: LimitationBaselineUnmatched, Detail: "no series of the baseline run matches one of this run's, so no level was compared with the baseline"})
+	}
+	if coarsened > 0 {
+		limitations = append(limitations, Limitation{Code: LimitationSeriesCoarsened, Detail: fmt.Sprintf("%d series were longer than their point budget and were judged on buckets up to %s wide", coarsened, widest)})
 	}
 	if len(out.insufficient) > 0 {
 		limitations = append(limitations, Limitation{Code: LimitationInsufficientBaseline, Detail: fmt.Sprintf("%d series had fewer baseline buckets at some level than their resolution needs (%d buckets, or enough to span %s, at least %d)", len(out.insufficient), params.MinBaselineBuckets, params.MinBaselineSpan, params.MinBaselineBucketsFloor)})
@@ -391,9 +517,10 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	isDevice := func(a Anomaly) bool { return kindOf[a.Series].Kind == SeriesDevice }
 	isSymptom := func(a Anomaly) bool { return symptomKind(a, kindOf[a.Series]) != "" }
 	out.boundDeviceBursts(isDevice, isSymptom)
-	anomalies, cut, cutDevice := keepAnomalies(out.anomalies, params.MaxAnomalies, isSymptom)
-	sort.SliceStable(cutDevice, func(i, j int) bool { return cutDevice[i].Onset.Before(cutDevice[j].Onset) })
-	for _, a := range cutDevice {
+	anomalies, cut, _ := keepAnomalies(out.anomalies, params.MaxAnomalies, isSymptom)
+	// A series says nothing over an anomaly that was cut: it did not stay
+	// flat there.
+	for _, a := range dropped(out.anomalies, anomalies) {
 		out.judged.markCut(a.Series, a.Onset, a.End)
 	}
 	if out.burstsCut > 0 {
@@ -472,17 +599,48 @@ func seriesRank(s Series) int {
 	return 0
 }
 
-// boundedSeries orders a series' points and keeps the earliest its budget
-// allows, inferring a missing bucket width from the point spacing.
+// comparable puts a run series and its baseline on one footing. When either
+// was coarsened to fit its budget, the finer one is coarsened too, or the
+// averaging alone would read as a change; and counts per different widths
+// are rescaled to the run's. Counters sampled at clearly different cadences
+// are widened the same way, while the jitter of an inferred width is left.
+func comparable(run, baseline Series) (Series, Series) {
+	unlike := run.Per > 0 && baseline.Per > 0 && max(run.Bucket, baseline.Bucket)*10 > min(run.Bucket, baseline.Bucket)*11
+	if run.Native > 0 || baseline.Native > 0 || unlike {
+		width := max(run.Bucket, baseline.Bucket)
+		run, baseline = coarsenTo(run, width), coarsenTo(baseline, width)
+	}
+	if run.Per > 0 && baseline.Per > 0 && run.Per != baseline.Per {
+		scale := float64(run.Per) / float64(baseline.Per)
+		baseline.Points = slices.Clone(baseline.Points)
+		for i := range baseline.Points {
+			baseline.Points[i].Value *= scale
+		}
+		baseline.Per = run.Per
+	}
+	return run, baseline
+}
+
+// boundedSeries orders a series' points and fits them to their budget,
+// coarsening a longer series, and infers a missing bucket width from the
+// point spacing. A browser document series, whose evidence is kept per
+// bucket, keeps its earliest points instead.
 func boundedSeries(s Series, budgeter *Budgeter) Series {
 	points := sortedPoints(s.Points)
-	points = points[:budgeter.SeriesPoints(len(points))]
-	if s.Bucket <= 0 {
-		for i := 1; i < len(points); i++ {
-			if step := points[i].At.Sub(points[i-1].At); step > 0 && (s.Bucket <= 0 || step < s.Bucket) {
-				s.Bucket = step
-			}
+	if s.Kind == SeriesBrowserDocument {
+		points = points[:budgeter.SeriesPoints(len(points))]
+	} else if limit := budgeter.budget.MaxSeriesPoints; limit > 0 && len(points) > limit {
+		wide := s
+		wide.Points = nil
+		var c Coarsening
+		for _, p := range points {
+			c.Append(&wide, p, limit)
 		}
+		s, points = wide, wide.Points
+	}
+	if s.Bucket <= 0 {
+		// The median spacing: one extra poll must not shrink the bucket.
+		s.Bucket = MedianStep(points)
 	}
 	s.Points = points
 	return s
@@ -582,6 +740,22 @@ func keepAnomalies(anomalies []Anomaly, n int, isSymptom func(Anomaly) bool) ([]
 		kept = append(kept, fill...)
 	}
 	return kept, len(anomalies) - len(kept), cutDevice
+}
+
+// dropped are the anomalies not kept, in onset order.
+func dropped(all, kept []Anomaly) []Anomaly {
+	keep := make(map[string]bool, len(kept))
+	for _, a := range kept {
+		keep[a.ID] = true
+	}
+	var out []Anomaly
+	for _, a := range all {
+		if !keep[a.ID] {
+			out = append(out, a)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Onset.Before(out[j].Onset) })
+	return out
 }
 
 // relevantBursts are, for each primary anomaly (the strongest first) and
@@ -742,7 +916,8 @@ func segments(s Series, levels []LoadLevel) [][]SeriesPoint {
 
 // within reports whether a point's bucket lies inside a level span.
 func (s Series) within(p SeriesPoint, level LoadLevel) bool {
-	if s.Observation == ObservationSnapshot {
+	// A coarsened bucket holds samples to its end, so it must fit whole.
+	if s.Observation == ObservationSnapshot && s.Native == 0 {
 		return p.At.Before(level.End)
 	}
 	return !p.At.Add(s.Bucket).After(level.End.Add(time.Millisecond))
@@ -860,7 +1035,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 						ref = rebuild()
 					}
 				}
-				if len(baseline) < p.MaxBaselineBuckets && d.quiet() && math.Abs(z) <= 3 {
+				if len(baseline) < p.MaxBaselineBuckets && d.quiet() && math.Abs(z) <= baselineAdmitZ {
 					baseline = append(baseline, point)
 					ref = rebuild()
 				}
@@ -918,7 +1093,7 @@ func (o *detectOutput) events(s Series, levels []LoadLevel) {
 			if !usableForSeries(s, point) {
 				continue
 			}
-			o.judged.mark(ScopeTime, s.ID)
+			o.judged.markSpan(ScopeTime, s.ID, point.At, point.At.Add(s.Bucket))
 			switch {
 			case point.Value > 0 && (len(burst) == 0 || point.At.Sub(burst[len(burst)-1].At) <= s.Bucket):
 				burst = append(burst, point)
@@ -932,6 +1107,14 @@ func (o *detectOutput) events(s Series, levels []LoadLevel) {
 		emit(false)
 	}
 }
+
+// baselineAdmitZ is how far a quiet bucket may sit from the baseline and
+// still join it; onsetSupport how far below the best change point's score a
+// start may be and still widen the onset's uncertainty.
+const (
+	baselineAdmitZ = 3
+	onsetSupport   = 4
+)
 
 // maxDeviceBursts bounds the bursts one device series keeps (plus its first
 // and last).
@@ -1109,7 +1292,7 @@ func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 		}
 	}
 	d.last = point.At
-	d.o.judged.mark(d.scope, d.series.ID)
+	d.o.judged.markSpan(d.scope, d.series.ID, point.At, point.At.Add(d.series.Bucket))
 	d.points = append(d.points, point)
 	d.zs = append(d.zs, z)
 	i := len(d.points) - 1
@@ -1191,7 +1374,7 @@ func (d *detector) open(dir *direction, i int) {
 	}
 	var spread time.Duration
 	for j := floor; j <= i; j++ {
-		if scores[j-floor] > 0 && best-scores[j-floor] <= 4 {
+		if scores[j-floor] > 0 && best-scores[j-floor] <= onsetSupport {
 			spread = max(spread, absDuration(d.points[j].At.Sub(d.points[onset].At)))
 		}
 	}

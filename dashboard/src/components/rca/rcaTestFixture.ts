@@ -47,6 +47,13 @@ export function rcaTestAssessment(): RcaAssessment {
       },
     ],
     outcome: 'supported',
+    verdicts: [{
+      symptom: 'anomaly-sym', series: 'transaction/Checkout/p95_ms', not_applicable: ['cold_start'],
+      signatures: [
+        { signature: 'resource_pressure', verdict: 'supported', hypothesis_id: 'hypothesis-cpu' },
+        { signature: 'database_wait', verdict: 'missing_evidence', missing: ['db_wait'] },
+      ],
+    }],
     coverage: [
       { evidence: 'transactions', status: 'complete' },
       { evidence: 'monitor_sources', status: 'partial', detail: '1 of 2 sources reported' },

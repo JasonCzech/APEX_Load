@@ -186,7 +186,8 @@ func TestRCAEndToEndFromARealRun(t *testing.T) {
 		t.Fatalf("levels %+v, %d series evaluated, validity %s, archive changed %t", a.Detection.Levels, a.Detection.SeriesEvaluated, a.Validity.Verdict, done.ArchiveChanged)
 	}
 	for _, c := range a.Coverage {
-		if c.Evidence == "phase_events" && c.Status != rca.CoverageComplete {
+		// Archived, but the analysis does not read them.
+		if c.Evidence == "phase_events" && c.Status != rca.CoverageNotUsed {
 			t.Fatalf("phase event coverage %+v", c)
 		}
 	}

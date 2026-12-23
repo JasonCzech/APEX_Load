@@ -33,7 +33,7 @@ const LimitationStageSkipped = "stage_skipped"
 
 // EngineVersionBase names the engine's generation; EngineVersion appends the
 // versions and a fingerprint of every value that shapes an assessment.
-const EngineVersionBase = "apexload.rca.engine.v9"
+const EngineVersionBase = "apexload.rca.engine.v10"
 
 // EngineVersion identifies everything that decides an assessment from frozen
 // inputs: the rules' and parameters' versions, a fingerprint of every value
@@ -54,7 +54,7 @@ func EngineVersion() string {
 		Browser    BrowserBaselineParams
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
-		[]any{LeadMargin, MaxGraphHops, MaxHypotheses},
+		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, onsetSupport, maxDeviceBursts},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows},
@@ -70,6 +70,9 @@ const (
 	CoverageComplete = "complete"
 	CoveragePartial  = "partial"
 	CoverageMissing  = "missing"
+	// CoverageNotUsed is evidence the run archived that the analysis does
+	// not read.
+	CoverageNotUsed = "not_used"
 )
 
 // Assessment is a run's v2 root-cause assessment. The service fills the
@@ -86,8 +89,10 @@ type Assessment struct {
 	Hypotheses       []Hypothesis              `json:"hypotheses"`
 	Outcome          string                    `json:"outcome"`
 	Coverage         []Coverage                `json:"coverage"`
-	Limitations      []Limitation              `json:"limitations"`
-	Budget           Budget                    `json:"budget"`
+	// Verdicts are every signature's verdict for the largest symptoms.
+	Verdicts    []SymptomVerdicts `json:"verdicts,omitempty"`
+	Limitations []Limitation      `json:"limitations"`
+	Budget      Budget            `json:"budget"`
 
 	Detection  Detection    `json:"detection"`
 	Graph      Graph        `json:"graph"`
@@ -281,7 +286,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "hypotheses: the analysis budget ran out first"})
 	default:
 		var limitations []Limitation
-		out.Hypotheses, out.Outcome, limitations = HypothesizeWithPhases(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases)
+		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases)
 		out.Limitations = append(out.Limitations, limitations...)
 		if limitation, capped := capConfidenceByValidity(out.Hypotheses, out.Validity); capped {
 			out.Limitations = append(out.Limitations, limitation)

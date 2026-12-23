@@ -8,7 +8,9 @@ import "time"
 //
 // detect.v4 added event series (SeriesDevice: a device's app crashes per
 // bucket), judged by count rather than CUSUM, and EventFloor.
-const DetectParamsVersion = "detect.v4"
+// detect.v5 judges series longer than their point budget on wider buckets
+// instead of only their start, and marks what it did not judge.
+const DetectParamsVersion = "detect.v5"
 
 // DetectParams are onset detection's starting values.
 type DetectParams struct {

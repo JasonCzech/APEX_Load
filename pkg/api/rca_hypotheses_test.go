@@ -87,6 +87,10 @@ func TestNetworkPhaseSeriesFromArchiveTiming(t *testing.T) {
 		// A reused connection spends nothing on these phases.
 		{Timestamp: exemplarFixtureStart.Add(15 * time.Second), DependencyType: "http", DependencyTarget: "api"},
 		{Timestamp: exemplarFixtureStart.Add(25 * time.Second), DependencyType: "http", DependencyTarget: "api", DNSMs: 30},
+		// A transaction wrapping a request copies its dependency and phase
+		// times; counting it would count that request twice.
+		{Timestamp: exemplarFixtureStart.Add(5 * time.Second), Population: "transaction", DependencyType: "http", DependencyTarget: "api", DNSMs: 400, ConnectMs: 900},
+		{Timestamp: exemplarFixtureStart.Add(25 * time.Second), BusinessTransaction: true, DependencyType: "http", DependencyTarget: "api", DNSMs: 400},
 	} {
 		collector.add(&tx)
 	}
