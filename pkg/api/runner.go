@@ -1426,8 +1426,9 @@ type TestGroup struct {
 	// 0 without a list. It is set when the group is compiled and kept past
 	// terminal compaction.
 	DeviceCount int `json:"device_count,omitempty" openapi:"readonly"`
-	// DeviceProvider is the device provider the group's list runs on, set and
-	// kept like DeviceCount; empty without a list.
+	// DeviceProvider is the device provider that the devices the group names
+	// run on, in its list or its capabilities, set and kept like DeviceCount;
+	// empty when it names none.
 	DeviceProvider string `json:"device_provider,omitempty" openapi:"readonly"`
 	// DeviceAvailability is what the run was told about those devices before
 	// it opened them.

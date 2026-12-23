@@ -392,7 +392,10 @@ describe('AppiumRuntimeFields', () => {
     await act(async () => root.render(<AppiumRuntimeFields config={{ provider: { name: ' Local ' } }} onChange={vi.fn()} />))
     const select = container.querySelector('[data-catalog-path="config.appium.provider.name"] select') as HTMLSelectElement
     expect(select.value).toBe('local')
-    expect(select.selectedOptions[0].textContent).toBe('Local lab device or emulator')
+    expect(select.selectedOptions[0].textContent).toBe('Local lab device, emulator or simulator')
+    // What is true of iPads: tried on a simulated one, and it needs its udid.
+    expect(select.closest('label')?.textContent).toContain('For an iPad, write its udid: iOS is checked on a simulated iPad only, never on a real one.')
+    expect(container.querySelector('[data-catalog-path="config.appium.capabilities"]')?.textContent).toContain('For an iPad: iOS, XCUITest, its appium:udid')
   })
 
   it('shows a provider this dashboard does not offer as unsupported', async () => {

@@ -2657,6 +2657,7 @@ export interface operations {
                 "status"?: string;
                 "vusers"?: number;
               };
+              "device_notes"?: Array<string>;
               "devices"?: Array<{
                 "baselines"?: Record<string, Record<string, unknown>>;
                 "current"?: (Record<string, unknown>) | null;
@@ -6110,6 +6111,7 @@ export interface operations {
                 "session_key"?: string;
               }>;
               "charts_omitted"?: number;
+              "device_notes"?: Array<string>;
               "devices"?: Array<{
                 "app_build"?: string;
                 "app_build_unavailable"?: string;
@@ -6121,7 +6123,9 @@ export interface operations {
                 "crashes_from_metrics"?: number;
                 "crashes_unavailable"?: string;
                 "dashboard_url"?: string;
+                "device_kind"?: string;
                 "device_label"?: string;
+                "device_tag"?: string;
                 "evidence"?: Record<string, unknown>;
                 "failed_steps"?: number;
                 "failure_reason"?: string;
@@ -6135,6 +6139,7 @@ export interface operations {
                 "not_responding"?: (number) | null;
                 "not_responding_from_metrics"?: number;
                 "not_responding_unavailable"?: string;
+                "orientation"?: string;
                 "os"?: string;
                 "other_labels"?: Array<string>;
                 "parallel_labels"?: Array<string>;
@@ -6142,7 +6147,10 @@ export interface operations {
                 "session_key"?: string;
                 "started"?: boolean;
                 "steps"?: number;
+                "thermal_end"?: string;
+                "thermal_start"?: string;
                 "vuser_id"?: number;
+                "window_size"?: string;
               }>;
               "devices_omitted"?: number;
               "idle_wait_steps"?: number;
@@ -6228,19 +6236,24 @@ export interface operations {
               "app_source"?: string;
               "app_version"?: string;
               "dashboard_url"?: string;
+              "device_kind"?: string;
               "device_label"?: string;
               "device_tag"?: string;
               "group"?: string;
               "manufacturer"?: string;
               "metric_sources"?: Record<string, Record<string, unknown>>;
               "model"?: string;
+              "orientation"?: string;
               "platform"?: string;
               "platform_version"?: string;
               "provider"?: string;
               "provider_ref"?: string;
               "screen"?: string;
               "session_key"?: string;
+              "thermal_end"?: string;
+              "thermal_start"?: string;
               "vuser_id"?: number;
+              "window_size"?: string;
             }>;
             "device_sessions_omitted"?: number;
             "device_sessions_stale"?: number;
@@ -42747,6 +42760,7 @@ export interface operations {
               "status": string;
               "vusers": number;
             };
+            "device_notes"?: Array<string>;
             "devices"?: Array<{
               "baselines": Record<string, {
                 "approximate": boolean;
@@ -42763,6 +42777,7 @@ export interface operations {
                 "device"?: ({
                   "crashes"?: (number) | null;
                   "device": string;
+                  "device_kind"?: string;
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
@@ -43289,6 +43304,7 @@ export interface operations {
                 "device"?: ({
                   "crashes"?: (number) | null;
                   "device": string;
+                  "device_kind"?: string;
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
@@ -43948,6 +43964,7 @@ export interface operations {
                 "device"?: ({
                   "crashes"?: (number) | null;
                   "device": string;
+                  "device_kind"?: string;
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
@@ -84484,6 +84501,7 @@ export interface operations {
               "status": string;
               "vusers": number;
             };
+            "device_notes"?: Array<string>;
             "devices"?: Array<{
               "baselines": Record<string, {
                 "approximate": boolean;
@@ -84500,6 +84518,7 @@ export interface operations {
                 "device"?: ({
                   "crashes"?: (number) | null;
                   "device": string;
+                  "device_kind"?: string;
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
@@ -85026,6 +85045,7 @@ export interface operations {
                 "device"?: ({
                   "crashes"?: (number) | null;
                   "device": string;
+                  "device_kind"?: string;
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
@@ -85685,6 +85705,7 @@ export interface operations {
                 "device"?: ({
                   "crashes"?: (number) | null;
                   "device": string;
+                  "device_kind"?: string;
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
@@ -105632,6 +105653,7 @@ export interface operations {
                 "status": string;
                 "vusers": number;
               };
+              "device_notes"?: Array<string>;
               "devices"?: Array<{
                 "baselines": Record<string, Record<string, unknown>>;
                 "current"?: ({
@@ -110757,6 +110779,7 @@ export interface operations {
                 "session_key": string;
               }>;
               "charts_omitted"?: number;
+              "device_notes"?: Array<string>;
               "devices": Array<{
                 "app_build"?: string;
                 "app_build_unavailable"?: string;
@@ -110768,7 +110791,9 @@ export interface operations {
                 "crashes_from_metrics"?: number;
                 "crashes_unavailable"?: string;
                 "dashboard_url"?: string;
+                "device_kind"?: string;
                 "device_label"?: string;
+                "device_tag"?: string;
                 "evidence": {
                   "files"?: Array<Record<string, unknown>>;
                   "files_omitted"?: number;
@@ -110790,6 +110815,7 @@ export interface operations {
                 "not_responding"?: (number) | null;
                 "not_responding_from_metrics"?: number;
                 "not_responding_unavailable"?: string;
+                "orientation"?: string;
                 "os"?: string;
                 "other_labels"?: Array<string>;
                 "parallel_labels"?: Array<string>;
@@ -110797,7 +110823,10 @@ export interface operations {
                 "session_key": string;
                 "started": boolean;
                 "steps": number;
+                "thermal_end"?: string;
+                "thermal_start"?: string;
                 "vuser_id": number;
+                "window_size"?: string;
               }>;
               "devices_omitted"?: number;
               "idle_wait_steps"?: number;
@@ -110901,19 +110930,24 @@ export interface operations {
               "app_source"?: string;
               "app_version"?: string;
               "dashboard_url"?: string;
+              "device_kind"?: string;
               "device_label"?: string;
               "device_tag"?: string;
               "group": string;
               "manufacturer"?: string;
               "metric_sources"?: Record<string, Record<string, unknown>>;
               "model"?: string;
+              "orientation"?: string;
               "platform"?: string;
               "platform_version"?: string;
               "provider": string;
               "provider_ref"?: string;
               "screen"?: string;
               "session_key": string;
+              "thermal_end"?: string;
+              "thermal_start"?: string;
               "vuser_id": number;
+              "window_size"?: string;
             }>;
             "device_sessions_omitted"?: number;
             "device_sessions_stale"?: number;

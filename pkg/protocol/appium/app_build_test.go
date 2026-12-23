@@ -77,7 +77,7 @@ func TestAppBuildSourceOrder(t *testing.T) {
 			if tc.app != nil {
 				extra["appium_app"] = tc.app
 			}
-			device, err := startAppiumWith(t, fake, map[string]any{"platformName": tc.platform}, extra)
+			device, err := startAppiumWith(t, fake, map[string]any{"platformName": tc.platform, "appium:udid": realUDID}, extra)
 			if err != nil {
 				t.Fatal(err)
 			}

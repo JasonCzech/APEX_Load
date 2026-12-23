@@ -186,3 +186,19 @@ it('lists baseline device rows with unmatched ones qualified', async () => {
   expect(measurementValue(whole, 'p90')).toBeUndefined()
   expect(measurementValue(whole, 'samples')).toBe(150)
 })
+
+it('labels a simulator beside a comparison\'s device figures and lists how the iPad\'s conditions differ', async () => {
+  const measurement = (kind?: string) => ({ samples: 150, successes: 150, errors: 0, mean: 0, min: 0, max: 0, p50: 0, p90: 800, p95: 0, p99: 0, throughput: 0, successful_throughput: 0, error_pct: 0, coverage_pct: 100, instances: 1, device: { device: 'iPad', step: 'Login', ui_p90_ms: 800, ui_samples: 150, device_kind: kind } })
+  expect(deviceMeasurementText(measurement('simulator'))).toBe('UI P90 800 ms · 150 samples · simulator, not iPad performance')
+  expect(deviceMeasurementText(measurement('not_confirmed'))).toBe('UI P90 800 ms · 150 samples · device not confirmed')
+  expect(deviceMeasurementText(measurement('real'))).toBe('UI P90 800 ms · 150 samples')
+  const note = 'Release 1: iPad: not in the same conditions in both runs: orientation portrait in the current run, landscape in the baseline.'
+  const snapshot = {
+    baselines: [{ id: 'b', name: 'Release 1', release_id: '', release_name: '', scenario_id: 's', status: 'COMPLETE', vusers: 1, peak_vusers: 1, pinned: false, archive_available: true }],
+    devices: [{ id: 'device/0', name: 'Login', group: 'devices', device: 'iPad', source: 'device', unit: 'ms', current: measurement('real'), baselines: {} }],
+  }
+  await act(async () => root.render(<BaselineDevices snapshot={{ ...snapshot, device_notes: [note] }} />))
+  expect([...container.querySelectorAll('ul[aria-label="Device conditions"] li')].map(item => item.textContent)).toEqual([note])
+  await act(async () => root.render(<BaselineDevices snapshot={snapshot} />))
+  expect(container.querySelector('ul')).toBeNull()
+})

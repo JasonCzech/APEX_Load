@@ -121,6 +121,20 @@ type SessionRecord struct {
 	// that the udid behind DeviceTag is an emulator's serial. That is unique
 	// only on its host, so the label ends in the entry's position too.
 	DeviceEmulator bool `json:"device_emulator,omitempty"`
+	// DeviceKind says whether an iOS session ran on a real device or a
+	// simulator (DeviceKind*). Like the fields below it is empty, which is
+	// unknown, for Android, a device cloud and an older generator.
+	DeviceKind DeviceKind `json:"device_kind,omitempty"`
+	// WindowSize is the size of the iOS session's window in points
+	// ("820x1180"), and Orientation "portrait" or "landscape", both as the
+	// session opened.
+	WindowSize  string `json:"window_size,omitempty"`
+	Orientation string `json:"orientation,omitempty"`
+	// ThermalStart and ThermalEnd are the device's thermal state ("nominal",
+	// "fair", "serious" or "critical") as the session opened and as its
+	// virtual user ended. A session that was lost has no end reading.
+	ThermalStart string `json:"thermal_start,omitempty"`
+	ThermalEnd   string `json:"thermal_end,omitempty"`
 }
 
 // MetricSource is how one device metric is read: the source that worked,
@@ -386,6 +400,11 @@ func (r SessionRecord) Evidence() map[string]any {
 		"pixels_kept_despite":   r.PixelsKeptAfterSecret,
 		"video_unavailable":     r.VideoUnavailable,
 		"device_tag":            r.DeviceTag,
+		"device_kind":           string(r.DeviceKind),
+		"window_size":           r.WindowSize,
+		"orientation":           r.Orientation,
+		"thermal_start":         r.ThermalStart,
+		"thermal_end":           r.ThermalEnd,
 	} {
 		if value != "" {
 			out[key] = value
@@ -443,6 +462,11 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 		CrashWatchFrom:  read("crash_watch_from"),
 		CrashLogSource:  read("crash_log_source"),
 		PixelsWithheld:  read("pixels_withheld"),
+		DeviceKind:      deviceKind(read("device_kind")),
+		WindowSize:      windowSize(read("window_size")),
+		Orientation:     orientation(read("orientation")),
+		ThermalStart:    thermalState(read("thermal_start")),
+		ThermalEnd:      thermalState(read("thermal_end")),
 	}
 	if id, _ := fields["app_id"].(string); id != "" {
 		record.AppID = cleanFieldTo(id, MaxAppIDRunes)

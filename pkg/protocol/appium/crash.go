@@ -301,7 +301,7 @@ type crashCheck struct {
 // setupCrashWatch prepares a new session's detection: the apps it watches
 // and the log it reads, whose backlog it reads and discards so crashes from
 // before the session are not this run's. It runs as each session opens.
-// iOS logs are not read: the syslog parser is unverified, and a log nothing
+// iOS logs are not read: no syslog parser has been checked against a real iPad, and a log nothing
 // reads is not worth a command after every step.
 func (a *Appium) setupCrashWatch(ctx context.Context) {
 	w := a.crash
@@ -355,7 +355,7 @@ func (a *Appium) probeLog(ctx context.Context) {
 			a.noteDeviceLogUnreadable()
 		}
 	case "ios":
-		w.unavailable = "iOS crash logs are not parsed yet (unverified), so the syslog is not read; the app's state shows that it stopped, not why"
+		w.unavailable = "iOS crash logs are not read yet; the app's state shows that it stopped, not why"
 	default:
 		w.unavailable = "the platform is unknown, so no device log is read"
 	}

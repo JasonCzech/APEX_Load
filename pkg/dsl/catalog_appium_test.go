@@ -138,6 +138,7 @@ func TestScriptDigestStableWithoutProvider(t *testing.T) {
 		t.Fatalf("features without a provider = %v", features)
 	}
 	script.Config.Appium.Provider.Name = "local"
+	script.Config.Appium.Capabilities["appium:udid"] = testIPad
 	if issues := ValidateScriptIssues(script); len(issues) != 0 {
 		t.Fatalf("local provider issues = %v", issues)
 	}
@@ -546,7 +547,9 @@ func TestAppiumAppIssues(t *testing.T) {
 		change func(*AppiumConfig)
 		want   string
 	}{
-		{"no upload support", func(c *AppiumConfig) { c.Provider.Name, c.ServerURL = "local", "http://127.0.0.1:4723" }, "config.appium.app.file: the local device provider takes no app uploads: set config.appium.app.ref"},
+		{"no upload support", func(c *AppiumConfig) {
+			c.Provider.Name, c.ServerURL, c.Capabilities["appium:udid"] = "local", "http://127.0.0.1:4723", testIPad
+		}, "config.appium.app.file: the local device provider takes no app uploads: set config.appium.app.ref"},
 		{"no provider", func(c *AppiumConfig) { c.Provider.Name, c.ServerURL = "", "http://127.0.0.1:4723" }, "config.appium.app.file: the generic device provider takes no app uploads"},
 		{"capability names an app", func(c *AppiumConfig) { c.Capabilities["appium:options"] = map[string]any{"app": "bs://x"} }, "config.appium.app.file: config.appium.capabilities already names an app, which wins"},
 		{"extension", func(c *AppiumConfig) { c.App.File.FileName = "shop.aab" }, "config.appium.app.file.file_name must end in .apk or .ipa"},

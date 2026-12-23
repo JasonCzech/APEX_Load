@@ -1384,9 +1384,10 @@ Protocol behavior & session):
   options**. Both are built from the clouds' public documentation and have not
   been run on a live account yet; see
   [Device provider capabilities](guides/DEVICE_PROVIDER_CAPABILITIES.md);
-- or, for development, Appium on a Mac driving an iOS simulator
-  (`http://127.0.0.1:4723`, `appium:automationName` `XCUITest`, and the simulator's
-  `appium:udid`).
+- or Appium on a Mac, driving a real iPad connected to it or, for development, an iOS
+  simulator (`http://127.0.0.1:4723`, `appium:automationName` `XCUITest`, and the
+  `appium:udid` of the iPad or simulator). iPad support has been checked on a simulated
+  iPad only, never on a real one: see [Held iPads](#held-ipads).
 
 **Name the app build.** So that a run says which build it measured, fill in the app
 fields next to the provider (`config.appium.app`):
@@ -1951,7 +1952,7 @@ video of each device session in the run archive.
   secret reached the device. Neither provider has been run on a live account
   yet.
 
-- **Limits.** iOS logs are not read yet (the crash format is unverified), so
+- **Limits.** iOS logs are not read yet, so
   only the check of the app's state applies there (**App stopped or frozen on an
   iPad**). If an Android
   device cloud blocks the log command, the session record says the log is
@@ -2147,6 +2148,125 @@ A skipped iteration still counts toward an iteration limit and uses its data row
 A redirect from the Appium server is followed only to a host the project's runtime
 target policy allows.
 
+#### Held iPads
+
+A held iPad is a real iPad on your desk, connected by USB to a Mac that runs Appium.
+APEX's iPad support has been checked on a simulated iPad only, never on a real one.
+The steps below that need a real iPad come from the Appium driver's code and from
+Apple's rules, so expect to adjust them, and check the first results with care.
+
+**The Mac, once.**
+
+1. In Xcode › Settings › Accounts, sign in with your Apple Developer account and note
+   the team ID. A paid team is strongly preferred: with a free one the signing ends
+   after 7 days.
+2. Turn sleep off and keep the Mac on power.
+3. Start Appium with `appium --address 127.0.0.1`. By default it listens on every
+   network address, so anyone nearby could use it.
+4. Run the APEX controller or a load generator on this same Mac, and give the iPad's
+   group to it.
+5. Use a private Wi-Fi for the iPad and the Mac. WebDriverAgent, the helper app that
+   Appium installs on the iPad, listens on the iPad's network addresses without a
+   sign-in, and APEX does not close it off.
+
+**Each iPad, once.** If the iPad is managed (MDM), its management can forbid Developer
+Mode; ask first.
+
+1. Connect it by USB, unlock it, tap **Trust** and enter the passcode.
+2. Turn on Settings › Privacy & Security › **Developer Mode**. Restart and confirm.
+3. Open Xcode's device window and wait until the iPad is prepared.
+4. Turn on Settings › Developer › **Enable UI Automation**.
+5. Set Auto-Lock to **Never**. Keep the iPad on power and unlocked, turn notifications
+   and automatic updates off, and keep the app in full screen and in one orientation.
+6. Leave Reduce Motion as your users have it. Changing it changes what is measured.
+7. Start the first session with the capabilities below. It builds and signs
+   WebDriverAgent, which takes minutes.
+8. If the iPad asks, trust the developer under Settings › General › VPN & Device
+   Management.
+9. Open the app by hand, sign in, and answer all its permission questions. APEX does not
+   need the password. Do not turn on automatic accepting of alerts: it can press
+   "Don't Allow".
+10. For later runs set `appium:usePrebuiltWDA` to `true` and remove
+    `appium:showXcodeLog`.
+
+| Capability | Value |
+| --- | --- |
+| `appium:udid` | the iPad's; `{{secret.NAME}}` works too |
+| `appium:bundleId` | the app's. Do not use `appium:app`: on a real iPad Appium may first remove the installed app and its data |
+| `appium:noReset` | `true`: keeps the app and its sign-in between sessions |
+| `appium:xcodeOrgId` | your team ID |
+| `appium:xcodeSigningId` | `Apple Development` |
+| `appium:updatedWDABundleId` | a bundle ID of your own for WebDriverAgent |
+| `appium:derivedDataPath` | a fixed folder on the Mac |
+| `appium:allowProvisioningDeviceRegistration` | `true`. **This can add the iPad to your Apple team.** Leave it out if the iPad is registered already |
+| `appium:wdaLaunchTimeout` | `150000`. Keep it below the script's session start timeout, 3 minutes by default |
+| `appium:showXcodeLog` | `true`, for the first start only |
+
+A script for one held iPad:
+
+```json
+{
+  "name": "Shop on the held iPad",
+  "protocol": "appium",
+  "config": {
+    "appium": {
+      "server_url": "http://127.0.0.1:4723",
+      "provider": { "name": "local" },
+      "capabilities": {
+        "platformName": "iOS",
+        "appium:automationName": "XCUITest",
+        "appium:udid": "{{secret.IPAD_UDID}}",
+        "appium:bundleId": "com.example.shop",
+        "appium:noReset": true
+      }
+    }
+  },
+  "actions": [
+    { "name": "Open the cart", "type": "appium_tap", "target": "Cart", "params": { "ready": "Cart items" } }
+  ]
+}
+```
+
+**What APEX checks and sets by itself** on an Appium server of your own (the Local and
+Generic providers). What you write yourself always wins.
+
+- **The right device.** With Local, a script for iOS must name the device by its udid,
+  and `auto` is refused: Appium could otherwise open a simulator. With Generic a missing
+  udid is a warning, and a simulator that the script did not name is refused when the
+  session opens.
+- **Long pauses.** APEX sets `appium:newCommandTimeout` to 300 seconds, and warns when a
+  think time or the pacing can be longer. Appium ends a session that gets no command for
+  that long.
+- **The sign-in.** APEX warns when `appium:app` is set without `appium:noReset` true, and
+  when `appium:fullReset` is on.
+- **Several iPads in one list.** Each session gets its own WebDriverAgent port on the Mac,
+  from 8110 to 8199. Two scripts on two load generators cannot see each other's ports:
+  write a different `appium:wdaLocalPort` in each.
+- **No session.** APEX stops waiting after the session start timeout, and the error names
+  the usual causes. Look at the Mac first: a hanging `xcodebuild` was the cause in our
+  tests. Restarting the Mac is the simple thing to try.
+
+**What the results say about the iPad.** The run report, its exports and the device
+timeline show the model, the iPadOS version, the app version, the window size and the
+orientation, each only when known.
+
+- A session on a simulator is marked **simulator, not iPad performance**. When Appium did
+  not say what the device is, it is marked **device not confirmed**. Runs from before this
+  was recorded, Android devices and device clouds have no mark.
+- When iPadOS reported the thermal state `serious` or `critical` at the start or the end
+  of the session, the report says "the iPad was hot; it may have slowed itself down". Let
+  it cool and repeat the run. Each device shows its latest session, so after a renewal an
+  earlier hot reading is not shown.
+- The iPad's udid, serial number and name are never in a result: only the 6-character
+  device tag is.
+
+**What a simulator can and cannot show.** It is good for writing and checking a script:
+its steps, its `ready` elements and how the results look. It cannot show how fast the iPad
+is, whether it gets hot, whether signing and the USB connection work, whether two iPads
+share one Mac without trouble, or how your real app and its sign-in behave there.
+
+For load, use a sandbox org of the app's backend, never a Developer Edition org.
+
 #### Several devices in one group
 
 One observer group can measure up to 20 devices at the same time. Add them under
@@ -2194,6 +2314,10 @@ two lab devices with one group:
 }
 ```
 
+For two iPads on one Mac, write the capabilities of [Held iPads](#held-ipads) without
+`appium:udid`, and name each iPad in the list:
+`"devices": [{ "udid": "{{secret.IPAD_1_UDID}}" }, { "udid": "{{secret.IPAD_2_UDID}}" }]`.
+
 For BrowserStack an entry looks like
 `{ "name": "Samsung Galaxy S24", "platform_version": "14.0" }`. BrowserStack opens a
 device by its name, so an entry without one is refused, unless the script names the model
@@ -2221,8 +2345,9 @@ udid on the same Appium server in two groups of one test is refused as well.
 **Entries without a udid.** On a device cloud two entries may be equal, which means any
 two such devices. A plain Appium server does not choose like that: for Android it ignores
 the name and opens the first attached phone that fits. So with the Local provider, a list
-of two or more Android devices needs a udid on every entry, and is refused without. With
-the Generic provider, which may be a grid that does choose, and for iOS, such a list is
+of two or more Android devices needs a udid on every entry, and is refused without. A
+list for iOS always does, also with one entry, because Appium may open a simulator
+instead. With the Generic provider, which may be a grid that does choose, such a list is
 accepted. If the server then opens a phone that another device of the group already runs
 on, that session is closed and its **Device session** step fails with the reason. A device
 keeps its phone while it renews a lost session. Only when two devices have both lost their
@@ -2282,15 +2407,16 @@ plan entry you wrote it in, in script exports and in library bundles. Everywhere
 history of a plan's runs included, a listed udid appears only as a 6-character tag, the
 same tag as in the device label, or by its place in the list. An execution plan entry does
 not accept a tag: enter the udid itself.
-With the Generic and Local providers a listed name is treated the same way, since it is
+The udid and the device name that the capabilities hold instead of a list are treated the
+same way. With the Generic and Local providers a listed name is hidden too, since it is
 often a serial number. A name that is one plain word (`Phone`) or shorter than four
 characters is hidden in an error only where the server puts it in quotes, so that
 ordinary words stay readable. The udid the server reports for a listed device is hidden
 in errors too, from then on, for every device of the group. In an override editor a hidden udid reads "device a1b2c3 (kept)":
 leave it to keep it, or choose **Replace** to enter another. A tag hides a phone's udid,
-but a predictable one, such as an emulator's, can be guessed from it. Three places are
-not covered: the result of an **appium_execute** step, text that an app writes to the
-device log, and a udid written in the capabilities instead of the list. An Appium server
+but a predictable one, such as an emulator's, can be guessed from it. Two places are
+not covered: the result of an **appium_execute** step, and text that an app writes to the
+device log. An Appium server
 can also name its other attached phones in an error. Those that no group lists stay
 readable until the group opens a session on them, and so does a name that only another
 group lists. On load generators each generator knows
@@ -2329,12 +2455,13 @@ generator opened, stays readable there.
   do not fail the run. The report says how many are missing.
 - **Parallel steps.** `control_parallel` steps are refused in a script with a list: each
   branch would open another session.
-- **Real iOS devices on one Appium server.** Each needs its own WebDriverAgent port
-  (`appium:wdaLocalPort`), which an entry cannot set. Use one group per device there.
+- **Several iPads on one Appium server.** Each session of a list gets its own
+  WebDriverAgent port. Scripts on different load generators must write their own
+  `appium:wdaLocalPort` (see [Held iPads](#held-ipads)).
 
 The BrowserStack and Kobiton paths, the check included, are built from the clouds' public
 documentation and tested against fake servers. They have not been run against a live
-account. Device lists have not been run on iOS.
+account. Lists of iPads have been tested against a fake server only, never on real iPads.
 
 #### Device SLAs, baselines and gates
 
@@ -2462,7 +2589,14 @@ wait for a still app (`appium_idle_wait_included`, see **Timing on an iPad**), t
 comparison says in which run. If only one of the two runs has such times, the row is
 marked and its time gets no verdict, because the difference can be the wait and not the
 app. If both have them, the time is judged. The same applies to a transaction row that is
-or contains such a step, and to the average response time in the release trend. On an iPad, a
+or contains such a step, and to the average response time in the release trend. For an
+iPad the comparison also lists, above the table, each run whose device was a simulator,
+not confirmed or hot, and how the iPad's conditions differ between the runs: model, iPadOS
+version, window size, orientation and thermal state, or a simulator against a real device.
+A row whose iPad differed in these, or was hot in one run only, is marked **Device
+conditions differ** and gets no verdict. A smaller thermal difference, such as nominal
+against fair, is only listed. Transaction rows are not held back by these differences, so
+read the list before you trust a transaction verdict of the iPad's group. On an iPad, a
 transaction row's samples leave out the runs whose screen was already there. Its
 throughput and error rate count every attempt and need 100 attempts on each side; its
 response times need 100 timed ones. The comparison's CSV and the report's

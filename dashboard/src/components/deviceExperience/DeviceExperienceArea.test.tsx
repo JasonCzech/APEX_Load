@@ -114,6 +114,22 @@ describe('DeviceExperienceArea', () => {
     expect(container.textContent).toContain('A crash excerpt\'s time is the device\'s own')
   })
 
+  it('says in the lane what an iOS session ran on and that an iPad was hot, and nothing for a session that did not record it', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    const session = { ...report.device_sessions![0], platform: 'iOS', platform_version: '26.1', model: 'iPad', app_version: '4.2.0', app_build: '120' }
+    const lane = async (more: object) => {
+      await renderArea({ device_sessions: [{ ...session, ...more }] } as unknown as RunArchiveReport)
+      return container.querySelector('[data-testid="device-lane"] .run-report-lane-label')?.textContent ?? ''
+    }
+    expect(await lane({ device_kind: 'simulator', window_size: '820x1180', orientation: 'portrait' })).toContain('iPad (simulator, not iPad performance) · iPadOS 26.1 · app 4.2.0 (120) · 820x1180 portrait')
+    expect(await lane({ device_kind: 'not_confirmed', model: '' })).toContain('device not confirmed · iPadOS 26.1')
+    const hot = await lane({ device_kind: 'real', model: 'iPad15,3', thermal_start: 'serious', thermal_end: 'serious' })
+    expect(hot).toContain('iPad15,3 · iPadOS 26.1')
+    expect(hot).toContain('the iPad was hot; it may have slowed itself down')
+    const old = await lane({})
+    expect(old).not.toMatch(/simulator|not confirmed|iPadOS|hot/)
+  })
+
   it('names a step whose screen was already there as not timed', async () => {
     api.sessions.mockResolvedValue(evidence(true))
     api.steps.mockResolvedValue({ ...steps, steps: [{ event_id: 'e3', name: 'open list', started_at: iso(1000), duration_ms: 410, settle: 'ready', ready_before_tap: true, recording, step: 1, success: true }] })

@@ -22,12 +22,14 @@ import (
 type fakeAppium struct {
 	mu           sync.Mutex
 	capabilities map[string]any
-	auth         string
-	looks        int
-	commands     []string
-	typed        []string
-	executed     []map[string]any
-	deleted      bool
+	// answers are capabilities only the server's answer to a new session has.
+	answers  map[string]any
+	auth     string
+	looks    int
+	commands []string
+	typed    []string
+	executed []map[string]any
+	deleted  bool
 	// staleClicks is how many clicks or text reads answer stale element
 	// reference.
 	staleClicks int
@@ -226,6 +228,7 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			for key, value := range f.capabilities {
 				answered[key] = value
 			}
+			maps.Copy(answered, f.answers)
 			reply(200, map[string]any{"sessionId": "s1", "capabilities": answered})
 		case r.Method == http.MethodDelete && path == "/session/s1" && f.deleteFails > 0:
 			f.deletes++

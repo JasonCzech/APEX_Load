@@ -63,6 +63,8 @@ type fakeXCUITest struct {
 	// app answers for the app's state and for WebDriverAgent
 	// (app_state_test.go).
 	app fakeIOSApp
+	// device answers the questions about the device (ios_device_test.go).
+	device fakeIOSDevice
 	// scripts are the mobile: commands sent on any session, Android's too.
 	scripts []string
 }
@@ -83,7 +85,7 @@ func (f *fakeAppium) answerXCUITest(method, path string, body map[string]any, re
 	if script != "" {
 		x.scripts = append(x.scripts, script)
 	}
-	if f.answerIOSApp(method, path, script, body, reply) {
+	if f.answerIOSDevice(method, path, script, reply) || f.answerIOSApp(method, path, script, body, reply) {
 		return true
 	}
 	switch {
@@ -725,6 +727,7 @@ func TestIOSSourceFallbackWhenRefused(t *testing.T) {
 	spinner := spinnerScreen(`value="In progress" visible="true"`)
 	fake := &fakeAppium{sources: []string{"<list/>", spinner, spinner, "<results/>"}, xcui: fakeXCUITest{leanRefused: true}}
 	device := startIPad(t, fake)
+	fake.commands = nil
 	result := run(t, device, tap(nil))
 	if !result.Success || result.Duration < 2*settlePollPause {
 		t.Fatalf("success %v in %s, %q", result.Success, result.Duration, result.ErrorMessage)

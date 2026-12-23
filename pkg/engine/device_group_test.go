@@ -353,6 +353,19 @@ func TestDeviceErrorsHideTheUDIDsOfOtherGroups(t *testing.T) {
 	if _, err := startEngine(t, mge)(); err == nil || !strings.Contains(err.Error(), masked) || strings.Contains(err.Error(), listed) {
 		t.Fatalf("err = %v", err)
 	}
+
+	// Nor may the device show that the other group names in its capabilities.
+	named := deviceListScript(hub.URL)
+	named.ID, named.Config.Appium.Devices = "named", nil
+	named.Config.Appium.Capabilities["appium:udid"] = listed
+	sink = &allResultsSink{}
+	mge = newDeviceEngine(t, time.Second, GroupConfig{Name: "iPad", Script: named, VUsers: 1}, GroupConfig{Name: "Phones", Script: phones, VUsers: 1, ResultSink: sink})
+	if _, err := startEngine(t, mge)(); err != nil {
+		t.Fatal(err)
+	}
+	if rows := deviceSessionRows(sink); len(rows) != 1 || !strings.Contains(rows[0].ErrorMessage, masked) {
+		t.Fatalf("beside a group without a list: %+v", rows)
+	}
 }
 
 func TestDeviceListIsNotPartOfSharedScriptContract(t *testing.T) {

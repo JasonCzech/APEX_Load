@@ -576,7 +576,7 @@ func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName strin
 			}
 			effective.Env = mergedEnv.Env
 		}
-		view.EffectiveSettings = maskRuntimeSettings(effective)
+		view.EffectiveSettings = maskRuntimeSettingsOn(effective, group.DeviceProvider)
 	}
 	provenanceScript := baseScript
 	if provenanceScript == nil {
@@ -701,7 +701,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	merged := replaceRuntimeFields(storedSettings, incoming, normalizedFields)
 	// Restore any masked credential the client echoed back inside an edited
 	// section so an untouched secret survives a sibling-field edit.
-	report := &runtimeReconcileReport{inheritedDevices: inheritedDeviceLists(&oldGroup, test.RuntimeSettings)}
+	report := &runtimeReconcileReport{inheritedDevices: inheritedDeviceLists(&oldGroup, test.RuntimeSettings), inheritedCapabilities: inheritedCapabilities(&oldGroup, test.RuntimeSettings)}
 	merged = reconcileGroupRuntimeSecretsReporting(merged, storedSettings, report)
 	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
 		return nil, err

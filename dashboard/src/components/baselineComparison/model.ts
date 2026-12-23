@@ -1,3 +1,4 @@
+import { deviceKindText } from '../deviceConditions'
 import { apiFetch, request } from '../../hooks/apiClient'
 import type { MessagingSummary, TransactionResponseTimeSLAResult } from '../../types'
 import { appBuildText } from '../deviceAppText'
@@ -53,7 +54,7 @@ export interface Measurement {
 }
 // One device and step of a run (no step: the device's whole run), from its run report's device experience (MP7.2).
 export interface DeviceMeasurement {
-  device: string; device_label?: string; group?: string; vuser_id?: number; step?: string; runs?: number; failed?: number
+  device: string; device_label?: string; device_kind?: string; group?: string; vuser_id?: number; step?: string; runs?: number; failed?: number
   /** UI times (launch times on a launch step) behind the P90; a regression verdict needs 100 on each side. */
   ui_samples?: number; idle_wait_samples?: number; launch?: boolean; ui_p90_ms?: number; launch_p90_ms?: number
   /** The launches behind the P90, by the mode that happened. */
@@ -116,6 +117,8 @@ export interface ComparisonSnapshot {
  metric_slas?: MetricSlaComparison[]
  /** Device observer rows: per device and step, plus one whole-run row per device. Not windowed; paired by device and step name. */
  devices?: ComparisonRow[]
+ /** Which iOS devices were simulators, not confirmed or hot, and how their conditions differ from a baseline's. */
+ device_notes?: string[]
   verdict?: { status: 'passed' | 'regressed' | 'not_evaluated'; evaluated: number; unavailable: number; metrics: string[]; evidence: { row_id: string; baseline_id: string; metric: string; status: string; reason?: string }[] }
   id: string; project_id: string; current: RunIdentity; baselines: RunIdentity[]; created_at: string; rule_version: string
   request: ComparisonRequest; policy: ComparisonPolicy; transactions: ComparisonRow[]; resources: ComparisonRow[]
@@ -359,6 +362,11 @@ export function deviceComparisonRows(snapshot: Pick<ComparisonSnapshot, 'devices
 export function deviceMeasurementText(measurement: Measurement | undefined, run?: RunIdentity): string {
   const device = measurement?.device
   if (!device) return run?.devices_unavailable ? 'Not available' : 'Not in this run'
+  const kind = deviceKindText(device.device_kind)
+  return `${deviceFiguresText(device)}${kind ? ` · ${kind}` : ''}`
+}
+
+function deviceFiguresText(device: DeviceMeasurement): string {
   if (!device.step) {
     const parts: string[] = []
     if (device.memory_max_mb !== undefined) parts.push(`memory max ${device.memory_max_mb.toFixed(1)} MiB${device.memory_label_shared ? ' (over every VUser on this device label)' : ''}`)

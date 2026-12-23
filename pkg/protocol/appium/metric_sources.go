@@ -257,7 +257,8 @@ var androidSources = map[string][]*metricSource{
 }
 
 // iosSources: XCUITest's batteryInfo is the only Appium source tried on iOS
-// (a simulator answers no level). Unverified: the lab has no iOS runtime.
+// (a simulator answers no level). Checked on a simulated iPad, never on a
+// real one.
 var iosSources = map[string][]*metricSource{
 	protocol.DeviceMetricBatteryPct: {batteryInfoSource},
 }

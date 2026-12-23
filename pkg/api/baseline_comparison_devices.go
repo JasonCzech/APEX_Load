@@ -66,7 +66,9 @@ type baselineDeviceEntry struct {
 	// mixed are the other devices the VUser drove (a session renewed on
 	// another device, parallel branches): its figures cover those too.
 	mixed []string
-	m     *BaselineMeasurement
+	// device is the row's device in the run report, for its conditions.
+	device DeviceExperienceDevice
+	m      *BaselineMeasurement
 }
 
 // baselineDeviceKey pairs device rows across runs: the device label, and
@@ -116,7 +118,7 @@ func baselineDeviceMeasurements(experience *RunArchiveDeviceExperience, mapGroup
 		samples := max(timing.Count-timing.Failed-timing.NoUITime, 0)
 		launch := timing.Launch || timing.LaunchCold+timing.LaunchWarm > 0
 		group := mapGroup(d.Group)
-		device := &BaselineDeviceMeasurement{Device: timing.Device, DeviceLabel: strings.TrimSpace(d.DeviceLabel), Group: group, VUserID: d.VUserID, Step: timing.Step, Runs: timing.Count, Failed: timing.Failed, UISamples: samples, Launch: launch, LaunchCold: timing.LaunchColdTimed, LaunchWarm: timing.LaunchWarmTimed, IdleWaitSamples: timing.IdleWaitIncluded, Unavailable: timing.UIUnavailable}
+		device := &BaselineDeviceMeasurement{Device: timing.Device, DeviceLabel: strings.TrimSpace(d.DeviceLabel), DeviceKind: d.DeviceKind, Group: group, VUserID: d.VUserID, Step: timing.Step, Runs: timing.Count, Failed: timing.Failed, UISamples: samples, Launch: launch, LaunchCold: timing.LaunchColdTimed, LaunchWarm: timing.LaunchWarmTimed, IdleWaitSamples: timing.IdleWaitIncluded, Unavailable: timing.UIUnavailable}
 		// Only the figures a device step has: no mean, minimum, maximum or
 		// P99 (LAB-2), and no percentile without a UI time.
 		m := &BaselineMeasurement{Samples: samples, Successes: timing.Count - timing.Failed, Errors: timing.Failed, CoveragePct: 100, Instances: 1, Device: device,
@@ -142,7 +144,7 @@ func baselineDeviceMeasurements(experience *RunArchiveDeviceExperience, mapGroup
 			m.P95 = *timing.UIP95Ms
 			m.AvailableStatistics = append(m.AvailableStatistics, "p95")
 		}
-		out = append(out, baselineDeviceEntry{label: device.DeviceLabel, group: group, vuser: d.VUserID, step: timing.Step, mixed: mixed[timing.SessionKey], m: m})
+		out = append(out, baselineDeviceEntry{label: device.DeviceLabel, group: group, vuser: d.VUserID, step: timing.Step, mixed: mixed[timing.SessionKey], device: d, m: m})
 	}
 	memory := map[string]*float64{}
 	for _, resource := range experience.Resources {
@@ -154,7 +156,7 @@ func baselineDeviceMeasurements(experience *RunArchiveDeviceExperience, mapGroup
 	for _, d := range experience.Devices {
 		group := mapGroup(d.Group)
 		label := strings.TrimSpace(d.DeviceLabel)
-		device := &BaselineDeviceMeasurement{Device: d.Name, DeviceLabel: label, Group: group, VUserID: d.VUserID, Runs: d.Steps, Failed: d.FailedSteps}
+		device := &BaselineDeviceMeasurement{Device: d.Name, DeviceLabel: label, DeviceKind: d.DeviceKind, Group: group, VUserID: d.VUserID, Runs: d.Steps, Failed: d.FailedSteps}
 		if label != "" && memory[label] != nil {
 			// Memory is kept per device label, over every VUser on it.
 			device.MemoryMaxMB, device.MemoryLabelShared = memory[label], labelUsers[label] > 1
@@ -183,7 +185,7 @@ func baselineDeviceMeasurements(experience *RunArchiveDeviceExperience, mapGroup
 		if d.Steps > 0 {
 			m.ErrorPct = 100 * float64(d.FailedSteps) / float64(d.Steps)
 		}
-		out = append(out, baselineDeviceEntry{label: label, group: group, vuser: d.VUserID, mixed: mixed[d.SessionKey], m: m})
+		out = append(out, baselineDeviceEntry{label: label, group: group, vuser: d.VUserID, mixed: mixed[d.SessionKey], device: d, m: m})
 	}
 	return out
 }
@@ -439,6 +441,9 @@ func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselin
 				if note := baselineIdleWaitOneSided(row.Current.Device.IdleWaitSamples, cell.Measurement.Device.IdleWaitSamples); note != "" {
 					cell.Qualification = append(cell.Qualification, note)
 				}
+				if note := baselineDeviceConditionsQualification(byRun[0][key].device, byRun[i+1][key].device); note != "" {
+					cell.Qualification = append(cell.Qualification, note)
+				}
 				if note := baselineDeviceMixed(key.step, byRun[0][key].mixed, byRun[i+1][key].mixed); note != "" {
 					cell.Qualification = append(cell.Qualification, note)
 				}
@@ -473,8 +478,9 @@ func baselineDeviceCommandOnly(a, b *BaselineMeasurement) bool {
 // 100 UI times is "too few samples", which keeps the verdict from passing,
 // as missing transaction evidence does; so does a launch step with no launch
 // time on one side, a row that mixes devices or launch modes, one of which
-// only one side's times may include the driver's idle wait, and, for each
-// baseline, a requested device metric that no row compared with it.
+// only one side's times may include the driver's idle wait, one whose iPad was
+// not in comparable conditions (baselineDeviceConditionsQualification), and,
+// for each baseline, a requested device metric that no row compared with it.
 func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []string, v *BaselineRegressionVerdict) {
 	type pair struct{ baseline, metric string }
 	judged := map[pair]bool{}
@@ -513,7 +519,7 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 				for _, q := range cell.Qualification {
 					switch {
 					case q == baselineDeviceTooFewSamples:
-					case strings.HasPrefix(q, baselineDeviceMixedSteps), strings.HasPrefix(q, baselineDeviceMixedLaunches), strings.HasPrefix(q, baselineIdleWaitOneSide):
+					case strings.HasPrefix(q, baselineDeviceMixedSteps), strings.HasPrefix(q, baselineDeviceMixedLaunches), strings.HasPrefix(q, baselineIdleWaitOneSide), strings.HasPrefix(q, baselineDeviceConditionsDiffer):
 						mixed = q
 					default:
 						qualified = true

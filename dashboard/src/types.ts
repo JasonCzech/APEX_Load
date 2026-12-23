@@ -3159,6 +3159,12 @@ export interface DeviceSession {
   app_version?: string
   app_build?: string
   app_source?: DeviceAppSource
+  /** Below, iOS only and absent when unknown: whether the device was real (a simulator's times are not an iPad's), its window in points, how it was held, and its thermal state as the session opened and ended. */
+  device_kind?: 'real' | 'simulator' | 'not_confirmed' | string
+  window_size?: string
+  orientation?: 'portrait' | 'landscape' | string
+  thermal_start?: 'nominal' | 'fair' | 'serious' | 'critical' | string
+  thermal_end?: 'nominal' | 'fair' | 'serious' | 'critical' | string
   metric_sources?: Record<string, DeviceMetricSource>
 }
 
@@ -3192,6 +3198,8 @@ export interface DeviceSessionUnopened {
 // reason it is not available instead of a number.
 export interface RunArchiveDeviceExperience {
   devices: DeviceExperienceDevice[]
+  /** Which iOS devices were simulators or not confirmed, and which were hot. */
+  device_notes?: string[]
   /** The apps the devices ran in more than one build. */
   app_warnings?: string[]
   /** What the check of the listed devices before the run could not tell. */
@@ -3224,6 +3232,13 @@ export interface DeviceExperienceDevice {
   device_label?: string
   model?: string
   os?: string
+  device_tag?: string
+  /** The iOS fields of DeviceSession. */
+  device_kind?: DeviceSession['device_kind']
+  window_size?: string
+  orientation?: string
+  thermal_start?: string
+  thermal_end?: string
   app_package?: string
   /** The app build the session opened; app_build_unavailable says why neither version nor build is known. */
   app_id?: string

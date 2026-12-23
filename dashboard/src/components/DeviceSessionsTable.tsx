@@ -1,4 +1,6 @@
 import type { DeviceSession } from '../types'
+import { appBuildText } from './deviceAppText'
+import { deviceHeatText, deviceModelText, deviceWindowText } from './deviceConditions'
 
 interface DeviceSessionsTableProps {
   rows: DeviceSession[]
@@ -22,6 +24,9 @@ export default function DeviceSessionsTable({ rows, omitted = 0, stale = 0 }: De
   if (rows.length === 0) return null
   const staleRecords = Math.max(0, Math.min(stale, omitted))
   const omittedVUsers = omitted - staleRecords
+  // Columns that few runs can fill show only when one of the devices does.
+  const hasWindow = rows.some(row => deviceWindowText(row))
+  const hasApp = rows.some(row => appBuildText(row.app_version, row.app_build))
   return (
     <div className="archive-device-sessions" data-testid="archive-device-sessions">
       <h4>Devices</h4>
@@ -33,7 +38,7 @@ export default function DeviceSessionsTable({ rows, omitted = 0, stale = 0 }: De
       <div className="table-viewport-wrap">
         <table className="data-table" data-table-pagination="off">
           <thead>
-            <tr><th>Group</th><th className="num">VUser</th><th>Provider</th><th>Model</th><th>OS</th><th>Screen</th><th title="A short hash of the device's udid; the udid itself is never kept">Device tag</th></tr>
+            <tr><th>Group</th><th className="num">VUser</th><th>Provider</th><th>Model</th><th>OS</th>{hasApp && <th>App version</th>}<th>Screen</th>{hasWindow && <th>Window (points)</th>}<th title="A short hash of the device's udid; the udid itself is never kept">Device tag</th></tr>
           </thead>
           <tbody>
             {rows.map(row => (
@@ -41,9 +46,14 @@ export default function DeviceSessionsTable({ rows, omitted = 0, stale = 0 }: De
                 <td>{row.group}</td>
                 <td className="num">{row.vuser_id}</td>
                 <td>{providerLabel(row.provider)}</td>
-                <td>{[row.manufacturer, row.model].filter(Boolean).join(' ') || '—'}</td>
+                <td>
+                  {deviceModelText([row.manufacturer, row.model].filter(Boolean).join(' '), row.device_kind) || '—'}
+                  {deviceHeatText(row) && <div className="field-hint" role="note">{deviceHeatText(row)}</div>}
+                </td>
                 <td>{[row.platform, row.platform_version].filter(Boolean).join(' ') || '—'}</td>
+                {hasApp && <td>{appBuildText(row.app_version, row.app_build) || '—'}</td>}
                 <td className="cell-mono">{row.screen || '—'}</td>
+                {hasWindow && <td className="cell-mono">{deviceWindowText(row) || '—'}</td>}
                 <td className="cell-mono">{row.device_tag || '—'}</td>
               </tr>
             ))}

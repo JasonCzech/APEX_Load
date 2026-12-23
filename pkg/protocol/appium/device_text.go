@@ -11,14 +11,16 @@ import (
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
 )
 
-// deviceText is what names a device of the script's list and no error may
-// repeat: an Appium server quotes the udid it was asked for in its answers,
+// deviceText is what names the script's devices and no error may repeat: an Appium server quotes the udid it was asked for in its answers,
 // and may list the other devices it has. The zero value hides nothing.
 type deviceText struct {
 	// texts are in the order they are tried: the longer first, since one can
 	// be part of another.
 	texts   []hiddenText
 	pattern *regexp.Regexp
+	// udidShapes also hides what looks like a real iPad's udid: a server that
+	// chose the device itself may name one before any session said it.
+	udidShapes bool
 }
 
 type hiddenText struct {
@@ -49,15 +51,21 @@ func newDeviceText(provider string, devices ...deviceprovider.DeviceSelector) de
 	hidden := deviceText{}
 	for _, device := range devices {
 		hidden = hidden.withUDIDs([]string{device.UDID})
-		if name := strings.TrimSpace(device.Name); !deviceprovider.IsCloud(provider) {
-			where := hiddenAsWord
-			if utf8.RuneCountInString(name) < minHiddenRunes || strings.IndexFunc(name, func(r rune) bool { return !unicode.IsLetter(r) }) < 0 {
-				where = hiddenInQuotes
-			}
-			hidden = hidden.with(name, where)
+		if !deviceprovider.IsCloud(provider) {
+			hidden = hidden.withName(device.Name)
 		}
 	}
 	return hidden
+}
+
+// withName hides a device's name too.
+func (h deviceText) withName(name string) deviceText {
+	name = strings.TrimSpace(name)
+	where := hiddenAsWord
+	if utf8.RuneCountInString(name) < minHiddenRunes || strings.IndexFunc(name, func(r rune) bool { return !unicode.IsLetter(r) }) < 0 {
+		where = hiddenInQuotes
+	}
+	return h.with(name, where)
 }
 
 // withUDIDs hides these udids too.
@@ -84,11 +92,19 @@ func (h deviceText) with(text string, where hiddenWhere) deviceText {
 	for index, hidden := range texts {
 		quoted[index] = regexp.QuoteMeta(hidden.text)
 	}
-	return deviceText{texts: texts, pattern: regexp.MustCompile("(?i)" + strings.Join(quoted, "|"))}
+	return deviceText{udidShapes: h.udidShapes, texts: texts, pattern: regexp.MustCompile("(?i)" + strings.Join(quoted, "|"))}
 }
 
 // mask puts each hidden text's tag in its place, however it is cased.
 func (h deviceText) mask(text string) string {
+	text = h.maskTexts(text)
+	if h.udidShapes {
+		text = deviceprovider.RealDeviceUDID.ReplaceAllStringFunc(text, deviceprovider.MaskDeviceText)
+	}
+	return text
+}
+
+func (h deviceText) maskTexts(text string) string {
 	if h.pattern == nil {
 		return text
 	}

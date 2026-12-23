@@ -452,6 +452,9 @@ func writeBaselineComparisonCSV(w io.Writer, result *BaselineComparisonSnapshot)
 		data, _ := json.Marshal(metadata.value)
 		writeRow([]string{result.ID, "context", "", "", metadata.name, string(data), "", "", "", ""})
 	}
+	for _, note := range result.DeviceNotes {
+		writeRow([]string{result.ID, "context", "", "", "device_note", note, "", "", "", ""})
+	}
 	for _, f := range result.Findings {
 		writeRow([]string{result.ID, "finding", f.BaselineID, f.RowID, f.Metric, "", "", "", "", f.Status + ": " + f.Message})
 	}

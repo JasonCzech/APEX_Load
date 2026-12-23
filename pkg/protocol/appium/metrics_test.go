@@ -339,7 +339,7 @@ func TestSamplerMarksUnavailableWithReason(t *testing.T) {
 	// iOS: each metric says why it is missing.
 	fake = &fakeAppium{metrics: labMetrics(t)}
 	fake.metrics["mobile: batteryInfo"] = answers(map[string]any{"level": -1, "state": 0})
-	device = startSampled(t, fake, map[string]any{"platformName": "iOS"}, nil)
+	device = startSampled(t, fake, map[string]any{"platformName": "iOS", "appium:udid": realUDID}, nil)
 	sources = device.SessionRecord().MetricSources
 	if !strings.Contains(sources[protocol.DeviceMetricMemPSSMB].Unavailable, "iOS") ||
 		!strings.Contains(sources[protocol.DeviceMetricBatteryPct].Unavailable, "no battery level") {

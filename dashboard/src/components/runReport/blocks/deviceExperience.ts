@@ -1,4 +1,5 @@
 import { appBuildText } from '../../deviceAppText'
+import { deviceModelText, deviceWindowText } from '../../deviceConditions'
 import type { FigureLegendItem } from './captureFigure'
 import type { DeviceExperienceDevice, DeviceExperienceEvidence, DeviceExperienceResource, DeviceExperienceTiming, DeviceExperienceValue, RunArchiveDeviceExperience, RunArchiveReport } from '../../../types'
 import { deviceExperienceReportAvailable } from './availability'
@@ -167,12 +168,15 @@ const columns = (labels: readonly string[], numeric: readonly boolean[]): Snapsh
 /** The section's four tables as text, in the viewer's zone. */
 export function deviceExperienceTables(experience: RunArchiveDeviceExperience, timeZone: string) {
   const devices = experience.devices ?? []
+  // An iOS session records its window: a column of its own when the run has any.
+  const hasWindow = devices.some(device => deviceWindowText(device))
   const deviceRows = devices.map(device => [
     device.name,
     deviceStatus(device),
     identity(device, device.provider, 'not recorded'),
-    identity(device, device.model, 'not reported'),
+    deviceModelText(identity(device, device.model, 'not reported'), device.device_kind),
     identity(device, device.os, 'not reported'),
+    ...(hasWindow ? [identity(device, deviceWindowText(device), 'not reported')] : []),
     appText(device),
     device.networks?.length ? device.networks.join(', ') : notAvailable(device.network_unavailable),
     device.first_step_at ? `${clock(device.first_step_at, timeZone)}–${clock(device.last_step_at ?? device.first_step_at, timeZone)}` : notAvailable('no step ran'),
@@ -221,7 +225,7 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
     sourcesText(resource),
   ])
   return {
-    devices: { caption: 'Devices', columns: columns(['Device', 'Status', 'Provider', 'Model', 'OS', 'App', 'Network', `Active (${zoneName(timeZone)})`], []), rows: deviceRows },
+    devices: { caption: 'Devices', columns: columns(['Device', 'Status', 'Provider', 'Model', 'OS', ...(hasWindow ? ['Window (points)'] : []), 'App', 'Network', `Active (${zoneName(timeZone)})`], []), rows: deviceRows },
     outcomes: { caption: 'Device outcomes', columns: columns(['Device', 'Steps', 'Failed', 'Crashes', 'Not responding', 'Evidence'], [false, true, true, true, true, false]), rows: outcomeRows },
     timings: { caption: 'Step timings', columns: columns(['Device', 'Step', 'Runs', 'Failed', 'No UI time', ...(alreadyThere ? ['Already there'] : []), 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Within target', 'Target (ms)', 'Launch'], [false, false, true, true, true, ...(alreadyThere ? [true] : []), true, true, true, true, true, false]), rows: timingRows },
     resources: { caption: 'Device resources', columns: columns(['Device', 'Samples', 'CPU avg (%)', 'CPU max (%)', 'Memory max (MB)', 'Memory growth (MB)', 'Battery drop (points)', 'Janky frames (%)', 'Sources'], [false, true, true, true, true, true, true, true, false]), rows: resourceRows },
@@ -239,7 +243,7 @@ const isAre = (n: number) => n === 1 ? 'is' : 'are'
  * devices, so a block's note bound cuts those.
  */
 export function deviceExperienceNotes(experience: RunArchiveDeviceExperience): string[] {
-  const notes: string[] = [...(experience.app_warnings ?? []), ...(experience.availability_notes ?? []), ...(experience.timing_notes ?? [])]
+  const notes: string[] = [...(experience.device_notes ?? []), ...(experience.app_warnings ?? []), ...(experience.availability_notes ?? []), ...(experience.timing_notes ?? [])]
   if ((experience.devices_omitted ?? 0) > 0) notes.push(`${countNoun(experience.devices_omitted!, 'more device VUser is', 'more device VUsers are')} not listed (past the report's device bound).`)
   const omittedRuns = experience.timings_omitted_runs ?? 0
   if (omittedRuns > 0) notes.push(`${countNoun(omittedRuns, 'run', 'runs')} of device and step rows past the report's ${MAX_TIMINGS} ${isAre(omittedRuns)} not timed.`)

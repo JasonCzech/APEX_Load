@@ -649,7 +649,7 @@ func TestNotRespondingContinuationStopsAtAnotherApp(t *testing.T) {
 	}
 }
 
-// iOS logs are not read (the syslog parser is unverified): no detection,
+// iOS logs are not read (no syslog parser has been checked): no detection,
 // and no log command after the steps.
 func TestUnknownLogFormatDetectsNothing(t *testing.T) {
 	fake := &fakeAppium{logTypes: []string{"syslog", "crashlog"}, logBatches: [][]logEntry{nil, logFixture(t, "android_logcat_crash.json")}}

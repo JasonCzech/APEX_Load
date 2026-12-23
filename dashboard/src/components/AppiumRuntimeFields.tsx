@@ -149,7 +149,7 @@ export default function AppiumRuntimeFields({
             >
               <option value="">Generic: the session as written (default)</option>
               {providerName === 'generic' && <option value="generic">Generic</option>}
-              <option value="local">Local lab device or emulator</option>
+              <option value="local">Local lab device, emulator or simulator</option>
               {Object.entries(APPIUM_DEVICE_CLOUDS).map(([name, { label }]) => (
                 <option key={name} value={name}>{label} (not yet verified live)</option>
               ))}
@@ -160,7 +160,7 @@ export default function AppiumRuntimeFields({
             <span className="field-hint">
               {cloud
                 ? `Opens the session on ${cloud.label}. The server URL must be https://{{secret.USER}}:{{secret.KEY}}@${cloud.hub}/wd/hub. Built from ${cloud.label}'s public documentation; not yet run against a live account.`
-                : 'Local is a device or emulator the lab runs next to the generator; APEX does not start Appium or the emulator.'}
+                : 'Local is a phone, iPad, emulator or simulator the lab runs next to the generator; APEX does not start Appium or the emulator. For an iPad, write its udid: iOS is checked on a simulated iPad only, never on a real one.'}
             </span>
           </label>
           {(cloud || providerOptions) && (
@@ -226,7 +226,7 @@ export default function AppiumRuntimeFields({
               name="Capabilities"
               rows={7}
               value={current.capabilities}
-              hint="platformName, appium:automationName, appium:deviceName or appium:udid, and appium:app or appium:bundleId. An app launch step on iOS needs appium:bundleId or the App ID above: appium:app alone does not name the app."
+              hint="platformName, appium:automationName, appium:deviceName or appium:udid, and appium:app or appium:bundleId. For an iPad: iOS, XCUITest, its appium:udid, the installed app's appium:bundleId and appium:noReset true. An app launch step on iOS needs appium:bundleId or the App ID above: appium:app alone does not name the app."
               onChange={capabilities => onChange({ ...current, capabilities })}
             />
             {capabilityReferences.length > 0 && (

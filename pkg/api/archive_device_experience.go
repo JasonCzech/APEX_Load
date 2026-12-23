@@ -87,6 +87,9 @@ const (
 // its three tables and its charts show.
 type RunArchiveDeviceExperience struct {
 	Devices []DeviceExperienceDevice `json:"devices"`
+	// DeviceNotes say which iOS devices were simulators or not confirmed, and
+	// which iPads were hot. None for a run that did not record it.
+	DeviceNotes []string `json:"device_notes,omitempty"`
 	// AppWarnings name the apps the devices ran in more than one build.
 	AppWarnings []string `json:"app_warnings,omitempty"`
 	// AvailabilityNotes say what the check of the groups' devices before
@@ -150,7 +153,16 @@ type DeviceExperienceDevice struct {
 	DeviceLabel   string `json:"device_label,omitempty"`
 	Model         string `json:"model,omitempty"`
 	OS            string `json:"os,omitempty"`
-	AppPackage    string `json:"app_package,omitempty"`
+	// DeviceTag, DeviceKind, WindowSize, Orientation, ThermalStart and
+	// ThermalEnd are the DeviceSession fields; all but the tag are an iOS
+	// device's only, and empty is unknown.
+	DeviceTag    string `json:"device_tag,omitempty"`
+	DeviceKind   string `json:"device_kind,omitempty"`
+	WindowSize   string `json:"window_size,omitempty"`
+	Orientation  string `json:"orientation,omitempty"`
+	ThermalStart string `json:"thermal_start,omitempty"`
+	ThermalEnd   string `json:"thermal_end,omitempty"`
+	AppPackage   string `json:"app_package,omitempty"`
 	// AppID, AppVersion and AppBuild name the app build the session opened;
 	// AppSource says where the version and build came from ("provider",
 	// "device" or "declared"). AppBuildUnavailable says why neither is shown.
@@ -1002,6 +1014,8 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 			device.Model = s.Manufacturer + " " + s.Model
 		}
 		device.OS = strings.TrimSpace(strings.Join([]string{s.Platform, s.PlatformVersion}, " "))
+		device.DeviceTag, device.DeviceKind, device.WindowSize, device.Orientation = s.DeviceTag, s.DeviceKind, s.WindowSize, s.Orientation
+		device.ThermalStart, device.ThermalEnd = s.ThermalStart, s.ThermalEnd
 		device.AppID, device.AppVersion, device.AppBuild, device.AppSource = s.AppID, s.AppVersion, s.AppBuild, s.AppSource
 		if s.AppVersion != "" || s.AppBuild != "" {
 			device.AppBuildUnavailable = ""
@@ -1045,6 +1059,7 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 		out.Devices = append(out.Devices, device)
 	}
 
+	out.DeviceNotes = deviceConditionNotes(out.Devices)
 	out.UnattributedCrashes = reconcileDeviceExperienceCrashes(out.Devices, in.metrics, a.usedByUnlisted)
 	for i := range out.Devices {
 		if device := &out.Devices[i]; device.noHangWatch && device.NotResponding != nil && *device.NotResponding == 0 {

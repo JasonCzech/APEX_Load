@@ -167,6 +167,7 @@ const CROSS_FILE_SECTION_OWNER: Record<string, string> = {
   'docs/HELP_CENTER.md#create-and-prove-the-script': 'first-test',
   'docs/APPLICATION_USER_GUIDE.md#capturing-optimal-har-files-for-comparison-and-dsl-conversion': 'imports',
   'docs/APPLICATION_USER_GUIDE.md#comparing-two-salesforce-har-captures': 'imports',
+  'docs/APPLICATION_USER_GUIDE.md#held-ipads': 'scenarios',
   'docs/APPLICATION_USER_GUIDE.md#several-devices-in-one-group': 'scenarios',
   'docs/guides/BROWSER_INTELLIGENCE_WORKFLOWS.md#filter-and-page': 'retained-resource-inspection',
   'docs/guides/BROWSER_INTELLIGENCE_WORKFLOWS.md#interpret-a-row': 'retained-resource-inspection',

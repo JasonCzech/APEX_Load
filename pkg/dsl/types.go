@@ -573,8 +573,8 @@ type NetworkConfig struct {
 }
 
 // AppiumConfig connects a device observer script (protocol appium) to an
-// Appium server: one driving an iOS simulator on a Mac, or a device cloud's
-// hub driving a real device.
+// Appium server: one driving an iPad or iOS simulator on a Mac or an Android
+// device, or a device cloud's hub driving a real device.
 type AppiumConfig struct {
 	// ServerURL is the server's WebDriver URL, such as http://127.0.0.1:4723
 	// or a device cloud's hub; a cloud's credentials may ride in its user info

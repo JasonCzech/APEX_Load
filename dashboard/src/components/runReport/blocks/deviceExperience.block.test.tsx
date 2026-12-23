@@ -95,6 +95,21 @@ describe('device experience block', () => {
     expect(notes[2]).toContain('not listed (past the report\'s device bound)')
   })
 
+  it('labels a simulator in its model cell and first note, and gives the window a column only when the run has one', () => {
+    const ipad = { ...experience.devices[0], name: 'iPad', model: 'iPad', os: 'iOS 26.1', device_kind: 'simulator', window_size: '820x1180', orientation: 'portrait' }
+    const tables = deviceExperienceTables({ ...experience, devices: [ipad, ...experience.devices] }, 'UTC')
+    expect(tables.devices.columns.map(column => column.label)).toEqual(['Device', 'Status', 'Provider', 'Model', 'OS', 'Window (points)', 'App', 'Network', 'Active (UTC)'])
+    expect(tables.devices.rows.map(row => row.slice(3, 6))).toEqual([
+      ['iPad (simulator, not iPad performance)', 'iOS 26.1', '820x1180 portrait'],
+      ['Pixel 8', 'Android 15', 'not available: not reported'],
+      ['—', '—', '—'],
+    ])
+    const real = deviceExperienceTables({ ...experience, devices: [{ ...ipad, device_kind: 'real', window_size: undefined, orientation: undefined }] }, 'UTC')
+    expect(real.devices.rows[0].slice(3, 5)).toEqual(['iPad', 'iOS 26.1'])
+    expect(real.devices.columns.map(column => column.label)).not.toContain('Window (points)')
+    expect(deviceExperienceNotes({ ...experience, device_notes: ['iPad: simulator, not iPad performance.'], app_warnings: ['Two builds ran.'] })[0]).toBe('iPad: simulator, not iPad performance.')
+  })
+
   it('says a not-responding count is not measured on iOS, never 0', () => {
     const ipad = { ...experience.devices[0], name: 'iPad Air', crashes: 1, not_responding: undefined, not_responding_unavailable: 'not measured on iOS' }
     expect(deviceExperienceTables({ ...experience, devices: [ipad] }, 'UTC').outcomes.rows[0].slice(3, 5)).toEqual(['1', 'not available: not measured on iOS'])

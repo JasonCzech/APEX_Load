@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
@@ -43,6 +44,7 @@ func newGroupScriptRuntime(script *dsl.Script) *groupScriptRuntime {
 	config.Browser.HARArtifactDir = ""
 	// A script read shows the udids the script names; a run's record does not.
 	maskAppiumDevices(&config.Appium)
+	maskAppiumCapabilities(&config.Appium, "")
 	snapshot := &groupScriptRuntime{Config: &config, Version: strings.TrimSpace(script.Version)}
 	if !script.UpdatedAt.IsZero() {
 		savedAt := script.UpdatedAt.UTC()
@@ -57,7 +59,12 @@ func newGroupScriptRuntime(script *dsl.Script) *groupScriptRuntime {
 // (scriptLayerProvider). An empty provider leaves the list as it is.
 func (snapshot *groupScriptRuntime) maskDeviceList(script *dsl.Script, provider string) {
 	if snapshot != nil && snapshot.Config != nil && provider != "" {
-		snapshot.Config.Appium.Devices = maskedDevices(script.Config.Appium.Devices, scriptLayerProvider(script.Config.Appium.Provider.Name, provider))
+		appium := &snapshot.Config.Appium
+		provider = scriptLayerProvider(script.Config.Appium.Provider.Name, provider)
+		appium.Devices = maskedDevices(script.Config.Appium.Devices, provider)
+		if restored, unknown := deviceprovider.RestoreCapabilities(appium.Capabilities, script.Config.Appium.Capabilities); unknown == "" {
+			appium.Capabilities = deviceprovider.MaskCapabilities(provider, restored)
+		}
 	}
 }
 
@@ -101,6 +108,8 @@ func maskGroupScriptRuntimeConfig(protocol, provider string, config *dsl.ScriptC
 	}
 	out := masked.Config
 	out.Browser.HARArtifactDir = ""
-	out.Appium.Devices = maskedDevices(out.Appium.Devices, scriptLayerProvider(out.Appium.Provider.Name, provider))
+	provider = scriptLayerProvider(out.Appium.Provider.Name, provider)
+	out.Appium.Devices = maskedDevices(out.Appium.Devices, provider)
+	maskAppiumCapabilities(&out.Appium, provider)
 	return &out
 }

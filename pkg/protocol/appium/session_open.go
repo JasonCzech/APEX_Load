@@ -78,8 +78,9 @@ func (a *Appium) settleLate(settle func()) {
 	}()
 }
 
-// claimDevice takes the device a session of a script with a device list got,
-// and hides its udid in the errors of the whole group that follow. A session
+// claimDevice hides the device a session got in the errors that follow, by
+// what the server itself calls it, and takes it for a virtual user of a
+// device list, whose whole group then hides its udid. A session
 // on a device that another virtual user of the group has is deleted and
 // refused. A virtual user keeps its device while it renews a lost session:
 // its session may be lost because this one took the device. Only when both
@@ -87,12 +88,17 @@ func (a *Appium) settleLate(settle func()) {
 // has one serial, so behind a generic URL, which may be a grid, that serial
 // is no claim.
 func (a *Appium) claimDevice(ctx context.Context, session string, capabilities map[string]any) error {
+	reported := deviceprovider.ReportedUDIDs(capabilities)
+	a.driver.hidden = a.driver.hidden.withUDIDs(reported)
+	if !deviceprovider.IsCloud(a.provider.Name()) {
+		for _, device := range deviceprovider.NamedDevice(capabilities) {
+			a.driver.hidden = a.driver.hidden.withName(device.Name)
+		}
+	}
+	a.driver.group.Hide(reported...)
 	if a.device.Index == 0 {
 		return nil
 	}
-	reported := deviceprovider.ReportedUDIDs(capabilities)
-	a.driver.hidden = a.driver.hidden.withUDIDs(reported)
-	a.driver.group.Hide(reported...)
 	udid := deviceprovider.ReportedUDID(capabilities)
 	if a.provider.Name() != deviceprovider.Local && deviceprovider.IsEmulatorSerial(udid) {
 		udid = ""

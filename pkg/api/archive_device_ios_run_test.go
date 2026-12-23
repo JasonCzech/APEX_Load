@@ -18,10 +18,17 @@ import (
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
+// What names the device of iPadServer, and may be in no result.
+const (
+	iPadServerUDID = "00008103-000A1B2C3D4E5F60"
+	iPadServerName = "Jane's iPad"
+	iPadServerWiFi = "a4:83:e7:00:11:22"
+)
+
 // iPadServer is an Appium server with one XCUITest session: Orders is on
 // the screen from the start, CartItems once CartButton was tapped, and every
 // tap changes the screen. One that refuses knows neither the settings nor
-// the short screen read, as a device cloud may.
+// the short screen read, nor what its device is, as a device cloud may.
 func iPadServer(t *testing.T, refuses bool) *httptest.Server {
 	t.Helper()
 	var mu sync.Mutex
@@ -39,10 +46,17 @@ func iPadServer(t *testing.T, refuses bool) *httptest.Server {
 		screen := fmt.Sprintf("<AppiumAUT taps='%d'/>", taps)
 		switch {
 		case r.URL.Path == "/session" && r.Method == http.MethodPost:
-			reply(http.StatusOK, map[string]any{"sessionId": "s1", "capabilities": map[string]any{"platformName": "iOS", "automationName": "XCUITest", "deviceName": "iPad"}})
+			reply(http.StatusOK, map[string]any{"sessionId": "s1", "capabilities": map[string]any{"platformName": "iOS", "automationName": "XCUITest", "deviceName": iPadServerName, "udid": iPadServerUDID}})
+		case body["script"] == "mobile: deviceInfo" && !refuses:
+			reply(http.StatusOK, map[string]any{"isSimulator": false, "model": "iPad", "name": iPadServerName, "uuid": iPadServerUDID, "thermalState": 2,
+				"lockdownInfo": map[string]any{"ProductType": "iPad15,3", "ProductVersion": "26.1", "DeviceName": iPadServerName, "UniqueDeviceID": iPadServerUDID, "WiFiAddress": iPadServerWiFi}})
+		case strings.HasSuffix(r.URL.Path, "/window/rect") && !refuses:
+			reply(http.StatusOK, map[string]any{"x": 0, "y": 0, "width": 820, "height": 1180})
+		case strings.HasSuffix(r.URL.Path, "/orientation") && !refuses:
+			reply(http.StatusOK, "PORTRAIT")
 		case r.URL.Path == "/session/s1/appium/settings" && !refuses:
 			reply(http.StatusOK, map[string]any{"waitForIdleTimeout": 10, "animationCoolOffTimeout": 2})
-		case r.URL.Path == "/session/s1/appium/settings", body["script"] == "mobile: source" && refuses:
+		case r.URL.Path == "/session/s1/appium/settings", (body["script"] == "mobile: source" || body["script"] == "mobile: deviceInfo") && refuses:
 			reply(http.StatusNotFound, map[string]any{"error": "unknown command", "message": "not supported here"})
 		case body["script"] == "mobile: source", r.URL.Path == "/session/s1/source":
 			reply(http.StatusOK, screen)
@@ -66,7 +80,7 @@ func iPadServer(t *testing.T, refuses bool) *httptest.Server {
 
 // The timing marks of an iPad session keep their names from the Appium
 // protocol through the engine to the archive's step rows, its SLA verdict
-// and the run report.
+// and the run report. Its exports say what the device was, never which one.
 func TestIPadTimingMarksReachTheArchive(t *testing.T) {
 	for name, refuses := range map[string]bool{"settings and short read": false, "refused": true} {
 		t.Run(name, func(t *testing.T) {
@@ -85,7 +99,7 @@ func TestIPadTimingMarksReachTheArchive(t *testing.T) {
 				Config: dsl.ScriptConfig{
 					Appium: dsl.AppiumConfig{
 						ServerURL:    iPadServer(t, refuses).URL,
-						Capabilities: map[string]any{"platformName": "iOS", "appium:automationName": "XCUITest"},
+						Capabilities: map[string]any{"platformName": "iOS", "appium:automationName": "XCUITest", "appium:udid": iPadServerUDID, "appium:deviceName": iPadServerName},
 						Timing:       dsl.AppiumTimingConfig{StableMs: 60, HubCorrection: &off},
 					},
 					RunLogic: dsl.RunLogicConfig{Iterations: 1, AutoTransactions: "per_action"},
@@ -103,6 +117,11 @@ func TestIPadTimingMarksReachTheArchive(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			if _, err := run.Run(ctx); err != nil {
+				t.Fatal(err)
+			}
+			// The session record as it ended rides the engine's device
+			// summaries, which the run's metrics publisher archives.
+			if err := archive.RecordIntervalSummary(&LiveMetrics{Timestamp: time.Now().UTC(), SampleWindowSeconds: 1, Device: run.TakeUnpublishedDevice()}); err != nil {
 				t.Fatal(err)
 			}
 			record, err := archive.Finalize("COMPLETE", time.Now().UTC(), "", false, false, nil)
@@ -156,6 +175,22 @@ func TestIPadTimingMarksReachTheArchive(t *testing.T) {
 			})
 			if warned != refuses {
 				t.Fatalf("findings %+v", report.Completeness.Findings)
+			}
+			want := []string{"iPad15,3", "iOS 26.1", "820x1180 portrait", "(serious at the start, serious at the end): the iPad was hot; it may have slowed itself down."}
+			if refuses {
+				want = []string{deviceNotConfirmedText}
+			}
+			for format, text := range deviceReportExports(t, report) {
+				for _, part := range want {
+					if format != "API" && !strings.Contains(text, part) {
+						t.Errorf("%s lacks %q", format, part)
+					}
+				}
+				for _, private := range []string{iPadServerUDID, "Jane", iPadServerWiFi} {
+					if strings.Contains(strings.ToLower(text), strings.ToLower(private)) {
+						t.Errorf("%s has %q", format, private)
+					}
+				}
 			}
 		})
 	}

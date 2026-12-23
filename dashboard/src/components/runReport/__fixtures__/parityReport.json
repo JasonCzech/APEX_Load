@@ -120,6 +120,40 @@
           "logs": 0,
           "unavailable": "the session never started"
         }
+      },
+      {
+        "name": "iPad · iOS 27.3 · 0a1b2c",
+        "session_key": "iPads#0",
+        "group": "iPads",
+        "vuser_id": 0,
+        "started": true,
+        "provider": "local",
+        "device_label": "iPad · iOS 27.3 · 0a1b2c",
+        "device_tag": "0a1b2c",
+        "device_kind": "simulator",
+        "window_size": "820x1180",
+        "orientation": "portrait",
+        "thermal_start": "nominal",
+        "thermal_end": "nominal",
+        "model": "iPad",
+        "os": "iOS 27.3",
+        "app_id": "com.example.shop",
+        "app_version": "4.2.0",
+        "app_build": "120",
+        "app_source": "declared",
+        "network_unavailable": "no network shaping was recorded for the device's steps",
+        "steps": 12,
+        "failed_steps": 0,
+        "first_step_at": "2026-12-22T10:02:00Z",
+        "last_step_at": "2026-12-22T10:18:00Z",
+        "crashes": 0,
+        "not_responding_unavailable": "not measured on iOS",
+        "evidence": {
+          "videos": 0,
+          "screenshots": 0,
+          "logs": 0,
+          "unavailable": "the evidence index lists no session of this device"
+        }
       }
     ],
     "timings": [
@@ -233,6 +267,9 @@
           }
         ]
       }
+    ],
+    "device_notes": [
+      "iPad · iOS 27.3 · 0a1b2c: simulator, not iPad performance."
     ]
   },
   "device_sessions": [

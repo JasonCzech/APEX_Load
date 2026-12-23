@@ -36,6 +36,24 @@ describe('DeviceSessionsTable', () => {
     ])
   })
 
+  it('says what an iOS session ran on, its app and its window, only when a run recorded them', () => {
+    const ipad = { group: 'ipad', provider: 'local', platform: 'iOS', platform_version: '26.1' }
+    act(() => root.render(<DeviceSessionsTable rows={[
+      { ...ipad, vuser_id: 1, model: 'iPad', device_kind: 'simulator', window_size: '820x1180', orientation: 'portrait', app_version: '4.2.0', app_build: '120' },
+      { ...ipad, vuser_id: 2, device_kind: 'not_confirmed' },
+      { ...ipad, vuser_id: 3, model: 'iPad15,3', device_kind: 'real', thermal_start: 'fair', thermal_end: 'serious' },
+      { ...ipad, vuser_id: 4, model: 'iPad15,3', device_kind: 'real', thermal_start: 'nominal', thermal_end: 'fair' },
+    ]} />))
+    expect([...container.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Group', 'VUser', 'Provider', 'Model', 'OS', 'App version', 'Screen', 'Window (points)', 'Device tag'])
+    const cells = [...container.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent).slice(3, 8))
+    expect(cells).toEqual([
+      ['iPad (simulator, not iPad performance)', 'iOS 26.1', '4.2.0 (120)', '—', '820x1180 portrait'],
+      ['device not confirmed', 'iOS 26.1', '—', '—', '—'],
+      ['iPad15,3the iPad was hot; it may have slowed itself down (thermal state: fair at the start, serious at the end)', 'iOS 26.1', '—', '—', '—'],
+      ['iPad15,3', 'iOS 26.1', '—', '—', '—'],
+    ])
+  })
+
   it('says how many VUsers the report left out', () => {
     act(() => root.render(<DeviceSessionsTable rows={[{ group: 'fleet', vuser_id: 0, provider: 'local' }]} omitted={2} />))
     expect(container.querySelector('p')?.textContent).toContain('2 more VUsers are not listed.')

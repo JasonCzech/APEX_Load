@@ -52,6 +52,20 @@ type DeviceSession struct {
 	// DeviceTag names the device without its serial: 6 hex characters of
 	// a SHA-256 over a fixed prefix and the udid the server reported.
 	DeviceTag string `json:"device_tag,omitempty"`
+	// DeviceKind says whether an iOS session ran on a "real" device or a
+	// "simulator", or that it is "not_confirmed". Like the four fields below
+	// it is empty, which is unknown, for Android, a device cloud and a run of
+	// an older generator.
+	DeviceKind string `json:"device_kind,omitempty"`
+	// WindowSize is the size of an iOS session's window in points as it
+	// opened ("820x1180"), and Orientation "portrait" or "landscape".
+	WindowSize  string `json:"window_size,omitempty"`
+	Orientation string `json:"orientation,omitempty"`
+	// ThermalStart and ThermalEnd are an iOS device's thermal state
+	// ("nominal", "fair", "serious" or "critical") as its session opened and
+	// as its VUser ended; a lost session has no end reading.
+	ThermalStart string `json:"thermal_start,omitempty"`
+	ThermalEnd   string `json:"thermal_end,omitempty"`
 	// AppPackage is the app the device metrics describe, and AppPackageFrom
 	// where it came from ("capabilities", "app_id" or "current_package").
 	AppPackage     string `json:"app_package,omitempty"`
@@ -468,6 +482,8 @@ func (a *archiveDeviceSessionAccumulator) result() []DeviceSession {
 			Provider: record.Provider, ProviderRef: record.ProviderRef, DashboardURL: record.DashboardURL,
 			DeviceLabel: record.DeviceLabel, Platform: record.Platform, PlatformVersion: record.PlatformVersion,
 			Model: record.Model, Manufacturer: record.Manufacturer, Screen: record.Screen, DeviceTag: record.DeviceTag,
+			DeviceKind: string(record.DeviceKind), WindowSize: record.WindowSize, Orientation: record.Orientation,
+			ThermalStart: record.ThermalStart, ThermalEnd: record.ThermalEnd,
 			AppPackage: record.AppPackage, AppPackageFrom: record.AppPackageFrom,
 			AppID: record.AppID, AppVersion: record.AppVersion, AppBuild: record.AppBuild, AppSource: record.AppSource,
 			MetricSources: maps.Clone(record.MetricSources),

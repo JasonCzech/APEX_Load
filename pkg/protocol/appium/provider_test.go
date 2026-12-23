@@ -22,13 +22,13 @@ func TestAppiumCarriesTheDeviceSessionRecord(t *testing.T) {
 	if err := device.Init(context.Background(), map[string]any{
 		"appium_server_url":   server.URL,
 		"appium_capabilities": map[string]any{"platformName": "iOS", "platformVersion": "18.2"},
-		"appium_provider":     "local",
+		"appium_provider":     "generic",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	first := run(t, device, protocol.Action{Name: "Status", Type: "appium_screenshot"})
 	record, ok := deviceprovider.RecordFromEvidence(first.ProtocolEvidence[deviceprovider.EvidenceKey])
-	if !ok || record.Provider != "local" || record.DeviceLabel != "iPad (10th generation) · iOS 18.2" {
+	if !ok || record.Provider != "generic" || record.DeviceLabel != "iPad (10th generation) · iOS 18.2" {
 		t.Fatalf("first step evidence = %#v", first.ProtocolEvidence)
 	}
 	if second := run(t, device, protocol.Action{Name: "Status", Type: "appium_screenshot"}); second.ProtocolEvidence[deviceprovider.EvidenceKey] != nil {

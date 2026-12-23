@@ -659,6 +659,32 @@ func udidEcho(t *testing.T) string {
 }
 
 func TestWrittenUDIDNeverLeavesTheScript(t *testing.T) {
+	on := true
+	script := deviceListScript("phones", "Phones", dsl.AppiumDevice{UDID: markerUDID}, dsl.AppiumDevice{UDID: secondUDID, Name: markerUDID})
+	script.Config.Appium.Metrics = dsl.AppiumMetricsConfig{Enabled: &on, IntervalMs: 1000}
+	script.Config.Appium.Evidence.DeviceLog = &on
+	requireRunHidesItsDevices(t, script, devicesOverride(script.Config.Appium.Devices...), "Phones, device 2")
+}
+
+// A script without a list names its iPad in its capabilities.
+func TestCapabilityUDIDNeverLeavesTheScript(t *testing.T) {
+	script := deviceListScript("phones", "Phones")
+	script.Config.Appium.Capabilities = ipadCapabilities()
+	row := &RuntimeSettingsOverride{Appium: &dsl.AppiumConfig{Capabilities: ipadCapabilities()}, OverrideFields: []string{"appium.capabilities"}}
+	requireRunHidesItsDevices(t, script, row, "Phones")
+}
+
+const ipadOwnersName = "Jane's iPad"
+
+func ipadCapabilities() map[string]any {
+	return map[string]any{
+		"platformName": "iOS", "appium:automationName": "XCUITest", "appium:deviceName": ipadOwnersName,
+		"udid": markerUDID, "appium:options": map[string]any{"udid": markerUDID},
+	}
+}
+
+func requireRunHidesItsDevices(t *testing.T, script *dsl.Script, row *RuntimeSettingsOverride, reported string) {
+	t.Helper()
 	archives := t.TempDir()
 	t.Setenv("APEXLOAD_ARCHIVE_DIR", archives)
 	var logs lockedBuffer
@@ -667,15 +693,11 @@ func TestWrittenUDIDNeverLeavesTheScript(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	server, _ := newAuditTestServer(t)
-	on := true
-	script := deviceListScript("phones", "Phones", dsl.AppiumDevice{UDID: markerUDID}, dsl.AppiumDevice{UDID: secondUDID, Name: markerUDID})
 	script.ProjectID = storage.DefaultProjectID
 	script.Config.Appium.ServerURL = udidEcho(t)
 	script.Config.Appium.Provider.Name = "local"
-	script.Config.Appium.Metrics = dsl.AppiumMetricsConfig{Enabled: &on, IntervalMs: 1000}
-	script.Config.Appium.Evidence.DeviceLog = &on
 	server.runner.StoreScript(script)
-	test, err := server.runner.CreateTest(CreateTestRequest{Name: "Device matrix", Duration: "4s", ProjectID: storage.DefaultProjectID, Groups: []CreateGroupEntry{{Name: "Phones", ScriptID: "phones", RuntimeSettings: devicesOverride(script.Config.Appium.Devices...)}}})
+	test, err := server.runner.CreateTest(CreateTestRequest{Name: "Device matrix", Duration: "4s", ProjectID: storage.DefaultProjectID, Groups: []CreateGroupEntry{{Name: "Phones", ScriptID: "phones", VUsers: max(1, len(script.Config.Appium.Devices)), RuntimeSettings: row}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +711,7 @@ func TestWrittenUDIDNeverLeavesTheScript(t *testing.T) {
 	}, "the archive")
 
 	// Half a udid is enough to know the phone by.
-	parts := []string{markerUDID, markerUDID[:9]}
+	parts := []string{markerUDID, markerUDID[:9], strings.ToUpper(ipadOwnersName[:4])}
 	check := func(where string, text []byte) {
 		t.Helper()
 		for _, part := range parts {
@@ -708,7 +730,7 @@ func TestWrittenUDIDNeverLeavesTheScript(t *testing.T) {
 		check("GET "+path, response.Body.Bytes())
 	}
 	report := authoringAPIRequest(t, server, http.MethodGet, base+"/archive/report", nil, "").Body.String()
-	for _, want := range []string{"Phones, device 2", "[REDACTED:"} {
+	for _, want := range []string{reported, "[REDACTED:"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("the report does not say %q", want)
 		}
@@ -736,4 +758,92 @@ func TestWrittenUDIDNeverLeavesTheScript(t *testing.T) {
 	check("the controller's log", []byte(logs.String()))
 	config, _ := json.Marshal(sanitizeConfigForAIAgent(script.Config))
 	check("the AI context", config)
+}
+
+// Only what a run records and returns hides the device: the forms that hashes
+// are taken over, the scenario editor and the script itself keep it.
+func TestCapabilityDeviceIsMaskedForTheRunOnly(t *testing.T) {
+	row := &RuntimeSettingsOverride{Appium: &dsl.AppiumConfig{Capabilities: ipadCapabilities()}}
+	shows := func(o *RuntimeSettingsOverride) bool {
+		text, _ := json.Marshal(o)
+		return bytes.Contains(text, []byte(markerUDID)) && bytes.Contains(text, []byte("Jane"))
+	}
+	if !shows(maskRuntimeSettings(row)) || !shows(maskRuntimeSettingsUnderStoredRule(row)) || !shows(maskRuntimeSettingsForEditor(row)) || !shows(maskRuntimeSettingsPortable(row)) {
+		t.Error("a form that is no run's lost the device")
+	}
+	masked := maskRuntimeSettingsOn(row, "")
+	if text, _ := json.Marshal(masked); bytes.Contains(text, []byte(markerUDID)) || bytes.Contains(text, []byte("Jane")) {
+		t.Errorf("the run shows %s", text)
+	}
+	if !shows(row) {
+		t.Fatal("the row itself was masked")
+	}
+	if name := maskRuntimeSettingsOn(row, "kobiton").Appium.Capabilities["appium:deviceName"]; name != ipadOwnersName {
+		t.Errorf("a cloud's model name shows %v", name)
+	}
+
+	script := deviceListScript("phones", "Phones")
+	script.Config.Appium.Capabilities = ipadCapabilities()
+	for name, config := range map[string]*dsl.ScriptConfig{"recorded": newGroupScriptRuntime(script).Config, "shown": maskGroupScriptRuntimeConfig("appium", "", &script.Config)} {
+		if text, _ := json.Marshal(config); bytes.Contains(text, []byte(markerUDID)) || bytes.Contains(text, []byte("Jane")) {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+	onCloud := newGroupScriptRuntime(script)
+	onCloud.maskDeviceList(script, "kobiton")
+	if got := onCloud.Config.Appium.Capabilities; got["appium:deviceName"] != ipadOwnersName || got["udid"] == markerUDID {
+		t.Errorf("recorded for a cloud: %v", got)
+	}
+	if !shows(&RuntimeSettingsOverride{Appium: &maskScriptSecrets(script).Config.Appium}) {
+		t.Error("the script's own read lost the device")
+	}
+}
+
+func TestMaskedCapabilityUDIDIsRestored(t *testing.T) {
+	stored := &RuntimeSettingsOverride{Appium: &dsl.AppiumConfig{Capabilities: ipadCapabilities()}}
+	masked := maskRuntimeSettingsOn(stored, "local")
+	for name, report := range map[string]*runtimeReconcileReport{"its row": {}, "a layer below": {inheritedCapabilities: []map[string]any{ipadCapabilities()}}} {
+		prior := stored
+		if name != "its row" {
+			prior = nil
+		}
+		restored := reconcileGroupRuntimeSecretsReporting(cloneRuntimeSettings(masked), prior, report)
+		if err := report.err("group"); err != nil || !reflect.DeepEqual(restored.Appium.Capabilities, ipadCapabilities()) {
+			t.Errorf("from %s: %v, %v", name, restored.Appium.Capabilities, err)
+		}
+	}
+	report := &runtimeReconcileReport{}
+	reconcileGroupRuntimeSecretsReporting(cloneRuntimeSettings(masked), nil, report)
+	requireErrorSays(t, report.err(`group "Phones"`), "the capability udid came back masked and matches no saved device; enter it again")
+}
+
+func TestPlanRowMasksTheCapabilityDevice(t *testing.T) {
+	row := json.RawMessage(`{"appium":{"capabilities":{"platformName":"iOS","appium:udid":"` + markerUDID + `","deviceName":"iPad Air","appium:options":{"udid":"` + markerUDID + `"}}}}`)
+	if got := string(maskExecutionPlanRowDevices(row, "")); strings.Contains(got, markerUDID) || strings.Contains(got, "iPad Air") || !strings.Contains(got, `"platformName":"iOS"`) {
+		t.Errorf("the plan's run shows %s", got)
+	}
+	if got := string(maskExecutionPlanRowDevices(row, "kobiton")); strings.Contains(got, markerUDID) || !strings.Contains(got, "iPad Air") {
+		t.Errorf("on a cloud %s", got)
+	}
+	masked := maskExecutionPlanRowDevices(row, "")
+	requireErrorSays(t, validateExecutionPlanRuntimeOverrideRedactions(masked), "came back masked from a run; enter the udid or name again")
+	if err := validateExecutionPlanRuntimeOverrideRedactions(row); err != nil {
+		t.Error(err)
+	}
+}
+
+// The archive's sessions carry what the report builds its iPad section from.
+func TestDeviceSessionCarriesTheIPadFields(t *testing.T) {
+	record := deviceprovider.SessionRecord{Provider: "local", Platform: "iOS", DeviceKind: deviceprovider.DeviceKindReal, WindowSize: "820x1180", Orientation: "portrait", ThermalStart: "nominal", ThermalEnd: "serious"}
+	a := &archiveDeviceSessionAccumulator{rows: map[deviceSessionKey]deviceSessionRow{{group: "iPad"}: {record: record}}}
+	sessions := a.result()
+	if len(sessions) != 1 {
+		t.Fatal(sessions)
+	}
+	text, _ := json.Marshal(sessions[0])
+	for _, want := range []string{`"device_kind":"real"`, `"window_size":"820x1180"`, `"orientation":"portrait"`, `"thermal_start":"nominal"`, `"thermal_end":"serious"`} {
+		if !strings.Contains(string(text), want) {
+			t.Errorf("%s is missing: %s", want, text)
+		}
+	}
 }

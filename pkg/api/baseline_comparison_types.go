@@ -124,6 +124,11 @@ type BaselineComparisonSnapshot struct {
 	// device_ui_p90 and device_launch_p90 judge the step rows;
 	// regression_groups selects their device observer group.
 	Devices []BaselineComparisonRow `json:"devices,omitempty"`
+	// DeviceNotes say, per run, which iOS devices were simulators, not
+	// confirmed or hot, and, per baseline, how a device's conditions (model,
+	// OS version, window, orientation, thermal state) differ from the current
+	// run's. None for runs that did not record them.
+	DeviceNotes []string `json:"device_notes,omitempty"`
 }
 
 // BaselineMetricSLAComparison is one metric SLA across the compared runs.
@@ -198,8 +203,10 @@ type BaselineDeviceMeasurement struct {
 	// group mappings name it).
 	Device      string `json:"device"`
 	DeviceLabel string `json:"device_label,omitempty"`
-	Group       string `json:"group,omitempty"`
-	VUserID     int    `json:"vuser_id,omitempty"`
+	// DeviceKind is an iOS session's DeviceSession.DeviceKind.
+	DeviceKind string `json:"device_kind,omitempty"`
+	Group      string `json:"group,omitempty"`
+	VUserID    int    `json:"vuser_id,omitempty"`
 	// Step is empty on the device's whole-run row.
 	Step   string `json:"step,omitempty"`
 	Runs   int64  `json:"runs,omitempty"`

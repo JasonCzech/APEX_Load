@@ -650,7 +650,10 @@ type runtimeReconcileReport struct {
 	// names the masked entries that match no saved one; they are kept apart
 	// from unresolved, since a device list is never dropped for one.
 	inheritedDevices [][]dsl.AppiumDevice
-	unknownDevices   []string
+	// inheritedCapabilities are those layers' capabilities, which may name a
+	// device too.
+	inheritedCapabilities []map[string]any
+	unknownDevices        []string
 }
 
 func (r *runtimeReconcileReport) unmatched(path string) {
@@ -1126,6 +1129,7 @@ func reconcileGroupRuntimeSecretsReporting(incoming, prior *RuntimeSettingsOverr
 	reconcileRuntimeProtocolSecretsReporting(result, prior, report)
 	if result.Appium != nil {
 		restoreAppiumDevices(result.Appium.Devices, prior, report)
+		restoreAppiumCapabilities(result.Appium, prior, report)
 	}
 	priorBaseURL := ""
 	if prior != nil {

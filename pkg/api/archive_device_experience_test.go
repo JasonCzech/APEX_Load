@@ -886,6 +886,8 @@ func TestDeviceTablesFitThePrintedPage(t *testing.T) {
 	report := &RunArchiveReport{TimeLocation: location, DeviceExperience: &RunArchiveDeviceExperience{
 		Devices: []DeviceExperienceDevice{
 			{Name: long, Started: true, Provider: "browserstack", Model: long, OS: "Android 15", Steps: 1, NetworkUnavailable: "no network shaping was recorded for the device's steps", AppBuildUnavailable: deviceAppBuildUnavailable, CrashesUnavailable: "crash detection was off (the app package is not known)"},
+			// An iPad gives the table its Window column.
+			{Name: long, Started: true, Provider: "local", Model: "iPad15,3", OS: "iOS 26.1", DeviceKind: "not_confirmed", WindowSize: "1032x1376", Orientation: "landscape", Steps: 1, AppBuildUnavailable: deviceAppBuildUnavailable},
 			{Name: "Mobile, VUser 1", FailureReason: "java.lang.IllegalStateException: UiAutomator2ServerCouldNotBeStartedBecauseTheInstrumentationProcessExited", AppBuildUnavailable: deviceAppBuildUnavailable},
 		},
 		Timings: []DeviceExperienceTiming{

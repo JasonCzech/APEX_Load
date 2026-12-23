@@ -2845,7 +2845,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "Appium",
 		Label:       "Device provider",
-		Description: "Where the device lives: generic (the default) opens the session as written; local marks a lab device or emulator next to the generator; browserstack and kobiton are device clouds (written from their public documentation, not yet verified on a live account).",
+		Description: "Where the device lives: generic (the default) opens the session as written; local marks a lab device, emulator or simulator next to the generator, and an iPad there needs its udid; browserstack and kobiton are device clouds (written from their public documentation, not yet verified on a live account).",
 		Type:        ConfigFieldTypeSelect,
 		Options:     []string{"generic", "local", "browserstack", "kobiton"},
 		Default:     "generic",

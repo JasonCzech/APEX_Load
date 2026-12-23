@@ -1799,7 +1799,7 @@ func buildLightBaselineSummary(b *BaselineComparisonSnapshot) *lightBaselineSumm
 		return nil
 	}
 	out := &lightBaselineSummary{
-		Warnings: append([]string(nil), b.Warnings...),
+		Warnings: slices.Concat(b.DeviceNotes, b.Warnings),
 	}
 	for _, base := range b.Baselines {
 		out.BaselineTestIDs = append(out.BaselineTestIDs, base.ID)

@@ -651,12 +651,12 @@
         "facts": [
           {
             "label": "Devices",
-            "value": "4",
+            "value": "5",
             "tone": "neutral"
           },
           {
             "label": "Steps run",
-            "value": "1,277",
+            "value": "1,289",
             "tone": "neutral"
           },
           {
@@ -674,6 +674,7 @@
               "Provider",
               "Model",
               "OS",
+              "Window (points)",
               "App",
               "Network",
               "Active (UTC)"
@@ -685,6 +686,7 @@
                 "local",
                 "Google Pixel 8",
                 "Android 15",
+                "not available: not reported",
                 "com.example.app 4.2.0 (120), read from the device",
                 "4G (good)",
                 "10:00:00–10:20:05"
@@ -695,6 +697,7 @@
                 "local",
                 "Pixel 7",
                 "Android 14",
+                "not available: not reported",
                 "not available: app build not recorded",
                 "not available: no network shaping was recorded for the device's steps",
                 "10:01:00–10:19:00"
@@ -702,6 +705,7 @@
               [
                 "Mobile, VUser 2",
                 "Never started: could not create the appium session",
+                "—",
                 "—",
                 "—",
                 "—",
@@ -715,9 +719,21 @@
                 "—",
                 "—",
                 "—",
+                "—",
                 "not available: app build not recorded",
                 "not available: the session never started",
                 "10:00:02–10:00:05"
+              ],
+              [
+                "iPad · iOS 27.3 · 0a1b2c",
+                "Ran",
+                "local",
+                "iPad (simulator, not iPad performance)",
+                "iOS 27.3",
+                "820x1180 portrait",
+                "com.example.shop 4.2.0 (120), declared in the script",
+                "not available: no network shaping was recorded for the device's steps",
+                "10:02:00–10:18:00"
               ]
             ]
           },
@@ -763,6 +779,14 @@
                 "not available: the session never started",
                 "not available: the session never started",
                 "not available: the session never started"
+              ],
+              [
+                "iPad · iOS 27.3 · 0a1b2c",
+                "12",
+                "0",
+                "0",
+                "not available: not measured on iOS",
+                "not available: the evidence index lists no session of this device"
               ]
             ]
           },

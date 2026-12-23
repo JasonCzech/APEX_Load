@@ -58,6 +58,8 @@ type baselineComparisonRun struct {
 	// idleWaitSteps counts the run's device step runs that may include the
 	// driver's idle wait.
 	idleWaitSteps int64
+	// deviceNotes are the run report's notes on its iOS devices.
+	deviceNotes []string
 }
 
 func baselineRunInfo(t *ManagedTest) BaselineRunIdentity {
@@ -304,6 +306,7 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 			r.warnings = append(r.warnings, baselineDeviceWarnings(report.DeviceExperience)...)
 			if report.DeviceExperience != nil {
 				r.idleWaitSteps = report.DeviceExperience.IdleWaitSteps
+				r.deviceNotes = report.DeviceExperience.DeviceNotes
 			}
 		}
 	}
@@ -482,6 +485,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 	if devicesTruncated {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("Device rows exceed %d; the rest are not compared", maxBaselineDeviceRows))
 	}
+	out.DeviceNotes = baselineDeviceNotes(current, baselines)
 	if len(out.Devices) > 0 {
 		out.Warnings = append(out.Warnings, "Device observer rows compare each whole run (not the selected load windows), pairing devices by device label (with group and VUser when a label is shared) and steps by name; a device or step only one run has, and a row whose VUser drove several devices, is listed but not judged. device_ui_p90 and device_launch_p90 need 100 UI times on each side.")
 	}

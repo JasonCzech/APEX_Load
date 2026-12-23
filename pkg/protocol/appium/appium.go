@@ -7,6 +7,7 @@
 package appium
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -91,6 +92,14 @@ type Appium struct {
 	// device is the virtual user's entry of config.appium.devices, the same
 	// for every session it opens; the zero value without a list.
 	device deviceprovider.DeviceEntry
+	// ownIOS: an iOS session on the script's own Appium server, not on a
+	// device cloud (ios_device.go). namedUDID is the udid the script chose
+	// the device by, empty for none; refused is why no further session is
+	// asked for; wdaPort is WebDriverAgent's local port (wda_port.go).
+	ownIOS    bool
+	namedUDID string
+	refused   error
+	wdaPort   wdaPort
 	// openDevices is the devices the group's virtual users run on
 	// (claimDevice); nil when two may report one udid.
 	openDevices *deviceprovider.OpenDevices
@@ -200,7 +209,12 @@ var lookupProvider = deviceprovider.Lookup
 
 // Init opens the Appium session the script's capabilities describe; a device
 // cloud may take minutes to allocate a device and install the app.
-func (a *Appium) Init(ctx context.Context, config map[string]any) error {
+func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
+	defer func() {
+		if err != nil {
+			a.freeWDAPort()
+		}
+	}()
 	provider, err := lookupProvider(protocol.ConfigString(config, "appium_provider"))
 	if err != nil {
 		return err
@@ -214,6 +228,9 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	}
 	a.app = deviceprovider.SessionApp(request)
 	if err := checkApp(config, request.App); err != nil {
+		return err
+	}
+	if err := deviceprovider.CheckIOSDevice(provider.Name(), request); err != nil {
 		return err
 	}
 	plan, err := provider.Plan(request)
@@ -238,7 +255,8 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	if err := protocol.ValidateTargetURL(serverURL, policyHosts); err != nil {
 		return err
 	}
-	driver.hidden = newDeviceText(provider.Name(), append(deviceprovider.DevicesFromConfig(config), a.device.DeviceSelector)...)
+	named := append(deviceprovider.DevicesFromConfig(config), a.device.DeviceSelector)
+	driver.hidden = newDeviceText(provider.Name(), append(named, deviceprovider.NamedDevice(request.Capabilities)...)...)
 	driver.group, _ = config[deviceprovider.ConfigOpenDevicesKey].(*deviceprovider.OpenDevices)
 	a.openDevices = driver.group
 	if deviceprovider.IsCloud(provider.Name()) {
@@ -248,6 +266,12 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	a.capabilities = plan.Capabilities
 	if len(a.capabilities) == 0 {
 		return fmt.Errorf("appium capabilities are required (platformName and the app at least)")
+	}
+	a.ownIOS = !deviceprovider.IsCloud(provider.Name()) && deviceprovider.AsksForIOS(a.capabilities)
+	a.namedUDID, a.refused = deviceprovider.NamedUDID(request), nil
+	driver.hidden.udidShapes = a.ownIOS
+	if err := a.takeWDAPort(); err != nil {
+		return err
 	}
 	a.sessionTimeout = configDuration(config, "appium_session_timeout_ms", defaultSessionTimeout)
 	a.elementTimeout = configDuration(config, "appium_element_timeout_ms", defaultElementTimeout)
@@ -345,7 +369,11 @@ func allowsShell(name string) bool {
 func (a *Appium) openSession(ctx context.Context) error {
 	requested := time.Now()
 	session, capabilities, err := a.requestSession(ctx)
+	for try := 1; err != nil && try < maxWDAPortTries && a.moveWDAPort(err); try++ {
+		session, capabilities, err = a.requestSession(ctx)
+	}
 	if err != nil {
+		err = a.explainNoSession(ctx, requested, err)
 		if app := deviceprovider.AppRefLabel(a.app.Ref); app != "" {
 			// A reference the cloud or server no longer has is the usual
 			// reason, and its answer may not say which.
@@ -354,6 +382,10 @@ func (a *Appium) openSession(ctx context.Context) error {
 		return fmt.Errorf("start the appium session: %w", err)
 	}
 	if err := a.claimDevice(ctx, session, capabilities); err != nil {
+		return fmt.Errorf("start the appium session: %w", err)
+	}
+	device := a.askIOSDevice(ctx, session)
+	if err := a.refuseSimulator(ctx, session, capabilities, device); err != nil {
 		return fmt.Errorf("start the appium session: %w", err)
 	}
 	a.session = session
@@ -367,6 +399,9 @@ func (a *Appium) openSession(ctx context.Context) error {
 	if a.provider != nil {
 		previous := a.record
 		a.record = a.provider.Describe(session, capabilities).WithDeviceEntry(a.device, capabilities)
+		if a.ownIOS {
+			a.record = a.record.WithIOSDevice(device, cmp.Or(deviceprovider.ReportedUDID(capabilities), a.namedUDID), previous)
+		}
 		// The device's metric sources are found once per session; a
 		// provider's metrics API reads the new record.
 		a.probeMetrics(ctx, &a.record)
@@ -449,7 +484,7 @@ func (a *Appium) RenewSession(ctx context.Context) error {
 	// session on it when its own is deleted.
 	a.awaitLateSessions(ctx)
 	a.deleteAbandoned(ctx)
-	if err := a.openSession(ctx); err != nil {
+	if err := a.reopenSession(ctx); err != nil {
 		a.renewFailures++
 		a.nextRenewal = time.Now().Add(renewalBackoff(a.renewFailures))
 		return fmt.Errorf("%s could not reopen the appium session (attempt %d): %w", protocol.SessionLostPrefix, a.renewFailures, err)
@@ -457,6 +492,15 @@ func (a *Appium) RenewSession(ctx context.Context) error {
 	a.renewFailures = 0
 	a.nextRenewal = time.Time{}
 	return nil
+}
+
+// reopenSession is openSession, unless the script itself must change first:
+// the next session would be refused like the last.
+func (a *Appium) reopenSession(ctx context.Context) error {
+	if a.refused != nil {
+		return a.refused
+	}
+	return a.openSession(ctx)
 }
 
 // renewalBackoff is the wait after the given number of failed renewals in a
@@ -1017,6 +1061,7 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	if !hardStop {
 		a.awaitLateSessions(deleteCtx)
 	}
+	a.freeWDAPort()
 	return errors.Join(errs...)
 }
 

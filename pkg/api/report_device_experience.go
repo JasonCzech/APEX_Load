@@ -237,6 +237,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 	if isScopedReport(report) {
 		view.Notes = append(view.Notes, "The device figures cover the whole run, not the report's window.")
 	}
+	view.Notes = append(view.Notes, experience.DeviceNotes...)
 	view.Notes = append(view.Notes, experience.AppWarnings...)
 	view.Notes = append(view.Notes, experience.AvailabilityNotes...)
 	view.Notes = append(view.Notes, experience.TimingNotes...)
@@ -261,6 +262,13 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		Caption: "Devices",
 		Columns: []string{"Device", "Status", "Provider", "Model", "OS", "App", "Network", "Active (" + zone + ")"},
 		Loose:   []bool{false, false, false, false, false, true, true, true},
+	}
+	// An iOS session records its window: a column of its own when the run has
+	// any.
+	hasWindow := slices.ContainsFunc(experience.Devices, func(device DeviceExperienceDevice) bool { return device.WindowSize+device.Orientation != "" })
+	if hasWindow {
+		view.Devices.Columns = slices.Insert(view.Devices.Columns, 5, "Window (points)")
+		view.Devices.Loose = slices.Insert(view.Devices.Loose, 5, true)
 	}
 	view.Outcomes = deviceExperienceTable{
 		Caption: "Device outcomes",
@@ -297,10 +305,18 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 			active = device.FirstStepAt.In(location).Format("15:04:05") + "–" + device.LastStepAt.In(location).Format("15:04:05")
 		}
 		model := identity(device.Model, "not reported")
+		if label := deviceKindText(device.DeviceKind); label != "" {
+			model += " (" + label + ")"
+		}
 		osName := identity(device.OS, "not reported")
-		view.Devices.Rows = append(view.Devices.Rows, []deviceExperienceCell{
+		window := identity(deviceWindowText(device.WindowSize, device.Orientation), "not reported")
+		row := []deviceExperienceCell{
 			text(device.Name), text(status), provider, text(model), text(osName), text(appBuild), text(network), text(active),
-		})
+		}
+		if hasWindow {
+			row = slices.Insert(row, 5, text(window))
+		}
+		view.Devices.Rows = append(view.Devices.Rows, row)
 		crashes, notResponding := deviceExperienceNotAvailable(device.CrashesUnavailable), deviceExperienceNotAvailable(cmp.Or(device.NotRespondingUnavailable, device.CrashesUnavailable))
 		if device.Crashes != nil {
 			crashes = formatReportCount(*device.Crashes)
@@ -343,6 +359,14 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		csv(section, key, "device_label", device.DeviceLabel)
 		csv(section, key, "model", model)
 		csv(section, key, "os", osName)
+		if hasWindow {
+			csv(section, key, "window", window)
+		}
+		for _, known := range [][2]string{{"device_kind", device.DeviceKind}, {"thermal_start", device.ThermalStart}, {"thermal_end", device.ThermalEnd}} {
+			if known[1] != "" {
+				csv(section, key, known[0], known[1])
+			}
+		}
 		csv(section, key, "app", appBuild)
 		csv(section, key, "app_id", deviceExperienceAppValue(device, device.AppID))
 		csv(section, key, "app_version", deviceExperienceAppValue(device, device.AppVersion))

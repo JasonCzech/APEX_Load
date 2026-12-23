@@ -108,6 +108,7 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 {{range javaLines $c}}<p>{{.}}</p>{{end}}
 {{with $c.Verdict}}<p><strong>Regression verdict: {{tokenLabel .Status}}</strong> · {{.Evaluated}} evaluated · {{.Unavailable}} unavailable</p>{{range .Evidence}}<p>{{.Metric}}: {{tokenLabel .Status}} · row {{.RowID}} · baseline {{.BaselineID}} · current {{observed .Current}} / baseline {{observed .Baseline}} · {{.Reason}}</p>{{end}}{{end}}
 <p>Current run: {{$c.Current.Name}} · {{$c.Current.ReleaseName}}{{with appBuild $c.Current}} · app {{.}}{{end}}</p>
+{{range $c.DeviceNotes}}<p>{{.}}</p>{{end}}
 {{range $c.Warnings}}<p>{{.}}</p>{{end}}
 <h3>Whole-run telemetry health</h3>{{range $c.Telemetry}}<p>Run {{.RunID}} · retained intervals {{.RetainedIntervals}} · classified {{.HealthIntervals}} · coverage {{observed .HealthCoveragePct}}% · breached classified intervals {{observed .BreachedIntervalPct}}% · peak observed drop counter {{with .DroppedResults}}{{.}}{{else}}Unavailable{{end}} · maximum sample age {{observed .MaxSampleAgeMs}} ms</p>{{range .Warnings}}<p>{{.}}</p>{{end}}{{end}}{{range $c.TelemetryComparisons}}<p>{{telemetryComparisonLine .}}</p>{{end}}
 {{range $c.Findings}}<p><strong>{{tokenLabel .Status}} · {{.Category}}</strong> · baseline {{.BaselineID}}: {{.Message}}</p>{{else}}<p>No configured change threshold exceeded.</p>{{end}}
@@ -164,6 +165,7 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 			for _, line := range baselineAppBuilds(c) {
 				*lines = append(*lines, line.label+" "+line.run+": app "+line.build)
 			}
+			*lines = append(*lines, c.DeviceNotes...)
 			*lines = append(*lines, baselineJavaHTTPReportLines(c)...)
 			if c.Verdict != nil {
 				*lines = append(*lines, "Regression verdict: "+c.Verdict.Status)
@@ -208,6 +210,11 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 			}
 			for _, line := range baselineAppBuilds(c) {
 				if err := write("baseline_comparison", line.runID, "app_build", line.build); err != nil {
+					return err
+				}
+			}
+			for _, note := range c.DeviceNotes {
+				if err := write("baseline_comparison", c.ID, "device_note", note); err != nil {
 					return err
 				}
 			}
@@ -306,12 +313,20 @@ func baselineDeviceSideText(m *BaselineMeasurement, run BaselineRunIdentity) str
 // baselineDeviceMeasurementText is a device row's figures in a report: the
 // step's UI time P90 (launch time on a launch step) or the whole run's
 // memory maximum and crashes, with why the crashes are missing; never the
-// generic latency statistics, which a device row does not have.
+// generic latency statistics, which a device row does not have. The figures of
+// an iOS session not known to be a real device's say so.
 func baselineDeviceMeasurementText(m *BaselineMeasurement) string {
 	if m == nil || m.Device == nil {
 		return "Not in this run"
 	}
-	d := m.Device
+	text := baselineDeviceFiguresText(m.Device)
+	if label := deviceKindText(m.Device.DeviceKind); label != "" {
+		text += " · " + label
+	}
+	return text
+}
+
+func baselineDeviceFiguresText(d *BaselineDeviceMeasurement) string {
 	if d.Step == "" {
 		var parts []string
 		if d.MemoryMaxMB != nil {

@@ -389,6 +389,7 @@ func validateAppiumScriptIssues(script *Script) []string {
 		}
 	}
 	issues = append(issues, appiumDeviceIssues(script)...)
+	issues = append(issues, appiumIOSDeviceIssues(cfg)...)
 	if seconds := cfg.Evidence.VideoSegmentSeconds; seconds != 0 && (seconds < minAppiumVideoSegmentSeconds || seconds > maxAppiumVideoSegmentSeconds) {
 		issues = append(issues, fmt.Sprintf("config.appium.evidence.video_segment_seconds must be from %d to %d (Android's screen recorder stops by itself at 180)", minAppiumVideoSegmentSeconds, maxAppiumVideoSegmentSeconds))
 	}
@@ -415,12 +416,8 @@ func appiumDeviceIssues(script *Script) []string {
 	if len(cfg.Devices) == 0 {
 		return nil
 	}
-	devices := make([]deviceprovider.DeviceSelector, len(cfg.Devices))
-	for index, device := range cfg.Devices {
-		devices[index] = deviceprovider.DeviceSelector(device)
-	}
 	var issues []string
-	for _, err := range deviceprovider.ValidateDevices(cfg.Provider.Name, devices, cfg.Capabilities, cfg.Provider.Options) {
+	for _, err := range deviceprovider.ValidateDevices(cfg.Provider.Name, appiumSelectors(cfg), cfg.Capabilities, cfg.Provider.Options) {
 		issues = append(issues, "config.appium.devices: "+err.Error())
 	}
 	visitScriptActions(script, func(path string, action Action) {

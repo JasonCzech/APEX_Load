@@ -17,8 +17,9 @@ import (
 
 // Provider names a script may set as config.appium.provider.name.
 const (
-	// Generic sends the script's server URL and capabilities as they are;
-	// it is also the provider when the script names none.
+	// Generic sends the script's server URL and capabilities as they are, on
+	// iOS with a longer newCommandTimeout unless the script writes one; it is
+	// also the provider when the script names none.
 	Generic = "generic"
 	// Local is an Appium server, emulator or simulator the lab owner runs
 	// next to the generator. The generator starts none of them; the session
@@ -133,8 +134,9 @@ func MergeCapabilities(defaults, script map[string]any) map[string]any {
 	return merged
 }
 
-// appiumServer is a provider that adds nothing to the session: the script's
-// Appium server opens it as written. Generic and Local differ only in name.
+// appiumServer is a provider that adds next to nothing to the session: the
+// script's Appium server opens it as written, on iOS with a longer
+// newCommandTimeout (iosDefaults). Generic and Local differ only in name.
 type appiumServer struct {
 	name string
 }
@@ -160,7 +162,7 @@ func (p appiumServer) Plan(request SessionRequest) (SessionPlan, error) {
 	if err != nil {
 		return SessionPlan{}, err
 	}
-	return SessionPlan{ServerURL: request.ServerURL, Capabilities: MergeCapabilities(planApp(request), request.Capabilities)}, nil
+	return SessionPlan{ServerURL: request.ServerURL, Capabilities: MergeCapabilities(mergeDefaults(iosDefaults(request.Capabilities), planApp(request)), request.Capabilities)}, nil
 }
 
 func (p appiumServer) Describe(_ string, returned map[string]any) SessionRecord {

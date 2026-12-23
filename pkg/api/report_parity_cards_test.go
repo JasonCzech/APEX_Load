@@ -615,7 +615,7 @@ func compareDeviceExperienceParity(t *testing.T, c parityCase, snapshot blockPar
 	tables := parityTables(t, c, card, snapshot, "Devices", "Device outcomes", "Step timings", "Device resources", "Evidence files")
 	first := func(cells []string) string { return cells[0] }
 	seen := compareParityTable(t, c, card, tables["Devices"], devices, first, map[string]parityColumn{
-		"Status": parityExact("status"), "Provider": parityExact("provider"), "Model": parityExact("model"), "OS": parityExact("os"),
+		"Status": parityExact("status"), "Provider": parityExact("provider"), "Model": parityExact("model"), "OS": parityExact("os"), "Window (points)": parityExact("window"),
 		"App": parityExact("app"), "Network": parityExact("network"), "Active (UTC)": active,
 	})
 	parityExpectAllSeen(t, c, card, "devices", seen, parityCSVKeys(rows, "device_experience_device"))

@@ -3,6 +3,8 @@ import { ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis
 
 import type { DeviceSessionSteps, MetricsHistoryPoint } from '../../types'
 import { chartTooltipContentStyle, chartTooltipLabelStyle } from '../chartTooltipTheme'
+import { appBuildText } from '../deviceAppText'
+import { deviceHeatText, deviceModelText, deviceWindowText } from '../deviceConditions'
 import { deviceSeriesKey } from '../deviceHistorySeries'
 import { reportTime } from '../runReport/metricVocabulary'
 import { nearestTimelineTick } from '../runReport/timelineSampling'
@@ -84,6 +86,15 @@ function DeviceLaneRow({ lane, state, points, from, to, origin, clock = false, l
   const series = useMemo(() => view.series.map(item => ({ ...item, key: deviceSeriesKey(item.metric, deviceLabel) })), [view, deviceLabel])
   const chartRows = useMemo(() => points.filter(point => typeof point.timestampMs === 'number' && series.some(item => typeof point[item.key] === 'number')), [points, series])
   const facts = [lane.group, lane.vuserId !== undefined ? `VUser ${lane.vuserId}` : undefined, lane.session?.device_tag ? `Device ${lane.session.device_tag}` : undefined].filter(Boolean).join(' · ')
+  const session = lane.session
+  // An iOS session says what it ran on; the lane's label need not hold it.
+  const conditions = session?.device_kind ? [
+    deviceModelText(session.model ?? '', session.device_kind),
+    session.platform_version && `${/^iphone/i.test(session.model ?? '') ? 'iOS' : 'iPadOS'} ${session.platform_version}`,
+    appBuildText(session.app_version, session.app_build) && `app ${appBuildText(session.app_version, session.app_build)}`,
+    deviceWindowText(session),
+  ].filter(Boolean).join(' · ') : ''
+  const heat = session ? deviceHeatText(session) : ''
   // The server names a failure only when no row reached the device and none
   // passed; the lane shows it only when every row it got failed.
   const failure = lane.emptyReason || (state.status === 'ready' && state.data?.steps.every(row => !row.success) ? state.data.failure_reason : undefined)
@@ -94,6 +105,8 @@ function DeviceLaneRow({ lane, state, points, from, to, origin, clock = false, l
       <div className="run-report-lane-label">
         <strong>{lane.label}</strong>
         {facts && <span>{facts}</span>}
+        {conditions && <span>{conditions}</span>}
+        {heat && <span role="note">{heat}</span>}
         {state.data?.truncated && <span>First {state.data.steps.length.toLocaleString()} of {state.data.total.toLocaleString()} steps</span>}
         {unreadable > 0 && <span role="note">{unreadable.toLocaleString()} {unreadable === 1 ? 'row' : 'rows'} of this device could not be read and {unreadable === 1 ? 'is' : 'are'} left out</span>}
       </div>

@@ -7,9 +7,9 @@ import {
 } from './deviceListModel'
 
 const FIELD_PLACEHOLDERS: Readonly<Partial<Record<AppiumDeviceField, string>>> = {
-  name: 'Galaxy S24',
-  platform_version: '14',
-  udid: 'emulator-5554 or {{secret.NAME}}',
+  name: 'Galaxy S24 or iPad Air',
+  platform_version: '14 or 26.1',
+  udid: 'emulator-5554 or {{secret.IPAD_UDID}}',
 }
 
 export interface DeviceListEditorProps {

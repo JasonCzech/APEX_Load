@@ -7550,6 +7550,10 @@ paths:
                             vusers:
                               type: integer
                               format: int64
+                        device_notes:
+                          type: array
+                          items:
+                            type: string
                         devices:
                           type: array
                           items:
@@ -16920,6 +16924,10 @@ paths:
                         charts_omitted:
                           type: integer
                           format: int64
+                        device_notes:
+                          type: array
+                          items:
+                            type: string
                         devices:
                           type: array
                           items:
@@ -16948,7 +16956,11 @@ paths:
                                 type: string
                               dashboard_url:
                                 type: string
+                              device_kind:
+                                type: string
                               device_label:
+                                type: string
+                              device_tag:
                                 type: string
                               evidence:
                                 type: object
@@ -16986,6 +16998,8 @@ paths:
                                 format: int64
                               not_responding_unavailable:
                                 type: string
+                              orientation:
+                                type: string
                               os:
                                 type: string
                               other_labels:
@@ -17005,9 +17019,15 @@ paths:
                               steps:
                                 type: integer
                                 format: int64
+                              thermal_end:
+                                type: string
+                              thermal_start:
+                                type: string
                               vuser_id:
                                 type: integer
                                 format: int64
+                              window_size:
+                                type: string
                         devices_omitted:
                           type: integer
                           format: int64
@@ -17246,6 +17266,8 @@ paths:
                             type: string
                           dashboard_url:
                             type: string
+                          device_kind:
+                            type: string
                           device_label:
                             type: string
                           device_tag:
@@ -17262,6 +17284,8 @@ paths:
                               additionalProperties: true
                           model:
                             type: string
+                          orientation:
+                            type: string
                           platform:
                             type: string
                           platform_version:
@@ -17274,9 +17298,15 @@ paths:
                             type: string
                           session_key:
                             type: string
+                          thermal_end:
+                            type: string
+                          thermal_start:
+                            type: string
                           vuser_id:
                             type: integer
                             format: int64
+                          window_size:
+                            type: string
                     device_sessions_omitted:
                       type: integer
                       format: int64
@@ -558413,6 +558443,10 @@ paths:
                           - scenario_id
                           - status
                           - vusers
+                      device_notes:
+                        type: array
+                        items:
+                          type: string
                       devices:
                         type: array
                         items:
@@ -575935,6 +575969,10 @@ paths:
                       charts_omitted:
                         type: integer
                         format: int64
+                      device_notes:
+                        type: array
+                        items:
+                          type: string
                       devices:
                         type: array
                         items:
@@ -575963,7 +576001,11 @@ paths:
                               type: string
                             dashboard_url:
                               type: string
+                            device_kind:
+                              type: string
                             device_label:
+                              type: string
+                            device_tag:
                               type: string
                             evidence:
                               type: object
@@ -576030,6 +576072,8 @@ paths:
                               format: int64
                             not_responding_unavailable:
                               type: string
+                            orientation:
+                              type: string
                             os:
                               type: string
                             other_labels:
@@ -576049,9 +576093,15 @@ paths:
                             steps:
                               type: integer
                               format: int64
+                            thermal_end:
+                              type: string
+                            thermal_start:
+                              type: string
                             vuser_id:
                               type: integer
                               format: int64
+                            window_size:
+                              type: string
                           required:
                             - evidence
                             - failed_steps
@@ -576357,6 +576407,8 @@ paths:
                           type: string
                         dashboard_url:
                           type: string
+                        device_kind:
+                          type: string
                         device_label:
                           type: string
                         device_tag:
@@ -576373,6 +576425,8 @@ paths:
                             additionalProperties: true
                         model:
                           type: string
+                        orientation:
+                          type: string
                         platform:
                           type: string
                         platform_version:
@@ -576385,9 +576439,15 @@ paths:
                           type: string
                         session_key:
                           type: string
+                        thermal_end:
+                          type: string
+                        thermal_start:
+                          type: string
                         vuser_id:
                           type: integer
                           format: int64
+                        window_size:
+                          type: string
                       required:
                         - group
                         - provider
@@ -598068,6 +598128,10 @@ paths:
                       - scenario_id
                       - status
                       - vusers
+                  device_notes:
+                    type: array
+                    items:
+                      type: string
                   devices:
                     type: array
                     items:
@@ -598124,6 +598188,8 @@ paths:
                                   format: int64
                                   nullable: true
                                 device:
+                                  type: string
+                                device_kind:
                                   type: string
                                 device_label:
                                   type: string
@@ -599938,6 +600004,8 @@ paths:
                                   format: int64
                                   nullable: true
                                 device:
+                                  type: string
+                                device_kind:
                                   type: string
                                 device_label:
                                   type: string
@@ -602133,6 +602201,8 @@ paths:
                                   format: int64
                                   nullable: true
                                 device:
+                                  type: string
+                                device_kind:
                                   type: string
                                 device_label:
                                   type: string
@@ -603977,6 +604047,10 @@ paths:
                       - scenario_id
                       - status
                       - vusers
+                  device_notes:
+                    type: array
+                    items:
+                      type: string
                   devices:
                     type: array
                     items:
@@ -604033,6 +604107,8 @@ paths:
                                   format: int64
                                   nullable: true
                                 device:
+                                  type: string
+                                device_kind:
                                   type: string
                                 device_label:
                                   type: string
@@ -605847,6 +605923,8 @@ paths:
                                   format: int64
                                   nullable: true
                                 device:
+                                  type: string
+                                device_kind:
                                   type: string
                                 device_label:
                                   type: string
@@ -608042,6 +608120,8 @@ paths:
                                   format: int64
                                   nullable: true
                                 device:
+                                  type: string
+                                device_kind:
                                   type: string
                                 device_label:
                                   type: string

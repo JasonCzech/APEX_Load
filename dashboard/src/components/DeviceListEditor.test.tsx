@@ -43,6 +43,11 @@ describe('DeviceListEditor', () => {
     input.dispatchEvent(new Event(input instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
   })
 
+  it('gives an iPad beside each Android example', () => {
+    render([{}], { provider: 'local' })
+    expect(['Name', 'OS version', 'UDID'].map(label => field(`Device 1 ${label}`)?.placeholder)).toEqual(['Galaxy S24 or iPad Air', '14 or 26.1', 'emulator-5554 or {{secret.IPAD_UDID}}'])
+  })
+
   it('adds, edits, moves and removes devices', () => {
     render([])
     click('Add device')

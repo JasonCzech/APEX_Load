@@ -223,7 +223,7 @@ func TestSessionErrorsHideEveryListedDevice(t *testing.T) {
 	if err != nil || strings.Contains(string(encoded), reported) || strings.Contains(string(encoded), "emulator-5556") || !strings.Contains(string(encoded), deviceprovider.DeviceTag(reported)) {
 		t.Fatalf("%s, %v", encoded, err)
 	}
-	// Without a list the server's words stay as they are.
+	// Without a list, too.
 	delete(config, deviceprovider.ConfigDevicesKey)
 	delete(config, deviceprovider.ConfigDeviceKey)
 	listless := &Appium{}
@@ -231,7 +231,7 @@ func TestSessionErrorsHideEveryListedDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listless.Teardown(context.Background())
-	if result := run(t, listless, protocol.Action{Type: "appium_execute", Params: map[string]any{"script": "mobile: x"}}); !strings.Contains(result.ErrorMessage, message) {
+	if result := run(t, listless, protocol.Action{Type: "appium_execute", Params: map[string]any{"script": "mobile: x"}}); !strings.Contains(result.ErrorMessage, "adb -s "+deviceprovider.MaskDeviceText(reported)+" and "+deviceprovider.MaskDeviceText("emulator-5556")+" failed") {
 		t.Fatalf("listless: %q", result.ErrorMessage)
 	}
 }

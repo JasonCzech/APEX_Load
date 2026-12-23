@@ -1,0 +1,36 @@
+import type { DeviceSession } from '../types'
+
+/**
+ * What an iOS session ran on and in which state, in the server's words
+ * (pkg/api/device_conditions.go). A session that did not record it (Android,
+ * a device cloud, an older generator) has no words here.
+ */
+export type DeviceConditions = Pick<DeviceSession, 'device_kind' | 'model' | 'window_size' | 'orientation' | 'thermal_start' | 'thermal_end'>
+
+/** The label of a session that is not known to have run on a real device; '' for one that is, or that nobody asked. */
+export function deviceKindText(kind: string | undefined): string {
+  if (kind === 'simulator') return 'simulator, not iPad performance'
+  if (kind === 'not_confirmed') return 'device not confirmed'
+  return ''
+}
+
+/** A device's model with that label. */
+export function deviceModelText(model: string, kind: string | undefined): string {
+  const label = deviceKindText(kind)
+  if (!label) return model
+  return model ? `${model} (${label})` : label
+}
+
+/** The window an iOS session opened and how it was held ("820x1180 portrait"), as far as known. */
+export function deviceWindowText(device: Pick<DeviceConditions, 'window_size' | 'orientation'>): string {
+  return [device.window_size, device.orientation].filter(Boolean).join(' ')
+}
+
+const hot = (state: string | undefined) => state === 'serious' || state === 'critical'
+
+/** Says that a device was hot, with both readings; '' when it was not, or for a simulator, whose thermal state is not a device's. */
+export function deviceHeatText(device: DeviceConditions): string {
+  if (device.device_kind === 'simulator' || (!hot(device.thermal_start) && !hot(device.thermal_end))) return ''
+  const noun = /^iphone/i.test(device.model ?? '') ? 'iPhone' : 'iPad'
+  return `the ${noun} was hot; it may have slowed itself down (thermal state: ${device.thermal_start || 'not known'} at the start, ${device.thermal_end || 'not known'} at the end)`
+}

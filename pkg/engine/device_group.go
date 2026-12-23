@@ -143,8 +143,8 @@ func (mge *MultiGroupEngine) launchDeviceGroup(group GroupConfig, devices []rese
 	}
 }
 
-// hideListedDevices keeps the udids that the run's device groups list out of
-// the errors of an Appium group that has no list of its own.
+// hideListedDevices keeps the udids that the run's other Appium groups name
+// out of the errors of one that has no list of its own.
 func (mge *MultiGroupEngine) hideListedDevices(protoConfig map[string]any, group GroupConfig) {
 	mge.mu.Lock()
 	defer mge.mu.Unlock()
@@ -162,8 +162,9 @@ func (mge *MultiGroupEngine) hideListedDevicesLocked(protoConfig map[string]any,
 	}
 }
 
-// otherDeviceUDIDs is the udids the run's other groups list: groups can share
-// an Appium server, and one that lists its devices in an error names theirs.
+// otherDeviceUDIDs is the udids the run's other groups name, in a device list
+// or in their capabilities: groups can share an Appium server, and one that
+// lists its devices in an error names theirs.
 func (mge *MultiGroupEngine) otherDeviceUDIDs(groupName string) []string {
 	mge.mu.Lock()
 	defer mge.mu.Unlock()
@@ -173,11 +174,15 @@ func (mge *MultiGroupEngine) otherDeviceUDIDs(groupName string) []string {
 func (mge *MultiGroupEngine) otherDeviceUDIDsLocked(groupName string) []string {
 	var udids []string
 	for _, group := range mge.groups {
-		if group.Name == groupName || !hasDeviceList(group.Script) {
+		if group.Name == groupName || group.Script == nil || !strings.EqualFold(strings.TrimSpace(group.Script.Protocol), "appium") {
 			continue
 		}
-		for _, device := range deviceprovider.DevicesFromConfig(buildGroupProtoConfig(group, "load")) {
-			udids = append(udids, device.UDID)
+		config := buildGroupProtoConfig(group, "load")
+		capabilities, _ := config["appium_capabilities"].(map[string]any)
+		for _, device := range append(deviceprovider.DevicesFromConfig(config), deviceprovider.NamedDevice(capabilities)...) {
+			if device.UDID != "" {
+				udids = append(udids, device.UDID)
+			}
 		}
 	}
 	return udids

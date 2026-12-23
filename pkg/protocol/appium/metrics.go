@@ -661,7 +661,7 @@ func (a *Appium) findSources(ctx context.Context, platform string, metrics []str
 			s.reprobe = append(s.reprobe, metric)
 		}
 		if len(reasons) == 0 && platform == "ios" {
-			reasons = append(reasons, "no Appium source reports it on iOS (simulators expose none; real-device sources are unverified)")
+			reasons = append(reasons, "APEX has no source for it on iOS (checked on a simulated iPad, never on a real one)")
 		} else if len(reasons) == 0 {
 			reasons = append(reasons, fmt.Sprintf("no source for %s on %s", metric, platformName(platform)))
 		}
@@ -1101,6 +1101,7 @@ func (a *Appium) FlushDeviceSamples() *protocol.DeviceMetrics {
 	a.busy.Lock()
 	defer a.busy.Unlock()
 	a.completeLateRecord()
+	a.readEndThermal()
 	// A crash after the last step is counted, though no step names it.
 	a.flushCrashes()
 	var carrier protocol.Result

@@ -17,6 +17,9 @@ import (
 // masked projections show it as [REDACTED:tag] instead, with the tag of its
 // device label, so two of them still differ and one that comes back is
 // matched to the text it stands for wherever the device now is in the list.
+// The device a script without a list names in its capabilities is shown so in
+// what a run records and returns; the forms that hashes are taken over keep the
+// capabilities as they are.
 
 // maskAppiumDevices masks a cloned section's device list. A section that
 // names no provider may run anywhere, so its names are masked too
@@ -48,10 +51,20 @@ func maskRuntimeSettingsOn(row *RuntimeSettingsOverride, provider string) *Runti
 }
 
 func maskDevicesOn(masked, original *RuntimeSettingsOverride, provider string) *RuntimeSettingsOverride {
-	if masked != nil && masked.Appium != nil && provider != "" {
+	if masked == nil || masked.Appium == nil {
+		return masked
+	}
+	if provider != "" {
 		masked.Appium.Devices = maskedDevices(original.Appium.Devices, provider)
 	}
+	maskAppiumCapabilities(masked.Appium, provider)
 	return masked
+}
+
+// maskAppiumCapabilities masks the device a cloned section's capabilities
+// name, for the provider it runs on; an empty one leaves it to the section.
+func maskAppiumCapabilities(section *dsl.AppiumConfig, provider string) {
+	section.Capabilities = deviceprovider.MaskCapabilities(cmp.Or(provider, section.Provider.Name), section.Capabilities)
 }
 
 // scriptLayerProvider is the provider that decides how the script's own list
@@ -65,10 +78,10 @@ func scriptLayerProvider(scriptProvider, groupProvider string) string {
 	return cmp.Or(groupProvider, scriptProvider)
 }
 
-// scriptDeviceProvider is the provider a compiled script's device list runs
-// on; "" without a list.
+// scriptDeviceProvider is the provider that the devices a compiled script
+// names run on, in its list or its capabilities; "" when it names none.
 func scriptDeviceProvider(script *dsl.Script) string {
-	if len(dsl.AppiumDevices(script)) == 0 {
+	if len(dsl.AppiumDevices(script)) == 0 && (script == nil || !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") || len(deviceprovider.NamedDevice(script.Config.Appium.Capabilities)) == 0) {
 		return ""
 	}
 	return cmp.Or(strings.TrimSpace(script.Config.Appium.Provider.Name), deviceprovider.Generic)
@@ -107,7 +120,45 @@ func inheritedDeviceLists(group *TestGroup, root *RuntimeSettingsOverride) [][]d
 	return lists
 }
 
-// maskExecutionPlanRowDevices masks the device list in one plan-run entry's
+// inheritedCapabilities are the capabilities of the same layers, for a device
+// they name.
+func inheritedCapabilities(group *TestGroup, root *RuntimeSettingsOverride) []map[string]any {
+	var layers []map[string]any
+	add := func(script *dsl.Script) {
+		if script != nil {
+			layers = append(layers, script.Config.Appium.Capabilities)
+		}
+	}
+	if group != nil {
+		add(group.script)
+	}
+	if root != nil && root.Appium != nil {
+		layers = append(layers, root.Appium.Capabilities)
+	}
+	if group != nil {
+		add(group.baseScript)
+	}
+	return layers
+}
+
+// restoreAppiumCapabilities is restoreAppiumDevices for the device that the
+// capabilities name.
+func restoreAppiumCapabilities(section *dsl.AppiumConfig, prior *RuntimeSettingsOverride, report *runtimeReconcileReport) {
+	var sources []map[string]any
+	if prior != nil && prior.Appium != nil {
+		sources = append(sources, prior.Appium.Capabilities)
+	}
+	if report != nil {
+		sources = append(sources, report.inheritedCapabilities...)
+	}
+	restored, unknown := deviceprovider.RestoreCapabilities(section.Capabilities, sources...)
+	section.Capabilities = restored
+	if unknown != "" && report != nil {
+		report.unknownDevices = append(report.unknownDevices, "the capability "+unknown)
+	}
+}
+
+// maskExecutionPlanRowDevices masks the devices that are named in one plan-run entry's
 // row. The plan's own row keeps it readable: a plan is authored, like a
 // scenario, and has no reconcile pass that would restore a masked udid.
 func maskExecutionPlanRowDevices(row json.RawMessage, provider string) json.RawMessage {
@@ -136,7 +187,8 @@ func maskExecutionPlanRowDevices(row json.RawMessage, provider string) json.RawM
 					walk(path, next)
 					continue
 				}
-				if isRedactionSentinel(text) || strings.EqualFold(key, "name") && deviceprovider.IsCloud(provider) {
+				isUDID := strings.HasSuffix(strings.ToLower(key), "udid")
+				if isRedactionSentinel(text) || !isUDID && deviceprovider.IsCloud(provider) || isUDID && deviceprovider.DeviceTag(text) == "" {
 					continue
 				}
 				if masked := deviceprovider.MaskDeviceText(text); masked != text {
@@ -161,8 +213,13 @@ func maskExecutionPlanRowDevices(row json.RawMessage, provider string) json.RawM
 }
 
 // executionPlanDeviceText reports the udid or the name of an entry of a plan
-// row's device list (appium.devices.N.udid).
+// row's device list (appium.devices.N.udid), or of the device its capabilities
+// name, also inside an option map (appium.capabilities.appium:udid).
 func executionPlanDeviceText(segments []string) bool {
+	if (len(segments) == 3 || len(segments) == 4) && strings.EqualFold(segments[0], "appium") && strings.EqualFold(segments[1], "capabilities") {
+		name := strings.TrimPrefix(segments[len(segments)-1], "appium:")
+		return name == "udid" || name == "deviceName"
+	}
 	return len(segments) == 4 && strings.EqualFold(segments[0], "appium") && strings.EqualFold(segments[1], "devices") &&
 		(strings.EqualFold(segments[3], "udid") || strings.EqualFold(segments[3], "name"))
 }

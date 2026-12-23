@@ -2666,7 +2666,8 @@ func createTestRequestFromScenarioRevisionWithDurationFallback(req CreateTestReq
 			if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
 				req.runtimeSecretReconcileErr = rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, prior)
 			}
-			report := &runtimeReconcileReport{inheritedDevices: inheritedDeviceLists(existingManagedTestGroup(revisionSource, req.Groups[i]), rootRuntime)}
+			revised := existingManagedTestGroup(revisionSource, req.Groups[i])
+			report := &runtimeReconcileReport{inheritedDevices: inheritedDeviceLists(revised, rootRuntime), inheritedCapabilities: inheritedCapabilities(revised, rootRuntime)}
 			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, prior, report)
 			if err := report.err(runtimeReconcileGroupOwner(req.Groups[i].Name, i)); err != nil && req.runtimeSecretReconcileErr == nil {
 				req.runtimeSecretReconcileErr = err
