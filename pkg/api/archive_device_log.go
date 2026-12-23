@@ -532,7 +532,7 @@ func (s *Server) handleGetRunArchiveDeviceSessionLog(w http.ResponseWriter, r *h
 	// The run's start is the Device area's origin (the run's started_at);
 	// an archive whose run has none falls back to the archive's own.
 	var runStart time.Time
-	if test != nil && test.StartedAt != nil {
+	if test.StartedAt != nil {
 		runStart = test.StartedAt.UTC()
 	} else if manifest.Provenance.StartedAt != nil {
 		runStart = manifest.Provenance.StartedAt.UTC()
