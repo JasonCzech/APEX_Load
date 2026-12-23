@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"html/template"
 	"math"
@@ -342,10 +343,10 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		csv(section, key, "model", model)
 		csv(section, key, "os", osName)
 		csv(section, key, "app", appBuild)
-		csv(section, key, "app_id", device.AppID)
-		csv(section, key, "app_version", device.AppVersion)
-		csv(section, key, "app_build", device.AppBuild)
-		csv(section, key, "app_source", device.AppSource)
+		csv(section, key, "app_id", deviceExperienceAppValue(device, device.AppID))
+		csv(section, key, "app_version", deviceExperienceAppValue(device, device.AppVersion))
+		csv(section, key, "app_build", deviceExperienceAppValue(device, device.AppBuild))
+		csv(section, key, "app_source", deviceExperienceAppValue(device, device.AppSource))
 		csv(section, key, "network", network)
 		csv(section, key, "first_step_at", formatPDFTime(device.FirstStepAt))
 		csv(section, key, "last_step_at", formatPDFTime(device.LastStepAt))
@@ -510,6 +511,12 @@ func deviceExperienceAppText(device DeviceExperienceDevice) string {
 		build += ", " + source
 	}
 	return strings.TrimSpace(device.AppID + " " + build)
+}
+
+// deviceExperienceAppValue is one value of the device's app for the CSV: a
+// value nobody recorded says so, with the reason the build is not known.
+func deviceExperienceAppValue(device DeviceExperienceDevice, value string) string {
+	return cmp.Or(strings.TrimSpace(value), deviceExperienceNotAvailable(cmp.Or(device.AppBuildUnavailable, "not recorded")))
 }
 
 // deviceExperienceStatus is a device's status: it ran (and where else), or
