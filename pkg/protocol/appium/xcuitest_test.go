@@ -1039,3 +1039,46 @@ func TestAndroidSessionGetsNoXCUITestCommand(t *testing.T) {
 		t.Fatalf("%d lean and %d confirming reads, %d spinner lookups, settings %v", x.leanReads, x.confirmReads, x.spinnerLookups, settingsWrites(fake))
 	}
 }
+
+// While an app zooms open its elements are found but a tap misses them: the
+// next step waits, and no measured time includes the wait.
+func TestIOSNextStepWaitsForAnOpenedApp(t *testing.T) {
+	execute := func(script string) protocol.Action {
+		return protocol.Action{Type: "appium_execute", Params: map[string]any{"script": script, "args": map[string]any{"bundleId": shopApp}}}
+	}
+	for name, test := range map[string]struct {
+		action protocol.Action
+		waits  bool
+	}{
+		"launch":     {launchAction(LaunchWarm), true},
+		"activate":   {protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": shopApp}}, true},
+		"execute":    {execute("mobile:activateApp"), true},
+		"background": {execute("mobile: backgroundApp"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeAppium{launch: &fakeLaunch{state: appStateBackground}}
+			device := startShop(t, fake, nil)
+			result, wall := timedRun(t, device, test.action)
+			if !result.Success || result.Duration > appOpeningPause/2 || result.Duration+result.ExcludedTime > wall {
+				t.Fatalf("%q in %s, excluded %s of %s", result.ErrorMessage, result.Duration, result.ExcludedTime, wall)
+			}
+			if waited := wall >= appOpeningPause && result.ExcludedTime >= appOpeningPause/2; waited != test.waits {
+				t.Fatalf("waited %v: excluded %s of %s", waited, result.ExcludedTime, wall)
+			}
+		})
+	}
+	// A run that stops does not wait, and Android has no such wait.
+	device := startShop(t, &fakeAppium{}, nil)
+	action := launchAction(LaunchWarm)
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	if took := device.awaitAppOpening(stopped, &action, time.Now()); took > appOpeningPause/2 {
+		t.Fatalf("a stopped run waited %s", took)
+	}
+	device.capabilities = map[string]any{"platformName": "Android", "appium:automationName": "UiAutomator2"}
+	device.sessionCapabilities = nil
+	if took := device.awaitAppOpening(context.Background(), &action, time.Now()); took != 0 {
+		t.Fatalf("Android waited %s", took)
+	}
+}

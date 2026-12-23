@@ -2089,6 +2089,11 @@ step's time.
   still have been in front: the step succeeds with the warning
   `appium_launch_state_unknown` and counts no launch time. As in the next item, its row
   still carries the `device_launch` tag and the step's duration.
+- **An iPad app zooms open.** A warm launch's time ends when the ready element can be
+  found, which on an iPad is before the opening animation is over. Taps sent during that
+  animation can land on the wrong button, so after any step that opens an app or brings
+  it to the front, the next step starts no sooner than 1 second after that command was
+  sent. The wait is in no step's or transaction's time.
 - **Android gave up its own wait.** When Android's launch report times out
   (`Status: timeout`), the step still succeeds if the ready element appears, with the
   warning `appium_launch_os_status`, but its time includes Android's whole wait, so it

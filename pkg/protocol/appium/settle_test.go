@@ -211,9 +211,11 @@ func TestOnlyScreenChangingStepsSettleByDefault(t *testing.T) {
 		{Type: "appium_activate_app", Params: map[string]any{"bundle_id": "com.example"}},
 	} {
 		// The crash check's log read after a step is left out of it, and
-		// is all that is.
-		if result := run(t, device, action); result.DeviceTransition || result.ExcludedTime != device.crashCheckTook {
-			t.Errorf("%s settled by default", action.Type)
+		// is all that is, but for the wait while an activated app opens.
+		result := run(t, device, action)
+		opening := result.ExcludedTime - device.crashCheckTook
+		if opens := opensApp(&action); result.DeviceTransition || opens != (opening > 0) || opening < 0 || opening > appOpeningPause+500*time.Millisecond {
+			t.Errorf("%s settled by default, or left %s out", action.Type, opening)
 		}
 	}
 	if fake.sourceReads != 0 {

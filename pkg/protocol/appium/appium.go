@@ -604,6 +604,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			result.DeviceLaunch = requested
 		}
 	}
+	if err == nil {
+		result.ExcludedTime += a.awaitAppOpening(ctx, action, timing.sent)
+	}
 	// Where the step's measured time starts: its command went out after the
 	// element lookup and any launch preparation.
 	noteSentOffset(result, timing.sent)
