@@ -463,13 +463,15 @@ jobs:
       # Native HAR ownership and Linux memory admission (docs/guides/BROWSER_HAR_WORKING_OWNERSHIP.md):
       # require the full HAR ownership, crash-reclamation, replay HAR, and measured
       # Linux memory admission suites against real Chromium and WebKit.
+      # The WebKit association test proves resources still join their documents;
+      # the managed chain test accepts WebKit resources that miss that race.
       - name: Native HAR ownership and memory admission (Linux)
         if: matrix.lane == 'race'
         env:
           APEXLOAD_BROWSER_TESTS: require
         run: |
           set -euo pipefail
-          go test -race -count=1 -v -timeout=30m ./pkg/protocol/browser -run 'HAR|TestBrowserMemoryAdmissionActual|TestProcProcessSamplesPreferSmapsRollupPSSOverVmRSS|TestProcProcessSamplesIncludeThisProcess'
+          go test -race -count=1 -v -timeout=30m ./pkg/protocol/browser -run 'HAR|TestBrowserMemoryAdmissionActual|TestProcProcessSamplesPreferSmapsRollupPSSOverVmRSS|TestProcProcessSamplesIncludeThisProcess|TestWebKitAssociatesOnlyThroughUniqueResourceTiming'
           scripts/ci/go-test-api.sh --run 'HAR|BrowserReplay' -count=1 -v -timeout=30m
 
       # The race detector's larger frames leave some parked stacks at 16 KB,
