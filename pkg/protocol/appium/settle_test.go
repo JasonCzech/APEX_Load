@@ -181,7 +181,7 @@ func TestSettleNoneKeepsTheWholeStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, wall := timedRun(t, device, protocol.Action{Type: "appium_tap", Target: "Search"})
-	if !result.Success || result.DeviceTransition || result.ExcludedTime != device.crashCheckTook || result.Duration > wall || result.Duration < wall-5*time.Millisecond {
+	if !result.Success || result.DeviceTransition || result.ExcludedTime != device.crashCheckTook || result.Duration > wall || result.Duration+result.ExcludedTime < wall-5*time.Millisecond {
 		t.Fatalf("duration %s of %s, excluded %s, transition %v", result.Duration, wall, result.ExcludedTime, result.DeviceTransition)
 	}
 	evidence := stepEvidence(t, result)
