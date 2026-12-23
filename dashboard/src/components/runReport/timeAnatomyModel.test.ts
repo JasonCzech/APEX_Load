@@ -322,6 +322,8 @@ describe('summary headline', () => {
     expect(representativeChipLabel({ ...failed })).toBe('Failed')
     expect(representativeChipLabel({ ...failed, status_code: 0, error_class: 'timeout' })).toBe('Failed · timeout')
     expect(representativeChipLabel({ ...failed, error_class: 'session_lost' })).toBe('Failed · session lost')
+    expect(representativeChipLabel({ ...failed, error_class: 'app_crash' })).toBe('Failed · app crash')
+    expect(representativeChipLabel({ ...failed, error_class: 'app_not_responding' })).toBe('Failed · app not responding')
     expect(representativeChipLabel({ reason: 'p95', duration_ms: 130 })).toBe('P95 130 ms')
   })
 

@@ -189,7 +189,7 @@ writes require the relevant administrative capability. Common destinations inclu
 - [Alert & stop policies](#/settings?setting=thresholds), [Metric SLAs](#/settings?setting=metric-slas), [Schedule defaults](#/settings?setting=scheduling), [Notification routes](#/settings?setting=notifications), and [Admin support channel](#/settings?setting=admin-support).
 - [Kubernetes clusters](#/settings?setting=clusters), [Generator pools](#/settings?setting=pools), and [Standing allocations](#/settings?setting=allocations).
 - [Domains & placement defaults](#/settings?setting=domains), [Projects](#/settings?setting=projects), and [Applications & releases](#/settings?setting=applications).
-- [Project limits & quotas](#/settings?setting=limits) and [Archive & HAR retention](#/settings?setting=retention).
+- [Project limits & quotas](#/settings?setting=limits) and [Archive & HAR retention](#/settings?setting=retention). **Device evidence retention days** (`archive_retention.device_evidence_retention_days`, 7 by default) sets how long a run's device screen recordings and screenshots can be downloaded; after it they are refused, and the files go when the run archive is pruned.
 - [Access → Authentication](#/access?setting=authentication), [Import credential policy](#/access?setting=imports), and [Project redaction rules](#/access?setting=redaction); project and application secrets are in [Shared assets → Secrets](#/shared-assets?section=secrets).
 - [Shared assets → Test data](#/shared-assets?section=test-data) for reusable input rows (data pools) and, in the same list, [project live tables](#/shared-assets?section=test-data&kind=live) for rows runs share and change.
 

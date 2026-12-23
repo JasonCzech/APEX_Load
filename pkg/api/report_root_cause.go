@@ -450,6 +450,7 @@ var rcaSignatureTitles = map[string]string{
 	"consumer_lag":       "Consumer lag",
 	"database_wait":      "Database wait",
 	"dead_letters":       "Dead letters",
+	"device_app_crash":   "App crash on device",
 	"garbage_collection": "Garbage collection",
 	"network_phase":      "Network phase delay",
 	"pool_exhaustion":    "Pool exhaustion",

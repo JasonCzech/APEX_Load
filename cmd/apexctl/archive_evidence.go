@@ -67,10 +67,14 @@ type archiveEvidenceReport struct {
 	IntegrityStatus   string                     `json:"integrity_status,omitempty"`
 	VerifiedAt        *time.Time                 `json:"verified_at,omitempty"`
 	VerifiedArtifacts int                        `json:"verified_artifacts"`
-	SourceCoverage    string                     `json:"source_coverage"`
-	Sources           int                        `json:"sources"`
-	MissingSources    int                        `json:"missing_sources"`
-	ArchiveFailure    string                     `json:"archive_failure,omitempty"`
+	// DeviceEvidenceNotChecked counts device evidence files (screen
+	// recordings and screenshots) the controller did not hash: they are
+	// not checked until downloaded, so the verdict is verified_partial.
+	DeviceEvidenceNotChecked int    `json:"device_evidence_not_checked,omitempty"`
+	SourceCoverage           string `json:"source_coverage"`
+	Sources                  int    `json:"sources"`
+	MissingSources           int    `json:"missing_sources"`
+	ArchiveFailure           string `json:"archive_failure,omitempty"`
 }
 
 func archiveEvidenceTimestamp(at time.Time, backend string) time.Time {
@@ -129,16 +133,60 @@ func archiveEvidenceRunMatches(run *archiveEvidenceRun, expected archiveEvidence
 		archiveEvidenceTimestamp(run.CreatedAt, expected.MetadataBackend).Equal(archiveEvidenceTimestamp(expected.CreatedAt, expected.MetadataBackend))
 }
 
+// archiveEvidenceDeviceName reports the controller's device evidence file
+// name form: device_video_<recording>_<seq>.mp4 or
+// device_screenshot_<recording>_<seq>.png, the recording 32 lowercase hex
+// characters and the sequence five digits from 00001.
+func archiveEvidenceDeviceName(name string) bool {
+	for _, form := range []struct{ prefix, suffix string }{{"device_video_", ".mp4"}, {"device_screenshot_", ".png"}} {
+		rest, found := strings.CutPrefix(name, form.prefix)
+		if !found {
+			continue
+		}
+		rest, found = strings.CutSuffix(rest, form.suffix)
+		if !found || len(rest) != 32+1+5 || rest[32] != '_' || rest[33:] == "00000" {
+			return false
+		}
+		for i, r := range rest {
+			switch {
+			case i == 32:
+			case i < 32 && (r >= '0' && r <= '9' || r >= 'a' && r <= 'f'):
+			case i > 32 && r >= '0' && r <= '9':
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// archiveEvidenceIntegrity accepts a verified report, or a verified_partial
+// one whose only unchecked artifacts are device evidence files not
+// downloaded yet (status not_checked): those are not run evidence, and the
+// controller checks their content when they are first downloaded.
 func archiveEvidenceIntegrity(report *archivecontract.RunArchiveIntegrityReport, testID, manifestHash string) bool {
+	notChecked := 0
+	for _, artifact := range report.Artifacts {
+		if artifact.Status == "not_checked" {
+			notChecked++
+		}
+	}
+	whole := report.Status == "verified" && report.Verified && notChecked == 0
+	partial := report.Status == "verified_partial" && !report.Verified && notChecked > 0
 	if report.SchemaVersion != "apexload.archive_integrity.v1" || report.TestID != testID ||
-		!report.Verified || report.Status != "verified" || report.Total < 2 || report.Total > 4097 ||
-		report.Matched != report.Total || report.Mismatched != 0 || report.Missing != 0 || report.Unverifiable != 0 ||
+		!whole && !partial || report.Total < 2 || report.Total > archivecontract.MaxRunArchiveArtifacts ||
+		report.Matched+notChecked != report.Total || report.Mismatched != 0 || report.Missing != 0 || report.Unverifiable != notChecked ||
 		len(report.Artifacts) != report.Total || report.VerifiedAt.IsZero() {
 		return false
 	}
 	seen := make(map[string]bool, report.Total)
 	anchored := false
 	for _, artifact := range report.Artifacts {
+		if !seen[artifact.Name] && artifact.Status == "not_checked" && archiveEvidenceDeviceName(artifact.Name) && archiveEvidenceHash(artifact.ExpectedSHA256) && artifact.ActualSHA256 == "" {
+			seen[artifact.Name] = true
+			continue
+		}
 		if artifact.Name == "" || seen[artifact.Name] || artifact.Status != "match" || artifact.SizeBytes < 0 ||
 			!archiveEvidenceHash(artifact.ExpectedSHA256) || !strings.EqualFold(artifact.ExpectedSHA256, artifact.ActualSHA256) {
 			return false
@@ -259,6 +307,13 @@ func collectArchiveEvidence(ctx context.Context, client *ApiClient, expected arc
 		return result
 	}
 	result.IntegrityVerified = archiveEvidenceIntegrity(&integrity, expected.TestID, result.ManifestSHA256)
+	if result.IntegrityVerified {
+		for _, artifact := range integrity.Artifacts {
+			if artifact.Status == "not_checked" {
+				result.DeviceEvidenceNotChecked++
+			}
+		}
+	}
 	if !integrity.VerifiedAt.IsZero() {
 		result.VerifiedAt = &integrity.VerifiedAt
 	}

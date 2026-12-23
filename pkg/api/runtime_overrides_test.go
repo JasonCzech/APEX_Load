@@ -764,3 +764,27 @@ func TestApplyRuntimeOverrides_ScenarioDefaultNamespaceKeysMergeIntoScriptMap(t 
 		t.Fatalf("soap.namespaces = %#v, want %#v", script.Config.SOAP.Namespaces, want)
 	}
 }
+
+// keep_pixels_after_sensitive_input is the script author's alone (D-K8):
+// neither a whole-section Appium override nor one naming the leaf in
+// override_fields changes the authored value.
+func TestRuntimeOverrideNeverChangesAuthorOnlyPixelsOptIn(t *testing.T) {
+	on, off := true, false
+	for _, fields := range [][]string{nil, {"appium.evidence.keep_pixels_after_sensitive_input", "appium.evidence.video"}} {
+		for _, authored := range []*bool{nil, &off, &on} {
+			script := &dsl.Script{}
+			script.Config.Appium.Evidence.KeepPixelsAfterSecret = authored
+			override := &RuntimeSettingsOverride{OverrideFields: fields, Appium: &dsl.AppiumConfig{Evidence: dsl.AppiumEvidenceConfig{KeepPixelsAfterSecret: &on, Video: &on}}}
+			if err := applyRuntimeOverridesLayer(script, override); err != nil {
+				t.Fatal(err)
+			}
+			got := script.Config.Appium.Evidence.KeepPixelsAfterSecret
+			if (authored == nil) != (got == nil) || authored != nil && *got != *authored {
+				t.Errorf("fields %v: authored %v became %v", fields, authored, got)
+			}
+			if video := script.Config.Appium.Evidence.Video; video == nil || !*video {
+				t.Errorf("fields %v: the rest of the Appium override was not applied", fields)
+			}
+		}
+	}
+}

@@ -1,0 +1,294 @@
+.device-experience {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.device-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.device-lanes-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.device-lanes-toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.device-lanes-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.device-lanes-legend i {
+  position: static;
+  display: inline-block;
+  width: 12px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.device-lane {
+  min-height: 96px;
+}
+
+.device-lane-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.device-lane-empty,
+.device-lane-note {
+  margin: 0;
+  padding: 6px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.device-step-track,
+.device-network-strip {
+  position: relative;
+  height: 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.device-network-strip {
+  height: 14px;
+  border-bottom: 0;
+}
+
+.device-step,
+.device-iteration {
+  position: absolute;
+  top: 3px;
+  height: 16px;
+  min-width: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.device-iteration {
+  opacity: 0.55;
+  outline: 1px dashed var(--border);
+}
+
+.device-step:focus-visible,
+.device-iteration:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  z-index: 2;
+}
+
+.device-step.is-selected {
+  outline: 2px solid var(--text-primary);
+  z-index: 1;
+}
+
+.device-step-passed {
+  background: var(--success);
+}
+
+.device-step-failed {
+  background: var(--warning);
+}
+
+.device-step-crashed {
+  background: var(--danger);
+}
+
+.device-event-mark {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 22px;
+  pointer-events: none;
+}
+
+.device-event-launch {
+  background: var(--accent);
+}
+
+.device-event-crash {
+  background: var(--danger);
+}
+
+.device-event-not_responding {
+  background: var(--warning);
+}
+
+.device-lanes-legend .device-event-mark {
+  width: 3px;
+  height: 10px;
+}
+
+.device-event-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+}
+
+.device-event-list button.device-event-crash,
+.device-event-list button.device-event-not_responding,
+.device-event-list button.device-event-launch {
+  background: none;
+}
+
+.device-event-list button.device-event-crash {
+  color: var(--danger-text);
+}
+
+.device-network-segment {
+  position: absolute;
+  top: 1px;
+  height: 12px;
+  overflow: hidden;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--chart-2) 22%, transparent);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 12px;
+  white-space: nowrap;
+}
+
+.device-network-segment.is-none {
+  background: transparent;
+}
+
+.device-experience-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.device-step-panel h3,
+.device-player-card h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.device-step-panel-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.device-step-panel-header p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+.device-step-outcome {
+  margin: 8px 0;
+  font-size: 13px;
+}
+
+.device-step-outcome-failed {
+  color: var(--warning-text);
+}
+
+.device-step-outcome-crashed {
+  color: var(--danger-text);
+}
+
+.device-step-timings {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.device-step-timings dt {
+  color: var(--text-muted);
+}
+
+.device-step-timings dd {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.device-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.device-step-section h4 {
+  margin: 12px 0 6px;
+  font-size: 13px;
+}
+
+.device-step-screenshot {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.device-crash-excerpt {
+  max-height: 240px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 8px;
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.device-video {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.device-video-toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.device-video-player {
+  width: 100%;
+  max-height: 520px;
+  background: #000;
+  border-radius: 4px;
+}
+
+.device-video-note {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+@media (width <= 1100px) {
+  .device-experience-detail {
+    grid-template-columns: 1fr;
+  }
+}

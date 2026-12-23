@@ -7697,6 +7697,36 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/device/artifacts/{artifact}",
+      "operationId": "handleDownloadRunArchiveDeviceArtifact",
+      "summary": "Download Run Archive Device Artifact",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/device/sessions",
+      "operationId": "handleListRunArchiveDeviceSessions",
+      "summary": "List Run Archive Device Sessions",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/device/sessions/{session}/steps",
+      "operationId": "handleGetRunArchiveDeviceSessionSteps",
+      "summary": "Get Run Archive Device Session Steps",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/tests/{id}/archive/exemplars",
       "operationId": "handleGetRunArchiveExemplars",
       "summary": "Get Run Archive Exemplars",
