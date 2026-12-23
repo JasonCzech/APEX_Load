@@ -275,6 +275,21 @@
     "terminal_expression": "sum by (job, instance) (rate(mysql_global_status_innodb_row_lock_waits{job=\"kube-state-metrics\",namespace=\"checkout\"}[{{window.duration}}]))"
   },
   {
+    "id": "mysql_row_lock_time",
+    "name": "mysql_row_lock_time",
+    "expression": "sum by (job, instance) (rate(mysql_global_status_innodb_row_lock_time{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m])) / 1000",
+    "unit": "seconds/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (timestamp(mysql_global_status_innodb_row_lock_time{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90,
+    "terminal_expression": "sum by (job, instance) (rate(mysql_global_status_innodb_row_lock_time{job=\"kube-state-metrics\",namespace=\"checkout\"}[{{window.duration}}])) / 1000"
+  },
+  {
     "id": "mysql_replication_lag_seconds",
     "name": "mysql_replication_lag_seconds",
     "expression": "max by (job, instance) (mysql_slave_status_seconds_behind_master{job=\"kube-state-metrics\",namespace=\"checkout\"})",
@@ -460,10 +475,10 @@
     "max_sample_age_seconds": 90
   },
   {
-    "id": "pod_evicted_percent",
-    "name": "pod_evicted_percent",
-    "expression": "100 * avg by (namespace) (kube_pod_status_reason{job=\"kube-state-metrics\",namespace=\"checkout\",reason=\"Evicted\"})",
-    "unit": "%",
+    "id": "pods_evicted",
+    "name": "pods_evicted",
+    "expression": "sum by (namespace) (kube_pod_status_reason{job=\"kube-state-metrics\",namespace=\"checkout\",reason=\"Evicted\"})",
+    "unit": "pods",
     "semantics": "gauge",
     "allowed_labels": [
       "namespace"

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // impactOf assesses a fixture as Analyze does and judges its mappings.
@@ -131,5 +133,27 @@ func TestCompareHypothesesReportsNewLostAndLowered(t *testing.T) {
 	}
 	if got := compareHypotheses(before, listed, after); len(got) != 1 || got[0].Hypothesis != "lower" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// Approval can add evidence to a hypothesis, which changes its ID. It is still
+// that hypothesis.
+func TestMappingImpactFollowsAHypothesisThatGainsEvidence(t *testing.T) {
+	anomalies, series, _ := hypothesisFixture(7*time.Minute, 10*time.Second, false)
+	series[1].Measures = signatures.KindNodeCondition
+	evicted := Series{ID: "event/k8s/api/eviction", Kind: SeriesEvent, Events: EventsRare, Measures: signatures.KindEviction, Role: RoleCause, Nodes: series[1].Nodes}
+	event := anomalies[1]
+	event.ID, event.Series, event.Evidence = "evicted", evicted.ID, []EvidenceRef{{ID: "e-evicted", Kind: EvidenceProviderEvent}}
+	a, _ := impactOf(append(anomalies, event), append(series, evicted), unmappedInput(), NewBudgeter(Budget{}, nil, nil))
+	h := hypothesisFor(a.Hypotheses, "node_pressure")
+	if h == nil || h.Confidence != ConfidenceLow || len(h.Supporting) != 1 {
+		t.Fatalf("%+v", h)
+	}
+	best := a.MappingOpportunities[0]
+	if best.Gain != 2 || !slices.Equal(best.Impact, []MappingImpact{{Hypothesis: h.ID, Signature: "node_pressure", Before: ConfidenceLow, After: ConfidenceHigh, Connects: true}}) {
+		t.Fatalf("%+v", best)
+	}
+	if !slices.Equal(h.MappingOpportunityIDs, []string{best.ID}) {
+		t.Fatalf("%v", h.MappingOpportunityIDs)
 	}
 }

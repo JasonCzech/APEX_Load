@@ -90,8 +90,9 @@ func TestTypedCauses(t *testing.T) {
 // fell does not.
 func TestThrottlingBesideCPU(t *testing.T) {
 	judge := func(cpu Availability) Result {
-		return CPUThrottling.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindCPUThrottle: {Any: true, Connected: true}, KindCPU: cpu},
-			Observations: []Observation{{Kind: KindCPUThrottle, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true}}})
+		// Whatever another host's CPU did.
+		return CPUThrottling.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindCPUThrottle: {Any: true, Connected: true}, KindCPU: {Any: true, Connected: true, Down: true}},
+			Observations: []Observation{{Kind: KindCPUThrottle, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true, Beside: cpu}}})
 	}
 	flat, up, down := judge(Availability{Any: true}), judge(Availability{Any: true, Up: true}), judge(Availability{Any: true, Down: true})
 	if len(flat.Reasons) != 0 || len(up.Reasons) != 0 || flat.Score != up.Score {
@@ -110,14 +111,15 @@ func TestThrottlingBesideCPU(t *testing.T) {
 // query from it.
 func TestSlowQueryBesideWaits(t *testing.T) {
 	judge := func(wait Availability) Result {
-		return SlowQuery.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindDBQueryTime: {Any: true, Connected: true}, KindDBWait: wait},
-			Observations: []Observation{{Kind: KindDBQueryTime, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true}}})
+		// Another database's waits, flat, tell nothing.
+		return SlowQuery.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindDBQueryTime: {Any: true, Connected: true}, KindDBWait: {Any: true, Connected: true}},
+			Observations: []Observation{{Kind: KindDBQueryTime, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true, Beside: wait}}})
 	}
 	flat := judge(Availability{Any: true, Connected: true})
 	if flat.Verdict != Supported || len(flat.Reasons) != 0 {
 		t.Errorf("waits flat: %+v", flat)
 	}
-	for name, wait := range map[string]Availability{"not measured": {}, "not judged": {Any: true, Unjudged: true}} {
+	for name, wait := range map[string]Availability{"not measured": {}, "not judged": {Any: true, Unjudged: true}, "only counted": {Any: true, Counted: true}} {
 		if r := judge(wait); r.Verdict != Supported || r.Score != flat.Score || len(r.Reasons) != 1 || !strings.Contains(r.Reasons[0], "told apart from database_wait") {
 			t.Errorf("waits %s: %+v", name, r)
 		}
@@ -159,5 +161,28 @@ func TestAutoscalingLagNeedsTheReadyReplicas(t *testing.T) {
 	// They still tell a cold start.
 	if r := ColdStart.Judge(Context{Symptom: latencySymptom(), Available: both, Observations: []Observation{{Kind: KindReplicasReady, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true}}}); r.Verdict != Supported {
 		t.Errorf("cold start: %+v", r)
+	}
+}
+
+// Waits that were only counted and stayed flat rule no lock wait out.
+func TestCountedWaitsDoNotContradictAWait(t *testing.T) {
+	judge := func(wait Availability) Result {
+		return DatabaseWait.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindDBWait: wait}})
+	}
+	if r := judge(Availability{Any: true, Connected: true}); r.Verdict != Contradicted {
+		t.Errorf("timed: %+v", r)
+	}
+	if r := judge(Availability{Any: true, Connected: true, Counted: true}); r.Verdict != MissingEvidence || len(r.Reasons) != 1 {
+		t.Errorf("counted: %+v", r)
+	}
+}
+
+// Loss on connections already open delays the first byte.
+func TestNetworkLossExplainsServerTime(t *testing.T) {
+	r := NetworkLoss.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindNetLoss: {Any: true, Connected: true}},
+		Observations: []Observation{{Kind: KindNetLoss, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true}},
+		Phase:        &PhaseShift{Transaction: "checkout", Source: PhaseSourceBaseline, DeltaMs: 200, Dominant: PhaseServer, Grown: []PhaseGrowth{{Phase: PhaseServer, DeltaMs: 180, Share: 0.9}}}})
+	if r.PhaseContradicted || !r.PhaseSupported || len(r.Reasons) != 0 {
+		t.Fatalf("%+v", r)
 	}
 }

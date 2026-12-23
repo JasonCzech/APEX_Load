@@ -186,6 +186,11 @@ type Observation struct {
 	// Replicas is how the replicas a KindReplicasDesired series wanted compare
 	// with those ready, nil when that was not measured.
 	Replicas *ReplicaGap
+	// Beside is how what tells the observation's cause from another moved on
+	// the same thing: a database's waits beside its statement time, a
+	// container's CPU beside its throttling. Its Any is false when nothing
+	// measured that there.
+	Beside Availability
 }
 
 // ReplicaGap compares a workload's wanted replicas with its ready ones.
@@ -219,7 +224,11 @@ type Availability struct {
 	// Up and Down say a series of the kind moved that way around the
 	// symptom; EarlierUp and EarlierDown how long before its onset one had
 	// already moved, ahead of the window a cause may begin in.
-	Up, Down               bool
+	Up, Down bool
+	// Counted means every series of the kind only counts how often it began:
+	// a few that lasted long leave such a count flat, so its silence shows
+	// nothing.
+	Counted                bool
 	EarlierUp, EarlierDown time.Duration
 }
 
@@ -476,6 +485,9 @@ func (s Signature) Judge(ctx Context) Result {
 		case available.Unjudged:
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
 			r.Reasons = append(r.Reasons, indicator.Kind+" was not judged through the symptom's window")
+		case available.Counted:
+			r.Unjudged = append(r.Unjudged, indicator.Kind)
+			r.Reasons = append(r.Reasons, indicator.Kind+" was only counted: a few that lasted long would not have moved the count")
 		default:
 			explained = true
 			if available.Connected {
@@ -510,6 +522,15 @@ func (s Signature) Judge(ctx Context) Result {
 		r.Verdict = Contradicted
 	}
 	return r
+}
+
+// decisive are the supporting observations a check of what was measured beside
+// them reads: the connected ones, when any is.
+func (r Result) decisive() []Observation {
+	if connected := slices.DeleteFunc(slices.Clone(r.Supporting), func(o Observation) bool { return !o.Connected }); len(connected) > 0 {
+		return connected
+	}
+	return r.Supporting
 }
 
 // separateCauses reports whether each entity a kind is measured on is a

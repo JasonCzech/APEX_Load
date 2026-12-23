@@ -997,7 +997,13 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 	if s.Measures == signatures.KindPayloadSize {
 		relative = p.PayloadRelativeFloor
 	}
-	scale := math.Max(p.MADScale*medianSorted(deviations), math.Max(relative*math.Abs(median), unitFloor(s, p)))
+	of := math.Abs(median)
+	if whole := wholeOf(s); whole > 0 && of <= whole {
+		// A hit ratio of 99% that falls to 97% trebles the misses, which is
+		// what a cache's worth is lost by.
+		of = math.Min(of, whole-of)
+	}
+	scale := math.Max(p.MADScale*medianSorted(deviations), math.Max(relative*of, unitFloor(s, p)))
 	if scale <= 0 {
 		scale = p.UnitFloor
 	}
@@ -1111,6 +1117,30 @@ func medianSorted(sorted []float64) float64 {
 	return (sorted[n/2-1] + sorted[n/2]) / 2
 }
 
+// wholeOf is the whole a cache's hit ratio is a share of, in its unit, 0 for
+// every other series.
+func wholeOf(s Series) float64 {
+	if s.Measures != signatures.KindCacheHit {
+		return 0
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Unit)) {
+	case "%", "percent":
+		return 100
+	case "ratio", "1":
+		return 1
+	}
+	return 0
+}
+
+// Scale floors of kinds whose unit has none of its own.
+const (
+	// evictionFloor finds one pod more: an evicted pod stays until it is
+	// collected.
+	evictionFloor = 0.2
+	// waitFloor is seconds waited per second: a twentieth of one session.
+	waitFloor = 0.05
+)
+
 // unitFloor is the smallest scale a series' unit allows: 5 ms of latency, 0.5
 // points of error rate, a tenth of a request per second, 1 KiB of response, 10
 // messages of backlog.
@@ -1120,6 +1150,14 @@ func unitFloor(s Series, p DetectParams) float64 {
 		return p.PayloadFloorBytes
 	case s.Unit == SeriesUnitMessages && (s.Measures == signatures.KindQueueDepth || s.Measures == signatures.KindConsumerLag):
 		return p.BacklogFloor
+	case s.Measures == signatures.KindEviction && (s.Unit == "pods" || s.Unit == "count"):
+		return evictionFloor
+	case s.Measures == signatures.KindDBWait && strings.Contains(s.Unit, "/") && timed(s):
+		of, _, _ := strings.Cut(strings.ToLower(s.Unit), "/")
+		seconds, _ := secondsPer(of)
+		return waitFloor / seconds
+	case s.Measures == signatures.KindCacheHit && wholeOf(s) == 1:
+		return p.ErrorRateFloorPct / 100
 	}
 	switch s.Kind {
 	case SeriesLatency:

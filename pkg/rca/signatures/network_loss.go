@@ -1,14 +1,15 @@
 package signatures
 
 // NetworkLoss: hosts or pods behind the affected dependencies dropped packets
-// or sent TCP segments again, so set-up and transfers waited for the
-// retransmission timer.
+// or sent TCP segments again, so set-up, answers and transfers waited for the
+// retransmission timer. On a connection already open the wait is before the
+// first byte.
 var NetworkLoss = Signature{
 	Name:          "network_loss",
 	Required:      []string{KindNetLoss},
 	Indicators:    []Indicator{{KindNetLoss, Increase}},
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"network_phase", "retries"},
-	Falsification: "This is wrong if connect and download times stay flat.",
-	Phases:        []PhaseIndicator{{Phase: PhaseConnect}, {Phase: PhaseTLS}, {Phase: PhaseDownload}},
+	Falsification: "This is wrong if drops and retransmitted segments stay flat while the symptom holds.",
+	Phases:        []PhaseIndicator{{Phase: PhaseConnect}, {Phase: PhaseTLS}, {Phase: PhaseServer}, {Phase: PhaseDownload}},
 }

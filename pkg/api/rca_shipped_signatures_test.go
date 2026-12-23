@@ -55,7 +55,7 @@ var shippedReadings = map[string][]presetReading{
 	"slow_query":         {{"postgres_statement_time_ms", readingDatabase, 4, 300}, {"mysql_statement_time_ms", readingHost, 4, 300}},
 	"replication_lag":    {{"postgres_replication_lag_seconds", readingHost, 0.1, 40}, {"mysql_replication_lag_seconds", readingHost, 0, 40}},
 	"circuit_breaker":    {{"circuit_breaker_open_percent", map[string]string{"job": "payments", "instance": "10.0.0.7:9100", "name": "bank"}, 0, 100}},
-	"node_pressure":      {{"node_condition_pressure", readingNode, 0, 100}, {"node_condition_not_ready", readingNode, 0, 100}, {"pod_evicted_percent", map[string]string{"namespace": "shop"}, 0, 20}},
+	"node_pressure":      {{"node_condition_pressure", readingNode, 0, 100}, {"node_condition_not_ready", readingNode, 0, 100}, {"pods_evicted", map[string]string{"namespace": "shop"}, 0, 3}},
 	"autoscaling_lag":    {{"deployment_replicas_desired", readingDeployment, 2, 6}},
 	"deployment_change":  {{"deployment_rollout_percent", readingDeployment, 0, 75}},
 }
@@ -143,6 +143,26 @@ func TestRCAShippedPresetsFeedTheirSignatures(t *testing.T) {
 		}
 		if got := signatureVerdict(unwatched, signature); got != signatures.MissingEvidence {
 			t.Errorf("%s without its metrics: %q", signature, got)
+		}
+	}
+}
+
+// Row lock time tells a slow MySQL statement from a waiting one, where it is of
+// the same server.
+func TestRCAShippedPresetsTellASlowQueryFromAWait(t *testing.T) {
+	slow := presetReading{"mysql_statement_time_ms", readingHost, 4, 300}
+	other := map[string]string{"job": "ledger", "instance": "10.0.0.8:9100"}
+	for name, c := range map[string]struct {
+		labels map[string]string
+		reason string
+	}{
+		"its own waits":      {readingHost, "database waits rose too"},
+		"another database's": {other, "waits were not measured"},
+	} {
+		a := shippedCheckout(t, checkoutSteps(460), slow, presetReading{"mysql_row_lock_time", c.labels, 0, 5})
+		h := rcaHypothesis(a, "slow_query")
+		if h == nil || h.Confidence != rca.ConfidenceMedium || !strings.Contains(strings.Join(h.ConfidenceReasons, "\n"), c.reason) || signatureVerdict(a, "database_wait") != signatures.Supported {
+			t.Errorf("%s: %+v", name, h)
 		}
 	}
 }

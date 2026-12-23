@@ -70,6 +70,7 @@ it('measures databases, caches and circuit breakers by what changes when they go
   expect(statements.expression).toBe('1000 * sum by (job, instance, datname) (rate(pg_stat_statements_seconds_total{job="orders"}[2m])) / sum by (job, instance, datname) (rate(pg_stat_statements_calls_total{job="orders"}[2m]))')
   expect(statements.unit).toBe('ms')
   expect(statements.freshness_expression).toContain('timestamp(pg_stat_statements_calls_total{job="orders"})')
+  expect(built('mysql_row_lock_time').expression).toBe('sum by (job, instance) (rate(mysql_global_status_innodb_row_lock_time{job="orders"}[2m])) / 1000')
   expect(built('circuit_breaker_open_percent').expression).toBe('100 * max by (job, instance, name) (resilience4j_circuitbreaker_state{job="orders",state="open"})')
 })
 
@@ -79,5 +80,6 @@ it('leaves the namespace out of what is measured per cluster node, and shows rol
   expect(built('node_condition_pressure')!.expression).toBe('100 * max by (node) (kube_node_status_condition{job="kube-state-metrics",condition=~"MemoryPressure|DiskPressure|PIDPressure",status="true"})')
   expect(built('deployment_rollout_percent')).toBeUndefined()
   expect(built('deployment_rollout_percent', 'checkout')!.expression).toBe('100 * clamp_min(1 - sum by (namespace, deployment) (kube_deployment_status_replicas_updated{job="kube-state-metrics",namespace="checkout"}) / sum by (namespace, deployment) (kube_deployment_spec_replicas{job="kube-state-metrics",namespace="checkout"}), 0)')
-  expect(built('pod_evicted_percent', 'checkout')!.allowed_labels).toEqual(['namespace'])
+  // A count: a share of the pods would rise as healthy ones are scaled away.
+  expect(built('pods_evicted', 'checkout')!.expression).toBe('sum by (namespace) (kube_pod_status_reason{job="kube-state-metrics",namespace="checkout",reason="Evicted"})')
 })

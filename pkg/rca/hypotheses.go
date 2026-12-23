@@ -415,6 +415,9 @@ func levelGroupAt(levels []LoadLevel, groups [][]int, at time.Time) []LoadLevel 
 // addMovement folds one series' movement into a kind's: any movement counts,
 // and the kind is judged only when every series was.
 func addMovement(into *signatures.Availability, state signatures.Availability) {
+	// One series that times what the others only count is enough.
+	into.Counted = state.Counted && (into.Counted || !into.Any)
+	into.Any = true
 	into.Unjudged = into.Unjudged || state.Unjudged
 	into.Up, into.Down = into.Up || state.Up, into.Down || state.Down
 	into.EarlierUp, into.EarlierDown = max(into.EarlierUp, state.EarlierUp), max(into.EarlierDown, state.EarlierDown)
@@ -574,6 +577,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		windowStart := symptom.Onset.Add(-LeadMargin)
 		loadGroup := levelGroupAt(levels, groups, symptom.Onset)
 		around := map[string]*[2]signatures.Availability{}
+		moved := map[string]signatures.Availability{}
 		// Each event series gives one observation per symptom: its
 		// strongest burst at or before the onset (unordered with it), else
 		// its strongest after it, so bursts neither flood nor inflate.
@@ -624,6 +628,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			// flat" unproven, as does a window not judged through.
 			state.Unjudged = judged.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) ||
 				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged)
+			state.Any, state.Counted = true, evidence == signatures.KindDBWait && !timed(s)
+			moved[s.ID] = state
 			addMovement(&group[1], state)
 			if connected {
 				addMovement(&group[0], state)
@@ -636,6 +642,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				state = group[0]
 			}
 			available.Unjudged, available.Up, available.Down, available.EarlierUp, available.EarlierDown = state.Unjudged, state.Up, state.Down, state.EarlierUp, state.EarlierDown
+			available.Counted = state.Counted
 			ctx.Available[kind] = available
 		}
 		// A dependency the symptom calls that nothing measured may be the
@@ -708,6 +715,11 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				fits[a.ID] = fit
 			}
+			if observed(a, s) == DirectionIncrease {
+				if ceiling, reason := saturationFit(a, symptom, s, evidence); ceiling != "" {
+					fits[a.ID] = fits[a.ID].capped(ceiling, reason)
+				}
+			}
 			if pressure {
 				fit, dated, early := generatorFit(a, symptom, s, kind, walker.generators, windowStart)
 				if fit.slight {
@@ -747,6 +759,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				o.DownloadMs, o.DownloadKnown = walk.downloadBefore(seriesNodes(s), ctx.Phase)
 			case evidence == signatures.KindReplicasDesired:
 				o.Replicas = replicaGap(s, a, symptom, readyReplicas[replicaPlace(s, graph)])
+			case evidence == signatures.KindDBQueryTime:
+				o.Beside = beside(s, signatures.KindDBWait, series, moved, graph)
+			case evidence == signatures.KindCPUThrottle:
+				o.Beside = beside(s, signatures.KindCPU, series, moved, graph)
 			}
 		}
 		results := make(map[string]signatures.Result, len(all))

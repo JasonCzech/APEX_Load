@@ -10,17 +10,28 @@ var SlowQuery = Signature{
 	Competing:     []string{"database_wait", "disk_io_saturation"},
 	Falsification: "This is wrong if statement time matches the baseline.",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
-	Extra: func(ctx Context, r *Result) {
-		if len(r.Supporting) == 0 {
-			return
+	Extra: func(_ Context, r *Result) {
+		// Statement time includes what the statement waited for, so the waits
+		// of that database decide, not another's.
+		var rose, unknown, counted bool
+		for _, o := range r.decisive() {
+			switch wait := o.Beside; {
+			case wait.Any && wait.Up:
+				rose = true
+			case !wait.Any || wait.Unjudged || wait.Partial:
+				unknown = true
+			case wait.Counted:
+				counted = true
+			}
 		}
-		// Statement time includes what the statement waited for.
-		switch wait := ctx.Available[KindDBWait]; {
-		case wait.Any && wait.Up:
+		switch {
+		case rose:
 			r.Score -= penaltyAgainst
 			r.Reasons = append(r.Reasons, "database waits rose too, so the statements may have waited rather than worked")
-		case !wait.Any || wait.Unjudged || wait.Partial:
-			r.Reasons = append(r.Reasons, "database waits were not measured through the symptom's window, so this cannot be told apart from database_wait")
+		case unknown:
+			r.Reasons = append(r.Reasons, "that database's waits were not measured through the symptom's window, so this cannot be told apart from database_wait")
+		case counted:
+			r.Reasons = append(r.Reasons, "that database's waits were only counted, not timed, and a few long ones leave the count flat, so this cannot be told apart from database_wait")
 		}
 	},
 }

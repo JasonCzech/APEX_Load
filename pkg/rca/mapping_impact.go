@@ -176,21 +176,41 @@ func mappingImpact(a *Assessment, input AnalysisInput, changes map[string]*stepC
 }
 
 // compareHypotheses lists the hypotheses whose confidence, or connection to
-// their symptom, differs. A list cut at MaxHypotheses does not say that one is
-// new or gone.
+// their symptom, differs. A hypothesis's ID follows its evidence, so one that
+// gained or lost some under an approval is matched by its signature, a symptom
+// and evidence it kept, and listed under the ID it has now. A list cut at
+// MaxHypotheses does not say that one is new or gone.
 func compareHypotheses(before map[string]Hypothesis, listed, after []Hypothesis) []MappingImpact {
 	cut := len(listed) >= MaxHypotheses || len(after) >= MaxHypotheses
 	var out []MappingImpact
 	kept := make(map[string]bool, len(after))
 	for _, h := range after {
-		kept[h.ID] = true
+		if _, had := before[h.ID]; had {
+			kept[h.ID] = true
+		}
+	}
+	at := map[string]int{}
+	for _, h := range after {
 		was, had := before[h.ID]
+		if !had {
+			if was, had = grownFrom(h, listed, kept); had {
+				kept[was.ID] = true
+			}
+		}
 		if !had && cut {
 			continue
 		}
-		impact := MappingImpact{Hypothesis: h.ID, Signature: h.Signature, Before: was.Confidence, After: h.Confidence, Connects: len(was.Path) == 0 && len(h.Path) > 0}
-		if impact.gain() != 0 || impact.Connects {
+		impact := MappingImpact{Hypothesis: cmp.Or(was.ID, h.ID), Signature: h.Signature, Before: was.Confidence, After: h.Confidence, Connects: len(was.Path) == 0 && len(h.Path) > 0}
+		if impact.gain() == 0 && !impact.Connects {
+			continue
+		}
+		// One hypothesis may become several, for its symptoms apart: the best
+		// is what approval gives it.
+		if i, listed := at[impact.Hypothesis]; !listed {
+			at[impact.Hypothesis] = len(out)
 			out = append(out, impact)
+		} else if impact.gain() > out[i].gain() {
+			out[i] = impact
 		}
 	}
 	for _, h := range listed {
@@ -202,4 +222,28 @@ func compareHypotheses(before map[string]Hypothesis, listed, after []Hypothesis)
 		return cmp.Or(cmp.Compare(y.gain(), x.gain()), cmp.Compare(confidenceLevel(y.After), confidenceLevel(x.After)), cmp.Compare(x.Hypothesis, y.Hypothesis))
 	})
 	return out
+}
+
+// grownFrom is the listed hypothesis a new one is, on other evidence: of its
+// signature, for a symptom and with evidence they share; one that is otherwise
+// gone first, then the one that shares the most.
+func grownFrom(h Hypothesis, listed []Hypothesis, kept map[string]bool) (Hypothesis, bool) {
+	var best Hypothesis
+	most, found := 0, false
+	for _, was := range listed {
+		if was.Signature != h.Signature || !slices.ContainsFunc(was.Symptoms, func(id string) bool { return slices.Contains(h.Symptoms, id) }) {
+			continue
+		}
+		shared := 0
+		for _, e := range was.Supporting {
+			if slices.ContainsFunc(h.Supporting, func(other EvidenceRef) bool { return other.ID == e.ID && other.Locator == e.Locator }) {
+				shared++
+			}
+		}
+		if shared == 0 || found && (kept[was.ID] && !kept[best.ID] || kept[was.ID] == kept[best.ID] && shared <= most) {
+			continue
+		}
+		best, most, found = was, shared, true
+	}
+	return best, found
 }
