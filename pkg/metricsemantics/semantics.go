@@ -28,6 +28,9 @@ const (
 	DynatraceSelector = "dynatrace_selector"
 	// Canonical keys are the platform's own metric contracts.
 	Canonical = "canonical"
+	// OTelMetric keys are OpenTelemetry metric names, which may end in one
+	// attribute matcher too.
+	OTelMetric = "otel_metric"
 	// Collector keys are <pack>/<metric> of the collector agent's packs.
 	Collector = "collector"
 	// CloudWatch and AzureMonitor keys are the providers' metric names.
@@ -111,16 +114,16 @@ func Query(id string, reads []string) (Entry, bool) {
 	return e, true
 }
 
-// Metric finds a Prometheus metric's entry. only reports whether the series
+// Metric finds the entry of a Prometheus or OpenTelemetry metric. only reports whether the series
 // holds one value of a label alone, by its query or its own labels; an entry
 // for that part of the metric comes before the metric's own.
-func Metric(name string, only func(label, value string) bool) (Entry, bool) {
-	for _, part := range parts[name] {
+func Metric(namespace, name string, only func(label, value string) bool) (Entry, bool) {
+	for _, part := range parts[namespace+"/"+name] {
 		if only != nil && only(part.label, part.value) {
 			return part.entry, true
 		}
 	}
-	return Lookup(PrometheusMetric, name)
+	return Lookup(namespace, name)
 }
 
 // metricPart is an entry for one label value of a metric.
@@ -133,11 +136,12 @@ var parts = func() map[string][]metricPart {
 	out := map[string][]metricPart{}
 	for _, e := range table {
 		name, matcher, split := strings.Cut(e.Key, "{")
-		if e.Namespace != PrometheusMetric || !split {
+		if e.Namespace != PrometheusMetric && e.Namespace != OTelMetric || !split {
 			continue
 		}
 		label, value, _ := strings.Cut(strings.TrimSuffix(matcher, "}"), "=")
-		out[name] = append(out[name], metricPart{label: label, value: strings.Trim(value, `"`), entry: e})
+		id := e.Namespace + "/" + name
+		out[id] = append(out[id], metricPart{label: label, value: strings.Trim(value, `"`), entry: e})
 	}
 	return out
 }()

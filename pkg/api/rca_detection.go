@@ -171,6 +171,18 @@ func (r *rcaSeriesReader) add(template *rca.Series, point rca.SeriesPoint) {
 	c.Append(s, point, r.maxPoints)
 }
 
+// take moves another reader's series in, in ID order, as far as the limit goes.
+func (r *rcaSeriesReader) take(other *rcaSeriesReader) {
+	r.droppedSeries += other.droppedSeries
+	for _, id := range slices.Sorted(maps.Keys(other.series)) {
+		if r.limit >= 0 && len(r.series) >= r.limit {
+			r.droppedSeries++
+			continue
+		}
+		r.series[id] = other.series[id]
+	}
+}
+
 // list returns the series in ID order.
 func (r *rcaSeriesReader) list() []rca.Series {
 	ids := slices.Sorted(maps.Keys(r.series))
@@ -289,20 +301,23 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	if semantics == nil {
 		semantics = newRCAMetricSemantics(manifest, nil)
 	}
-	cut, unknown, rated, err := readMonitorSeries(ctx, record, manifest, monitors, budgeter, semantics, observe)
+	read, err := readMonitorSeries(ctx, record, manifest, monitors, budgeter, semantics, observe)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return input, ctxErr
 	}
 	if err != nil {
 		unreadable("the monitor points", err)
 	}
-	if len(unknown) > 0 {
-		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationMonitorSemanticsUnknown, Detail: skippedMonitorDetail(unknown)})
+	if len(read.unknown) > 0 {
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationMonitorSemanticsUnknown, Detail: read.unknown.detail()})
 	}
-	if rated > 0 {
+	if len(read.unsupported) > 0 {
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationMonitorKindUnsupported, Detail: read.unsupported.detail()})
+	}
+	if rated := read.rated; rated > 0 {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationCumulativeSeriesRated, Detail: fmt.Sprintf("%d counter series were read as the count added per bucket between samples; a counter reset is a gap", rated)})
 	}
-	if cut || monitors.droppedSeries > 0 {
+	if read.cut || monitors.droppedSeries > 0 {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget or analysis budget left out monitor evidence (%d series)", monitors.droppedSeries)})
 	}
 	// The devices' crash counts (a few series per device) come next.
@@ -801,23 +816,31 @@ func finiteNonNegative(value float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0
 }
 
+// monitorRead is what reading a run's monitor points left out or changed.
+type monitorRead struct {
+	// cut says the analysis budget stopped the read.
+	cut bool
+	// unknown are the points nothing says how to observe, and unsupported
+	// those of a kind that cannot be judged.
+	unknown, unsupported skippedMonitors
+	// rated is how many counter series were read as rates.
+	rated int
+}
+
 // readMonitorSeries groups the archived monitor points into one series per
-// provider query, metric and dimension set, and reads each counter series
-// as the count added per bucket. It reports whether the budget stopped the
-// read, how many points had no declared semantics and how many counter
-// series were rated.
-func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, reader *rcaSeriesReader, budgeter *rca.Budgeter, semantics *rcaMetricSemantics, observe func(analysis.MetricPoint)) (bool, map[skippedMonitor]int, int, error) {
+// provider query or collector source, metric and dimension set, and reads each
+// counter series as the count added per bucket.
+//
+// A collector may send every metric an exporter has. Its series therefore take
+// what the providers' leave of the budget, those that can be causes first.
+func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, reader *rcaSeriesReader, budgeter *rca.Budgeter, semantics *rcaMetricSemantics, observe func(analysis.MetricPoint)) (monitorRead, error) {
+	out := monitorRead{unknown: skippedMonitors{}, unsupported: skippedMonitors{}}
 	if manifest.MonitorEvidenceFile == "" {
-		return false, nil, 0, nil
+		return out, nil
 	}
-	read, unknown := 0, map[skippedMonitor]int{}
-	skip := func(source, reason string) {
-		key := skippedMonitor{source: source, reason: reason}
-		if _, seen := unknown[key]; !seen && len(unknown) >= maxRCASkippedSources {
-			key = skippedMonitor{source: otherMonitorSources, reason: reason}
-		}
-		unknown[key]++
-	}
+	read := 0
+	collectors := collectorSources(manifest)
+	causes, others := newRCASeriesReader(reader.limit, reader.maxPoints), newRCASeriesReader(reader.limit, reader.maxPoints)
 	project := archiveIdentityScope(manifest).project
 	// Series identities repeat for every bucket; derive each series once.
 	templates := map[string]*rca.Series{}
@@ -836,7 +859,38 @@ func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, ma
 			return nil
 		}
 		if point.Provider == nil {
-			skip(point.Source, "no provider semantics")
+			source := collectors[point.Source]
+			key := monitorSeriesKey(*point)
+			template, cached := templates[key]
+			if !cached {
+				built, reason := source.template(*point, project, manifest.MonitorEvidenceFile, semantics)
+				if reason != "" {
+					out.unknown.add(point.Source, source.name, reason)
+					return nil
+				}
+				if built.ID != "" {
+					template = &built
+					if observe != nil {
+						observe(*point)
+					}
+				}
+				templates[key] = template
+			}
+			if template == nil {
+				out.unsupported.add(point.Source, source.name, "kind "+firstNonEmpty(point.Kind, analysis.KindUnknown))
+				return nil
+			}
+			to := others
+			if template.Measures != "" && template.Role == "" {
+				to = causes
+			}
+			// A collector can send a value again that its source has not
+			// changed since.
+			if s := to.series[template.ID]; s != nil && len(s.Points) > 0 && s.Points[len(s.Points)-1].At.Equal(point.TimestampUTC) {
+				return nil
+			}
+			// Late is how a value arrived; it still holds for its time.
+			addMonitorPoint(to, template, point, point.Quality == analysis.QualityValid || point.Quality == analysis.QualityStale)
 			return nil
 		}
 		if observe != nil {
@@ -852,7 +906,7 @@ func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, ma
 			templates[key] = template
 		}
 		if template == nil {
-			skip(point.Source, "no observation semantics")
+			out.unknown.add(point.Source, collectors[point.Source].name, "no observation semantics")
 			return nil
 		}
 		if len(point.Provider.EntityIDs) > 0 {
@@ -865,38 +919,48 @@ func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, ma
 				}
 			}
 		}
-		if clock := pointClockUncertainty(*point); clock > template.ClockUncertainty {
-			// The series is widened by its least certain point.
-			template.ClockUncertainty = clock
-			if s := reader.series[template.ID]; s != nil {
-				s.ClockUncertainty = clock
-			}
-		}
-		value := 0.0
-		if point.Value != nil {
-			value = *point.Value
-		}
-		valid := point.Value != nil && point.Quality == analysis.QualityValid && !math.IsNaN(value) && !math.IsInf(value, 0)
-		reader.add(template, rca.SeriesPoint{At: point.TimestampUTC.UTC(), Value: value, Valid: valid})
+		addMonitorPoint(reader, template, point, point.Quality == analysis.QualityValid)
 		return nil
 	})
-	cut := errors.Is(err, errRCADetectionStopped)
-	if cut {
+	out.cut = errors.Is(err, errRCADetectionStopped)
+	if out.cut {
 		err = nil
+	}
+	for _, collected := range []*rcaSeriesReader{causes, others} {
+		for _, s := range collected.series {
+			settleSampledBucket(s)
+		}
+		reader.take(collected)
 	}
 	// A counter accumulates from an origin and cannot be compared bucket to
 	// bucket; what it counted in each bucket can.
-	rated := 0
 	for _, s := range reader.series {
 		if s.Observation != rca.ObservationCumulative {
 			continue
 		}
 		if derived, ok := rateCumulativeSeries(*s); ok {
 			*s = derived
-			rated++
+			out.rated++
 		}
 	}
-	return cut, unknown, rated, err
+	return out, err
+}
+
+// addMonitorPoint adds a point to its series, which is as uncertain in time as
+// its least certain point.
+func addMonitorPoint(reader *rcaSeriesReader, template *rca.Series, point *analysis.MetricPoint, good bool) {
+	if clock := pointClockUncertainty(*point); clock > template.ClockUncertainty {
+		template.ClockUncertainty = clock
+		if s := reader.series[template.ID]; s != nil {
+			s.ClockUncertainty = clock
+		}
+	}
+	value := 0.0
+	if point.Value != nil {
+		value = *point.Value
+	}
+	valid := point.Value != nil && good && !math.IsNaN(value) && !math.IsInf(value, 0)
+	reader.add(template, rca.SeriesPoint{At: point.TimestampUTC.UTC(), Value: value, Valid: valid})
 }
 
 // rateCumulativeSeries turns a counter's samples into the count it added per
@@ -939,8 +1003,20 @@ func rateCumulativeSeries(s rca.Series) (rca.Series, bool) {
 	return s, true
 }
 
-// skippedMonitor is one source's points left out for one reason.
-type skippedMonitor struct{ source, reason string }
+// skippedMonitor is one source's points left out for one reason; pack is the
+// source's, where the archive names it.
+type skippedMonitor struct{ source, pack, reason string }
+
+// skippedMonitors counts them.
+type skippedMonitors map[skippedMonitor]int
+
+func (m skippedMonitors) add(source, pack, reason string) {
+	key := skippedMonitor{source: source, pack: pack, reason: reason}
+	if _, seen := m[key]; !seen && len(m) >= maxRCASkippedSources {
+		key = skippedMonitor{source: otherMonitorSources, reason: reason}
+	}
+	m[key]++
+}
 
 const (
 	// maxRCASkippedSources bounds the sources counted apart, and
@@ -951,11 +1027,11 @@ const (
 	otherMonitorSources  = "other sources"
 )
 
-// skippedMonitorDetail names the sources whose points went unjudged, those
-// with the most first.
-func skippedMonitorDetail(skipped map[skippedMonitor]int) string {
+// detail names the sources whose points went unjudged, those with the most
+// first.
+func (skipped skippedMonitors) detail() string {
 	keys := slices.SortedFunc(maps.Keys(skipped), func(a, b skippedMonitor) int {
-		return cmp.Or(cmp.Compare(skipped[b], skipped[a]), cmp.Compare(a.source, b.source), cmp.Compare(a.reason, b.reason))
+		return cmp.Or(cmp.Compare(skipped[b], skipped[a]), cmp.Compare(a.source, b.source), cmp.Compare(a.pack, b.pack), cmp.Compare(a.reason, b.reason))
 	})
 	total := 0
 	for _, n := range skipped {
@@ -963,7 +1039,11 @@ func skippedMonitorDetail(skipped map[skippedMonitor]int) string {
 	}
 	named := make([]string, 0, maxRCAListedSources+1)
 	for _, key := range keys[:min(len(keys), maxRCAListedSources)] {
-		named = append(named, fmt.Sprintf("%s: %d (%s)", printableSource(key.source), skipped[key], key.reason))
+		source := printableSource(key.source)
+		if key.pack != "" {
+			source += " [" + printableSource(key.pack) + "]"
+		}
+		named = append(named, fmt.Sprintf("%s: %d (%s)", source, skipped[key], key.reason))
 	}
 	if more := len(keys) - maxRCAListedSources; more > 0 {
 		named = append(named, fmt.Sprintf("%d more", more))
@@ -996,6 +1076,10 @@ func printableSource(name string) string {
 // with equal keys have equal identities.
 func monitorSeriesKey(point analysis.MetricPoint) string {
 	m := point.Provider
+	if m == nil {
+		// A collector's point; no provider is unnamed.
+		m = &analysis.ProviderMeasurement{}
+	}
 	parts := []string{point.ProjectID, point.Source, point.ScenarioID, point.Host, point.Service, point.MetricName, point.Population, point.MetricVersion, point.Kind, point.InputKind, point.Unit,
 		m.Name, m.Backend, strconv.FormatBool(m.Synthetic), m.MetricID, strconv.Itoa(m.ResolutionSeconds), m.Statistic, strconv.FormatBool(m.QueryWindow),
 		m.QueryID, m.DefinitionHash, m.BackendProfile, m.Mode, m.AnalysisStatistic, strconv.Itoa(m.EvaluationStepSeconds), m.EntityIDs[providerSeriesEntityKey],
@@ -1042,46 +1126,48 @@ func monitorSeriesTemplate(point analysis.MetricPoint, project, file string, met
 		seconds = m.EvaluationStepSeconds
 	}
 	measured := point
-	if strings.TrimSpace(measured.ProjectID) == "" {
-		measured.ProjectID = project
-	}
 	provider := *m
 	provider.EntityIDs = nil
 	if series := m.EntityIDs[providerSeriesEntityKey]; series != "" {
 		provider.EntityIDs = map[string]string{providerSeriesEntityKey: series}
 	}
 	measured.Provider = &provider
-	digestOf := ""
-	grid := analysis.SeriesObservation{Mode: observation, BucketNanos: int64(seconds) * int64(time.Second)}
-	identity, err := analysis.MeasurementSeriesIdentityOfRecorded(measured, grid)
-	if err == nil {
-		// The series ID is how a baseline run's series is paired with this
-		// one, so it leaves out the scenario the run was launched from: a
-		// copied scenario or an ad-hoc run measures the same series. The
-		// full identity stays on the series.
-		comparable := measured
-		comparable.ScenarioID = ""
-		digestOf = identity.SHA256
-		if comparison, comparisonErr := analysis.MeasurementSeriesIdentityOfRecorded(comparable, grid); comparisonErr == nil {
-			digestOf = comparison.SHA256
-		}
-	} else {
-		legacy := []string{m.Name, point.Source, point.MetricName, m.QueryID, m.Statistic, point.Kind}
-		for _, key := range slices.Sorted(maps.Keys(point.Dimensions)) {
-			legacy = append(legacy, key+"="+point.Dimensions[key])
-		}
-		digest := sha256.Sum256([]byte(strings.Join(legacy, "\x00")))
-		digestOf = hex.EncodeToString(digest[:])
-	}
+	digestOf, identity := measuredSeriesDigest(measured, project, analysis.SeriesObservation{Mode: observation, BucketNanos: int64(seconds) * int64(time.Second)},
+		[]string{m.Name, point.Source, point.MetricName, m.QueryID, m.Statistic, point.Kind})
 	semantics, role := metrics.provider(point)
 	id := fmt.Sprintf("monitor/%s/%s/%s/%s", m.Name, point.Source, point.MetricName, digestOf[:12])
 	return rca.Series{
-		ID: id, Kind: rca.SeriesProvider, Unit: point.Unit, Observation: observation, Identity: identity.SHA256,
+		ID: id, Kind: rca.SeriesProvider, Unit: point.Unit, Observation: observation, Identity: identity,
 		Bucket: time.Duration(seconds) * time.Second, ClockUncertainty: pointClockUncertainty(point),
 		Evidence: rca.EvidenceRef{Kind: "monitor_series", Locator: file + "#" + id},
 		Measures: semantics.Kind, Semantics: semantics, Role: role, Nodes: pointNodes(point),
 		Measured: &rca.Measured{Source: point.Source, Metric: point.MetricName, Unit: point.Unit, Query: m.QueryID, Statistic: m.Statistic, Dimensions: maps.Clone(point.Dimensions)},
 	}, true
+}
+
+// measuredSeriesDigest is what a series' ID ends in and its measurement
+// identity. The ID is how a baseline run's series is paired with this one, so
+// it leaves out the scenario the run was launched from: a copied scenario or an
+// ad-hoc run measures the same series. The full identity stays on the series.
+// Without a complete identity, the ID is of these legacy fields and the
+// dimensions.
+func measuredSeriesDigest(point analysis.MetricPoint, project string, grid analysis.SeriesObservation, legacy []string) (digest, identity string) {
+	if strings.TrimSpace(point.ProjectID) == "" {
+		point.ProjectID = project
+	}
+	full, err := analysis.MeasurementSeriesIdentityOfRecorded(point, grid)
+	if err != nil {
+		for _, key := range slices.Sorted(maps.Keys(point.Dimensions)) {
+			legacy = append(legacy, key+"="+point.Dimensions[key])
+		}
+		sum := sha256.Sum256([]byte(strings.Join(legacy, "\x00")))
+		return hex.EncodeToString(sum[:]), ""
+	}
+	point.ScenarioID = ""
+	if comparison, err := analysis.MeasurementSeriesIdentityOfRecorded(point, grid); err == nil {
+		return comparison.SHA256, full.SHA256
+	}
+	return full.SHA256, full.SHA256
 }
 
 // pointClockUncertainty is a point's clock uncertainty (WP2.2), or zero.

@@ -651,12 +651,12 @@ func TestRCASidecarCoverageNeverCallsUnreadEvidenceComplete(t *testing.T) {
 }
 
 func TestRCASkippedMonitorDetail(t *testing.T) {
-	skipped := map[skippedMonitor]int{{"host\nagent", "no provider semantics"}: 40, {"elastic", "no observation semantics"}: 7}
+	skipped := skippedMonitors{{"host\nagent", "kafka-offsets", "no observation semantics"}: 40, {"elastic", "", "no observation semantics"}: 7}
 	for i := range 11 {
-		skipped[skippedMonitor{fmt.Sprintf("source-%02d", i), "no provider semantics"}] = 1
+		skipped[skippedMonitor{fmt.Sprintf("source-%02d", i), "", "no observation semantics"}] = 1
 	}
-	got := skippedMonitorDetail(skipped)
-	if !strings.HasPrefix(got, "58 monitor points were not judged: hostagent: 40 (no provider semantics); elastic: 7 (no observation semantics); source-00: 1") || !strings.HasSuffix(got, "; 3 more") {
+	got := skipped.detail()
+	if !strings.HasPrefix(got, "58 monitor points were not judged: hostagent [kafka-offsets]: 40 (no observation semantics); elastic: 7 (no observation semantics); source-00: 1") || !strings.HasSuffix(got, "; 3 more") {
 		t.Fatal(got)
 	}
 }

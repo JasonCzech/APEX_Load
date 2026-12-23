@@ -64,7 +64,7 @@ func TestRCAMetricSemanticsCoverEveryShippedMetric(t *testing.T) {
 			if _, ok := metricsemantics.Query(q.ID, names); !ok {
 				t.Errorf("the shipped %s is not recognized", q.ID)
 			}
-			if _, ok := metricsemantics.Metric(base.Name, base.Only); follows && !ok {
+			if _, ok := metricsemantics.Metric(metricsemantics.PrometheusMetric, base.Name, base.Only); follows && !ok {
 				t.Errorf("%s follows %s, which has no entry", q.ID, base.Name)
 			}
 			if !sameUnit(entry.Unit, q.Unit) {

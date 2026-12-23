@@ -228,7 +228,7 @@ func (m *rcaMetricSemantics) queried(point analysis.MetricPoint) (metricsemantic
 		only := func(label, value string) bool {
 			return expression.base.Only(label, value) || point.Dimensions[label] == value
 		}
-		if entry, ok := metricsemantics.Metric(expression.base.Name, only); ok && (!isShipped || entry.Kind != shipped.Kind || entry.Polarity != shipped.Polarity) {
+		if entry, ok := metricsemantics.Metric(metricsemantics.PrometheusMetric, expression.base.Name, only); ok && (!isShipped || entry.Kind != shipped.Kind || entry.Polarity != shipped.Polarity) {
 			entry = boundThrough(entry, expression.base.Scale, expression.base.Reshaped)
 			// The frozen expression gives the value's scale, and nothing its
 			// unit but what the query calls it.

@@ -318,12 +318,18 @@ var infrastructureDimensions = map[string]string{
 }
 
 func (c *graphObservationCollector) observe(point analysis.MetricPoint) {
-	if point.Provider == nil || point.Source == "" {
+	if point.Source == "" {
 		return
+	}
+	// A collector's point names no provider and no entity, only what its
+	// dimensions do; its host is the collector's.
+	provider := analysis.ProviderMeasurement{}
+	if point.Provider != nil {
+		provider = *point.Provider
 	}
 	o := c.sources[point.Source]
 	if o == nil {
-		o = &rca.GraphObservation{SourceID: point.Source, Provider: point.Provider.Name, Infrastructure: map[string][]string{}}
+		o = &rca.GraphObservation{SourceID: point.Source, Provider: provider.Name, Infrastructure: map[string][]string{}}
 		c.sources[point.Source] = o
 	}
 	add := func(key string, record func()) {
@@ -337,8 +343,8 @@ func (c *graphObservationCollector) observe(point analysis.MetricPoint) {
 		c.seen[point.Source+"\x00"+key] = true
 		record()
 	}
-	for _, key := range slices.Sorted(maps.Keys(point.Provider.EntityIDs)) {
-		id := monitorEntityKey(point.Provider.Name, key, point.Provider.EntityIDs[key])
+	for _, key := range slices.Sorted(maps.Keys(provider.EntityIDs)) {
+		id := monitorEntityKey(provider.Name, key, provider.EntityIDs[key])
 		if id != "" {
 			add("entity\x00"+id, func() { o.Entities = append(o.Entities, id) })
 		}

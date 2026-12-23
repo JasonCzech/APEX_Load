@@ -169,14 +169,42 @@ evidence.
   the count it added per bucket between samples (`cumulative_series_rated`),
   the bucket being the median spacing where none is declared; one with fewer
   than two samples is excluded (`cumulative_series_excluded`). Points from
-  providers that declare no observation semantics are skipped, and the sources
-  are named with their counts (`monitor_semantics_unknown`). A series longer
+  sources whose observation semantics are not known are skipped, and the sources
+  are named with their packs and counts (`monitor_semantics_unknown`). A series longer
   than the point budget is judged on wider buckets over its whole span, not
   cut at its start (`series_coarsened`). Every
   transaction and action series also carries the identity of its MetricPoint
   projection; its readable ID is unchanged. Equal identities name the same
   measurement but never by themselves authorize a baseline comparison, which
   still needs a qualified baseline run.
+- **Collector series.** Points of the collector agent's own packs name no
+  provider: ingestion refuses one on them. What they are is read when the run is
+  analyzed, from the pack and interval the archive's monitor coverage froze for
+  their source, so an older archive gains these series when it is analyzed
+  again, provided its coverage names the pack.
+
+  | Pack | A value is | Bucket |
+  |---|---|---|
+  | `linux-hosts`, `ssh-linux`, `jmx`, `jdbc` | a snapshot | the source's interval |
+  | `go-runtime` | a snapshot, always context: it measures the collector agent | the source's interval |
+  | `prometheus` (a scrape of one exporter) | a snapshot; a counter is rated | the source's interval |
+  | `otel-metrics` | a snapshot; a cumulative monotonic sum is rated | the points' median spacing |
+  | `cloudwatch`, `azure-monitor` | a statistic of the minute its timestamp starts | 60 s |
+
+  A collector that samples clearly less often than the source's interval gives
+  its samples' own spacing. The series are
+  `monitor/<pack>/<source>/<metric>/<digest>`. A point's host is the collector
+  that sent it, never a node; pods, hosts, nodes and queues come from its
+  dimensions. A value that arrived late still counts for the time it was taken.
+  Histograms, a scrape's summaries and values without a type are not judged and
+  are counted per source and pack (`monitor_kind_unsupported`). A scrape can
+  hold every metric an exporter has, so these series take what the providers'
+  series leave of the budget, those that can be causes first.
+- **Sampled target metrics.** The `oracle.db.*` and `llm.gpu.*` values a
+  script's `external_metrics` puts on the resource samples become
+  `monitor/oracle-database/resource_samples/<metric>/<digest>` and
+  `monitor/gpu-inference/resource_samples/<metric>/<digest>` snapshots. For a
+  metric decision their source is `resource_samples`.
 - **Dependency series.** Each dependency the run's requests reached gives, per
   interval, `dependency/<label>/server_ms` (the p95 of time to first byte less
   DNS, connect and TLS time) and `error_rate`, which can be causes, and
@@ -825,7 +853,10 @@ errors, or falling throughput, on a transaction or action series.
      `max`, `rate`, `irate`, `increase` and multiplication or division by a
      positive constant; a ratio or `1 - x` can turn a metric around, so nothing
      is read through it. When the followed metric and the query ID disagree,
-     the metric wins. Dynatrace selectors are looked up by metric key. Imported
+     the metric wins. Dynatrace selectors are looked up by metric key, and a
+     collector's metrics by its pack: its own names, or Prometheus,
+     OpenTelemetry, CloudWatch or Azure Monitor names. A label can say which
+     part of a metric a series is (`mode="idle"`, `state="free"`). Imported
      metrics are looked up by name;
   3. the keywords in its name (next item), listed as
      `metric_semantics_keyword_only`;

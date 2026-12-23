@@ -64,10 +64,10 @@ func TestQueryNeedsItsMetric(t *testing.T) {
 
 func TestMetricReadsTheSelectedPart(t *testing.T) {
 	idle := func(label, value string) bool { return label == "mode" && value == "idle" }
-	if e, ok := Metric("node_cpu_seconds_total", idle); !ok || e.Kind != signatures.KindCPU || e.Polarity != signatures.LowerIsWorse {
+	if e, ok := Metric(PrometheusMetric, "node_cpu_seconds_total", idle); !ok || e.Kind != signatures.KindCPU || e.Polarity != signatures.LowerIsWorse {
 		t.Errorf("idle time: %+v", e)
 	}
-	if e, ok := Metric("node_cpu_seconds_total", nil); !ok || e.Polarity != signatures.HigherIsWorse {
+	if e, ok := Metric(PrometheusMetric, "node_cpu_seconds_total", nil); !ok || e.Polarity != signatures.HigherIsWorse {
 		t.Errorf("all time: %+v", e)
 	}
 }

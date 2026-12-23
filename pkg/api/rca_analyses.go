@@ -94,7 +94,9 @@ const (
 // pages loaded from included, are dependency series. The targets the run was
 // judged by are matched with the series that measure them.
 // archive.15: monitored and imported metrics are read by their declared
-// meaning, or an operator's decision, before their names.
+// meaning, or an operator's decision, before their names. Points of a
+// collector's packs are judged too, by what the archive says of their source,
+// and so are the target's measures the resource samples carry.
 const rcaArchiveAdapterVersion = "archive.15"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1310,9 +1312,14 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		reserved += len(eventSeries)
 	}
 	semantics := newRCAMetricSemantics(manifest, evidence.MetricKinds)
+	// What the samples hold of the target is the monitors' kind of evidence,
+	// and few.
+	sampled := sampledMetricSeries(manifest, resources, semantics, budget.MaxSeriesPoints)
+	reserved += len(sampled)
 	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows, reserved, semantics); err != nil {
 		return nil, nil, err
 	}
+	joinSampledMetrics(&input.Detection, sampled, budget)
 	generators.join(whole, rcaSeriesRoom(input.Detection.Series, budget))
 	input.Detection.Series = append(input.Detection.Series, generators.series...)
 	input.Detection.Limitations = append(input.Detection.Limitations, generators.limitations...)
@@ -1699,7 +1706,13 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 		if rows != nil {
 			refused = rows.errors.refusals()
 		}
-		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil, rows, len(generators.series)+len(refused), nil); err == nil {
+		semantics := newRCAMetricSemantics(b.manifest, nil)
+		var sampled []rca.Series
+		if b.resourcesErr == nil {
+			sampled = sampledMetricSeries(b.manifest, b.resources, semantics, budget.MaxSeriesPoints)
+		}
+		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil, rows, len(sampled)+len(generators.series)+len(refused), semantics); err == nil {
+			joinSampledMetrics(&evidence, sampled, budget)
 			if b.rowsErr != nil {
 				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: "the baseline's rows could not be read: " + b.rowsErr.Error()})
 			}

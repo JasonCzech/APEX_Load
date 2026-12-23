@@ -13,7 +13,8 @@ import (
 const maxProviderSeriesNodes = 16
 
 // pointNodes are the graph nodes a provider point measures: the entities it
-// names and the infrastructure in its dimensions.
+// names and the infrastructure in its dimensions. A collector's point names no
+// entity, and its Host is the collector that sent it, never a node.
 func pointNodes(point analysis.MetricPoint) []string {
 	var nodes []string
 	if point.Provider != nil {
