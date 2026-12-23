@@ -620,6 +620,10 @@ type IntervalSummaryRecord struct {
 	ErrorPct               float64                               `json:"error_pct"`
 	TotalTx                int64                                 `json:"total_transactions"`
 	TotalErrors            int64                                 `json:"total_errors"`
+	// NotTimed and NotTimedErrors are the window's, as on LiveMetrics. When no
+	// attempt was timed, percentile_quality is "unavailable".
+	NotTimed       int64 `json:"not_timed,omitempty"`
+	NotTimedErrors int64 `json:"not_timed_errors,omitempty"`
 	// IntervalAttempts is this single interval window's attempted
 	// transactions (successes + errors), regardless of whether TotalTx /
 	// TotalErrors are window-scoped (local runs) or cumulative (distributed).
@@ -704,6 +708,7 @@ type IntervalTransactionMetrics struct {
 	TPS         float64 `json:"tps"`
 	Count       int64   `json:"count"`
 	Errors      int64   `json:"errors"`
+	NotTimed    int64   `json:"not_timed,omitempty"` // in Count, not in AvgMs
 	AvgMs       float64 `json:"avg_ms"`
 	SLAEligible *int64  `json:"sla_eligible,omitempty"`
 	SLAMissed   *int64  `json:"sla_missed,omitempty"`
@@ -993,6 +998,7 @@ type RunArchiveLoadLevelSummary struct {
 	ObservedDurationSeconds float64 `json:"observed_duration_seconds"`
 	Requests                int64   `json:"requests"`
 	Errors                  int64   `json:"errors"`
+	NotTimed                int64   `json:"not_timed,omitempty"` // attempts without a response time, in none of the percentiles
 	ErrorRatePct            float64 `json:"error_rate_pct"`
 	Throughput              float64 `json:"throughput"`
 	P50Ms                   float64 `json:"p50_ms"`
@@ -1198,6 +1204,7 @@ type RunArchiveSummaryPoint struct {
 	PercentileQuality    string                                       `json:"percentile_quality,omitempty"`
 	TotalTx              int64                                        `json:"total_transactions"`
 	TotalErrors          int64                                        `json:"total_errors"`
+	NotTimed             int64                                        `json:"not_timed,omitempty"` // in the totals, not in p95_ms
 	SLAEligible          *int64                                       `json:"sla_eligible,omitempty"`
 	SLAMissed            *int64                                       `json:"sla_missed,omitempty"`
 	Transactions         map[string]RunArchiveSummaryTransactionPoint `json:"transactions,omitempty"`
@@ -1292,6 +1299,7 @@ type RunArchiveOverview struct {
 	P95Ms                     float64                     `json:"p95_ms,omitempty"`
 	P99Ms                     float64                     `json:"p99_ms,omitempty"`
 	PercentileQuality         string                      `json:"percentile_quality,omitempty"`
+	NotTimed                  int64                       `json:"not_timed,omitempty"` // rows without a response time, in no average or percentile
 	ResourceSamples           int64                       `json:"resource_samples"`
 	IntervalSummaries         int64                       `json:"interval_summaries"`
 	PeakTPS                   float64                     `json:"peak_tps"`
@@ -1412,9 +1420,9 @@ type RunArchiveActionStats struct {
 	PercentileQuality  string                       `json:"percentile_quality,omitempty"`
 	// NotTimed counts the rows holding a device step whose screen was
 	// already there before its command, and NotTimedErrors the failed ones.
-	// They are in Transactions and Errors. The response times leave them out,
-	// unless no row was timed: they are then the time the commands took, and
-	// no latency goal judges them.
+	// They are in Transactions and Errors and in none of the response times.
+	// When no row was timed there is no response time: the figures are zero
+	// and percentile_quality is "unavailable".
 	NotTimed       int64 `json:"not_timed,omitempty"`
 	NotTimedErrors int64 `json:"not_timed_errors,omitempty"`
 	// Origin is set on by_transaction rows only: "script" for a transaction
@@ -1648,6 +1656,8 @@ type archiveActionSummaryBucket struct {
 	errors          int64
 	slaEligible     int64
 	slaMissed       int64
+	notTimed        int64 // in transactions, not in totalDurationMs
+	notTimedErrors  int64
 	totalDurationMs float64
 	durations       []float64
 }

@@ -4,12 +4,15 @@ package protocol
 // time can be trusted. Each is written only when it holds.
 const (
 	// DeviceStepReadyBeforeTapKey: the element the step waits for was on
-	// screen before its command was sent, so nothing was timed. The step
-	// passes, has no ui_ms, and is judged against no target.
+	// screen before its command was sent, or may have been (a look before
+	// the command got no answer, and none after it missed the element), so
+	// nothing was timed. The step passes, has no ui_ms, and is judged against
+	// no target.
 	DeviceStepReadyBeforeTapKey = "ready_before_tap"
-	// DeviceStepReadyAtFirstLookKey: the first look after the command
-	// already found the element, so the screen came at some moment between
-	// the command and that look (ui_resolution_ms says how long that was).
+	// DeviceStepReadyAtFirstLookKey: the first look after the command that
+	// was answered found the element (looks that failed may have come before
+	// it), so the screen came at some moment between the command and that
+	// look (ui_resolution_ms says how long that was).
 	DeviceStepReadyAtFirstLookKey = "ready_at_first_look"
 	// DeviceStepIdleWaitIncludedKey: the driver's wait for the app to be
 	// still was on, or may have been, so the time may include it.
@@ -32,6 +35,18 @@ func DeviceStepMark(evidence map[string]any, key string) bool {
 	step, _ := evidence[deviceStepEvidenceKey].(map[string]any)
 	marked, _ := step[key].(bool)
 	return marked
+}
+
+// DeviceIdleWaitEvidence, true on a transaction row's evidence, says that a
+// step inside it carries DeviceStepIdleWaitIncludedKey. The row has no
+// device_step evidence of its own: that belongs to the step's row.
+const DeviceIdleWaitEvidence = "device_idle_wait_included"
+
+// DeviceIdleWaitIncluded reports a row, a device step's or a transaction's,
+// whose time may include the driver's idle wait.
+func DeviceIdleWaitIncluded(evidence map[string]any) bool {
+	marked, _ := evidence[DeviceIdleWaitEvidence].(bool)
+	return marked || DeviceStepMark(evidence, DeviceStepIdleWaitIncludedKey)
 }
 
 // DeviceRowNotTimed reports a row whose dimensions say it holds a device

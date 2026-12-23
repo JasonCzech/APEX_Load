@@ -167,8 +167,8 @@ func TestARunWithNothingTimedIsNotAPass(t *testing.T) {
 	if verdict := deriveReportVerdict(report); verdict.Status != reportVerdictConditional || !strings.Contains(verdict.Explanation, "configured but not evaluated: ") || !strings.Contains(verdict.Explanation, dsl.TransactionSLANotTimedReason) {
 		t.Fatalf("verdict %+v", verdict)
 	}
-	// The commands' times are shown where no screen was timed.
-	if stats := report.ByTransaction["Open list"]; stats.P95Ms != 400 || !stats.latencyNotTimed() {
+	// Where no screen was timed there is no response time, not the command's.
+	if stats := report.ByTransaction["Open list"]; stats.P95Ms != 0 || stats.AvgResponseMs != 0 || stats.MaxResponseMs != 0 || stats.PercentileQuality != archivePercentileQualityUnavailable || !stats.noResponseTime() {
 		t.Fatalf("stats %+v", stats)
 	}
 
@@ -236,9 +236,9 @@ func TestFailedStepsThatWereNotTimedAreErrors(t *testing.T) {
 	}
 }
 
-// The first timed row replaces the command times a name showed until then,
-// in whatever order rows and partial sums arrive.
-func TestStatsReplaceCommandTimesWithTheFirstTimedRow(t *testing.T) {
+// Rows that were not timed are counted and leave every time alone, in
+// whatever order rows and partial sums arrive.
+func TestStatsTakeTimesFromTimedRowsOnly(t *testing.T) {
 	row := func(ms float64, transition string) TransactionEvent {
 		return TransactionEvent{Success: true, DurationMs: ms, PropertyDimensions: map[string]string{protocol.DeviceTransitionDimension: transition}}
 	}

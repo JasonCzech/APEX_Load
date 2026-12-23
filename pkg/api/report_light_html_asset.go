@@ -306,6 +306,7 @@ const lightDashboardScript = `(function () {
   }
 
   function fmtMs(v) {
+    if (v === null) return 'Not timed';
     if (typeof v !== 'number' || !isFinite(v)) return '0 ms';
     return fmtNum(v, v >= 100 ? 0 : 1) + ' ms';
   }
@@ -636,7 +637,7 @@ const lightDashboardScript = `(function () {
           var fallbackTiles = [
             ['Transactions', fmtNum(ov.transactions), ''],
             ['Errors', fmtNum(ov.errors) + ' (' + fmtPct(ov.error_pct) + ')', ov.errors > 0 ? 'warn' : 'good'],
-            ['Avg response', fmtMs(ov.avg_response_ms), ''],
+            ['Avg response', fmtMs(ov.not_timed && ov.not_timed >= ov.transactions ? null : ov.avg_response_ms), ''],
             ['P95 response', ovUnavail ? '—' : (fmtMs(ov.p95_ms) + (ovApprox ? ' *' : '')), ''],
             ['Peak TPS', fmtNum(ov.peak_tps, 1), ''],
             ['Peak VUsers', fmtNum(ov.peak_active_vusers), '']
@@ -1442,7 +1443,7 @@ const lightDashboardScript = `(function () {
             { key: 'stage_index', label: 'Stage', numeric: true },
             { key: 'vusers', label: 'VUsers', numeric: true },
             { key: 'throughput', label: 'TPS', numeric: true, render: function (td, r) { td.textContent = fmtNum(r.throughput, 1); } },
-            { key: 'p95_ms', label: 'P95', numeric: true, render: function (td, r) { td.textContent = fmtMs(r.p95_ms); } }
+            { key: 'p95_ms', label: 'P95', numeric: true, render: function (td, r) { td.textContent = fmtMs(r.not_timed ? null : r.p95_ms); } }
           ], sc.points, { defaultSortKey: 'stage_index', defaultSortDir: 'asc' }));
         }
       }
@@ -1533,8 +1534,8 @@ const lightDashboardScript = `(function () {
         box.appendChild(rUl);
       }
       var trendPoints = [];
-      if (rt.current && rt.current.run_id) trendPoints.push({ role: 'Current', name: rt.current.run_name || rt.current.run_id, avg_response_ms: rt.current.avg_response_ms, error_pct: rt.current.error_pct, peak_tps: rt.current.peak_tps });
-      if (rt.baseline && rt.baseline.run_id) trendPoints.push({ role: 'Prior baseline', name: rt.baseline.run_name || rt.baseline.run_id, avg_response_ms: rt.baseline.avg_response_ms, error_pct: rt.baseline.error_pct, peak_tps: rt.baseline.peak_tps });
+      if (rt.current && rt.current.run_id) trendPoints.push({ role: 'Current', name: rt.current.run_name || rt.current.run_id, avg_response_ms: rt.current.response_not_timed ? null : rt.current.avg_response_ms, error_pct: rt.current.error_pct, peak_tps: rt.current.peak_tps });
+      if (rt.baseline && rt.baseline.run_id) trendPoints.push({ role: 'Prior baseline', name: rt.baseline.run_name || rt.baseline.run_id, avg_response_ms: rt.baseline.response_not_timed ? null : rt.baseline.avg_response_ms, error_pct: rt.baseline.error_pct, peak_tps: rt.baseline.peak_tps });
       if (trendPoints.length) {
         box.appendChild(buildSortableTable([
           { key: 'role', label: 'Point' },

@@ -73,7 +73,7 @@ export function trendMeasurement(
           transactions: point.transactions,
           errors: (point.transactions * point.error_pct) / 100,
           error_pct: point.error_pct,
-          avg_response_ms: point.avg_response_ms,
+          avg_response_ms: point.response_not_timed ? Number.NaN : point.avg_response_ms,
           min_response_ms: 0,
           max_response_ms: 0,
         }

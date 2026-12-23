@@ -628,6 +628,9 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		IntervalAttempts:         &intervalAttempts,
 		SLAEligible:              cloneInt64Ptr(live.SLAEligible),
 		SLAMissed:                cloneInt64Ptr(live.SLAMissed),
+		NotTimed:                 live.NotTimed,
+		NotTimedErrors:           live.NotTimedErrors,
+		PercentileQuality:        notTimedQuality("", intervalAttempts, live.NotTimed),
 		P50Ms:                    live.P50Ms,
 		P90Ms:                    live.P90Ms,
 		P95Ms:                    live.P95Ms,
@@ -778,7 +781,7 @@ func loadLevelDurationSketches(groups map[string]*GroupLiveMetrics) map[string]*
 		if metrics == nil {
 			continue
 		}
-		sketch := engine.DurationSketchForCount(metrics.DurationSketch, metrics.Transactions+metrics.Errors)
+		sketch := engine.DurationSketchForCount(metrics.DurationSketch, engine.TimedCount(metrics.Transactions+metrics.Errors, metrics.NotTimed))
 		if sketch == nil {
 			continue
 		}

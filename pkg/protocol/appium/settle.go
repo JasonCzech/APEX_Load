@@ -163,6 +163,10 @@ type stepTiming struct {
 	// readyBefore: the element the step waits for was there before it
 	// (xcuitest.go).
 	waitsOff, readyBefore bool
+	// readyUnknown: a look for that element before the command got no answer
+	// and none missed it, so it may have been there. The step is timed only
+	// when a look after the command is answered that the element is missing.
+	readyUnknown bool
 	// launch is what a launch step did (launch.go); nil for other steps.
 	launch *launchOutcome
 }
@@ -290,9 +294,9 @@ func (a *Appium) settle(ctx context.Context, action *protocol.Action, mode strin
 	if a.idleWaitIncluded(&timing) {
 		// The command itself may have waited for a still screen for longer
 		// than the step's wait.
-		margin := idleWaitReadyMargin
+		margin := idleWaitMargin
 		if mode == SettleStable {
-			margin = a.timing.stable + idleWaitStableMargin
+			margin += a.timing.stable
 		}
 		if needed := timing.answered.Add(margin); needed.After(deadline) {
 			deadline = needed

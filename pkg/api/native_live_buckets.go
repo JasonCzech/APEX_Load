@@ -26,6 +26,7 @@ func buildMergedNativeLiveEvidence(ctx context.Context, start time.Time, history
 	n := (q.EndSeconds - q.StartSeconds + q.BucketSeconds - 1) / q.BucketSeconds
 	type aggregate struct {
 		count, errors int64
+		notTimed      int64 // in count, in neither sum nor durations
 		sum           float64
 		durations     *engine.DurationDistributionMerge
 		invalid       bool
@@ -278,7 +279,9 @@ func buildMergedNativeLiveEvidence(ctx context.Context, start time.Time, history
 			if b.durations == nil {
 				b.durations = engine.NewDurationDistributionMerge()
 			}
-			if !b.durations.Add(m.Count, m.DurationDigest, m.DurationSketch) {
+			notTimed := nativeNotTimed(m)
+			timed := engine.TimedCount(m.Count, notTimed)
+			if timed > 0 && !b.durations.Add(timed, m.DurationDigest, m.DurationSketch) {
 				b.invalid = true
 				continue
 			}
@@ -287,7 +290,8 @@ func buildMergedNativeLiveEvidence(ctx context.Context, start time.Time, history
 			}
 			b.count += m.Count
 			b.errors += m.Errors
-			b.sum += m.Avg * float64(m.Count)
+			b.notTimed += notTimed
+			b.sum += m.Avg * float64(timed)
 		}
 	}
 	if publications > 0 && !supported {
@@ -305,7 +309,8 @@ func buildMergedNativeLiveEvidence(ctx context.Context, start time.Time, history
 	for _, name := range names {
 		series := NativeEvidenceSeries{Name: name, Unit: nativeMetricUnit(q)}
 		for i, b := range groups[name] {
-			if b.count > 0 && b.durations.Kind() == "" {
+			timed := engine.TimedCount(b.count, b.notTimed)
+			if timed > 0 && b.durations.Kind() == "" {
 				// Its sources' distributions do not merge into one: some
 				// carried only a sketch and others only a t-digest.
 				b.invalid = true
@@ -364,7 +369,10 @@ func buildMergedNativeLiveEvidence(ctx context.Context, start time.Time, history
 				p.samples = b.count
 			}
 			if b.count > 0 && !invalid[i] && !b.invalid && (!storage.IsNativeObservationRate(q.Metric) || coverage >= 1 && !rateUnsafe[i]) {
-				value := b.sum / float64(b.count)
+				value := 0.0
+				if timed > 0 {
+					value = b.sum / float64(timed)
+				}
 				switch q.Metric {
 				case "observation_rate", "error_observation_rate", "success_observation_rate":
 					value = *storage.NativeObservationRate(q.Metric, b.count, b.errors, to.Sub(from).Seconds())
@@ -386,7 +394,9 @@ func buildMergedNativeLiveEvidence(ctx context.Context, start time.Time, history
 				if math.IsNaN(value) || math.IsInf(value, 0) {
 					return out, errors.New("invalid merged value")
 				}
-				p.Value = &value
+				if timed > 0 || !nativeResponseTimeMetric(q.Metric) {
+					p.Value = &value
+				}
 				p.Count = b.count
 			}
 			if coverage < 1 || invalid[i] || b.invalid || counted && rateUnsafe[i] {

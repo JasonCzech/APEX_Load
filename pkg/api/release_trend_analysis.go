@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -62,8 +63,8 @@ type ReleaseTrendPoint struct {
 	CompletenessPct  float64   `json:"completeness_pct"`
 	SLABreached      bool      `json:"sla_breached"`
 	TelemetryStatus  string    `json:"telemetry_status,omitempty"`
-	// ResponseNotTimed is set when none of the run's successes was timed, so
-	// AvgResponseMs is the time its commands took and not a response time.
+	// ResponseNotTimed is set when none of the run's successes was timed:
+	// AvgResponseMs is then no response time and a reader shows "Not timed".
 	ResponseNotTimed bool `json:"response_not_timed,omitempty"`
 	// IdleWaitSteps counts the device step runs whose time may include the
 	// mobile driver's wait for the app to be still.
@@ -229,6 +230,33 @@ func comparableLLMTrendPoints(a, b ReleaseTrendPoint) bool {
 	return a.LLM != nil && b.LLM != nil && a.LLM.WorkloadDigest != "" && a.LLM.WorkloadDigest == b.LLM.WorkloadDigest
 }
 
+// trendResponsePair is the prior run and this run of a release trend.
+type trendResponsePair [2]ReleaseTrendPoint
+
+// noResponseTime reports a pair without two response times to compare.
+func (pair trendResponsePair) noResponseTime() bool {
+	return pair[0].noResponseTime() || pair[1].noResponseTime()
+}
+
+func (trend *RunArchiveReleaseTrendSummary) responsePair() trendResponsePair {
+	pair := trendResponsePair{1: trend.Current}
+	if trend.Baseline != nil {
+		pair[0] = *trend.Baseline
+	}
+	return pair
+}
+
+// averageLatencyLine is the average latency of the prior run and this run, and
+// the change when both have one.
+func (trend *RunArchiveReleaseTrendSummary) averageLatencyLine() string {
+	pair := trend.responsePair()
+	line := fmt.Sprintf("Avg latency: %s -> %s", reportResponseTime(pair[0], pair[0].AvgResponseMs, formatReportMs), reportResponseTime(pair[1], pair[1].AvgResponseMs, formatReportMs))
+	if pair.noResponseTime() {
+		return line
+	}
+	return line + fmt.Sprintf(" (%+.1f ms / %+.1f%%)", trend.Deltas.AvgResponseMsDelta, trend.Deltas.AvgResponsePctDelta)
+}
+
 // trendResponseNote says whether the average response time of a run is
 // judged against another run's, and why not, or what to know when it is.
 func trendResponseNote(prev, cur ReleaseTrendPoint) (note string, judged bool) {
@@ -258,7 +286,9 @@ func computeTrendDeltas(prev, cur ReleaseTrendPoint) *ReleaseTrendDeltas {
 		PeakTPSDelta:       cur.PeakTPS - prev.PeakTPS,
 		CompletenessDelta:  cur.CompletenessPct - prev.CompletenessPct,
 	}
-	if prev.AvgResponseMs > 0 {
+	if prev.ResponseNotTimed || cur.ResponseNotTimed {
+		deltas.AvgResponseMsDelta = 0
+	} else if prev.AvgResponseMs > 0 {
 		deltas.AvgResponsePctDelta = (cur.AvgResponseMs - prev.AvgResponseMs) / prev.AvgResponseMs * 100
 	}
 	if comparableLLMTrendPoints(prev, cur) {

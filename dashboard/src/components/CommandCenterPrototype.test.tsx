@@ -437,6 +437,32 @@ describe('CommandCenterPrototype', () => {
     expect(aggregated.p99).toBe(610)
   })
 
+  it('leaves rows that were not timed out of the response times it rebuilds', () => {
+    const referenceData = ['12:00:01', '12:00:02'].map(time => ({ time, timestampMs: Date.parse(`2026-06-08T${time}Z`), vusers: 1, tps: 1, avgMs: 777, errorPct: 0, p50: 777, p90: 777, p95: 777, p99: 777 }) as MetricsHistoryPoint)
+    const groups = [commandGroup('Wikipedia', 10)]
+    const untimed = (timestamp: string) => ({ ...archiveTransaction(timestamp, 'Wikipedia', 7770, true), property_dimensions: { device_transition: 'not_timed' } })
+    const scoped = buildSelectedGroupChartHistoryFromTransactions(referenceData, [
+      untimed('2026-06-08T12:00:00.300Z'), archiveTransaction('2026-06-08T12:00:00.400Z', 'Wikipedia', 300, true), untimed('2026-06-08T12:00:01.300Z'),
+    ], groups, groups)
+    expect(scoped[0]).toMatchObject({ tps: 2, avgMs: 300, p50: 300, p99: 300, Wikipedia_transactions: 2, Wikipedia_avgMs: 300, [transactionChartSeriesKey('GET /', 'avgMs')]: 300 })
+    expect(scoped[1]).toMatchObject({ tps: 1, avgMs: null, p50: null, p95: null, p99: null, Wikipedia_transactions: 1, Wikipedia_avgMs: null })
+    expect(scoped[1]).not.toHaveProperty(transactionChartSeriesKey('GET /', 'avgMs'))
+  })
+
+  it('weighs selected groups by their timed attempts, and never shows the run for a group without one', () => {
+    const point = {
+      time: '12:00:01', timestampMs: 1, vusers: 2, tps: 9, avgMs: 777, errorPct: 0, p50: 777, p90: 777, p95: 777, p99: 777,
+      A_transactions: 10, A_errors: 0, A_notTimed: 9, A_avgMs: 100, A_p95: 100, B_transactions: 1, B_errors: 0, B_avgMs: 300, B_p95: 300,
+      C_transactions: 5, C_errors: 0, C_notTimed: 5, C_avgMs: Number.NaN, C_p95: Number.NaN,
+    } as MetricsHistoryPoint
+    const names = (...list: string[]) => list.map(name => commandGroup(name, 1))
+    expect(selectedGroupLoadImpactData([point], names('A', 'B', 'C'))[0]).toMatchObject({ avgMs: 200, p95: 200 })
+    expect(selectedGroupLoadImpactData([point], names('C'))[0]).toMatchObject({ avgMs: null, p50: null, p95: null, p99: null })
+    // Partly timed, but the server could not work out its figures.
+    const unknown = { ...point, C_transactions: 8 } as MetricsHistoryPoint
+    expect(selectedGroupLoadImpactData([unknown], names('C'))[0]).toMatchObject({ avgMs: null, p50: null, p95: null, p99: null })
+  })
+
   it('rebuilds selected historical group chart history from archive transactions', () => {
     const referenceData: MetricsHistoryPoint[] = [{
       time: '12:00:01',

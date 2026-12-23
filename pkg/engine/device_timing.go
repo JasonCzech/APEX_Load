@@ -48,6 +48,16 @@ func (vu *VUser) noteProtocolTiming(result *protocol.Result, counted *stepDevice
 	if protocol.DeviceStepMark(result.ProtocolEvidence, protocol.DeviceStepReadyBeforeTapKey) {
 		result.DeviceNotTimed, result.DeviceTransition = true, false
 	}
+	if protocol.DeviceStepMark(result.ProtocolEvidence, protocol.DeviceStepIdleWaitIncludedKey) {
+		// The spans around the step hold every attempt's time, so a later
+		// attempt without the wait takes nothing back.
+		result.DeviceIdleWait, vu.iterationIdleWait = true, true
+		for _, state := range vu.sourceTransactions {
+			if state != nil && state.stoppedAt.IsZero() {
+				state.deviceIdleWait = true
+			}
+		}
+	}
 	// A launch is counted as a launch, never also as a transition.
 	next := stepDeviceCount{launch: result.DeviceLaunch, transition: result.DeviceLaunch == "" && result.DeviceTransition, notTimed: result.DeviceNotTimed}
 	if next == *counted {
@@ -109,6 +119,20 @@ func applyTransactionDeviceSteps(source *protocol.Result, state *sourceTransacti
 	source.DeviceTransitions = state.deviceTransitions
 	source.DeviceLaunches, source.DeviceLaunch = state.launchTag()
 	source.DeviceNotTimed = state.deviceNotTimed > 0
+	source.DeviceIdleWait = state.deviceIdleWait
+}
+
+// markTransactionIdleWait puts DeviceIdleWaitEvidence on a transaction row
+// that holds a step whose time may include the driver's idle wait: a fixed
+// engine-owned flag, set whatever evidence the run publishes.
+func (vu *VUser) markTransactionIdleWait(tx *protocol.Result) {
+	if !tx.DeviceIdleWait && !(vu.endingIteration && vu.iterationIdleWait) {
+		return
+	}
+	if tx.ProtocolEvidence == nil {
+		tx.ProtocolEvidence = make(map[string]any, 1)
+	}
+	tx.ProtocolEvidence[protocol.DeviceIdleWaitEvidence] = true
 }
 
 // withDeviceTransition adds the engine's device dimensions to a row's

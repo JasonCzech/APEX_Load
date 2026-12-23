@@ -69,7 +69,8 @@ export function compareScoreboardRows(a: ScoreboardItem, b: ScoreboardItem, key:
   const left = sortValue(a, key)
   const right = sortValue(b, key)
   const factor = dir === 'asc' ? 1 : -1
-  if (typeof left === 'number' && typeof right === 'number') return factor * (left - right)
+  // A time that is unknown (no attempt was timed) sorts as a missing one does.
+  if (typeof left === 'number' && typeof right === 'number') return factor * ((Number.isNaN(left) ? -1 : left) - (Number.isNaN(right) ? -1 : right))
   return factor * String(left).localeCompare(String(right))
 }
 

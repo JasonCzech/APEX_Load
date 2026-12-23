@@ -474,7 +474,7 @@ type SLAComplianceRow struct {
 	PercentileQuality string `json:"percentile_quality,omitempty"`
 	// NotTimed counts the transaction's samples holding a device step whose
 	// screen was already there before its command. They are in Volume and
-	// ErrorPct, and in the times above only when no sample was timed.
+	// ErrorPct, and in none of the times above.
 	NotTimed int64 `json:"not_timed,omitempty"`
 	// LatencyNotTimed is true when no success was timed, so P95Ms meets or misses nothing.
 	LatencyNotTimed bool `json:"latency_not_timed,omitempty"`

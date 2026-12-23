@@ -1152,6 +1152,11 @@ func cloneOperationalTestProjectionLocked(test *ManagedTest) *ManagedTest {
 			P95Ms:        test.LiveMetrics.P95Ms,
 			P99Ms:        test.LiveMetrics.P99Ms,
 		}
+		if test.LiveMetrics.NotTimed > 0 {
+			projection.LiveMetrics.NotTimed = test.LiveMetrics.NotTimed
+			projection.LiveMetrics.NotTimedErrors = test.LiveMetrics.NotTimedErrors
+			projection.LiveMetrics.PercentileQuality = test.LiveMetrics.PercentileQuality
+		}
 		projection.LiveMetrics.ObservationValidUntil = cloneTimePtr(test.LiveMetrics.ObservationValidUntil)
 		annotateLiveObservation(projection.LiveMetrics, test.Status, time.Now())
 	}

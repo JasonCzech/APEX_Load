@@ -406,6 +406,8 @@ type metricAccumulator struct {
 	dependencyTarget string
 	count            int64
 	errors           int64
+	notTimed         int64
+	notTimedErrors   int64
 	durationSumMs    float64
 	dnsSumMs         float64
 	connectSumMs     float64
@@ -715,6 +717,16 @@ func (a *metricAccumulator) add(tx TransactionMetric) {
 	}
 	mergeStableString(&a.dependencyType, tx.DependencyType)
 	mergeStableString(&a.dependencyTarget, tx.DependencyTarget)
+	a.bytesSent += tx.BytesSent
+	a.bytesReceived += tx.BytesReceived
+	if tx.NotTimed {
+		a.notTimed++
+		if !tx.Success {
+			a.notTimedErrors++
+		}
+		a.phaseObserved.NotTimed, a.phaseObserved.NotTimedErrors = a.notTimed, a.notTimedErrors
+		return
+	}
 	a.durationSumMs += tx.DurationMs
 	a.dnsSumMs += tx.DNSMs
 	a.connectSumMs += tx.ConnectMs
@@ -722,8 +734,6 @@ func (a *metricAccumulator) add(tx TransactionMetric) {
 	a.ttfbSumMs += tx.TTFBMs
 	a.phaseObserved.ObserveMs(tx.DNSMs, tx.ConnectMs, tx.TLSMs, tx.TTFBMs, tx.DurationMs)
 	a.phases.ObserveMs(tx.DNSMs, tx.ConnectMs, tx.TLSMs, tx.TTFBMs, tx.DurationMs)
-	a.bytesSent += tx.BytesSent
-	a.bytesReceived += tx.BytesReceived
 	a.digest.Add(tx.DurationMs * float64(time.Millisecond))
 	a.sketch.Add(tx.DurationMs * float64(time.Millisecond))
 }
@@ -738,7 +748,8 @@ func (a *metricAccumulator) finalize(windowSec float64) *MetricAggregate {
 		phaseSketches = a.phases.Snapshot()
 	}
 	successes := a.count - a.errors
-	count := float64(a.count)
+	// The averages and percentiles are zero when no row was timed.
+	timed := float64(max(engine.TimedCount(a.count, a.notTimed), 1))
 	var slaEligible, slaMissed *int64
 	if a.slaActive && a.name != metricOverflowSeries {
 		eligible := a.slaEligible
@@ -752,15 +763,17 @@ func (a *metricAccumulator) finalize(windowSec float64) *MetricAggregate {
 		DependencyTarget: a.dependencyTarget,
 		Count:            a.count,
 		Errors:           a.errors,
-		AvgMs:            a.durationSumMs / count,
+		NotTimed:         a.notTimed,
+		NotTimedErrors:   a.notTimedErrors,
+		AvgMs:            a.durationSumMs / timed,
 		P50Ms:            a.sketch.Quantile(0.50) / float64(time.Millisecond),
 		P90Ms:            a.sketch.Quantile(0.90) / float64(time.Millisecond),
 		P95Ms:            a.sketch.Quantile(0.95) / float64(time.Millisecond),
 		P99Ms:            a.sketch.Quantile(0.99) / float64(time.Millisecond),
-		AvgDNSMs:         a.dnsSumMs / count,
-		AvgConnectMs:     a.connectSumMs / count,
-		AvgTLSMs:         a.tlsSumMs / count,
-		AvgTTFBMs:        a.ttfbSumMs / count,
+		AvgDNSMs:         a.dnsSumMs / timed,
+		AvgConnectMs:     a.connectSumMs / timed,
+		AvgTLSMs:         a.tlsSumMs / timed,
+		AvgTTFBMs:        a.ttfbSumMs / timed,
 		PhaseObserved:    a.phaseObserved.Clone(),
 		PhaseSketches:    phaseSketches,
 		BytesSent:        a.bytesSent,
@@ -883,6 +896,7 @@ func (b *transactionBuffer) RecordTransaction(result *protocol.Result) error {
 		SOAPOperation:    strings.TrimSpace(result.Extractions["soap_operation"]),
 		ServerTelemetry:  cloneServerTelemetry(result.ServerTelemetry),
 		Snapshot:         cloneErrorSnapshot(result.Snapshot),
+		NotTimed:         protocol.DeviceRowNotTimed(result.PropertyDimensions),
 	}
 	judging := b.slaJudge != nil && b.slaJudge.HasActiveTarget()
 	txSLAActive := false
@@ -2449,11 +2463,11 @@ func (s *Service) recordMetricsBatch(testID string, writer *archiveRecorder, bat
 	if batch.GetStats() != nil {
 		_ = writer.RecordResourceSampleWithCoScheduled(time.UnixMilli(batch.TimestampUnixMs), int64(batch.GetStats().GetActiveVusers()), resourcesFromGeneratorStats(generatorStatsFromProto(batch.GetStats())), s.activeAssignedRunCount())
 	}
-	totalErrors, totalSuccess, totalDuration := archiveTotalsFromBatch(batch)
+	totals := archiveTotalsFromBatch(batch)
+	totalErrors, totalSuccess := totals.errors, totals.successes
 	avgResponse := 0.0
-	totalAttempts := totalSuccess + totalErrors
-	if totalAttempts > 0 {
-		avgResponse = totalDuration / float64(totalAttempts)
+	if timed := engine.TimedCount(totalSuccess+totalErrors, totals.notTimed); timed > 0 {
+		avgResponse = totals.durationMs / float64(timed)
 	}
 	summary := archiveIntervalSummary{
 		JavaHTTP:            archiveJavaHTTPFromBatch(batch),
@@ -2469,6 +2483,8 @@ func (s *Service) recordMetricsBatch(testID string, writer *archiveRecorder, bat
 		ErrorPct:            errorPct(totalErrors, totalSuccess+totalErrors),
 		TotalTx:             totalSuccess,
 		TotalErrors:         totalErrors,
+		NotTimed:            totals.notTimed,
+		NotTimedErrors:      totals.notTimedErrors,
 		SLAEligible:         archiveSLACountFromBatch(batch, true),
 		SLAMissed:           archiveSLACountFromBatch(batch, false),
 		P50Ms:               quantileFromMetricAggregate(batch.FleetMetrics, batch.Transactions, 0.50),
@@ -2516,6 +2532,10 @@ func archiveSummaryGroupsFromBatch(batch *pb.MetricsBatch) map[string]*archiveGr
 				out.Transactions = 0
 			}
 			out.Errors = aggregate.Errors
+			out.NotTimed, out.NotTimedErrors = aggregate.NotTimed, aggregate.NotTimedErrors
+			if aggregate.timed() == 0 {
+				out.PercentileQuality = "unavailable"
+			}
 			out.TPS = aggregate.TPS
 			if out.TPS <= 0 && out.Transactions > 0 {
 				out.TPS = float64(out.Transactions) / windowSeconds
@@ -3049,6 +3069,7 @@ func (s *Service) metricsBatchForMetrics(testID string, executionGeneration uint
 			SoapOperation:    tx.SOAPOperation,
 			ServerTelemetry:  protoServerTelemetry,
 			SnapshotJson:     snapshotJSON(tx.Snapshot),
+			NotTimed:         tx.NotTimed,
 		})
 	}
 	var protoTelemetry *pb.MetricsBatchTelemetry
@@ -4053,6 +4074,8 @@ func engineActionMetricsToAggregates(values map[string]*engine.ActionMetrics) []
 			DependencyTarget: metrics.DependencyTarget,
 			Count:            metrics.Count,
 			Errors:           metrics.Errors,
+			NotTimed:         metrics.NotTimed,
+			NotTimedErrors:   metrics.NotTimedErrors,
 			AvgMs:            float64(metrics.AvgDuration.Microseconds()) / 1000.0,
 			P50Ms:            float64(metrics.P50.Microseconds()) / 1000.0,
 			P90Ms:            float64(metrics.P90.Microseconds()) / 1000.0,
@@ -4395,26 +4418,28 @@ func mergeMetricAggregates(values []MetricAggregate) *MetricAggregate {
 		}
 		mergeStableString(&out.DependencyType, value.DependencyType)
 		mergeStableString(&out.DependencyTarget, value.DependencyTarget)
-		count := float64(value.Count)
+		timed := float64(value.timed())
 		out.Count += value.Count
 		out.Errors += value.Errors
+		out.NotTimed += value.NotTimed
+		out.NotTimedErrors += value.NotTimedErrors
 		engine.MergeLLMSummary(&out.LLM, value.LLM)
 		protocol.MergeJavaHTTPSummary(&out.JavaHTTP, javaHTTPSummaryForCount(value.JavaHTTP, value.Count))
 		protocol.MergeMessagingSummary(&out.Messaging, value.Messaging)
-		weightedAvgMs += value.AvgMs * count
-		weightedDNSMs += value.AvgDNSMs * count
-		weightedConnectMs += value.AvgConnectMs * count
-		weightedTLSMs += value.AvgTLSMs * count
-		weightedTTFBMs += value.AvgTTFBMs * count
+		weightedAvgMs += value.AvgMs * timed
+		weightedDNSMs += value.AvgDNSMs * timed
+		weightedConnectMs += value.AvgConnectMs * timed
+		weightedTLSMs += value.AvgTLSMs * timed
+		weightedTTFBMs += value.AvgTTFBMs * timed
 		phaseObserved.Add(value.PhaseObserved, value.Count)
-		phaseSketches.Add(value.PhaseSketches, value.Count)
+		phaseSketches.Add(value.PhaseSketches, value.timed())
 		out.BytesSent += value.BytesSent
 		out.BytesReceived += value.BytesReceived
 		if hasByteEvidence {
 			protocol.MergeIntervalByteEvidence(&out.ByteEvidence, &out.ByteSamples, &measuredBytesSent, &measuredBytesReceived, value.Count, value.ByteEvidence, value.ByteSamples, value.BytesSent, value.BytesReceived)
 		}
 		out.TPS += value.TPS
-		durations.Add(value.Count, value.DurationDigest, value.DurationSketch)
+		durations.Add(value.timed(), value.DurationDigest, value.DurationSketch)
 	}
 	if out.Count == 0 {
 		return nil
@@ -4442,7 +4467,7 @@ func mergeMetricAggregates(values []MetricAggregate) *MetricAggregate {
 	if out.Messaging != nil {
 		out.MessagingVersion = out.Messaging.EvidenceVersion()
 	}
-	divisor := float64(out.Count)
+	divisor := float64(max(out.timed(), 1))
 	out.AvgMs = weightedAvgMs / divisor
 	out.AvgDNSMs = weightedDNSMs / divisor
 	out.AvgConnectMs = weightedConnectMs / divisor
@@ -4451,7 +4476,7 @@ func mergeMetricAggregates(values []MetricAggregate) *MetricAggregate {
 	out.PhaseObserved = phaseObserved.Result()
 	out.PhaseSketches = phaseSketches.Result()
 	// Sketches merge exactly and are preferred; t-digests serve older peers.
-	if durations.Kind() != "" && durations.Count() == out.Count {
+	if durations.Kind() != "" && durations.Count() == out.timed() {
 		out.DurationDigest, out.DurationSketch = durations.Snapshots()
 		out.P50Ms = durations.Quantile(0.50) / float64(time.Millisecond)
 		out.P90Ms = durations.Quantile(0.90) / float64(time.Millisecond)
@@ -4475,7 +4500,7 @@ func fallbackMergedPercentiles(values []MetricAggregate) (float64, float64, floa
 	}
 	total := int64(0)
 	for _, value := range values {
-		total += value.Count
+		total += value.timed()
 	}
 	if total == 0 {
 		return 0, 0, 0, 0
@@ -4483,7 +4508,7 @@ func fallbackMergedPercentiles(values []MetricAggregate) (float64, float64, floa
 	weighted := func(pick func(MetricAggregate) float64) float64 {
 		sum := 0.0
 		for _, value := range values {
-			sum += pick(value) * float64(value.Count)
+			sum += pick(value) * float64(value.timed())
 		}
 		return sum / float64(total)
 	}
@@ -4627,27 +4652,43 @@ func findGroupTransactionMetrics(groups []GroupMetric, name string) []MetricAggr
 	return nil
 }
 
-func archiveTotalsFromBatch(batch *pb.MetricsBatch) (errors int64, successes int64, totalDurationMs float64) {
+// archiveBatchTotals are a window's transactions: durationMs sums the timed
+// ones, which leave out notTimed.
+type archiveBatchTotals struct {
+	errors, successes, notTimed, notTimedErrors int64
+	durationMs                                  float64
+}
+
+func archiveTotalsFromBatch(batch *pb.MetricsBatch) archiveBatchTotals {
+	var totals archiveBatchTotals
 	if aggregate := metricAggregateFromProto(batch.GetFleetMetrics()); aggregate != nil && aggregate.Count > 0 {
-		errors = aggregate.Errors
-		successes = aggregate.Count - aggregate.Errors
-		totalDurationMs = aggregate.AvgMs * float64(aggregate.Count)
-		return errors, successes, totalDurationMs
+		totals.errors = aggregate.Errors
+		totals.successes = aggregate.Count - aggregate.Errors
+		totals.notTimed, totals.notTimedErrors = aggregate.NotTimed, aggregate.NotTimedErrors
+		totals.durationMs = aggregate.AvgMs * float64(aggregate.timed())
+		return totals
 	}
 	for _, tx := range batch.GetTransactions() {
-		totalDurationMs += tx.GetDurationMs()
 		if tx.GetSuccess() {
-			successes++
+			totals.successes++
 		} else {
-			errors++
+			totals.errors++
 		}
+		if tx.GetNotTimed() {
+			totals.notTimed++
+			if !tx.GetSuccess() {
+				totals.notTimedErrors++
+			}
+			continue
+		}
+		totals.durationMs += tx.GetDurationMs()
 	}
-	return errors, successes, totalDurationMs
+	return totals
 }
 
 func quantileFromMetricAggregate(aggregate *pb.MetricAggregate, transactions []*pb.TransactionMetric, percentile float64) float64 {
 	if aggregate != nil {
-		if sketch := engine.DurationSketchForCount(durationSketchSnapshotFromProto(aggregate.GetDurationSketch()), aggregate.GetCount()); sketch != nil {
+		if sketch := engine.DurationSketchForCount(durationSketchSnapshotFromProto(aggregate.GetDurationSketch()), engine.TimedCount(aggregate.GetCount(), aggregate.GetNotTimed())); sketch != nil {
 			return sketch.Quantile(percentile) / float64(time.Millisecond)
 		}
 	}
@@ -4656,6 +4697,9 @@ func quantileFromMetricAggregate(aggregate *pb.MetricAggregate, transactions []*
 	}
 	durations := make([]float64, 0, len(transactions))
 	for _, tx := range transactions {
+		if tx.GetNotTimed() {
+			continue
+		}
 		durations = append(durations, tx.GetDurationMs())
 	}
 	return percentileValue(durations, percentile)

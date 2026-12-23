@@ -6727,6 +6727,7 @@ export interface operations {
               "group"?: string;
               "kind"?: string;
               "name"?: string;
+              "not_timed"?: number;
               "observed_duration_seconds"?: number;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -8138,6 +8139,7 @@ export interface operations {
               "max_response_ms"?: number;
               "max_throughput_gap_pct"?: number;
               "min_response_ms"?: number;
+              "not_timed"?: number;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -8451,6 +8453,7 @@ export interface operations {
               "knee_marginal_throughput"?: (number) | null;
               "median_marginal_throughput"?: (number) | null;
               "points"?: Array<{
+                "not_timed"?: boolean;
                 "p95_group"?: string;
                 "p95_ms"?: number;
                 "partial"?: boolean;
@@ -8582,6 +8585,7 @@ export interface operations {
                 "version"?: number;
               }) | null;
               "error_pct"?: number;
+              "not_timed"?: number;
               "p95_ms"?: number;
               "percentile_quality"?: string;
               "sample_window_seconds"?: number;
@@ -50091,6 +50095,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -50131,6 +50137,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -50947,6 +50955,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -51343,6 +51353,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -51391,6 +51403,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -51522,6 +51536,8 @@ export interface operations {
                   "goal_window_target_tps"?: number;
                   "goal_window_tps"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -51834,6 +51850,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -51861,6 +51879,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -51896,6 +51916,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -51991,6 +52013,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -52231,6 +52255,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -60554,6 +60580,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -60565,6 +60593,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -60940,6 +60970,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -60951,6 +60983,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -62179,6 +62213,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -62227,6 +62263,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -62358,6 +62396,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -62821,6 +62861,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -62848,6 +62890,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -62913,6 +62957,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -63008,6 +63054,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -63271,6 +63319,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -63424,6 +63474,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -63435,6 +63487,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -63826,6 +63880,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -63837,6 +63893,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -64422,6 +64480,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -65012,6 +65072,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -65023,6 +65085,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -65385,6 +65449,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -65450,6 +65516,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -65461,6 +65529,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -65891,6 +65961,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -65902,6 +65974,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -66560,6 +66634,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -66571,6 +66647,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -83100,6 +83178,7 @@ export interface operations {
                 "latency"?: (Record<string, unknown>) | null;
                 "load_label": string;
                 "load_level_id": string;
+                "not_timed"?: number;
                 "observed_seconds": number;
                 "run_count": number;
                 "run_ids": Array<string>;
@@ -83127,6 +83206,7 @@ export interface operations {
                 "latency"?: (Record<string, unknown>) | null;
                 "load_label": string;
                 "load_level_id": string;
+                "not_timed"?: number;
                 "observed_seconds": number;
                 "run_count": number;
                 "run_ids": Array<string>;
@@ -90174,6 +90254,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -90222,6 +90304,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -90353,6 +90437,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -90816,6 +90902,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -90843,6 +90931,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -90908,6 +90998,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -91003,6 +91095,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -91266,6 +91360,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -91399,6 +91495,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -91410,6 +91508,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -91801,6 +91901,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -91812,6 +91914,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -92397,6 +92501,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -92987,6 +93093,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -92998,6 +93106,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -93360,6 +93470,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -93425,6 +93537,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -93436,6 +93550,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -93866,6 +93982,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -93877,6 +93995,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -94535,6 +94655,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -94546,6 +94668,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -97773,6 +97897,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -97813,6 +97939,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -98629,6 +98757,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -99025,6 +99155,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -99073,6 +99205,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -99204,6 +99338,8 @@ export interface operations {
                   "goal_window_target_tps"?: number;
                   "goal_window_tps"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -99516,6 +99652,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -99543,6 +99681,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -99578,6 +99718,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -99673,6 +99815,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -99913,6 +100057,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -102300,6 +102446,7 @@ export interface operations {
                 "group"?: string;
                 "is_other"?: boolean;
                 "name": string;
+                "not_timed"?: number;
                 "over_sla_count"?: (number) | null;
                 "p50_ms"?: (number) | null;
                 "p95_ms"?: (number) | null;
@@ -102309,6 +102456,7 @@ export interface operations {
             "incomplete"?: boolean;
             "intervals": number;
             "name"?: string;
+            "not_timed"?: number;
             "over_sla_count"?: (number) | null;
             "percentile_curve": Array<{
               "ms": number;
@@ -111489,6 +111637,7 @@ export interface operations {
               "group": string;
               "kind"?: string;
               "name": string;
+              "not_timed"?: number;
               "observed_duration_seconds": number;
               "p50_ms": number;
               "p90_ms": number;
@@ -114097,6 +114246,7 @@ export interface operations {
               "max_response_ms": number;
               "max_throughput_gap_pct"?: number;
               "min_response_ms": number;
+              "not_timed"?: number;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -114533,6 +114683,7 @@ export interface operations {
               "knee_marginal_throughput"?: (number) | null;
               "median_marginal_throughput"?: (number) | null;
               "points": Array<{
+                "not_timed"?: boolean;
                 "p95_group"?: string;
                 "p95_ms": number;
                 "partial"?: boolean;
@@ -114664,6 +114815,7 @@ export interface operations {
                 "version": number;
               }) | null;
               "error_pct": number;
+              "not_timed"?: number;
               "p95_ms": number;
               "percentile_quality"?: string;
               "sample_window_seconds"?: number;
@@ -122979,6 +123131,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -122990,6 +123144,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -123365,6 +123521,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -123376,6 +123534,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -124604,6 +124764,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -124652,6 +124814,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -124783,6 +124947,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -125246,6 +125412,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -125273,6 +125441,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -125338,6 +125508,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -125433,6 +125605,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -125696,6 +125870,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -125849,6 +126025,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -125860,6 +126038,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -126251,6 +126431,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -126262,6 +126444,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -126847,6 +127031,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -127437,6 +127623,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -127448,6 +127636,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -127810,6 +128000,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -127875,6 +128067,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -127886,6 +128080,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -128316,6 +128512,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -128327,6 +128525,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -128985,6 +129185,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -128996,6 +129198,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -137721,6 +137925,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -137761,6 +137967,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -138577,6 +138785,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -138973,6 +139183,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -139021,6 +139233,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -139152,6 +139366,8 @@ export interface operations {
                   "goal_window_target_tps"?: number;
                   "goal_window_tps"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -139464,6 +139680,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -139491,6 +139709,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -139526,6 +139746,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -139621,6 +139843,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -139861,6 +140085,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -156976,6 +157202,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -156987,6 +157215,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -157362,6 +157592,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -157373,6 +157605,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -158601,6 +158835,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -158649,6 +158885,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -158780,6 +159018,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -159243,6 +159483,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -159270,6 +159512,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -159335,6 +159579,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -159430,6 +159676,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -159693,6 +159941,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -159846,6 +160096,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -159857,6 +160109,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -160248,6 +160502,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -160259,6 +160515,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -160844,6 +161102,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -161434,6 +161694,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -161445,6 +161707,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -161807,6 +162071,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -161872,6 +162138,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -161883,6 +162151,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -162313,6 +162583,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -162324,6 +162596,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -162982,6 +163256,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -162993,6 +163269,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -180845,6 +181123,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -180885,6 +181165,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -181701,6 +181983,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -182097,6 +182381,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -182145,6 +182431,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -182276,6 +182564,8 @@ export interface operations {
                   "goal_window_target_tps"?: number;
                   "goal_window_tps"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -182588,6 +182878,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -182615,6 +182907,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -182650,6 +182944,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -182745,6 +183041,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -182985,6 +183283,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -183895,6 +184195,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -183935,6 +184237,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -184751,6 +185055,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -185147,6 +185453,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -185195,6 +185503,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -185326,6 +185636,8 @@ export interface operations {
                   "goal_window_target_tps"?: number;
                   "goal_window_tps"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -185638,6 +185950,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -185665,6 +185979,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -185700,6 +186016,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -185795,6 +186113,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -186035,6 +186355,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -186945,6 +187267,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -186985,6 +187309,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -187801,6 +188127,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -188197,6 +188525,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -188245,6 +188575,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -188376,6 +188708,8 @@ export interface operations {
                   "goal_window_target_tps"?: number;
                   "goal_window_tps"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -188688,6 +189022,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -188715,6 +189051,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -188750,6 +189088,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -188845,6 +189185,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -189085,6 +189427,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -189995,6 +190339,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -190035,6 +190381,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -190851,6 +191199,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -191247,6 +191597,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -191295,6 +191647,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -191426,6 +191780,8 @@ export interface operations {
                   "goal_window_target_tps"?: number;
                   "goal_window_tps"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -191738,6 +192094,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -191765,6 +192123,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -191800,6 +192160,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -191895,6 +192257,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -192135,6 +192499,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -193045,6 +193411,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -193085,6 +193453,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -193901,6 +194271,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -194297,6 +194669,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -194345,6 +194719,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -194476,6 +194852,8 @@ export interface operations {
                   "goal_window_target_tps"?: number;
                   "goal_window_tps"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -194788,6 +195166,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -194815,6 +195195,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -194850,6 +195232,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -194945,6 +195329,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -195185,6 +195571,8 @@ export interface operations {
                   "last_error_message"?: string;
                   "last_status_code"?: number;
                   "name": string;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "p50_ms": number;
                   "p90_ms": number;
                   "p95_ms"?: number;
@@ -199272,6 +199660,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -199283,6 +199673,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -199658,6 +200050,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -199669,6 +200063,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -200897,6 +201293,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -200945,6 +201343,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -201076,6 +201476,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -201539,6 +201941,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -201566,6 +201970,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -201631,6 +202037,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -201726,6 +202134,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -201989,6 +202399,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -202142,6 +202554,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -202153,6 +202567,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -202544,6 +202960,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -202555,6 +202973,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -203140,6 +203560,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -203730,6 +204152,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -203741,6 +204165,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -204103,6 +204529,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -204168,6 +204596,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -204179,6 +204609,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -204609,6 +205041,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -204620,6 +205054,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -205278,6 +205714,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -205289,6 +205727,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -241599,6 +242039,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -241610,6 +242052,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -241985,6 +242429,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -241996,6 +242442,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -243224,6 +243672,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -243272,6 +243722,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -243403,6 +243855,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -243866,6 +244320,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -243893,6 +244349,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -243958,6 +244416,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -244053,6 +244513,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -244316,6 +244778,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -244469,6 +244933,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -244480,6 +244946,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -244871,6 +245339,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -244882,6 +245352,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -245467,6 +245939,8 @@ export interface operations {
                 "goal_window_target_tps"?: number;
                 "goal_window_tps"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -246057,6 +246531,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -246068,6 +246544,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -246430,6 +246908,8 @@ export interface operations {
                 "no_ttfb"?: number;
                 "no_ttfb_remainder_ms"?: number;
                 "no_ttfb_setup_ms"?: number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "tls": number;
               }) | null;
               "phase_percentiles"?: ({
@@ -246495,6 +246975,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -246506,6 +246988,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -246936,6 +247420,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -246947,6 +247433,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({
@@ -247605,6 +248093,8 @@ export interface operations {
                 "last_error_message"?: string;
                 "last_status_code"?: number;
                 "name": string;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "p50_ms": number;
                 "p90_ms": number;
                 "p95_ms"?: number;
@@ -247616,6 +248106,8 @@ export interface operations {
                   "no_ttfb"?: number;
                   "no_ttfb_remainder_ms"?: number;
                   "no_ttfb_setup_ms"?: number;
+                  "not_timed"?: number;
+                  "not_timed_errors"?: number;
                   "tls": number;
                 }) | null;
                 "phase_percentiles"?: ({

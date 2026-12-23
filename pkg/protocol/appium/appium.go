@@ -535,7 +535,12 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		// Put the idle wait back before the step's wall time is taken, so
 		// that round trip is overhead like the rest.
 		timing.finish(err)
-		if err == nil {
+		if err == nil && timing.readyUnknown && outcome.firstLook {
+			// No look, before the command or after it, missed the element:
+			// nothing shows that the screen changed.
+			timing.readyBefore = true
+			a.applyNotTimed(result, timing, time.Since(start))
+		} else if err == nil {
 			a.applySettledTiming(result, mode, timing, outcome, time.Since(start))
 			if timing.launch != nil {
 				timing.launch.readyAt = outcome.at

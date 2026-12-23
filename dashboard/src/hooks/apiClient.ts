@@ -1,6 +1,7 @@
 import { isWailsLocation } from "../desktop/desktopBridge";
 import { readStoredString, writeStoredString } from "../utils/browserStorage";
 import { reportClientError } from "../utils/clientErrorReporting";
+import { parseServerJSON } from "../utils/responseTime";
 
 const DEFAULT_LOCAL_API_ORIGIN = "http://127.0.0.1:8080";
 export const DEV_VIEW_STORAGE_KEY = "apexload.devViewMode";
@@ -348,7 +349,7 @@ async function parseJsonResponse(res: Response, maxBytes?: number): Promise<unkn
     return undefined;
   }
   if (contentType.includes("application/json")) {
-    return JSON.parse(text) as unknown;
+    return parseServerJSON(text);
   }
   const snippet = text.trim().slice(0, 180);
   const isHTML =

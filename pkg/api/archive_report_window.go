@@ -546,8 +546,9 @@ func buildScopedRunArchiveReport(ctx context.Context, record *storage.RunArchive
 	manifest := base.Manifest
 	hasDistributions := manifest != nil && strings.TrimSpace(manifest.IntervalDistributionsFile) != "" && len(matcher.allSummaries) > 0
 	if base.MetricPopulations["transaction"].NotTimed > 0 || base.MetricPopulations["action"].NotTimed > 0 {
-		// The interval distributions hold every row's time; only the rows
-		// tell which were not timed.
+		// The rows tell per transaction and group how many were not timed;
+		// the interval distributions copied from the stored history do not
+		// always.
 		hasDistributions = false
 	}
 	var scoped *RunArchiveReport
@@ -625,6 +626,7 @@ func observeScopedSummaryPoint(out *RunArchiveReport, telemetrySummary *RunArchi
 		PercentileQuality:      summary.PercentileQuality,
 		TotalTx:                summary.TotalTx,
 		TotalErrors:            summary.TotalErrors,
+		NotTimed:               summary.NotTimed,
 		SLAEligible:            summarySLAEligible,
 		SLAMissed:              summarySLAMissed,
 		Transactions:           txSLAPoints,
@@ -950,7 +952,7 @@ func buildScopedRunArchiveReportFromSketches(ctx context.Context, record *storag
 	out.Overview.P90Ms = primary.P90Ms
 	out.Overview.P95Ms = primary.P95Ms
 	out.Overview.P99Ms = primary.P99Ms
-	out.Overview.PercentileQuality = primary.PercentileQuality
+	out.Overview.PercentileQuality, out.Overview.NotTimed = primary.PercentileQuality, primary.NotTimed
 
 	// Build scoped GroupBreakdown using base group-membership mappings.
 	if len(base.GroupBreakdown) > 0 {
@@ -1332,7 +1334,7 @@ func buildScopedRunArchiveReportFromRows(ctx context.Context, record *storage.Ru
 		out.Overview.P90Ms = times.P90Ms
 		out.Overview.P95Ms = times.P95Ms
 		out.Overview.P99Ms = times.P99Ms
-		out.Overview.PercentileQuality = times.PercentileQuality
+		out.Overview.PercentileQuality, out.Overview.NotTimed = times.PercentileQuality, times.NotTimed
 	}
 	for action, stats := range out.ByAction {
 		stats.PeakTPS = archiveActionPeakTPSFromBuckets(summaries, actionSummaryBuckets[action])

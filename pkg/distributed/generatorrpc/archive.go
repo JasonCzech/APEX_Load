@@ -262,33 +262,36 @@ type archiveResourceSample struct {
 }
 
 type archiveIntervalSummary struct {
-	JavaHTTP            *protocol.JavaHTTPActions                     `json:"java_http,omitempty"`
-	BrowserDocuments    *protocol.BrowserDocumentSummary              `json:"browser_documents,omitempty"`
-	MessagingProgress   *protocol.MessagingProgressSnapshot           `json:"messaging_progress,omitempty"`
-	Messaging           map[string]*protocol.MessagingSummary         `json:"messaging,omitempty"`
-	CompletedIterations int64                                         `json:"completed_iterations,omitempty"`
-	Timestamp           time.Time                                     `json:"timestamp"`
-	TestID              string                                        `json:"test_id"`
-	TestName            string                                        `json:"test_name"`
-	ActiveVUsers        int64                                         `json:"active_vusers"`
-	TPS                 float64                                       `json:"tps"`
-	AvgResponseMs       float64                                       `json:"avg_response_ms"`
-	ErrorPct            float64                                       `json:"error_pct"`
-	TotalTx             int64                                         `json:"total_transactions"`
-	TotalErrors         int64                                         `json:"total_errors"`
-	SLAEligible         *int64                                        `json:"sla_eligible,omitempty"`
-	SLAMissed           *int64                                        `json:"sla_missed,omitempty"`
-	P50Ms               float64                                       `json:"p50_ms"`
-	P90Ms               float64                                       `json:"p90_ms"`
-	P95Ms               float64                                       `json:"p95_ms"`
-	P99Ms               float64                                       `json:"p99_ms"`
-	DurationDigest      *engine.TDigestSnapshot                       `json:"duration_digest,omitempty"`
-	DurationSketch      *engine.DurationSketchSnapshot                `json:"duration_sketch,omitempty"`
-	Groups              map[string]*archiveGroupLiveMetrics           `json:"groups,omitempty"`
-	Transactions        map[string]*archiveIntervalTransactionMetrics `json:"transactions,omitempty"`
-	ByRegion            map[string]*archiveIntervalTransactionMetrics `json:"by_region,omitempty"`
-	Browser             *archiveBrowserLiveMetrics                    `json:"browser,omitempty"`
-	BrowserByDevice     map[string]*archiveBrowserDeviceMetric        `json:"browser_by_device,omitempty"`
+	JavaHTTP            *protocol.JavaHTTPActions             `json:"java_http,omitempty"`
+	BrowserDocuments    *protocol.BrowserDocumentSummary      `json:"browser_documents,omitempty"`
+	MessagingProgress   *protocol.MessagingProgressSnapshot   `json:"messaging_progress,omitempty"`
+	Messaging           map[string]*protocol.MessagingSummary `json:"messaging,omitempty"`
+	CompletedIterations int64                                 `json:"completed_iterations,omitempty"`
+	Timestamp           time.Time                             `json:"timestamp"`
+	TestID              string                                `json:"test_id"`
+	TestName            string                                `json:"test_name"`
+	ActiveVUsers        int64                                 `json:"active_vusers"`
+	TPS                 float64                               `json:"tps"`
+	AvgResponseMs       float64                               `json:"avg_response_ms"`
+	ErrorPct            float64                               `json:"error_pct"`
+	TotalTx             int64                                 `json:"total_transactions"`
+	TotalErrors         int64                                 `json:"total_errors"`
+	// NotTimed and NotTimedErrors carry api.IntervalSummaryRecord's keys.
+	NotTimed        int64                                         `json:"not_timed,omitempty"`
+	NotTimedErrors  int64                                         `json:"not_timed_errors,omitempty"`
+	SLAEligible     *int64                                        `json:"sla_eligible,omitempty"`
+	SLAMissed       *int64                                        `json:"sla_missed,omitempty"`
+	P50Ms           float64                                       `json:"p50_ms"`
+	P90Ms           float64                                       `json:"p90_ms"`
+	P95Ms           float64                                       `json:"p95_ms"`
+	P99Ms           float64                                       `json:"p99_ms"`
+	DurationDigest  *engine.TDigestSnapshot                       `json:"duration_digest,omitempty"`
+	DurationSketch  *engine.DurationSketchSnapshot                `json:"duration_sketch,omitempty"`
+	Groups          map[string]*archiveGroupLiveMetrics           `json:"groups,omitempty"`
+	Transactions    map[string]*archiveIntervalTransactionMetrics `json:"transactions,omitempty"`
+	ByRegion        map[string]*archiveIntervalTransactionMetrics `json:"by_region,omitempty"`
+	Browser         *archiveBrowserLiveMetrics                    `json:"browser,omitempty"`
+	BrowserByDevice map[string]*archiveBrowserDeviceMetric        `json:"browser_by_device,omitempty"`
 	// Device is the window's device observer summary, with the JSON key of
 	// api.IntervalSummaryRecord so distributed finalization merges it.
 	Device    *protocol.DeviceSummary `json:"device,omitempty"`
@@ -324,7 +327,7 @@ func (summary *archiveIntervalSummary) setNetworkPhases(aggregate *MetricAggrega
 	summary.AvgTTFBMs = aggregate.AvgTTFBMs
 	summary.PhaseObserved = aggregate.PhaseObserved.Clone()
 	summary.PhaseSketches = aggregate.PhaseSketches.Clone()
-	if server, download, noResponse, ok := summary.PhaseObserved.ResponseSplit(aggregate.Count, aggregate.AvgMs, aggregate.AvgDNSMs, aggregate.AvgConnectMs, aggregate.AvgTLSMs, aggregate.AvgTTFBMs); ok {
+	if server, download, noResponse, ok := summary.PhaseObserved.ResponseSplit(aggregate.timed(), aggregate.AvgMs, aggregate.AvgDNSMs, aggregate.AvgConnectMs, aggregate.AvgTLSMs, aggregate.AvgTTFBMs); ok {
 		summary.AvgServerMs, summary.AvgNoResponseMs = &server, &noResponse
 		summary.AvgWaitMs = download
 	} else if wait := aggregate.AvgMs - aggregate.AvgTTFBMs; wait > 0 {
@@ -340,6 +343,7 @@ type archiveIntervalTransactionMetrics struct {
 	TPS         float64 `json:"tps"`
 	Count       int64   `json:"count"`
 	Errors      int64   `json:"errors"`
+	NotTimed    int64   `json:"not_timed,omitempty"`
 	AvgMs       float64 `json:"avg_ms"`
 	SLAEligible *int64  `json:"sla_eligible,omitempty"`
 	SLAMissed   *int64  `json:"sla_missed,omitempty"`
@@ -403,6 +407,7 @@ func archiveSummaryTransactionsFromBatchWithVersion(values []*pb.MetricAggregate
 			TPS:         value.GetTps(),
 			Count:       value.GetCount(),
 			Errors:      value.GetErrors(),
+			NotTimed:    value.GetNotTimed(),
 			AvgMs:       value.GetAvgMs(),
 			SLAEligible: slaEligible,
 			SLAMissed:   slaMissed,
@@ -431,9 +436,11 @@ func mergeArchiveIntervalTransactionMetric(destination map[string]*archiveInterv
 		return
 	}
 	combinedCount := current.Count + incoming.Count
-	if combinedCount > 0 {
-		current.AvgMs = (current.AvgMs*float64(current.Count) + incoming.AvgMs*float64(incoming.Count)) / float64(combinedCount)
+	currentTimed, incomingTimed := engine.TimedCount(current.Count, current.NotTimed), engine.TimedCount(incoming.Count, incoming.NotTimed)
+	if currentTimed+incomingTimed > 0 {
+		current.AvgMs = (current.AvgMs*float64(currentTimed) + incoming.AvgMs*float64(incomingTimed)) / float64(currentTimed+incomingTimed)
 	}
+	current.NotTimed += incoming.NotTimed
 	current.Name = name
 	current.TPS += incoming.TPS
 	current.Count = combinedCount
@@ -497,6 +504,8 @@ type archiveGroupLiveMetrics struct {
 	VUsers            int     `json:"vusers"`
 	Transactions      int64   `json:"transactions"`
 	Errors            int64   `json:"errors"`
+	NotTimed          int64   `json:"not_timed,omitempty"`
+	NotTimedErrors    int64   `json:"not_timed_errors,omitempty"`
 	TPS               float64 `json:"tps"`
 	AvgResponseMs     float64 `json:"avg_response_ms"`
 	P50Ms             float64 `json:"p50_ms"`

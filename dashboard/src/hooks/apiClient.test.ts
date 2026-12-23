@@ -412,6 +412,18 @@ describe("dev preview API headers", () => {
     );
   });
 
+  it("makes response times unknown where no attempt was timed", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response('{"p95_ms":0,"not_timed":3,"percentile_quality":"unavailable","tps":2}', {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const body = await requestFromOrigin<{ p95_ms: number; tps: number }>("http://127.0.0.1:49152", "/tests/t/metrics");
+    expect(body.p95_ms).toBeNaN();
+    expect(body.tps).toBe(2);
+  });
+
   it("can send JSON requests to an alternate API origin", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response('{"ok":true}', {

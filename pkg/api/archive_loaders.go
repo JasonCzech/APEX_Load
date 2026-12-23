@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -584,7 +585,11 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		if !tx.Success {
 			metric.errors++
 		}
-		metric.totalDurationMs += tx.DurationMs
+		if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+			metric.notTimed++
+		} else {
+			metric.totalDurationMs += tx.DurationMs
+		}
 		if tx.BusinessTransaction {
 			if judge := slaJudges[strings.TrimSpace(tx.Group)]; judge != nil && judge.HasTargetForSample(tx.ActionName, tx.PropertyDimensions) {
 				metric.slaActive = true
@@ -621,7 +626,6 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 	addSummaryEvidence := func(buckets []archiveActionSummaryBucket, quantiles []*archiveQuantileAccumulator, index int, tx *TransactionEvent) {
 		bucket := &buckets[index]
 		bucket.transactions++
-		bucket.totalDurationMs += tx.DurationMs
 		if !tx.Success {
 			bucket.errors++
 		}
@@ -646,9 +650,15 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		if quantiles[index] == nil {
 			quantiles[index] = &archiveQuantileAccumulator{}
 		}
-		if !protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
-			quantiles[index].Add(tx.DurationMs)
+		if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+			bucket.notTimed++
+			if !tx.Success {
+				bucket.notTimedErrors++
+			}
+			return
 		}
+		bucket.totalDurationMs += tx.DurationMs
+		quantiles[index].Add(tx.DurationMs)
 	}
 	if err := forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
 		if !includeTransaction(tx) {
@@ -800,14 +810,17 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		}
 		if bucket.transactions > 0 {
 			record.TPS = float64(bucket.transactions) / windowSeconds
-			record.AvgResponseMs = bucket.totalDurationMs / float64(bucket.transactions)
+			record.NotTimed, record.NotTimedErrors = bucket.notTimed, bucket.notTimedErrors
+			if timed := engine.TimedCount(bucket.transactions, bucket.notTimed); timed > 0 {
+				record.AvgResponseMs = bucket.totalDurationMs / float64(timed)
+			}
 			record.ErrorPct = float64(bucket.errors) / float64(bucket.transactions) * 100
 			quantiles := durationQuantiles[index]
 			record.P50Ms = quantiles.Quantile(0.50)
 			record.P90Ms = quantiles.Quantile(0.90)
 			record.P95Ms = quantiles.Quantile(0.95)
 			record.P99Ms = quantiles.Quantile(0.99)
-			record.PercentileQuality = archivePercentileQualityRecomputed
+			record.PercentileQuality = notTimedQuality(archivePercentileQualityRecomputed, bucket.transactions, bucket.notTimed)
 		}
 		// The whole-test throughput target does not apply to a filtered subset;
 		// derive it from the selected groups' own targets and recompute the gap

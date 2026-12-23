@@ -1,8 +1,9 @@
 import { LiveMetrics, MetricsHistoryPoint } from '../types'
 import { resourceImpactHistoryValues } from './generatorImpact'
 import { routeLatencySeriesValuesForTarget } from './latencySeries'
-import { groupTransactionTpsSeriesKey, transactionChartSeriesKey } from './transactionChartSeries'
+import { groupTransactionTpsSeriesKey, transactionChartSeriesKey, transactionCountKey } from './transactionChartSeries'
 import { deviceHistoryValues } from './deviceHistorySeries'
+import { hasNoResponseTime } from '../utils/responseTime'
 
 export type { ExecutionChartSummary } from './testExecutionArchiveChartModel'
 
@@ -145,6 +146,7 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
     p90: roundedOrNull(metric.p90_ms),
     p95: roundedOrNull(metric.p95_ms),
     p99: roundedOrNull(metric.p99_ms),
+    ...(hasNoResponseTime(metric) ? { responseNotTimed: 1 } : {}),
     cpuProcess: rounded(metric.resources?.cpu_process_pct),
     cpuFree: rounded(metric.resources?.cpu_free_pct),
     memProcess: rounded(metric.resources?.mem_process_mb),
@@ -217,6 +219,7 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
       point[`${name}_vusers`] = groupMetric.vusers
       point[`${name}_transactions`] = groupMetric.transactions
       point[`${name}_errors`] = groupMetric.errors
+      if (groupMetric.not_timed) point[`${name}_notTimed`] = groupMetric.not_timed
       point[`${name}_targetTps`] = groupMetric.target_tps
       if (typeof groupMetric.attempted_tps === 'number' && groupMetric.attempted_tps > 0) point[`${name}_attemptedTps`] = groupMetric.attempted_tps
       point[`${name}_p50`] = roundedOptional(groupMetric.p50_ms)
@@ -234,6 +237,7 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
       if (!name) return
       point[transactionChartSeriesKey(name, 'tps')] = roundedOptional(transactionMetric.tps)
       point[transactionChartSeriesKey(name, 'avgMs')] = rounded(transactionMetric.avg_ms)
+      if (transactionMetric.not_timed) point[transactionCountKey(name, 'notTimed')] = transactionMetric.not_timed
       point[transactionChartSeriesKey(name, 'errorPct')] = transactionMetric.count > 0
         ? rounded(transactionMetric.errors / transactionMetric.count * 100, 100)
         : 0

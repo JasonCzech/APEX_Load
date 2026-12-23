@@ -3370,6 +3370,7 @@ func intervalSummaryRecordToLiveMetrics(record storage.IntervalSummaryRecord) *L
 		Latency:             networkLatencyRecordToLiveMetrics(record.Latency),
 	}
 	applyIntervalNetworkPhases(live, record.NetworkPhases)
+	restoreTransactionsNotTimed(live)
 	if len(record.LLM) > 0 {
 		var llm LiveLLMMetrics
 		if err := json.Unmarshal(record.LLM, &llm); err == nil {
@@ -3419,6 +3420,7 @@ func intervalTransactionRecordsToLiveMetrics(records map[string]*storage.Interva
 			SLAEligible: slaEligible,
 			SLAMissed:   slaMissed,
 			AvgMs:       record.AvgMs,
+			NotTimed:    record.NotTimed,
 		}
 	}
 	if len(transactions) == 0 {

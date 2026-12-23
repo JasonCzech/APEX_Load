@@ -147,7 +147,10 @@ func confluencePageBodyWithOptions(report *RunArchiveReport, reportURL, lightHTM
 	if report.Verdict != nil {
 		fmt.Fprintf(&b, "<p><strong>Verdict:</strong> %s — %s</p>", e(report.Verdict.Status), e(report.Verdict.Explanation))
 	}
-	fmt.Fprintf(&b, "<h2>Summary</h2><table><tbody><tr><th>Transactions</th><td>%d</td></tr><tr><th>Errors</th><td>%d</td></tr><tr><th>Error rate</th><td>%.2f%%</td></tr><tr><th>Average response</th><td>%.2f ms</td></tr><tr><th>p95 response</th><td>%.2f ms</td></tr><tr><th>Peak VUsers</th><td>%d</td></tr></tbody></table>", o.Transactions, o.Errors, o.ErrorPct, o.AvgResponseMs, o.P95Ms, o.PeakActiveVUsers)
+	twoDecimals := func(unit string) func(float64) string {
+		return func(value float64) string { return fmt.Sprintf("%.2f", value) + unit }
+	}
+	fmt.Fprintf(&b, "<h2>Summary</h2><table><tbody><tr><th>Transactions</th><td>%d</td></tr><tr><th>Errors</th><td>%d</td></tr><tr><th>Error rate</th><td>%.2f%%</td></tr><tr><th>Average response</th><td>%s</td></tr><tr><th>p95 response</th><td>%s</td></tr><tr><th>Peak VUsers</th><td>%d</td></tr></tbody></table>", o.Transactions, o.Errors, o.ErrorPct, reportResponseTime(o, o.AvgResponseMs, twoDecimals(" ms")), reportResponseTime(o, o.P95Ms, twoDecimals(" ms")), o.PeakActiveVUsers)
 	if len(charts) > 0 && len(chartFilenames) > 0 {
 		wroteChartHeading := false
 		for _, chart := range charts {
@@ -175,7 +178,7 @@ func confluencePageBodyWithOptions(report *RunArchiveReport, reportURL, lightHTM
 				break
 			}
 			stats := report.ByTransaction[name]
-			fmt.Fprintf(&b, "<tr><td>%s</td><td>%d</td><td>%d</td><td>%.2f</td></tr>", e(name), stats.Transactions, stats.Errors, stats.P95Ms)
+			fmt.Fprintf(&b, "<tr><td>%s</td><td>%d</td><td>%d</td><td>%s</td></tr>", e(name), stats.Transactions, stats.Errors, reportResponseTime(stats, stats.P95Ms, twoDecimals("")))
 		}
 		b.WriteString("</tbody></table>")
 	}

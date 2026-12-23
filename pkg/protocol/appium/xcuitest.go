@@ -27,16 +27,17 @@ const hungXCUITestWait = 30 * time.Second
 
 const (
 	// readyConfirmPause is how long after the look before a command found the
-	// element the step waits for it is looked for again. A screen that slides
-	// away keeps its elements until the slide ends (0.35 s and more), so one
-	// hit does not show that the element is there to stay.
+	// element the step waits for it is looked for again. After a tap that
+	// slides a screen in or back, both screens' elements are found for about
+	// 0.3 s, and the old one's are gone by 0.6 s after the tap (measured on a
+	// simulator), so one hit does not show that the element is there to stay.
 	readyConfirmPause = 500 * time.Millisecond
-	// A step whose command ran with the idle waits on has at least this long
-	// after the command's answer: a stable settle the stable window and time
-	// for a screen read that waits for a still screen too (2 s, then about
-	// 1.5 s for a whole read), a ready one a few looks.
-	idleWaitStableMargin = 4 * time.Second
-	idleWaitReadyMargin  = time.Second
+	// idleWaitMargin is how long a step whose command ran with the idle waits
+	// on has at least after the command's answer (a stable settle the stable
+	// window more). A screen read waits for a still screen too (2 s, then
+	// about 1.5 s for a whole read), and so does a look by XPath (2 s), which
+	// leaves such a ready step two looks.
+	idleWaitMargin = 4 * time.Second
 	// xcuiLeanAttributes are left out of the screen read a settle compares:
 	// working them out takes most of a full read's time (1.6 to 4 s on a
 	// simulator, against 0.1 to 0.2 s without them). They are named per
@@ -124,34 +125,28 @@ func (a *Appium) suspendXCUIWaits(ctx context.Context) (off bool, restore func(a
 	}
 	return true, func(attempts int) {
 		ctx := context.WithoutCancel(ctx)
-		err := a.writeXCUIWaits(ctx, false)
-		if err != nil && attempts > 1 && !isSessionGone(err) {
-			// 0 first, for the same reason.
-			if err = a.writeXCUIWaits(ctx, true); err == nil {
-				err = a.writeXCUIWaits(ctx, false)
-			}
-		}
-		if err != nil {
-			a.xcui.known = false
+		if err := a.writeXCUIWaits(ctx, false); err != nil {
+			a.xcui.known = attempts > 1 && !isSessionGone(err) && a.resetXCUIWaits(ctx)
 		}
 	}
 }
 
-// resetXCUIWaits puts the idle waits back after switching them off failed: 0
+// resetXCUIWaits puts the idle waits back after a write of them failed: 0
 // first, as Appium skips a write of the value its own copy holds, then the
-// originals, also when the 0 failed, since the server may take one setting and
-// refuse the other. It is tried once, also when the step's own context has
-// ended, and reports whether both writes were answered.
+// originals, also when the 0 failed: the server may take one setting and
+// refuse the other, and Appium still carries out a write whose answer took too
+// long, so the originals must be the last it gets. Each write has its own
+// time. It is tried once, also when the step's own context has ended, and
+// reports whether both writes were answered.
 func (a *Appium) resetXCUIWaits(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hubProbeTimeout)
-	defer cancel()
+	ctx = context.WithoutCancel(ctx)
 	off := a.writeXCUIWaits(ctx, true)
 	back := a.writeXCUIWaits(ctx, false)
 	return off == nil && back == nil
 }
 
 // writeXCUIWaits sets the idle waits that are on to 0, or back to what they
-// were.
+// were, and waits up to hubProbeTimeout for the answer.
 func (a *Appium) writeXCUIWaits(ctx context.Context, off bool) error {
 	values := make(map[string]any, len(a.xcui.waits))
 	for name, original := range a.xcui.waits {
@@ -202,25 +197,40 @@ func (a *Appium) noteIdleWait(result *protocol.Result, t *stepTiming) {
 // then the look that tells whether the element the step waits for is there
 // already. That look comes last, so little can change before the command. It
 // counts only when a second one, readyConfirmPause later, finds the element
-// too.
+// too. When either got no answer, the looks after the command tell (see
+// readyUnknown).
 func (a *Appium) prepareXCUITest(ctx context.Context, t *stepTiming) {
 	if !t.waitsOff {
 		t.waitsOff, t.restore = a.suspendXCUIWaits(ctx)
 	}
-	t.readyBefore = false
+	t.readyBefore, t.readyUnknown = false, false
 	if t.mode != SettleReady || t.launch != nil {
 		return
 	}
-	if using, target := readyElement(t.action); strings.TrimSpace(target) != "" {
-		_, err := a.driver.findElement(ctx, a.session, using, target)
-		if err == nil {
-			err = pause(ctx, readyConfirmPause)
-		}
-		if err == nil {
-			_, err = a.driver.findElement(ctx, a.session, using, target)
-		}
-		t.readyBefore = err == nil
+	using, target := readyElement(t.action)
+	if strings.TrimSpace(target) == "" {
+		return
 	}
+	there, answered := a.lookBefore(ctx, using, target)
+	if there {
+		if pause(ctx, readyConfirmPause) == nil {
+			there, answered = a.lookBefore(ctx, using, target)
+		} else {
+			there, answered = false, false
+		}
+	}
+	t.readyBefore, t.readyUnknown = there, !answered
+}
+
+// lookBefore looks for an element before a command, once more when the look
+// failed. answered is false when that failed too: only "no such element"
+// shows that the element is missing.
+func (a *Appium) lookBefore(ctx context.Context, using, target string) (there, answered bool) {
+	_, err := a.driver.findElement(ctx, a.session, using, target)
+	if err != nil && !errors.Is(err, errNoSuchElement) && transientObservation(ctx, err) && pause(ctx, settlePollPause) == nil {
+		_, err = a.driver.findElement(ctx, a.session, using, target)
+	}
+	return err == nil, err == nil || errors.Is(err, errNoSuchElement)
 }
 
 // readXCUIScreen reads the screen a stable settle compares: lean, or whole
@@ -332,17 +342,21 @@ func (a *Appium) confirmNotLoading(ctx context.Context, screen string) (loading 
 }
 
 // applyNotTimed records a step whose ready element was there before its
-// command: it has no UI time, and its duration is the command's own. The
-// engine judges it against no target.
+// command, or may have been (readyUnknown): it has no UI time, and its
+// duration is the command's own. The engine judges it against no target.
 func (a *Appium) applyNotTimed(result *protocol.Result, timing stepTiming, wall time.Duration) {
 	command := timing.answered.Sub(timing.sent)
 	result.Duration = command
 	result.ExcludedTime = max(0, wall-command)
-	a.attachStepEvidence(result, map[string]any{
+	evidence := map[string]any{
 		"settle":                             timing.mode,
 		"command_ms":                         milliseconds(command),
 		protocol.DeviceStepReadyBeforeTapKey: true,
-	})
+	}
+	if timing.readyUnknown {
+		evidence["ready_check_unavailable"] = true
+	}
+	a.attachStepEvidence(result, evidence)
 }
 
 // xcuiSource reads the app's view hierarchy without the named attributes.

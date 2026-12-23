@@ -3,13 +3,17 @@ package appium
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -53,8 +57,9 @@ type fakeXCUITest struct {
 	screenshots bool
 	// readyAnswers are what successive looks for "Results" answer: "there",
 	// "gone", or "fails", an error after failedLook. None leaves the looks to
-	// readyAfter.
+	// readyAfter. readyHold is how long each of them takes.
 	readyAnswers []string
+	readyHold    time.Duration
 }
 
 // failedLook is how long a look that fails takes.
@@ -80,6 +85,7 @@ func (f *fakeAppium) answerXCUITest(method, path string, body map[string]any, re
 	case len(x.readyAnswers) > 0 && path == "/session/s1/element" && body["value"] == "Results":
 		answer := x.readyAnswers[min(f.readyLooks, len(x.readyAnswers)-1)]
 		f.readyLooks++
+		time.Sleep(x.readyHold)
 		switch answer {
 		case "there":
 			reply(200, map[string]any{webdriverElementKey: "e2"})
@@ -408,6 +414,71 @@ func TestFailedSuspendPutsTheIdleWaitsBack(t *testing.T) {
 	}
 }
 
+// hungSettings is an Appium server that takes every settings write and
+// answers none of the first hung ones before the client gives up.
+type hungSettings struct {
+	hung   int
+	writes []float64
+}
+
+func (h *hungSettings) RoundTrip(r *http.Request) (*http.Response, error) {
+	// A context whose time is up has ended by now.
+	time.Sleep(time.Millisecond)
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	var body struct{ Settings map[string]float64 }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		return nil, err
+	}
+	h.writes = append(h.writes, body.Settings[idleWaitSetting])
+	if len(h.writes) <= h.hung {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
+	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"value":null}`))}, nil
+}
+
+// Appium still carries out a write whose answer took too long, so the
+// originals must be the last it gets, also when the 0 before them hung.
+func TestHungSettingsWritesEndWithTheIdleWaits(t *testing.T) {
+	for name, test := range map[string]struct {
+		hung    int
+		restore bool
+		want    []float64
+	}{
+		"switching off":           {hung: 3, want: []float64{0, 0, 0, 10}},
+		"switching off, all hung": {hung: 4, want: []float64{0, 0, 0, 10}},
+		"putting back":            {hung: 2, restore: true, want: []float64{10, 0, 10}},
+		"putting back, one hung":  {hung: 1, restore: true, want: []float64{10, 0, 10}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				server := &hungSettings{}
+				device := &Appium{
+					driver:  &webdriver{base: &url.URL{Scheme: "http", Host: "appium.test"}, client: &http.Client{Transport: server}},
+					session: "s1",
+					xcui:    xcuiSession{waits: map[string]any{idleWaitSetting: float64(10)}, known: true},
+				}
+				if test.restore {
+					_, restore := device.suspendXCUIWaits(context.Background())
+					server.hung, server.writes = test.hung, nil
+					restore(2)
+				} else {
+					server.hung = test.hung
+					if off, _ := device.suspendXCUIWaits(context.Background()); off {
+						t.Fatal("the waits count as off")
+					}
+				}
+				// Only a 0 and originals that were both answered leave no doubt.
+				if known := test.hung == 1; !slices.Equal(server.writes, test.want) || device.xcui.known != known {
+					t.Fatalf("writes %v, want %v; known %v, want %v", server.writes, test.want, device.xcui.known, known)
+				}
+			})
+		})
+	}
+}
+
 // The step's context can end around the write: one never sent leaves nothing
 // in doubt, one that was out is put back all the same.
 func TestSuspendWhenTheContextEnds(t *testing.T) {
@@ -460,6 +531,20 @@ func TestIdleWaitLeavesTimeToSettle(t *testing.T) {
 		if result := run(t, device, action); result.Success {
 			t.Errorf("%s: Android passed in %s", name, result.Duration)
 		}
+	}
+}
+
+// With the waits on a look by XPath waits for a still screen itself, so a
+// ready step has time for a second one.
+func TestIdleWaitLeavesTimeForASecondHeldLook(t *testing.T) {
+	held := []string{"gone", "gone", "there"}
+	action := tap(map[string]any{"ready": "Results", "ready_using": "xpath", "timeout_ms": float64(300)})
+	fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{waits: xcuiWaits(), settingsRefused: true, readyAnswers: held, readyHold: 1100 * time.Millisecond}}
+	if result := run(t, startIPad(t, fake), action); !result.Success || fake.readyLooks != 3 {
+		t.Fatalf("success %v after %d looks, %q", result.Success, fake.readyLooks, result.ErrorMessage)
+	}
+	if idleWaitMargin < 2*time.Second+settlePollPause {
+		t.Fatalf("%s leaves no second look after one held for 2 s", idleWaitMargin)
 	}
 }
 
@@ -790,6 +875,42 @@ func TestReadyOnAScreenSlidingAwayIsTimed(t *testing.T) {
 	// The pause between the looks is not the step's time.
 	if result.Duration > wall-readyConfirmPause || result.ExcludedTime < readyConfirmPause {
 		t.Fatalf("duration %s, excluded %s of %s", result.Duration, result.ExcludedTime, wall)
+	}
+}
+
+// Only an answered look shows that the element is missing: one that failed
+// before the command is repeated once, and when that fails too the step is
+// timed only if a look after the command misses the element.
+func TestAFailedLookBeforeTheCommand(t *testing.T) {
+	for name, test := range map[string]struct {
+		answers     []string
+		looks       int
+		timed       bool
+		unavailable any
+	}{
+		"second look repeated":              {answers: []string{"there", "fails", "there"}, looks: 3},
+		"first look repeated":               {answers: []string{"fails", "there", "there"}, looks: 3},
+		"repeat says gone":                  {answers: []string{"there", "fails", "gone", "there"}, looks: 4, timed: true},
+		"no second answer":                  {answers: []string{"there", "fails", "fails", "there"}, looks: 4, unavailable: true},
+		"no answer at all":                  {answers: []string{"fails", "fails", "there"}, looks: 3, unavailable: true},
+		"no answer, also after the command": {answers: []string{"fails", "fails", "fails", "there"}, looks: 4, unavailable: true},
+		"gone after the command":            {answers: []string{"there", "fails", "fails", "gone", "there"}, looks: 5, timed: true},
+	} {
+		fake := &fakeAppium{clickDelay: 100 * time.Millisecond, xcui: fakeXCUITest{waits: xcuiWaits(), readyAnswers: test.answers}}
+		result, wall := timedRun(t, startIPad(t, fake), tap(map[string]any{"ready": "Results"}))
+		evidence := stepEvidence(t, result)
+		if !result.Success || fake.taps != 1 || fake.readyLooks != test.looks || result.DeviceTransition != test.timed {
+			t.Errorf("%s: success %v, %d taps, %d looks, transition %v", name, result.Success, fake.taps, fake.readyLooks, result.DeviceTransition)
+		}
+		if (evidence["ui_ms"] != nil) != test.timed || (evidence[protocol.DeviceStepReadyBeforeTapKey] == true) == test.timed || evidence["ready_check_unavailable"] != test.unavailable {
+			t.Errorf("%s: evidence %v", name, evidence)
+		}
+		if diff := ms(evidence["command_ms"]) - result.Duration; !test.timed && (diff < -time.Millisecond || diff > time.Millisecond) {
+			t.Errorf("%s: duration %s, the command took %v ms", name, result.Duration, evidence["command_ms"])
+		}
+		if got := result.Duration + result.ExcludedTime; got < wall-10*time.Millisecond || got > wall+10*time.Millisecond || !maps.Equal(fake.xcui.waits, xcuiWaits()) {
+			t.Errorf("%s: duration %s + excluded %s of %s, waits left at %v", name, result.Duration, result.ExcludedTime, wall, fake.xcui.waits)
+		}
 	}
 }
 

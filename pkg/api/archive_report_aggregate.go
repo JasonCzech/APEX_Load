@@ -745,8 +745,9 @@ func finalizeRunArchiveActionStats(stats RunArchiveActionStats, quantiles *archi
 	stats.DiagnosticFindings = protocol.ProtocolDiagnosticFindings(stats.GRPC, stats.WebSocket)
 	if stats.Transactions > 0 {
 		stats.ErrorPct = float64(stats.Errors) / float64(stats.Transactions) * 100
-		stats.AvgResponseMs = stats.AvgResponseMs / float64(stats.responseTimes())
-		if quantiles != nil {
+		if stats.timed() == 0 {
+			stats.PercentileQuality = archivePercentileQualityUnavailable
+		} else if stats.AvgResponseMs /= float64(stats.timed()); quantiles != nil {
 			stats.P50Ms = quantiles.Quantile(0.50)
 			stats.P90Ms = quantiles.Quantile(0.90)
 			stats.P95Ms = quantiles.Quantile(0.95)
