@@ -29,6 +29,9 @@ type guidancePack struct {
 	kinds, events []string
 }
 
+// kubernetesEventKinds are the kinds a kubernetes source's events are.
+var kubernetesEventKinds = []string{signatures.KindNodeCondition, signatures.KindEviction, signatures.KindDeployEvent, signatures.KindProviderEvent}
+
 // guidancePacks are the packs guidance can suggest, in the order it does.
 var guidancePacks = []guidancePack{
 	{pack: monitorprovider.PackPrometheusQuery, namespace: metricsemantics.PrometheusQuery, events: []string{signatures.KindProviderEvent}},
@@ -42,6 +45,7 @@ var guidancePacks = []guidancePack{
 	{pack: "otel-metrics", namespace: metricsemantics.OTelMetric, collector: true},
 	{pack: "cloudwatch", namespace: metricsemantics.CloudWatch, collector: true},
 	{pack: "azure-monitor", namespace: metricsemantics.AzureMonitor, collector: true},
+	{pack: monitorprovider.PackKubernetes, events: kubernetesEventKinds},
 	{pack: monitorprovider.PackElastic, events: []string{signatures.KindProviderEvent}},
 }
 
@@ -178,6 +182,11 @@ func guidanceSources(manifest *RunArchiveManifest, series []rca.Series, semantic
 		}
 		// Error logs are what an Elastic source records.
 		source.events[signatures.KindProviderEvent] = source.events[signatures.KindProviderEvent] || coverage.Elastic != nil
+		if coverage.Pack == monitorprovider.PackKubernetes {
+			for _, kind := range kubernetesEventKinds {
+				source.events[kind] = true
+			}
+		}
 		out = append(out, source)
 	}
 	slices.SortStableFunc(out, func(a, b guidanceSource) int { return strings.Compare(a.SourceID, b.SourceID) })
@@ -268,6 +277,12 @@ func suggestMeasuring(kind string, sources []guidanceSource) []rca.CoverageSugge
 				what = "alerts and targets"
 			case monitorprovider.PackElastic:
 				what = "error logs"
+			case monitorprovider.PackKubernetes:
+				what = "the cluster's events"
+			}
+			if connected != nil && p.pack == monitorprovider.PackKubernetes {
+				// It collects all there is; the namespaces it reads had none.
+				continue
 			}
 			if connected != nil {
 				add(rca.CoverageSuggestion{Action: rca.SuggestAddMetric, Pack: p.pack, SourceID: connected.SourceID, Text: fmt.Sprintf("Have %s collect %s.", connected.named(), what)}, tierConnected)

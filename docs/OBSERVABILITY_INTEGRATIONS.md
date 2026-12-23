@@ -23,15 +23,16 @@ See [setup and operation](PROMETHEUS_MONITORING.md) and the archived specificati
 
 ## Governed provider registry
 
-Dynatrace, Elasticsearch and Prometheus query sources share the durable provider pipeline. Each one's contract is a descriptor in `pkg/monitorprovider/registry.go`, and the controller adds its ingestion, direct-collection, grant and submission hooks in `pkg/api/provider_monitoring.go`. Code dispatches through the registry; a test fails if any other Go source compares a provider name.
+Dynatrace, Elasticsearch, Prometheus query and Kubernetes event sources share the durable provider pipeline. Each one's contract is a descriptor in `pkg/monitorprovider/registry.go`, and the controller adds its ingestion, direct-collection, grant and submission hooks in `pkg/api/provider_monitoring.go`. Code dispatches through the registry; a test fails if any other Go source compares a provider name.
 
 | Provider | Source pack | Scheduling | Observation | Default / minimum interval | Collector key |
 | --- | --- | --- | --- | --- | --- |
 | Dynatrace | `dynatrace` | Cursor: resumable queries under scan budgets | Interval buckets | 60 s / 60 s | Required |
 | Prometheus query | `prometheus-query` | Polled at a fixed interval | Snapshot evaluations | 30 s / 15 s | Required when `auth_type` is `basic`, `bearer`, or `azure` (`service_principal`), or when `mtls: true` (unsealed only for `auth_type: none` or ambient Azure identity without mTLS) |
 | Elasticsearch query | `elastic-query` | Windowed, re-reading a five-minute overlap | Interval buckets | 60 s / 30 s | Not used (controller only; native `elastic` collector sources require a collector key) |
+| Kubernetes events | `kubernetes` | Windowed, re-reading two minutes | Events (no metric points) | 60 s / 30 s | Not used (controller only) |
 
-Intervals may go up to 3,600 seconds. Dynatrace defaults to direct execution. The registry marks Dynatrace and Elasticsearch query as trace-lookup providers: Dynatrace sources look up exemplar trace IDs, while Elasticsearch lookups run in the legacy ELK capture. An `elastic-query` search reserves room for a trace lookup but does not yet send exemplar trace IDs. Collectors must advertise the provider's capability (`elastic-query.v1`, `dynatrace.v1` or `prometheus-query.v1`); a job whose collector lacks it records that provider's `collector_*_contract_unavailable` coverage reason.
+Intervals may go up to 3,600 seconds. Dynatrace and Kubernetes default to direct execution. The registry marks Dynatrace and Elasticsearch query as trace-lookup providers: Dynatrace sources look up exemplar trace IDs, while Elasticsearch lookups run in the legacy ELK capture. An `elastic-query` search reserves room for a trace lookup but does not yet send exemplar trace IDs. Collectors must advertise the provider's capability (`elastic-query.v1`, `dynatrace.v1` or `prometheus-query.v1`); a job whose collector lacks it records that provider's `collector_*_contract_unavailable` coverage reason.
 
 ### Provider qualification
 
@@ -74,6 +75,8 @@ qualification succeeds, then regenerate the table with
 | Elasticsearch (elastic) | pagination | fixture-tested | — |
 | Elasticsearch (elastic) | private collector | fixture-tested | — |
 | Elasticsearch (elastic) | component health | fixture-tested | — |
+| Kubernetes events | metrics | unsupported | — |
+| Kubernetes events | diagnostics | fixture-tested | — |
 | OpenSearch (elastic) | metrics | fixture-tested | — |
 | OpenSearch (elastic) | diagnostics | fixture-tested | — |
 | OpenSearch (elastic) | trace lookup | fixture-tested | — |
@@ -502,8 +505,9 @@ without links and with `links_unavailable`.
   presets: pod restarts and Deployment and HorizontalPodAutoscaler replicas
   from kube-state-metrics, and OOM kills from the kubelet's cAdvisor
   `container_oom_events_total` (see [Prometheus monitoring](PROMETHEUS_MONITORING.md)).
+- **Kubernetes events** (evictions, node conditions, scheduling, rollouts) come
+  from the `kubernetes` source (see Kubernetes events below).
 - **Not yet built**, each needing its own short spec first:
-  - a read-only Kubernetes namespace events watch with a namespace allow-list;
   - bounded Azure Log Analytics queries;
   - an IBM MQ PCF queue-depth reader on the messaging management pipeline.
 
@@ -550,6 +554,68 @@ a live system by this project unless its qualification record says so.
   which sources were asked, not the records.
 - **Failure.** Recorded as a limitation of the second analysis. The first is
   never delayed or changed.
+
+#### Kubernetes events
+
+- **Purpose.** Say that a cluster evicted a pod, lost a node, could not schedule
+  or rolled something out while the run went on, and when. Counts of these come
+  from Prometheus presets; an event has the exact time and object.
+- **Transport.** The controller lists core/v1 `events` of each named namespace
+  over HTTPS with `pkg/kubeops`; there is no client library, watch or collector.
+- **Address and trust.** `connection_id` is a cluster connection a system
+  administrator registered for the platform, which gives the API server's address and CA. The
+  addresses it may resolve to are checked at each connection: link-local (cloud
+  metadata), multicast and, in production, loopback are refused. TLS is always
+  verified. The controller's own in-cluster connection has no address to read:
+  register that cluster by its address instead. The registration is read at each
+  poll, so a corrected address or renewed CA takes effect during a run.
+- **Credential.** `kubernetes.token_secret_name` names a project secret that
+  holds a service-account token. The registered cluster's own credential can
+  change workloads and is never used for a source. The token needs only this in
+  each namespace:
+
+  ```yaml
+  rules:
+    - apiGroups: [""]
+      resources: ["events"]
+      verbs: ["list"]
+  ```
+
+- **Scope.** 1-20 namespaces by name, with no wildcard. Events of cluster nodes
+  are recorded in the `default` namespace: name it to read them.
+- **Kept.** These reasons only; every other event is dropped where it is read:
+
+  | Type | Reasons | Evidence of |
+  | --- | --- | --- |
+  | Eviction | `Evicted`, `Preempted`, `TaintManagerEviction` | `eviction` |
+  | Node condition | `NodeNotReady`, `NodeNotSchedulable`, `NodeHasInsufficientMemory`, `NodeHasDiskPressure`, `NodeHasInsufficientPID`, `EvictionThresholdMet`, `Rebooted` | `node_condition` |
+  | Out of memory | `OOMKilling`, `SystemOOM` | a provider event |
+  | Scheduling | `FailedScheduling` | a provider event |
+  | Rollout | `ScalingReplicaSet`, `DeploymentRollback` | `deploy_event` |
+  | Scaling | `ScalingReplicaSet`, `SuccessfulRescale`, `TriggeredScaleUp` | a provider event |
+
+  `ScalingReplicaSet` is a rollout when two replica sets of one Deployment were
+  scaled within ten minutes, and scaling otherwise. A rollout of a StatefulSet
+  or DaemonSet has no event that says so. Nor has a container killed at its own
+  memory limit: use the Prometheus OOM kills preset for those.
+- **Archived.** The reason, the type, the object's kind, namespace and name, a
+  pod's node, and the time. Never the message, which is any text a controller
+  wrote; it is read only to tell a rollout from scaling. An event object counts
+  its repeats, so its first time and the latest at each poll are known.
+- **Bounds.** 500 events per source and run, ten pages of 500 per namespace and
+  poll, 30 seconds per poll, 8 MiB per response. Past them coverage is
+  `truncated`, the source ends incomplete and the analysis says its counts are
+  lower bounds. A namespace the token may not read is `unavailable` by itself.
+- **Retention.** A cluster keeps events for an hour by default. Poll at least
+  that often.
+- **Qualification.** Fixture-tested only (`docs/qa/qualification/kubernetes.json`).
+
+A source is created through the API; the dashboard has no form for it:
+
+```json
+{"pack": "kubernetes", "name": "Shop cluster events", "enabled": true, "connection_id": "<registered cluster>",
+ "kubernetes": {"namespaces": ["shop", "default"], "token_secret_name": "shop-events-token"}}
+```
 
 ### Messaging trace carriers
 

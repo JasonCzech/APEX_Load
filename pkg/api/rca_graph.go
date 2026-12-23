@@ -426,6 +426,8 @@ func coverageProvider(coverage RunMonitorCoverage) string {
 		return monitorprovider.ProviderPrometheus
 	case coverage.Selection != nil:
 		return monitorprovider.ProviderAppDynamics
+	case coverage.Pack == monitorprovider.PackKubernetes:
+		return monitorprovider.ProviderKubernetes
 	}
 	return ""
 }

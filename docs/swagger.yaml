@@ -99040,6 +99040,22 @@ paths:
                     interval_seconds:
                       type: integer
                       format: int64
+                    kubernetes:
+                      type: object
+                      properties:
+                        namespaces:
+                          type: array
+                          items:
+                            type: string
+                        project_id:
+                          type: string
+                        token_secret_name:
+                          type: string
+                      required:
+                        - namespaces
+                        - project_id
+                        - token_secret_name
+                      nullable: true
                     legacy_connection_revision:
                       type: integer
                       format: int64
@@ -99668,6 +99684,18 @@ paths:
                 interval_seconds:
                   type: integer
                   format: int64
+                kubernetes:
+                  type: object
+                  properties:
+                    namespaces:
+                      type: array
+                      items:
+                        type: string
+                    project_id:
+                      type: string
+                    token_secret_name:
+                      type: string
+                  nullable: true
                 legacy_connection_revision:
                   type: integer
                   format: int64
@@ -100228,6 +100256,22 @@ paths:
                   interval_seconds:
                     type: integer
                     format: int64
+                  kubernetes:
+                    type: object
+                    properties:
+                      namespaces:
+                        type: array
+                        items:
+                          type: string
+                      project_id:
+                        type: string
+                      token_secret_name:
+                        type: string
+                    required:
+                      - namespaces
+                      - project_id
+                      - token_secret_name
+                    nullable: true
                   legacy_connection_revision:
                     type: integer
                     format: int64
@@ -100856,6 +100900,18 @@ paths:
                 interval_seconds:
                   type: integer
                   format: int64
+                kubernetes:
+                  type: object
+                  properties:
+                    namespaces:
+                      type: array
+                      items:
+                        type: string
+                    project_id:
+                      type: string
+                    token_secret_name:
+                      type: string
+                  nullable: true
                 legacy_connection_revision:
                   type: integer
                   format: int64
@@ -101416,6 +101472,22 @@ paths:
                   interval_seconds:
                     type: integer
                     format: int64
+                  kubernetes:
+                    type: object
+                    properties:
+                      namespaces:
+                        type: array
+                        items:
+                          type: string
+                      project_id:
+                        type: string
+                      token_secret_name:
+                        type: string
+                    required:
+                      - namespaces
+                      - project_id
+                      - token_secret_name
+                    nullable: true
                   legacy_connection_revision:
                     type: integer
                     format: int64
@@ -102048,6 +102120,18 @@ paths:
                 interval_seconds:
                   type: integer
                   format: int64
+                kubernetes:
+                  type: object
+                  properties:
+                    namespaces:
+                      type: array
+                      items:
+                        type: string
+                    project_id:
+                      type: string
+                    token_secret_name:
+                      type: string
+                  nullable: true
                 legacy_connection_revision:
                   type: integer
                   format: int64
@@ -102608,6 +102692,22 @@ paths:
                   interval_seconds:
                     type: integer
                     format: int64
+                  kubernetes:
+                    type: object
+                    properties:
+                      namespaces:
+                        type: array
+                        items:
+                          type: string
+                      project_id:
+                        type: string
+                      token_secret_name:
+                        type: string
+                    required:
+                      - namespaces
+                      - project_id
+                      - token_secret_name
+                    nullable: true
                   legacy_connection_revision:
                     type: integer
                     format: int64
@@ -711103,6 +711203,22 @@ paths:
                             interval_seconds:
                               type: integer
                               format: int64
+                            kubernetes:
+                              type: object
+                              properties:
+                                namespaces:
+                                  type: array
+                                  items:
+                                    type: string
+                                project_id:
+                                  type: string
+                                token_secret_name:
+                                  type: string
+                              required:
+                                - namespaces
+                                - project_id
+                                - token_secret_name
+                              nullable: true
                             legacy_connection_revision:
                               type: integer
                               format: int64
@@ -711663,6 +711779,22 @@ paths:
                             interval_seconds:
                               type: integer
                               format: int64
+                            kubernetes:
+                              type: object
+                              properties:
+                                namespaces:
+                                  type: array
+                                  items:
+                                    type: string
+                                project_id:
+                                  type: string
+                                token_secret_name:
+                                  type: string
+                              required:
+                                - namespaces
+                                - project_id
+                                - token_secret_name
+                              nullable: true
                             legacy_connection_revision:
                               type: integer
                               format: int64
@@ -712304,6 +712436,22 @@ paths:
                             interval_seconds:
                               type: integer
                               format: int64
+                            kubernetes:
+                              type: object
+                              properties:
+                                namespaces:
+                                  type: array
+                                  items:
+                                    type: string
+                                project_id:
+                                  type: string
+                                token_secret_name:
+                                  type: string
+                              required:
+                                - namespaces
+                                - project_id
+                                - token_secret_name
+                              nullable: true
                             legacy_connection_revision:
                               type: integer
                               format: int64
@@ -712864,6 +713012,22 @@ paths:
                             interval_seconds:
                               type: integer
                               format: int64
+                            kubernetes:
+                              type: object
+                              properties:
+                                namespaces:
+                                  type: array
+                                  items:
+                                    type: string
+                                project_id:
+                                  type: string
+                                token_secret_name:
+                                  type: string
+                              required:
+                                - namespaces
+                                - project_id
+                                - token_secret_name
+                              nullable: true
                             legacy_connection_revision:
                               type: integer
                               format: int64
@@ -713525,6 +713689,22 @@ paths:
                             interval_seconds:
                               type: integer
                               format: int64
+                            kubernetes:
+                              type: object
+                              properties:
+                                namespaces:
+                                  type: array
+                                  items:
+                                    type: string
+                                project_id:
+                                  type: string
+                                token_secret_name:
+                                  type: string
+                              required:
+                                - namespaces
+                                - project_id
+                                - token_secret_name
+                              nullable: true
                             legacy_connection_revision:
                               type: integer
                               format: int64
@@ -714085,6 +714265,22 @@ paths:
                             interval_seconds:
                               type: integer
                               format: int64
+                            kubernetes:
+                              type: object
+                              properties:
+                                namespaces:
+                                  type: array
+                                  items:
+                                    type: string
+                                project_id:
+                                  type: string
+                                token_secret_name:
+                                  type: string
+                              required:
+                                - namespaces
+                                - project_id
+                                - token_secret_name
+                              nullable: true
                             legacy_connection_revision:
                               type: integer
                               format: int64

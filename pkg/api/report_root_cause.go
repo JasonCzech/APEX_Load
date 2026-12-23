@@ -949,6 +949,7 @@ var rcaMetricTitles = map[string]string{
 	"depth":                     "queue depth",
 	"lag":                       "consumer lag at the broker",
 	"dead_letter":               "dead-lettered messages",
+	"transfer_dead_letter":      "messages dead-lettered in transfer",
 	"query_ms":                  "query time",
 	"call_ms":                   "call time",
 	"first_message_ms":          "time to first message",
@@ -965,6 +966,8 @@ var rcaMetricTitles = map[string]string{
 	"alert_pending":             "pending alerts",
 	"target_down":               "targets down",
 	"deployment":                "deployments",
+	"eviction":                  "pods evicted",
+	"node_condition":            "node conditions",
 	"change_event":              "changes",
 	"event":                     "events",
 	"error_log":                 "error logs",
@@ -972,7 +975,7 @@ var rcaMetricTitles = map[string]string{
 
 // rcaMessagingMetrics are the measures of a queue whose series IDs say who
 // measured them.
-var rcaMessagingMetrics = map[string]struct{}{"offset_lag": {}, "age_ms": {}, "redelivery_rate": {}, "ack_ms": {}, "depth": {}, "lag": {}, "dead_letter": {}}
+var rcaMessagingMetrics = map[string]struct{}{"offset_lag": {}, "age_ms": {}, "redelivery_rate": {}, "ack_ms": {}, "depth": {}, "lag": {}, "dead_letter": {}, "transfer_dead_letter": {}}
 
 // rcaSeriesTitle names a series ID (transaction/<name>/<metric>,
 // action/<name>/<metric>, dependency/<label>/<metric>,

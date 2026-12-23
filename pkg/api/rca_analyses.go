@@ -100,7 +100,8 @@ const (
 // bound to a dependency connects its series to it, and points' labels name
 // workloads, pods, cluster nodes and services. What the providers answered
 // about an earlier analysis's anomalies joins their archived diagnostics and
-// topology.
+// topology. Events of a Kubernetes cluster are evidence of the causes they
+// name.
 const rcaArchiveAdapterVersion = "archive.15"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row

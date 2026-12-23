@@ -81,3 +81,23 @@ func TestDeploymentEventHypothesis(t *testing.T) {
 		t.Fatalf("none: %s %+v", outcome, hypotheses)
 	}
 }
+
+// An event of a node or an eviction names node pressure by itself, and like
+// any provider event only on what the symptom depends on.
+func TestNodeEventHypothesis(t *testing.T) {
+	for _, kind := range []string{signatures.KindNodeCondition, signatures.KindEviction} {
+		event := func(node string) Series {
+			s := rareEvents(node, 200, 48)
+			s.ID, s.Measures = "event/cluster/"+node+"/"+kind, kind
+			return s
+		}
+		hypotheses, _, outcome, _ := eventHypotheses(t, false, event("SERVICE-1"))
+		if h := hypothesisFor(hypotheses, "node_pressure"); outcome != OutcomeSupported || h == nil {
+			t.Fatalf("%s: %s %+v", kind, outcome, hypotheses)
+		}
+		hypotheses, _, outcome, limitations := eventHypotheses(t, false, event("SERVICE-9"))
+		if len(hypotheses) != 0 || outcome != OutcomeInsufficientEvidence || !hasLimitation(limitations, LimitationProviderEventsUnconnected) {
+			t.Fatalf("%s elsewhere: %s %+v", kind, outcome, hypotheses)
+		}
+	}
+}

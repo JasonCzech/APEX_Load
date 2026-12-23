@@ -63,6 +63,11 @@ func init() {
 			PopulateGrant: populateElasticGrant, GrantUnavailable: "Elasticsearch query sources run in the controller", ContractLabel: "Elasticsearch query",
 			ValidateSubmission: validateElasticSubmission,
 		}),
+		monitorprovider.PackKubernetes: describe(monitorprovider.PackKubernetes, providerDescriptor{
+			Ingest: (*Server).ingestKubernetesBatch, CollectDirect: (*Server).collectDirectKubernetes,
+			PopulateGrant: populateKubernetesGrant, GrantUnavailable: "Kubernetes event sources run in the controller", ContractLabel: "Kubernetes events",
+			ValidateSubmission: validateKubernetesSubmission,
+		}),
 	}
 	for _, pack := range monitorprovider.Packs() {
 		if _, ok := providerDescriptors[pack]; !ok {

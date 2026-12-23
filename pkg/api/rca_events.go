@@ -34,13 +34,15 @@ const (
 	eventAlert        = "alert"
 	eventTargetDown   = "target_down"
 	eventDeployment   = "deployment"
+	eventEviction     = "eviction"
+	eventNode         = "node_condition"
 	eventChange       = "change_event"
 	eventOther        = "event"
 	eventErrorLog     = "error_log"
 	eventAlertPending = "alert_pending"
 )
 
-var eventKindOrder = []string{eventProblem, eventAlert, eventTargetDown, eventDeployment, eventChange, eventOther, eventErrorLog, eventAlertPending}
+var eventKindOrder = []string{eventProblem, eventAlert, eventTargetDown, eventNode, eventEviction, eventDeployment, eventChange, eventOther, eventErrorLog, eventAlertPending}
 
 // Bounds on reading a run's diagnostics; variables so tests can reach them.
 var (
@@ -146,7 +148,7 @@ func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummary
 // part of what it recorded.
 func eventsSampled(c RunMonitorCoverage) bool {
 	for key, coverage := range c.ProviderCoverage {
-		if coverage.Truncated && (coverage.Evidence > 0 || key == "archive" || key == "alerts" || key == "targets") {
+		if coverage.Truncated && (coverage.Evidence > 0 || key == "retention" && c.Pack == monitorprovider.PackKubernetes || key == "archive" || key == "alerts" || key == "targets") {
 			return true
 		}
 		if (key == "alerts_polling" || key == "targets_polling") && coverage.Status != "complete" {
@@ -194,7 +196,7 @@ func (e *providerEvents) add(source string, d monitorprovider.Diagnostic) {
 	case "problem":
 		e.addRare(source, provider, d, eventProblem, d.TimestampUTC)
 	case "event":
-		e.addRare(source, provider, d, eventChangeKind(d.Properties["event_type"]), d.TimestampUTC)
+		e.addRare(source, provider, d, providerEventKind(provider, d.Properties["event_type"]), d.TimestampUTC)
 	case "alert":
 		starts := eventFaultStarts(d)
 		if active, err := time.Parse(time.RFC3339Nano, d.Properties["active_at"]); err == nil && len(starts) == 0 {
@@ -239,6 +241,20 @@ func eventFaultStarts(d monitorprovider.Diagnostic) []time.Time {
 		}
 	}
 	return out
+}
+
+// providerEventKind is the kind of a provider's event. Kubernetes' types are
+// this repository's own (kubernetesReasons).
+func providerEventKind(provider, eventType string) string {
+	if provider == monitorprovider.ProviderKubernetes {
+		switch eventType {
+		case kubernetesEviction:
+			return eventEviction
+		case kubernetesNodeCondition:
+			return eventNode
+		}
+	}
+	return eventChangeKind(eventType)
 }
 
 // eventChangeKind tells a provider event about a deployment, and one about
@@ -293,6 +309,11 @@ func (e *providerEvents) entity(source, provider string, d monitorprovider.Diagn
 	}
 	for key, value := range ids {
 		attribute(key, value)
+	}
+	if provider == monitorprovider.ProviderKubernetes {
+		for key, value := range d.Properties {
+			attribute(key, value)
+		}
 	}
 	if d.Service != "" {
 		attribute("service.name", d.Service)
@@ -633,6 +654,10 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 			s.ClockUncertainty = rca.EventPollUncertainty
 		case eventDeployment:
 			s.Measures = signatures.KindDeployEvent
+		case eventEviction:
+			s.Measures = signatures.KindEviction
+		case eventNode:
+			s.Measures = signatures.KindNodeCondition
 		case eventAlertPending:
 			s.Role = rca.RoleDetail
 		}

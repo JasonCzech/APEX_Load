@@ -1,0 +1,30 @@
+{
+  "schema": "apexload.provider_qualification.v1",
+  "provider": "kubernetes",
+  "pack": "kubernetes",
+  "updated": "2026-12-23",
+  "required_permissions": [
+    "A service-account token bound by a Role in each named namespace to list events (verbs: list; resources: events); no other resource, verb or cluster-wide binding"
+  ],
+  "environments": [],
+  "capabilities": [
+    {
+      "name": "metrics",
+      "summary": "The source records events only; Prometheus presets measure a cluster",
+      "outcome": "unsupported",
+      "evidence": ["pkg/api/kubernetes_events_test.go#TestKubernetesEventsAreCollectedByReasonWithoutTheirMessages"],
+      "remaining": "None planned"
+    },
+    {
+      "name": "diagnostics",
+      "summary": "Eviction, out-of-memory, scheduling, node-condition and rollout events of an allow-list of namespaces",
+      "outcome": "fixture_tested",
+      "evidence": [
+        "pkg/api/kubernetes_events_test.go#TestKubernetesEventsAreCollectedByReasonWithoutTheirMessages",
+        "pkg/api/kubernetes_events_test.go#TestKubernetesEventsAreCappedPerRun",
+        "pkg/api/kubernetes_events_test.go#TestKubernetesEventsKeepTheClusterDialGuard"
+      ],
+      "remaining": "No live cluster was read. A supported Kubernetes version and a managed one (AKS or EKS): paging of a busy namespace, events written through events.k8s.io, node events in the default namespace, and the wording of ScalingReplicaSet messages"
+    }
+  ]
+}

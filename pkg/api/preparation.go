@@ -1097,6 +1097,10 @@ func (tr *TestRunner) validatePreparedMonitorReadiness(id string) error {
 				if err := tr.validatePreparedElastic(readinessContext, source, record.ProjectID); err != nil {
 					return err
 				}
+			} else if source.Pack == monitorprovider.PackKubernetes {
+				if err := tr.validatePreparedKubernetes(readinessContext, source, record.ProjectID); err != nil {
+					return err
+				}
 			} else if source.CredentialRef != "" {
 				single := &fixedMonitorBindingsStore{RunMonitorStore: monitorStore, bindings: &storage.MonitorBindings{Sources: []storage.MonitorBinding{binding}}}
 				if err := validateRequiredMonitorCredentials(context.Background(), single, tr.projectSecretStore, record.ProjectID, "selected"); err != nil {

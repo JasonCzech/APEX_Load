@@ -913,6 +913,9 @@ func providerHeadWithinLimits(tx *storeTx, job RunMonitorJob, p analysis.MetricP
 		if !ok {
 			return false, errors.New("invalid evidence kind")
 		}
+		if job.Source.Pack == monitorprovider.PackKubernetes {
+			limit = KubernetesMaxEventsPerRun
+		}
 		err := tx.QueryRow(`SELECT COUNT(*) FROM run_monitor_observation_heads WHERE job_id=? AND diagnostic_kind=?`, job.ID, d.Kind).Scan(&count)
 		return count < limit, err
 	}

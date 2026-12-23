@@ -148377,6 +148377,11 @@ export interface operations {
             "executor_mode"?: string;
             "id": string;
             "interval_seconds": number;
+            "kubernetes"?: ({
+              "namespaces": Array<string>;
+              "project_id": string;
+              "token_secret_name": string;
+            }) | null;
             "legacy_connection_revision"?: number;
             "management_identity"?: ({
               "credential_ref"?: string;
@@ -148654,6 +148659,11 @@ export interface operations {
           "executor_mode"?: string;
           "id"?: string;
           "interval_seconds"?: number;
+          "kubernetes"?: ({
+            "namespaces"?: Array<string>;
+            "project_id"?: string;
+            "token_secret_name"?: string;
+          }) | null;
           "legacy_connection_revision"?: number;
           "management_identity"?: ({
             "credential_ref"?: string;
@@ -148880,6 +148890,11 @@ export interface operations {
             "executor_mode"?: string;
             "id": string;
             "interval_seconds": number;
+            "kubernetes"?: ({
+              "namespaces": Array<string>;
+              "project_id": string;
+              "token_secret_name": string;
+            }) | null;
             "legacy_connection_revision"?: number;
             "management_identity"?: ({
               "credential_ref"?: string;
@@ -149158,6 +149173,11 @@ export interface operations {
           "executor_mode"?: string;
           "id"?: string;
           "interval_seconds"?: number;
+          "kubernetes"?: ({
+            "namespaces"?: Array<string>;
+            "project_id"?: string;
+            "token_secret_name"?: string;
+          }) | null;
           "legacy_connection_revision"?: number;
           "management_identity"?: ({
             "credential_ref"?: string;
@@ -149384,6 +149404,11 @@ export interface operations {
             "executor_mode"?: string;
             "id": string;
             "interval_seconds": number;
+            "kubernetes"?: ({
+              "namespaces": Array<string>;
+              "project_id": string;
+              "token_secret_name": string;
+            }) | null;
             "legacy_connection_revision"?: number;
             "management_identity"?: ({
               "credential_ref"?: string;
@@ -149662,6 +149687,11 @@ export interface operations {
           "executor_mode"?: string;
           "id"?: string;
           "interval_seconds"?: number;
+          "kubernetes"?: ({
+            "namespaces"?: Array<string>;
+            "project_id"?: string;
+            "token_secret_name"?: string;
+          }) | null;
           "legacy_connection_revision"?: number;
           "management_identity"?: ({
             "credential_ref"?: string;
@@ -149888,6 +149918,11 @@ export interface operations {
             "executor_mode"?: string;
             "id": string;
             "interval_seconds": number;
+            "kubernetes"?: ({
+              "namespaces": Array<string>;
+              "project_id": string;
+              "token_secret_name": string;
+            }) | null;
             "legacy_connection_revision"?: number;
             "management_identity"?: ({
               "credential_ref"?: string;
@@ -163687,6 +163722,11 @@ export interface operations {
                 "executor_mode"?: string;
                 "id": string;
                 "interval_seconds": number;
+                "kubernetes"?: ({
+                  "namespaces": Array<string>;
+                  "project_id": string;
+                  "token_secret_name": string;
+                }) | null;
                 "legacy_connection_revision"?: number;
                 "management_identity"?: ({
                   "credential_ref"?: string;
@@ -163886,6 +163926,11 @@ export interface operations {
                 "executor_mode"?: string;
                 "id": string;
                 "interval_seconds": number;
+                "kubernetes"?: ({
+                  "namespaces": Array<string>;
+                  "project_id": string;
+                  "token_secret_name": string;
+                }) | null;
                 "legacy_connection_revision"?: number;
                 "management_identity"?: ({
                   "credential_ref"?: string;
@@ -164146,6 +164191,11 @@ export interface operations {
                 "executor_mode"?: string;
                 "id": string;
                 "interval_seconds": number;
+                "kubernetes"?: ({
+                  "namespaces": Array<string>;
+                  "project_id": string;
+                  "token_secret_name": string;
+                }) | null;
                 "legacy_connection_revision"?: number;
                 "management_identity"?: ({
                   "credential_ref"?: string;
@@ -164345,6 +164395,11 @@ export interface operations {
                 "executor_mode"?: string;
                 "id": string;
                 "interval_seconds": number;
+                "kubernetes"?: ({
+                  "namespaces": Array<string>;
+                  "project_id": string;
+                  "token_secret_name": string;
+                }) | null;
                 "legacy_connection_revision"?: number;
                 "management_identity"?: ({
                   "credential_ref"?: string;
@@ -164615,6 +164670,11 @@ export interface operations {
                 "executor_mode"?: string;
                 "id": string;
                 "interval_seconds": number;
+                "kubernetes"?: ({
+                  "namespaces": Array<string>;
+                  "project_id": string;
+                  "token_secret_name": string;
+                }) | null;
                 "legacy_connection_revision"?: number;
                 "management_identity"?: ({
                   "credential_ref"?: string;
@@ -164814,6 +164874,11 @@ export interface operations {
                 "executor_mode"?: string;
                 "id": string;
                 "interval_seconds": number;
+                "kubernetes"?: ({
+                  "namespaces": Array<string>;
+                  "project_id": string;
+                  "token_secret_name": string;
+                }) | null;
                 "legacy_connection_revision"?: number;
                 "management_identity"?: ({
                   "credential_ref"?: string;

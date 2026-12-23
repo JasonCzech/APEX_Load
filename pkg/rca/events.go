@@ -343,7 +343,8 @@ func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 
 // providerEvent reports whether a series is of events a provider recorded.
 func providerEvent(s Series, evidence string) bool {
-	return evidence == signatures.KindProviderEvent || evidence == signatures.KindDeployEvent && s.Kind == SeriesEvent
+	return evidence == signatures.KindProviderEvent ||
+		s.Kind == SeriesEvent && (evidence == signatures.KindDeployEvent || evidence == signatures.KindEviction || evidence == signatures.KindNodeCondition)
 }
 
 // bonusProviderEvent is added to a hypothesis when a provider recorded an

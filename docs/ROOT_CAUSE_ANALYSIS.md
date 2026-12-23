@@ -533,7 +533,8 @@ evidence.
   deployment), one per set of entities an
   event names: `problem` (Dynatrace problems), `alert` (Prometheus alerts that
   fired), `target_down`, `deployment` (events whose type names a deployment, rollout or
-  rollback), `change_event` (whose type names a
+  rollback), `eviction` and `node_condition` (a `kubernetes` source's, evidence of
+  the kinds of the same names), `change_event` (whose type names a
   configuration, scaling or restart), `event` (any other) and `error_log`
   (error-level logs of one service or host). `alert_pending`, an alert that
   never fired, is detail. Spans, healthy targets and other log levels are not
@@ -1145,7 +1146,8 @@ errors, or falling throughput, on a transaction or action series.
     more once they were ready costs it 0.5 and keeps it from `high`. Competes
     with `cpu_throttling` and `cold_start`; wrong if latency stayed high once
     replicas were ready. Both counts still are evidence of a `cold_start`.
-  - `deployment_change`: a provider's `deployment` event (Dynatrace), or a
+  - `deployment_change`: a provider's `deployment` event (Dynatrace, or a
+    `kubernetes` source's rollout), or a measured
     Kubernetes rollout, on what the symptom depends on. An event on something
     else is only named in `provider_events_unconnected`. A deployment event is
     a cause of its own, so it no longer adds to another signature as other

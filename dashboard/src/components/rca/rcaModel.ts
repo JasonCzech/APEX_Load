@@ -191,7 +191,7 @@ export function parseRcaSeries(id: string): RcaSeriesRef {
 }
 
 // Go rcaMessagingMetrics.
-const MESSAGING_METRICS = new Set(['offset_lag', 'age_ms', 'redelivery_rate', 'ack_ms', 'depth', 'lag', 'dead_letter'])
+const MESSAGING_METRICS = new Set(['offset_lag', 'age_ms', 'redelivery_rate', 'ack_ms', 'depth', 'lag', 'dead_letter', 'transfer_dead_letter'])
 
 // The protocols of Go protocolMeasures.
 const PROTOCOL_SEGMENTS = new Set(['database', 'grpc', 'websocket', 'java_http', 'browser'])
@@ -245,6 +245,7 @@ const METRIC_LABELS: Record<string, string> = {
   depth: 'queue depth',
   lag: 'consumer lag at the broker',
   dead_letter: 'dead-lettered messages',
+  transfer_dead_letter: 'messages dead-lettered in transfer',
   query_ms: 'query time',
   call_ms: 'call time',
   first_message_ms: 'time to first message',
@@ -261,6 +262,8 @@ const METRIC_LABELS: Record<string, string> = {
   alert_pending: 'pending alerts',
   target_down: 'targets down',
   deployment: 'deployments',
+  eviction: 'pods evicted',
+  node_condition: 'node conditions',
   change_event: 'changes',
   event: 'events',
   error_log: 'error logs',
@@ -271,6 +274,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   prometheus: 'Prometheus',
   appdynamics: 'AppDynamics',
   elasticsearch: 'Elasticsearch',
+  kubernetes: 'Kubernetes',
 }
 
 export const rcaProviderLabel = (provider: string) => PROVIDER_LABELS[provider] || provider
