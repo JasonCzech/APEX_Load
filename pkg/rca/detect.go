@@ -110,7 +110,8 @@ type SeriesPoint struct {
 	// Reset marks a counter sample whose bucket held a counter reset.
 	Reset bool
 	// Count is how many observations a valid value summarizes, when known
-	// (browser document buckets, and rates and means of requests); 0 otherwise. It is
+	// (browser document buckets, the run's own latencies, and rates and means
+	// of requests); 0 otherwise. It is
 	// an int32 so it packs
 	// beside Valid and every point stays 40 bytes.
 	Count int32
@@ -179,6 +180,9 @@ type Series struct {
 	// under a transaction for want of a per-key one (the interval-summary
 	// LLM fallback): it does not describe that transaction.
 	RunLevel bool
+	// Thin marks a percentile most of whose buckets, and wider ones too, hold
+	// too few results for it: what explains it is at most medium.
+	Thin bool
 }
 
 // LevelWidth is the bucket a series has inside one load level.
@@ -951,6 +955,9 @@ type detectOutput struct {
 // deviation of one observation.
 type reference struct {
 	median, scale, noise float64
+	// count is the usual number of results behind a bucket of a percentile, 0
+	// when it does not matter (countWeight).
+	count float64
 }
 
 func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
@@ -976,6 +983,19 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 		scale = p.UnitFloor
 	}
 	out := reference{median: median, scale: scale, noise: s.Noise}
+	if s.Kind == SeriesLatency && !s.sampled() {
+		if n := len(sorted); n > 0 {
+			out.scale = math.Max(out.scale, sorted[int(p.UpperSpread*float64(n-1))]-median)
+		}
+		counts := sorted[:0]
+		for _, p := range points {
+			if p.Count > 0 {
+				counts = append(counts, float64(p.Count))
+			}
+		}
+		sort.Float64s(counts)
+		out.count = medianSorted(counts)
+	}
 	if s.sampled() {
 		// Most buckets of a rare event hold none, so their median says
 		// nothing of its rate.
@@ -1474,12 +1494,13 @@ func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 	d.points = append(d.points, point)
 	d.zs = append(d.zs, z)
 	i := len(d.points) - 1
+	weight := countWeight(d.ref, point)
 	var confirmed time.Time
 	for k := range d.dirs {
 		dir := &d.dirs[k]
 		x := dir.sign * z
 		previous := dir.sum
-		dir.sum = math.Max(0, dir.sum+x-p.K)
+		dir.sum = math.Max(0, dir.sum+weight*(x-p.K))
 		if dir.active {
 			dir.peak = math.Max(dir.peak, x)
 			if x <= p.K {
@@ -1499,7 +1520,7 @@ func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 				d.spikeAt(dir, dir.spike)
 				// Its contribution leaves the CUSUM, and no later change point
 				// may start at or before it.
-				dir.sum = math.Max(0, dir.spikeSum+x-p.K)
+				dir.sum = math.Max(0, dir.spikeSum+weight*(x-p.K))
 				dir.lastZero = max(dir.lastZero, dir.spike)
 				dir.spike, dir.alarmRun = -1, 0
 				if dir.sum == 0 {
@@ -1520,7 +1541,7 @@ func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 		case dir.alarmRun >= p.ConfirmBuckets:
 			d.open(dir, i)
 			confirmed = d.points[dir.onset].At
-		case dir.alarmRun == 1 && x-p.K >= p.H:
+		case dir.alarmRun == 1 && weight*(x-p.K) >= p.H:
 			// This bucket alone reaches the alarm; its next bucket decides
 			// whether it was a spike.
 			dir.spike, dir.spikeSum = i, previous

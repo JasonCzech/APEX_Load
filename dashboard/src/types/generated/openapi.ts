@@ -36008,6 +36008,13 @@ export interface operations {
                 "role"?: string;
                 "scope": string;
                 "series": string;
+                "shape"?: ({
+                  "kind": string;
+                  "p50_change"?: (number) | null;
+                  "p95_change"?: (number) | null;
+                  "p99_change"?: (number) | null;
+                  "samples": number;
+                }) | null;
                 "success_shift"?: string;
                 "unit": string;
               }>;
@@ -36145,6 +36152,7 @@ export interface operations {
                   "score_floor": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
+                  "upper_spread": number;
                   "version": string;
                 };
                 "params_version": string;
@@ -94340,6 +94348,13 @@ export interface operations {
                 "role"?: string;
                 "scope": string;
                 "series": string;
+                "shape"?: ({
+                  "kind": string;
+                  "p50_change"?: (number) | null;
+                  "p95_change"?: (number) | null;
+                  "p99_change"?: (number) | null;
+                  "samples": number;
+                }) | null;
                 "success_shift"?: string;
                 "unit": string;
               }>;
@@ -94477,6 +94492,7 @@ export interface operations {
                   "score_floor": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
+                  "upper_spread": number;
                   "version": string;
                 };
                 "params_version": string;
@@ -94850,6 +94866,13 @@ export interface operations {
                 "role"?: string;
                 "scope": string;
                 "series": string;
+                "shape"?: ({
+                  "kind": string;
+                  "p50_change"?: (number) | null;
+                  "p95_change"?: (number) | null;
+                  "p99_change"?: (number) | null;
+                  "samples": number;
+                }) | null;
                 "success_shift"?: string;
                 "unit": string;
               }>;
@@ -94987,6 +95010,7 @@ export interface operations {
                   "score_floor": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
+                  "upper_spread": number;
                   "version": string;
                 };
                 "params_version": string;
@@ -95372,6 +95396,13 @@ export interface operations {
                 "role"?: string;
                 "scope": string;
                 "series": string;
+                "shape"?: ({
+                  "kind": string;
+                  "p50_change"?: (number) | null;
+                  "p95_change"?: (number) | null;
+                  "p99_change"?: (number) | null;
+                  "samples": number;
+                }) | null;
                 "success_shift"?: string;
                 "unit": string;
               }>;
@@ -95509,6 +95540,7 @@ export interface operations {
                   "score_floor": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
+                  "upper_spread": number;
                   "version": string;
                 };
                 "params_version": string;

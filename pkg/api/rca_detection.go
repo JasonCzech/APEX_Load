@@ -212,6 +212,14 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		joint = newRCASeriesReader(limit, budget.MaxSeriesPoints)
 	}
 	addSummaryLLMSeries(transactions, archiveIdentityScope(manifest), summaries)
+	judged := transactions.list()
+	jointSeries := joint.list()
+	var percentiles []rca.Series
+	if rows != nil {
+		var thin []rca.Limitation
+		percentiles, thin = rows.percentiles.percentileSeries(judged, [][]rca.Series{actionDetail, jointSeries}, input.Levels, budget.MaxSeriesPoints)
+		limitations = append(limitations, thin...)
+	}
 	input.Limitations = append(input.Limitations, limitations...)
 	if limit >= 0 {
 		limit = max(0, limit-len(transactions.series))
@@ -260,7 +268,6 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	}
 	monitors := newRCASeriesReader(limit, budget.MaxSeriesPoints)
 	cut, unknown, rated, err := readMonitorSeries(ctx, record, manifest, monitors, budgeter, observe)
-	jointSeries := joint.list()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return input, ctxErr
 	}
@@ -299,7 +306,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	}
 	// One record of what the budget cut, across every kind of series.
 	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(own) + ownDropped + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
-	input.Series = slices.Concat(transactions.list(), own, monitors.list(), jointSeries, devices.list(), detail, failures, actionDetail)
+	input.Series = slices.Concat(judged, own, monitors.list(), jointSeries, devices.list(), percentiles, detail, failures, actionDetail)
 	if budget.MaxSeries > 0 {
 		var dropped []rca.Series
 		input.Series, dropped = trimRCAYieldingSeries(input.Series, budget.MaxSeries)
@@ -450,6 +457,8 @@ func (t *transactionSeries) templatesFor(name string, bucket time.Duration) (*tr
 		outputTokensPerSec: series("output_tokens_per_s", rca.SeriesThroughput, signatures.KindThroughput, "tokens/s", analysis.KindCounter),
 		throttleRate:       series("throttle_rate", rca.SeriesErrorRate, signatures.KindRateLimit, "%", analysis.KindCounter),
 	}
+	// A failure is as rare here as in a dependency's error rate.
+	created.errorRate.Dispersion = 100
 	t.templates[name] = created
 	index, _ := slices.BinarySearch(t.names, name)
 	t.names = slices.Insert(t.names, index, name)
@@ -477,17 +486,17 @@ func (t *transactionSeries) add(r IntervalDistributionRecord, current distributi
 		}
 		metric := present[name]
 		templates, _ := t.templatesFor(name, bucket)
-		counted := metric.Count > 0
-		t.reader.add(&templates.latency, rca.SeriesPoint{At: current.start, Value: metric.P95, Valid: counted && finiteNonNegative(metric.P95)})
+		counted, count := metric.Count > 0, addCount(0, metric.Count)
+		t.reader.add(&templates.latency, rca.SeriesPoint{At: current.start, Value: metric.P95, Valid: counted && archivePercentileAvailable(metric.PercentileQuality) && finiteNonNegative(metric.P95), Count: count})
 		errorRate := 0.0
 		if counted {
 			errorRate = float64(metric.Errors) / float64(metric.Count) * 100
 		}
-		t.reader.add(&templates.errorRate, rca.SeriesPoint{At: current.start, Value: errorRate, Valid: counted})
+		t.reader.add(&templates.errorRate, rca.SeriesPoint{At: current.start, Value: errorRate, Valid: counted, Count: count})
 		t.reader.add(&templates.throughput, rca.SeriesPoint{At: current.start, Value: float64(metric.Count) / r.WindowSeconds, Valid: true})
 		if ok, streamed, ttftP95, tpotP95, outTokSec, throttlePct := extractIntervalLLMValues(metric.LLM, r.WindowSeconds); ok {
-			t.reader.add(&templates.ttft, rca.SeriesPoint{At: current.start, Value: ttftP95, Valid: streamed && finiteNonNegative(ttftP95)})
-			t.reader.add(&templates.tpot, rca.SeriesPoint{At: current.start, Value: tpotP95, Valid: streamed && finiteNonNegative(tpotP95)})
+			t.reader.add(&templates.ttft, rca.SeriesPoint{At: current.start, Value: ttftP95, Valid: streamed && finiteNonNegative(ttftP95), Count: streamedCount(metric.LLM)})
+			t.reader.add(&templates.tpot, rca.SeriesPoint{At: current.start, Value: tpotP95, Valid: streamed && finiteNonNegative(tpotP95), Count: streamedCount(metric.LLM)})
 			t.reader.add(&templates.outputTokensPerSec, rca.SeriesPoint{At: current.start, Value: outTokSec, Valid: finiteNonNegative(outTokSec)})
 			t.reader.add(&templates.throttleRate, rca.SeriesPoint{At: current.start, Value: throttlePct, Valid: finiteNonNegative(throttlePct)})
 		}
@@ -521,6 +530,19 @@ func (t *transactionSeries) widenStartClock() {
 			}
 		}
 	}
+}
+
+// streamedCount is how many streamed requests an interval's token times are
+// of, 0 when not recorded.
+func streamedCount(m *LiveLLMMetrics) int32 {
+	sub := m.IntervalSummary
+	if sub == nil {
+		sub = m.Summary
+	}
+	if sub == nil {
+		return 0
+	}
+	return addCount(0, int64(sub.StreamedRequests))
 }
 
 func extractIntervalLLMValues(m *LiveLLMMetrics, windowSec float64) (ok, streamed bool, ttftP95, tpotP95, outTokSec, throttlePct float64) {
@@ -607,8 +629,8 @@ func addSummaryLLMSeries(reader *rcaSeriesReader, scope rcaIdentityScope, summar
 		if !ok {
 			continue
 		}
-		reader.add(&templates.ttft, rca.SeriesPoint{At: w.start, Value: ttftP95, Valid: streamed && finiteNonNegative(ttftP95)})
-		reader.add(&templates.tpot, rca.SeriesPoint{At: w.start, Value: tpotP95, Valid: streamed && finiteNonNegative(tpotP95)})
+		reader.add(&templates.ttft, rca.SeriesPoint{At: w.start, Value: ttftP95, Valid: streamed && finiteNonNegative(ttftP95), Count: streamedCount(s.LLM)})
+		reader.add(&templates.tpot, rca.SeriesPoint{At: w.start, Value: tpotP95, Valid: streamed && finiteNonNegative(tpotP95), Count: streamedCount(s.LLM)})
 		reader.add(&templates.outputTokensPerSec, rca.SeriesPoint{At: w.start, Value: outTokSec, Valid: finiteNonNegative(outTokSec)})
 		reader.add(&templates.throttleRate, rca.SeriesPoint{At: w.start, Value: throttlePct, Valid: finiteNonNegative(throttlePct)})
 	}

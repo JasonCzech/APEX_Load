@@ -260,7 +260,7 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		}
 	}
 	for _, e := range view.Errors {
-		*lines = append(*lines, "Failures behind "+e.Change)
+		*lines = append(*lines, "Results behind "+e.Change)
 		for _, detail := range e.Details {
 			*lines = append(*lines, "  "+detail)
 		}

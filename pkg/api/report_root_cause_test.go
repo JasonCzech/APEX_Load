@@ -19,6 +19,7 @@ import (
 // service's CPU did; garbage collection is a weaker second hypothesis.
 func reportRootCauseTestAssessment() *rca.Assessment {
 	onset := time.Date(2026, 10, 5, 12, 3, 20, 0, time.UTC)
+	p50, p95 := .012, 1.5
 	return &rca.Assessment{
 		SchemaVersion: rca.AssessmentSchemaVersion, AnalysisID: "rca-1", Revision: 2,
 		Inputs:     rca.InputDigests{Engine: "apexload.rca.engine.v2+test"},
@@ -27,6 +28,7 @@ func reportRootCauseTestAssessment() *rca.Assessment {
 		Anomalies: []rca.Anomaly{
 			{ID: "anomaly-cpu", Series: "monitor/dynatrace/dt-src/builtin:service.cpu.time/abcdef012345", Onset: onset.Add(-50 * time.Second), Effect: 60, Unit: "%"},
 			{ID: "anomaly-sym", Series: "transaction/Checkout/p95_ms", Onset: onset, Effect: 300, Unit: "ms", SuccessShift: rca.SuccessAlsoSlowed,
+				Shape:        &rca.Shape{Kind: rca.ShapeTail, P50Change: &p50, P95Change: &p95, Samples: 240},
 				Errors:       []rca.ErrorClassShare{{Class: "http_5xx", Failures: 60, SharePct: 75, DeltaPts: 60, StatusCode: 503}},
 				FirstFailure: &rca.FirstFailure{At: onset, Class: "http_5xx", StatusCode: 503, Signature: "payment # unavailable", Action: "POST /pay"}, Contributions: []rca.Contribution{
 					{Action: "POST /pay", Node: "action:POST /pay", DeltaMs: 270, SharePct: 90, Basis: rca.ContributionEarlierIntervals},
@@ -72,7 +74,7 @@ func TestReportRootCauseFromV2(t *testing.T) {
 		view.Contributions[0].Steps[0] != "POST /pay: +270 ms mean, 90% of the change" {
 		t.Fatalf("%+v", view.Contributions)
 	}
-	if len(view.Errors) != 1 || !slices.Equal(view.Errors[0].Details, []string{"HTTP 5xx errors (mostly 503): 75% of the failures, +60 pts",
+	if len(view.Errors) != 1 || !slices.Equal(view.Errors[0].Details, []string{"Only the slowest results moved: p50 +1%, p95 +150% (240 results)", "HTTP 5xx errors (mostly 503): 75% of the failures, +60 pts",
 		"First at 2026-10-05 12:03:20 UTC in POST /pay, HTTP 503: payment # unavailable", "Successful requests slowed too"}) {
 		t.Fatalf("%+v", view.Errors)
 	}

@@ -108,7 +108,7 @@ func TestRCADetectsALatencyStepInTheArchive(t *testing.T) {
 		t.Fatalf("%+v", step)
 	}
 	d := assessment.Detection
-	if d.Status != rca.DetectionComplete || d.ParamsVersion != rca.DetectParamsVersion || d.SeriesEvaluated != 3 || len(d.Levels) != 1 ||
+	if d.Status != rca.DetectionComplete || d.ParamsVersion != rca.DetectParamsVersion || d.SeriesEvaluated != 4 || len(d.Levels) != 1 ||
 		assessment.Outcome != rca.OutcomeInsufficientEvidence || !rcaLimitation(assessment, rca.LimitationSignaturesUnmeasured) ||
 		!rcaLimitation(assessment, limitationIntervalDistributionsReconstructed) || !rcaLimitation(assessment, limitationActionsJudged) {
 		t.Fatalf("detection %+v limitations %+v", d, assessment.Limitations)

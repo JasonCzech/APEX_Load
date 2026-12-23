@@ -55,6 +55,7 @@ func EngineVersion() string {
 		Steps      []any
 		Errors     []any
 		Messaging  []any
+		Shape      []any
 		Browser    BrowserBaselineParams
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
@@ -68,6 +69,8 @@ func EngineVersion() string {
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
 		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct},
 		[]any{MaxMessagingDimensions, MaxMessagingCandidates, MaxBrokerEntities, BrokerMaxAgePolls},
+		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
+			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
 		DefaultBrowserBaselineParams,
 	})
 	sum := sha256.Sum256(body)
@@ -173,6 +176,9 @@ type Anomaly struct {
 	// failures_only or insufficient, or successes_slowed when latency fell
 	// while they slowed.
 	SuccessShift string `json:"success_shift,omitempty"`
+	// Shape says whether a p95 change moved everyone, only the slowest, or
+	// split the results in two.
+	Shape *Shape `json:"shape,omitempty"`
 }
 
 // BaselineRef names what an anomaly was measured against.
@@ -282,6 +288,9 @@ type AnalysisInput struct {
 	// Errors are the kinds of failure of the run's transactions (its actions
 	// when it authored none), and BaselineErrors the baseline run's.
 	Errors, BaselineErrors *ErrorEvidence
+	// Percentiles are the latencies of the same transactions, and
+	// BaselinePercentiles the baseline run's.
+	Percentiles, BaselinePercentiles *PercentileEvidence
 }
 
 // Analyze builds an assessment within budget: acceptance, validity, the
@@ -323,6 +332,8 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, limitations...)
 		// What kind of failures rose, and whether successes slowed too.
 		out.Limitations = append(out.Limitations, describeErrors(out.Anomalies, out.Detection.references, input.Errors, input.BaselineErrors, budgeter)...)
+		// Whether everyone slowed, or only the slowest.
+		out.Limitations = append(out.Limitations, describeShapes(out.Anomalies, out.Detection.references, input.Percentiles, input.BaselinePercentiles, DefaultDetectParams, budgeter)...)
 		// Browser document cohorts against the baseline run's: advisory,
 		// apart from onsets and hypotheses.
 		out.BrowserBaseline = DetectBrowserBaseline(input.Detection, BrowserBaselineParamsFor(input.Detection.BrowserPolicy))

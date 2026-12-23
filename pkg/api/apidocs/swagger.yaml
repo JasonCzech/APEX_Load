@@ -584166,6 +584166,30 @@ paths:
                               type: string
                             series:
                               type: string
+                            shape:
+                              type: object
+                              properties:
+                                kind:
+                                  type: string
+                                p50_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                p95_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                p99_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                samples:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - kind
+                                - samples
+                              nullable: true
                             success_shift:
                               type: string
                             unit:
@@ -584613,6 +584637,9 @@ paths:
                               unit_floor:
                                 type: number
                                 format: double
+                              upper_spread:
+                                type: number
+                                format: double
                               version:
                                 type: string
                             required:
@@ -584645,6 +584672,7 @@ paths:
                               - score_floor
                               - throughput_floor_per_s
                               - unit_floor
+                              - upper_spread
                               - version
                           params_version:
                             type: string
@@ -585809,6 +585837,30 @@ paths:
                               type: string
                             series:
                               type: string
+                            shape:
+                              type: object
+                              properties:
+                                kind:
+                                  type: string
+                                p50_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                p95_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                p99_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                samples:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - kind
+                                - samples
+                              nullable: true
                             success_shift:
                               type: string
                             unit:
@@ -586256,6 +586308,9 @@ paths:
                               unit_floor:
                                 type: number
                                 format: double
+                              upper_spread:
+                                type: number
+                                format: double
                               version:
                                 type: string
                             required:
@@ -586288,6 +586343,7 @@ paths:
                               - score_floor
                               - throughput_floor_per_s
                               - unit_floor
+                              - upper_spread
                               - version
                           params_version:
                             type: string
@@ -587002,6 +587058,30 @@ paths:
                               type: string
                             series:
                               type: string
+                            shape:
+                              type: object
+                              properties:
+                                kind:
+                                  type: string
+                                p50_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                p95_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                p99_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                samples:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - kind
+                                - samples
+                              nullable: true
                             success_shift:
                               type: string
                             unit:
@@ -587449,6 +587529,9 @@ paths:
                               unit_floor:
                                 type: number
                                 format: double
+                              upper_spread:
+                                type: number
+                                format: double
                               version:
                                 type: string
                             required:
@@ -587481,6 +587564,7 @@ paths:
                               - score_floor
                               - throughput_floor_per_s
                               - unit_floor
+                              - upper_spread
                               - version
                           params_version:
                             type: string
@@ -589055,6 +589139,30 @@ paths:
                               type: string
                             series:
                               type: string
+                            shape:
+                              type: object
+                              properties:
+                                kind:
+                                  type: string
+                                p50_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                p95_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                p99_change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                samples:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - kind
+                                - samples
+                              nullable: true
                             success_shift:
                               type: string
                             unit:
@@ -589502,6 +589610,9 @@ paths:
                               unit_floor:
                                 type: number
                                 format: double
+                              upper_spread:
+                                type: number
+                                format: double
                               version:
                                 type: string
                             required:
@@ -589534,6 +589645,7 @@ paths:
                               - score_floor
                               - throughput_floor_per_s
                               - unit_floor
+                              - upper_spread
                               - version
                           params_version:
                             type: string

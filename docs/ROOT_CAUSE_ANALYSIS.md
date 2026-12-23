@@ -326,6 +326,37 @@ evidence.
   effect; `successes_slowed` when latency fell while successes slowed; and
   `insufficient` with fewer than 20 successes on either side. It is absent in
   between, and when successes got faster with a fall.
+- **Percentiles and shift shape.** A p95 says little of few results, and
+  percentiles cannot be averaged. A window with fewer than 20 results is
+  therefore a gap in a p95 series, for up to three windows in a row; a longer
+  stretch is kept, because a transaction that slows also completes less often,
+  and the slowdown itself would be the gap. When more than half of the windows
+  are thin all are kept. If windows of up to a minute, joined from the
+  archive's rows, would hold too few as well (or the rows do not hold 90% of
+  the results), confidence in what explains the series is at most `medium`.
+  All of this is `thin_buckets_skipped`. A run longer than the point budget
+  reads its p95 from joined windows too, rather than an average. Each
+  transaction (each action, in a run that authored none) also gives
+  `transaction/<name>/p50_ms` (5 results in a window) and `p99_ms` (100) as
+  detail, on windows as wide as that takes and as the baseline run's
+  (`pkg/api/rca_percentiles.go`). The 200 busiest are counted, within 64 MiB:
+  windows widen (`row_windows_widened`) before a transaction is left out
+  (`percentiles_unavailable`).
+  Detection weighs what a bucket adds to a latency's CUSUM by the square root
+  of its results over the baseline's usual number, at most 1, and scales it by
+  at least the distance between the baseline's median and its 90th percentile
+  (`upper_spread`), as a p95 of few results strays further up than down.
+  A p95 anomaly carries `shape`: the relative change of p50, p95 and p99
+  between all results of its baseline windows and all of its own, the number
+  of results, and a `kind`. `whole` is a p50 and p95 past detection's floor
+  with the p50 moving at least half as much as the p95; `tail` a p50 that
+  moved less than 10% while the p95 or p99 passed the floor; `bimodal`, which
+  comes first, two groups at least a factor of two apart, each with at least
+  10% (and ten) of the results and a clear valley between, that were not apart
+  in the baseline; `undetermined` everything else, and fewer than 20 results
+  on either side. At a few results a second a tail change is a row of short
+  anomalies, whose own windows can read `bimodal` or `undetermined`. The shape
+  describes the change and ranks no cause.
 - **Joint and imported series.** Joint interval evidence (version 3) becomes
   series on its exact `[action, network profile, hierarchy, phase]` tuple
   (`action_dimensions/<tuple>/p95_ms`, `error_rate`, `throughput`), measuring
@@ -1043,7 +1074,8 @@ returning v1.
   with authored transactions as detail and counts its steps and the kinds of
   failure, and gives the dependencies' retries, throttling, response sizes,
   fallbacks and new connections, the clients' message measures and the
-  brokers' queue state). Changing a value makes a new analysis; a change to
+  brokers' queue state, and makes gaps of windows with too few results for a
+  p95 and adds p50 and p99). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

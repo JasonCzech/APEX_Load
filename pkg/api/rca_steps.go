@@ -30,15 +30,17 @@ type rcaRowCollectors struct {
 	steps        *stepCollector
 	errors       *errorCollector
 	messaging    *messagingCollector
+	percentiles  *percentileCollector
 }
 
 // newRCARowCollectors reads a run whose load levels, those detection judges,
 // its arrival model decides.
 func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string) *rcaRowCollectors {
 	c := &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries),
-		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries)}
+		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries), percentiles: newPercentileCollector(manifest, summaries)}
 	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)
 	c.dependencies.rows.levels, c.errors.rows.levels, c.messaging.rows.levels = levels, levels, levels
+	c.percentiles.rows.levels = levels
 	return c
 }
 
@@ -47,6 +49,7 @@ func (c *rcaRowCollectors) add(tx *TransactionEvent) {
 	c.steps.add(tx)
 	c.errors.add(tx)
 	c.messaging.add(tx)
+	c.percentiles.add(tx)
 }
 
 // compareWith has two runs' collectors count each series on windows as wide.
@@ -54,6 +57,7 @@ func (c *rcaRowCollectors) compareWith(baseline *rcaRowCollectors) {
 	compareDependencies(c.dependencies, baseline.dependencies)
 	c.errors.peer, baseline.errors.peer = baseline.errors, c.errors
 	c.messaging.peer, baseline.messaging.peer = baseline.messaging, c.messaging
+	c.percentiles.peer, baseline.percentiles.peer = baseline.percentiles, c.percentiles
 }
 
 type stepKey struct{ transaction, action string }

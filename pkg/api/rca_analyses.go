@@ -87,6 +87,8 @@ const (
 // failovers become series too. What the run's clients measured of their
 // messages, and the message brokers' own state of the run's queues, are
 // dependency series, and the brokers' snapshots are part of the input digest.
+// Intervals with too few results for a p95 are gaps, unless most are, and each
+// transaction gives its p50 and p99 too, on windows that hold enough.
 const rcaArchiveAdapterVersion = "archive.14"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1241,11 +1243,12 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	budget := rca.DefaultBudget
 	budgeter := rca.NewBudgeter(budget, nil, rca.LiveHeapBytes)
 	input := rca.AnalysisInput{
-		Acceptance: archiveAcceptance(manifest),
-		Validity:   archiveValidityInput(manifest, counter.counted(), summaries, resources),
-		Phases:     phaseAttributions,
-		Steps:      rows.steps.evidence(),
-		Errors:     rows.errors.evidence(),
+		Acceptance:  archiveAcceptance(manifest),
+		Validity:    archiveValidityInput(manifest, counter.counted(), summaries, resources),
+		Phases:      phaseAttributions,
+		Steps:       rows.steps.evidence(),
+		Errors:      rows.errors.evidence(),
+		Percentiles: rows.percentiles.evidence(),
 	}
 	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows); err != nil {
 		return nil, nil, err
@@ -1324,6 +1327,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	if input.Detection.Baseline != nil && baselineArchive.rowsErr == nil {
 		input.BaselineSteps = baselineArchive.rows.steps.evidence()
 		input.BaselineErrors = baselineArchive.rows.errors.evidence()
+		input.BaselinePercentiles = baselineArchive.rows.percentiles.evidence()
 	}
 	assessment := rca.Analyze(input, budgeter)
 	assessment.Limitations = append(assessment.Limitations, phaseLimitations...)
@@ -1691,12 +1695,14 @@ var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudg
 	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true,
 	// The provider_events row says these.
 	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
-	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true}
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true,
+	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true}
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they
 // were found in.
 var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationGeneratorMetricsMissing: true,
-	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true}
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true,
+	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says
 // evidence was missing, cut or unreadable.

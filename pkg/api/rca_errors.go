@@ -414,18 +414,13 @@ func (c *errorCollector) evidence() *rca.ErrorEvidence {
 
 // successP95 is the p95 of the successes in the marked windows.
 func (s *errorStats) successP95(in []bool) (float64, int) {
-	counts := map[int]int{}
+	var marked []*latencyHistogram
 	for i, cell := range s.cells {
 		if cell != nil && i < len(in) && in[i] {
-			for _, b := range cell.success {
-				counts[b.bucket()] += b.count()
-			}
+			marked = append(marked, &cell.success)
 		}
 	}
-	merged := make(latencyHistogram, 0, len(counts))
-	for _, bucket := range slices.Sorted(maps.Keys(counts)) {
-		merged = append(merged, packLatency(bucket, counts[bucket]))
-	}
+	merged := joinedHistogram(marked)
 	return merged.quantile(.95), merged.total()
 }
 

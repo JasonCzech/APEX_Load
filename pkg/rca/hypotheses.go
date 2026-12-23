@@ -730,6 +730,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if sig.Name == signatures.NetworkPhase.Name {
 					citeNewConnections(&h, r.Supporting, bySeries, symptom, windowStart)
 				}
+				if s := byID[symptom.Series]; s.Thin && confidenceOrder(h.Confidence) < confidenceOrder(ConfidenceMedium) {
+					h.Confidence = ConfidenceMedium
+					h.ConfidenceReasons = append(h.ConfidenceReasons, thinReason(s))
+				}
 				h.capByValidity(validity, symptom)
 				became[sig.Name] = mergeHypothesis(merged, h, r)
 				if slices.Contains(corroborated.absorbed, sig.Name) && became[signatures.ProviderEvent.Name] == "" {

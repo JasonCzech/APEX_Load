@@ -113,9 +113,9 @@ func rcaChangeText(a rca.Anomaly) string {
 	return fmt.Sprintf("%s (%s, against %s)", rcaSeriesTitle(a.Series), rcaEffectText(a), against)
 }
 
-// ReportErrorStructure is what failed behind one change: the kinds of
-// failure, the first of the kind that rose most, and whether successful
-// requests slowed too.
+// ReportErrorStructure is which results are behind one change: whether all or
+// only the slowest moved, the kinds of failure, the first of the kind that
+// rose most, and whether successful requests slowed too.
 type ReportErrorStructure struct {
 	Change  string   `json:"change"`
 	Details []string `json:"details"`
@@ -155,10 +155,42 @@ var rcaSuccessShiftTexts = map[string]string{
 	rca.SuccessInsufficient: "Too few successful requests to say whether they slowed too",
 }
 
-// rcaErrorDetails states what failed behind an anomaly, one line each, as the
-// dashboard's rcaErrorDetails does.
+var rcaShapeTexts = map[string]string{
+	rca.ShapeWhole:        "Typical results moved with the slowest",
+	rca.ShapeTail:         "Only the slowest results moved",
+	rca.ShapeBimodal:      "Results split into a fast and a slow group",
+	rca.ShapeUndetermined: "Neither clearly all results moved nor only the slowest",
+}
+
+// rcaShapeText says which part of the results a latency change moved, as the
+// dashboard's rcaShapeText does, or is empty when no percentile is known.
+func rcaShapeText(s *rca.Shape) string {
+	if s == nil {
+		return ""
+	}
+	var changes []string
+	for _, p := range []struct {
+		name   string
+		change *float64
+	}{{"p50", s.P50Change}, {"p95", s.P95Change}, {"p99", s.P99Change}} {
+		if p.change != nil {
+			// Rounded first, half up as JavaScript does, so none is "-0%".
+			changes = append(changes, fmt.Sprintf("%s %+d%%", p.name, int(math.Floor(*p.change*100+.5))))
+		}
+	}
+	if len(changes) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s: %s (%d results)", firstNonEmpty(rcaShapeTexts[s.Kind], rcaHumanize(s.Kind)), strings.Join(changes, ", "), s.Samples)
+}
+
+// rcaErrorDetails states which results are behind an anomaly, and what failed,
+// one line each, as the dashboard's rcaErrorDetails does.
 func rcaErrorDetails(a rca.Anomaly) []string {
 	var lines []string
+	if shape := rcaShapeText(a.Shape); shape != "" {
+		lines = append(lines, shape)
+	}
 	for _, e := range a.Errors {
 		title, ok := rcaErrorClassTitles[e.Class]
 		if !ok {
@@ -713,7 +745,9 @@ func rcaSignatureTitle(name string) string {
 }
 
 var rcaMetricTitles = map[string]string{
+	"p50_ms":                    "median latency",
 	"p95_ms":                    "p95 latency",
+	"p99_ms":                    "p99 latency",
 	"error_rate":                "error rate",
 	"throughput":                "throughput",
 	"dns_ms":                    "DNS time",

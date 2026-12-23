@@ -14,7 +14,8 @@ import "time"
 // the anomaly cap, gives response sizes their own floors, and scales rates and
 // means of few requests by their sampling error (SamplingErrors). It judges
 // every kind of discrete event by count: rare ones as device crashes were,
-// noisy ones against their usual number per bucket.
+// noisy ones against their usual number per bucket. A latency is scaled by its
+// upper spread too, and its buckets weigh by their results.
 const DetectParamsVersion = "detect.v6"
 
 // DetectParams are onset detection's starting values.
@@ -28,6 +29,13 @@ type DetectParams struct {
 	// (percentage points) for error rates and ThroughputFloor (per second)
 	// for throughput. A series of another unit falls back to UnitFloor only
 	// when its baseline has no spread and a zero median.
+	//
+	// A latency's scale is also at least how far its UpperSpread quantile is
+	// above the median: the p95 of a few results strays further up than down,
+	// which the median deviation does not see. On healthy lognormal latencies
+	// of 3 to 60 results a second it leaves a quarter of the false onsets at
+	// worst and mostly under a tenth, and still finds a rise of 30%.
+	UpperSpread       float64 `json:"upper_spread"`
 	RelativeFloor     float64 `json:"relative_floor"`
 	LatencyFloorMs    float64 `json:"latency_floor_ms"`
 	ErrorRateFloorPct float64 `json:"error_rate_floor_pct"`
@@ -100,7 +108,7 @@ type DetectParams struct {
 // DefaultDetectParams are the plan's starting values.
 var DefaultDetectParams = DetectParams{
 	Version:  DetectParamsVersion,
-	MADScale: 1.4826, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, BacklogFloor: 10, ScoreFloor: 0.01, SamplingErrors: 2, EventFloor: 0.1,
+	MADScale: 1.4826, UpperSpread: 0.9, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, BacklogFloor: 10, ScoreFloor: 0.01, SamplingErrors: 2, EventFloor: 0.1,
 	EventNoiseSigmas: 3, EventNoiseMargin: 1, EventMinCount: 5, EventSurge: 2,
 	K: 0.5, H: 5,
 	MinBaselineBuckets: 10, MinBaselineBucketsFloor: 5, MinBaselineSpan: 5 * time.Minute, MaxBaselineBuckets: 120,

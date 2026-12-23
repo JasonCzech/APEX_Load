@@ -435,7 +435,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           </div>)}
         </details>}
         {failed.length > 0 && <details open>
-          <summary>Failures behind each change ({failed.length})</summary>
+          <summary>Results behind each change ({failed.length})</summary>
           {failed.map(a => <div key={a.id}>
             <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {a.scope === 'load' ? 'the baseline run' : 'earlier intervals at the same load'}</p>
             <ul>{rcaErrorDetails(a, formatRcaTime).map((line, i) => <li key={i}>{line}</li>)}</ul>

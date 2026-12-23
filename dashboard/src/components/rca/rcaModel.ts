@@ -191,7 +191,9 @@ const ERROR_CLASS_LABELS: Record<string, string> = {
 
 const METRIC_LABELS: Record<string, string> = {
   success_p95_ms: 'p95 latency of successes',
+  p50_ms: 'median latency',
   p95_ms: 'p95 latency',
+  p99_ms: 'p99 latency',
   error_rate: 'error rate',
   throughput: 'throughput',
   dns_ms: 'DNS time',
@@ -528,15 +530,37 @@ export function rcaReasonText(reason: string): string {
     (_match, lead: string, names: string) => lead + names.split(', ').map(name => rcaSignatureLabel(name).toLowerCase()).join(', ')))
 }
 
-// rcaErrorDetails states what failed behind an anomaly, one line each (Go
-// rcaErrorDetails); formatTime names the first failure's time.
-export function rcaErrorDetails(anomaly: Pick<RcaAnomaly, 'errors' | 'first_failure' | 'success_shift'>, formatTime: (iso: string) => string): string[] {
+const SHAPE_TEXT: Record<string, string> = {
+  whole: 'Typical results moved with the slowest',
+  tail: 'Only the slowest results moved',
+  bimodal: 'Results split into a fast and a slow group',
+  undetermined: 'Neither clearly all results moved nor only the slowest',
+}
+
+// rcaShapeText says which part of the results a latency change moved, or is
+// empty when no percentile is known (Go rcaShapeText).
+export function rcaShapeText(shape: RcaAnomaly['shape']): string {
+  if (!shape) return ''
+  const changes = ([['p50', shape.p50_change], ['p95', shape.p95_change], ['p99', shape.p99_change]] as const).flatMap(([name, change]) => {
+    if (change === undefined) return []
+    const pct = Math.round(change * 100)
+    return [`${name} ${pct < 0 ? '' : '+'}${pct || 0}%`]
+  })
+  return changes.length ? `${SHAPE_TEXT[shape.kind] || humanize(shape.kind)}: ${changes.join(', ')} (${shape.samples} results)` : ''
+}
+
+// rcaErrorDetails states which results are behind an anomaly, and what failed,
+// one line each (Go rcaErrorDetails); formatTime names the first failure's time.
+export function rcaErrorDetails(anomaly: Pick<RcaAnomaly, 'errors' | 'first_failure' | 'success_shift' | 'shape'>, formatTime: (iso: string) => string): string[] {
   const label = (name: string) => {
     const text = ERROR_CLASS_LABELS[name] || humanize(name)
     return text[0].toUpperCase() + text.slice(1)
   }
-  const lines = (anomaly.errors || []).map(e =>
-    `${label(e.class)}${e.status_code ? ` (mostly ${e.status_code})` : ''}: ${Math.round(e.share_pct)}% of the failures, ${formatRcaEffect({ effect: e.delta_pts, unit: '%' })}`)
+  const shape = rcaShapeText(anomaly.shape)
+  const lines = shape ? [shape] : []
+  for (const e of anomaly.errors || []) {
+    lines.push(`${label(e.class)}${e.status_code ? ` (mostly ${e.status_code})` : ''}: ${Math.round(e.share_pct)}% of the failures, ${formatRcaEffect({ effect: e.delta_pts, unit: '%' })}`)
+  }
   const first = anomaly.first_failure
   if (first) {
     lines.push(`First at ${formatTime(first.at)}${first.action ? ` in ${first.action}` : ''}${first.status_code ? `, HTTP ${first.status_code}` : ''}${first.signature ? `: ${first.signature}` : ''}`)

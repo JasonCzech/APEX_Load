@@ -86,16 +86,18 @@ describe('RootCausePanel', () => {
   it('says what failed behind a change', async () => {
     const response = rcaTestResponse()
     await render(model(response))
-    expect(container.textContent).not.toContain('Failures behind each change')
+    expect(container.textContent).not.toContain('Results behind each change')
     response.assessment!.anomalies[1].errors = [
       { class: 'http_5xx', failures: 60, share_pct: 75, delta_pts: 60, status_code: 503 },
       { class: 'timeout', failures: 20, share_pct: 25, delta_pts: 20 },
     ]
     response.assessment!.anomalies[1].first_failure = { at: '2026-10-05T12:03:20Z', class: 'http_5xx', status_code: 503, action: 'POST /pay', signature: 'payment # unavailable' }
     response.assessment!.anomalies[0].success_shift = 'failures_only'
+    response.assessment!.anomalies[1].shape = { kind: 'tail', p50_change: -0.004, p95_change: 1.5, samples: 240 }
     await render(model({ ...response }))
     const text = container.textContent || ''
-    expect(text).toContain('Failures behind each change (2)')
+    expect(text).toContain('Results behind each change (2)')
+    expect(text).toContain('Only the slowest results moved: p50 +0%, p95 +150% (240 results)')
     expect(text).toContain('HTTP 5xx errors (mostly 503): 75% of the failures, +60 pts')
     expect(text).toContain(' in POST /pay, HTTP 503: payment # unavailable')
     expect(text).toContain('Successful requests did not move with it: the change is in the failed ones')
@@ -103,7 +105,7 @@ describe('RootCausePanel', () => {
     response.assessment!.anomalies[1].errors = []
     response.assessment!.anomalies[0].success_shift = 'successes_slowed'
     await render(model({ ...response }))
-    expect(container.textContent).toContain('Failures behind each change (2)')
+    expect(container.textContent).toContain('Results behind each change (2)')
     expect(container.textContent).toContain(' in POST /pay, HTTP 503: payment # unavailable')
     expect(container.textContent).toContain('Successful requests slowed: the fall comes from the failed ones')
   })

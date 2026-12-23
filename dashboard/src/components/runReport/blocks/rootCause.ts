@@ -135,13 +135,13 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     { caption: 'Steps behind each change' },
   )
   const failures = snapshotTable(
-    [{ label: 'Series' }, { label: 'Against' }, { label: 'Failures' }],
+    [{ label: 'Series' }, { label: 'Against' }, { label: 'Results' }],
     assessment.anomalies.flatMap(a => rcaErrorDetails(a, rcaTime).map(line => [
       rcaSeriesLabel(a.series),
       a.scope === 'load' ? 'The baseline run' : 'Earlier intervals at the same load',
       line,
     ])),
-    { caption: 'Failures behind each change' },
+    { caption: 'Results behind each change' },
   )
   // Onsets and the completion time are the viewer's clock: the note names the zone.
   const firstTime = assessment.anomalies.find(a => Number.isFinite(Date.parse(a.onset)))?.onset ?? response?.completed_at

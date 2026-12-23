@@ -60,6 +60,9 @@ export interface RcaAnomaly {
   // success_shift says whether successful requests slowed with a latency
   // change of something that also failed.
   success_shift?: 'also_slowed' | 'failures_only' | 'insufficient' | 'successes_slowed' | string
+  // shape says which part of the results a p95 change moved; the changes are
+  // relative (0.5 is half as long again), absent with too few results.
+  shape?: { kind: 'whole' | 'tail' | 'bimodal' | 'undetermined' | string; p50_change?: number; p95_change?: number; p99_change?: number; samples: number }
 }
 
 // One kind of failure (the engine's error taxonomy) in an anomaly's window.

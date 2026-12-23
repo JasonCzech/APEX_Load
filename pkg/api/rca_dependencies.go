@@ -75,6 +75,14 @@ func packLatency(bucket, count int) latencyBucket {
 func (b latencyBucket) bucket() int { return int(b >> latencyCountBits) }
 func (b latencyBucket) count() int  { return int(b & latencyMaxCount) }
 
+// value is the milliseconds the bucket stands for.
+func (b latencyBucket) value() float64 {
+	if b.bucket() == 0 {
+		return 0
+	}
+	return latencyHistogramBase * math.Pow(latencyHistogramRatio, float64(b.bucket()))
+}
+
 // add counts a value and returns the bytes the histogram grew by.
 func (h *latencyHistogram) add(ms float64) int {
 	bucket := 0
@@ -135,10 +143,7 @@ func (h latencyHistogram) quantile(q float64) float64 {
 		seen := 0
 		for _, b := range h {
 			if seen += b.count(); seen > rank {
-				if b.bucket() == 0 {
-					return 0
-				}
-				return latencyHistogramBase * math.Pow(latencyHistogramRatio, float64(b.bucket()))
+				return b.value()
 			}
 		}
 		return 0
@@ -827,7 +832,7 @@ func trimRCAYieldingSeries(series []rca.Series, limit int) (kept, dropped []rca.
 
 // rcaYieldedLimitations say which series gave way within the series budget.
 func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
-	joint, dependencies, actions, failures, events := 0, 0, 0, 0, 0
+	joint, dependencies, actions, failures, events, percentiles := 0, 0, 0, 0, 0, 0
 	for _, s := range dropped {
 		switch {
 		case strings.HasPrefix(s.ID, rca.SeriesJointPrefix):
@@ -836,6 +841,8 @@ func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
 			events++
 		case strings.HasPrefix(s.ID, rca.NodeDependency+"/"):
 			dependencies++
+		case strings.HasSuffix(s.ID, "/p50_ms"), strings.HasSuffix(s.ID, "/p99_ms"):
+			percentiles++
 		case s.Evidence.Kind == "archive_row":
 			failures++
 		case strings.HasPrefix(s.ID, rca.NodeAction+"/"):
@@ -851,6 +858,9 @@ func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
 	}
 	if events > 0 {
 		out = append(out, rca.Limitation{Code: limitationProviderEventsCut, Detail: fmt.Sprintf("%d series of pending alerts gave way within the series budget", events)})
+	}
+	if percentiles > 0 {
+		out = append(out, rca.Limitation{Code: rca.LimitationPercentilesUnavailable, Detail: fmt.Sprintf("%d p50 and p99 series gave way within the series budget", percentiles)})
 	}
 	if failures > 0 {
 		out = append(out, rca.Limitation{Code: limitationErrorClassSeriesCut, Detail: fmt.Sprintf("%d series of kinds of failure and of successful requests gave way within the series budget", failures)})
