@@ -62,3 +62,38 @@ func TestExpressionMetricsReadsParametersAndLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestLeadingMetricSaysWhichWayTheValueMoves(t *testing.T) {
+	for expr, want := range map[string]int{
+		`100 * sum(free) / sum(total)`:                                        1,
+		`100 * (1 - sum(free) / sum(total))`:                                  -1,
+		`(total - free) / total`:                                              -1,
+		`sum(rate(free[2m])) / (sum(rate(free[2m])) + sum(rate(other[2m])))`:  1,
+		`sum(rate(other[2m])) / (sum(rate(free[2m])) + sum(rate(other[2m])))`: -1,
+		`100 * clamp_min(1 - free / total, 0)`:                                -1,
+		`free * -1`:                                                           -1,
+		`-free / total`:                                                       -1,
+		`free > 5`:                                                            1,
+		`free or other`:                                                       1,
+		`histogram_quantile(0.9, rate(free[5m]))`:                             1,
+		`avg_over_time(free[5m:1m])`:                                          1,
+		`free - free offset 5m`:                                               0,
+		`stddev(free)`:                                                        0,
+		`deriv(free[5m])`:                                                     0,
+		`free > bool 5`:                                                       0,
+		`total`:                                                               0,
+	} {
+		base, got := LeadingMetric(Query{Expression: expr}, []string{"free"})
+		if got != want || got != 0 && base.Name != "free" {
+			t.Errorf("%s: %d %+v, want %d", expr, got, base, want)
+		}
+	}
+}
+
+func TestBaseMetricNever(t *testing.T) {
+	for expr, never := range map[string]bool{`c{status!="true"}`: true, `c{status=~"false|unknown"}`: true, `c{status="true"}`: false, `c{status=~"true|false"}`: false, `c`: false} {
+		if got, _, _ := ExpressionMetrics(Query{Expression: expr}); got.Never("status", "true") != never {
+			t.Errorf("%s: never true should be %v", expr, never)
+		}
+	}
+}

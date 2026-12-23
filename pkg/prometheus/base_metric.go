@@ -2,6 +2,7 @@ package prometheus
 
 import (
 	"math"
+	"slices"
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
@@ -34,6 +35,11 @@ func (b BaseMetric) Only(label, value string) bool {
 		}
 	}
 	return false
+}
+
+// Never reports whether the expression leaves one value of a label out.
+func (b BaseMetric) Never(label, value string) bool {
+	return slices.ContainsFunc(b.matchers, func(m *labels.Matcher) bool { return m.Name == label && !m.Matches(value) })
 }
 
 // ExpressionMetrics reads a frozen query's expression: the metric it follows,
@@ -132,4 +138,149 @@ func positiveConstant(expr parser.Expr) (float64, bool) {
 		return 0, false
 	}
 	return number.Val, true
+}
+
+// LeadingMetric reads which way a query's value moves with the first of the
+// wanted metrics it reads: 1 as the metric does, -1 against it, and 0 when the
+// expression does not say. The numerator of a ratio leads it, also when the
+// metric is part of the denominator. It says nothing of the value's scale.
+func LeadingMetric(q Query, wanted []string) (BaseMetric, int) {
+	rendered, err := materializeQuery(q)
+	if err != nil {
+		return BaseMetric{}, 0
+	}
+	parsed, err := parseExpression(rendered.Expression)
+	if err != nil {
+		return BaseMetric{}, 0
+	}
+	lead := leadIn(parsed, wanted)
+	return lead.base, lead.sign
+}
+
+// leading is how an expression moves with a metric. One that does not read
+// the metric at all has none.
+type leading struct {
+	base BaseMetric
+	sign int
+	none bool
+}
+
+func (l leading) turned() leading {
+	l.sign = -l.sign
+	return l
+}
+
+// with joins two terms that move the value the same way: they must agree.
+func (l leading) with(other leading) leading {
+	switch {
+	case l.none:
+		return other
+	case other.none:
+		return l
+	case l.sign != other.sign:
+		l.sign = 0
+	}
+	return l
+}
+
+func leadIn(expr parser.Expr, wanted []string) leading {
+	switch v := expr.(type) {
+	case *parser.ParenExpr:
+		return leadIn(v.Expr, wanted)
+	case *parser.StepInvariantExpr:
+		return leadIn(v.Expr, wanted)
+	case *parser.UnaryExpr:
+		lead := leadIn(v.Expr, wanted)
+		if v.Op == parser.SUB {
+			return lead.turned()
+		}
+		return lead
+	case *parser.NumberLiteral, *parser.StringLiteral:
+		return leading{none: true}
+	case *parser.VectorSelector:
+		name := selectedMetric(v)
+		if !slices.Contains(wanted, name) {
+			return leading{none: true}
+		}
+		return leading{base: BaseMetric{Name: name, matchers: v.LabelMatchers}, sign: 1}
+	case *parser.MatrixSelector:
+		return leadIn(v.VectorSelector, wanted)
+	case *parser.SubqueryExpr:
+		return leadIn(v.Expr, wanted)
+	case *parser.AggregateExpr:
+		lead := leadIn(v.Expr, wanted)
+		switch v.Op {
+		case parser.SUM, parser.AVG, parser.MIN, parser.MAX, parser.QUANTILE, parser.TOPK, parser.BOTTOMK:
+			return lead
+		}
+		lead.sign = 0
+		return lead
+	case *parser.Call:
+		var lead leading
+		lead.none = true
+		for _, arg := range v.Args {
+			lead = lead.with(leadIn(arg, wanted))
+		}
+		switch v.Func.Name {
+		case "rate", "irate", "increase", "delta", "idelta", "clamp", "clamp_min", "clamp_max", "round", "ceil", "floor", "sqrt", "ln", "log2", "log10", "exp",
+			"avg_over_time", "min_over_time", "max_over_time", "sum_over_time", "last_over_time", "quantile_over_time",
+			"histogram_quantile", "histogram_avg", "histogram_sum", "label_replace", "label_join", "sort", "sort_desc", "scalar", "vector":
+			return lead
+		}
+		lead.sign = 0
+		return lead
+	case *parser.BinaryExpr:
+		left, right := leadIn(v.LHS, wanted), leadIn(v.RHS, wanted)
+		switch {
+		case v.Op == parser.ADD || v.Op == parser.LOR:
+			return left.with(right)
+		case v.Op == parser.SUB:
+			return left.with(right.turned())
+		case v.Op == parser.MUL:
+			lead := left.with(right)
+			if negativeConstant(v.LHS) != negativeConstant(v.RHS) {
+				return lead.turned()
+			}
+			return lead
+		case v.Op == parser.DIV:
+			lead := left
+			if left.none {
+				lead = right.turned()
+			}
+			if negativeConstant(v.LHS) != negativeConstant(v.RHS) {
+				return lead.turned()
+			}
+			return lead
+		case v.Op == parser.LAND || v.Op == parser.LUNLESS || v.Op.IsComparisonOperator() && !v.ReturnBool:
+			return left
+		}
+		lead := left.with(right)
+		lead.sign = 0
+		return lead
+	}
+	return leading{}
+}
+
+func negativeConstant(expr parser.Expr) bool {
+	switch v := expr.(type) {
+	case *parser.ParenExpr:
+		return negativeConstant(v.Expr)
+	case *parser.UnaryExpr:
+		return v.Op == parser.SUB && !negativeConstant(v.Expr) && isConstant(v.Expr)
+	case *parser.NumberLiteral:
+		return v.Val < 0
+	}
+	return false
+}
+
+func isConstant(expr parser.Expr) bool {
+	switch v := expr.(type) {
+	case *parser.ParenExpr:
+		return isConstant(v.Expr)
+	case *parser.UnaryExpr:
+		return isConstant(v.Expr)
+	case *parser.NumberLiteral:
+		return true
+	}
+	return false
 }
