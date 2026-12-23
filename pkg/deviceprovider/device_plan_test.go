@@ -19,7 +19,7 @@ func anyDevice() map[string]any {
 	}
 	out := names()
 	out["platformName"], out["kobiton:deviceGroup"] = "Android", "KOBITON"
-	out["appium:options"], out["bstack:options"] = names(), names()
+	out["appium:options"], out["bstack:options"], out["LT:Options"] = names(), names(), names()
 	return out
 }
 
@@ -50,7 +50,7 @@ func TestDeviceSelectorWinsOverCapabilities(t *testing.T) {
 			for key, value := range tc.vendor {
 				vendor[key] = value
 			}
-			want := map[string]any{"platformName": "Android", "noReset": true, "appium:options": map[string]any{"noReset": true}, "bstack:options": vendor}
+			want := map[string]any{"platformName": "Android", "noReset": true, "appium:options": map[string]any{"noReset": true}, "LT:Options": map[string]any{"noReset": true}, "bstack:options": vendor}
 			for key, value := range tc.want {
 				want[key] = value
 			}
@@ -82,6 +82,34 @@ func TestDeviceSelectorKeepsTheDefaultVersion(t *testing.T) {
 		if got := plan(t, tc.provider, SessionRequest{ServerURL: tc.hub, Capabilities: tc.capabilities, Options: tc.options, Device: entry}); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// WithoutEntry leaves out what the entry sent, under every provider's names,
+// and nothing the script wrote.
+func TestWithoutEntry(t *testing.T) {
+	for _, tc := range []struct {
+		provider, hub string
+		entry         DeviceSelector
+	}{
+		{Local, "", DeviceSelector{Name: "v-name", PlatformVersion: "v-version", UDID: "v-udid"}},
+		{BrowserStack, browserStackHub, DeviceSelector{Name: "v-name", PlatformVersion: "v-version"}},
+		{Kobiton, kobitonHub, DeviceSelector{Name: "v-name", PlatformVersion: "v-version", UDID: "v-udid", Group: "organization"}},
+	} {
+		entry := DeviceEntry{DeviceSelector: tc.entry, Index: 1, Count: 2}
+		script := map[string]any{"platformName": "Android", "appium:pin": "v-udid", "bstack:options": map[string]any{"note": "v-name"}}
+		planned := plan(t, tc.provider, SessionRequest{ServerURL: tc.hub, Capabilities: script, Device: entry})
+		before, _ := json.Marshal(planned)
+		if got := entry.WithoutEntry(planned); !reflect.DeepEqual(got, script) {
+			t.Errorf("%s: %v, want %v", tc.provider, got, script)
+		}
+		if after, _ := json.Marshal(planned); string(after) != string(before) {
+			t.Errorf("%s: the session's capabilities changed to %s", tc.provider, after)
+		}
+	}
+	written := map[string]any{"appium:udid": writtenUDID}
+	if got := (DeviceEntry{}).WithoutEntry(written); !reflect.DeepEqual(got, written) {
+		t.Errorf("without a list: %v", got)
 	}
 }
 

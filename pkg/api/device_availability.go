@@ -216,7 +216,8 @@ func resolvedGroupDevices(group string, request deviceprovider.SessionRequest, s
 
 // deviceAvailabilityAccounts puts the groups together that one provider
 // account serves, since their sessions compete for its devices. An access
-// key can be renewed, so the account is its user name. A script that may not
+// key can be renewed, so the account is its user name, and a cloud may have
+// several hub names for one account. A script that may not
 // reach the provider's API is not asked for through one that may: groups with
 // another target policy are asked about apart, and their answers say so.
 func deviceAvailabilityAccounts(groups []*deviceAvailabilitySessions) [][]*deviceAvailabilitySessions {
@@ -227,7 +228,11 @@ func deviceAvailabilityAccounts(groups []*deviceAvailabilitySessions) [][]*devic
 		if parsed, err := url.Parse(strings.TrimSpace(server)); err == nil {
 			user = parsed.User.Username()
 		}
-		group.account = strings.Join([]string{strings.ToLower(strings.TrimSpace(group.provider)), appiumServerKey(server), user}, "\x00")
+		host := ""
+		if !deviceprovider.IsCloud(group.provider) {
+			host = appiumServerKey(server)
+		}
+		group.account = strings.Join([]string{strings.ToLower(strings.TrimSpace(group.provider)), host, user}, "\x00")
 		key := strings.Join(append([]string{group.account}, group.policy...), "\x00")
 		index, known := at[key]
 		if !known {

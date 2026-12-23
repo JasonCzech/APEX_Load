@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"net/url"
@@ -144,39 +145,51 @@ func deviceStagesDroppedFinding(scope string, group TestGroup) RuntimeSettingsFi
 	}
 }
 
-// storedScenarioGroupVUsers is the VUser count a stored scenario group runs
-// with: its device list's length, else the stored count. A device group's
-// stored count is only what the list was when someone saved it, or 0.
-func storedScenarioGroupVUsers(script *dsl.Script, root *RuntimeSettingsOverride, ref ScenarioScriptRef) int {
-	if devices := effectiveAppiumDevices(script, root, ref.RuntimeSettings); len(devices) > 0 {
-		return len(devices)
+// groupVUsersWithoutCount is the VUser count of a group nobody gave one: its
+// device list's length, else the most its stages reach, else the default of
+// its role.
+func groupVUsersWithoutCount(devices, stageVUsers int, role string) int {
+	if role == GroupRoleObserver {
+		return cmp.Or(devices, stageVUsers, observerDefaultVUsers)
 	}
-	return ref.VUsers
+	return cmp.Or(devices, stageVUsers, loadDefaultVUsers)
 }
 
 // scenarioScriptRefsLocked is the scenario's groups as a run of it now would
-// size them. The caller holds tr.mu.
+// size them. A device group's stored count is only what its list was when
+// someone saved it, or 0, so the list decides; without a list, a stored 0
+// becomes the count a run gives the group. The caller holds tr.mu.
 func (tr *TestRunner) scenarioScriptRefsLocked(scenario *StoredScenario) []ScenarioScriptRef {
 	if scenario == nil {
 		return nil
 	}
 	refs := scenario.Scripts
 	for index, ref := range scenario.Scripts {
-		stored := tr.scripts[tr.resolveRefKeyLocked(ref.ScriptID)]
-		if stored == nil || len(effectiveAppiumDevices(stored.Script, scenario.RuntimeSettings, ref.RuntimeSettings)) == 0 {
+		var devices []dsl.AppiumDevice
+		if stored := tr.scripts[tr.resolveRefKeyLocked(ref.ScriptID)]; stored != nil {
+			devices = effectiveAppiumDevices(stored.Script, scenario.RuntimeSettings, ref.RuntimeSettings)
+		}
+		if len(devices) == 0 && ref.VUsers > 0 {
 			continue
 		}
+		stageVUsers := 0
+		if len(devices) > 0 {
+			ref.Stages = nil
+		}
+		for _, stage := range ref.Stages {
+			stageVUsers = max(stageVUsers, stage.TargetVUsers)
+		}
+		ref.VUsers = groupVUsersWithoutCount(len(devices), stageVUsers, ref.Role)
 		if &refs[0] == &scenario.Scripts[0] {
 			refs = slices.Clone(scenario.Scripts)
 		}
-		refs[index].VUsers = storedScenarioGroupVUsers(stored.Script, scenario.RuntimeSettings, ref)
-		refs[index].Stages = nil
+		refs[index] = ref
 	}
 	return refs
 }
 
 // scenarioAsRun is a copy of the scenario with its groups sized as a run of
-// it now would size them; the scenario itself when it has no device group.
+// it now would size them; the scenario itself when its counts are those.
 func (tr *TestRunner) scenarioAsRun(scenario *StoredScenario) *StoredScenario {
 	if tr == nil || scenario == nil {
 		return scenario
@@ -193,13 +206,15 @@ func (tr *TestRunner) scenarioAsRun(scenario *StoredScenario) *StoredScenario {
 }
 
 // deviceGroupEntryNamesLocked names the entries that will compile to a
-// device group, before they do. The caller holds tr.mu.
+// device group, before they do. A revised group's compiled script has the old
+// overrides in it, so its base script counts, as the compile takes it. The
+// caller holds tr.mu.
 func (tr *TestRunner) deviceGroupEntryNamesLocked(groups []CreateGroupEntry, root *RuntimeSettingsOverride, revisionSource *ManagedTest) []string {
 	var names []string
 	for index, group := range groups {
 		script, scriptName := (*dsl.Script)(nil), ""
 		if source := existingManagedTestGroup(revisionSource, group); source != nil && source.script != nil {
-			script, scriptName = source.script, source.ScriptName
+			script, scriptName = cmp.Or(source.baseScript, source.script), source.ScriptName
 		} else if stored := tr.scripts[tr.resolveRefKeyLocked(group.ScriptID)]; stored != nil {
 			script, scriptName = stored.Script, stored.Name
 		}

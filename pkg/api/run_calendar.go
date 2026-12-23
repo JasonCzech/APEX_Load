@@ -191,6 +191,9 @@ type runCalendarSnapshot struct {
 	PlanSchedules   []*storage.ExecutionPlanSchedule
 	PlanOccurrences []*storage.ExecutionPlanScheduleOccurrence
 	Plans           map[string]*storage.ExecutionPlan
+	// PlanEntryVUsers sizes the entries of a plan, by position, whose own
+	// runtime row may give them other groups than their scenario's.
+	PlanEntryVUsers map[string]map[int]int
 }
 
 func (s *Server) handleGetRunCalendar(w http.ResponseWriter, r *http.Request) {
@@ -394,13 +397,13 @@ func (tr *TestRunner) BuildRunCalendar(from time.Time, to time.Time, projectID s
 		if _, shown := planRunsWithTests[strings.TrimSpace(occurrence.RunID)]; shown && strings.TrimSpace(occurrence.RunID) != "" {
 			continue
 		}
-		appendEvent(runCalendarEventFromPlanOccurrence(occurrence, planSchedulesByID[occurrence.ScheduleID], snapshot.Plans[occurrence.PlanID], snapshot.Scenarios))
+		appendEvent(runCalendarEventFromPlanOccurrence(occurrence, planSchedulesByID[occurrence.ScheduleID], snapshot.Plans[occurrence.PlanID], snapshot))
 	}
 	for _, schedule := range snapshot.PlanSchedules {
 		if schedule == nil || !schedule.Enabled {
 			continue
 		}
-		projected := projectRunCalendarPlanSchedule(schedule, snapshot.Plans[schedule.PlanID], from, to, now, planOccurrenceByScheduleAt, snapshot.Scenarios)
+		projected := projectRunCalendarPlanSchedule(schedule, snapshot.Plans[schedule.PlanID], from, to, now, planOccurrenceByScheduleAt, snapshot)
 		for _, event := range projected {
 			appendEvent(event)
 		}
@@ -714,6 +717,11 @@ func (tr *TestRunner) runCalendarSnapshot(projectID string, from time.Time, to t
 		}
 	}
 
+	planEntryVUsers := make(map[string]map[int]int, len(plans))
+	for id, plan := range plans {
+		planEntryVUsers[id] = tr.planEntryRuntimeVUsers(plan)
+	}
+
 	return runCalendarSnapshot{
 		Tests:           filteredTests,
 		Schedules:       schedules,
@@ -722,7 +730,35 @@ func (tr *TestRunner) runCalendarSnapshot(projectID string, from time.Time, to t
 		PlanSchedules:   planSchedules,
 		PlanOccurrences: planOccurrences,
 		Plans:           plans,
+		PlanEntryVUsers: planEntryVUsers,
 	}
+}
+
+// planEntryRuntimeVUsers is the VUser count of each enabled entry of the plan
+// that has a runtime row, sized with that row as the plan gate sizes it. The
+// scenario's own count stands for every other entry.
+func (tr *TestRunner) planEntryRuntimeVUsers(plan *storage.ExecutionPlan) map[int]int {
+	var counts map[int]int
+	for index, entry := range plan.Entries {
+		if !entry.IsEnabled() || len(entry.RuntimeOverrides) == 0 {
+			continue
+		}
+		tr.mu.RLock()
+		scenario := cloneStoredScenarioForReadLocked(tr.scenarios[entry.ScenarioID])
+		tr.mu.RUnlock()
+		if scenario == nil {
+			continue
+		}
+		total := 0
+		for _, script := range tr.scenarioAsPlanEntryRun(scenario, entry).Scripts {
+			total = saturatingAddNonNegative(total, script.VUsers)
+		}
+		if counts == nil {
+			counts = map[int]int{}
+		}
+		counts[index] = total
+	}
+	return counts
 }
 
 func (tr *TestRunner) manifestForCalendarTest(test *ManagedTest) *RunArchiveManifest {
@@ -915,10 +951,11 @@ func projectRunCalendarSchedule(schedule *storage.ScenarioSchedule, from time.Ti
 }
 
 // executionPlanCalendarWorkload approximates a plan run's workload for the
-// calendar from the per-scenario summaries: aggregate peak VUsers (parallel = sum
+// calendar from the per-scenario summaries, or an entry's own count where its
+// runtime row may change it (PlanEntryVUsers): aggregate peak VUsers (parallel = sum
 // of enabled entries, sequential = max) and duration (parallel = longest scenario,
 // sequential = sum). Mirrors executionPlanAggregatePeak's parallel/sequential split.
-func executionPlanCalendarWorkload(plan *storage.ExecutionPlan, scenarios map[string]runCalendarScenarioSummary) (int, time.Duration) {
+func executionPlanCalendarWorkload(plan *storage.ExecutionPlan, snapshot runCalendarSnapshot) (int, time.Duration) {
 	if plan == nil {
 		return 0, time.Hour
 	}
@@ -926,19 +963,23 @@ func executionPlanCalendarWorkload(plan *storage.ExecutionPlan, scenarios map[st
 	totalVUsers := 0
 	var seqDuration, maxDuration time.Duration
 	counted := false
-	for _, entry := range plan.Entries {
+	for index, entry := range plan.Entries {
 		if !entry.IsEnabled() {
 			continue
 		}
-		scenario, ok := scenarios[entry.ScenarioID]
+		scenario, ok := snapshot.Scenarios[entry.ScenarioID]
 		if !ok {
 			continue
 		}
 		counted = true
+		entryVUsers, sized := snapshot.PlanEntryVUsers[plan.ID][index]
+		if !sized {
+			entryVUsers = scenario.TotalVUsers
+		}
 		if parallel {
-			totalVUsers += scenario.TotalVUsers
-		} else if scenario.TotalVUsers > totalVUsers {
-			totalVUsers = scenario.TotalVUsers
+			totalVUsers += entryVUsers
+		} else if entryVUsers > totalVUsers {
+			totalVUsers = entryVUsers
 		}
 		d := time.Hour
 		if parsed, err := time.ParseDuration(scenario.Duration); err == nil && parsed > 0 {
@@ -970,8 +1011,8 @@ func executionPlanCalendarTitle(schedule *storage.ExecutionPlanSchedule, plan *s
 	return calendarTitle(firstPresentString(candidates...))
 }
 
-func runCalendarEventFromPlanOccurrence(occurrence *storage.ExecutionPlanScheduleOccurrence, schedule *storage.ExecutionPlanSchedule, plan *storage.ExecutionPlan, scenarios map[string]runCalendarScenarioSummary) RunCalendarEvent {
-	totalVUsers, duration := executionPlanCalendarWorkload(plan, scenarios)
+func runCalendarEventFromPlanOccurrence(occurrence *storage.ExecutionPlanScheduleOccurrence, schedule *storage.ExecutionPlanSchedule, plan *storage.ExecutionPlan, snapshot runCalendarSnapshot) RunCalendarEvent {
+	totalVUsers, duration := executionPlanCalendarWorkload(plan, snapshot)
 	start := occurrence.PlannedAt.UTC()
 	if occurrence.MaterializedAt != nil && !occurrence.MaterializedAt.IsZero() {
 		start = occurrence.MaterializedAt.UTC()
@@ -1013,12 +1054,12 @@ func runCalendarEventFromPlanOccurrence(occurrence *storage.ExecutionPlanSchedul
 	return event
 }
 
-func projectRunCalendarPlanSchedule(schedule *storage.ExecutionPlanSchedule, plan *storage.ExecutionPlan, from time.Time, to time.Time, now time.Time, planOccurrenceByScheduleAt map[string]struct{}, scenarios map[string]runCalendarScenarioSummary) []RunCalendarEvent {
+func projectRunCalendarPlanSchedule(schedule *storage.ExecutionPlanSchedule, plan *storage.ExecutionPlan, from time.Time, to time.Time, now time.Time, planOccurrenceByScheduleAt map[string]struct{}, snapshot runCalendarSnapshot) []RunCalendarEvent {
 	startFrom := from
 	if startFrom.Before(now) {
 		startFrom = now
 	}
-	totalVUsers, duration := executionPlanCalendarWorkload(plan, scenarios)
+	totalVUsers, duration := executionPlanCalendarWorkload(plan, snapshot)
 	planName := ""
 	if plan != nil {
 		planName = plan.Name

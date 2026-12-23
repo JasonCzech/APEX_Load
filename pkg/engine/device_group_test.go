@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	"github.com/jasonczech/apexload/pkg/distributed/rendezvous"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
@@ -31,14 +34,20 @@ type deviceHub struct {
 	// waits for the channel.
 	refuse map[string]bool
 	hold   map[string]chan struct{}
+	// refusal is what it says of a refused one.
+	refusal string
+	// located is the element each opened device was last asked for.
+	located map[string]string
 	// stall, when set, holds every command on an opened session but its
 	// delete.
 	stall chan struct{}
+	// reports, when set, is the udid every session says it got.
+	reports string
 }
 
 func newDeviceHub(t *testing.T) *deviceHub {
 	t.Helper()
-	hub := &deviceHub{refuse: map[string]bool{}, hold: map[string]chan struct{}{}}
+	hub := &deviceHub{refuse: map[string]bool{}, hold: map[string]chan struct{}{}, refusal: "no device available", located: map[string]string{}}
 	hub.Server = httptest.NewServer(http.HandlerFunc(hub.serve))
 	t.Cleanup(func() {
 		hub.CloseClientConnections()
@@ -86,14 +95,19 @@ func (h *deviceHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if refused {
 			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = fmt.Fprintf(w, `{"value":{"error":"session not created","message":"no device available"}}`)
+			_, _ = fmt.Fprintf(w, `{"value":{"error":"session not created","message":%q}}`, h.refusal)
 			return
 		}
 		h.mu.Lock()
 		h.opened = append(h.opened, udid)
 		h.mu.Unlock()
-		_, _ = fmt.Fprintf(w, `{"value":{"sessionId":"session-%s","capabilities":{}}}`, udid)
+		_, _ = fmt.Fprintf(w, `{"value":{"sessionId":"session-%s","capabilities":{"deviceUDID":%q}}}`, udid, h.reports)
 	case strings.HasSuffix(r.URL.Path, "/element"):
+		var locator struct{ Value string }
+		_ = json.NewDecoder(r.Body).Decode(&locator)
+		h.mu.Lock()
+		h.located[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/session/session-"), "/element")] = locator.Value
+		h.mu.Unlock()
 		_, _ = w.Write([]byte(`{"value":{"element-6066-11e4-a5d6-4a0f6f0ba3b9":"e1"}}`))
 	default:
 		_, _ = w.Write([]byte(`{"value":null}`))
@@ -199,14 +213,14 @@ func TestDeviceListCountsAsAllocatedParameters(t *testing.T) {
 	}
 }
 
-// Two groups on one script share its ordinals, but each binds from the start
-// of its own list, and so does the shard of a group that begins later.
+// Of two groups on one script each binds from the start of its own list, and
+// so does a later shard of a group that begins later in shared unique rows.
 func TestDeviceOffsetStartsAtZeroPerGroup(t *testing.T) {
 	hub := newDeviceHub(t)
 	first, second := deviceListScript(hub.URL, "a1", "a2"), deviceListScript(hub.URL, "b1", "b2", "b3")
 	first.Config.RunLogic.Iterations, second.Config.RunLogic.Iterations = 1, 1
 	mge := newDeviceEngine(t, 20*time.Second, GroupConfig{Name: "A", Script: first, VUsers: 2}, GroupConfig{Name: "B", Script: second, VUsers: 3})
-	if b := mge.groups[1]; b.ParameterAllocation.Offset != 2 || b.DeviceBaseOffset != 2 || b.ParameterAllocation.Population != 5 {
+	if b := mge.groups[1]; b.ParameterAllocation.Offset != 0 || b.DeviceBaseOffset != 0 || b.ParameterAllocation.Population != 3 {
 		t.Fatalf("group B starts at %d of %d, base %d", b.ParameterAllocation.Offset, b.ParameterAllocation.Population, b.DeviceBaseOffset)
 	}
 	if _, err := startEngine(t, mge)(); err != nil {
@@ -228,11 +242,139 @@ func TestDeviceOffsetStartsAtZeroPerGroup(t *testing.T) {
 	}
 }
 
+// runForElements runs the groups and returns the element each device was
+// asked for: what its VUser's parameters resolved to.
+func runForElements(t *testing.T, hub *deviceHub, groups ...GroupConfig) map[string]string {
+	t.Helper()
+	if _, err := startEngine(t, newDeviceEngine(t, 20*time.Second, groups...))(); err != nil {
+		t.Fatal(err)
+	}
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	return maps.Clone(hub.located)
+}
+
+// Groups that share a script for their device lists alone number their VUsers
+// each from its own start: for one row per VUser, a non-unique block and a
+// vuser_id. So does a later shard of the second one.
+func TestDeviceGroupsCountTheirOwnParameterRows(t *testing.T) {
+	hub := newDeviceHub(t)
+	script := func(accounts []string, udids ...string) *dsl.Script {
+		script := deviceListScript(hub.URL, udids...)
+		script.Config.RunLogic.Iterations = 1
+		script.Actions[0].Target = "{{param.account}} {{param.block}} {{param.vu}}"
+		script.Parameters = []dsl.Parameter{
+			{Name: "account", Type: "list", Values: accounts, ValueForEachVUser: true, OnExhaustion: "last"},
+			{Name: "block", Type: "list", Values: accounts, BlockSize: 1, OnExhaustion: "last"},
+			{Name: "vu", Type: "vuser_id"},
+		}
+		return script
+	}
+	phones := GroupConfig{Name: "iPhones", Script: script([]string{"a1", "a2"}, "phone-1", "phone-2"), VUsers: 2}
+	pads := GroupConfig{Name: "iPads", Script: script([]string{"b1", "b2"}, "00008112-001A2B3C4D5E6F70", "pad-2"), VUsers: 2}
+	if got, want := runForElements(t, hub, phones, pads), map[string]string{"phone-1": "a1 a1 1", "phone-2": "a2 a2 2", "00008112-001A2B3C4D5E6F70": "b1 b1 1", "pad-2": "b2 b2 2"}; !maps.Equal(got, want) {
+		t.Fatalf("local run: %v, want %v", got, want)
+	}
+
+	// The controller plans the groups and adds the VUsers of the shards
+	// before this one.
+	plan, err := PlanScenarioParameterAllocations([]*dsl.Script{phones.Script, pads.Script}, []int{2, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.located = map[string]string{}
+	pads.VUsers, pads.VUserIDOffset, pads.ParameterAllocation, pads.DeviceBaseOffset = 1, 1000, plan[1], plan[1].Offset
+	pads.ParameterAllocation.Offset++
+	if got, want := runForElements(t, hub, pads), map[string]string{"pad-2": "b2 b2 2"}; !maps.Equal(got, want) {
+		t.Fatalf("later shard: %v, want %v", got, want)
+	}
+}
+
+// Only the groups that take unique rows divide them: one that is on the
+// script for its device list alone neither uses rows up nor moves the
+// others' start.
+func TestListOnlyDeviceGroupTakesNoUniqueRows(t *testing.T) {
+	hub := newDeviceHub(t)
+	script := func(selection string, udids ...string) *dsl.Script {
+		script := deviceListScript(hub.URL, udids...)
+		script.Config.RunLogic.Iterations = 1
+		script.Actions[0].Target = "{{param.user}}"
+		script.Parameters = []dsl.Parameter{{Name: "user", Type: "list", Values: []string{"u1", "u2", "u3"}, Selection: selection, BlockSize: 1}}
+		return script
+	}
+	listOnly := GroupConfig{Name: "Shared accounts", Script: script("sequential", "s1", "s2", "s3"), VUsers: 3}
+	first := GroupConfig{Name: "Own accounts", Script: script("unique", "o1", "o2"), VUsers: 2}
+	second := GroupConfig{Name: "More own accounts", Script: script("unique", "m1"), VUsers: 1}
+	want := map[string]string{"s1": "u1", "s2": "u2", "s3": "u3", "o1": "u1", "o2": "u2", "m1": "u3"}
+	if got := runForElements(t, hub, first, listOnly, second); !maps.Equal(got, want) {
+		t.Fatalf("local run: %v, want %v", got, want)
+	}
+	plan, err := PlanScenarioParameterAllocations([]*dsl.Script{first.Script, listOnly.Script, second.Script}, []int{2, 3, 1})
+	if want := []ParameterAllocation{{Population: 3, Iterations: 1}, {Population: 3, Iterations: 1}, {Population: 3, Offset: 2, Iterations: 1}}; err != nil || !slices.Equal(plan, want) {
+		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+	hub.located = map[string]string{}
+	first.VUsers, first.ParameterAllocation, first.DeviceBaseOffset = 1, plan[0], plan[0].Offset
+	first.ParameterAllocation.Offset++
+	if got, want := runForElements(t, hub, first), map[string]string{"o2": "u2"}; !maps.Equal(got, want) {
+		t.Fatalf("later shard: %v, want %v", got, want)
+	}
+}
+
+// Two groups can share an Appium server, whose answer to one may name the
+// devices of the other.
+func TestDeviceErrorsHideTheUDIDsOfOtherGroups(t *testing.T) {
+	const listed = "00008112-001A2B3C4D5E6F70"
+	hub := newDeviceHub(t)
+	hub.refuse[""] = true
+	hub.refusal = "no device with OS 14; attached: " + listed + ", other-serial"
+	pads := GroupConfig{Name: "iPads", Script: deviceListScript(hub.URL, "{{secret.pad}}"), VUsers: 1, SecretResolver: SecretResolverFunc(func(name string) (string, bool) { return listed, name == "pad" })}
+	phones := deviceListScript(hub.URL)
+	phones.ID, phones.Config.Appium.Devices = "other", []dsl.AppiumDevice{{PlatformVersion: "14"}}
+	masked := "attached: " + deviceprovider.MaskDeviceText(listed) + ", other-serial"
+	sink := &allResultsSink{}
+	mge := newDeviceEngine(t, time.Second, pads, GroupConfig{Name: "Phones", Script: phones, VUsers: 1, ResultSink: sink})
+	if _, err := startEngine(t, mge)(); err != nil {
+		t.Fatal(err)
+	}
+	rows := deviceSessionRows(sink)
+	if len(rows) != 1 || !strings.Contains(rows[0].ErrorMessage, masked) {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if text, _ := json.Marshal(rows[0]); strings.Contains(string(text), listed) {
+		t.Fatalf("the failed row holds the udid: %s", text)
+	}
+
+	// A group that picks its phone by capabilities has no list at all, and
+	// its failed session ends the run.
+	unlisted := deviceListScript(hub.URL)
+	unlisted.ID, unlisted.Config.Appium.Devices = "unlisted", nil
+	mge = newDeviceEngine(t, time.Second, pads, GroupConfig{Name: "Phones", Script: unlisted, VUsers: 1})
+	if _, err := startEngine(t, mge)(); err == nil || !strings.Contains(err.Error(), masked) || strings.Contains(err.Error(), listed) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestDeviceListIsNotPartOfSharedScriptContract(t *testing.T) {
 	first, second := deviceListScript("http://127.0.0.1:4723", "a1", "a2"), deviceListScript("http://127.0.0.1:4723", "b1")
 	plan, err := PlanScenarioParameterAllocations([]*dsl.Script{first, second}, []int{2, 1})
-	if err != nil || plan[0].Offset != 0 || plan[1].Offset != 2 || plan[1].Population != 3 {
+	if err != nil || plan[0].Offset != 0 || plan[0].Population != 2 || plan[1].Offset != 0 || plan[1].Population != 1 {
 		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+	// Nor are parameters that share no rows: a group may sign in with its own
+	// account.
+	first.Parameters = []dsl.Parameter{{Name: "user", Type: "list", Values: []string{"a"}}}
+	second.Parameters = []dsl.Parameter{{Name: "user", Type: "list", Values: []string{"b"}}}
+	first.DataSources = []dsl.DataSource{{Name: "accounts"}}
+	if plan, err := PlanScenarioParameterAllocations([]*dsl.Script{first, second}, []int{2, 1}); err != nil || plan[1].Offset != 0 {
+		t.Fatalf("different ordinary parameters: %+v, %v", plan, err)
+	}
+	unique := func(script *dsl.Script, value string) *dsl.Script {
+		script.Parameters = []dsl.Parameter{{Name: "user", Type: "list", Values: []string{value}, Selection: "unique", BlockSize: 1}}
+		return script
+	}
+	if _, err := PlanScenarioParameterAllocations([]*dsl.Script{second, unique(deviceListScript("", "c1"), "c"), unique(deviceListScript("", "d1"), "d")}, []int{1, 1, 1}); err == nil {
+		t.Fatal("groups that share unique rows planned with different ones")
 	}
 	second.Config.RunLogic.Iterations = 4
 	if _, err := PlanScenarioParameterAllocations([]*dsl.Script{first, second}, []int{2, 1}); err == nil || !strings.Contains(err.Error(), "device list") {
@@ -618,8 +760,8 @@ func TestPausedRunOpensNoDevice(t *testing.T) {
 	}
 }
 
-// Each VUser's own config names its entry, secrets resolved, and not the
-// others; the group's shared config stays as it was.
+// Each VUser's own config names its entry, secrets resolved, beside the list
+// it keeps out of its errors; the group's shared config stays as it was.
 func TestDeviceConfigHoldsOneEntry(t *testing.T) {
 	script := deviceListScript("http://127.0.0.1:4723", "{{secret.first_phone}}", "b")
 	group := GroupConfig{Name: "Phones", Script: script, SecretResolver: SecretResolverFunc(func(name string) (string, bool) { return "serial-1", name == "first_phone" })}
@@ -632,8 +774,8 @@ func TestDeviceConfigHoldsOneEntry(t *testing.T) {
 		if entry, err := deviceprovider.DeviceEntryFromConfig(config); err != nil || entry.UDID != udid || entry.Index != index+1 || entry.Count != 2 {
 			t.Fatalf("entry %d = %+v, %v", index, entry, err)
 		}
-		if _, held := config[deviceprovider.ConfigDevicesKey]; held {
-			t.Fatal("a VUser's config holds the whole list")
+		if listed := deviceprovider.DevicesFromConfig(config); len(listed) != 2 || listed[0].UDID != "serial-1" {
+			t.Fatalf("a VUser's config lists %+v", listed)
 		}
 	}
 	if _, changed := base[deviceprovider.ConfigDeviceKey]; changed || len(deviceprovider.DevicesFromConfig(base)) != 2 {
@@ -837,6 +979,73 @@ func TestDeviceStillOpeningAtTheEndIsReported(t *testing.T) {
 				t.Fatalf("failed places = %v", failed)
 			}
 		})
+	}
+}
+
+// A debug run writes no such row: its sink hears why the device has no
+// iterations.
+func TestDeviceStillOpeningAtTheEndReachesTheIterationSink(t *testing.T) {
+	hub := newDeviceHub(t)
+	hub.hold["serial-a"] = make(chan struct{})
+	timer := time.AfterFunc(1500*time.Millisecond, func() { close(hub.hold["serial-a"]) })
+	defer timer.Stop()
+	sink := newRecordedIterationSink()
+	mge := newDeviceEngine(t, time.Second,
+		GroupConfig{Name: "Phones", Script: deviceListScript(hub.URL, "serial-a"), VUsers: 1, VUserIDOffset: 40, IterationSink: sink},
+		GroupConfig{Name: "Load", Script: stubLoadScript(), VUsers: 1})
+	if _, err := startEngine(t, mge)(); err != nil {
+		t.Fatal(err)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if err := sink.initFailed[40]; len(sink.initFailed) != 1 || !errors.Is(err, errDeviceStillOpening) {
+		t.Fatalf("init failures = %v", sink.initFailed)
+	}
+}
+
+// The first of two entries that open one phone is measured; the second fails
+// with the reason, and its session is deleted.
+func TestTwoEntriesThatOpenOnePhone(t *testing.T) {
+	hub := newDeviceHub(t)
+	hub.reports = "R5CT1234ABC"
+	sink := &allResultsSink{}
+	mge := newDeviceEngine(t, 2*time.Second, GroupConfig{Name: "Phones", Script: deviceListScript(hub.URL, "a", "b"), VUsers: 2, RampUp: time.Second, ResultSink: sink})
+	if _, err := startEngine(t, mge)(); err != nil {
+		t.Fatal(err)
+	}
+	rows := deviceSessionRows(sink)
+	if len(rows) != 1 || devicesOpened(t, mge, "Phones") != 1 {
+		t.Fatalf("%d rows, %d opened", len(rows), devicesOpened(t, mge, "Phones"))
+	}
+	if text := rows[0].ErrorMessage; !strings.Contains(text, "device 1 of the device list already runs on ("+deviceprovider.DeviceTag(hub.reports)+")") || strings.Contains(text, hub.reports) {
+		t.Fatalf("the row says %q", text)
+	}
+}
+
+// A distributed rendezvous freezes the group's size, but not its end.
+func TestDeviceGroupInADistributedRendezvousCanEnd(t *testing.T) {
+	hub := newDeviceHub(t)
+	mge := newDeviceEngine(t, 2*time.Second,
+		GroupConfig{Name: "Phones", Script: deviceListScript(hub.URL, "a", "b"), VUsers: 2},
+		GroupConfig{Name: "Load", Script: stubLoadScript(), VUsers: 2})
+	for index := range mge.groups {
+		mge.groups[index].distributedRendezvous = rendezvous.NewAggregator(nil, 2)
+	}
+	wait := startEngine(t, mge)
+	eventually(t, "both devices open", func() bool { return devicesOpened(t, mge, "Phones") == 2 })
+	for group, target := range map[string]int{"Phones": 1, "Load": 0} {
+		if err := scaleAfterInitialRamp(t, mge, group, target); err == nil || !strings.Contains(err.Error(), "rendezvous") {
+			t.Errorf("%s to %d: %v", group, target, err)
+		}
+	}
+	if err := scaleAfterInitialRamp(t, mge, "Phones", 0); err != nil {
+		t.Fatalf("end the device group: %v", err)
+	}
+	if err := mge.WaitForGroupVUsers(t.Context(), "Phones", 0); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := wait(); err != nil || result.Duration < 2*time.Second {
+		t.Fatalf("%+v, %v", result, err)
 	}
 }
 

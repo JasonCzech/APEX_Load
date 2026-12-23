@@ -92,10 +92,10 @@ type GroupConfig struct {
 	debugHARCapture     *protocol.ReplayHARCapture
 
 	// DeviceBaseOffset is where the group's own ordinals start in the
-	// population its script shares with other groups: a VUser takes the entry
-	// of config.appium.devices at ParameterAllocation.Offset -
-	// DeviceBaseOffset + its local index. Only a group with a device list
-	// reads it.
+	// population its script shares with other groups (0 when it shares no
+	// unique rows): a VUser takes the entry of config.appium.devices at
+	// ParameterAllocation.Offset - DeviceBaseOffset + its local index. Only a
+	// group with a device list reads it.
 	DeviceBaseOffset int
 
 	// ThroughputCapTPS, when ThroughputCapEnabled, holds the group's attempted
@@ -1321,6 +1321,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 			protoConfig := buildGroupProtoConfig(group, "load")
 			protoConfig["group_name"] = group.Name
 			applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+			mge.hideListedDevices(protoConfig, group)
 			tctx, tcancel := teardownContext()
 			_ = mge.runGroupLifecycleBlock(tctx, tctx, group, protoConfig, group.Script.Teardown, "teardown")
 			tcancel()
@@ -1372,6 +1373,7 @@ groupLoop:
 		protoConfig := buildGroupProtoConfig(group, "load")
 		protoConfig["group_name"] = group.Name
 		applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+		mge.hideListedDevices(protoConfig, group)
 		if groupLifecycleAtOnce(group) {
 			// Per-VUser protocol instances are admitted in the global closed-group
 			// startup barrier below. The shared user init block runs at the load
@@ -1554,6 +1556,7 @@ groupLoop:
 				protoConfig := buildGroupProtoConfig(group, "load")
 				protoConfig["group_name"] = group.Name
 				applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+				mge.hideListedDevices(protoConfig, group)
 				outcome := mge.runGroupLifecycleBlock(mge.baseCtx, mge.launchCtx, group, protoConfig, group.Script.Init, "init")
 				if outcome.completed || outcome.userWorkStarted {
 					atOnceGroupsMu.Lock()
@@ -1646,6 +1649,7 @@ groupLoop:
 				protoConfig := buildGroupProtoConfig(group, "load")
 				protoConfig["group_name"] = group.Name
 				applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+				mge.hideListedDevices(protoConfig, group)
 				for index := deferredGroup.startIndex; index < group.VUsers; index++ {
 					step := index - deferredGroup.startIndex
 					if deferredGroup.startIndex > 0 {
@@ -2687,6 +2691,9 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 		if err == nil || errors.Is(err, context.Canceled) {
 			err = errDeviceStillOpening
 		}
+		if group.IterationSink != nil {
+			group.IterationSink.OnVUserInitFailed(prepared.runtimeID, err)
+		}
 		mge.recordDeviceSessionInitFailure(group, vuserConfig, prepared.runtimeID, initStartedAt, err)
 		mge.abortPreparedVUser(prepared)
 		return nil, err
@@ -3584,7 +3591,8 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		mge.mu.Unlock()
 		return fmt.Errorf("group not found: %s", groupName)
 	}
-	if mge.groups[groupIndex].distributedRendezvous != nil && targetVUsers != mge.groups[groupIndex].VUsers {
+	endsDeviceGroup := targetVUsers == 0 && hasDeviceList(mge.groups[groupIndex].Script)
+	if mge.groups[groupIndex].distributedRendezvous != nil && targetVUsers != mge.groups[groupIndex].VUsers && !endsDeviceGroup {
 		mge.mu.Unlock()
 		return fmt.Errorf("distributed rendezvous participant population is fixed; changing VUsers requires a new run")
 	}
@@ -3764,6 +3772,7 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		protoConfig := buildGroupProtoConfig(*group, "load")
 		protoConfig["group_name"] = group.Name
 		applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+		mge.hideListedDevicesLocked(protoConfig, *group)
 
 		spawnedIDs := make([]int, 0, delta)
 		rollbackScaleUp := func() {

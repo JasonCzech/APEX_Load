@@ -208,6 +208,29 @@ func TestDevicePreflightAsksOncePerAccount(t *testing.T) {
 	}
 }
 
+// A cloud has several hub names for one account, and one limit for all of it.
+func TestDevicePreflightAsksOnceForAnAccountsTwoHubs(t *testing.T) {
+	cloud := useFakeAvailability(t)
+	cloud.answers(func(request deviceprovider.AvailabilityRequest) (deviceprovider.AvailabilityAnswer, error) {
+		answer, err := deviceStates(nil)(request)
+		if len(request.Sessions) > 5 {
+			answer.Refusal = "6 devices are more than the 5 the account may run at once"
+		}
+		return answer, err
+	})
+	group := func(name, provider, server string) TestGroup {
+		group := cloudDeviceGroup(name, server, namedDevices(3)...)
+		group.script.Config.Appium.Provider.Name = provider
+		return group
+	}
+	runner, test := deviceCheckRun(t, group("Phones", "browserstack", "https://lab:lab-key@hub-cloud.browserstack.com/wd/hub"),
+		group("More phones", "BrowserStack", "https://lab:lab-key@hub.browserstack.com/wd/hub"))
+	requireErrorSays(t, runner.checkRunDevices(t.Context(), test), "more than the 5 the account may run at once")
+	if asked := cloud.asked(); len(asked) != 1 || len(asked[0].Sessions) != 6 {
+		t.Fatalf("%d requests, want one for the account's 6 sessions", len(asked))
+	}
+}
+
 // One answer serves every group of the account, so a group's record may not
 // hold the udid of another group's device either.
 func TestDevicePreflightMasksEveryUDIDOfTheAccount(t *testing.T) {
@@ -492,7 +515,7 @@ func TestPreparedRunChecksDevicesAgainAtStart(t *testing.T) {
 			if serverGone {
 				// Preparing the run does not ask the server; its start does.
 				address := closedAddress(t)
-				script.Config.Appium.Provider.Name, script.Config.Appium.ServerURL = "local", "http://"+address
+				script.Config.Appium.Provider.Name, script.Config.Appium.ServerURL = "generic", "http://"+address
 				want = "prepared generator refused to start: "
 			}
 			if _, err := server.runner.StoreScriptDurable(script); err != nil {

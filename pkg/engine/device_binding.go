@@ -12,8 +12,8 @@ import (
 // each virtual user of a group its own entry for its whole life: the VUser
 // whose place in its group is n takes entry n. The place is the VUser's
 // logical ordinal (disjoint across generators, and running on across the
-// groups that share a script) less the ordinal its group starts at, never
-// its runtime ID.
+// groups that share a script's unique rows) less the ordinal its group
+// starts at, never its runtime ID.
 
 func hasDeviceList(script *dsl.Script) bool { return len(dsl.AppiumDevices(script)) > 0 }
 
@@ -36,8 +36,9 @@ func checkDeviceRange(script *dsl.Script, first, vusers int) error {
 }
 
 // withDeviceConfig is the protocol config of the VUser at the given 0-based
-// list entry: a copy of its group's config that holds that entry and not
-// the list. Without a device list it is the group's config itself.
+// list entry: a copy of its group's config that holds that entry too. The
+// list stays, so the VUser can keep every device it names out of its errors.
+// Without a device list it is the group's config itself.
 func withDeviceConfig(base map[string]any, script *dsl.Script, index int) (map[string]any, error) {
 	if !hasDeviceList(script) {
 		return base, nil
@@ -50,7 +51,6 @@ func withDeviceConfig(base map[string]any, script *dsl.Script, index int) (map[s
 		return nil, fmt.Errorf("device %d of the device list is not in the protocol's settings", index+1)
 	}
 	cfg := maps.Clone(base)
-	delete(cfg, deviceprovider.ConfigDevicesKey)
 	cfg[deviceprovider.ConfigDeviceKey] = deviceprovider.DeviceEntry{
 		DeviceSelector: devices[index], Index: index + 1, Count: len(devices),
 	}.Config()

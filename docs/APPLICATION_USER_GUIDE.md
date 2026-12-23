@@ -1879,8 +1879,8 @@ video of each device session in the run archive.
   encoded (URL-escaped in a deep link, base64 in a clipboard), no more
   screenshots or video are kept for that virtual user, on any of its
   devices: a parallel branch's device counts too. The session says why. A
-  secret used only in the Appium server URL or as a device cloud credential
-  does not count. To keep them anyway, the script's author can turn on
+  secret used only in the Appium server URL, as a device cloud credential or
+  in an entry of the script's device list does not count. To keep them anyway, the script's author can turn on
   **Keep screenshots and video after a secret is sent to the device**
   (`keep_pixels_after_sensitive_input`) in the script's Appium settings; it
   cannot be set by an import or a runtime override (a run or scenario that
@@ -2139,20 +2139,32 @@ versions.
 
 **What the list decides.**
 
-- **The device.** Remove `udid`, `deviceName`, `device` and `avd` from the capabilities
-  and the device from **Device cloud options**: each names one device for every virtual
-  user, so the script is refused with them. The one exception is the BrowserStack model
-  name above, while at least one entry leaves its name out. An OS version there is the
-  default for entries that do not set one.
+- **The device.** Remove `udid`, `deviceName`, `device` and `avd` from the capabilities,
+  a cloud's own options such as `lt:options` included, and the device from **Device
+  cloud options**: each names one device for every virtual user, so the script is refused
+  with them. The one exception is the BrowserStack model name above, while at least one
+  entry leaves its name out. An OS version there is the default for entries that do not
+  set one.
 - **The number of virtual users.** The group shows it as "3 devices, 3 VUsers" and you do
   not enter it. A scenario follows its script: add a device to the script and the next run
   has one more virtual user. An API or `apexctl` request may leave the count out; any
   other number than the list's length is refused, naming both.
 - **The role.** A group with a list and no role is an observer.
 
-Two entries may be equal, which means any two such devices. One udid may stand in a list
-only once, and `auto` is not accepted as a udid. The same udid on the same Appium server
-in two groups of one test is refused as well.
+One udid may stand in a list only once, and `auto` is not accepted as a udid. The same
+udid on the same Appium server in two groups of one test is refused as well.
+
+**Entries without a udid.** On a device cloud two entries may be equal, which means any
+two such devices. A plain Appium server does not choose like that: for Android it ignores
+the name and opens the first attached phone that fits. So with the Local provider, a list
+of two or more Android devices needs a udid on every entry, and is refused without. With
+the Generic provider, which may be a grid that does choose, and for iOS, such a list is
+accepted. If the server then opens a phone that another device of the group already runs
+on, that session is closed and its **Device session** step fails with the reason. A device
+keeps its phone while it renews a lost session. Only when two devices have both lost their
+sessions, as when a grid restarts, can they come back on each other's phones. This is
+checked within each generator. With the Generic provider an emulator's serial, such as
+`emulator-5554`, is not compared, because every machine of a grid can have one.
 
 A scenario or group override replaces the whole list; an empty one removes it. In a run
 that has not started, you can edit a group's list as long as its length stays the same.
@@ -2174,6 +2186,8 @@ the run; it then fails with the group, the device's place in the list and the re
   not allow its API host, the devices are "not checked". If it lists a device without the
   name, platform or OS version needed to compare it, that entry is "not known". The run
   report's **Device experience** section shows these notes.
+- Groups on one cloud account are checked together, also when their scripts use different
+  hub addresses of that cloud.
 - A prepared run is checked again when it starts.
 - A phone can still be taken between the check and its session.
 
@@ -2191,28 +2205,42 @@ and cannot have more virtual users than the list has entries.
 
 **Results per device.** Each device has its own lane, step times, metrics and SLA series
 under its device label. When the Appium server reports no udid, the label ends in the
-place in the list (`Pixel 8 · Android 16 · #2`), so two phones of one model stay apart. A
-device that never opened is listed by its place, such as "Phones, device 2 (Galaxy S24,
+place in the list (`Pixel 8 · Android 16 · #2`), so two phones of one model stay apart.
+An emulator's label ends in both its tag and its place
+(`sdk_gphone64 · Android 16 · 0a1b2c · #2`), since emulators on two machines can have the
+same serial. A device that never opened is listed by its place, such as "Phones, device 2 (Galaxy S24,
 Android 14)", with the reason. Its failed **Device session** step counts as one error. A phone
 that was still opening when the time ran out is listed the same way. If the run ended
 before a device's turn in the ramp-up came, that device has no lane.
 
-**Where a udid is shown.** A udid you write stays in the script or scenario you wrote it
-in, in script exports and in library bundles. Everywhere else, a listed udid appears only
-as a 6-character tag, the same tag as in the device label, or by its place in the list.
+**Where a udid is shown.** A udid you write stays in the script, scenario or execution
+plan entry you wrote it in, in script exports and in library bundles. Everywhere else, the
+history of a plan's runs included, a listed udid appears only as a 6-character tag, the
+same tag as in the device label, or by its place in the list. An execution plan entry does
+not accept a tag: enter the udid itself.
 With the Generic and Local providers a listed name is treated the same way, since it is
-often a serial number. In an override editor a hidden udid reads "device a1b2c3 (kept)":
+often a serial number. A name that is one plain word (`Phone`) or shorter than four
+characters is hidden in an error only where the server puts it in quotes, so that
+ordinary words stay readable. The udid the server reports for a listed device is hidden
+in errors too, from then on, for every device of the group. In an override editor a hidden udid reads "device a1b2c3 (kept)":
 leave it to keep it, or choose **Replace** to enter another. A tag hides a phone's udid,
 but a predictable one, such as an emulator's, can be guessed from it. Three places are
 not covered: the result of an **appium_execute** step, text that an app writes to the
-device log, and a udid written in the capabilities instead of the list.
+device log, and a udid written in the capabilities instead of the list. An Appium server
+can also name its other attached phones in an error. Those that no group lists stay
+readable until the group opens a session on them, and so does a name that only another
+group lists. On load generators each generator knows
+only the group it runs: a udid that only another group lists, or that only another
+generator opened, stays readable there.
 
 **Limits.**
 
 - **Fixed size.** The group cannot have load stages of its own, an open workload or
   at-once initialization, and its VUsers cannot be scaled while it runs. To end it early,
   use **Adjust run** and shorten its duration (not possible when the run's duration is
-  fixed): all its devices then stop at once, without a ramp-down.
+  fixed): all its devices then stop at once, without a ramp-down. If that time comes
+  while the run is paused, they stop when it resumes; if another controller takes the run
+  over, it keeps the time.
 - **Load shapes.** The stages a load shape gives every group are left out for an observer
   group with a list, and a runtime settings warning says so. The group runs all its
   devices from start to end and does not wind down with the shape. A load group with a
@@ -2373,8 +2401,9 @@ size the observer's iterations or the run so each judged step runs 100 times.
 
 A device label that ends in a list position, such as `Pixel 8 · Android 16 · #2`, names
 the second entry of a [device list](#several-devices-in-one-group), not a particular
-phone. If the list was reordered between the runs, its row compares two different
-phones; the table says so under the label.
+phone. The emulators of a list always have such a label. If the list was reordered
+between the runs, its row compares two different phones; the table says so under the
+label.
 
 The comparison shows each run's app version and build beside its release, when the run
 recorded one. A different app build is what such a comparison is for, so it is not a

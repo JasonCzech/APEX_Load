@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -115,6 +116,10 @@ type SessionRecord struct {
 	// for a session of a script without a list.
 	DeviceIndex int `json:"device_index,omitempty"`
 	DeviceCount int `json:"device_count,omitempty"`
+	// DeviceEmulator says, for a session of a list with more than one entry,
+	// that the udid behind DeviceTag is an emulator's serial. That is unique
+	// only on its host, so the label ends in the entry's position too.
+	DeviceEmulator bool `json:"device_emulator,omitempty"`
 }
 
 // MetricSource is how one device metric is read: the source that worked,
@@ -161,7 +166,7 @@ func DescribeDevice(returned map[string]any) SessionRecord {
 		Manufacturer:    capabilityString(returned, "deviceManufacturer"),
 		Screen:          capabilityString(returned, "deviceScreenSize"),
 	}
-	record.DeviceTag = deviceTag(returned)
+	record.DeviceTag = DeviceTag(ReportedUDID(returned))
 	record.DeviceLabel = deviceLabel(record)
 	return record
 }
@@ -177,11 +182,12 @@ func (r SessionRecord) WithDeviceOf(other SessionRecord) SessionRecord {
 }
 
 // WithDeviceEntry says which entry of the device list the session opened,
-// and relabels the device. The record's device is what the server reported:
+// and relabels the device. The record's device is what the server returned:
 // nothing of the entry but its position is kept.
-func (r SessionRecord) WithDeviceEntry(entry DeviceEntry) SessionRecord {
+func (r SessionRecord) WithDeviceEntry(entry DeviceEntry, returned map[string]any) SessionRecord {
 	if entry.Index > 0 {
 		r.DeviceIndex, r.DeviceCount = entry.Index, entry.Count
+		r.DeviceEmulator = entry.Count > 1 && IsEmulatorSerial(ReportedUDID(returned))
 		r.DeviceLabel = deviceLabel(r)
 	}
 	return r
@@ -219,21 +225,37 @@ func providerDashboardURL(raw, domain string) string {
 	return ""
 }
 
-// deviceTag is the short tag of the device's udid, or empty when the server
-// reported none. The deviceUDID the server resolved wins over the udid,
-// which may only echo what the script asked for; a blank or "auto" value
-// names no device.
-func deviceTag(returned map[string]any) string {
+// ReportedUDIDs are the udids in the capabilities a server answered with.
+// The deviceUDID it resolved comes before the udid, which may only echo what
+// the script asked for; a blank or "auto" value names no device.
+func ReportedUDIDs(returned map[string]any) []string {
+	var udids []string
 	for _, key := range []string{"deviceUDID", "appium:deviceUDID", "udid", "appium:udid"} {
-		udid, _ := returned[key].(string)
-		if tag := DeviceTag(udid); tag != "" {
-			return tag
+		if udid, _ := returned[key].(string); DeviceTag(udid) != "" {
+			udids = append(udids, strings.TrimSpace(udid))
 		}
+	}
+	return udids
+}
+
+// ReportedUDID is the udid of the device a session got, or empty when the
+// server reported none.
+func ReportedUDID(returned map[string]any) string {
+	if udids := ReportedUDIDs(returned); len(udids) > 0 {
+		return udids[0]
 	}
 	return ""
 }
 
-// validDeviceTag accepts a tag as deviceTag writes it: 6 lowercase hex
+var emulatorSerial = regexp.MustCompile(`^emulator-[0-9]+$`)
+
+// IsEmulatorSerial reports the serial adb gives an Android emulator, such as
+// emulator-5554: the first one on every host has the same.
+func IsEmulatorSerial(udid string) bool {
+	return emulatorSerial.MatchString(strings.TrimSpace(udid))
+}
+
+// validDeviceTag accepts a tag as DeviceTag writes it: 6 lowercase hex
 // characters.
 func validDeviceTag(tag string) bool {
 	if len(tag) != 2*deviceTagBytes {
@@ -249,9 +271,10 @@ func validDeviceTag(tag string) bool {
 
 // deviceLabel is "<model> · <platform> <version> · <tag>", from the parts
 // present; "device" stands in when none of model, platform and version is.
-// Without a tag, a session of a device list with more than one entry ends in
-// its entry's position, "#2": two phones of one model would else share one
-// label. A long label is cut ahead of its end, never through it.
+// Without a tag that is the device's alone (none, or an emulator's), a
+// session of a device list with more than one entry ends in its entry's
+// position, "#2": two devices of one model would else share one label. A long
+// label is cut ahead of its end, never through it.
 func deviceLabel(record SessionRecord) string {
 	system := strings.TrimSpace(record.Platform + " " + record.PlatformVersion)
 	parts := make([]string, 0, 2)
@@ -267,8 +290,9 @@ func deviceLabel(record SessionRecord) string {
 	suffix := ""
 	if record.DeviceTag != "" {
 		suffix = " · " + record.DeviceTag
-	} else if record.DeviceCount > 1 {
-		suffix = fmt.Sprintf(" · #%d", record.DeviceIndex)
+	}
+	if record.DeviceCount > 1 && (record.DeviceTag == "" || record.DeviceEmulator) {
+		suffix += fmt.Sprintf(" · #%d", record.DeviceIndex)
 	}
 	return truncateRunes(label, maxLabelRunes-utf8.RuneCountInString(suffix)) + suffix
 }
@@ -371,6 +395,9 @@ func (r SessionRecord) Evidence() map[string]any {
 	}
 	if r.DeviceIndex > 0 {
 		out["device_index"], out["device_count"] = r.DeviceIndex, r.DeviceCount
+		if r.DeviceEmulator {
+			out["device_emulator"] = true
+		}
 	}
 	if len(r.MetricSources) > 0 {
 		sources := make(map[string]any, len(r.MetricSources))
@@ -450,6 +477,7 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 	}
 	if index, count, ok := entryPosition(fields["device_index"], fields["device_count"]); ok {
 		record.DeviceIndex, record.DeviceCount = index, count
+		record.DeviceEmulator, _ = fields["device_emulator"].(bool)
 	}
 	record.DeviceLabel = deviceLabel(record)
 	return record, true

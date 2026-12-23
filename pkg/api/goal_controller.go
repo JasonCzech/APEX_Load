@@ -22,6 +22,8 @@ const (
 )
 
 const (
+	// loadDefaultVUsers is the VUser count of a load group nobody gave one.
+	loadDefaultVUsers = 10
 	// observerDefaultVUsers matches the recommended diagnostic canary density
 	// per generator (see BrowserBenchmarkDensityEnvelope).
 	observerDefaultVUsers = 2

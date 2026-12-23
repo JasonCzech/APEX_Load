@@ -37,6 +37,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/livetable"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -465,6 +466,9 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 	}
 	mockNamespace := newRuntimeMockNamespace()
 	applyRuntimeMockNamespace(protoConfig, mockNamespace)
+	if hasDeviceList(e.script) {
+		protoConfig[deviceprovider.ConfigOpenDevicesKey] = &deviceprovider.OpenDevices{}
+	}
 	releaseMockNamespace := protocol.AcquireRuntimeNamespace(mockNamespace)
 	defer releaseMockNamespace()
 	if !strings.EqualFold(strings.TrimSpace(e.script.Protocol), "java_vuser") {

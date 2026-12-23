@@ -28,10 +28,17 @@ type ParameterAllocationPreview struct {
 // identities (one per observer), or a device list (one device per VUser).
 // Such a population is frozen.
 func HasAllocatedParameters(s *dsl.Script) bool {
+	return hasDeviceList(s) || sharesAllocatedRows(s)
+}
+
+// sharesAllocatedRows reports a script whose groups draw from one set of
+// unique rows or browser session identities. A device list alone shares
+// nothing: each group counts from the start of its own.
+func sharesAllocatedRows(s *dsl.Script) bool {
 	if s == nil {
 		return false
 	}
-	if len(dsl.BrowserSessionIdentities(s)) > 0 || hasDeviceList(s) {
+	if len(dsl.BrowserSessionIdentities(s)) > 0 {
 		return true
 	}
 	for _, p := range s.Parameters {
@@ -241,9 +248,12 @@ func ValidateParameterAllocationTopology(s *dsl.Script) error {
 }
 
 // PlanScenarioParameterAllocations reserves disjoint ordinals for every group
-// executing the same script, before any group or planned ramp starts. Device
-// lists are not part of the contract the groups must share: each group binds
-// from the start of its own.
+// executing the same script, before any group or planned ramp starts. Groups
+// that draw from shared rows must have the same parameters and data sources,
+// and the population counts only their VUsers. A group that is here for its
+// device list alone takes none of those rows: its ordinals start at 0, for
+// its devices and its parameters alike, and its list and parameters are its
+// own. Only the iteration requirement holds for all.
 func PlanScenarioParameterAllocations(scripts []*dsl.Script, users []int) ([]ParameterAllocation, error) {
 	if len(scripts) != len(users) {
 		return nil, fmt.Errorf("invalid scenario allocation input")
@@ -251,7 +261,8 @@ func PlanScenarioParameterAllocations(scripts []*dsl.Script, users []int) ([]Par
 	out := make([]ParameterAllocation, len(scripts))
 	type cohort struct {
 		population, next, iterations int
-		contract                     [32]byte
+		// contract is that of the groups that share rows; nil before one.
+		contract *[32]byte
 	}
 	cohorts := map[string]*cohort{}
 	keys := make([]string, len(scripts))
@@ -275,15 +286,23 @@ func PlanScenarioParameterAllocations(scripts []*dsl.Script, users []int) ([]Par
 		if key == "" {
 			key = fmt.Sprintf("anonymous:%x", hash)
 		}
-		keys[i] = key
 		c := cohorts[key]
 		if c == nil {
-			c = &cohort{iterations: s.Config.RunLogic.Iterations, contract: hash}
+			c = &cohort{iterations: s.Config.RunLogic.Iterations}
 			cohorts[key] = c
 		}
-		if c.contract != hash || c.iterations != s.Config.RunLogic.Iterations {
+		sharesRows := sharesAllocatedRows(s)
+		if sharesRows && c.contract == nil {
+			c.contract = &hash
+		}
+		if (sharesRows && *c.contract != hash) || c.iterations != s.Config.RunLogic.Iterations {
 			return nil, fmt.Errorf("groups sharing a script with unique parameters, browser session identities or a device list require identical parameter contracts and effective iteration requirements")
 		}
+		if !sharesRows {
+			out[i] = ParameterAllocation{Population: users[i], Iterations: c.iterations}
+			continue
+		}
+		keys[i] = key
 		if c.population > MaxEngineVUsers-users[i] {
 			return nil, fmt.Errorf("allocation population exceeds supported bounds")
 		}

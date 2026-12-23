@@ -644,11 +644,12 @@ var maskedURLUserinfoPattern = regexp.MustCompile(`(?i)\[redacted\](:\[redacted\
 // request write refuses them rather than storing an empty credential.
 type runtimeReconcileReport struct {
 	unresolved []string
-	// inheritedDevices is the device list the group runs with when its row
-	// has none: an editor may send that list back masked. unknownDevices
+	// inheritedDevices are the device lists the row may take over from the
+	// layers below it (inheritedDeviceLists): an editor may send one of them
+	// back masked. unknownDevices
 	// names the masked entries that match no saved one; they are kept apart
 	// from unresolved, since a device list is never dropped for one.
-	inheritedDevices []dsl.AppiumDevice
+	inheritedDevices [][]dsl.AppiumDevice
 	unknownDevices   []string
 }
 
@@ -928,7 +929,7 @@ func maskManagedTestWithOptions(test *ManagedTest, opts managedTestMaskOptions) 
 	} else {
 		masked.Sparkline = nil
 	}
-	masked.RuntimeSettings = maskRuntimeSettings(test.RuntimeSettings)
+	masked.RuntimeSettings = maskRuntimeSettingsOn(test.RuntimeSettings, runDeviceProvider(test.Groups))
 	masked.Archive = maskRunArchiveRecord(test.Archive)
 	masked.ImportedFrom = cloneRunArchiveImportProvenance(test.ImportedFrom)
 	if masked.GoalAttainment == nil && test.Archive != nil {
@@ -940,7 +941,7 @@ func maskManagedTestWithOptions(test *ManagedTest, opts managedTestMaskOptions) 
 		groups := make([]TestGroup, len(test.Groups))
 		copy(groups, test.Groups)
 		for i := range groups {
-			groups[i].RuntimeSettings = maskGroupRuntimeSettings(groups[i].RuntimeSettings, groups[i].script)
+			groups[i].RuntimeSettings = maskRuntimeSettingsOn(groups[i].RuntimeSettings, groups[i].DeviceProvider)
 			groups[i].DeviceApp = deviceAppForReaders(groups[i].DeviceApp)
 		}
 		masked.Groups = groups
@@ -966,7 +967,7 @@ func maskManagedTests(tests []*ManagedTest) []*ManagedTest {
 func maskTestGroupsRuntimeSettings(groups []TestGroup) []TestGroup {
 	masked := cloneArchiveTestGroups(groups)
 	for i := range masked {
-		masked[i].RuntimeSettings = maskRuntimeSettings(masked[i].RuntimeSettings)
+		masked[i].RuntimeSettings = maskRuntimeSettingsOn(masked[i].RuntimeSettings, masked[i].DeviceProvider)
 		masked[i].DeviceApp = deviceAppForReaders(masked[i].DeviceApp)
 	}
 	return masked
@@ -985,7 +986,7 @@ func maskRunArchiveProvenance(provenance RunArchiveProvenance) RunArchiveProvena
 	provenance.MetricSLAs = analysis.CloneRunMetricSLAFreeze(provenance.MetricSLAs)
 	provenance.ExecutionSettings.Thresholds = cloneThresholdSettings(provenance.ExecutionSettings.Thresholds)
 	provenance.TrafficProfile = cloneTrafficProfile(provenance.TrafficProfile)
-	provenance.RuntimeSettings = maskRuntimeSettings(provenance.RuntimeSettings)
+	provenance.RuntimeSettings = maskRuntimeSettingsOn(provenance.RuntimeSettings, runDeviceProvider(provenance.Groups))
 	provenance.ELKCapture = cloneELKCaptureConfig(provenance.ELKCapture)
 	provenance.DynatraceCapture = cloneDynatraceCaptureConfig(provenance.DynatraceCapture)
 	provenance.Groups = maskTestGroupsRuntimeSettings(provenance.Groups)

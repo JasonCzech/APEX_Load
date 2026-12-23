@@ -1052,6 +1052,24 @@ func TestSecretInCapabilitiesWithholdsFromTheStart(t *testing.T) {
 	}
 }
 
+// A secret that only chose the device from the script's list is not on its
+// screen; the same secret in another capability may be.
+func TestSecretInTheDeviceEntryKeepsPixels(t *testing.T) {
+	entry := listEntry(deviceprovider.DeviceSelector{Name: "hub-s3cret phone", UDID: "hub-s3cret", PlatformVersion: "16"})
+	for name, tc := range map[string]struct {
+		capabilities map[string]any
+		withheld     string
+	}{
+		"in the entry":     {capabilities: map[string]any{"platformName": "Android"}},
+		"in the arguments": {map[string]any{"platformName": "Android", "appium:optionalIntentArguments": "hub-s3cret"}, protocol.DevicePixelsWithheldSecretCapability},
+	} {
+		device := startProbedDevice(t, &fakeAppium{}, tc.capabilities, "hub-s3cret", entry)
+		if device.capabilities["appium:udid"] != "hub-s3cret" || device.record.PixelsWithheld != tc.withheld {
+			t.Errorf("%s: withheld %q; capabilities %v", name, device.record.PixelsWithheld, device.capabilities)
+		}
+	}
+}
+
 // A segment length outside 10 to 170 s, from a config that skipped DSL
 // validation, is clamped, so a run's video is never cut into 1 s pieces.
 func TestVideoSegmentLengthIsClamped(t *testing.T) {

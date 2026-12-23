@@ -163,7 +163,7 @@ func wanted(provider Provider, session SessionRequest) wantedDevice {
 	device := wantedDevice{
 		platform: strings.ToLower(read("platformName")), name: read("deviceName", "device"),
 		version: read("osVersion", "os_version", "platformVersion"), udid: read("udid"),
-		group: strings.ToUpper(read("kobiton:deviceGroup")),
+		group: strings.ToUpper(read(replacedCapabilities[selectorGroup]...)),
 	}
 	switch {
 	case templated(device.platform + device.name + device.version + device.udid + device.group):

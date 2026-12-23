@@ -577,6 +577,244 @@ func TestProfileRulesForDeviceGroups(t *testing.T) {
 	requireErrorSays(t, err, `group "Listless" has a device list`, "traffic profile")
 }
 
+func TestRevisionThatRemovesTheDeviceListMayMapTheGroup(t *testing.T) {
+	runner := newDeviceGroupRunner(t, deviceListScript("listless", "Listless"))
+	source, err := runner.CreateTest(deviceRunRequest(CreateGroupEntry{Name: "Phones", ScriptID: "listless", RuntimeSettings: devicesOverride(namedDevices(2)...)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := 0
+	revise := func(vusers int, settings *RuntimeSettingsOverride) error {
+		profile := testTrafficProfile("vusers")
+		profile.Mappings[0].GroupName = "Phones"
+		_, err := runner.CreateTest(CreateTestRequest{Name: "Revised", Duration: "10s", RevisionSourceTestID: source.ID, TrafficProfile: profile,
+			Groups: []CreateGroupEntry{{Name: "Phones", ScriptID: "listless", VUsers: vusers, Role: GroupRoleLoad, RevisionSourceGroupIndex: &first, RuntimeSettings: settings}}})
+		return err
+	}
+	requireErrorSays(t, revise(2, devicesOverride(namedDevices(2)...)), `group "Phones" has a device list`, "traffic profile")
+	if err := revise(5, &RuntimeSettingsOverride{}); err != nil {
+		t.Fatalf("a revision without the list: %v", err)
+	}
+}
+
+func TestPlanPeakFollowsTheEntrysDeviceList(t *testing.T) {
+	runner := newDeviceGroupRunner(t, deviceListScript("phones", "Phones", namedDevices(2)...))
+	scenario, err := runner.StoreScenario(CreateScenarioRequest{Name: "Nightly", Duration: "5m", RuntimeSettings: devicesOverride(namedDevices(3)...),
+		Groups: []CreateGroupEntry{{Name: "Load", ScriptID: "load", VUsers: 4}, {Name: "Phones", ScriptID: "phones"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pacing := &RuntimeSettingsOverride{Iterations: new(int), OverrideFields: []string{"iterations"}}
+	*pacing.Iterations = 7
+	hashes := map[string]bool{}
+	for _, tc := range []struct {
+		name      string
+		overrides *RuntimeSettingsOverride
+		want      int
+	}{{"none", nil, 7}, {"longer", devicesOverride(namedDevices(8)...), 12}, {"shorter", devicesOverride(namedDevices(1)...), 5}, {"unrelated", pacing, 7}} {
+		entry := storage.ExecutionPlanEntry{ScenarioID: scenario.ID, RuntimeOverridesSchema: executionPlanRuntimeOverridesSchema}
+		if tc.overrides != nil {
+			if entry.RuntimeOverrides, err = json.Marshal(tc.overrides); err != nil {
+				t.Fatal(err)
+			}
+		}
+		plan := &storage.ExecutionPlan{ID: "plan", RunMode: "parallel", Entries: []storage.ExecutionPlanEntry{entry}}
+		if got := runner.executionPlanAggregatePeak(plan); got != tc.want {
+			t.Errorf("%s: peak %d VUsers, want %d", tc.name, got, tc.want)
+		}
+		req, err := buildPlanEntryCreateRequest("Plan", scenario.ProjectID, nil, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run, err := runner.CreateTest(req); err != nil || run.TotalVUsers != tc.want {
+			t.Errorf("%s: the run it creates: %v, %+v", tc.name, err, run)
+		}
+		stored, _ := runner.GetScenario(scenario.ID)
+		fingerprint := executionPlanScenarioApprovalFingerprint(runner.scenarioAsPlanEntryRun(stored, entry))
+		if fingerprint.PeakVUsers != tc.want {
+			t.Errorf("%s: the approval is for %d VUsers, want %d", tc.name, fingerprint.PeakVUsers, tc.want)
+		}
+		hashes[runner.executionPlanApprovalContentHash(plan)] = true
+	}
+	if len(hashes) != 4 {
+		t.Errorf("%d approval hashes for 4 entries", len(hashes))
+	}
+}
+
+// A saved device group stores no count. When its list is gone, the plan peak
+// counts what the run it creates gets: the default of the group's role.
+func TestPlanPeakCountsADeviceGroupWithoutItsList(t *testing.T) {
+	server, _ := newTimeslotServer(t)
+	runner := server.runner
+	script := deviceListScript("phones", "Phones", namedDevices(3)...)
+	script.ProjectID = "proj-a"
+	if _, err := runner.StoreScriptDurable(script); err != nil {
+		t.Fatal(err)
+	}
+	section := script.Config.Appium
+	section.ServerURL, section.Devices = "http://appium.test:4723/wd/hub", nil
+	rows := map[string]*RuntimeSettingsOverride{"empty list": devicesOverride(), "v1 section": {Appium: &section}}
+	for role, want := range map[string]int{"": observerDefaultVUsers, GroupRoleLoad: loadDefaultVUsers} {
+		scenario, err := runner.StoreScenario(CreateScenarioRequest{Name: "Nightly" + role, ProjectID: "proj-a", Duration: "5m", Groups: []CreateGroupEntry{{Name: "Phones", ScriptID: "phones", Role: role}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, row := range rows {
+			overrides, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := storage.ExecutionPlanEntry{ScenarioID: scenario.ID, RuntimeOverridesSchema: executionPlanRuntimeOverridesSchema, RuntimeOverrides: overrides}
+			plan := &storage.ExecutionPlan{ID: "plan", RunMode: "parallel", Entries: []storage.ExecutionPlanEntry{entry}}
+			if got := runner.executionPlanAggregatePeak(plan); got != want {
+				t.Errorf("role %q, %s: peak %d VUsers, want %d", role, name, got, want)
+			}
+			req, err := buildPlanEntryCreateRequest("Plan", scenario.ProjectID, nil, entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run, err := runner.CreateTest(req); err != nil || run.TotalVUsers != want {
+				t.Errorf("role %q, %s: the run it creates: %v, %+v", role, name, err, run)
+			}
+
+			// A stale cached scenario is read from its durable row instead.
+			runner.mu.Lock()
+			cached := runner.scenarios[scenario.ID]
+			fresh := cached.UpdatedAt
+			cached.UpdatedAt = fresh.Add(-time.Hour)
+			runner.mu.Unlock()
+			if _, ok := runner.GetScenario(scenario.ID); ok {
+				t.Fatal("the stale scenario was served from the cache")
+			}
+			if got := runner.executionPlanAggregatePeak(plan); got != want {
+				t.Errorf("role %q, %s: peak %d VUsers from the durable row, want %d", role, name, got, want)
+			}
+			// A traffic profile finds its groups by name.
+			if durable, ok := runner.executionPlanGovernanceScenario(entry); !ok || durable.Scripts[0].Name != "Phones" {
+				t.Errorf("role %q, %s: the durable row reads as %+v", role, name, durable)
+			}
+			runner.mu.Lock()
+			cached.UpdatedAt = fresh
+			runner.mu.Unlock()
+		}
+	}
+}
+
+func TestPlanPeakCountsAScenarioThatEndsByIterations(t *testing.T) {
+	for _, mode := range []string{"", "iterations"} {
+		scenario := &StoredScenario{TerminationMode: mode, Scripts: []ScenarioScriptRef{{Name: "a", VUsers: 4}, {Name: "b", VUsers: 1, Stages: []storage.LoadStage{{TargetVUsers: 6}}}}}
+		if got := scenarioPeakVUsers(scenario); got != 10 {
+			t.Errorf("mode %q without a duration: peak %d VUsers, want 10", mode, got)
+		}
+	}
+}
+
+func TestDeviceScenarioCountsAScriptThatLostItsList(t *testing.T) {
+	server, _ := newRuntimeOverrideTestServer(t)
+	runner := server.runner
+	runner.StoreScript(deviceListScript("phones", "Phones", namedDevices(3)...))
+	shape := "ramp-up-hold"
+	for name, tc := range map[string]struct {
+		group CreateGroupEntry
+		want  int
+	}{
+		"observer": {CreateGroupEntry{}, observerDefaultVUsers},
+		"load":     {CreateGroupEntry{Role: GroupRoleLoad}, loadDefaultVUsers},
+		"stages":   {CreateGroupEntry{Role: GroupRoleObserver, Stages: holdStages(4)}, 4},
+	} {
+		runner.StoreScript(deviceListScript("phones", "Phones", namedDevices(3)...))
+		tc.group.Name, tc.group.ScriptID = "Phones", "phones"
+		req := CreateScenarioRequest{Name: name, Duration: "5m", Groups: []CreateGroupEntry{tc.group}}
+		if len(tc.group.Stages) > 0 {
+			req.WorkloadShapeID = &shape
+		}
+		scenario, err := runner.StoreScenario(req)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		runner.StoreScript(deviceListScript("phones", "Phones"))
+		stored, _ := runner.GetScenario(scenario.ID)
+		now := time.Now().UTC()
+		schedule := &storage.ScenarioSchedule{ID: "nightly", ScenarioID: scenario.ID}
+		runner.mu.RLock()
+		governance := runner.scenarioScheduleGovernanceLocked(stored, schedule, CreateScenarioScheduleRequest{}, now, projectQuotaEvidence{})
+		event := runner.launchCapacityEventForScenarioLocked(schedule, stored, now)
+		runner.mu.RUnlock()
+		run, err := runner.CreateTest(CreateTestRequest{Name: name + " run", ScenarioID: scenario.ID})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for where, got := range map[string]int{
+			"run": run.TotalVUsers, "schedule quota": governance.QuotaReview.EstimatedPeakVUsers, "launch preflight": event.VUsers,
+			"calendar": runner.runCalendarSnapshot(stored.ProjectID, now, now.Add(time.Hour)).Scenarios[scenario.ID].TotalVUsers,
+			"plan":     runner.executionPlanAggregatePeak(&storage.ExecutionPlan{RunMode: "parallel", Entries: []storage.ExecutionPlanEntry{{ScenarioID: scenario.ID}}}),
+		} {
+			if got != tc.want {
+				t.Errorf("%s: %s counts %d VUsers, want %d", name, where, got, tc.want)
+			}
+		}
+	}
+}
+
+// The calendar sizes a plan entry with the entry's own device list, as the
+// plan gate and the run do.
+func TestRunCalendarSizesAPlanEntryWithItsRuntimeRow(t *testing.T) {
+	server, store := newTimeslotServer(t)
+	runner := server.runner
+	script := deviceListScript("phones", "Phones", namedDevices(1)...)
+	script.ProjectID = "proj-a"
+	if _, err := runner.StoreScriptDurable(script); err != nil {
+		t.Fatal(err)
+	}
+	scenario, err := runner.StoreScenario(CreateScenarioRequest{Name: "Nightly", ProjectID: "proj-a", Duration: "20m", Groups: []CreateGroupEntry{{Name: "Phones", ScriptID: "phones"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longer, err := json.Marshal(devicesOverride(namedDevices(6)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	entries := []storage.ExecutionPlanEntry{
+		{Order: 0, ScenarioID: scenario.ID, RuntimeOverridesSchema: executionPlanRuntimeOverridesSchema, RuntimeOverrides: longer},
+		{Order: 1, ScenarioID: scenario.ID},
+		{Order: 2, ScenarioID: scenario.ID, Enabled: &off, RuntimeOverridesSchema: executionPlanRuntimeOverridesSchema, RuntimeOverrides: longer},
+	}
+	now := time.Now().UTC()
+	for mode, want := range map[string]int{"parallel": 7, "sequential": 6} {
+		plan := &storage.ExecutionPlan{ID: "plan-" + mode, ProjectID: "proj-a", Name: mode, RunMode: mode, Entries: entries}
+		if err := store.SaveExecutionPlan(plan); err != nil {
+			t.Fatal(err)
+		}
+		schedule, err := runner.CreateExecutionPlanSchedule(plan.ID, CreateExecutionPlanScheduleRequest{Name: mode, CronExpr: "0 * * * *"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		past := now.Truncate(time.Hour).Add(-2 * time.Hour)
+		if err := store.SaveExecutionPlanScheduleOccurrence(&storage.ExecutionPlanScheduleOccurrence{ID: "occ-" + mode, ScheduleID: schedule.ID, PlanID: plan.ID, ProjectID: "proj-a",
+			PlannedAt: past, MaterializedAt: &past, Status: "materialized", RunID: "run-" + mode, CreatedAt: past, UpdatedAt: past}); err != nil {
+			t.Fatal(err)
+		}
+		if got := runner.executionPlanAggregatePeak(plan); got != want {
+			t.Fatalf("%s: plan peak %d, want %d", mode, got, want)
+		}
+		calendar := runner.BuildRunCalendar(now.Add(-3*time.Hour), now.Add(3*time.Hour), "proj-a", now, SystemInventoryResponse{}, RunCalendarRange{}, 0)
+		seen := map[bool]int{}
+		for _, event := range calendar.Events {
+			if event.PlanID != plan.ID {
+				continue
+			}
+			seen[event.Projected]++
+			if event.Workload.TotalVUsers != want {
+				t.Errorf("%s, projected %v: %d VUsers, want %d", mode, event.Projected, event.Workload.TotalVUsers, want)
+			}
+		}
+		if seen[false] == 0 || seen[true] == 0 {
+			t.Errorf("%s: calendar events = %v, want a past and a projected one", mode, seen)
+		}
+	}
+}
+
 func TestSavedScenarioFollowsItsScriptsDeviceList(t *testing.T) {
 	server, store := newRuntimeOverrideTestServer(t)
 	runner := server.runner

@@ -42,17 +42,9 @@ func (r SessionRequest) onDevice(provider string) (SessionRequest, error) {
 	if issues := r.Device.validate(provider); len(issues) > 0 {
 		return r, fmt.Errorf("device %d of the device list: %w", r.Device.Index, issues[0])
 	}
-	capabilities, options := maps.Clone(r.Capabilities), maps.Clone(r.Options)
-	if capabilities == nil {
-		capabilities = map[string]any{}
-	}
+	capabilities, options := cloneCapabilities(r.Capabilities), maps.Clone(r.Options)
 	if options == nil {
 		options = map[string]any{}
-	}
-	for _, key := range []string{"appium:options", browserStackOptionsKey} {
-		if nested, isMap := capabilities[key].(map[string]any); isMap {
-			capabilities[key] = maps.Clone(nested)
-		}
 	}
 	remove := func(names []string) {
 		for _, name := range names {
@@ -85,6 +77,37 @@ func (r SessionRequest) onDevice(provider string) (SessionRequest, error) {
 	}
 	r.Capabilities, r.Options = capabilities, options
 	return r, nil
+}
+
+// plannedCapabilities are the names a plan sends each field under.
+var plannedCapabilities = map[string][]string{
+	selectorName:            {"deviceName"},
+	selectorPlatformVersion: {"platformVersion", "osVersion"},
+	selectorUDID:            {"udid"},
+	selectorGroup:           {"kobiton:deviceGroup"},
+}
+
+// WithoutEntry is a session's planned capabilities without the ones that
+// only name its device, as the entry asked: what the script itself sends.
+func (e DeviceEntry) WithoutEntry(capabilities map[string]any) map[string]any {
+	if e.IsZero() {
+		return capabilities
+	}
+	out := cloneCapabilities(capabilities)
+	for field, text := range e.fields() {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		for _, name := range plannedCapabilities[field] {
+			for _, place := range capabilityPlaces(out, name) {
+				if sent, _ := place.in[place.key].(string); strings.EqualFold(strings.TrimSpace(sent), text) {
+					delete(place.in, place.key)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Unresolved names a field that still holds a reference once the run has

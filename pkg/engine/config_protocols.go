@@ -477,7 +477,7 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	}
 	if devices := dsl.AppiumDevices(script); len(devices) > 0 {
 		// Resolved like the capabilities. Each virtual user's own config
-		// holds its entry instead (withDeviceConfig).
+		// holds its entry beside the list (withDeviceConfig).
 		entries := make([]any, len(devices))
 		for index, device := range devices {
 			entries[index] = deviceprovider.DeviceSelector(device).Config()

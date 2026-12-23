@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -19,11 +20,13 @@ const FeatureDeviceMatrixV1 = "device_matrix_v1"
 const MaxDevices = 20
 
 // Protocol config keys of the device list. ConfigDevicesKey carries
-// config.appium.devices as a group's shared config holds it, and
-// ConfigDeviceKey the one entry a virtual user's own config holds instead.
+// config.appium.devices, and ConfigDeviceKey the one entry a virtual user's
+// own config holds beside it. ConfigOpenDevicesKey carries the *OpenDevices
+// the virtual users of one group share.
 const (
-	ConfigDevicesKey = "appium_devices"
-	ConfigDeviceKey  = "appium_device"
+	ConfigDevicesKey     = "appium_devices"
+	ConfigDeviceKey      = "appium_device"
+	ConfigOpenDevicesKey = "appium_open_devices"
 )
 
 // DeviceSelector is one entry of config.appium.devices: the device one
@@ -134,12 +137,27 @@ func DeviceEntryFromConfig(config map[string]any) (DeviceEntry, error) {
 // as a session record writes it.
 func requestedPlatform(config map[string]any) string {
 	capabilities, _ := config["appium_capabilities"].(map[string]any)
-	for _, place := range capabilityPlaces(capabilities, "platformName") {
+	return platformLabel(cleanField(requestedText(capabilities, "platformName")))
+}
+
+// requestedText is the first text the capabilities hold for a name.
+func requestedText(capabilities map[string]any, name string) string {
+	for _, place := range capabilityPlaces(capabilities, name) {
 		if text, _ := place.in[place.key].(string); strings.TrimSpace(text) != "" {
-			return platformLabel(cleanField(text))
+			return strings.TrimSpace(text)
 		}
 	}
 	return ""
+}
+
+// asksForAndroid reports capabilities that open an Android device, by their
+// platform or, without one, by a driver that has no other.
+func asksForAndroid(capabilities map[string]any) bool {
+	if platform := requestedText(capabilities, "platformName"); platform != "" {
+		return strings.EqualFold(platform, "android")
+	}
+	automation := requestedText(capabilities, "automationName")
+	return strings.EqualFold(automation, "UiAutomator2") || strings.EqualFold(automation, "Espresso")
 }
 
 // entryPosition reads an entry's position and the list's length, which may
@@ -259,6 +277,7 @@ func ValidateDevices(provider string, devices []DeviceSelector, capabilities, op
 	}
 	udids := map[string]int{}
 	sharedName := false
+	needsUDID := name == Local && len(devices) > 1 && asksForAndroid(capabilities)
 	for index, device := range devices {
 		position := index + 1
 		problems := device.validate(name)
@@ -266,6 +285,9 @@ func ValidateDevices(provider string, devices []DeviceSelector, capabilities, op
 			if sharedName = true; !namesDevice(capabilities, options) {
 				problems = append(problems, errors.New("browserstack opens a device by its name: give the entry a name, or write the one such entries share as deviceName in capability bstack:options"))
 			}
+		}
+		if needsUDID && len(problems) == 0 && strings.TrimSpace(device.UDID) == "" {
+			problems = append(problems, errors.New("the entry has no udid, and Appium would open the first attached phone for it: give every entry of an Android list its udid"))
 		}
 		for _, err := range problems {
 			issues = append(issues, fmt.Errorf("device %d: %w", position, err))
@@ -347,17 +369,55 @@ type capabilityPlace struct {
 	key string
 }
 
+// optionMaps are the capabilities that hold others: Appium's own, whose keys
+// replace the ones beside it, and the device clouds' vendor options, in lower
+// case (a hub may take another: LT:Options).
+var optionMaps = []string{
+	"appium:options", browserStackOptionsKey, "sauce:options", "lt:options", "kobiton:options", "tb:options", "perfecto:options",
+}
+
+// optionMapKeys are the capabilities' own keys of an option map, in order.
+func optionMapKeys(capabilities map[string]any, name string) []string {
+	var keys []string
+	for key, value := range capabilities {
+		if _, isMap := value.(map[string]any); isMap && strings.EqualFold(key, name) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
 // capabilityPlaces are all the places a session's capabilities may hold a
-// capability: beside the others, in appium:options, whose keys replace the
-// ones beside it, or in bstack:options; each bare or with the appium: prefix.
+// capability: beside the others or in one of the optionMaps, each bare or
+// with the appium: prefix.
 func capabilityPlaces(capabilities map[string]any, name string) []capabilityPlace {
-	appium, _ := capabilities["appium:options"].(map[string]any)
-	vendor, _ := capabilities[browserStackOptionsKey].(map[string]any)
-	var places []capabilityPlace
-	for _, in := range []map[string]any{capabilities, appium, vendor} {
-		places = append(places, capabilityPlace{in, name}, capabilityPlace{in, "appium:" + name})
+	return placesIn(capabilities, optionMaps, name)
+}
+
+func placesIn(capabilities map[string]any, within []string, name string) []capabilityPlace {
+	places := []capabilityPlace{{capabilities, name}, {capabilities, "appium:" + name}}
+	for _, options := range within {
+		for _, key := range optionMapKeys(capabilities, options) {
+			in, _ := capabilities[key].(map[string]any)
+			places = append(places, capabilityPlace{in, name}, capabilityPlace{in, "appium:" + name})
+		}
 	}
 	return places
+}
+
+// cloneCapabilities copies the capabilities and their option maps, the maps
+// capabilityPlaces points into.
+func cloneCapabilities(capabilities map[string]any) map[string]any {
+	out := make(map[string]any, len(capabilities))
+	maps.Copy(out, capabilities)
+	for _, options := range optionMaps {
+		for _, key := range optionMapKeys(out, options) {
+			nested, _ := out[key].(map[string]any)
+			out[key] = maps.Clone(nested)
+		}
+	}
+	return out
 }
 
 func (p capabilityPlace) written() bool {
@@ -371,10 +431,11 @@ func (p capabilityPlace) written() bool {
 // are the name of the entries that have none.
 var modelCapabilities = []string{"deviceName", "device"}
 
-// namesDevice reports whether the script's own settings hold such a name.
+// namesDevice reports whether the script's own settings hold such a name
+// where BrowserStack reads it.
 func namesDevice(capabilities, options map[string]any) bool {
 	return optionString(options, "device") != "" || slices.ContainsFunc(modelCapabilities, func(name string) bool {
-		return slices.ContainsFunc(capabilityPlaces(capabilities, name), capabilityPlace.written)
+		return slices.ContainsFunc(placesIn(capabilities, []string{"appium:options", browserStackOptionsKey}, name), capabilityPlace.written)
 	})
 }
 

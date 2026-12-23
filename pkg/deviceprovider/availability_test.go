@@ -148,6 +148,8 @@ func TestKobitonDeviceAvailability(t *testing.T) {
 		{"busy, but another may match", kobitonLists(galaxy+","+noName, "", ""), android, []DeviceSelector{{Name: "Galaxy S24"}}, "not_known", incomplete},
 		{"by udid without a platform", kobitonLists(pixel+","+noPlatform, "", ""), android, []DeviceSelector{{UDID: "P10"}}, "available", ""},
 		{"organization", kobitonLists(pixel, "", shared), android, []DeviceSelector{{Group: "ORGANIZATION", Name: "Pixel 8"}, {Group: "organization", Name: "Pixel 9"}}, "available unavailable", "the kobiton account has no such device"},
+		{"organization as a bare default", kobitonLists("", "", shared), map[string]any{"platformName": "Android", "deviceGroup": "ORGANIZATION"}, []DeviceSelector{{Name: "Pixel 9"}}, "unavailable", missing},
+		{"organization as a prefixed default", kobitonLists("", "", shared), map[string]any{"platformName": "Android", "appium:deviceGroup": "ORGANIZATION"}, []DeviceSelector{{Name: "Pixel 9"}}, "unavailable", missing},
 		{"kobiton's own", kobitonLists(pixel, "", shared), android, []DeviceSelector{{Group: "KOBITON", Name: "Pixel 9"}, {Group: "KOBITON", Name: "Pixel 8"}}, "available unavailable", "the kobiton account has no such device"},
 		{"any group", kobitonLists(pixel, "", shared), android, []DeviceSelector{{Group: "ANY", Name: "Pixel 9"}, {Group: "ANY", Name: "Pixel 8"}}, "available available", ""},
 		{"a favorite of unknown group", kobitonLists("", pixel, ""), android, []DeviceSelector{{Group: "KOBITON", Name: "Pixel 8"}}, "available", ""},

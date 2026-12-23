@@ -443,7 +443,8 @@ func (a *Appium) beginEvidenceSession(ctx context.Context) {
 	e.steps, e.videoSeq, e.videoBytes, e.shotSeq, e.shotsKept = 0, 0, 0, 0, 0
 	e.active, e.retryAt, e.sessionFull = nil, time.Time{}, false
 	e.startFailures, e.videoUnavailable = 0, ""
-	if e.pixelsKept() && e.secretInCapabilities(a.capabilities) {
+	// A secret that only chose the device is not on its screen.
+	if e.pixelsKept() && e.secretInCapabilities(a.device.WithoutEntry(a.capabilities)) {
 		a.withholdPixels(ctx, protocol.DevicePixelsWithheldSecretCapability, false)
 	}
 	a.applyEvidenceRecord()

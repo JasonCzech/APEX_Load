@@ -184,8 +184,16 @@ one the script names for all: `deviceName` in `bstack:options`, or the provider
 option `device`. Without either the script is refused. When every entry has its
 own name, a shared one is refused too, since it would do nothing.
 
+A Kobiton device group the script sets for all entries (`kobiton:deviceGroup` or
+`deviceGroup`) counts in the check for the entries that set none.
+
 The other providers (`generic`, `local`) have no device list to ask: their
-devices are always "availability not checked".
+devices are always "availability not checked". A plain Appium server opens the
+first attached Android phone for an entry without a udid, so a `local` list of
+two or more Android devices needs a udid on each. A session that lands on a
+phone another device of the group already runs on is closed and fails, unless
+both lost their sessions and come back on each other's phones; `generic` does
+not compare emulator serials, which the machines of a grid share.
 
 **None of this was run on a live account.** The check follows the documentation
 and is tested against fake servers only.

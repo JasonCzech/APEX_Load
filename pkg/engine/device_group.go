@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
@@ -124,6 +126,9 @@ func (mge *MultiGroupEngine) launchDeviceGroup(group GroupConfig, devices []rese
 	protoConfig := buildGroupProtoConfig(group, "load")
 	protoConfig["group_name"] = group.Name
 	applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+	open := &deviceprovider.OpenDevices{}
+	open.Hide(mge.otherDeviceUDIDs(group.Name)...)
+	protoConfig[deviceprovider.ConfigOpenDevicesKey] = open
 	rampDelay := time.Duration(0)
 	if group.RampUp > 0 && len(devices) > 1 {
 		rampDelay = group.RampUp / time.Duration(len(devices))
@@ -136,6 +141,46 @@ func (mge *MultiGroupEngine) launchDeviceGroup(group GroupConfig, devices []rese
 			mge.openReservedDevice(group, protoConfig, device, openAt, wg)
 		}()
 	}
+}
+
+// hideListedDevices keeps the udids that the run's device groups list out of
+// the errors of an Appium group that has no list of its own.
+func (mge *MultiGroupEngine) hideListedDevices(protoConfig map[string]any, group GroupConfig) {
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	mge.hideListedDevicesLocked(protoConfig, group)
+}
+
+func (mge *MultiGroupEngine) hideListedDevicesLocked(protoConfig map[string]any, group GroupConfig) {
+	if group.Script == nil || !strings.EqualFold(strings.TrimSpace(group.Script.Protocol), "appium") || hasDeviceList(group.Script) {
+		return
+	}
+	if udids := mge.otherDeviceUDIDsLocked(group.Name); len(udids) > 0 {
+		hidden := &deviceprovider.OpenDevices{}
+		hidden.Hide(udids...)
+		protoConfig[deviceprovider.ConfigOpenDevicesKey] = hidden
+	}
+}
+
+// otherDeviceUDIDs is the udids the run's other groups list: groups can share
+// an Appium server, and one that lists its devices in an error names theirs.
+func (mge *MultiGroupEngine) otherDeviceUDIDs(groupName string) []string {
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	return mge.otherDeviceUDIDsLocked(groupName)
+}
+
+func (mge *MultiGroupEngine) otherDeviceUDIDsLocked(groupName string) []string {
+	var udids []string
+	for _, group := range mge.groups {
+		if group.Name == groupName || !hasDeviceList(group.Script) {
+			continue
+		}
+		for _, device := range deviceprovider.DevicesFromConfig(buildGroupProtoConfig(group, "load")) {
+			udids = append(udids, device.UDID)
+		}
+	}
+	return udids
 }
 
 func (mge *MultiGroupEngine) openReservedDevice(group GroupConfig, protoConfig map[string]any, device reservedDevice, openAt time.Duration, wg *sync.WaitGroup) {
