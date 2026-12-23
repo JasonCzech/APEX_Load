@@ -79,7 +79,8 @@ type SessionRecord struct {
 	// CrashWatchApp is the app crash detection watches (its process name
 	// must match) and CrashWatchFrom where it came from (capability,
 	// app_id, script_step, opened_app, sampler, app_in_front); CrashWatchReason
-	// says why no app is watched. CrashLogSource is the WebDriver log read
+	// says why no app is watched, or on iOS why CrashWatchApp's crashes would
+	// not be noticed. CrashLogSource is the WebDriver log read
 	// for crash and not-responding blocks (logcat), or CrashLogUnavailable
 	// why none is read, in which case only a failed step's app state can
 	// show a crash.

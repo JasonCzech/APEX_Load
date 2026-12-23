@@ -267,8 +267,8 @@ func baselineDeviceWarnings(experience *RunArchiveDeviceExperience) []string {
 		out = append(out, fmt.Sprintf("Device step rows past the run report's bound (%d step runs) are not compared; those steps read as absent from one run", experience.TimingsOmittedRuns))
 	}
 	for _, remainder := range experience.UnattributedCrashes {
-		if remainder.Crashes > 0 || remainder.NotResponding > 0 {
-			out = append(out, fmt.Sprintf("Device label %s: %d crashes and %d not-responding events could not be attributed to one device; the whole-run counts leave them out", remainder.DeviceLabel, remainder.Crashes, remainder.NotResponding))
+		if counts := deviceExperienceCrashText(remainder.Crashes, remainder.NotResponding); counts != "" {
+			out = append(out, fmt.Sprintf("Device label %s: %s could not be attributed to one device; the whole-run counts leave them out", remainder.DeviceLabel, counts))
 		}
 	}
 	return out

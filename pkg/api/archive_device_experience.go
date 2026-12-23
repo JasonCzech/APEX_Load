@@ -366,9 +366,11 @@ type deviceExperienceTimingKey struct {
 type deviceExperienceTimingAcc struct {
 	order               int
 	count, failed, noUI int64
-	// unmeasured counts the successful launches whose time was am's own
-	// wait (os_status set), which give no launch time.
-	unmeasured int64
+	// unmeasured counts the successful launches that give no launch time
+	// (deviceExperienceLaunchUnmeasured), and unmeasuredWhy says why the
+	// latest did not.
+	unmeasured    int64
+	unmeasuredWhy string
 	// readyBefore counts the successful runs whose screen was already
 	// there before the command.
 	readyBefore int64
@@ -600,14 +602,15 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 
 	// A launch step's time is its launch time, decided from the launch
 	// evidence first: the step also settles on its ready element, so its
-	// ui_ms is set even when am waited out its own limit (os_status), and
-	// then the step gives no launch time, as the device metrics count none.
+	// ui_ms is set even when the protocol counted no launch time, and then
+	// the step gives none, as the device metrics count none.
 	value := row.UIMs
-	unmeasured := false
+	unmeasured := ""
 	if row.Launch != nil {
+		unmeasured = deviceExperienceLaunchUnmeasured(tx)
 		switch {
-		case deviceExperienceLaunchUnmeasured(tx):
-			value, unmeasured = nil, true
+		case unmeasured != "":
+			value = nil
 		case row.Launch.LaunchMs != nil:
 			value = row.Launch.LaunchMs
 		}
@@ -649,8 +652,9 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 	}
 	if !timed {
 		timing.noUI++
-		if unmeasured {
+		if unmeasured != "" {
 			timing.unmeasured++
+			timing.unmeasuredWhy = unmeasured
 		}
 		if row.ReadyBeforeTap {
 			timing.readyBefore++
@@ -741,16 +745,19 @@ func deviceExperienceRowCrashEvents(tx *TransactionEvent) (crashes, notRespondin
 	return crashes, notResponding
 }
 
-// deviceExperienceLaunchUnmeasured reports a launch whose time the
-// protocol did not count: am waited out its own limit (os_status), so the
-// step's time is am's wait, not the app's launch.
-func deviceExperienceLaunchUnmeasured(tx *TransactionEvent) bool {
-	launch, ok := tx.ProtocolEvidence[deviceLaunchEvidenceKey].(map[string]any)
-	if !ok {
-		return false
+// deviceExperienceLaunchUnmeasured is why the protocol did not count a
+// launch's time ("" when it did): am waited out its own limit (os_status),
+// so the step's time is am's wait and not the app's launch, or an iOS app
+// may have been in front before a warm launch (not_counted).
+func deviceExperienceLaunchUnmeasured(tx *TransactionEvent) string {
+	launch, _ := tx.ProtocolEvidence[deviceLaunchEvidenceKey].(map[string]any)
+	if status, _ := launch["os_status"].(string); strings.TrimSpace(status) != "" {
+		return "am waited out its own limit"
 	}
-	status, _ := launch["os_status"].(string)
-	return strings.TrimSpace(status) != ""
+	if why, _ := launch["not_counted"].(string); strings.TrimSpace(why) != "" {
+		return "the app's state could not be read before a warm launch"
+	}
+	return ""
 }
 
 // timing is the device × step row, created when create is set and the
@@ -1314,7 +1321,7 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 			case acc.readyBefore == acc.noUI:
 				row.UIUnavailable = deviceExperienceReadyBefore
 			case acc.unmeasured == acc.noUI:
-				row.UIUnavailable = "no launch time was measured (am waited out its own limit)"
+				row.UIUnavailable = "no launch time was measured (" + acc.unmeasuredWhy + ")"
 			default:
 				row.UIUnavailable = deviceExperienceCommandOnly
 			}

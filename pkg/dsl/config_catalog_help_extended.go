@@ -620,7 +620,7 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	{
 		Path:         "config.appium.app.id",
 		WhatItDoes:   "The app's bundle id (iOS) or package name (Android), such as com.example.shop.",
-		Implications: "An app launch step without a bundle_id, crash detection and the app metrics use it when the capabilities name no appium:appPackage or appium:bundleId. Plain text only: the run report shows it.",
+		Implications: "An app launch step without a bundle_id, crash detection and the app metrics use it when the capabilities name no appium:appPackage (Android) or appium:bundleId. Plain text only: the run report shows it.",
 	},
 	{
 		Path:         "config.appium.app.version",

@@ -173,9 +173,14 @@ type crashWatch struct {
 	announced      bool
 	announcedWatch bool
 	changed        bool
-	// stateRefused: the server of this iOS session does not know the
-	// app-state command, so nothing can show that the app stopped.
-	stateRefused bool
+	// byState: an iOS session, where only the app's state shows that it
+	// stopped. stateRefused: its server does not know that command;
+	// stateAnswered: it has answered it in this session.
+	byState, stateRefused, stateAnswered bool
+	// seenInFront: a watched app was in front in this session, or its stop
+	// was counted. Until then, seenBehind and notRunning say what was
+	// answered for the app expected in front.
+	seenInFront, seenBehind, notRunning bool
 }
 
 // detects reports whether the watch can find a crash in this session at
@@ -184,11 +189,28 @@ type crashWatch struct {
 // check asks about the app expected in front (on iOS, whose syslog is not
 // read, after every step: app_state.go; else after a failed one). With no
 // app watched (no capability app, none found as the session opened, none a
-// step brought forward), or on iOS a server without the app-state command,
-// nothing is looked for, so the session claims no crash_watch and its zero
-// is no measured zero.
+// step brought forward) nothing is looked for, so the session claims no
+// crash_watch and its zero is no measured zero. Nor does an iOS session
+// until the app was seen in front, as only an app in front can count as
+// stopped: a wrong bundle id or a server that gives no state would never
+// show a stop.
 func (w *crashWatch) detects() bool {
-	return w.app != "" && !w.stateRefused
+	return w.app != "" && (!w.byState || w.seenInFront && !w.stateRefused)
+}
+
+// reason is why the session claims no crash_watch ("" when it does).
+func (w *crashWatch) reason() string {
+	switch {
+	case w.byState && w.stateRefused:
+		return "the server does not know mobile: queryAppState, so nothing shows that the app stopped"
+	case w.app == "" || w.detects():
+		return w.appReason
+	case w.seenBehind:
+		return boundReason(fmt.Sprintf("the app %s was only seen behind another app in this session, never in front; check its bundle id", w.app))
+	case w.notRunning:
+		return boundReason(fmt.Sprintf("the app %s was not seen running in this session; if it did run, check its bundle id", w.app))
+	}
+	return boundReason(fmt.Sprintf("the server gave no state for the app %s, so nothing shows that it stopped", w.app))
 }
 
 // watchedApp is one app crash detection watches, and where it came from.
@@ -240,6 +262,8 @@ func (w *crashWatch) bringForward(pkg, from string) bool {
 		}
 	}
 	w.apps = slices.Insert(w.apps, 0, watchedApp{pkg: pkg, from: from})
+	// What was answered was about the app before.
+	w.seenBehind, w.notRunning = false, false
 	for len(w.apps) > maxWatchedApps {
 		drop := len(w.apps) - 1
 		if w.apps[drop].pkg == w.pinned {
@@ -284,7 +308,7 @@ func (a *Appium) setupCrashWatch(ctx context.Context) {
 	if w == nil || a.driver == nil || a.session == "" {
 		return
 	}
-	w.platform = a.launchPlatform()
+	w.platform, w.byState = a.launchPlatform(), a.onIOS()
 	w.parser = newAndroidLogParser(nil)
 	a.watchSessionApp(ctx)
 	w.failures, w.recovered, w.recoveredNow = 0, "", false
@@ -368,7 +392,7 @@ func (a *Appium) reprobeLog(ctx context.Context, action *protocol.Action) time.D
 
 func (a *Appium) copyCrashRecord() {
 	w := a.crash
-	a.record.CrashWatchApp, a.record.CrashWatchFrom, a.record.CrashWatchReason = w.app, w.appFrom, w.appReason
+	a.record.CrashWatchApp, a.record.CrashWatchFrom, a.record.CrashWatchReason = w.app, w.appFrom, w.reason()
 	a.record.CrashWatchApps = ""
 	if len(w.apps) > 1 {
 		a.record.CrashWatchApps = strings.Join(w.appList(), ",")
@@ -404,7 +428,7 @@ func (a *Appium) watchable(app string) bool {
 }
 
 // watchSessionApp sets the apps crash detection watches as a session
-// opens: the session's app (appium:appPackage or appium:bundleId, else
+// opens: the session's app (capabilityApp, else
 // config.appium.app.id), in front as the session opens, then the apps the script brought forward
 // before (kept across renewals); with neither, as a fallback, the app an
 // appium:app session opened with (launch.go), the app the sampler found,
@@ -419,7 +443,7 @@ func (a *Appium) watchSessionApp(ctx context.Context) {
 		}
 	}
 	w.apps, w.pinned, w.appReason = nil, "", ""
-	app, from := a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId"), crashWatchFromCapability
+	app, from := a.capabilityApp(), crashWatchFromCapability
 	if app == "" {
 		app, from = a.app.ID, crashWatchFromAppID
 	}
@@ -757,7 +781,7 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 	// gets the app-state check.
 	recovered := w.recoveredNow
 	w.recoveredNow = false
-	if len(found) == 0 && err != nil && !a.xcuitest() && (w.logType == "" || recovered) && w.app != "" && !w.down[w.app] && !w.closed[w.app] &&
+	if len(found) == 0 && err != nil && !w.byState && (w.logType == "" || recovered) && w.app != "" && !w.down[w.app] && !w.closed[w.app] &&
 		a.appStateCheckApplies(action, launch) && a.appNotRunning(ctx, w.app) {
 		note := "the device log is unavailable"
 		if w.unavailable != "" {
@@ -850,7 +874,7 @@ func (a *Appium) noteScriptAppControl(action *protocol.Action, commandErr error,
 	case "appium_execute":
 		// Followed on iOS only, where a stop is judged by the app's state
 		// and not by a crash in the log.
-		if !a.xcuitest() || commandErr != nil {
+		if !w.byState || commandErr != nil {
 			return ""
 		}
 		var control appControl
@@ -1025,7 +1049,7 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 		// forward, which then dies. Wait, at most launchWait, for it to go.
 		state, err := a.waitAppState(relaunchCtx, app, func(state int) bool {
 			// On iOS 0 is unknown, not gone.
-			return state == appStateNotRunning || state == appStateNotInstalled && !a.xcuitest()
+			return state == appStateNotRunning || state == appStateNotInstalled && !w.byState
 		})
 		evidence["wait_ms"] = milliseconds(time.Since(started))
 		if err == nil && state > appStateNotRunning {
@@ -1090,7 +1114,7 @@ func (a *Appium) attachCrashCounts(result *protocol.Result) {
 	device.AppCrashes = w.crashes
 	device.AppNotResponding = w.notResponding
 	// A frozen app answers "in front" on iOS, so its zero is not measured.
-	device.NoHangWatch = watch && a.xcuitest()
+	device.NoHangWatch = watch && w.byState
 	w.announced, w.announcedWatch, w.changed = true, watch, false
 }
 

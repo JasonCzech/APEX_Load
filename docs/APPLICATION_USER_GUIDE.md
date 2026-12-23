@@ -1835,8 +1835,14 @@ and between iterations. The check after a step is not part of the step's time.
   counted as an app crash. A single failed answer, or none within 5 seconds, changes
   nothing.
 - **Name the app.** Set `appium:bundleId` or the script's **App ID**
-  (`config.appium.app.id`), so that APEX knows which app to watch. A script with an
+  (`config.appium.app.id`), so that APEX knows which app to watch. An
+  `appium:appPackage` left from an Android script is ignored. A script with an
   **appium_launch_app** step that names no app is refused.
+- **From when crashes count.** APEX gives a crash count only once it has seen the app
+  in front in the session, normally as the session opens; the count then stays when the
+  app leaves the front. If it never does, for example because the bundle ID is wrong or
+  names another app that is only open in the background, the run report shows no count
+  and says why, and a crash SLA does not pass for that device.
 
 These checks were built from tests on the iPad simulator. They have not been run on a
 real iPad yet.
@@ -1950,7 +1956,8 @@ video of each device session in the run archive.
   on iOS device clouds whose capabilities only upload an app file
   (`appium:app`) when the script never launches or activates an app. Such a
   session claims no crash watch (the session record says why, in
-  `crash_watch_reason`), so its device's zero crashes is not a measured zero.
+  `crash_watch_reason`), so its device's zero crashes is not a measured zero. The same
+  holds on an iPad until APEX has seen the app in front.
 
 **Device logs.** With **Keep the device log**
 (`config.appium.evidence.device_log`) on, each device session keeps its
@@ -2072,6 +2079,11 @@ step's time.
   just before the start decides (not running: cold). Apps the OS keeps alive (alarms,
   services) cannot be cold-launched reliably; Android Settings reports itself not running
   even in front and is unsuitable for launch timing.
+- **An iPad that does not say where the app is.** Before a warm launch APEX sends an app
+  whose state is unknown to the background too. If the state stays unknown, the app may
+  still have been in front: the step succeeds with the warning
+  `appium_launch_state_unknown` and counts no launch time. As in the next item, its row
+  still carries the `device_launch` tag and the step's duration.
 - **Android gave up its own wait.** When Android's launch report times out
   (`Status: timeout`), the step still succeeds if the ready element appears, with the
   warning `appium_launch_os_status`, but its time includes Android's whole wait, so it
@@ -2377,17 +2389,18 @@ the run is **Inconclusive**. The cases:
 - A run with no device observer group: a default is **Not applicable**; a scenario's own
   SLA is not evaluated.
 - No device reported at all (the sessions never opened, or device metrics and crash
-  detection were off): a default is **Not applicable**; a scenario's own SLA is not
-  evaluated.
+  detection were off, or an iPad app was never seen in front): a default is **Not
+  applicable**; a scenario's own SLA is not evaluated.
 - A device observer whose session never opened while other devices reported: a
   scenario's own **Fail the run** SLA without a `device_label` filter counts that device
   as unjudged; a default judges the devices that reported. The same holds for a device
   whose session opened but which reported nothing (device metrics off, and no app to
-  watch for crashes).
-- A device that reported but has no source for the metric (crash detection off for a
-  crash gate, or a metric the device cannot sample: an iOS device samples only battery):
-  a scenario's own **Fail the run** SLA counts that device as unjudged; a warning or a
-  default leaves the device out (**Not applicable** when no device has the metric).
+  watch for crashes or, on an iPad, an app never seen in front).
+- A device that reported but has no source for the metric (crash detection off, or an
+  iPad app never seen in front, for a crash gate, or a metric the device cannot sample:
+  an iOS device samples only battery): a scenario's own **Fail the run** SLA counts that
+  device as unjudged; a warning or a default leaves the device out (**Not applicable**
+  when no device has the metric).
 - `app_not_responding` on an iPad or iPhone. A frozen app is not detected there, so no
   events does not mean no freeze: the SLA reads "not measured on iOS" and never passes for
   that device. A scenario's own **Fail the run** SLA counts the device as unjudged, so the

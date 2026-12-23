@@ -49,6 +49,9 @@ type fakeIOSApp struct {
 	hold time.Duration
 	// unknown: the server does not know the state command.
 	unknown bool
+	// oddRefusal: it refuses the command as a hub might, in words that do
+	// not say that it does not know it.
+	oddRefusal bool
 	// missing: the app is not installed.
 	missing bool
 }
@@ -91,6 +94,8 @@ func (f *fakeAppium) answerIOSApp(method, path, script string, body map[string]a
 			refuse()
 		case x.unknown:
 			reply(405, map[string]any{"error": "unknown method", "message": "Unknown mobile command 'mobile: queryAppState'"})
+		case x.oddRefusal:
+			reply(400, map[string]any{"error": "invalid argument", "message": "the script is not allowed"})
 		case len(x.states) > 0:
 			reply(200, x.states[min(x.asks, len(x.states))-1])
 		case stopped && time.Since(x.crashedAt) >= x.crashLag:
@@ -329,6 +334,10 @@ func TestIOSAppClosedByScriptIsNotACrash(t *testing.T) {
 		"still closing":  {steps: []protocol.Action{terminate, snap(), snap()}, states: []int{appStateForeground, appStateNotRunning}},
 		"mobile command": {steps: []protocol.Action{execute("mobile: terminateApp", map[string]any{"bundleId": shopApp}), snap()}, states: []int{appStateNotRunning}},
 		"reinstall":      {steps: []protocol.Action{execute("mobile: installApp", map[string]any{"app": "/apps/shop.ipa"}), snap()}, states: []int{appStateNotRunning}},
+		"no space":       {steps: []protocol.Action{execute("mobile:terminateApp", map[string]any{"bundleId": shopApp}), snap()}, states: []int{appStateNotRunning}},
+		"two spaces":     {steps: []protocol.Action{execute(" mobile:  terminateApp", map[string]any{"bundleId": shopApp}), snap()}, states: []int{appStateNotRunning}},
+		"simctl":         {steps: []protocol.Action{execute("mobile: simctl", map[string]any{"command": "terminate", "args": []any{shopApp}}), snap()}, states: []int{appStateNotRunning}},
+		"simctl install": {steps: []protocol.Action{execute("mobile: simctl", map[string]any{"command": "install", "args": []any{"/apps/Shop.app"}}), snap()}, states: []int{appStateNotRunning}},
 		"another app":    {steps: []protocol.Action{activate("com.apple.springboard"), snap()}, states: []int{appStateNotRunning}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -346,7 +355,8 @@ func TestIOSAppClosedByScriptIsNotACrash(t *testing.T) {
 		})
 	}
 	// The other app is the one watched from then on.
-	for name, step := range map[string]protocol.Action{"step": activate(mapsApp), "mobile command": execute("mobile: launchApp", map[string]any{"bundleId": mapsApp})} {
+	for name, step := range map[string]protocol.Action{"step": activate(mapsApp), "mobile command": execute("mobile: launchApp", map[string]any{"bundleId": mapsApp}),
+		"no space": execute("mobile:launchApp", map[string]any{"bundleId": mapsApp}), "simctl": execute("mobile: simctl", map[string]any{"command": "launch", "args": []any{"--terminate-running-process", mapsApp, "-v"}})} {
 		fake := &fakeAppium{}
 		device := startShop(t, fake, nil)
 		setStates(fake, appStateForeground, appStateNotRunning)
@@ -415,7 +425,7 @@ func TestIOSStateZeroIsUnknown(t *testing.T) {
 		device := startShop(t, launched, nil)
 		device.launchStateLimit = 150 * time.Millisecond
 		result := run(t, device, launchAction(mode))
-		if evidence := launchEvidence(t, result); !result.Success || evidence["counted_from"] != "requested" || result.DeviceLaunch != mode {
+		if evidence := launchEvidence(t, result); !result.Success || evidence["counted_from"] != "requested" || result.DeviceLaunch != mode || (evidence["launch_ms"] == nil) != (mode == LaunchWarm) {
 			t.Fatalf("%s launch: %q, %v", mode, result.ErrorMessage, evidence)
 		}
 	}
@@ -436,6 +446,48 @@ func TestIOSStateZeroIsUnknown(t *testing.T) {
 	run(t, device, snap())
 	if result := run(t, device, snap()); !result.Success || activated(relaunched) != 1 || relaunched.xcui.app.asks != 6 {
 		t.Fatalf("relaunch: %q, %d activations after %d reads", result.ErrorMessage, activated(relaunched), relaunched.xcui.app.asks)
+	}
+}
+
+// An app whose state is unknown before a warm launch may be in front: it is
+// sent to the background as one in front is, and only a known state behind
+// makes the time a warm launch time.
+func TestIOSWarmLaunchFromAnUnknownState(t *testing.T) {
+	launch := func(t *testing.T, app *fakeLaunch, unknown int) (*protocol.Result, []string) {
+		fake := &fakeAppium{launch: app}
+		device := startShop(t, fake, nil)
+		device.launchStateLimit = 350 * time.Millisecond
+		fake.mu.Lock()
+		app.scripts, app.unknownReads = nil, unknown
+		fake.mu.Unlock()
+		result := run(t, device, launchAction(LaunchWarm))
+		return result, lifecycle(fake)
+	}
+	// Unknown before it, and once more after.
+	result, commands := launch(t, &fakeLaunch{state: appStateForeground}, 2)
+	evidence := launchEvidence(t, result)
+	name, _ := launchMeasure(t, result)
+	if want := []string{"mobile: queryAppState", "mobile: backgroundApp", "mobile: queryAppState", "mobile: queryAppState", "mobile: activateApp"}; !slices.Equal(commands[:min(len(commands), len(want))], want) {
+		t.Fatalf("commands %v", commands)
+	}
+	if !result.Success || slices.Contains(result.WarningCodes, WarningLaunchStateUnknown) || name != protocol.DeviceMetricLaunchWarmMs || evidence["counted_from"] != "app_state" || evidence["backgrounded"] != true || evidence["app_state_before"] != appStateBackground {
+		t.Fatalf("%q, %v, %s, %v", result.ErrorMessage, result.WarningCodes, name, evidence)
+	}
+	// Unknown throughout: the step passes, with no launch time.
+	for state, app := range map[string]*fakeLaunch{"in front": {state: appStateForeground, stuck: true}, "behind": {state: appStateForeground}} {
+		result, commands = launch(t, app, -1)
+		evidence = launchEvidence(t, result)
+		if !result.Success || result.DeviceLaunch != LaunchWarm || !slices.Contains(commands, "mobile: backgroundApp") || !slices.Contains(result.WarningCodes, WarningLaunchStateUnknown) {
+			t.Fatalf("%s: %q, %v, %v", state, result.ErrorMessage, result.WarningCodes, commands)
+		}
+		if why, _ := evidence["not_counted"].(string); !strings.Contains(why, "could not be read") || evidence["launch_ms"] != nil || len(result.ClientMetrics.Device.Measures) != 0 {
+			t.Fatalf("%s: %v, %+v", state, evidence, result.ClientMetrics.Device)
+		}
+	}
+	// Seen in front after all: the launch would not be a warm one.
+	result, commands = launch(t, &fakeLaunch{state: appStateForeground, stuck: true}, 1)
+	if result.Success || !strings.Contains(result.ErrorMessage, ErrorLaunchPreconditionUnmet) || slices.Contains(commands, "mobile: activateApp") {
+		t.Fatalf("still in front: %q, %v", result.ErrorMessage, commands)
 	}
 }
 
@@ -644,6 +696,283 @@ func TestIOSSessionClaimsOnlyWhatItCanSee(t *testing.T) {
 	}
 	if !strings.Contains(device.record.CrashWatchReason, "queryAppState") {
 		t.Fatalf("record %+v", device.record)
+	}
+}
+
+// claims is whether the result, or none of its metrics, says that the
+// session watches for crashes.
+func claims(result *protocol.Result) bool {
+	return result.ClientMetrics != nil && result.ClientMetrics.Device != nil && result.ClientMetrics.Device.CrashWatch
+}
+
+// recordReason is the reason in the session record a step carries, and
+// whether it carries one.
+func recordReason(result *protocol.Result) (string, bool) {
+	record, carried := result.ProtocolEvidence["device_observer"].(map[string]any)
+	reason, _ := record["crash_watch_reason"].(string)
+	return reason, carried
+}
+
+// An iOS session counts crashes only from when its app was seen in front:
+// with a wrong bundle id, or a server that gives no state, it would never
+// see one. Until then its record says why.
+func TestIOSCrashCountStartsWhenTheAppIsSeen(t *testing.T) {
+	activate := protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": shopApp}}
+	t.Run("ordinary", func(t *testing.T) {
+		device := startShop(t, &fakeAppium{}, nil)
+		result := run(t, device, snap())
+		if reason, carried := recordReason(result); !claims(result) || !carried || reason != "" {
+			t.Fatalf("claims %v, record %v, %q", claims(result), carried, reason)
+		}
+		if _, carried := recordReason(run(t, device, snap())); carried {
+			t.Fatal("the record was sent twice")
+		}
+	})
+	t.Run("wrong bundle id", func(t *testing.T) {
+		fake := &fakeAppium{xcui: fakeXCUITest{app: fakeIOSApp{states: []int{appStateNotRunning}}}}
+		device := startShop(t, fake, nil)
+		for i := range 2 {
+			result := run(t, device, snap())
+			if reason, carried := recordReason(result); claims(result) || carried != (i == 0) || carried && !strings.Contains(reason, shopApp+" was not seen running") {
+				t.Fatalf("step %d: %+v, record %v, %q", i, result.ClientMetrics, carried, reason)
+			}
+		}
+		if flushed := device.FlushDeviceSamples(); flushed != nil && flushed.CrashWatch {
+			t.Fatalf("flushed %+v", flushed)
+		}
+	})
+	t.Run("started late", func(t *testing.T) {
+		fake := &fakeAppium{xcui: fakeXCUITest{app: fakeIOSApp{states: []int{appStateNotRunning}}}}
+		device := startShop(t, fake, nil)
+		if result := run(t, device, snap()); claims(result) {
+			t.Fatalf("before it ran: %+v", result.ClientMetrics.Device)
+		}
+		setStates(fake, appStateForeground, appStateNotRunning)
+		started := run(t, device, snap())
+		if reason, carried := recordReason(started); !claims(started) || started.ClientMetrics.Device.AppCrashes != 0 || !carried || reason != "" {
+			t.Fatalf("once it ran: %+v, record %v, %q", started.ClientMetrics, carried, reason)
+		}
+		if stopped := run(t, device, snap()); !isCrash(stopped) || !claims(stopped) || stopped.ClientMetrics.Device.AppCrashes != 1 {
+			t.Fatalf("stopped: %q, %+v", stopped.ErrorMessage, stopped.ClientMetrics)
+		}
+	})
+	t.Run("stopped as it started", func(t *testing.T) {
+		device := startShop(t, &fakeAppium{xcui: fakeXCUITest{app: fakeIOSApp{states: []int{appStateNotRunning}}}}, nil)
+		if result := run(t, device, activate); !isCrash(result) || !claims(result) || result.ClientMetrics.Device.AppCrashes != 1 {
+			t.Fatalf("%q, %+v", result.ErrorMessage, result.ClientMetrics)
+		}
+	})
+	t.Run("no state", func(t *testing.T) {
+		// Starting the app shows that it runs, not that its stop would be
+		// seen.
+		device := startShop(t, &fakeAppium{xcui: fakeXCUITest{app: fakeIOSApp{oddRefusal: true}}}, nil)
+		if reason, _ := recordReason(run(t, device, snap())); !strings.Contains(reason, "gave no state for the app "+shopApp) {
+			t.Fatalf("reason %q", reason)
+		}
+		if result := run(t, device, activate); !result.Success || claims(result) || device.crash.detects() {
+			t.Fatalf("%q, %+v", result.ErrorMessage, result.ClientMetrics)
+		}
+	})
+	t.Run("renewed", func(t *testing.T) {
+		// Each session shows it anew; the count of the one before stays.
+		fake := &fakeAppium{}
+		device := startShop(t, fake, nil)
+		setStates(fake, appStateNotRunning)
+		run(t, device, snap())
+		device.markSessionLost(errWDAStopped)
+		if err := device.RenewSession(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if result := run(t, device, snap()); claims(result) || result.ClientMetrics.Device.AppCrashes != 1 {
+			t.Fatalf("renewed: %+v", result.ClientMetrics)
+		}
+	})
+}
+
+// An app only seen behind another one can never count as stopped: such a
+// session claims nothing until the app is in front, and keeps its claim
+// when the app leaves the front again.
+func TestIOSCrashCountNeedsTheAppInFront(t *testing.T) {
+	for _, state := range []int{appStateSuspended, appStateBackground} {
+		fake := &fakeAppium{xcui: fakeXCUITest{app: fakeIOSApp{states: []int{state}}}}
+		device := startShop(t, fake, nil)
+		result := run(t, device, snap())
+		if reason, carried := recordReason(result); claims(result) || !carried || !strings.Contains(reason, shopApp+" was only seen behind another app") {
+			t.Fatalf("state %d: %+v, record %v, %q", state, result.ClientMetrics, carried, reason)
+		}
+		// It ended there: it did run, so the reason stays.
+		setStates(fake, appStateNotRunning)
+		if result := run(t, device, snap()); !result.Success || claims(result) || !strings.Contains(device.record.CrashWatchReason, "only seen behind") {
+			t.Fatalf("state %d, then ended: %q, %+v, %q", state, result.ErrorMessage, result.ClientMetrics, device.record.CrashWatchReason)
+		}
+		setStates(fake, appStateForeground, state)
+		for i := range 2 {
+			result := run(t, device, snap())
+			// The claim and the record are sent once, on the first step.
+			if reason, carried := recordReason(result); claims(result) != (i == 0) || carried != (i == 0) || reason != "" || !device.crash.detects() {
+				t.Fatalf("state %d, step %d after it was in front: %+v, record %v, %q", state, i, result.ClientMetrics, carried, reason)
+			}
+		}
+	}
+}
+
+// A session whose first step launches the app claims its count from that
+// step, wherever the app was before.
+func TestIOSLaunchAsFirstStepClaimsTheCount(t *testing.T) {
+	for _, mode := range LaunchModes {
+		for _, state := range []int{appStateNotRunning, appStateSuspended, appStateBackground, appStateForeground} {
+			device := startShop(t, &fakeAppium{launch: &fakeLaunch{state: state}}, nil)
+			result := run(t, device, launchAction(mode))
+			if reason, carried := recordReason(result); !result.Success || !claims(result) || !carried || reason != "" {
+				t.Errorf("%s launch from state %d: %q, %+v, record %v, %q", mode, state, result.ErrorMessage, result.ClientMetrics, carried, reason)
+			}
+		}
+	}
+}
+
+// An answered "not running" stays the reason through checks that get no
+// answer, until the script opens another app.
+func TestIOSNotRunningReasonStays(t *testing.T) {
+	fake := &fakeAppium{xcui: fakeXCUITest{app: fakeIOSApp{states: []int{appStateNotRunning}}}}
+	device := startShop(t, fake, nil)
+	run(t, device, snap())
+	refuse := func(on bool) {
+		fake.mu.Lock()
+		fake.xcui.app.oddRefusal = on
+		fake.mu.Unlock()
+	}
+	for name, unanswered := range map[string]func(){
+		"no answer": func() { refuse(true) },
+		"unknown":   func() { refuse(false); setStates(fake, 0) },
+	} {
+		unanswered()
+		result := run(t, device, snap())
+		if _, carried := recordReason(result); carried || !strings.Contains(device.record.CrashWatchReason, shopApp+" was not seen running") {
+			t.Fatalf("%s: record sent %v, %q", name, carried, device.record.CrashWatchReason)
+		}
+	}
+	refuse(true)
+	result := run(t, device, protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": mapsApp}})
+	if reason, _ := recordReason(result); !strings.Contains(reason, "gave no state for the app "+mapsApp) {
+		t.Fatalf("another app: %q", reason)
+	}
+}
+
+// One odd refusal from a server that has answered for the app's state ends
+// nothing: the next check asks again, and a stop still counts.
+func TestIOSOddRefusalKeepsTheCount(t *testing.T) {
+	fake := &fakeAppium{}
+	device := startShop(t, fake, nil)
+	refuse := func(on bool) {
+		fake.mu.Lock()
+		fake.xcui.app.unknown = on
+		fake.mu.Unlock()
+	}
+	refuse(true)
+	if result := run(t, device, snap()); !result.Success || !claims(result) || device.crash.stateRefused || device.record.CrashWatchReason != "" {
+		t.Fatalf("refused once: %q, %+v, %q", result.ErrorMessage, result.ClientMetrics, device.record.CrashWatchReason)
+	}
+	refuse(false)
+	setStates(fake, appStateNotRunning)
+	if result := run(t, device, snap()); !isCrash(result) || !claims(result) || result.ClientMetrics.Device.AppCrashes != 1 {
+		t.Fatalf("stopped: %q, %+v", result.ErrorMessage, result.ClientMetrics)
+	}
+	// A new session's server may be another one.
+	refuse(true)
+	device.markSessionLost(errWDAStopped)
+	if err := device.RenewSession(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !device.crash.stateRefused || device.crash.detects() {
+		t.Fatal("the new session's refusal does not count")
+	}
+}
+
+// The reason why nothing shows a stop outlives the apps the script opens.
+func TestIOSRefusedStateReasonStays(t *testing.T) {
+	fake := &fakeAppium{xcui: fakeXCUITest{app: fakeIOSApp{unknown: true}}}
+	device := startShop(t, fake, nil)
+	run(t, device, snap())
+	result := run(t, device, protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": mapsApp}})
+	reason, carried := recordReason(result)
+	if !carried || device.record.CrashWatchApp != mapsApp || !strings.Contains(reason, "queryAppState") || claims(result) {
+		t.Fatalf("record %+v, %q", device.record, reason)
+	}
+}
+
+// An iOS session on another driver is checked, and marked, as one on
+// XCUITest: no log is read there either.
+func TestIOSSessionOnAnotherDriver(t *testing.T) {
+	fake := &fakeAppium{}
+	device, err := startAppiumWith(t, fake, map[string]any{"platformName": "iOS", "appium:automationName": "FlutterIntegration", "appium:bundleId": shopApp}, noHubCorrection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := run(t, device, snap()); !claims(result) || !result.ClientMetrics.Device.NoHangWatch {
+		t.Fatalf("%+v", result.ClientMetrics)
+	}
+	setStates(fake, appStateNotRunning)
+	if result := run(t, device, snap()); !isCrash(result) || result.ClientMetrics.Device.AppCrashes != 1 {
+		t.Fatalf("%q, %+v", result.ErrorMessage, result.ClientMetrics)
+	}
+}
+
+// An Android package left in the capabilities names no iOS app: the bundle
+// id, or config.appium.app.id, is launched, watched and reported.
+func TestIOSIgnoresAnAndroidPackage(t *testing.T) {
+	appID := map[string]any{"appium_app": map[string]any{"id": shopApp}}
+	for name, test := range map[string]struct{ capabilities, config map[string]any }{
+		"bundle id":  {map[string]any{"platformName": "iOS", "appium:appPackage": contactsPackage, "appium:bundleId": shopApp}, nil},
+		"in options": {map[string]any{"platformName": "iOS", "appium:options": map[string]any{"appPackage": contactsPackage, "bundleId": shopApp}}, nil},
+		"app id":     {map[string]any{"platformName": "iOS", "appPackage": contactsPackage}, appID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeAppium{}
+			device, err := startAppiumWith(t, fake, test.capabilities, test.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if asked := fake.xcui.app.asked; len(asked) != 1 || asked[0] != shopApp {
+				t.Fatalf("asked about %v", asked)
+			}
+			action := launchAction(LaunchCold)
+			if watched, launched, app := device.crash.app, device.launchBundle(&action), device.record.AppID; watched != shopApp || launched != shopApp || app != shopApp {
+				t.Fatalf("watches %q, launches %q, reports %q", watched, launched, app)
+			}
+		})
+	}
+	device, err := startAppiumWith(t, &fakeAppium{}, map[string]any{"platformName": "Android", "appium:appPackage": contactsPackage, "appium:bundleId": shopApp}, appID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := launchAction(LaunchCold)
+	if device.crash.app != contactsPackage || device.launchBundle(&action) != contactsPackage {
+		t.Fatalf("Android watches %q, launches %q", device.crash.app, device.launchBundle(&action))
+	}
+}
+
+func TestExecutedAppControl(t *testing.T) {
+	simctl := func(command string, args ...any) map[string]any {
+		return map[string]any{"script": "mobile: simctl", "args": map[string]any{"command": command, "args": args}}
+	}
+	for name, test := range map[string]struct {
+		params map[string]any
+		want   appControl
+		bundle string
+	}{
+		"tab":             {map[string]any{"script": "mobile:\tkillApp", "args": map[string]any{"bundleId": shopApp}}, appCloses, shopApp},
+		"home button":     {map[string]any{"script": "mobile: pressButton", "args": map[string]any{"name": "home"}}, appHides, ""},
+		"volume button":   {map[string]any{"script": "mobile: pressButton", "args": map[string]any{"name": "volumeup"}}, appUntouched, ""},
+		"uninstall":       {simctl("uninstall", shopApp), appCloses, shopApp},
+		"permission":      {simctl("privacy", "revoke", "photos", shopApp), appCloses, shopApp},
+		"all permissions": {simctl("privacy", "reset", "all"), appCloses, ""},
+		"status bar":      {simctl("status_bar", "clear"), appUntouched, ""},
+		"no command":      {map[string]any{"script": "mobile: simctl"}, appUntouched, ""},
+		"another script":  {map[string]any{"script": "terminateApp"}, appUntouched, ""},
+	} {
+		if got, bundle := executedAppControl(&protocol.Action{Type: "appium_execute", Params: test.params}); got != test.want || bundle != test.bundle {
+			t.Errorf("%s: %v %q", name, got, bundle)
+		}
 	}
 }
 

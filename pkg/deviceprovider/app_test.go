@@ -369,6 +369,26 @@ func TestSessionAppDropsAnotherAppsVersion(t *testing.T) {
 	}
 }
 
+// A package name left beside platformName iOS names no iOS app.
+func TestSessionAppGoesByThePlatform(t *testing.T) {
+	both := func(platform string) map[string]any {
+		return map[string]any{"platformName": platform, "appium:appPackage": "com.example.droid", "appium:options": map[string]any{"bundleId": "com.example.pad"}}
+	}
+	declared := App{ID: "com.example.pad", Version: "4.1"}
+	for name, tc := range map[string]struct {
+		capabilities map[string]any
+		want         App
+	}{
+		"iOS":              {both("iOS"), declared},
+		"Android":          {both("Android"), App{ID: "com.example.droid"}},
+		"iOS package only": {map[string]any{"platformName": "ios", "appPackage": "com.example.droid"}, declared},
+	} {
+		if app := SessionApp(SessionRequest{Capabilities: tc.capabilities, App: declared}); app != tc.want {
+			t.Errorf("%s: %+v", name, app)
+		}
+	}
+}
+
 func TestOnlyDeviceCloudsTakeAppUploads(t *testing.T) {
 	for name, want := range map[string]bool{"": false, Generic: false, Local: false, BrowserStack: true, " Kobiton ": true, "nope": false} {
 		if TakesAppUploads(name) != want {

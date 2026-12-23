@@ -62,12 +62,17 @@ type xcuiSession struct {
 	leanRead, fullRead bool
 }
 
-// xcuitest reports a session on XCUITest, the only iOS driver.
+// xcuitest reports a session on XCUITest, the usual iOS driver.
 func (a *Appium) xcuitest() bool {
 	if automation := a.capabilityString("appium:automationName", "automationName"); automation != "" {
 		return strings.EqualFold(automation, "xcuitest")
 	}
 	return a.platform() == "ios"
+}
+
+// onIOS reports an iOS session, also one that names another driver.
+func (a *Appium) onIOS() bool {
+	return a.xcuitest() || a.launchPlatform() == "ios"
 }
 
 // readXCUIWaits notes the new session's idle waits. The driver leaves its

@@ -307,9 +307,9 @@ func TestBaselineDeviceRowsReachEveryExport(t *testing.T) {
 }
 
 func TestBaselineDeviceWarningsNameTheReportBounds(t *testing.T) {
-	warnings := baselineDeviceWarnings(&RunArchiveDeviceExperience{DevicesOmitted: 3, TimingsOmittedRuns: 40, UnattributedCrashes: []DeviceExperienceCrashRemainder{{DeviceLabel: "pixel-7", Crashes: 2}}})
+	warnings := baselineDeviceWarnings(&RunArchiveDeviceExperience{DevicesOmitted: 3, TimingsOmittedRuns: 40, UnattributedCrashes: []DeviceExperienceCrashRemainder{{DeviceLabel: "pixel-7", Crashes: 2}, {DeviceLabel: "iPad Air", Crashes: 1}, {DeviceLabel: "pixel-8", Crashes: 1, NotResponding: 2}}})
 	joined := strings.Join(warnings, "\n")
-	for _, want := range []string{"3 device observer VUsers", "40 step runs", "pixel-7: 2 crashes"} {
+	for _, want := range []string{"3 device observer VUsers", "40 step runs", "pixel-7: 2 crashes could", "iPad Air: 1 crash could", "pixel-8: 1 crash and 2 not-responding events could"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("warnings lack %q: %v", want, warnings)
 		}

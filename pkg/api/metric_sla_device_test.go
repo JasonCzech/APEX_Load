@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -467,6 +468,76 @@ func TestDeviceCrashSLAJudgedOnLiveHistory(t *testing.T) {
 	}
 }
 
+// An iPad whose app is first seen in front during the run is judged from the
+// start: it had nothing to crash before. One whose app never was is not
+// judged, though it reported its battery.
+func TestCrashSLANeedsTheAppSeenInFront(t *testing.T) {
+	evaluate := func(seenAt int) (analysis.MetricSLAResult, bool) {
+		archive := newMetricSLAArchive(t, 10*time.Minute, resolved(crashGate("no-crashes"), "scenario"))
+		archive.deviceRows(everyTenSeconds(func(i int, at time.Time) metricSLADeviceRow {
+			seen := i >= seenAt
+			return deviceIntervalRow(at, deviceLabel{label: "iPad Air", watch: seen, noHang: seen, metrics: map[string]float64{protocol.DeviceMetricBatteryPct: 80}})
+		})...)
+		return archive.evaluate()[0], metricSLAAcceptanceIncomplete(archive.manifest)
+	}
+	if got, incomplete := evaluate(20); got.Status != "pass" || got.Observed == nil || *got.Observed != 0 || incomplete {
+		t.Fatalf("seen late: %+v, incomplete %v", got, incomplete)
+	}
+	if got, incomplete := evaluate(1000); got.Status != "not_evaluated" || len(got.Series) != 1 || !strings.Contains(got.Series[0].Message, "never saw its app in front") || !incomplete {
+		t.Fatalf("never seen: %+v, incomplete %v", got, incomplete)
+	}
+}
+
+// The SLA says why such an iPad gave no crash count as its session record
+// does, whether or not it reported its battery, alone or beside another
+// device.
+func TestCrashSLAGivesTheSessionsOwnReason(t *testing.T) {
+	const behind = "the app com.example.shop was only seen behind another app in this session, never in front; check its bundle id"
+	ipad := func(vuser int, reason string) TransactionEvent {
+		row := deviceStepAt(vuser, "", time.Minute, true)
+		row.ProtocolEvidence = map[string]any{deviceprovider.EvidenceKey: deviceprovider.SessionRecord{Provider: "local", Model: "iPad Air", CrashWatchApp: "com.example.shop", CrashWatchReason: reason}.Evidence()}
+		return row
+	}
+	battery := deviceLabel{label: "iPad Air", metrics: map[string]float64{protocol.DeviceMetricBatteryPct: 80}}
+	pixel := deviceLabel{label: "pixel-7", watch: true}
+	never := TransactionEvent{Timestamp: metricSLATestStart.Add(time.Second), Group: "devices", VUserID: 9, ActionName: "Device session", ErrorMessage: "session not created"}
+	for name, test := range map[string]struct {
+		labels []deviceLabel
+		steps  []TransactionEvent
+		want   string
+	}{
+		"alone":             {nil, []TransactionEvent{ipad(1, behind)}, "in this run: " + behind},
+		"alone, no reason":  {nil, []TransactionEvent{ipad(1, "")}, "in this run: the observer's device metrics and crash detection were off, or never saw the app in front (iOS)"},
+		"alone, no rows":    {nil, nil, "the device session never opened, or the observer's device metrics"},
+		"one never opened":  {nil, []TransactionEvent{ipad(1, behind), never}, "in this run: a device session never opened; " + behind},
+		"beside an Android": {[]deviceLabel{pixel}, []TransactionEvent{deviceStepRow(1, "pixel-7"), ipad(2, behind), ipad(3, behind)}, "came from devices VUser 2, devices VUser 3 (" + behind + ")"},
+		"beside, no reason": {[]deviceLabel{pixel}, []TransactionEvent{deviceStepRow(1, "pixel-7"), ipad(2, "")}, "or never saw it in front (iOS))"},
+		"with its battery":  {[]deviceLabel{battery}, []TransactionEvent{ipad(1, behind)}, "this device gave no crash count: " + behind},
+	} {
+		t.Run(name, func(t *testing.T) {
+			archive := newMetricSLAArchive(t, 10*time.Minute, resolved(crashGate("no-crashes"), "scenario"))
+			archive.deviceRows(everyTenSeconds(func(_ int, at time.Time) metricSLADeviceRow { return deviceIntervalRow(at, test.labels...) })...)
+			archive.transactionRows(test.steps...)
+			got := archive.evaluate()[0]
+			messages := got.Message
+			for _, series := range got.Series {
+				messages += "\n" + series.Message
+			}
+			if got.Status != "not_evaluated" || !strings.Contains(messages, test.want) || !metricSLAAcceptanceIncomplete(archive.manifest) {
+				t.Fatalf("%s: %q, want %q", got.Status, messages, test.want)
+			}
+		})
+	}
+	// Why crashes were not counted is no reason for a missing sample.
+	memory := deviceSLA("memory", analysis.DeviceSLAMetricMemPSS, "max", "lte", 400)
+	archive := newMetricSLAArchive(t, 10*time.Minute, resolved(memory, "scenario"))
+	archive.deviceRows(everyTenSeconds(func(_ int, at time.Time) metricSLADeviceRow { return deviceIntervalRow(at, pixel) })...)
+	archive.transactionRows(deviceStepRow(1, "pixel-7"), ipad(2, behind))
+	if got := archive.evaluate()[0]; got.Status != "not_evaluated" || len(got.Series) != 2 || strings.Contains(fmt.Sprint(got.Series), behind) {
+		t.Fatalf("a memory SLA: %+v", got)
+	}
+}
+
 func TestPreviewDeviceMetricSLA(t *testing.T) {
 	gate := resolved(crashGate("no-crashes"), analysis.MetricSLAProvenanceScenario)
 	if got := previewDeviceMetricSLA(gate, deviceObserverPresent); got.Applicability != metricSLAApplicabilityApplies || !strings.Contains(got.Message, "Inconclusive") {
@@ -481,6 +552,16 @@ func TestPreviewDeviceMetricSLA(t *testing.T) {
 	}
 	if got := previewDeviceMetricSLA(def, deviceObserverPresent); got.Applicability != metricSLAApplicabilityApplies || strings.Contains(got.Message, "Inconclusive") || !strings.Contains(got.Message, "not judged") {
 		t.Fatalf("a default ignores a device without a source: %+v", got)
+	}
+	// An iPad's crashes are counted, though it samples only its battery.
+	for _, sla := range []analysis.ResolvedMetricSLA{gate, def} {
+		if got := previewDeviceMetricSLA(sla, deviceObserverPresent); strings.Contains(got.Message, "battery") || !strings.Contains(got.Message, "not watched for crashes") {
+			t.Fatalf("a crash gate: %+v", got)
+		}
+	}
+	memory := resolved(deviceSLA("memory", analysis.DeviceSLAMetricMemPSS, "max", "lte", 500), analysis.MetricSLAProvenanceScenario)
+	if got := previewDeviceMetricSLA(memory, deviceObserverPresent); !strings.Contains(got.Message, "samples only battery") || !strings.Contains(got.Message, "Inconclusive") {
+		t.Fatalf("a sampled metric: %+v", got)
 	}
 	if got := previewDeviceMetricSLA(resolved(hangGate("no-hangs"), analysis.MetricSLAProvenanceScenario), deviceObserverPresent); !strings.Contains(got.Message, "never passes for an iOS device") {
 		t.Fatalf("a not-responding gate: %+v", got)

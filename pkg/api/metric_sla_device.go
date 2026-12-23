@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -166,11 +167,11 @@ func (d *metricSLADeviceSessions) unopened() (names []string, more int) {
 	return names, omitted
 }
 
-// silent names the device observer VUsers whose session opened but whose
+// silent are the device observer VUsers whose session opened but whose
 // device no summary holds (reported): neither the label on their step rows
 // nor their session record's. Their device metrics were off (or had no
 // source) and nothing was watched for crashes.
-func (d *metricSLADeviceSessions) silent(reported func(label string) bool) []string {
+func (d *metricSLADeviceSessions) silent(reported func(label string) bool) []deviceSessionKey {
 	var keys []deviceSessionKey
 	for key, vuser := range d.vusers {
 		if vuser.label != "" && reported(vuser.label) {
@@ -186,17 +187,52 @@ func (d *metricSLADeviceSessions) silent(reported func(label string) bool) []str
 		}
 		keys = append(keys, key)
 	}
+	sortDeviceSessionKeys(keys)
+	return keys
+}
+
+// recordedOn are the VUsers whose latest session record names a label.
+func (d *metricSLADeviceSessions) recordedOn(label string) []deviceSessionKey {
+	var keys []deviceSessionKey
+	for key, row := range d.sessions.rows {
+		if protocol.DeviceSummaryLabel(row.record.DeviceLabel) == label {
+			keys = append(keys, key)
+		}
+	}
+	sortDeviceSessionKeys(keys)
+	return keys
+}
+
+func sortDeviceSessionKeys(keys []deviceSessionKey) {
 	sort.Slice(keys, func(i, j int) bool {
 		if keys[i].group != keys[j].group {
 			return keys[i].group < keys[j].group
 		}
 		return keys[i].vuser < keys[j].vuser
 	})
-	names := make([]string, 0, len(keys))
+}
+
+// noCrashCount is why the VUsers' sessions gave no crash count, as their
+// records say, each reason once and at most two of them; otherwise stands in
+// for a record that gives none.
+func (d *metricSLADeviceSessions) noCrashCount(keys []deviceSessionKey, otherwise string) string {
+	var reasons []string
 	for _, key := range keys {
-		names = append(names, fmt.Sprintf("%s VUser %d", key.group, key.vuser))
+		reason := strings.TrimSpace(d.sessions.crashWatchReason(key.group, key.vuser))
+		if reason == "" {
+			reason = otherwise
+		}
+		if !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
+		}
 	}
-	return names
+	switch len(reasons) {
+	case 0:
+		return otherwise
+	case 1, 2:
+		return strings.Join(reasons, "; ")
+	}
+	return fmt.Sprintf("%s; %s; and %d more", reasons[0], reasons[1], len(reasons)-2)
 }
 
 // ended reports that a label's last report closes the time it was there:
@@ -547,11 +583,33 @@ func (e *metricSLADeviceEvidence) sourcedOn(sla analysis.MetricSLA, label string
 	return e.sourced[key][label]
 }
 
-func metricSLADeviceSourceText(metric string) string {
-	if analysis.IsDeviceCounterMetric(metric) {
-		return "crash detection was off for this device"
+// sourceText is why a device that reported has no series of the SLA's
+// metric.
+func (e *metricSLADeviceEvidence) sourceText(metric, label string) string {
+	if !analysis.IsDeviceCounterMetric(metric) {
+		return "the device observer sampled no " + metricSLADeviceSourceMetric(metric) + " on this device (no source)"
 	}
-	return "the device observer sampled no " + metricSLADeviceSourceMetric(metric) + " on this device (no source)"
+	why := "crash detection was off, or never saw its app in front (iOS)"
+	if e.sessions != nil {
+		why = e.sessions.noCrashCount(e.sessions.recordedOn(label), why)
+	}
+	return "this device gave no crash count: " + why
+}
+
+// nothingReported is why no device reported anything in the run.
+func (e *metricSLADeviceEvidence) nothingReported(metric string) string {
+	const message = "no device reported device metrics or crash counts in this run: "
+	why := "the observer's device metrics and crash detection were off, or never saw the app in front (iOS)"
+	if e.sessions != nil && e.sessions.fault == "" && analysis.IsDeviceCounterMetric(metric) {
+		if opened := e.sessions.silent(func(string) bool { return false }); len(opened) > 0 {
+			why = e.sessions.noCrashCount(opened, why)
+			if names, more := e.sessions.unopened(); len(names) > 0 || more > 0 {
+				why = "a device session never opened; " + why
+			}
+			return message + why
+		}
+	}
+	return message + "the device session never opened, or " + why
 }
 
 // results judges every device SLA (spec MP7.2). A scenario's own fail SLA
@@ -593,7 +651,7 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 	strict := metricSLADeviceStrict(sla)
 	growth := sla.Metric == analysis.DeviceSLAMetricMemPSSGrowth || sla.Metric == analysis.DeviceSLAMetricBatteryDrop
 	if len(e.labels) == 0 {
-		return empty("no device reported device metrics or crash counts in this run: the device session never opened, or the observer's device metrics and crash detection were off")
+		return empty(e.nothingReported(sla.Metric))
 	}
 	matching := e.labelsMatching(sla.MetricSLA)
 	if len(matching) == 0 {
@@ -617,7 +675,7 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 			}
 			message := metricSLADeviceNoSamples
 			if !e.sourcedOn(sla.MetricSLA, label) {
-				message = metricSLADeviceSourceText(sla.Metric)
+				message = e.sourceText(sla.Metric, label)
 			}
 			series = append(series, analysis.MetricSLASeriesResult{Dimensions: dimensions, Status: analysis.MetricSLAStatusNotEvaluated, Message: message})
 			continue
@@ -679,7 +737,7 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 	}
 	var missing []analysis.MetricSLASeriesResult
 	if strict && !filtered && e.sessions != nil {
-		missing = e.missingDevices()
+		missing = e.missingDevices(sla.Metric)
 	}
 	if len(missing) > 0 && len(series) <= analysis.MaxMetricSLASeriesPerSLA && len(series)+len(missing) > analysis.MaxMetricSLASeriesPerSLA {
 		// The devices that reported fill the SLA's bound: they are judged,
@@ -723,7 +781,7 @@ const metricSLADeviceNoSamples = "no samples in the SLA window"
 // missingDevices are the unjudged entries of a strict SLA for the device
 // observer VUsers no summary label stands for: those whose session never
 // opened, and those that opened one but reported nothing.
-func (e *metricSLADeviceEvidence) missingDevices() []analysis.MetricSLASeriesResult {
+func (e *metricSLADeviceEvidence) missingDevices(metric string) []analysis.MetricSLASeriesResult {
 	entry := func(name, message string) analysis.MetricSLASeriesResult {
 		return analysis.MetricSLASeriesResult{SourceName: name, Status: analysis.MetricSLAStatusNotEvaluated, Message: message}
 	}
@@ -746,8 +804,16 @@ func (e *metricSLADeviceEvidence) missingDevices() []analysis.MetricSLASeriesRes
 	if names, more := e.sessions.unopened(); len(names) > 0 || more > 0 {
 		out = append(out, entry("Devices that never opened", fmt.Sprintf("the device session never opened for %s, so that device was not judged", list(names, more))))
 	}
-	if names := e.sessions.silent(reported); len(names) > 0 {
-		out = append(out, entry("Devices that reported nothing", fmt.Sprintf("no device metrics or crash counts came from %s (device metrics and crash detection were off, or had no app to follow), so that device was not judged", list(names, 0))))
+	if keys := e.sessions.silent(reported); len(keys) > 0 {
+		names := make([]string, 0, len(keys))
+		for _, key := range keys {
+			names = append(names, fmt.Sprintf("%s VUser %d", key.group, key.vuser))
+		}
+		why := "device metrics and crash detection were off, had no app to follow, or never saw it in front (iOS)"
+		if analysis.IsDeviceCounterMetric(metric) {
+			why = e.sessions.noCrashCount(keys, why)
+		}
+		out = append(out, entry("Devices that reported nothing", fmt.Sprintf("no device metrics or crash counts came from %s (%s), so that device was not judged", list(names, 0), why)))
 	}
 	return out
 }

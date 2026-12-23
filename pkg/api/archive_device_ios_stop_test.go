@@ -24,13 +24,15 @@ import (
 // for or tapped ("tap <name>") and each other mobile: command, and changes
 // the state.
 type stoppingIPad struct {
-	mu       sync.Mutex
-	state    int
-	wdaGone  bool
-	sessions int
-	deleted  []string
-	scripts  []string
-	on       func(s *stoppingIPad, what string)
+	mu    sync.Mutex
+	state int
+	// opensClosed: a session opens without its app running.
+	opensClosed bool
+	wdaGone     bool
+	sessions    int
+	deleted     []string
+	scripts     []string
+	on          func(s *stoppingIPad, what string)
 }
 
 func (s *stoppingIPad) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +54,9 @@ func (s *stoppingIPad) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/session":
 		s.sessions++
 		s.state, s.wdaGone = 4, false
+		if s.opensClosed {
+			s.state = 1
+		}
 		reply(http.StatusOK, map[string]any{"sessionId": fmt.Sprintf("s%d", s.sessions), "capabilities": map[string]any{"platformName": "iOS", "automationName": "XCUITest", "deviceName": "iPad"}})
 		return
 	case r.Method == http.MethodDelete:
@@ -138,7 +143,7 @@ func runOnStoppingIPad(t *testing.T, ipad *stoppingIPad, iterations int, actions
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.DeviceExperience == nil || len(report.DeviceExperience.Devices) != 1 || report.DeviceMetrics == nil {
+	if report.DeviceExperience == nil || len(report.DeviceExperience.Devices) != 1 || report.DeviceMetrics == nil && !ipad.opensClosed {
 		t.Fatalf("device sections: %+v, %+v", report.DeviceExperience, report.DeviceMetrics)
 	}
 	return steps.Steps, report
@@ -214,6 +219,34 @@ func TestIPadAppStopsReachTheReportOnce(t *testing.T) {
 	}
 	if starts != 2 || ipad.sessions != 1 {
 		t.Fatalf("%d starts of the app in %d sessions", starts, ipad.sessions)
+	}
+}
+
+// An app never seen running gives no crash count: the report says why, and
+// one that starts later is counted from then on.
+func TestIPadCrashCountNeedsTheAppSeenRunning(t *testing.T) {
+	ipad := &stoppingIPad{opensClosed: true, on: func(*stoppingIPad, string) {}}
+	look := ipadStep("Look", "appium_execute", "", map[string]any{"script": "mobile: deviceInfo"})
+	_, report := runOnStoppingIPad(t, ipad, 2, []dsl.Action{look})
+	device := report.DeviceExperience.Devices[0]
+	if device.Crashes != nil || !strings.Contains(device.CrashesUnavailable, "com.example.shop was not seen running") {
+		t.Fatalf("never seen: %+v", device)
+	}
+	if report.DeviceMetrics != nil {
+		t.Fatalf("never seen: %+v", report.DeviceMetrics)
+	}
+	ipad = &stoppingIPad{opensClosed: true, on: func(s *stoppingIPad, what string) {
+		if what == "tap PayButton" {
+			s.state = 1
+		}
+	}}
+	_, report = runOnStoppingIPad(t, ipad, 1, []dsl.Action{look,
+		ipadStep("Open", "appium_activate_app", "", map[string]any{"bundle_id": "com.example.shop"}),
+		ipadStep("Pay", "appium_tap", "PayButton", map[string]any{"settle": "none"}),
+	})
+	device = report.DeviceExperience.Devices[0]
+	if device.Crashes == nil || *device.Crashes != 1 || device.CrashesFromMetrics != 0 || device.CrashesUnavailable != "" || report.DeviceMetrics == nil || report.DeviceMetrics.AppCrashes != 1 || len(report.DeviceExperience.UnattributedCrashes) != 0 {
+		t.Fatalf("seen late: %+v, metrics %+v", device, report.DeviceMetrics)
 	}
 }
 

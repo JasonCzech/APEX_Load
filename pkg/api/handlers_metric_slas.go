@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -341,10 +342,14 @@ func previewDeviceMetricSLA(sla analysis.ResolvedMetricSLA, observers int) Scena
 	case deviceObserverPresent:
 		preview.Applicability = metricSLAApplicabilityApplies
 		preview.Message = "Applies to every device the scenario's device observer groups report, one series per device label."
-		if sla.Provenance == analysis.MetricSLAProvenanceScenario && sla.Severity == analysis.MetricSLASeverityFail {
-			preview.Message += " A device the SLA cannot judge (no source for this metric, such as an iOS device for anything but battery, or a session that never opened) makes the run Inconclusive."
+		unjudged, example := "without a source for this metric", "an iOS device samples only battery"
+		if analysis.IsDeviceCounterMetric(sla.Metric) {
+			unjudged, example = "that was not watched for crashes", "no app to watch, or an iOS app that was never seen in front"
+		}
+		if metricSLADeviceStrict(sla) {
+			preview.Message += fmt.Sprintf(" A device %s (%s), or whose session never opened, makes the run Inconclusive.", unjudged, example)
 		} else {
-			preview.Message += " A device without a source for this metric (an iOS device samples only battery) is not judged."
+			preview.Message += fmt.Sprintf(" A device %s (%s) is not judged.", unjudged, example)
 		}
 		if sla.Metric == analysis.DeviceSLAMetricAppNotResponding {
 			preview.Message += " A frozen app is not detected on iOS, so this SLA never passes for an iOS device."

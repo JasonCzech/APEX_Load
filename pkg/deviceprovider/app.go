@@ -163,10 +163,20 @@ func SessionApp(request SessionRequest) App {
 	return app
 }
 
+// AppIDCapabilities are the capabilities that name the app on a platform
+// (without the appium: prefix), first hit first. An Android package names no
+// iOS app.
+func AppIDCapabilities(platform string) []string {
+	if strings.EqualFold(platform, "ios") {
+		return []string{"bundleId"}
+	}
+	return []string{"appPackage", "bundleId"}
+}
+
 // CapabilityApp is the reference and id of the app the capabilities name.
 func CapabilityApp(capabilities map[string]any) App {
 	app := App{Ref: appCapability(capabilities)}
-	for _, name := range []string{"appPackage", "bundleId"} {
+	for _, name := range AppIDCapabilities(requestedText(capabilities, "platformName")) {
 		if id, _ := firstWritten(capabilities, name).(string); strings.TrimSpace(id) != "" {
 			app.ID = strings.TrimSpace(id)
 			break

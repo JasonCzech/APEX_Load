@@ -588,8 +588,10 @@ func TestIOSLaunchNeedsBundleID(t *testing.T) {
 	}
 	byStep, byApp := script(upload), script(upload)
 	byStep.Actions[0].Params["bundle_id"] = "com.example.shop"
+	byApp.Config.Appium.Capabilities = map[string]any{"platformName": "iOS", "appPackage": "com.example.droid"}
 	byApp.Config.Appium.App.ID = "com.example.shop"
 	for name, named := range map[string]*Script{
+		"both platforms":    script(map[string]any{"platformName": "iOS", "appium:appPackage": "com.example.droid", "appium:bundleId": "com.example.shop"}),
 		"bundle capability": script(map[string]any{"platformName": "iOS", "appium:app": "/apps/Shop.ipa", "appium:bundleId": "com.example.shop"}),
 		"step":              byStep,
 		"config app id":     byApp,

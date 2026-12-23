@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -45,6 +46,10 @@ const (
 	// step succeeds, but its time includes am's whole wait and no launch
 	// time (launch_cold_ms, launch_warm_ms) is counted.
 	WarningLaunchOSStatus = "appium_launch_os_status"
+	// WarningLaunchStateUnknown marks a warm launch on iOS before which the
+	// app's state could not be read: it may still have been in front, so no
+	// launch time is counted (evidence not_counted says why).
+	WarningLaunchStateUnknown = "appium_launch_state_unknown"
 	// ErrorLaunchPreconditionUnmet starts the error of a launch whose
 	// preparation could not reach the mode's starting point (the app still
 	// in front after it was closed or sent to the background): nothing is
@@ -117,6 +122,9 @@ type launchOutcome struct {
 	stateBefore  int
 	terminated   bool
 	backgrounded bool
+	// stateUnknown: nothing showed that the app left the front before a warm
+	// launch.
+	stateUnknown bool
 	// restarted: the app was running again (in the background) after it was
 	// closed for a cold launch, as an app the OS keeps alive is.
 	restarted bool
@@ -177,13 +185,23 @@ func (a *Appium) launchBundle(action *protocol.Action) string {
 	if bundle, _ := action.Params["bundle_id"].(string); strings.TrimSpace(bundle) != "" {
 		return strings.TrimSpace(bundle)
 	}
-	if bundle := a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId"); bundle != "" {
+	if bundle := a.capabilityApp(); bundle != "" {
 		return bundle
 	}
 	if a.app.ID != "" {
 		return a.app.ID
 	}
 	return a.openedApp
+}
+
+// capabilityApp is the app the session's capabilities name, by its platform
+// ("" for none).
+func (a *Appium) capabilityApp() string {
+	var keys []string
+	for _, name := range deviceprovider.AppIDCapabilities(a.launchPlatform()) {
+		keys = append(keys, "appium:"+name, name)
+	}
+	return a.capabilityString(keys...)
 }
 
 // sessionApp is the Android app the session opened with, whose
@@ -210,8 +228,7 @@ func (a *Appium) sessionApp() string {
 // is looked for again as each later session opens, and once found it is
 // kept for the virtual user's sessions.
 func (a *Appium) resolveOpenedApp(ctx context.Context) {
-	if !a.launchSteps || a.openedApp != "" || a.app.ID != "" || !a.opensInstalledApp() ||
-		a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != "" {
+	if !a.launchSteps || a.openedApp != "" || a.app.ID != "" || !a.opensInstalledApp() || a.capabilityApp() != "" {
 		return
 	}
 	if a.launchPlatform() != "android" {
@@ -254,8 +271,7 @@ func openedAndroidApp(pkg string) bool {
 // installed or never showed its ready element, so the next session looks
 // for it again; an app the step or the capabilities named is left alone.
 func (a *Appium) forgetOpenedApp(action *protocol.Action, bundle string) {
-	if a.openedApp == "" || bundle != a.openedApp || strings.TrimSpace(stringParam(action, "bundle_id")) != "" ||
-		a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != "" {
+	if a.openedApp == "" || bundle != a.openedApp || strings.TrimSpace(stringParam(action, "bundle_id")) != "" || a.capabilityApp() != "" {
 		return
 	}
 	a.openedApp = ""
@@ -384,7 +400,7 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 	if err != nil {
 		return fmt.Errorf("read the state of %s before the launch: %w", outcome.bundle, err)
 	}
-	if state == appStateNotInstalled && !a.xcuitest() || a.missingOnIOS(ctx, outcome.bundle, state) {
+	if state == appStateNotInstalled && !a.onIOS() || a.missingOnIOS(ctx, outcome.bundle, state) {
 		a.forgetOpenedApp(action, outcome.bundle)
 		return fmt.Errorf("%s is not installed on the device", outcome.bundle)
 	}
@@ -406,7 +422,7 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 				// mismatch warning.
 				outcome.restarted = true
 			case appStateNotInstalled:
-				if a.xcuitest() {
+				if a.onIOS() {
 					// Unknown: the close was answered, so the launch goes on,
 					// counted as the mode asked for.
 					break
@@ -420,19 +436,22 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 			}
 		}
 	case LaunchWarm:
-		if state == appStateForeground {
+		// On iOS an app whose state is unknown may be in front.
+		unknown := func(state int) bool { return a.onIOS() && state < appStateNotRunning }
+		if state == appStateForeground || unknown(state) {
 			// -1: stay in the background until the app is activated.
 			if err := a.driver.execute(ctx, a.session, "mobile: backgroundApp", []any{map[string]any{"seconds": -1}}, nil); err != nil {
 				return fmt.Errorf("send %s to the background before a warm launch: %w", outcome.bundle, err)
 			}
 			outcome.backgrounded = true
-			if state, err = a.waitAppState(ctx, outcome.bundle, func(state int) bool { return state != appStateForeground }); err != nil {
+			if state, err = a.waitAppState(ctx, outcome.bundle, func(state int) bool { return state != appStateForeground && !unknown(state) }); err != nil {
 				return fmt.Errorf("confirm %s in the background before a warm launch: %w", outcome.bundle, err)
 			}
 			if state == appStateForeground {
 				outcome.unmet = state
 				return fmt.Errorf("%s: %s was still in front (app state %d) %s after mobile: backgroundApp; a warm launch needs it in the background", ErrorLaunchPreconditionUnmet, outcome.bundle, state, a.launchWait())
 			}
+			outcome.stateUnknown = unknown(state)
 		}
 	}
 	// An app the OS kept alive (an alarm, a service) or that never ran is
@@ -481,11 +500,15 @@ func appArgs(bundle string) []any {
 	return []any{map[string]any{"bundleId": bundle, "appId": bundle}}
 }
 
-// appState asks for the app's state (mobile: queryAppState).
+// appState asks for the app's state (mobile: queryAppState), and notes that
+// the session's server knows the command.
 func (a *Appium) appState(ctx context.Context, bundle string) (int, error) {
 	var state any
 	if err := a.driver.execute(ctx, a.session, "mobile: queryAppState", appArgs(bundle), &state); err != nil {
 		return appStateUnknown, err
+	}
+	if a.crash != nil {
+		a.crash.stateAnswered = true
 	}
 	switch typed := state.(type) {
 	case float64:
@@ -498,11 +521,11 @@ func (a *Appium) appState(ctx context.Context, bundle string) (int, error) {
 	return appStateUnknown, fmt.Errorf("mobile: queryAppState answered %v", state)
 }
 
-// launchState is the app's state for a launch or a relaunch. An XCUITest
+// launchState is the app's state for a launch or a relaunch. An iOS
 // session that does not answer for it in time leaves it unknown (0 on iOS),
 // which does not hold the launch back.
 func (a *Appium) launchState(ctx context.Context, bundle string) (int, error) {
-	if !a.xcuitest() {
+	if !a.onIOS() {
 		return a.appState(ctx, bundle)
 	}
 	askCtx, cancel := context.WithTimeout(ctx, hubProbeTimeout)
@@ -651,7 +674,10 @@ func (a *Appium) finishLaunch(result *protocol.Result, launch *launchOutcome, er
 	if launch.hasOSWait {
 		evidence["os_wait_ms"] = launch.osWaitMs
 	}
-	if err == nil && launch.started && !launch.readyAt.IsZero() {
+	if err == nil && launch.stateUnknown {
+		result.WarningCodes = append(result.WarningCodes, WarningLaunchStateUnknown)
+		evidence["not_counted"] = "the app's state could not be read after it was sent to the background, so it may still have been in front: this is no warm launch time"
+	} else if err == nil && launch.started && !launch.readyAt.IsZero() {
 		launch.launchMs = milliseconds(result.Duration)
 		evidence["launch_ms"] = launch.launchMs
 		if launch.osStatus != "" {

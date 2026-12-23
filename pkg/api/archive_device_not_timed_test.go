@@ -41,6 +41,31 @@ func TestDeviceStepRowCarriesTheTimingMarks(t *testing.T) {
 	}
 }
 
+// A launch whose time the protocol did not count gives the report no launch
+// time, and the row says why.
+func TestDeviceExperienceLeavesOutUncountedLaunches(t *testing.T) {
+	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	acc := newArchiveDeviceExperienceAccumulator([]TestGroup{{Name: "Mobile", Protocol: "appium"}}, nil)
+	for step, launch := range map[string]map[string]any{
+		"Come back": {"mode": "warm", "counted_as": "warm", "not_counted": "the app's state could not be read"},
+		"Start":     {"mode": "cold", "counted_as": "cold", "launch_ms": 5000.0, "os_status": "timeout"},
+	} {
+		row := deviceExperienceStep(1, step, at, true, map[string]any{"settle": "ready", "ui_ms": 120.0}, nil)
+		row.ProtocolEvidence[deviceLaunchEvidenceKey] = launch
+		acc.merge(&row)
+	}
+	out := acc.result(deviceExperienceInputs{sessions: []DeviceSession{{Group: "Mobile", VUserID: 1, DeviceLabel: "iPad"}}})
+	for _, row := range out.Timings {
+		want := map[string]string{"Come back": "state could not be read before a warm launch", "Start": "am waited out its own limit"}[row.Step]
+		if row.UIP50Ms != nil || row.NoUITime != 1 || row.LaunchColdTimed+row.LaunchWarmTimed != 0 || row.LaunchCold+row.LaunchWarm != 1 || !strings.Contains(row.UIUnavailable, want) {
+			t.Errorf("%s: %+v", row.Step, row)
+		}
+	}
+	if len(out.Timings) != 2 {
+		t.Fatalf("timings %+v", out.Timings)
+	}
+}
+
 // The report counts the runs whose screen was already there beside the UI
 // times, leaves them out of the percentiles, the target share and a
 // baseline's samples, and says what the marks mean.

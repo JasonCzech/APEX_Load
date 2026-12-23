@@ -24,7 +24,7 @@ func checkApp(config map[string]any, app deviceprovider.App) error {
 // about: what the capabilities or the script name, else, in a session that
 // installs an app and starts it, the app found in front as it opened.
 func (a *Appium) appUnderTest() string {
-	if id := a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId"); id != "" {
+	if id := a.capabilityApp(); id != "" {
 		return id
 	}
 	if a.app.ID != "" {

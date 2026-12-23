@@ -271,27 +271,25 @@ func appiumAutoLaunchOff(capabilities map[string]any) bool {
 
 // appiumLaunchAppIssues checks each app launch against the session's
 // capabilities: the launch names its app, or the capabilities do
-// (appPackage, bundleId or, on Android, app, also inside appium:options);
+// (bundleId or, on Android, appPackage or app, also inside appium:options);
 // an activity is the launched app's own, and only on Android.
 func appiumLaunchAppIssues(script *Script) []string {
 	capabilities, app := script.Config.Appium.Capabilities, script.Config.Appium.App
 	appID := strings.TrimSpace(app.ID)
-	named := appID != "" || appiumCapability(capabilities, "appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != ""
+	named := appID != "" || deviceprovider.CapabilityApp(capabilities).ID != ""
 	// An app-only session (appium:app) launches the app it opened with,
 	// found in front as it opens: not with appium:autoLaunch false, which
 	// opens it without starting the app.
 	installed := (appiumCapability(capabilities, "appium:app", "app", "kobiton:app") != "" || strings.TrimSpace(app.Ref) != "" || !app.File.IsZero()) && !appiumAutoLaunchOff(capabilities)
 	appPackage := appiumCapability(capabilities, "appium:appPackage", "appPackage")
 	platform := strings.ToLower(appiumCapability(capabilities, "platformName", "appium:platformName"))
-	if appPackage == "" && platform != "ios" {
-		appPackage = appID
-	}
 	ios := platform == "ios" || (platform == "" && appPackage == "" && appiumCapability(capabilities, "appium:bundleId", "bundleId") != "")
 	if ios {
 		// An iOS session is not asked which app it opened with (mobile:
-		// activeAppInfo can take longer than a session open allows), and an
-		// Android package names no iOS app.
-		named, installed = appID != "" || appiumCapability(capabilities, "appium:bundleId", "bundleId") != "", false
+		// activeAppInfo can take longer than a session open allows).
+		installed = false
+	} else if appPackage == "" {
+		appPackage = appID
 	}
 	sessionApp := named || installed
 	var issues []string

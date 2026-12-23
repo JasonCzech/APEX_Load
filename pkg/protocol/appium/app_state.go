@@ -10,7 +10,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
-// The app-state checks of an XCUITest session. Its device log is not read,
+// The app-state checks of an iOS session. Its device log is not read,
 // so the app's state (mobile: queryAppState) is what shows that the app
 // stopped, and the same command shows that WebDriverAgent did, which a
 // lookup hides: the driver answers any failed lookup as "no such element".
@@ -90,7 +90,7 @@ func (s *iosApp) closed() {
 
 // checksAppState reports a session whose app's state is asked.
 func (a *Appium) checksAppState() bool {
-	return a.crash != nil && !a.crash.stateRefused && a.xcuitest() && !a.lost && a.session != "" && a.driver != nil
+	return a.crash != nil && !a.crash.stateRefused && a.onIOS() && !a.lost && a.session != "" && a.driver != nil
 }
 
 // expectedApp is what the checks know of the app expected in front now.
@@ -106,9 +106,13 @@ func (a *Appium) expectedApp() *iosApp {
 // running" too).
 func (a *Appium) startAppState(ctx context.Context) {
 	a.ios = iosApp{name: a.crash.app, state: appStateUnknown}
-	a.crash.stateRefused = false
+	w := a.crash
+	w.stateRefused, w.stateAnswered, w.seenInFront, w.seenBehind, w.notRunning = false, false, false, false, false
 	if a.checksAppState() && a.crash.app != "" {
+		// openSession decides whether the session's record is a new one.
+		pending := a.recordPending
 		_, _ = a.askAppState(ctx, hubProbeTimeout)
+		a.recordPending = pending
 	}
 }
 
@@ -128,6 +132,16 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 	now := time.Now()
 	s.due = now.Add(max(appStateEvery, 10*now.Sub(asked)))
 	s.answered = false
+	if w := a.crash; s.name != "" && !w.seenInFront {
+		// The session claims its crash count from here on, or says why not.
+		// A check without an answer leaves the reason as it was.
+		if err == nil {
+			w.seenInFront = state == appStateForeground
+			w.seenBehind = w.seenBehind || state == appStateSuspended || state == appStateBackground
+			w.notRunning = w.notRunning || state == appStateNotRunning
+		}
+		defer a.noteCrashRecord()
+	}
 	switch {
 	case wdaUnreachable(err):
 		s.goneAt = time.Time{}
@@ -140,10 +154,10 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 		return true, nil
 	case err != nil && isSessionGone(err):
 		return false, err
-	case unknownCommand(err):
-		// Nothing can show a stop in this session.
+	case unknownCommand(err) && !a.crash.stateAnswered:
+		// Nothing can show a stop in this session. A server that answered
+		// before knows the command: a hub's odd 404 shows nothing.
 		a.crash.stateRefused = true
-		a.crash.appReason = "the server does not know mobile: queryAppState, so nothing shows that the app stopped"
 		a.noteCrashRecord()
 		return false, nil
 	case err != nil:
@@ -154,7 +168,12 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 	if s.name == "" {
 		return false, nil
 	}
-	return s.note(state, now)
+	again, err = s.note(state, now)
+	if s.stopped != nil {
+		// It ran, though too briefly to be seen.
+		a.crash.seenInFront = true
+	}
+	return again, err
 }
 
 // note judges one answered state.
@@ -331,6 +350,7 @@ func (a *Appium) closesApp(action *protocol.Action, launch *launchOutcome) strin
 	return ""
 }
 
+// hidesApp reports a step that sent the app to the background.
 func hidesApp(action *protocol.Action) bool {
 	control, _ := executedAppControl(action)
 	return control == appHides
@@ -356,13 +376,60 @@ func executedAppControl(action *protocol.Action) (appControl, string) {
 	args, _ := action.Params["args"].(map[string]any)
 	bundle, _ := args["bundleId"].(string)
 	bundle = strings.TrimSpace(bundle)
-	switch strings.TrimSpace(stringParam(action, "script")) {
+	switch mobileCommand(stringParam(action, "script")) {
 	case "mobile: launchApp", "mobile: activateApp", "mobile: deepLink":
 		return appOpens, bundle
 	case "mobile: terminateApp", "mobile: killApp", "mobile: removeApp", "mobile: clearApp", "mobile: installApp", "mobile: setPermission", "mobile: resetPermission":
 		return appCloses, bundle
 	case "mobile: backgroundApp":
 		return appHides, bundle
+	case "mobile: pressButton":
+		if name, _ := args["name"].(string); strings.EqualFold(strings.TrimSpace(name), "home") {
+			return appHides, ""
+		}
+	case "mobile: simctl":
+		return simctlAppControl(args)
+	}
+	return appUntouched, ""
+}
+
+// mobileCommand is a script's command as the driver reads it: it takes any
+// or no space after "mobile:".
+func mobileCommand(script string) string {
+	script = strings.TrimSpace(script)
+	if name, ok := strings.CutPrefix(script, "mobile:"); ok {
+		return "mobile: " + strings.TrimSpace(name)
+	}
+	return script
+}
+
+// simctlAppControl is what mobile: simctl (simulators only) does to an app,
+// and the app its arguments name.
+func simctlAppControl(args map[string]any) (appControl, string) {
+	command, _ := args["command"].(string)
+	list, _ := args["args"].([]any)
+	var names []string
+	for _, arg := range list {
+		if text, _ := arg.(string); text != "" && !strings.HasPrefix(text, "-") {
+			names = append(names, text)
+		}
+	}
+	named := func(i int) string {
+		if i < len(names) {
+			return names[i]
+		}
+		return ""
+	}
+	switch command {
+	case "launch":
+		return appOpens, named(0)
+	case "terminate", "uninstall":
+		return appCloses, named(0)
+	case "install":
+		return appCloses, ""
+	case "privacy":
+		// <action> <service> [bundle id]
+		return appCloses, named(2)
 	}
 	return appUntouched, ""
 }
@@ -372,7 +439,7 @@ func executedAppControl(action *protocol.Action) (appControl, string) {
 // asked only for an app not seen running yet; a server that does not answer
 // leaves the launch to show it.
 func (a *Appium) missingOnIOS(ctx context.Context, bundle string, state int) bool {
-	if !a.xcuitest() || state > appStateNotRunning || a.ios.name == bundle && !a.ios.frontAt.IsZero() {
+	if !a.onIOS() || state > appStateNotRunning || a.ios.name == bundle && !a.ios.frontAt.IsZero() {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, hubProbeTimeout)

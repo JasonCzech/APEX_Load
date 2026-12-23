@@ -161,8 +161,8 @@ any device:
 ```
 
 A crash breaches it (`sla_breached`, exit 1). When the gate cannot judge a device (no
-device reported, a device session never opened or reported nothing, or crash detection
-was off on a device),
+device reported, a device session never opened or reported nothing, crash detection was
+off on a device, or an iPad's app was never seen in front),
 the run's SLA status carries `sla_incomplete: true` and `apexctl run --api` and
 `apexctl wait` exit 1; a CI run ends `monitoring_incomplete` (exit 3), as for any
 fail-severity SLA that could not be judged. A run without a device observer group leaves

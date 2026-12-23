@@ -19,6 +19,9 @@ import (
 type fakeLaunch struct {
 	// state is the app's state (appState* numbers).
 	state int
+	// unknownReads is how many state reads answer 0, as iOS does for an
+	// unknown state (negative: all of them).
+	unknownReads int
 	// keepAlive restarts the app in the background after it is closed, as
 	// an app the OS keeps alive (an alarm clock) does.
 	keepAlive bool
@@ -55,6 +58,10 @@ func (l *fakeLaunch) answer(body map[string]any) (int, any) {
 	}
 	switch script {
 	case "mobile: queryAppState":
+		if l.unknownReads != 0 {
+			l.unknownReads--
+			return http.StatusOK, 0
+		}
 		return http.StatusOK, l.state
 	case "mobile: getCurrentPackage":
 		return http.StatusOK, l.current
