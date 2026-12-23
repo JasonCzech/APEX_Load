@@ -1,0 +1,1 @@
+import{lt as e}from"./vendor-C7s4zhTl.js";var t=e(),n={blocker:`Blocker`,error:`Error`,warning:`Warning`,info:`Review note`,resolved:`Resolved`};function r({severity:e}){return t.jsx(`span`,{className:`import-issue-severity-tag ${e}`,children:n[e]})}export{r as t};
