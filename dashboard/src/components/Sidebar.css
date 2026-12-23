@@ -23,8 +23,8 @@
   cursor: pointer;
 }
 
-/* Reserve layout space for the icon rail or the expanded sidebar so the main
- * content moves with it instead of sitting underneath the panel. */
+/* Hover widens only the absolutely positioned panel. An explicit expansion
+ * also widens the shell, reserving the panel's space in the page layout. */
 .sidebar-shell {
   position: relative;
   flex: 0 0 64px;
@@ -47,7 +47,8 @@
   left: 0;
 }
 
-.sidebar-shell.overlay-open > .sidebar {
+.sidebar-shell.overlay-open > .sidebar,
+.sidebar.hover-open {
   box-shadow: 8px 0 28px rgba(0, 0, 0, 0.16), 1px 0 0 var(--border);
 }
 
@@ -87,6 +88,10 @@ body.is-desktop.is-mac .sidebar:not(.collapsed) .sidebar-brand {
 body.is-desktop.is-mac .sidebar.collapsed .sidebar-brand {
   min-height: calc(44px / var(--dashboard-zoom, 1) + 44px);
   padding: calc(44px / var(--dashboard-zoom, 1)) 0 16px;
+}
+
+body.is-desktop.is-mac .sidebar.hover-open .sidebar-brand {
+  min-height: calc(44px / var(--dashboard-zoom, 1) + 44px);
 }
 
 .brand-icon {
@@ -355,10 +360,18 @@ body.is-desktop.is-mac .sidebar.collapsed .sidebar-brand {
   padding: 10px;
 }
 
+/* Keep the destination under the cursor as its label appears. The full
+ * group headings would insert extra rows and move the icons down. */
+.sidebar.hover-open .sidebar-nav-group-label {
+  display: none;
+}
+
+.sidebar.hover-open .sidebar-nav,
 .sidebar.collapsed .sidebar-nav {
   gap: 8px;
 }
 
+.sidebar.hover-open .sidebar-nav-group,
 .sidebar.collapsed .sidebar-nav-group {
   gap: 4px;
 }
@@ -417,6 +430,20 @@ body.is-desktop.is-mac .sidebar.collapsed .sidebar-brand {
   flex-direction: column;
   justify-content: center;
   padding: 8px 6px;
+}
+
+.sidebar.hover-open .sidebar-footer {
+  min-height: var(--rail-footer-height, auto);
+  padding-block: 8px;
+}
+
+.sidebar.hover-open .sidebar-footer-meta {
+  align-self: stretch;
+  justify-content: space-between;
+}
+
+.sidebar.hover-open .sidebar-identity {
+  padding-block: 6px;
 }
 
 .sidebar-footer-meta {
