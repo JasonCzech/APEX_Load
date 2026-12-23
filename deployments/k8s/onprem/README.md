@@ -74,7 +74,13 @@ when upgrading from a tokenless release.
    re-render when changing the installation ID. Check the rendered ConfigMap
    and ScaledObject queries before applying.
 9. **Smoke test** — `kubectl -n apexload port-forward svc/apexload-controller 18080:8080`
-   then `./deployments/k8s/smoke-test.sh`.
+   then `./deployments/k8s/smoke-test.sh`. It runs a 20-second two-group test
+   and passes when the run ends `COMPLETE` with transactions and no errors.
+   The default script requests `https://httpbin.org/get`; where generators may
+   not reach the public internet, set `APEXLOAD_SMOKE_TARGET_URL` to a URL
+   they may reach. For a secured controller set `APEXLOAD_BEARER_TOKEN` or
+   `APEXLOAD_API_KEY`, and for an HA install set `APEXLOAD_CONTROLLER_URL` to
+   the ingress URL.
 
 ## Verify your CNI actually enforces NetworkPolicy
 

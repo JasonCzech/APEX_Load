@@ -161,7 +161,13 @@ kubectl -n apexload-local port-forward service/apexload-controller 18080:8080
 make k8s-smoke-test
 ```
 
-By default the smoke test uses `examples/k8s-distributed-smoke.json`, which is a GET-only distributed check intended to stay stable in local environments.
+By default the smoke test uses `examples/k8s-distributed-smoke.json`, a GET-only distributed check against `https://httpbin.org/get`. The helper runs a 20-second two-group test to its natural end and passes only when the run ends `COMPLETE`, each group recorded transactions, and there were no errors. It needs `curl` and `jq`.
+
+To test against another URL, for example when the cluster has no internet access, set `APEXLOAD_SMOKE_TARGET_URL`:
+
+```bash
+APEXLOAD_SMOKE_TARGET_URL=http://my-service.default.svc.cluster.local:8080/healthz make k8s-smoke-test
+```
 
 If you want a quick health-only check first:
 
@@ -223,7 +229,8 @@ and `kubectl` must point at the `docker-desktop` context.
    as step 3 above, then port-forward, open the dashboard, and run
    `make k8s-smoke-test` exactly as in steps 5 and 6 above. The smoke helper uploads
    `examples/k8s-distributed-smoke.json`, creates a two-group test, starts it, and
-   polls until the run is terminal.
+   polls until the run ends on its own; it passes on `COMPLETE` with transactions
+   and no errors.
 6. AI provider credentials use the same resources and commands as above.
 7. After code changes: rebuild both images, run `make k8s-kind-push-images`, then
    `kubectl -n apexload-local rollout restart` the controller Deployment and generator StatefulSet.

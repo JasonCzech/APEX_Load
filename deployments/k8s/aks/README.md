@@ -98,8 +98,34 @@ token for Azure APIs. See
 7. **Smoke test** —
    ```bash
    kubectl -n apexload port-forward svc/apexload-controller 18080:8080 &
-   ./deployments/k8s/smoke-test.sh   # runs a 1m distributed test end-to-end
+   ./deployments/k8s/smoke-test.sh   # runs a 20s two-group test end-to-end
    ```
+   The script needs `curl` and `jq`. It uploads a one-request HTTP script,
+   runs it on two groups until the run ends on its own, and passes only when
+   the run ends `COMPLETE`, each group recorded transactions, and there were
+   no errors. A run that ends `COMPLETE` with no transactions fails: the
+   generators could not reach the target. The two groups are not pinned to
+   different generator pods, so a pass does not prove every pod has egress.
+
+   - **Target** — the default script requests `https://httpbin.org/get`. On a
+     network where generators may not reach the public internet, point the
+     smoke test at a URL the firewall or proxy allows:
+     ```bash
+     APEXLOAD_SMOKE_TARGET_URL=https://app.corp.example/healthz ./deployments/k8s/smoke-test.sh
+     ```
+     Set `APEXLOAD_SMOKE_EXPECT_STATUS` when that URL does not return 200.
+     The URL must not carry a user name or password.
+   - **Secured controller** — set `APEXLOAD_BEARER_TOKEN` or `APEXLOAD_API_KEY`
+     (the variables `apexctl` reads) for an account that may create and run
+     tests, and `APEXLOAD_SMOKE_PROJECT_ID` for its project.
+   - **HA or scale-out** — a port-forward to `svc/apexload-controller` can land
+     on a controller that is not the execution leader, which answers 503. Set
+     `APEXLOAD_CONTROLLER_URL` to the ingress URL so the request reaches the
+     active controller.
+   - `APEXLOAD_SMOKE_DURATION`, `APEXLOAD_SMOKE_TIMEOUT`,
+     `APEXLOAD_SMOKE_MIN_TRANSACTIONS` and `APEXLOAD_SMOKE_MAX_ERRORS` adjust
+     the run length, the wait, and the pass thresholds. Keep the timeout
+     (180 seconds by default) longer than the duration.
 
 ## Migrating from on-prem Kubernetes
 
@@ -166,7 +192,7 @@ overrides the token audience for sovereign clouds.)
 
 ### 5. Cutover checklist
 
-- [ ] AKS smoke test green (`deployments/k8s/smoke-test.sh`)
+- [ ] AKS smoke test green (`deployments/k8s/smoke-test.sh`; set `APEXLOAD_SMOKE_TARGET_URL` to an allowed URL when generators may not reach the public internet)
 - [ ] KEDA scaling observed: queue a large test, watch `kubectl -n apexload get scaledobject,pods -w`
 - [ ] Fleet discovery: `GET /api/v1/system/services` lists all generator pods after a scale event
 - [ ] Project Secrets reports a writable `azure_key_vault` provider and the
