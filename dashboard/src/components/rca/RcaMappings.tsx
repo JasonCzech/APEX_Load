@@ -10,7 +10,7 @@ import EmptyState from '../ux/EmptyState'
 import LoadingState from '../ux/LoadingState'
 import Notice from '../ux/Notice'
 import { confirmAction } from '../ux/confirmAction'
-import { rcaCandidateGroups, rcaDecisionFor, rcaDecisionOverridden, rcaMappingDefinition, rcaMappingName, rcaMappingPair } from './rcaMappingsModel'
+import { rcaCandidateDecided, rcaCandidateGroups, rcaDecisionFor, rcaDecisionOverridden, rcaMappingDefinition, rcaMappingName, rcaMappingPair } from './rcaMappingsModel'
 import { rcaMappingImpactText, rcaMappingTargetText } from './rcaModel'
 
 type Verdict = RcaMappingDefinition['decision']
@@ -28,10 +28,10 @@ interface Rerun {
 }
 
 function candidateEffect(candidate: RcaMappingCandidate): string {
-  const best = candidate.runs[0]
+  const best = candidate.runs.find(run => run.impact?.length)
   const impact = best?.impact?.[0]
   const seen = `Seen in ${candidate.run_count} ${candidate.run_count === 1 ? 'run' : 'runs'}.`
-  return impact ? `Approving would ${rcaMappingImpactText(impact)} in ${runName(best)}. ${seen}` : `Approving would change no hypothesis. ${seen}`
+  return best && impact ? `Approving would ${rcaMappingImpactText(impact)} in ${runName(best)}. ${seen}` : `Approving would change no hypothesis. ${seen}`
 }
 
 function Candidate({ candidate, focused, canEdit, busy, onDecide }: {
@@ -69,8 +69,9 @@ function Candidate({ candidate, focused, canEdit, busy, onDecide }: {
 // has one decision, revised at the revision shown, so another person's
 // change is reported rather than overwritten. An analysis uses the decisions
 // in force when it was asked for, so the runs a decision affects are offered
-// for analysis again.
-export default function RcaMappings({ projectId, canEdit, focusId }: { projectId: string; canEdit: boolean; focusId?: string }) {
+// for analysis again. A mapping a report links to is shown even when the
+// recent analyses no longer list it, until it is decided.
+export default function RcaMappings({ projectId, canEdit, linked }: { projectId: string; canEdit: boolean; linked?: RcaMappingCandidate }) {
   const [candidates, setCandidates] = useState<RcaMappingCandidates | null>(null)
   const [decisions, setDecisions] = useState<RcaMappingDecision[] | null>(null)
   const [loadError, setLoadError] = useState<{ off: boolean; message: string } | null>(null)
@@ -166,12 +167,14 @@ export default function RcaMappings({ projectId, canEdit, focusId }: { projectId
     }
   }
 
-  const groups = rcaCandidateGroups(candidates?.candidates || [])
+  const listed = candidates?.candidates || []
+  const linkedOpen = linked && !listed.some(c => c.id === linked.id) && !rcaCandidateDecided(decisions || [], linked)
+  const groups = rcaCandidateGroups(linkedOpen ? [linked, ...listed] : listed)
   const waiting = reruns.filter(r => r.state === 'offered' || r.state === 'failed')
   const requesting = reruns.some(r => r.state === 'requesting')
   const loaded = candidates !== null && decisions !== null
   // Someone who has just decided it here knows.
-  const gone = Boolean(focusId && !notice && candidates && !candidates.candidates.some(c => c.id === focusId))
+  const gone = Boolean(linked && !notice && !linkedOpen && !listed.some(c => c.id === linked.id))
 
   return <div className="rca-mappings">
     <p className="setting-desc">A mapping says what a run's dependency is in monitoring. Approve one only when both are the same thing: an approval connects that component's evidence to every transaction that calls the dependency.</p>
@@ -197,6 +200,7 @@ export default function RcaMappings({ projectId, canEdit, focusId }: { projectId
     {loaded && <>
       <section aria-label="Undecided mappings">
         <h4>Undecided ({candidates.candidates.length}{candidates.truncated ? '+' : ''})</h4>
+        {linkedOpen && <p className="analysis-policy-note" role="note">The linked mapping is of a run the recent analyses below do not cover.</p>}
         {gone && <p className="analysis-policy-note" role="note">The linked mapping no longer awaits a decision.</p>}
         {(candidates.analyses_unjudged || 0) > 0 && <p className="analysis-policy-note" role="note">{candidates.analyses_unjudged} of {candidates.analyses_read} recent analyses have undecided mappings but do not say what approving them would do. Analyze those runs again to list them.</p>}
         {groups.length === 0
@@ -204,7 +208,7 @@ export default function RcaMappings({ projectId, canEdit, focusId }: { projectId
           : <ol className="rca-mapping-groups">{groups.map(group => <li key={group.dependency}>
             <h5>{group.dependency}</h5>
             {group.ambiguous && <p className="analysis-policy-note">Its name matches more than one component. Approve the one it is.</p>}
-            <ul>{group.candidates.map(candidate => <Candidate key={candidate.id} candidate={candidate} focused={candidate.id === focusId} canEdit={canEdit} busy={busy} onDecide={decision => void decide(candidate, decision)} />)}</ul>
+            <ul>{group.candidates.map(candidate => <Candidate key={candidate.id} candidate={candidate} focused={candidate.id === linked?.id} canEdit={canEdit} busy={busy} onDecide={decision => void decide(candidate, decision)} />)}</ul>
           </li>)}</ol>}
         {candidates.truncated && <p className="analysis-policy-note" role="note">Only the {candidates.candidates.length} that would help most are listed; decide some to see the rest.</p>}
       </section>

@@ -13,7 +13,7 @@ import { rcaTestMappingCandidates, rcaTestResponse, rcaTestSummary } from './rca
 import type { RcaHypothesisActions } from './RootCausePanel'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
 
-const mocks = vi.hoisted(() => ({ mappings: { candidates: vi.fn(), list: vi.fn(async () => []) }, api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn() } }))
+const mocks = vi.hoisted(() => ({ mappings: { candidates: vi.fn(), list: vi.fn(async () => []), create: vi.fn(), analyzeAgain: vi.fn() }, api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn() } }))
 vi.mock('../../hooks/api/rcaMappingsApi', () => ({ rcaMappingsApi: mocks.mappings }))
 vi.mock('../../hooks/useApi', () => ({ useApi: () => mocks.api }))
 
@@ -467,5 +467,18 @@ describe('RootCausePanel', () => {
     expect(document.activeElement?.getAttribute('aria-label')).toBe('http:cart.shop.local is cart-service (service, Dynatrace)')
     expect(container.textContent).toContain('Your role in this project can view mappings but not decide them.')
     expect(button('Approve')).toBeUndefined()
+
+    // An older run's mapping is decided from its own analysis.
+    response.request = { enrich: true, baseline_test_id: 'run-0' }
+    mocks.mappings.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })
+    mocks.mappings.create.mockResolvedValue({})
+    mocks.mappings.analyzeAgain.mockResolvedValue({ analysis_id: 'rca-9', state: 'queued' })
+    await show('p2')
+    await act(async () => { button('Review mapping')!.click() })
+    await vi.waitFor(() => expect(button('Approve')).toBeTruthy())
+    await act(async () => { button('Approve')!.click() })
+    await vi.waitFor(() => expect(button('Analyze again')).toBeTruthy())
+    await act(async () => { button('Analyze again')!.click() })
+    expect(mocks.mappings.analyzeAgain).toHaveBeenCalledWith(expect.objectContaining({ test_id: 'run-1', enrich: true, baseline_test_id: 'run-0' }))
   })
 })

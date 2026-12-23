@@ -15,12 +15,13 @@ export const rcaMappingsApi = {
   candidates(projectId: string, signal?: AbortSignal) {
     return request<RcaMappingCandidates>(`/analysis/rca-mapping-candidates?${scoped(projectId)}`, { signal })
   },
-  // list reads every page: the controller serves at most 100 at a time.
+  // list reads every page: the controller serves at most 100 at a time. It
+  // lists a deleted decision by its last revision, which decides nothing.
   async list(projectId: string, signal?: AbortSignal) {
     const decisions: RcaMappingDecision[] = []
     for (let offset = 0; offset < DECISIONS_PER_PROJECT; offset += DECISION_PAGE) {
       const page = await request<RcaMappingDecision[] | null>(`/analysis/rca-mappings?${scoped(projectId, { limit: String(DECISION_PAGE), offset: String(offset) })}`, { signal })
-      decisions.push(...(page || []))
+      decisions.push(...(page || []).filter(decision => !decision.deleted))
       if (!page || page.length < DECISION_PAGE) break
     }
     return decisions
@@ -39,7 +40,7 @@ export const rcaMappingsApi = {
   analyzeAgain(run: RcaMappingCandidateRun) {
     return request<RcaAnalysisResponse>(`/tests/${encodeURIComponent(run.test_id)}/archive/root-cause/analyses`, {
       method: 'POST',
-      body: JSON.stringify({ ...(run.baseline_test_id ? { baseline_test_id: run.baseline_test_id } : {}), ...(run.browser_symptoms ? { browser_symptoms: true } : {}) }),
+      body: JSON.stringify({ ...(run.baseline_test_id ? { baseline_test_id: run.baseline_test_id } : {}), ...(run.browser_symptoms ? { browser_symptoms: true } : {}), ...(run.enrich ? { enrich: true } : {}) }),
     })
   },
 }

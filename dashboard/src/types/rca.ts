@@ -199,6 +199,7 @@ export interface RcaMappingCandidateRun {
   completed_at?: string
   baseline_test_id?: string
   browser_symptoms?: boolean
+  enrich?: boolean
   gain: number
   impact?: RcaMappingImpact[]
 }
@@ -231,6 +232,8 @@ export interface RcaMappingDecision {
   name: string
   revision: number
   created_at: string
+  // deleted marks the last revision of a decision that was deleted.
+  deleted?: boolean
   definition: RcaMappingDefinition
 }
 
@@ -484,6 +487,8 @@ export interface RcaAnalysisResponse {
   completed_at?: string
   inputs?: RcaInputDigests
   assessment?: RcaAssessment
+  // request is what the analysis was asked, for asking it again.
+  request?: { enrich?: boolean; baseline_test_id?: string; browser_symptoms?: boolean }
   error?: string
   // presented says whether the project presents v2 in Summary and
   // Diagnostics.

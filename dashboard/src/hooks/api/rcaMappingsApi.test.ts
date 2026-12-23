@@ -25,6 +25,14 @@ describe('root-cause mappings API', () => {
     expect(calls().map(c => c.query.offset)).toEqual(['0', '100'])
   })
 
+  it('leaves deleted decisions out, and still reads the page after them', async () => {
+    const calls = answer([...Array.from({ length: 99 }, () => decision), { ...decision, id: 'gone', deleted: true }], [{ ...decision, deleted: true }, decision])
+    const listed = await rcaMappingsApi.list('p1')
+    expect(listed).toHaveLength(100)
+    expect(listed.some(d => d.deleted)).toBe(false)
+    expect(calls()).toHaveLength(2)
+  })
+
   it('writes at the revision it read', async () => {
     const calls = answer()
     await rcaMappingsApi.update('p1', decision, { ...decision.definition, decision: 'approved' })
@@ -39,7 +47,7 @@ describe('root-cause mappings API', () => {
     const calls = answer()
     const run = { test_id: 'run-1', analysis_id: 'a', gain: 1 }
     await rcaMappingsApi.analyzeAgain(run)
-    await rcaMappingsApi.analyzeAgain({ ...run, baseline_test_id: 'run-0', browser_symptoms: true })
-    expect(calls().map(c => c.body)).toEqual([{}, { baseline_test_id: 'run-0', browser_symptoms: true }])
+    await rcaMappingsApi.analyzeAgain({ ...run, baseline_test_id: 'run-0', browser_symptoms: true, enrich: true })
+    expect(calls().map(c => c.body)).toEqual([{}, { baseline_test_id: 'run-0', browser_symptoms: true, enrich: true }])
   })
 })

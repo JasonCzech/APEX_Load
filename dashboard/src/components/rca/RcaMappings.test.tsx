@@ -125,11 +125,42 @@ describe('RcaMappings', () => {
     expect(container.querySelectorAll('button')).toHaveLength(0)
   })
 
+  it('says a decision another person deleted was deleted', async () => {
+    mocks.api.list.mockResolvedValueOnce([decided('m1', 1, cart)]).mockResolvedValue([])
+    mocks.api.update.mockRejectedValue(new ApiError('analytical definition revision conflict or resource limit', 409))
+    await render()
+    await click(named(`Approve: ${CART}`)[0])
+    expect(container.querySelector('.ux-notice-warning')!.textContent).toContain('it has been deleted')
+    expect(region('Mapping decisions')!.textContent).toContain('No mapping has been decided.')
+  })
+
   it('focuses the mapping a link names, or says it was decided', async () => {
-    await render({ focusId: 'mapping-pay' })
+    const [linked, pay] = rcaTestMappingCandidates().candidates
+    await render({ linked: pay })
     expect(document.activeElement?.getAttribute('aria-label')).toBe('http:pay.shop.local is shop/pay (workload)')
-    await render({ focusId: 'mapping-gone' })
+    mocks.api.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })
+    mocks.api.list.mockResolvedValue([decided('m1', 1, cart)])
+    await render({ projectId: 'p2', linked })
     expect(container.textContent).toContain('The linked mapping no longer awaits a decision.')
+    expect(named(`Approve: ${CART}`)).toHaveLength(0)
+  })
+
+  it('offers a linked mapping the recent analyses do not list', async () => {
+    const [linked] = rcaTestMappingCandidates().candidates
+    mocks.api.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })
+    await render({ linked })
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(CART)
+    expect(container.textContent).not.toContain('no longer awaits a decision')
+    await click(named(`Approve: ${CART}`)[0])
+    expect(mocks.api.create).toHaveBeenCalledWith('p1', expect.any(String), { ...cart, decision: 'approved' })
+  })
+
+  it('names a run approval changes, though others come first', async () => {
+    const offered = rcaTestMappingCandidates()
+    offered.candidates[0].runs.reverse()
+    mocks.api.candidates.mockResolvedValue(offered)
+    await render()
+    expect(container.querySelector('.rca-mapping-candidate')!.textContent).toContain('Approving would raise Garbage collection from low to medium confidence in Checkout soak.')
   })
 
   it('tells nothing to decide from nothing judged, off and unavailable', async () => {

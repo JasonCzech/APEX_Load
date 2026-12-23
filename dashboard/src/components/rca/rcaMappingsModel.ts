@@ -38,6 +38,13 @@ export function rcaDecisionOverridden(decisions: RcaMappingDecision[], row: RcaM
   return row.definition.decision === 'rejected' && rcaDecisionFor(decisions, row.definition)?.definition.decision === 'approved'
 }
 
+// rcaCandidateDecided reports whether a decision answers a candidate: about
+// that pair, or approving another component for its dependency.
+export function rcaCandidateDecided(decisions: RcaMappingDecision[], candidate: RcaMappingCandidate): boolean {
+  return Boolean(rcaDecisionFor(decisions, rcaMappingDefinition(candidate, 'approved')))
+    || decisions.some(d => d.definition.dependency === candidate.dependency && d.definition.decision === 'approved')
+}
+
 function clip(text: string): string {
   let bytes = 0
   let out = ''
