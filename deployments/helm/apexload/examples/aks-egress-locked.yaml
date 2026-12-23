@@ -5,6 +5,24 @@
 # - JFrog Artifactory image pulls via imagePullSecrets
 # - Optional TLS-inspection root CA mounted into controller and generator pods
 #
+#
+# Load-test traffic in this file: HTTP(S) load traffic goes through the
+# application proxy (proxy.httpEngineDefaultMode: system) and the pods may not
+# open direct connections to targets (networkPolicy.egress.targets.cidrs: []).
+# Targets that match proxy.noProxy are still dialled directly and need their
+# own egress rule.
+# If the systems under test are internal and must be reached directly, layer
+# aks-egress-locked-direct-targets.yaml on top of this file:
+#
+#   helm upgrade --install apexload deployments/helm/apexload \
+#     -f deployments/helm/apexload/examples/aks-egress-locked.yaml \
+#     -f deployments/helm/apexload/examples/aks-egress-locked-direct-targets.yaml
+#
+# Do not combine httpEngineDefaultMode: none with empty targets.cidrs: the
+# engine then dials targets directly and the NetworkPolicy drops every
+# connection. Protocols that cannot use an HTTP proxy (Kafka, AMQP/JMS, MQTT,
+# raw TCP) always need their brokers listed in targets or generatorExtraRules.
+#
 # Replace all placeholder hostnames, IDs, CIDRs, and secret/ConfigMap names before installing.
 # See docs/AKS_NETWORK_REQUIREMENTS.md for full firewall, DNS, NSG, and CA guidance.
 
@@ -35,10 +53,13 @@ trustedCA:
 proxy:
   httpProxy: http://proxy.corp.example:3128
   httpsProxy: http://proxy.corp.example:3128
+  # aks-egress-locked-direct-targets.yaml repeats this list and appends the
+  # target entries; change both together (a test compares them).
   noProxy: localhost,127.0.0.1,::1,10.244.0.0/16,10.0.0.0/16,10.42.0.0/16,.svc,.svc.cluster.local,.cluster.local,168.63.129.16,169.254.169.254,.postgres.database.azure.com,.redis.azure.net,.redis.cache.windows.net,.blob.core.windows.net,.file.core.windows.net,.vault.azure.net,.vaultcore.azure.net,.azurecr.io,.servicebus.windows.net,.azmk8s.io
-  # Keep generator load traffic off the HTTP proxy unless SUTs require it.
+  # HTTP(S) load traffic uses the proxy above unless a script sets its own
+  # proxy_mode. See the header for the direct-to-target alternative.
   # Set generatorEnabled: false only if generator Entra ID token exchange exits via the Bastion UDR.
-  httpEngineDefaultMode: none
+  httpEngineDefaultMode: system
   integrationProxy: env
   controllerEnabled: true
   generatorEnabled: true
@@ -63,15 +84,16 @@ networkPolicy:
   egress:
     enabled: true
     # Explicitly scope target egress so the NetworkPolicy does not fall back to
-    # defaults/upgrade.yaml's 0.0.0.0/0 and ::/0. Keep cidrs empty when all
-    # outbound HTTP/HTTPS traverses the internal proxy below, or list only
-    # internal system-under-test CIDRs reachable directly.
+    # defaults/upgrade.yaml's 0.0.0.0/0 and ::/0. Empty cidrs is correct only
+    # because httpEngineDefaultMode is system: load traffic leaves through the
+    # proxy rule in generatorExtraRules/controllerExtraRules below.
     targets:
       cidrs: []
       tcpPorts: [80, 443]
       udpPorts: []
     controllerExtraRules:
-      # Private Endpoints subnet: PostgreSQL, Azure Managed Redis, Blob/Key Vault/Files.
+      # Private Endpoints subnet: PostgreSQL, Redis (10000 for Azure Managed
+      # Redis, 6380 for Azure Cache for Redis), Blob/Key Vault/Files.
       - to:
           - ipBlock:
               cidr: 10.42.8.0/24
@@ -80,6 +102,8 @@ networkPolicy:
             port: 5432
           - protocol: TCP
             port: 10000
+          - protocol: TCP
+            port: 6380
           - protocol: TCP
             port: 443
           - protocol: TCP

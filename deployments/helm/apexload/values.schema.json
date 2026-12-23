@@ -78,7 +78,8 @@
           "maxLength": 253,
           "pattern": "^[A-Za-z0-9._-]+$",
           "not": { "pattern": "^(\\.$|\\.\\.)" }
-        }
+        },
+        "revision": { "type": "string", "maxLength": 63, "pattern": "^[A-Za-z0-9._-]*$" }
       }
     },
     "proxy": {
@@ -180,6 +181,8 @@
           "additionalProperties": false,
           "properties": {
             "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+            "internal": { "type": ["boolean", "null"] },
+            "haLeaderRoutingHandled": { "type": "boolean" },
             "annotations": {
               "type": "object",
               "additionalProperties": { "type": "string" }

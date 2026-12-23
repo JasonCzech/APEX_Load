@@ -34,6 +34,11 @@ kind: Service
 {{- if and (gt (int .Values.controller.replicas) 1) (not .Values.controller.ha.enabled) }}
 {{- fail "controller.replicas greater than 1 requires controller.ha.enabled=true" }}
 {{- end }}
+{{- $chartIngressEnabled := and (kindIs "map" .Values.ingress) .Values.ingress.enabled }}
+{{- $directlyExposed := or (eq $controllerService.type "LoadBalancer") (and (eq $controllerService.type "NodePort") (not $chartIngressEnabled)) }}
+{{- if and .Values.controller.ha.enabled (not $scaleOut.enabled) $directlyExposed (not $controllerService.haLeaderRoutingHandled) }}
+{{- fail (printf "controller.ha.enabled with controller.service.type=%s exposes one address that balances across every replica, so leader-only API calls (starting tests, scripts, recorder, live streams) reach followers and return HTTP 503. Use the Ingress with controller.service.type=ClusterIP, set controller.ha.enabled=false with one replica, or set controller.service.haLeaderRoutingHandled=true once your external proxy sends the leader-only paths to Service/apexload-controller-active" $controllerService.type) }}
+{{- end }}
 {{- if and .Values.controller.ha.enabled (not (has .Values.controller.ha.endpointAddressType (list "IPv4" "IPv6"))) }}
 {{- fail "controller.ha.endpointAddressType must be IPv4 or IPv6" }}
 {{- end }}
@@ -280,6 +285,9 @@ spec:
 {{- end }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+{{- with (include "apexload.trustedCA" . | fromJson).revision }}
+        apexload.io/trusted-ca-revision: {{ . | quote }}
+{{- end }}
     spec:
       serviceAccountName: {{ .Values.controller.serviceAccountName }}
       {{- with (include "apexload.imagePullSecrets" .) }}{{ . | nindent 6 }}{{- end }}

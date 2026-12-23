@@ -215,7 +215,14 @@ imagePullSecrets:
 {{- fail (printf "trustedCA.key must be a safe ConfigMap key name, got %q" $key) -}}
 {{- end -}}
 {{- end -}}
-{{- toJson (dict "configMap" $configMap "key" $key) -}}
+{{- $revision := trim (toString (default "" $cfg.revision)) -}}
+{{- if or (gt (len $revision) 63) (not (regexMatch "^[A-Za-z0-9._-]*$" $revision)) -}}
+{{- fail (printf "trustedCA.revision must be at most 63 letters, digits, dots, underscores, or hyphens, got %q" $revision) -}}
+{{- end -}}
+{{- if and (ne $revision "") (eq $configMap "") -}}
+{{- fail "trustedCA.revision requires trustedCA.configMap" -}}
+{{- end -}}
+{{- toJson (dict "configMap" $configMap "key" $key "revision" $revision) -}}
 {{- end -}}
 
 {{- define "apexload.trustedCAEnv" -}}
@@ -288,6 +295,9 @@ imagePullSecrets:
 {{- if regexMatch "[\\x00-\\x1F\\x7F]" $noProxy -}}
 {{- fail "proxy.noProxy must not contain control characters" -}}
 {{- end -}}
+{{- if and (or (ne $httpProxy "") (ne $httpsProxy "")) (or $controllerEnabled $generatorEnabled) (eq $noProxy "") -}}
+{{- fail "proxy.noProxy must be set when proxy.httpProxy or proxy.httpsProxy is set: without it, in-cluster and private-endpoint calls (the Kubernetes API, the pod and service CIDRs, .svc names, PostgreSQL, Redis, Blob, Key Vault) are sent to the proxy. Start from the noProxy list in examples/aks-egress-locked.yaml" -}}
+{{- end -}}
 {{- if not (has $engineMode (list "" "none" "system")) -}}
 {{- fail (printf "proxy.httpEngineDefaultMode must be empty, none, or system, got %q" $engineMode) -}}
 {{- end -}}
@@ -339,6 +349,20 @@ imagePullSecrets:
 {{- if and (hasKey $configured "annotations") (kindIs "map" (index $configured "annotations")) -}}
 {{- $annotations = index $configured "annotations" -}}
 {{- end -}}
+{{- $internalAnnotation := "service.beta.kubernetes.io/azure-load-balancer-internal" -}}
+{{- $internalSet := false -}}
+{{- $internal := false -}}
+{{- if and (hasKey $configured "internal") (not (kindIs "invalid" (index $configured "internal"))) -}}
+{{- if not (kindIs "bool" (index $configured "internal")) -}}
+{{- fail (printf "controller.service.internal must be true or false, got %v" (index $configured "internal")) -}}
+{{- end -}}
+{{- $internalSet = true -}}
+{{- $internal = index $configured "internal" -}}
+{{- end -}}
+{{- $haLeaderRoutingHandled := false -}}
+{{- if and (hasKey $configured "haLeaderRoutingHandled") (kindIs "bool" (index $configured "haLeaderRoutingHandled")) -}}
+{{- $haLeaderRoutingHandled = index $configured "haLeaderRoutingHandled" -}}
+{{- end -}}
 {{- $trafficPolicy := trim (toString (default "" $configured.externalTrafficPolicy)) -}}
 {{- $lbIP := trim (toString (default "" $configured.loadBalancerIP)) -}}
 {{- $lbRanges := list -}}
@@ -357,7 +381,25 @@ imagePullSecrets:
 {{- if and (ne $type "LoadBalancer") (or (ne $lbIP "") (gt (len $lbRanges) 0)) -}}
 {{- fail "controller.service.loadBalancerIP and loadBalancerSourceRanges are only valid when controller.service.type is LoadBalancer" -}}
 {{- end -}}
-{{- toJson (dict "type" $type "annotations" $annotations "externalTrafficPolicy" $trafficPolicy "loadBalancerIP" $lbIP "loadBalancerSourceRanges" $lbRanges) -}}
+{{- if and $internalSet (ne $type "LoadBalancer") -}}
+{{- fail "controller.service.internal is only valid when controller.service.type is LoadBalancer" -}}
+{{- end -}}
+{{- if eq $type "LoadBalancer" -}}
+{{- $annotated := hasKey $annotations $internalAnnotation -}}
+{{- if and $annotated (not (has (toString (index $annotations $internalAnnotation)) (list "true" "false"))) -}}
+{{- fail (printf "the %s annotation must be exactly \"true\" or \"false\" (Azure treats any other value, including \"True\", as a public load balancer), got %q" $internalAnnotation (toString (index $annotations $internalAnnotation))) -}}
+{{- end -}}
+{{- if and (not $internalSet) (not $annotated) -}}
+{{- fail (printf "controller.service.type=LoadBalancer requires controller.service.internal: true (private frontend on the cluster VNet) or false (PUBLIC frontend serving plain HTTP on the controller port). Azure creates a public load balancer when the %s annotation is absent, so the chart does not guess" $internalAnnotation) -}}
+{{- end -}}
+{{- if and $internalSet $annotated (ne (toString (index $annotations $internalAnnotation)) (toString $internal)) -}}
+{{- fail (printf "controller.service.internal=%v contradicts the %s annotation in controller.service.annotations" $internal $internalAnnotation) -}}
+{{- end -}}
+{{- if and $internalSet $internal -}}
+{{- $annotations = merge (dict $internalAnnotation "true") $annotations -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (dict "type" $type "annotations" $annotations "externalTrafficPolicy" $trafficPolicy "loadBalancerIP" $lbIP "loadBalancerSourceRanges" $lbRanges "haLeaderRoutingHandled" $haLeaderRoutingHandled) -}}
 {{- end -}}
 
 {{/*

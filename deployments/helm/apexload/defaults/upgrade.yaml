@@ -21,6 +21,7 @@ archiveStaging:
 trustedCA:
   configMap: ""
   key: ca.crt
+  revision: ""
 proxy:
   httpProxy: ""
   httpsProxy: ""

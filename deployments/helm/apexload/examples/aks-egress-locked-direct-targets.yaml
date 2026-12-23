@@ -1,0 +1,31 @@
+# Overlay for aks-egress-locked.yaml: generators (and the controller's script
+# debug / local runs) reach INTERNAL systems under test directly instead of
+# through the application proxy. Apply it after the base example:
+#
+#   helm upgrade --install apexload deployments/helm/apexload \
+#     -f deployments/helm/apexload/examples/aks-egress-locked.yaml \
+#     -f deployments/helm/apexload/examples/aks-egress-locked-direct-targets.yaml
+#
+# The pods keep HTTP_PROXY/HTTPS_PROXY for everything else (Entra ID token
+# exchange, integrations). Scripts that must use the proxy for a particular
+# target can still set proxy_mode: system.
+#
+# Replace the placeholder CIDR with the address ranges of the systems under
+# test and `.sut.corp.example` with their DNS suffix. Clients other than the
+# HTTP engine (WebSocket, gRPC, OAuth token calls) always follow the proxy
+# environment, so the targets must also be in noProxy to go direct. A CIDR in
+# noProxy matches only URLs written with an IP address; hostnames need their
+# name or suffix listed. Helm replaces the whole noProxy string, so this
+# repeats the base list and appends the target entries at the end.
+
+proxy:
+  httpEngineDefaultMode: none
+  noProxy: localhost,127.0.0.1,::1,10.244.0.0/16,10.0.0.0/16,10.42.0.0/16,.svc,.svc.cluster.local,.cluster.local,168.63.129.16,169.254.169.254,.postgres.database.azure.com,.redis.azure.net,.redis.cache.windows.net,.blob.core.windows.net,.file.core.windows.net,.vault.azure.net,.vaultcore.azure.net,.azurecr.io,.servicebus.windows.net,.azmk8s.io,10.60.0.0/16,.sut.corp.example
+
+networkPolicy:
+  egress:
+    targets:
+      cidrs:
+        - 10.60.0.0/16
+      tcpPorts: [80, 443]
+      udpPorts: []

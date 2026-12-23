@@ -428,6 +428,7 @@ func TestHelmCustomerNetworkOptionsRender(t *testing.T) {
 		args := append(customerNetBaseHelmArgs(),
 			"--skip-schema-validation",
 			"--set", "proxy.httpProxy=http://proxy.corp.example:3128",
+			"--set-json", `proxy.noProxy="localhost,127.0.0.1"`,
 			"--set-json", "proxy.controllerEnabled=null",
 			"--set-json", "proxy.generatorEnabled=null",
 		)
@@ -485,6 +486,7 @@ func TestHelmCustomerNetworkOptionsRender(t *testing.T) {
 			badArgs := append(customerNetBaseHelmArgs(),
 				"--skip-schema-validation",
 				"--set", "proxy.httpProxy=http://proxy.corp.example:3128",
+				"--set-json", `proxy.noProxy="localhost,127.0.0.1"`,
 				"--set-json", tc.flag,
 			)
 			badOut, err := exec.Command(helm, badArgs...).CombinedOutput()
@@ -505,6 +507,7 @@ func TestHelmCustomerNetworkOptionsRender(t *testing.T) {
 		args := append(customerNetBaseHelmArgs(),
 			"--set", "proxy.httpProxy=http://[::1]:3128",
 			"--set", "proxy.httpsProxy=https://[::1]:3129",
+			"--set-json", `proxy.noProxy="localhost,127.0.0.1,::1"`,
 			"--set", "controller.publicURL=https://[::1]:8443",
 		)
 		if out, err := exec.Command(helm, args...).CombinedOutput(); err != nil {

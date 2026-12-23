@@ -45,6 +45,26 @@ SQLite volume at a new file) and move every controller replica to this release
 together; an in-place upgrade onto the old database, or a rolling upgrade, is
 not possible. See [Upgrade And Migration Policy](../../../docs/ENTERPRISE_PLATFORM_RUNBOOK.md#upgrade-and-migration-policy).
 
+Values that rendered on earlier chart versions and are now refused:
+
+- `networkPolicy.ingressNamespace: kube-system` without
+  `networkPolicy.ingressPodLabels` (the namespace alone would admit every
+  `kube-system` pod).
+- An empty `networkPolicy.ingressNamespace` without `networkPolicy.ingressFrom`.
+- A `controller.publicURL` (or `ingress.host`) that does not form a clean
+  `https://` URL.
+- `controller.service.type: LoadBalancer` without `controller.service.internal`
+  or the Azure internal annotation (and that annotation with any value other
+  than `"true"` or `"false"`); a `LoadBalancer` Service (or a `NodePort`
+  Service with `ingress.enabled: false`) behind the default ingress
+  NetworkPolicy, one with `networkPolicy.ingressFrom` but no
+  `externalTrafficPolicy`, or HA behind such a Service; and a proxy without
+  `proxy.noProxy`. See
+  [Customer network constraints](#customer-network-constraints-jfrog-extra-ca-proxy-nginx).
+
+Run `helm template` with your values before `helm upgrade` to see the exact
+message.
+
 On an upgrade with `--reuse-values`, a legacy release whose stored values do
 not contain `restartControls` receives the chart's current default: restart
 controls become enabled and the controller receives the scoped RBAC and token.
@@ -373,8 +393,43 @@ migration and recovery.
 For AKS deployments behind corporate proxies, TLS inspection, private
 registries, or customer-managed NGINX (see
 [AKS network requirements](../../../docs/AKS_NETWORK_REQUIREMENTS.md) and the
-ready-to-edit `deployments/helm/apexload/examples/aks-egress-locked.yaml` values
-example):
+ready-to-edit values examples):
+
+- `examples/aks-egress-locked.yaml`: HTTP(S) load traffic leaves through the
+  application proxy (`proxy.httpEngineDefaultMode: system`), and pods may not
+  open direct connections to targets. Targets that match `proxy.noProxy` are
+  still dialled directly and need their own egress rule.
+- `examples/aks-egress-locked-direct-targets.yaml`: an overlay applied after
+  the first file (`-f` twice, in that order) for internal systems under test
+  that generators reach directly (`httpEngineDefaultMode: none`, the target
+  CIDRs, and a `noProxy` that names the target host suffixes).
+
+Do not combine `httpEngineDefaultMode: none` with an empty
+`networkPolicy.egress.targets.cidrs`: the engine then dials targets directly
+and the NetworkPolicy drops every connection.
+
+Checks the chart makes at render time (each fails with a message that names
+the fix):
+
+- `proxy.httpProxy` or `proxy.httpsProxy` requires `proxy.noProxy`.
+- `controller.service.type: LoadBalancer` requires
+  `controller.service.internal: true` or `false` (or the Azure internal load
+  balancer annotation set to exactly `"true"` or `"false"`).
+- A `LoadBalancer` Service with `networkPolicy.enabled` requires
+  `networkPolicy.ingressFrom` and an explicit
+  `controller.service.externalTrafficPolicy`.
+- `controller.ha.enabled` (scale-out off) with a `LoadBalancer` Service
+  requires `controller.service.haLeaderRoutingHandled: true`.
+
+Both checks apply to a `LoadBalancer` Service whether or not the chart's
+Ingress is enabled (`ingress.enabled` defaults to `true`; if the Ingress is
+your entry point, keep `controller.service.type: ClusterIP`). They apply to a
+`NodePort` Service only when `ingress.enabled: false`: a node port beside the
+Ingress is a backend type some ingress controllers need, and the Ingress path
+works, but traffic sent straight to the node port is then still subject to
+the NetworkPolicy and is not split by leader.
+
+Settings:
 
 - `image.pullSecrets`: list of secret-name strings or `{name: <secret>}`
   objects attached to both ServiceAccounts, the controller Deployment, and
@@ -387,6 +442,11 @@ example):
   root CAs into that single file for Node. Chromium browser VUsers use their
   own NSS database (not `SSL_CERT_DIR`), and Java Vusers use their JVM
   `trustStore`; see the network requirements guide for workarounds.
+  The processes read the bundle once at startup and the chart does not own
+  the ConfigMap, so after rotating the CA change `trustedCA.revision` (any
+  short label, such as a date; quote it or use `--set-string`, because an
+  all-digit value is read as a number) to roll the controller and generator
+  pods, or restart them yourself.
 - `proxy.*`: pod-level `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (upper and lower
   case), `APEXLOAD_INTEGRATION_PROXY` (`controller`), and
   `APEXLOAD_HTTP_PROXY_MODE_DEFAULT` (`controller` and `generator`), with
@@ -395,20 +455,34 @@ example):
   `integrationProxy` values are still emitted so opt-outs (`"none"`/`"off"`)
   take effect even when the role toggle is `false`, inline URL credentials are
   rejected, and the loopback `java-vuser-runner` sidecar never receives proxy
-  env vars). Prefer pod-level injection over
+  env vars). `proxy.noProxy` is required whenever a proxy URL is set and at
+  least one role toggle is on; start from the list in
+  `examples/aks-egress-locked.yaml`. Prefer pod-level injection over
   AKS node-level `http_proxy_config` when node/OS pulls must stay on a Bastion
   UDR; on clusters with AKS `http_proxy_config` already enabled, use pod
   annotation `kubernetes.azure.com/no-http-proxy-vars: "true"` to opt out.
 - `controller.service.*`: configure `type` (`ClusterIP`, `NodePort`, or
-  `LoadBalancer`), `annotations`, `externalTrafficPolicy`, `loadBalancerIP`,
-  and `loadBalancerSourceRanges`. For `LoadBalancer` or `NodePort`, metrics port
-  `9091` moves to a separate `ClusterIP` `Service/apexload-controller-metrics`.
+  `LoadBalancer`), `internal`, `annotations`, `externalTrafficPolicy`,
+  `loadBalancerIP`, and `loadBalancerSourceRanges`. `internal: true` adds
+  `service.beta.kubernetes.io/azure-load-balancer-internal: "true"`; without
+  it Azure creates a **public** load balancer on the controller's plain-HTTP
+  port, so a `LoadBalancer` render fails until `internal` is `true` or
+  `false`. With `externalTrafficPolicy: Local` the controller sees the client
+  address and `networkPolicy.ingressFrom` lists the NGINX or client CIDRs;
+  with `Cluster` it sees a node address. For `LoadBalancer` or `NodePort`,
+  metrics port `9091` moves to a separate `ClusterIP`
+  `Service/apexload-controller-metrics`.
   When `ingress.enabled=false`, set `controller.publicURL` to a clean HTTPS URL.
   In non-scale-out HA mode (`controller.ha.enabled=true` without
   `controller.scaleOut.enabled=true`), `Service/apexload-controller` balances
   across all replicas while `apexload-controller-active` remains `ClusterIP`
-  only; use a single controller or route leader-only paths to
-  `apexload-controller-active` separately. When `controller.scaleOut.enabled=true`
+  only, so leader-only API calls would reach followers and return HTTP 503.
+  The chart refuses that combination for a `LoadBalancer` Service (and for a
+  `NodePort` Service when `ingress.enabled=false`) unless
+  `controller.service.haLeaderRoutingHandled=true`; set it only after your
+  external proxy sends the leader-only paths to `apexload-controller-active`
+  by another route. The Ingress path (`controller.service.type: ClusterIP`)
+  routes them for you and is the supported HA topology. When `controller.scaleOut.enabled=true`
   and `ingress.enabled=false`, peer forwarding does **not** cover
   `/api/v1/generator-gateway` or `/api/v1/generator-gateway/slots/{slot}` and the
   Ingress `/internal` block is gone — expose `apexload-controller-active` and

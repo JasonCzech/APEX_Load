@@ -1,0 +1,37 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: apexload-azurefile-private
+provisioner: file.csi.azure.com
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+# Do NOT add `nobrl` (it appears in Microsoft's sample classes). It makes
+# flock() succeed locally without reaching the server, and the controllers
+# rely on cross-node file locks on this share to coordinate import-artifact
+# publication and cleanup.
+mountOptions:
+  - dir_mode=0777
+  - file_mode=0777
+  - mfsymlinks
+  - cache=strict
+  - nosharesock
+  - actimeo=30
+parameters:
+  skuName: Standard_LRS
+  networkEndpointType: privateEndpoint
+  # Uncomment and set when the Private Endpoint subnet is not the cluster's
+  # own node subnet:
+  # vnetResourceGroup: <resource group of the VNet>
+  # vnetName: <VNet name>
+  # subnetName: <Private Endpoint subnet name>
+  # Uncomment when privatelink.file.core.windows.net lives in another
+  # resource group (for example a central DNS hub):
+  # privateDnsZoneResourceGroup: <resource group of the zone>
+  # The driver looks for a VNet link named <vnetName>-vnetlink and creates
+  # one if it is missing. If the zone is already linked to the VNet under
+  # another name (the repository Terraform names it <prefix>-file), set that
+  # name here so the driver does not try to add a second link:
+  # vnetLinkName: <existing link name>
+  # Optional, when policy forbids a public endpoint on the account:
+  # publicNetworkAccess: Disabled
