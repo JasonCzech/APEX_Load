@@ -109,7 +109,7 @@ export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock
         ))}
       </dl>
       <div className="device-step-actions">
-        <button type="button" className="btn btn-sm" disabled={!playable} onClick={() => seek && onPlayFromHere?.(seek)}>Play from here</button>
+        <button type="button" className="btn btn-sm btn-secondary" disabled={!playable} onClick={() => seek && onPlayFromHere?.(seek)}>Play from here</button>
         {seek && playable && <span className="run-report-muted">{seekNote(seek)}</span>}
         {evidenceLoading && <span className="run-report-muted">Loading the video list…</span>}
         {evidenceUnavailable && <span className="run-report-muted">The device video list could not be loaded.</span>}
