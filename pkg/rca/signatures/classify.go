@@ -37,10 +37,18 @@ var classifiers = []struct {
 	{KindScaling, []string{"replica", "replicas", "restart", "restarts", "oom", "coldstart", "scaling"}, []string{"cold_start", "oom_kill"}},
 	// After scaling, so a pod's restarts and OOM kills stay scaling.
 	{KindAppCrash, []string{"crash", "crashes", "crashed", "anr", "anrs"}, []string{"app_crash", "app_crashes", "app_not_responding", "not_responding"}},
+	{KindNetLoss, []string{"retrans", "retransmit", "retransmits", "retransmitted", "retransmission", "retransmissions"},
+		[]string{"packet_loss", "packet_drop", "packets_drop", "packet_dropped", "packets_dropped", "dropped_packet", "dropped_packets", "network_drop", "network_receive_drop", "network_transmit_drop", "network_dropped", "net_drop"}},
+	// Before queue depths and pools: a disk's queue and a thread pool's are
+	// neither a broker's nor a connection pool's.
+	{KindDiskQueue, nil, []string{"disk_queue", "disk_io_queue", "io_time_weighted"}},
+	{KindDiskBusy, nil, []string{"disk_busy", "disk_io_time", "disk_io_util", "disk_util_time"}},
+	{KindThreadQueue, nil, []string{"thread_queue", "thread_pool_queue", "threadpool_queue", "executor_queued", "queued_task", "queued_tasks"}},
+	{KindThreads, nil, []string{"threads_busy", "busy_threads", "thread_busy", "jvm_threads", "jvm_thread", "thread_count", "threads_live", "live_threads"}},
 	{KindResidenceTime, []string{"residence", "sojourn"}, []string{"time_in_queue", "message_age", "queue_time"}},
 	{KindArrivalRate, []string{"enqueue", "enqueued", "arrival", "arrivals", "incoming"}, []string{"publish_rate", "produce_rate"}},
 	{KindQueueDepth, []string{"depth", "backlog", "queued"}, []string{"queue_size", "messages_ready", "queue_length"}},
-	{KindPool, []string{"pool"}, []string{"active_connections", "connections_active", "pending_acquire", "threads_busy"}},
+	{KindPool, []string{"pool"}, []string{"active_connections", "connections_active", "pending_acquire"}},
 	{KindDBWait, []string{"deadlock", "deadlocks"}, []string{"lock_wait", "db_wait", "row_lock", "buffer_wait", "query_wait"}},
 	{KindCPU, []string{"cpu", "processor"}, nil},
 	{KindMemory, []string{"memory", "mem", "heap", "rss"}, nil},
@@ -195,7 +203,7 @@ func preclassify(n tokenized) (string, bool) {
 		}
 		return "", false
 	case n.any([]string{"cpu", "cfs"}) && n.any([]string{"throttled", "throttling", "throttle"}):
-		return KindCPU, true
+		return KindCPUThrottle, true
 	case n.any([]string{"memory", "heap", "buffer"}) && n.set["pool"]:
 		return KindMemory, true
 	case n.set["lag"] && n.any(replicationTokens):
@@ -275,7 +283,7 @@ func classify(n tokenized) string {
 	// A GPU's memory, utilization and throttling are never the host's.
 	gpu := n.any(gpuTokens)
 	kind := classifyTables(n)
-	if gpu && (kind == KindCPU || kind == KindMemory || kind == KindRateLimit && !n.set["429"] && !n.set["ratelimit"]) {
+	if gpu && (kind == KindCPU || kind == KindCPUThrottle || kind == KindMemory || kind == KindRateLimit && !n.set["429"] && !n.set["ratelimit"]) {
 		return ""
 	}
 	return kind
@@ -328,7 +336,7 @@ func Fingerprint() string {
 	for _, c := range classifiers {
 		table = append(table, keywords{c.kind, c.tokens, c.phrases})
 	}
-	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass, penaltyHealthyGenerators}
+	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, penaltyAgainst, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass, penaltyHealthyGenerators}
 	body, _ := json.Marshal(struct {
 		Version     string
 		Signatures  []described

@@ -88,7 +88,6 @@ func TestMisleadingNames(t *testing.T) {
 		"prometheus_metric/kube_horizontalpodautoscaler_spec_max_replicas": signatures.KindScaling,
 		"collector/linux-hosts/mem_total_mb":                               signatures.KindMemory,
 		"collector/go-runtime/num_cpu":                                     signatures.KindCPU,
-		"cloudwatch/DiskQueueDepth":                                        signatures.KindQueueDepth,
 	} {
 		e, ok := byID[id]
 		if !ok || e.Kind != "" {

@@ -4,8 +4,21 @@ import "testing"
 
 func TestClassifyCorrections(t *testing.T) {
 	for name, want := range map[string]string{
-		"container_cpu_cfs_throttled_seconds_total": KindCPU,
-		"builtin:containers.cpu.throttledTime":      KindCPU,
+		"container_cpu_cfs_throttled_seconds_total": KindCPUThrottle,
+		"builtin:containers.cpu.throttledTime":      KindCPUThrottle,
+		"DiskQueueDepth":                            KindDiskQueue,
+		"node_disk_io_time_seconds_total":           KindDiskBusy,
+		"node_disk_io_time_weighted_seconds_total":  KindDiskQueue,
+		"disk_utilization_percent":                  "",
+		"node_netstat_Tcp_RetransSegs":              KindNetLoss,
+		"node_network_receive_drop_total":           KindNetLoss,
+		"dropped_messages_total":                    "",
+		"tomcat_threads_busy_threads":               KindThreads,
+		"jvm.thread.count":                          KindThreads,
+		"executor_queued_tasks":                     KindThreadQueue,
+		"hikaricp_threads_pending_pool":             KindPool,
+		"rabbitmq_messages_queued":                  KindQueueDepth,
+		"gpu_cpu_throttled":                         "",
 		"throttledTime":                             "",
 		"ThrottledRequests":                         KindRateLimit,
 		"jvm_memory_pool_bytes":                     KindMemory,

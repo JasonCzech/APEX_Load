@@ -40,8 +40,15 @@ func prometheusPodCPU(risesAt int, workloads ...string) []analysis.MetricPoint {
 // service.
 func prometheusCheckout(t *testing.T, service string, points []analysis.MetricPoint, mappings ...map[string]any) *rca.Assessment {
 	t.Helper()
+	return monitoredCheckout(t, checkoutSteps(460), service, nil, points, mappings...)
+}
+
+// monitoredCheckout is prometheusCheckout for other steps, with the queries the
+// source froze.
+func monitoredCheckout(t *testing.T, steps []checkoutStep, service string, queries []prometheus.Query, points []analysis.MetricPoint, mappings ...map[string]any) *rca.Assessment {
+	t.Helper()
 	server, store := baselineTestServer(t)
-	record := checkoutArchiveFixture(t, server, store, "rca-run", checkoutSteps(460))
+	record := checkoutArchiveFixture(t, server, store, "rca-run", steps)
 	writeArchiveSidecar(t, record, "interval_summaries.jsonl", secondWindows(360), func(m *RunArchiveManifest) { m.IntervalSummaryCount = 360 })
 	resources := generatorSamples(360, nil, "")
 	writeArchiveSidecar(t, record, "resource_samples.jsonl", resources, func(m *RunArchiveManifest) {
@@ -49,7 +56,7 @@ func prometheusCheckout(t *testing.T, service string, points []analysis.MetricPo
 	})
 	writeArchiveSidecar(t, record, "monitor_points.jsonl", points, func(m *RunArchiveManifest) {
 		m.MonitorEvidenceFile = "monitor_points.jsonl"
-		m.MonitorCoverage = []RunMonitorCoverage{{SourceID: "prom-src", SourceName: "cluster metrics", Pack: "prometheus-query", Service: service, PrometheusSelection: &prometheus.Selection{}}}
+		m.MonitorCoverage = []RunMonitorCoverage{{SourceID: "prom-src", SourceName: "cluster metrics", Pack: "prometheus-query", Service: service, PrometheusSelection: &prometheus.Selection{Queries: queries}}}
 	})
 	t.Setenv("APEXLOAD_RCA_V2_PROJECTS", storage.DefaultProjectID)
 	for i, mapping := range mappings {

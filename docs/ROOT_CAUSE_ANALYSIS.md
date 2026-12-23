@@ -933,7 +933,7 @@ errors, or falling throughput, on a transaction or action series.
   4. nothing: the series is shown and is evidence of no kind.
 
   A metric declared as measuring none of the kinds (a memory limit, a core
-  count, disk queue depth) stops there and is never read by its name. A
+  count, a GPU's frame buffer) stops there and is never read by its name. A
   declared or decided latency, error or throughput metric restates a symptom
   and is never a cause. An anomaly keeps the direction the metric moved; only
   the evidence reads it as better or worse. A bound survives `avg`, `min` and
@@ -955,14 +955,20 @@ errors, or falling throughput, on a transaction or action series.
   singular or plural. A measure of what is left (available, free, idle,
   remaining, headroom) worsens as it falls, so for CPU, memory, pool, GPU,
   KV cache and rate-limit evidence its fall supports the signature. CPU
-  throttling is CPU evidence, a memory or buffer pool is memory, a GPU's
+  throttling is a kind of its own (`cpu_throttle`), apart from CPU, a memory or
+  buffer pool is memory, a GPU's
   memory is never the host's, and replication lag is not consumer lag. The
-  kinds are CPU, memory, GC, pool, consumer lag,
+  kinds are CPU, CPU throttling, memory, GC, pool, threads and work waiting for
+  one (`threads`, `thread_queue`), a disk's busy time and queue (`disk_busy`,
+  `disk_queue`), packets dropped or sent again (`net_loss`), consumer lag,
   rebalances, dead letters, retries, scaling (replicas, restarts, OOM kills,
   cold starts), database wait, LLM inference signals (KV cache usage, GPU compute/tensor/HBM utilization, inference queue depth/time, KV-cache preemption, rate-limit throttling), app crashes (`app_crash`: crash,
   crashes, crashed, ANR, not responding; after scaling, so a pod's restarts
   stay scaling), and the queue depth, arrival rate and
-  residence time Little's law reads. Only the run's own device crash series
+  residence time Little's law reads. An inference server's prefill and decode
+  time (`inference_phase_time`: which half of a slow request grew) and a GPU's
+  temperature and power (`gpu_thermal`) are detail: shown beside the evidence,
+  never a cause. Only the run's own device crash series
   are `app_crash` evidence (they count as measured, like dependency series);
   a monitor series the classifier calls a crash count is never evidence for
   `device_app_crash`. The run's own dependency
@@ -1040,6 +1046,27 @@ errors, or falling throughput, on a transaction or action series.
   series standing for it, and each further entity adds half as much as the one
   before, so ten replicas do not outweigh one decisive series. A cold start scores higher when the symptom
   began at a load step.
+- **Containers and hosts.** Each explains latency, errors and throughput.
+  - `cpu_throttling`: a CPU limit held a container back. CPU that was flat or
+    rose beside it agrees; CPU that fell counts against it by 0.5. Competes
+    with `resource_pressure`, for which throttling is no evidence; wrong if
+    raising the CPU limit leaves latency unchanged.
+  - `disk_io_saturation`: a disk's busy time or queue rose. Competes with
+    `database_wait`; wrong if disk wait stays flat in the window.
+  - `network_loss`: the target's hosts or pods dropped packets or sent TCP
+    segments again. Competes with `network_phase` and `retries`; wrong if
+    connect and download times stay flat.
+  - `thread_exhaustion`: threads in use rose to at least 90% of their bound as
+    the symptom began, or work waiting for one grew. Below that idle threads
+    remained, which is a reason against it; a count without a declared or
+    decided bound (a JVM's threads) gives `low` confidence at most. Competes
+    with `pool_exhaustion` and `garbage_collection`; wrong if idle threads
+    remained.
+
+  The Prometheus presets that measure them are `pod_cpu_throttled_percent`,
+  `host_disk_busy_percent`, `host_disk_queue`, `host_tcp_retransmits`,
+  `host_network_receive_drops`, `pod_network_receive_drops`,
+  `tomcat_threads_busy_percent` and `executor_queued_tasks`.
 - **Phase attribution.** A latency symptom (TTFT and TPOT included) on a
   business transaction also reads that
   transaction's time anatomy from the archive report: where its P95 tail's
@@ -1057,9 +1084,11 @@ errors, or falling throughput, on a transaction or action series.
   contradicted signature into a hypothesis, and is cited as `time_anatomy`
   supporting evidence, with the transaction and numbers in the confidence
   reasons: download for `payload_growth`, connect for `network_phase` and `pool_exhaustion` (a client pool,
-  SNAT or port exhaustion), DNS and TLS for `network_phase`, server for
-  `resource_pressure`, `garbage_collection`, `database_wait`, `cold_start`
-  and `pool_exhaustion`, and TLS for `resource_pressure` (handshake CPU) only
+  SNAT or port exhaustion), DNS and TLS for `network_phase`, connect, TLS and
+  download for `network_loss`, server for
+  `resource_pressure`, `garbage_collection`, `database_wait`, `cold_start`,
+  `pool_exhaustion`, `cpu_throttling`, `disk_io_saturation` and
+  `thread_exhaustion`, and TLS for `resource_pressure` (handshake CPU) only
   when the baseline comparison shows more full handshakes (reuse down or TLS
   observed on more requests by 10 points or more). A change dominated by a
   phase a signature cannot explain (TLS counts for `resource_pressure` only

@@ -684,6 +684,16 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				fits[a.ID] = fit
 			}
+			if evidence == signatures.KindThreads && observed(a, s) == DirectionIncrease {
+				fit := threadFit(a, symptom, s)
+				if fit.slight {
+					available := ctx.Available[evidence]
+					available.Slight = append(available.Slight, fit.reason)
+					ctx.Available[evidence] = available
+					continue
+				}
+				fits[a.ID] = fit
+			}
 			if pressure {
 				fit, dated, early := generatorFit(a, symptom, s, kind, walker.generators, windowStart)
 				if fit.slight {

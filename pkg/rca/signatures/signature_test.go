@@ -22,17 +22,17 @@ func TestEverySignatureHasPositiveContradictedAndMissingCases(t *testing.T) {
 		}
 		available := map[string]Availability{indicator.Kind: {Any: true, Connected: true}}
 
-		positive := s.Judge(Context{Symptom: latencySymptom(), Available: available, Observations: []Observation{
+		positive := s.Judge(Context{Symptom: symptomFor(s), Available: available, Observations: []Observation{
 			{AnomalyID: "cause", Kind: indicator.Kind, Direction: direction, PeakZ: 8, Order: Precedes, Connected: true},
 		}})
 		if positive.Verdict != Supported || len(positive.Supporting) != 1 || positive.Score <= 0 {
 			t.Errorf("%s positive: %+v", s.Name, positive)
 		}
-		contradicted := s.Judge(Context{Symptom: latencySymptom(), Available: available})
+		contradicted := s.Judge(Context{Symptom: symptomFor(s), Available: available})
 		if contradicted.Verdict != Contradicted || len(contradicted.Reasons) == 0 || contradicted.Score >= 0 {
 			t.Errorf("%s contradicted: %+v", s.Name, contradicted)
 		}
-		missing := s.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{}})
+		missing := s.Judge(Context{Symptom: symptomFor(s), Available: map[string]Availability{}})
 		if missing.Verdict != MissingEvidence || len(missing.Missing) != len(s.Required) {
 			t.Errorf("%s missing: %+v", s.Name, missing)
 		}

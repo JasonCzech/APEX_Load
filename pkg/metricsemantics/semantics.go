@@ -159,9 +159,15 @@ type Kind struct {
 var kinds = []Kind{
 	{KindNone, "Evidence of nothing", signatures.Neutral},
 	{signatures.KindCPU, "CPU", signatures.HigherIsWorse},
+	{signatures.KindCPUThrottle, "CPU throttling", signatures.HigherIsWorse},
 	{signatures.KindMemory, "Memory", signatures.HigherIsWorse},
 	{signatures.KindGC, "Garbage collection", signatures.HigherIsWorse},
 	{signatures.KindPool, "Connection or worker pool", signatures.HigherIsWorse},
+	{signatures.KindThreads, "Threads in use", signatures.HigherIsWorse},
+	{signatures.KindThreadQueue, "Work waiting for a thread", signatures.HigherIsWorse},
+	{signatures.KindDiskBusy, "Disk time in use", signatures.HigherIsWorse},
+	{signatures.KindDiskQueue, "Disk queue", signatures.HigherIsWorse},
+	{signatures.KindNetLoss, "Packets lost or sent again", signatures.HigherIsWorse},
 	{signatures.KindDBWait, "Database waits", signatures.HigherIsWorse},
 	{signatures.KindScaling, "Replicas, restarts and kills", signatures.HigherIsWorse},
 	{signatures.KindRetries, "Retries", signatures.HigherIsWorse},
@@ -176,6 +182,8 @@ var kinds = []Kind{
 	{signatures.KindGPUCompute, "GPU compute", signatures.HigherIsWorse},
 	{signatures.KindInferenceQueue, "Inference queue", signatures.HigherIsWorse},
 	{signatures.KindPreemption, "Inference preemptions", signatures.HigherIsWorse},
+	{signatures.KindInferencePhaseTime, "Prefill or decode time", signatures.HigherIsWorse},
+	{signatures.KindGPUThermal, "GPU temperature or power", signatures.HigherIsWorse},
 	{signatures.KindTTFT, "Time to first token", signatures.HigherIsWorse},
 	{signatures.KindTPOT, "Time per output token", signatures.HigherIsWorse},
 	{signatures.KindLatency, "Latency", signatures.HigherIsWorse},
@@ -201,6 +209,9 @@ func RoleOf(kind string) string {
 	switch kind {
 	case "", KindNone, signatures.KindLatency, signatures.KindErrors, signatures.KindThroughput, signatures.KindTTFT, signatures.KindTPOT:
 		return RoleContext
+	case signatures.KindInferencePhaseTime, signatures.KindGPUThermal:
+		// They describe a slow request or a busy GPU, and cause neither.
+		return RoleDetail
 	}
 	return RoleCause
 }

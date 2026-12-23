@@ -860,13 +860,16 @@ func rcaEvidenceText(ref rca.EvidenceRef) string {
 var rcaSignatureTitles = map[string]string{
 	"cold_start":          "Cold start",
 	"consumer_lag":        "Consumer lag",
+	"cpu_throttling":      "CPU throttling",
 	"database_wait":       "Database wait",
 	"dead_letters":        "Dead letters",
 	"device_app_crash":    "App crash on device",
+	"disk_io_saturation":  "Disk saturation",
 	"downstream_errors":   "Failing dependency",
 	"payload_growth":      "Larger responses",
 	"downstream_slowdown": "Slow dependency",
 	"garbage_collection":  "Garbage collection",
+	"network_loss":        "Packet loss",
 	"network_phase":       "Network phase delay",
 	"pool_exhaustion":     "Pool exhaustion",
 	"provider_event":      "Provider event",
@@ -875,6 +878,7 @@ var rcaSignatureTitles = map[string]string{
 	"rebalance":           "Consumer rebalance",
 	"resource_pressure":   "Resource pressure",
 	"retries":             "Retries",
+	"thread_exhaustion":   "Thread exhaustion",
 }
 
 // rcaSignatureTitle names a signature for people. The dashboard's

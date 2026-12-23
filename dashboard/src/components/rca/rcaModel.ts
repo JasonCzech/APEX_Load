@@ -69,12 +69,15 @@ const humanize = (value: string) => {
 const SIGNATURE_LABELS: Record<string, string> = {
   cold_start: 'Cold start',
   consumer_lag: 'Consumer lag',
+  cpu_throttling: 'CPU throttling',
   database_wait: 'Database wait',
   dead_letters: 'Dead letters',
   device_app_crash: 'App crash on device',
+  disk_io_saturation: 'Disk saturation',
   downstream_errors: 'Failing dependency',
   downstream_slowdown: 'Slow dependency',
   garbage_collection: 'Garbage collection',
+  network_loss: 'Packet loss',
   network_phase: 'Network phase delay',
   pool_exhaustion: 'Pool exhaustion',
   provider_event: 'Provider event',
@@ -84,6 +87,7 @@ const SIGNATURE_LABELS: Record<string, string> = {
   resource_pressure: 'Resource pressure',
   payload_growth: 'Larger responses',
   retries: 'Retries',
+  thread_exhaustion: 'Thread exhaustion',
 }
 
 // rcaStatusLabel sentence-cases a status or evidence code.

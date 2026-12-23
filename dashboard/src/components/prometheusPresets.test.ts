@@ -51,3 +51,13 @@ it('covers Kubernetes restarts, OOM kills and scaling, scoped to a namespace', (
   expect(scaling.semantics).toBe('gauge')
   expect(buildPrometheusPreset(byID('deployment_replicas_available'), { job: 'kube-state-metrics', namespace: 'checkout' })!.unit).toBe('replicas')
 })
+
+it('measures what containers and hosts run out of, checking both operands of a ratio', () => {
+  const built = (id: string) => buildPrometheusPreset(prometheusPresets.find(preset => preset.id === id)!, { job: 'kubelet', namespace: 'checkout' })!
+  const throttled = built('pod_cpu_throttled_percent')
+  expect(throttled.freshness_expression).toBe('min by (namespace, pod) (label_replace(timestamp(container_cpu_cfs_throttled_periods_total{job="kubelet",namespace="checkout",container!="",container!="POD"}), "apex_operand", "0", "", "") or label_replace(timestamp(container_cpu_cfs_periods_total{job="kubelet",namespace="checkout",container!="",container!="POD"}), "apex_operand", "1", "", ""))')
+  expect(throttled.unit).toBe('%')
+  expect(built('host_disk_busy_percent').expression).toBe('100 * max by (job, instance) (rate(node_disk_io_time_seconds_total{job="kubelet",namespace="checkout"}[2m]))')
+  expect(built('host_tcp_retransmits').semantics).toBe('rate')
+  expect(built('executor_queued_tasks').allowed_labels).toEqual(['job', 'instance', 'name'])
+})

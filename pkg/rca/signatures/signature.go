@@ -24,7 +24,9 @@ import (
 // provider_event, signatures that never pass a ceiling of confidence,
 // load_generator and broker_backlog.
 // signatures.v7 reads what a metric measures from its declaration
-// (metricsemantics) or an operator's decision before its name.
+// (metricsemantics) or an operator's decision before its name. It adds
+// cpu_throttling, whose evidence was CPU's before, disk_io_saturation,
+// network_loss and thread_exhaustion.
 const Version = "signatures.v7"
 
 // Evidence kinds: what a series measures.
@@ -52,6 +54,24 @@ const (
 	KindRateLimit      = "rate_limit"
 	KindTTFT           = "ttft"
 	KindTPOT           = "tpot"
+	// KindCPUThrottle is how much a CPU limit held a container back.
+	KindCPUThrottle = "cpu_throttle"
+	// KindDiskBusy is how much of the time a disk was serving requests, and
+	// KindDiskQueue how many waited for it.
+	KindDiskBusy  = "disk_busy"
+	KindDiskQueue = "disk_queue"
+	// KindNetLoss is packets the target's hosts and pods dropped, and TCP
+	// segments they sent again.
+	KindNetLoss = "net_loss"
+	// KindThreads is worker threads in use, and KindThreadQueue the work
+	// waiting for one.
+	KindThreads     = "threads"
+	KindThreadQueue = "thread_queue"
+	// KindInferencePhaseTime is the prefill or decode part of an inference
+	// request, and KindGPUThermal a GPU's temperature or power: they describe
+	// what other kinds are evidence of.
+	KindInferencePhaseTime = "inference_phase_time"
+	KindGPUThermal         = "gpu_thermal"
 	// KindAppCrash is a device's app crashes and not-responding events
 	// (a mobile observer's crash count per interval window).
 	KindAppCrash = "app_crash"
@@ -276,6 +296,9 @@ const (
 	penaltyFollows    = 0.5
 	penaltyFlat       = 1.0
 	penaltyFlatLoose  = 0.25
+	// penaltyAgainst is what a signature's own check that speaks against it
+	// costs.
+	penaltyAgainst = 0.5
 	// weightFollowsInWindow scales an InWindow indicator that followed the
 	// symptom's onset: weaker than an unordered one (0.6). Their sum is
 	// capped at one unordered observation's weight.
@@ -517,6 +540,7 @@ func All() []Signature {
 		DeadLetters, Retries, ColdStart, DatabaseWait, NetworkPhase,
 		KVCacheSaturation, GPUComputeSaturation, InferenceQueueing, RateLimited,
 		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent, LoadGenerator, BrokerBacklog,
+		CPUThrottling, DiskIOSaturation, NetworkLoss, ThreadExhaustion,
 	}
 }
 
