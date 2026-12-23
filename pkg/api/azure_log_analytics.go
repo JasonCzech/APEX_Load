@@ -51,7 +51,8 @@ func logAnalyticsWindow(job storage.RunMonitorJob, now time.Time) (time.Time, ti
 	sel := job.Source.LogAnalytics.Defaults()
 	bucket, overlap := time.Duration(sel.BucketSeconds)*time.Second, time.Duration(sel.OverlapSeconds)*time.Second
 	from, to := logAnalyticsResume(job), now.UTC().Truncate(bucket)
-	if job.LoadEndedAt != nil && !to.Before(*job.LoadEndedAt) {
+	if job.LoadEndedAt != nil {
+		// No bucket after the load's end is read, so there is none to wait for.
 		to = job.LoadEndedAt.UTC()
 	}
 	most := storage.LogAnalyticsMaxBucketsPerPoll * bucket

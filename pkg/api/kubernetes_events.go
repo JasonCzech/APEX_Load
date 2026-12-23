@@ -24,8 +24,9 @@ import (
 const (
 	kubernetesCoveragePrefix = "events:"
 	// kubernetesEventOverlap re-reads what the last poll may have missed:
-	// events are written after they happen.
-	kubernetesEventOverlap = 2 * time.Minute
+	// events are written after they happen, and one of scaling becomes one of a
+	// rollout when another replica set is scaled within its span.
+	kubernetesEventOverlap = kubernetesRolloutSpan + 2*time.Minute
 	// kubernetesEventPages bounds the pages (of 500) read of a namespace.
 	kubernetesEventPages = 10
 	// kubernetesRolloutSpan is how near a Deployment's replica sets are scaled

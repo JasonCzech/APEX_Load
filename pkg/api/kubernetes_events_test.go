@@ -167,6 +167,35 @@ func TestKubernetesEventsAreCollectedByReasonWithoutTheirMessages(t *testing.T) 
 	}
 }
 
+// A slow rollout is one from its first event, once its second says so.
+func TestKubernetesSlowRolloutIsReadAgain(t *testing.T) {
+	fake := newFakeKubernetes(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	up := kubernetesEventObject("u1", "ScalingReplicaSet", "Deployment", "web", "Scaled up replica set web-6d to 1", now.Add(-9*time.Minute), now.Add(-9*time.Minute))
+	fake.pages["shop"] = [][]map[string]any{{up}}
+	s, store, job := apiKubernetesFixture(t, fake, "shop")
+	s.collectDirectKubernetes(context.Background(), job)
+	types := func() (out []string) {
+		for _, d := range kubernetesEvidence(t, store, job) {
+			out = append(out, d.Properties["event_type"])
+		}
+		return out
+	}
+	if got := types(); !slices.Equal(got, []string{"SCALING"}) {
+		t.Fatal(got)
+	}
+	current, err := store.GetRunMonitorJob(job.ProjectID, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := now.Add(-time.Minute)
+	fake.pages["shop"] = [][]map[string]any{{up, kubernetesEventObject("u2", "ScalingReplicaSet", "Deployment", "web", "Scaled down replica set web-5c to 0 from 1", at, at)}}
+	s.collectDirectKubernetes(context.Background(), *current)
+	if got := types(); !slices.Equal(got, []string{"ROLLOUT", "ROLLOUT"}) {
+		t.Fatal(got)
+	}
+}
+
 func TestKubernetesEventsAreCappedPerRun(t *testing.T) {
 	fake := newFakeKubernetes(t)
 	at := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)

@@ -175,6 +175,16 @@ func TestLogAnalyticsWindowGoesOnPastAFailingQuery(t *testing.T) {
 	}
 }
 
+// The last bucket is read as soon as load ends, however large it is.
+func TestLogAnalyticsWindowEndsWithLoad(t *testing.T) {
+	start := time.Date(2026, 5, 4, 10, 0, 20, 0, time.UTC)
+	end := start.Add(70 * time.Minute)
+	job := storage.RunMonitorJob{StartedAt: start, LoadEndedAt: &end, QueryWatermark: start.Truncate(time.Hour).Add(time.Hour), Source: storage.MonitorSource{LogAnalytics: &storage.LogAnalyticsSelection{BucketSeconds: 3600}}}
+	if _, to := logAnalyticsWindow(job, end.Add(time.Minute)); !to.Equal(end) {
+		t.Fatal(to)
+	}
+}
+
 func TestLogAnalyticsSelectionsAreBounded(t *testing.T) {
 	valid := func() storage.LogAnalyticsSelection {
 		return storage.LogAnalyticsSelection{ProjectID: "p", WorkspaceID: logWorkspace, TenantID: logTenant, ClientID: logClient, ClientSecretName: "s", Queries: []storage.LogAnalyticsQuery{{Name: "n", Table: "T", Statistic: "avg", Column: "C", Unit: "ms"}}}

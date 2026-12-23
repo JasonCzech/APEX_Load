@@ -31,7 +31,9 @@ Dynatrace, Elasticsearch, Prometheus query, Azure Log Analytics and Kubernetes e
 | Prometheus query | `prometheus-query` | Polled at a fixed interval | Snapshot evaluations | 30 s / 15 s | Required when `auth_type` is `basic`, `bearer`, or `azure` (`service_principal`), or when `mtls: true` (unsealed only for `auth_type: none` or ambient Azure identity without mTLS) |
 | Elasticsearch query | `elastic-query` | Windowed, re-reading a five-minute overlap | Interval buckets | 60 s / 30 s | Not used (controller only; native `elastic` collector sources require a collector key) |
 | Azure Log Analytics | `azure-log-analytics` | Windowed, re-reading a five-minute overlap | Interval buckets | 60 s / 60 s | Not used (controller only) |
-| Kubernetes events | `kubernetes` | Windowed, re-reading two minutes | Events (no metric points) | 60 s / 30 s | Not used (controller only) |
+| Kubernetes events | `kubernetes` | Windowed, re-reading twelve minutes | Events (no metric points) | 60 s / 30 s | Not used (controller only) |
+
+After load ends a source has five minutes to be reconciled. An Elasticsearch query or Azure Log Analytics source has its overlap and four minutes more when that is longer, nine minutes by default: its rows count as settled only once the overlap has passed and two reads agree.
 
 Intervals may go up to 3,600 seconds. Dynatrace, Azure Log Analytics and Kubernetes default to direct execution. The registry marks Dynatrace and Elasticsearch query as trace-lookup providers: Dynatrace sources look up exemplar trace IDs, while Elasticsearch lookups run in the legacy ELK capture. An `elastic-query` search reserves room for a trace lookup but does not yet send exemplar trace IDs. Collectors must advertise the provider's capability (`elastic-query.v1`, `dynatrace.v1` or `prometheus-query.v1`); a job whose collector lacks it records that provider's `collector_*_contract_unavailable` coverage reason.
 
@@ -599,7 +601,8 @@ a live system by this project unless its qualification record says so.
   | Scaling | `ScalingReplicaSet`, `SuccessfulRescale`, `TriggeredScaleUp` | a provider event |
 
   `ScalingReplicaSet` is a rollout when two replica sets of one Deployment were
-  scaled within ten minutes, and scaling otherwise. A rollout of a StatefulSet
+  scaled within ten minutes, and scaling otherwise; events of the last twelve
+  minutes are read again, so the first event of a slow rollout is corrected. A rollout of a StatefulSet
   or DaemonSet has no event that says so. Nor has a container killed at its own
   memory limit: use the Prometheus OOM kills preset for those.
 - **Archived.** The reason, the type, the object's kind, namespace and name, a
