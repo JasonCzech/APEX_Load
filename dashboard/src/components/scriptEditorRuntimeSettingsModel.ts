@@ -511,6 +511,15 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
       && JSON.stringify(base.config?.[previousBlock]) === JSON.stringify(seeded.config[previousBlock])) {
       delete base.config[previousBlock]
     }
+    // The per-step transactions a switch to Appium seeded go with it while
+    // the draft is still that switch's untouched seed: once the author has
+    // built steps, the setting may be theirs.
+    const seededAutoTransactions = seeded.config.run_logic?.auto_transactions
+    if (seededAutoTransactions && script.protocol === 'appium' && isUntouchedProtocolSeed(script)
+      && base.config?.run_logic?.auto_transactions === seededAutoTransactions) {
+      delete base.config.run_logic.auto_transactions
+      if (Object.keys(base.config.run_logic).length === 0) delete base.config.run_logic
+    }
   }
   return applyProtocolDefaults(base, protocol)
 }
@@ -707,11 +716,18 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
   }
 
   if (protocol === 'appium') {
+    // The block the script already carries (provider and timing included) is kept.
     next.config.appium = {
+      ...next.config.appium,
       server_url: next.config.appium?.server_url || 'http://127.0.0.1:4723',
       capabilities: next.config.appium?.capabilities || { platformName: 'iOS', 'appium:automationName': 'XCUITest' },
       session_timeout_ms: next.config.appium?.session_timeout_ms,
       element_timeout_ms: next.config.appium?.element_timeout_ms,
+    }
+    // Each device step is its own transaction, so its perceived time is
+    // judged; a script that already chose a mode keeps it.
+    if (script.protocol !== 'appium' && !next.config.run_logic?.auto_transactions) {
+      next.config.run_logic = { ...next.config.run_logic, auto_transactions: 'per_action' }
     }
     if (next.actions.length === 0) {
       next.actions = [emptyActionForProtocol(protocol, 'Tap')]

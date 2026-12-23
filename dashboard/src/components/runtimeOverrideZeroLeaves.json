@@ -1,8 +1,13 @@
 {
   "appium.capabilities": "map",
   "appium.element_timeout_ms": "number",
+  "appium.metrics.interval_ms": "number",
+  "appium.provider.name": "string",
   "appium.server_url": "string",
   "appium.session_timeout_ms": "number",
+  "appium.timing.probe": "string",
+  "appium.timing.settle": "string",
+  "appium.timing.stable_ms": "number",
   "base_url": "string",
   "browser.available_screen_height": "number",
   "browser.available_screen_width": "number",

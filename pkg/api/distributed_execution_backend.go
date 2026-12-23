@@ -1958,6 +1958,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 					threshold, _ := effectiveTransactionResponseTimeSLAForTestGroup(test, group.Name)
 					return threshold
 				}(),
+				DeviceTransitionSLABuiltin: transactionSLADeviceTransitionBuiltinForTestGroup(test, group.Name),
 			},
 			group.ScriptName,
 			func() bool { return distributedRunStartable(tr, test) },

@@ -818,6 +818,9 @@ func (run *vuserRun) recordIterationTransaction(success bool) {
 	if !success && run.iterTransactionSource != nil {
 		copied := *run.iterTransactionSource
 		copied.AuthoredStep = nil
+		// An iteration is not a screen transition, whatever step failed it.
+		copied.DeviceTransition = false
+		copied.DeviceTransitions = 0
 		source = &copied
 	}
 	run.vu.recordTransactionSpan(run.vu.iterationTransactionName(), duration, success, source, run.iterTxStart)

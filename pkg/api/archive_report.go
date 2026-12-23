@@ -105,6 +105,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	iterationIndex := newArchiveIterationIndexAccumulator()
 	auraActions := newArchiveAuraActionAccumulator()
 	browserVersionSkews := newArchiveBrowserVersionSkewAccumulator()
+	deviceSessions := newArchiveDeviceSessionAccumulator()
 	browserEvidenceWithheld := newArchiveBrowserEvidenceWithheldAccumulator()
 	authoredPages := newArchiveAuthoredPageAccumulator()
 	browserIterations := newArchiveBrowserIterationAccumulator()
@@ -284,7 +285,8 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		}
 		incrementArchiveCount(report.BySOAPFaultCode, faultCode)
 		incrementArchiveCount(report.BySOAPFaultCategory, faultCategory)
-		if tx.ClientMetrics != nil {
+		// A device observer's samples are not browser measures.
+		if tx.ClientMetrics.HasBrowserMetrics() {
 			if report.Overview.Browser == nil {
 				report.Overview.Browser = &BrowserLiveMetrics{}
 			}
@@ -334,6 +336,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		report.BrowserResources = appendTopBrowserResourceTimingsFromTransaction(report.BrowserResources, tx, 50)
 		auraActions.merge(tx)
 		browserVersionSkews.merge(tx)
+		deviceSessions.merge(tx)
 		browserEvidenceWithheld.merge(tx)
 		authoredPages.merge(tx, manifest.Provenance.BrowserAuthoredSources)
 		browserIterations.merge(tx)
@@ -566,6 +569,9 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		report.SummaryTimeline = make([]RunArchiveSummaryPoint, 0, len(summaries))
 	}
 	telemetrySummary := RunArchiveTelemetrySummary{}
+	// The Appium built-in that judged nothing gave the run no SLA: its
+	// windows' 0/0 counts are no SLA line (as the interval API reports).
+	stripWindowSLA := archiveSLAOnlyUnjudgedBuiltin(manifest)
 	for _, summary := range summaries {
 		if summary.TPS > report.Overview.PeakTPS {
 			report.Overview.PeakTPS = summary.TPS
@@ -588,7 +594,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		mergeRunArchiveTelemetrySummary(&telemetrySummary, summary)
 		var txSLAPoints map[string]RunArchiveSummaryTransactionPoint
 		var summarySLAEligible, summarySLAMissed *int64
-		if summary.SLAEligible != nil && summary.SLAMissed != nil {
+		if !stripWindowSLA && summary.SLAEligible != nil && summary.SLAMissed != nil {
 			summarySLAEligible = cloneInt64Ptr(summary.SLAEligible)
 			summarySLAMissed = cloneInt64Ptr(summary.SLAMissed)
 			for key, tx := range summary.Transactions {
@@ -638,6 +644,8 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	report.NetworkPhases = networkPhases.finalizeWithExpectation(manifest.Provenance.ProtocolMix)
 	report.AuraActions = auraActions.result()
 	report.BrowserVersionSkews = browserVersionSkews.result()
+	report.DeviceSessions = deviceSessions.result()
+	report.DeviceSessionsOmitted = deviceSessions.omittedCount()
 	report.BrowserEvidenceWithheld = browserEvidenceWithheld.result()
 	report.BrowserAuthoredPages = authoredPages.result()
 	report.BrowserIterations = browserIterations.result()
@@ -939,7 +947,7 @@ func (acc *runArchiveWeb2MigrationAccumulator) merge(tx TransactionEvent) error 
 	}
 	acc.evidence["console_entries"] += len(tx.ConsoleEntries)
 	acc.evidence["network_entries"] += len(tx.NetworkEntries)
-	if tx.ClientMetrics != nil {
+	if tx.ClientMetrics.HasBrowserMetrics() {
 		acc.evidence["client_metrics"]++
 	}
 	return nil
@@ -1532,7 +1540,7 @@ func countBrowserArtifactsForTransaction(tx TransactionEvent) int64 {
 	if tx.DOMSummary != nil {
 		count++
 	}
-	if tx.ClientMetrics != nil {
+	if tx.ClientMetrics.HasBrowserMetrics() {
 		count++
 	}
 	if tx.PageURL != "" || tx.PageTitle != "" {

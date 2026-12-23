@@ -67,11 +67,17 @@ func compactMetricsResult(input *protocol.Result) *protocol.Result {
 		client := *input.ClientMetrics
 		client.DocumentEvidence = nil
 		client.RuntimeAvailability = input.ClientMetrics.RuntimeAvailability.Clone()
+		// Device samples are a step's evidence (result sinks, archive), not
+		// a window aggregate yet: the collector neither reads nor keeps them.
+		client.Device = nil
 		client.DeviceProfile = boundedMetricString(client.DeviceProfile, maxMetricLabelBytes)
 		client.DevicePlatform = boundedMetricString(client.DevicePlatform, maxMetricLabelBytes)
 		client.DeviceTier = boundedMetricString(client.DeviceTier, maxMetricLabelBytes)
 		client.BrowserEngine = boundedMetricString(client.BrowserEngine, maxMetricLabelBytes)
 		out.ClientMetrics = &client
+		if client == (protocol.ClientMetrics{}) {
+			out.ClientMetrics = nil
+		}
 	}
 	if input.ServerTelemetry != nil {
 		server := *input.ServerTelemetry

@@ -833,6 +833,8 @@ type RunArchiveReport struct {
 	BrowserResources        []BrowserResourceTiming                `json:"browser_resources,omitempty"`
 	AuraActions             []AuraActionRollup                     `json:"aura_actions,omitempty"`
 	BrowserVersionSkews     []BrowserVersionSkew                   `json:"browser_version_skews,omitempty"`
+	DeviceSessions          []DeviceSession                        `json:"device_sessions,omitempty"`
+	DeviceSessionsOmitted   int                                    `json:"device_sessions_omitted,omitempty"`
 	BrowserEvidenceWithheld []BrowserEvidenceWithheld              `json:"browser_evidence_withheld,omitempty"`
 	BrowserIterations       []BrowserIterationTransaction          `json:"browser_iterations,omitempty"`
 	SalesforceEPT           []SalesforceEPTCalibration             `json:"salesforce_ept,omitempty"`
@@ -1511,6 +1513,7 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 	for i := range cloned {
 		cloned[i].BrowserDocumentCaptureRequested = groupRequestsBrowserDocumentCapture(groups[i])
 		cloned[i].browserHARCaptureRequested = groupRequestsBrowserHARCapture(groups[i])
+		cloned[i].NoDeviceTransitionTransactions = groupCannotEmitDeviceTransitionTransaction(groups[i])
 		cloned[i].EffectiveEndAt = cloneTimePtr(groups[i].EffectiveEndAt)
 		cloned[i].EndedAt = cloneTimePtr(groups[i].EndedAt)
 		cloned[i].Stages = cloneLoadStages(groups[i].Stages)
