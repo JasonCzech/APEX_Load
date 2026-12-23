@@ -39,8 +39,17 @@ function protocolRuntimeCapacities(generator: SystemInventoryGenerator, protocol
   return (generator.runtime_capacities || []).filter(capacity => capacity.protocol.trim().toLowerCase() === wanted)
 }
 
+// Only the java_vuser runner states "no room" as a zero maximum; other
+// runtimes that report capabilities (appium, kafka, eventhubs) state no VUser
+// limit that way, and the generator's own capacity bounds them. Mirrors
+// runtimeCapacityZeroMeansNone in pkg/api/distributed_placement.go.
+function runtimeCapacityZeroMeansNone(protocol?: string): boolean {
+  return protocol?.trim().toLowerCase() === 'java_vuser'
+}
+
 function protocolRuntimeAvailableVUsers(generator: SystemInventoryGenerator, protocol?: string): number | undefined {
-  const capacities = protocolRuntimeCapacities(generator, protocol).filter(capacity => !capacity.available || capacity.max_vusers > 0 || !capacity.resources)
+  const capacities = protocolRuntimeCapacities(generator, protocol).filter(capacity =>
+    !capacity.available || capacity.max_vusers > 0 || (!capacity.resources && runtimeCapacityZeroMeansNone(protocol)))
   if (capacities.length === 0) return undefined
   return capacities.reduce((available, capacity) => {
     const candidate = capacity.available && capacity.max_vusers > 0 && capacity.available_vusers > 0

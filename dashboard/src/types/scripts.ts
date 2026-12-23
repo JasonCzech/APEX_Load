@@ -815,6 +815,40 @@ export interface AppiumConfig {
   capabilities?: Record<string, unknown>
   session_timeout_ms?: number
   element_timeout_ms?: number
+  // provider is where the device lives: generic (the default, absent) opens
+  // the session as written; local marks a lab device or emulator next to
+  // the generator. A script that sets it needs device_observer_v1.
+  provider?: AppiumProviderConfig
+  // timing is how device steps are timed (settle timing); a script that
+  // sets it needs device_timing_v1.
+  timing?: AppiumTimingConfig
+  // metrics is the device metrics sampler. A script whose generator samples
+  // needs device_metrics_v1: metrics.enabled true, or enabled unset with a
+  // provider other than generic (local). enabled false, or unset with the
+  // generic provider, does not (appiumScriptSamplesMetrics in
+  // pkg/dsl/appium_runtime_features.go).
+  metrics?: AppiumMetricsConfig
+}
+
+export interface AppiumMetricsConfig {
+  // enabled: unset, on for the local provider and off for generic.
+  enabled?: boolean
+  // interval_ms: 5000 when unset, from 1000 to 600000.
+  interval_ms?: number
+}
+
+export interface AppiumProviderConfig {
+  name?: string
+}
+
+export interface AppiumTimingConfig {
+  // settle: auto (default, absent), stable or none.
+  settle?: string
+  stable_ms?: number
+  // probe: source (default, absent) or screenshot.
+  probe?: string
+  // hub_correction: on unless false.
+  hub_correction?: boolean
 }
 
 export interface NetworkConfig {
@@ -984,6 +1018,8 @@ export interface ResolvedTransactionSLAPolicy {
   default_required_met_pct: number
   default_required_met_pct_source?: string
   transactions?: Record<string, ResolvedTransactionSLAEntry>
+  /** The Appium built-in: the default target judges device transitions only. */
+  transitions_only?: boolean
 }
 
 export interface ScriptConfig {

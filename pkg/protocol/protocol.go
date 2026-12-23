@@ -740,6 +740,10 @@ type ClientMetrics struct {
 	// load and are left out; CLS, INP, long tasks and resources cover this
 	// step only.
 	SameDocument bool `json:"same_document,omitempty"`
+	// Device holds a device observer's (protocol appium) app and device
+	// samples, taken between steps. A result carrying only Device has no
+	// browser measures: see HasBrowserMetrics.
+	Device *DeviceMetrics `json:"device,omitempty"`
 }
 
 type ServerTelemetry struct {
@@ -1033,7 +1037,74 @@ type Result struct {
 	MessageDetailMaxItems        int    `json:"-"`
 	MessageDetailMaxItemBytes    int64  `json:"-"`
 	MessageDetailMaxTotalBytes   int64  `json:"-"`
+	// ExcludedTime is wall-clock time the protocol spent on the step that is
+	// not the system's response: a device observer's automation overhead
+	// (finding the element, the hub round trip, confirming the screen
+	// settled). The engine leaves it out of transaction and iteration spans
+	// as it does think time. Duration already excludes it.
+	ExcludedTime time.Duration `json:"-"`
+	// DeviceTransition marks a device step timed until the next screen was
+	// ready whose command reached the device: one that settled, or a missed
+	// transition (the command carried out, its screen never settled). A step
+	// that failed before its command was sent, whose command the server
+	// refused, or that the run stopped is not one. The engine tags it, and a transaction that
+	// contains it, with DeviceTransitionDimension.
+	DeviceTransition bool `json:"-"`
+	// DeviceTransitions counts the settled device steps a transaction
+	// contains (set by the engine on transaction rows). One, or zero with
+	// DeviceTransition set (a step's own row), is a single transition
+	// (DeviceTransitionSingle); two or more is DeviceTransitionMultiple.
+	DeviceTransitions int `json:"-"`
+	// DeviceLaunch marks a device app launch step (appium_launch_app) with
+	// the launch it was counted as: DeviceLaunchCold or DeviceLaunchWarm.
+	// The engine tags it, and a transaction holding it, with
+	// DeviceLaunchDimension. A launch is no screen transition: the built-in
+	// transition SLA never judges it.
+	DeviceLaunch string `json:"-"`
+	// DeviceLaunches counts the launch steps a transaction holds (set by the
+	// engine on transaction rows). A transaction holding one launch and no
+	// settled step is tagged with that launch's mode; one holding more is
+	// DeviceLaunchMultiple.
+	DeviceLaunches int `json:"-"`
+	// NotRetryable marks a failure a step retry must not repeat: the step's
+	// action already took effect, or may have (a device tap carried out
+	// whose next screen never settled, or one sent that got no answer). The
+	// error class is unchanged.
+	NotRetryable bool `json:"-"`
 }
+
+// DeviceTransitionDimension is the result property the engine sets on a
+// device step timed until its screen was ready and on any transaction
+// containing one: DeviceTransitionSingle for a row holding exactly one
+// settled step, DeviceTransitionMultiple for a transaction holding several.
+// The built-in transition SLA judges only DeviceTransitionSingle rows.
+const DeviceTransitionDimension = "device_transition"
+
+// DeviceLaunchDimension is the result property the engine sets on a device
+// app launch step and on a transaction containing one: the launch's mode
+// (DeviceLaunchCold or DeviceLaunchWarm, as the OS reported it when it did),
+// or DeviceLaunchMultiple for a transaction holding a launch and any other
+// settled device step.
+const DeviceLaunchDimension = "device_launch"
+
+const (
+	// DeviceLaunchCold marks a launch that started the app's process.
+	DeviceLaunchCold = "cold"
+	// DeviceLaunchWarm marks a launch of an app whose process was running
+	// in the background (Android's warm and hot launches both).
+	DeviceLaunchWarm = "warm"
+	// DeviceLaunchMultiple marks a transaction holding a launch and any
+	// other settled device step.
+	DeviceLaunchMultiple = "multiple"
+)
+
+const (
+	// DeviceTransitionSingle marks a row that is one screen transition.
+	DeviceTransitionSingle = "true"
+	// DeviceTransitionMultiple marks a transaction spanning two or more
+	// screen transitions.
+	DeviceTransitionMultiple = "multiple"
+)
 
 const (
 	// CorrelationEvidenceCaptureConfigKey is an internal runtime capability flag.

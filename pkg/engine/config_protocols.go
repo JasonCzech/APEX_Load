@@ -480,6 +480,34 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	if appiumCfg.ElementTimeoutMs > 0 {
 		cfg["appium_element_timeout_ms"] = float64(appiumCfg.ElementTimeoutMs)
 	}
+	if appiumCfg.Provider.Name != "" {
+		cfg["appium_provider"] = appiumCfg.Provider.Name
+	}
+	timing := appiumCfg.Timing
+	if timing.Settle != "" {
+		cfg["appium_timing_settle"] = timing.Settle
+	}
+	if timing.StableMs > 0 {
+		cfg["appium_timing_stable_ms"] = float64(timing.StableMs)
+	}
+	if timing.Probe != "" {
+		cfg["appium_timing_probe"] = timing.Probe
+	}
+	if timing.HubCorrection != nil {
+		cfg["appium_timing_hub_correction"] = *timing.HubCorrection
+	}
+	if dsl.AppiumScriptLaunchesApp(script) {
+		// An app-only session (appium:app) finds the app it opened with
+		// only for a script that launches it.
+		cfg["appium_launch_steps"] = true
+	}
+	metrics := appiumCfg.Metrics
+	if metrics.Enabled != nil {
+		cfg["appium_metrics_enabled"] = *metrics.Enabled
+	}
+	if metrics.IntervalMs > 0 {
+		cfg["appium_metrics_interval_ms"] = float64(metrics.IntervalMs)
+	}
 }
 
 func appendBrowserConfig(cfg map[string]any, script *dsl.Script) {
