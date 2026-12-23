@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 	"unsafe"
 
@@ -238,9 +239,10 @@ func (c *percentileCollector) needsOf(s *percentileStats, need, maxPoints int) r
 }
 
 // measure gives a series the points of one percentile, on windows wide enough
-// for it in this run and its baseline. It reports how many windows with
-// results held too few, and how many had any.
-func (c *percentileCollector) measure(s *percentileStats, series rca.Series, quantile float64, need, maxPoints int) (out rca.Series, thin, used int) {
+// for it in this run and its baseline. Those that hold too few are gaps, or
+// kept with their count. It reports how many with results held too few, and
+// how many had any.
+func (c *percentileCollector) measure(s *percentileStats, series rca.Series, quantile float64, need, maxPoints int, keepThin bool) (out rca.Series, thin, used int) {
 	needs := c.needsOf(s, need, maxPoints)
 	grid := needs.agree(nil)
 	if c.peer != nil {
@@ -265,12 +267,25 @@ func (c *percentileCollector) measure(s *percentileStats, series rca.Series, qua
 		}
 		n := cells[i].total()
 		if used++; n < need {
-			thin++
-			continue
+			if thin++; !keepThin {
+				continue
+			}
 		}
 		series.Points[i].Value, series.Points[i].Valid, series.Points[i].Count = cells[i].quantile(quantile), true, int32(n)
 	}
 	return series, thin, used
+}
+
+// long reports whether a series has more intervals from its first result on
+// than points, so that averaging would have joined them.
+func (c *percentileCollector) long(key string, maxPoints int) bool {
+	s := c.entries[key]
+	if s == nil || maxPoints <= 0 {
+		return false
+	}
+	first := int32(s.first())
+	at := sort.Search(len(c.rows.of), func(i int) bool { return c.rows.of[i] >= first })
+	return len(c.rows.of)-at > maxPoints
 }
 
 // percentileSeries refines the run's latency series with its rows and adds the
@@ -279,7 +294,8 @@ func (c *percentileCollector) measure(s *percentileStats, series rca.Series, qua
 // sharper than wider windows would place it, and it is only in doubt when no
 // window of up to a minute would hold enough either. One longer than its
 // budget, which averaged its percentiles, is read from the rows on wider
-// windows instead. series and detail are changed in place.
+// windows instead, and so is that of the run it is compared with: the p95 of a
+// few results is lower than that of many. series and detail are changed in place.
 func (c *percentileCollector) percentileSeries(series []rca.Series, detail [][]rca.Series, levels []rca.LoadLevel, maxPoints int) ([]rca.Series, []rca.Limitation) {
 	c.finish()
 	if c.peer != nil {
@@ -325,17 +341,16 @@ func (c *percentileCollector) percentileSeries(series []rca.Series, detail [][]r
 			refine(s, false)
 			continue
 		}
-		pooled, thin, used := c.measure(stats, *s, .95, rca.P95MinSamples, maxPoints)
+		pooled, thin, used := c.measure(stats, *s, .95, rca.P95MinSamples, maxPoints, true)
 		enough := used > 0 && float64(thin) <= rca.ThinSeriesShare*float64(used)
-		if enough && s.Native > 0 {
+		if enough && (s.Native > 0 || c.long(key, maxPoints) || c.peer != nil && c.peer.long(key, maxPoints)) {
 			*s = pooled
-		} else {
-			refine(s, enough)
 		}
+		refine(s, enough)
 		for _, m := range percentileMeasures {
 			template := rca.Series{ID: key + "/" + m.suffix, Kind: rca.SeriesLatency, Unit: "ms", Observation: rca.ObservationInterval, ClockUncertainty: s.ClockUncertainty, Role: rca.RoleDetail,
 				Nodes: []string{percentileNode(stats)}}
-			built, thin, used := c.measure(stats, template, m.quantile, m.need, rowPoints)
+			built, thin, used := c.measure(stats, template, m.quantile, m.need, rowPoints, false)
 			if thin == used {
 				sparse++
 				continue

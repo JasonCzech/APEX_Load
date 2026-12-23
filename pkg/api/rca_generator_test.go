@@ -76,7 +76,7 @@ func TestRCAGeneratorSeries(t *testing.T) {
 	for _, s := range g.series {
 		points += len(s.Points)
 	}
-	if len(g.names) != rca.MaxGenerators || g.series[0].ID != "generator/gen-55:7070/cpu_pct" || points > rca.MaxRowSeriesPoints || !strings.Contains(limitationCodes(g.limitations), limitationGeneratorSeriesCut) {
+	if len(g.names) != rca.MaxGenerators || g.series[0].ID != "generator/gen-55:7070/cpu_pct" || points > rca.MaxRowDetailPoints || !strings.Contains(limitationCodes(g.limitations), limitationGeneratorSeriesCut) {
 		t.Fatalf("%d generators, %d points, first %s, %+v", len(g.names), points, g.series[0].ID, g.limitations)
 	}
 	g.join(nil, 3)

@@ -13,6 +13,10 @@ const (
 	// MaxStateSymptoms are the breached targets listed apart, without an
 	// anomaly.
 	MaxStateSymptoms = 100
+	// TargetLoadChange is how much worse, relative to the best, a target's
+	// series must be at one load than at another for its breach to depend on
+	// the load.
+	TargetLoadChange = 0.2
 )
 
 // Limitations of the run's targets.
@@ -68,6 +72,23 @@ type Target struct {
 	// group that ran a transaction of that name, so its changes may be
 	// another group's.
 	Ambiguous bool `json:"ambiguous,omitempty"`
+	// Also are further series whose changes breach the target.
+	Also []TargetSeries `json:"-"`
+	// Proxy says its series only stand in for the metric: their changes breach
+	// the target, but it can be breached without one.
+	Proxy bool `json:"-"`
+}
+
+// TargetSeries is a series that measures part of what a target is about, and
+// the direction that breaches it, "" when either may.
+type TargetSeries struct{ ID, Worsens string }
+
+// measuredBy are the series whose changes breach the target.
+func (t Target) measuredBy() []TargetSeries {
+	if t.SeriesID == "" {
+		return nil
+	}
+	return append([]TargetSeries{{t.SeriesID, t.worsens()}}, t.Also...)
 }
 
 func (t Target) breached() bool { return t.Status == TargetFail || t.Status == TargetWarning }
@@ -90,11 +111,15 @@ func (t Target) worsens() string {
 
 // States of a breached target no change explains.
 const (
-	// StateNoOnset: its series was judged and never changed for the worse, so
-	// it was in breach throughout or drifted there too slowly to detect.
+	// StateNoOnset: its series were judged and never changed for the worse at
+	// any one steady load, so it was in breach throughout, only while the load
+	// changed, or drifted there too slowly to detect.
 	StateNoOnset = "no_onset"
-	// StateNotJudged: no series of it was judged throughout, so whether it
-	// changed is not known.
+	// StateLoadDependent: as StateNoOnset, but it was much worse at one load
+	// than at another.
+	StateLoadDependent = "load_dependent"
+	// StateNotJudged: not every series of it was judged, or they only stand in
+	// for its metric, so whether it changed is not known.
 	StateNotJudged = "not_judged"
 )
 
@@ -119,8 +144,16 @@ func failuresFirst(a, b Target) int {
 // that a change its way breaches, and returns the breached ones no anomaly
 // has. It reads no evidence, so it runs whatever is left of the budget: a
 // breach must not go unsaid.
-func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries) ([]StateSymptom, []Limitation) {
-	bySeries := map[string][]Target{}
+func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, series []Series, levels []LoadLevel) ([]StateSymptom, []Limitation) {
+	type link struct {
+		target  Target
+		worsens string
+	}
+	bySeries := map[string][]link{}
+	byID := make(map[string]Series, len(series))
+	for _, s := range series {
+		byID[s.ID] = s
+	}
 	var breached []Target
 	for _, t := range targets {
 		if t.breached() {
@@ -129,17 +162,18 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries) ([]
 	}
 	slices.SortStableFunc(breached, failuresFirst)
 	for _, t := range breached {
-		if t.SeriesID != "" {
-			bySeries[t.SeriesID] = append(bySeries[t.SeriesID], t)
+		for _, s := range t.measuredBy() {
+			bySeries[s.ID] = append(bySeries[s.ID], link{t, s.Worsens})
 		}
 	}
 	matched, cut := map[string]bool{}, 0
 	for i := range anomalies {
 		a := &anomalies[i]
-		for _, t := range bySeries[a.Series] {
-			if worse := t.worsens(); worse != "" && worse != a.Direction {
+		for _, l := range bySeries[a.Series] {
+			if l.worsens != "" && l.worsens != a.Direction {
 				continue
 			}
+			t := l.target
 			matched[t.ID] = true
 			if len(a.Targets) >= MaxAnomalyTargets {
 				cut++
@@ -157,9 +191,17 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries) ([]
 		if matched[t.ID] {
 			continue
 		}
-		state := StateNotJudged
+		measured := t.measuredBy()
 		// A change detection dropped may have been this target's.
-		if t.SeriesID != "" && (judged.Judged(ScopeTime, t.SeriesID) || judged.Judged(ScopeLoad, t.SeriesID)) && len(judged.cut[t.SeriesID]) == 0 {
+		quiet := len(measured) > 0 && !slices.ContainsFunc(measured, func(s TargetSeries) bool {
+			return !judged.Judged(ScopeTime, s.ID) && !judged.Judged(ScopeLoad, s.ID) || len(judged.cut[s.ID]) > 0
+		})
+		state := StateNotJudged
+		switch {
+		case !quiet:
+		case slices.ContainsFunc(measured, func(s TargetSeries) bool { return worseAtOneLoad(byID[s.ID], s.Worsens, levels) }):
+			state = StateLoadDependent
+		case !t.Proxy:
 			state = StateNoOnset
 		}
 		out = append(out, StateSymptom{Target: t, State: state})
@@ -177,6 +219,40 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries) ([]
 		out = out[:MaxStateSymptoms]
 	}
 	return out, limitations
+}
+
+// worseAtOneLoad reports whether a series was, over all of one load's levels,
+// much worse than over another's.
+func worseAtOneLoad(s Series, worsens string, levels []LoadLevel) bool {
+	groups := levelGroups(levels, DefaultDetectParams.LevelTolerance)
+	if len(groups) < 2 || len(s.Points) == 0 {
+		return false
+	}
+	spans := segments(s, levels)
+	lowest, highest, known := 0.0, 0.0, 0
+	for _, group := range groups {
+		var values []float64
+		for _, i := range group {
+			for _, p := range spans[i] {
+				if usableForSeries(s, p) {
+					values = append(values, p.Value)
+				}
+			}
+		}
+		if len(values) < DefaultDetectParams.MinBaselineBucketsFloor {
+			continue
+		}
+		usual := medianOf(values)
+		if known++; known == 1 {
+			lowest, highest = usual, usual
+		}
+		lowest, highest = min(lowest, usual), max(highest, usual)
+	}
+	best := lowest
+	if worsens == DirectionDecrease {
+		best = highest
+	}
+	return known > 1 && highest-lowest >= max(best*TargetLoadChange, unitFloor(s, DefaultDetectParams))
 }
 
 // breachedSymptoms are the anomalies that surely breached a target the run

@@ -114,7 +114,7 @@ func TestRCAEventsAreBounded(t *testing.T) {
 	}
 	// A day keeps within the points too.
 	day := newProviderEvents(&RunArchiveManifest{}, secondWindows(10), []rca.LoadLevel{{Start: eventAt(0), End: eventAt(24 * 3600)}}, nil)
-	if n := int(day.to.Sub(day.from)/day.bucket) + 1; n > rowSeriesPoints(rca.MaxEventSeries)+1 {
+	if n := int(day.to.Sub(day.from)/day.bucket) + 1; n > dependencySeriesPoints(rca.MaxEventSeries)+1 {
 		t.Fatalf("%d points of %s", n, day.bucket)
 	}
 }

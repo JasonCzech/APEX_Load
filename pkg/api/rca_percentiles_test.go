@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/jasonczech/apexload/pkg/rca"
 )
@@ -213,5 +214,76 @@ func TestRCAShapeFromArchive(t *testing.T) {
 	}
 	if s := a.Anomalies[i].Shape; s.Kind != rca.ShapeWhole || s.Samples < 150 || *s.P50Change < 2 || *s.P50Change > 4 {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// A run long enough to have its percentiles joined is not compared with the
+// p95 of a baseline's single seconds, whichever of them is the long one.
+func TestRCALongAndShortRunsCompareAlikePercentiles(t *testing.T) {
+	slower := func(rng *rand.Rand, at float64) float64 { return 2 * usualCheckout(rng, at) }
+	for name, seconds := range map[string][2]int{"long run": {14400, 3600}, "long baseline": {3600, 14400}} {
+		alike, found := 0, 0
+		for seed := range int64(5) {
+			for i, ms := range []func(*rand.Rand, float64) float64{usualCheckout, slower} {
+				run, p95 := checkoutRun(seed, seconds[0], 5, ms)
+				baseline, theirs := checkoutRun(seed+100, seconds[1], 5, usualCheckout)
+				run.peer, baseline.peer = baseline, run
+				ours, others := []rca.Series{p95}, []rca.Series{theirs}
+				run.percentileSeries(ours, nil, run.rows.levels, rca.MaxSeriesPoints)
+				baseline.percentileSeries(others, nil, baseline.rows.levels, rca.MaxSeriesPoints)
+				if len(ours[0].Points) > rca.MaxSeriesPoints || len(others[0].Points) > rca.MaxSeriesPoints || ours[0].Bucket != others[0].Bucket {
+					t.Fatalf("%s: %s and %s", name, ours[0].Bucket, others[0].Bucket)
+				}
+				anomalies, _, _ := rca.Detect(rca.DetectionInput{Series: ours, Levels: run.rows.levels,
+					Baseline: &rca.DetectionBaseline{TestID: "b", Qualification: "x", Series: others, Levels: baseline.rows.levels}}, rca.DefaultDetectParams, nil)
+				changed := slices.ContainsFunc(anomalies, func(a rca.Anomaly) bool { return a.Scope == rca.ScopeLoad })
+				switch {
+				case changed && i == 0:
+					alike++
+				case changed:
+					found++
+				}
+			}
+		}
+		if alike > 1 || found < 5 {
+			t.Errorf("%s: %d of 5 alike runs differ, %d of 5 slower ones do", name, alike, found)
+		}
+	}
+}
+
+// Ten minutes in which few checkouts complete, because each takes far longer,
+// stay in a long run's p95.
+func TestRCALongRunKeepsASlowdownThatCutsItsThroughput(t *testing.T) {
+	const seconds, from, to = 14400, 9000, 9600
+	c := newPercentileCollector(&RunArchiveManifest{TransactionsFile: "transactions.jsonl"}, secondWindows(seconds))
+	c.rows.levels = []rca.LoadLevel{{Start: exemplarFixtureStart, End: exemplarFixtureStart.Add(seconds * time.Second), VUsers: 10}}
+	rng := rand.New(rand.NewSource(3))
+	counted := 0
+	for at := 0.0; at < seconds; {
+		rate, ms := 5.0, 2000*math.Exp(rng.NormFloat64()*.1)
+		if at >= from && at < to {
+			rate, ms = .2, ms*25
+		}
+		c.add(&TransactionEvent{Timestamp: exemplarFixtureStart.Add(time.Duration(at * float64(time.Second))), Population: "transaction", BusinessTransaction: true, ActionName: "Checkout", DurationMs: ms, Success: true})
+		counted++
+		at += rng.ExpFloat64() / rate
+	}
+	judged := []rca.Series{{ID: "transaction/Checkout/p95_ms", Kind: rca.SeriesLatency, Unit: "ms", Observation: rca.ObservationInterval, Bucket: 2 * time.Second, Native: time.Second,
+		Points: []rca.SeriesPoint{{At: exemplarFixtureStart, Value: 1, Valid: true, Count: int32(counted)}}}}
+	c.percentileSeries(judged, nil, c.rows.levels, rca.MaxSeriesPoints)
+	anomalies, _, _ := rca.Detect(rca.DetectionInput{Series: judged, Levels: c.rows.levels}, rca.DefaultDetectParams, nil)
+	if len(anomalies) != 1 || anomalies[0].Onset.Sub(exemplarFixtureStart.Add(from*time.Second)).Abs() > 30*time.Second || anomalies[0].Effect < 20_000 {
+		t.Fatalf("%+v", anomalies)
+	}
+}
+
+// What the rows' series may hold for a run and its baseline leaves half of the
+// analysis's heap to everything else.
+func TestRCARowSeriesLeaveHeapForTheRest(t *testing.T) {
+	const families = 6 // errors, percentiles, protocols, messaging, brokers, generators
+	perRun := rca.MaxRowSeriesPoints + families*rca.MaxRowDetailPoints
+	events := rca.MaxRowSeriesPoints * 8 / 10
+	if bytes := uint64(2*perRun+events) * uint64(unsafe.Sizeof(rca.SeriesPoint{})); bytes > uint64(rca.DefaultBudget.MaxHeapBytes)*11/20 {
+		t.Fatalf("%d MiB of %d", bytes>>20, rca.DefaultBudget.MaxHeapBytes>>20)
 	}
 }

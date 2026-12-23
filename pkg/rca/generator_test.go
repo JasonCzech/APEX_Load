@@ -219,3 +219,79 @@ func TestGeneratorValidityRules(t *testing.T) {
 		}
 	}
 }
+
+func ramp(from, to float64, start, end int) func(int) float64 {
+	return func(i int) float64 {
+		return from + (to-from)*min(max(float64(i-start)/float64(end-start), 0), 1)
+	}
+}
+
+// The use at the symptom's onset is what counts, not what it came to later or
+// was for most of the time.
+func TestGeneratorUseIsReadAtTheSymptomsOnset(t *testing.T) {
+	for name, c := range map[string]struct {
+		use        func(int) float64
+		confidence string
+	}{
+		"high only later": {func(i int) float64 {
+			switch {
+			case i >= 1500:
+				return 78
+			case i >= 1140:
+				return 45
+			}
+			return 30
+		}, ""},
+		"short saturation in a long mild rise": {func(i int) float64 {
+			switch {
+			case i >= 1195 && i < 1380:
+				return 97
+			case i >= 600:
+				return 45
+			}
+			return 30
+		}, ConfidenceHigh},
+		"ramp over fifteen minutes": {ramp(30, 96, 300, 1200), ConfidenceHigh},
+		"ramp over six minutes":     {ramp(30, 96, 840, 1200), ConfidenceHigh},
+		"at its limit long before":  {step(30, 95, 600), ConfidenceLow},
+		"busy long before":          {step(30, 74, 600), ""},
+	} {
+		for seed := range int64(3) {
+			r := newGeneratorRun(20+seed, 1200, "gen-1")
+			r.use("gen-1", "cpu_pct", c.use, setCPU)
+			a := r.analyze()
+			h := hypothesisFor(a.Hypotheses, "load_generator")
+			if c.confidence == "" && h != nil || c.confidence != "" && (h == nil || h.Confidence != c.confidence) {
+				t.Errorf("%s, seed %d: %+v\n%+v", name, seed, h, a.Anomalies)
+			}
+		}
+	}
+}
+
+// Requests the generators refused explain failures as far as they are as many,
+// and a slowdown never with certainty.
+func TestRefusedRequestsAreSizedAgainstTheSymptom(t *testing.T) {
+	for name, c := range map[string]struct {
+		refused, failures float64
+		confidence        string
+	}{
+		"a few, and a slowdown":      {2, 0, ConfidenceLow},
+		"many, and a slowdown":       {20, 0, ConfidenceMedium},
+		"all the failures":           {10, 10, ConfidenceHigh},
+		"a tenth of the failures":    {4, 40, ConfidenceLow},
+		"hardly any of the failures": {1, 60, ""},
+	} {
+		r := newGeneratorRun(31, 1200, "gen-1")
+		if c.failures > 0 {
+			r.series = nil
+			r.add("transaction/Checkout/error_rate", SeriesErrorRate, "%", step(0, c.failures, 1200), .3)
+		}
+		s := r.add("generator/"+AllGenerators+"/"+SeriesGeneratorRefusals, SeriesGenerator, "%", step(0, c.refused, 1190), .05)
+		s.Measures, s.Role, s.Nodes = signatures.KindGeneratorPressure, RoleCause, []string{GeneratorsNodeID}
+		a := r.analyze()
+		h := hypothesisFor(a.Hypotheses, "load_generator")
+		if c.confidence == "" && h != nil || c.confidence != "" && (h == nil || h.Confidence != c.confidence) {
+			t.Errorf("%s: %+v\n%+v", name, h, a.Anomalies)
+		}
+	}
+}

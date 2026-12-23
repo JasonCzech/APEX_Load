@@ -120,10 +120,16 @@ var rowWindowMultiples = []time.Duration{1, 2, 3, 5, 8, 12, 20, 30, 60}
 var rowGapLimit = rca.DefaultDetectParams.MaxGapBuckets
 
 // rowSeriesPoints is the most points each of n series a collector builds may
-// have. Their points count against the analysis's heap budget, and series no
-// conclusion rests on must not end it.
-func rowSeriesPoints(n int) int {
-	return max(min(rca.MaxRowSeriesPoints/max(n, 1), rca.DefaultBudget.MaxSeriesPoints), 1)
+// have. Their points count against the analysis's heap budget, those of a
+// baseline too, and series no conclusion rests on must not end it.
+func rowSeriesPoints(n int) int { return pointsEach(rca.MaxRowDetailPoints, n) }
+
+// dependencySeriesPoints is that for the dependencies' own series, and for the
+// providers' events, which a baseline has none of.
+func dependencySeriesPoints(n int) int { return pointsEach(rca.MaxRowSeriesPoints, n) }
+
+func pointsEach(all, n int) int {
+	return max(min(all/max(n, 1), rca.DefaultBudget.MaxSeriesPoints), 1)
 }
 
 // samplingNoise is the standard deviation of one observation around the value
@@ -224,17 +230,34 @@ func (w *rcaRowWindows) needs(first int, counts []int, need, pool, maxPoints int
 	for _, group := range rca.LevelGroups(levels) {
 		l := levelNeed{load: levels[group[0]], levels: group, width: w.width, limit: w.width}
 		var spans [][]int
+		var lengths []time.Duration
 		var steady time.Duration
 		for _, i := range group {
 			if from, to := levelWindows(windows, levels[i]); to > from {
 				spans = append(spans, []int{from, to})
-				steady += windows[to-1].end.Sub(windows[from].start)
+				length := windows[to-1].end.Sub(windows[from].start)
+				steady, lengths = steady+length, append(lengths, length)
 			}
 		}
-		l.fit(windows, spans, counts, w.base, steady, need, pool)
+		l.fit(windows, spans, counts, w.base, steady, confirmableWidth(lengths, steady), need, pool)
 		out.loads = append(out.loads, l)
 	}
 	return out
+}
+
+// confirmableWidth is the widest windows of which the levels that make up at
+// least half of a load's time each hold enough to confirm an onset, with
+// rca.RowWindowRoom more to have one in: a change is confirmed inside one
+// level.
+func confirmableWidth(lengths []time.Duration, steady time.Duration) time.Duration {
+	slices.Sort(lengths)
+	held := time.Duration(0)
+	for _, length := range slices.Backward(lengths) {
+		if held += length; 2*held >= steady {
+			return length / time.Duration(rca.DefaultDetectParams.ConfirmBuckets+rca.RowWindowRoom)
+		}
+	}
+	return 0
 }
 
 // fit sets the width at which a load's windows typically hold need requests:
@@ -243,7 +266,7 @@ func (w *rcaRowWindows) needs(first int, counts []int, need, pool, maxPoints int
 // stretches cannot be helped it is the narrowest without them, and otherwise
 // the limit. Pooling further is worth less: it stops where the baseline would
 // take more than rca.RatePoolBaselineShare of the load.
-func (l *levelNeed) fit(windows []rowWindow, spans [][]int, counts []int, base, steady time.Duration, need, pool int) {
+func (l *levelNeed) fit(windows []rowWindow, spans [][]int, counts []int, base, steady, confirmable time.Duration, need, pool int) {
 	params := rca.DefaultDetectParams
 	unit := l.width
 	settled, narrowest, pooled := false, time.Duration(0), pool <= need
@@ -251,7 +274,7 @@ func (l *levelNeed) fit(windows []rowWindow, spans [][]int, counts []int, base, 
 	for _, multiple := range rowWindowMultiples {
 		candidate := unit * multiple
 		baseline := time.Duration(params.BaselineBuckets(candidate)) * candidate
-		if multiple > 1 && (candidate > rca.MaxRowWindow || baseline+time.Duration(params.ConfirmBuckets)*candidate > steady) {
+		if multiple > 1 && (candidate > min(rca.MaxRowWindow, confirmable) || baseline+time.Duration(params.ConfirmBuckets)*candidate > steady) {
 			break
 		}
 		l.limit = candidate
@@ -343,7 +366,9 @@ type rowGrid struct {
 }
 
 // agree gives a series the windows both runs need, so that its values are
-// alike at each load: the wider, within what both can still be judged on.
+// alike at each load: the wider, but never one this run cannot be judged on.
+// A run too short for the width the other needs is then counted on windows of
+// its own, and percentiles that differ so are not compared.
 func (n rowNeeds) agree(peer *rowNeeds) rowGrid {
 	floor, levels := n.floor, 0
 	if peer != nil {
@@ -354,15 +379,15 @@ func (n rowNeeds) agree(peer *rowNeeds) rowGrid {
 	}
 	out := rowGrid{widths: make([]time.Duration, levels), widest: floor}
 	for _, l := range n.loads {
-		width, limit := l.width, l.limit
+		width := l.width
 		if peer != nil {
 			for _, other := range peer.loads {
 				if other.used > 0 && rca.SameLevel(l.load, other.load) {
-					width, limit = max(width, other.width), min(limit, other.limit)
+					width = max(width, min(other.width, l.limit))
 				}
 			}
 		}
-		width = max(min(width, limit), floor)
+		width = max(width, floor)
 		out.widest = max(out.widest, width)
 		for _, i := range l.levels {
 			out.widths[i] = width

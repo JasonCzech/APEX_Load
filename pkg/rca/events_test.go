@@ -149,3 +149,33 @@ func TestProviderEventSupportsAMetricOnItsEntity(t *testing.T) {
 		t.Fatalf("%+v", hypotheses)
 	}
 }
+
+// A batch that logs its errors on a schedule for hours is how the service
+// usually is; a surge well beyond it, or a flood that lasts, is news.
+func TestPeriodicErrorLogsAreUsual(t *testing.T) {
+	const n = 720
+	rng := rand.New(rand.NewSource(9))
+	for _, every := range []int{5, 6, 12, 30} {
+		counts := make([]float64, n)
+		for i := range counts {
+			counts[i] = poisson(rng, .1)
+			if i%every == 0 {
+				counts[i] += 16 + poisson(rng, 4)
+			}
+		}
+		judge := func() []Anomaly {
+			found, _, _ := detect(t, DetectionInput{Levels: oneLevel(n), Series: []Series{eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)}})
+			return found
+		}
+		if found := judge(); len(found) > eventHabitMin {
+			t.Errorf("every %d buckets: %d onsets", every, len(found))
+		}
+		for i := 500; i < 506; i++ {
+			counts[i] += 30
+		}
+		// A scheduled surge just before joins the flood.
+		if found := judge(); !slices.ContainsFunc(found, func(a Anomaly) bool { return bucketOf(a.Onset) >= 497 && bucketOf(a.Onset) <= 500 && a.Effect > 150 }) {
+			t.Errorf("every %d buckets: the flood is not among %d onsets", every, len(found))
+		}
+	}
+}

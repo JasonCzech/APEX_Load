@@ -280,7 +280,8 @@ func (w symptomWalk) madeInside(transaction, dependency string) bool {
 
 // downloadBefore is how long the symptom's own calls to a dependency took to
 // download before the change, in ms per transaction, when its time anatomy
-// says so for all of them.
+// says so. known is false when it does not for all of them: time it only has
+// for several actions together may be theirs.
 func (w symptomWalk) downloadBefore(nodes []string, shift *signatures.PhaseShift) (float64, bool) {
 	m := w.graph.calls
 	if m == nil || shift == nil || len(nodes) == 0 {
@@ -303,7 +304,8 @@ func (w symptomWalk) downloadBefore(nodes []string, shift *signatures.PhaseShift
 			total += ms
 		}
 	}
-	return total, len(seen) > 0
+	folded := shift.Downloads[""]
+	return total, len(seen) > 0 && folded <= DependencyMaterialShare*total
 }
 
 // ownChange is how much more the symptom's own calls to a dependency cost it,

@@ -42,16 +42,22 @@ const (
 	// more than RatePoolBaselineShare of a load level for its baseline.
 	RatePoolRequests      = 20
 	RatePoolBaselineShare = 1.0 / 3
-	// MaxRowSeriesPoints bounds what all the series one collector builds from
-	// a run's rows hold together; with more series each has fewer, wider
-	// buckets.
+	// MaxRowSeriesPoints bounds what all the series of a run's dependencies
+	// hold together, and MaxRowDetailPoints those each other family read from
+	// its rows or its generators' samples does; with more series each has
+	// fewer, wider buckets. All families of a run and its baseline together
+	// stay within half of the analysis's heap budget.
 	MaxRowSeriesPoints = 1 << 20
+	MaxRowDetailPoints = 1 << 18
 	// A series whose intervals hold too few requests is measured on wider
 	// ones, for each load level by itself: up to MaxRowWindow, while the
 	// level still holds a baseline and a confirmed onset, until
 	// RowWindowMinShare of those with any request hold enough.
 	MaxRowWindow      = time.Minute
 	RowWindowMinShare = 0.9
+	// RowWindowRoom is how many windows more than confirm an onset a level
+	// must hold.
+	RowWindowRoom = 2
 )
 
 // Confidence levels.
@@ -635,7 +641,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				evidence == signatures.KindLatency || evidence == signatures.KindTTFT || evidence == signatures.KindTPOT || evidence == signatures.KindErrors || evidence == signatures.KindThroughput {
 				continue
 			}
-			if a.Onset.Before(windowStart) || a.Onset.After(symptom.End) {
+			pressure := evidence == signatures.KindGeneratorPressure && a.Direction == DirectionIncrease
+			if a.Onset.Before(windowStart) && (!pressure || s.Kind == SeriesEvent || !a.End.After(symptom.Onset)) || a.Onset.After(symptom.End) {
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
@@ -665,8 +672,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				fits[a.ID] = fit
 			}
-			if evidence == signatures.KindGeneratorPressure && a.Direction == DirectionIncrease {
-				fit := generatorFit(a, symptom, s, walker.generators)
+			if pressure {
+				fit, dated, early := generatorFit(a, symptom, s, kind, walker.generators, windowStart)
 				if fit.slight {
 					if available := ctx.Available[evidence]; len(available.Slight) < maxSlightGenerators {
 						available.Slight = append(available.Slight, fit.reason)
@@ -674,7 +681,11 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					}
 					continue
 				}
-				fits[a.ID] = fit
+				if early {
+					// Too early to count: movement says so.
+					continue
+				}
+				a, fits[a.ID] = dated, fit
 			}
 			causes[a.ID] = a
 			for _, n := range seriesNodes(s) {

@@ -3,6 +3,7 @@ package rca
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -48,6 +49,15 @@ const (
 	// GeneratorPacketRate is that for packets dropped or sent again, per
 	// second.
 	GeneratorPacketRate = 10
+	// GeneratorUseLookback is how far before a time a generator's use then is
+	// read from, and GeneratorRiseShare of the pressing level how much it must
+	// have risen since for a use that began long before to be news.
+	GeneratorUseLookback = time.Minute
+	GeneratorRiseShare   = 0.1
+	// GeneratorRefusedPct is the least rise of the share of requests the
+	// generators refused, in points, that may be behind a slowdown or lost
+	// throughput: less can only be a small part of it.
+	GeneratorRefusedPct = 5
 	// maxSlightGenerators bounds the reasons that name rises below that.
 	maxSlightGenerators = 3
 )
@@ -79,16 +89,26 @@ var GeneratorMetrics = func() []GeneratorMetric {
 // generatorFit is how far a change on the load generators can explain a
 // symptom, of a run that generators of them drove. A generator that is short
 // of something slows what it runs at once, and no longer once it is not.
-func generatorFit(a, symptom Anomaly, s Series, generators int) dependencyFit {
+// What counts is its use as the symptom began, not what it came to later. It
+// returns the change as dated by when the use got that high: the anomaly's own
+// onset, unless it began before windowStart, which is then too early unless
+// the use only passed the level since.
+func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, windowStart time.Time) (_ dependencyFit, dated Anomaly, early bool) {
+	dated, early = a, a.Onset.Before(windowStart)
+	fit := func(f dependencyFit) (dependencyFit, Anomaly, bool) { return f, dated, early }
 	if s.Kind == SeriesEvent {
-		return dependencyFit{ceiling: ConfidenceLow, reason: "the run went through this event, but nothing shows how it reached the symptom"}
+		return fit(dependencyFit{ceiling: ConfidenceLow, reason: "the run went through this event, but nothing shows how it reached the symptom"})
 	}
 	if a.End.Before(symptom.Onset.Add(-a.OnsetUncertainty - symptom.OnsetUncertainty)) {
-		return dependencyFit{slight: true, reason: fmt.Sprintf("%s was back to normal %s before the symptom began", s.ID, symptom.Onset.Sub(a.End).Round(time.Second))}
+		return fit(dependencyFit{slight: true, reason: fmt.Sprintf("%s was back to normal %s before the symptom began", s.ID, symptom.Onset.Sub(a.End).Round(time.Second))})
+	}
+	reached, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty)
+	if !known {
+		reached = a.from + a.Effect
 	}
 	if strings.HasSuffix(s.ID, "/"+SeriesGeneratorRefusals) {
 		// The generators refused these requests themselves.
-		return dependencyFit{ceiling: ConfidenceHigh}
+		return fit(refusalFit(reached-a.from, symptom, kind))
 	}
 	name := strings.TrimPrefix(s.ID, SeriesGenerator+"/")
 	target, metric := name, name
@@ -97,19 +117,113 @@ func generatorFit(a, symptom Anomaly, s Series, generators int) dependencyFit {
 	}
 	i := slices.IndexFunc(GeneratorMetrics, func(m GeneratorMetric) bool { return m.Name == metric })
 	if i < 0 {
-		return dependencyFit{ceiling: ConfidenceMedium, reason: s.ID + " has no known limit"}
+		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: s.ID + " has no known limit"})
 	}
 	m := GeneratorMetrics[i]
-	if reached := a.from + a.Effect; reached < m.Pressing {
-		return dependencyFit{slight: true, reason: fmt.Sprintf("%s of %s only reached %s, below the %s that can slow a run", metric, target, amount(reached, m.Unit), amount(m.Pressing, m.Unit))}
+	if reached < m.Pressing {
+		return fit(dependencyFit{slight: true, reason: fmt.Sprintf("%s of %s was only at %s when the symptom began, below the %s that can slow a run", metric, target, amount(reached, m.Unit), amount(m.Pressing, m.Unit))})
+	}
+	if early {
+		before, known := useBefore(s, windowStart)
+		level := m.Pressing
+		if before >= level && m.Limit > 0 && reached >= m.Limit {
+			level = m.Limit
+		}
+		switch {
+		case !known:
+			return fit(dependencyFit{})
+		case before < level && reached-before >= m.Pressing*GeneratorRiseShare:
+			early = false
+			dated.Onset = passed(s, level, windowStart, symptom.Onset)
+		case m.Limit > 0 && reached >= m.Limit:
+			// It went on at its limit, or came to it very slowly.
+			early = false
+			return fit(dependencyFit{ceiling: ConfidenceLow, reason: fmt.Sprintf("%s of %s was at %s when the symptom began, over its limit of %s, but already near it %s earlier", metric, target, amount(reached, m.Unit), amount(m.Limit, m.Unit), LeadMargin)})
+		default:
+			return fit(dependencyFit{})
+		}
 	}
 	switch {
 	case m.Shared:
-		return dependencyFit{ceiling: ConfidenceMedium, reason: metric + " of " + target + " counts its whole host's packets, and the network or the system can cause it too"}
+		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: metric + " of " + target + " counts its whole host's packets, and the network or the system can cause it too"})
 	case generators > 1:
-		return dependencyFit{ceiling: ConfidenceMedium, reason: "the run had several load generators, and its results do not say which of them the symptom came through"}
+		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: "the run had several load generators, and its results do not say which of them the symptom came through"})
+	}
+	return fit(dependencyFit{ceiling: ConfidenceHigh})
+}
+
+// refusalFit is how far requests the generators refused, by the points their
+// share rose, explain a symptom. They are failures themselves, so failures are
+// compared with them; how they slow the others is not measured.
+func refusalFit(rise float64, symptom Anomaly, kind string) dependencyFit {
+	if kind != signatures.KindErrors {
+		fit := dependencyFit{ceiling: ConfidenceMedium, reason: "refused requests fail, and nothing measured shows that they slowed the others"}
+		if rise < GeneratorRefusedPct {
+			fit = dependencyFit{ceiling: ConfidenceLow, reason: fmt.Sprintf("the generators refused only %.1f%% more of the requests when the symptom began, and nothing measured shows that this slowed the others", rise)}
+		}
+		return fit
+	}
+	reason := fmt.Sprintf("the generators refused %.1f%% more of the requests when the symptom began, and its failures rose by %.1f points", rise, symptom.Effect)
+	switch share := rise / max(symptom.Effect, 1e-9); {
+	case share < DependencyMinShare:
+		return dependencyFit{slight: true, reason: reason}
+	case share < DependencyMaterialShare:
+		return dependencyFit{ceiling: ConfidenceLow, reason: reason}
 	}
 	return dependencyFit{ceiling: ConfidenceHigh}
+}
+
+// useAround is the highest use a series held for DetectParams.ConfirmBuckets
+// buckets around a time that is uncertain by within.
+func useAround(s Series, at time.Time, within time.Duration) (float64, bool) {
+	n := DefaultDetectParams.ConfirmBuckets
+	around := within + time.Duration(n)*s.Bucket
+	points := usableBetween(s, at.Add(-around), at.Add(around))
+	highest, known := 0.0, false
+	for i := n; i <= len(points); i++ {
+		if held := medianOf(pointValues(points[i-n : i])); !known || held > highest {
+			highest, known = held, true
+		}
+	}
+	return highest, known
+}
+
+// useBefore is a series' usual use just before a time.
+func useBefore(s Series, at time.Time) (float64, bool) {
+	back := max(GeneratorUseLookback, time.Duration(DefaultDetectParams.ConfirmBuckets)*s.Bucket)
+	points := usableBetween(s, at.Add(-back), at)
+	if len(points) == 0 {
+		return 0, false
+	}
+	return medianOf(pointValues(points)), true
+}
+
+// passed is when a series first held a level between two times, or the later
+// one.
+func passed(s Series, level float64, from, to time.Time) time.Time {
+	n := DefaultDetectParams.ConfirmBuckets
+	points := usableBetween(s, from, to)
+	for i := n; i <= len(points); i++ {
+		if medianOf(pointValues(points[i-n:i])) >= level {
+			return points[i-n].At
+		}
+	}
+	return to
+}
+
+// usableBetween are a series' usable points from one time to before another.
+func usableBetween(s Series, from, to time.Time) []SeriesPoint {
+	first := sort.Search(len(s.Points), func(i int) bool { return !s.Points[i].At.Before(from) })
+	var out []SeriesPoint
+	for _, p := range s.Points[first:] {
+		if !p.At.Before(to) {
+			break
+		}
+		if usableForSeries(s, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func amount(value float64, unit string) string {
@@ -295,4 +409,9 @@ func (v *Validity) overlapping(symptom Anomaly) []string {
 		}
 	}
 	return uniqueSorted(names)
+}
+
+func medianOf(values []float64) float64 {
+	slices.Sort(values)
+	return medianSorted(values)
 }

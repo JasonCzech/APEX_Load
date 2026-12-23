@@ -464,8 +464,8 @@ func TestRCAQuietLoadDoesNotCoarsenBusyLevels(t *testing.T) {
 	}
 }
 
-// The run a series is compared with may be sparser or far longer: both are
-// counted alike, and this one's levels can still be judged.
+// The run a series is compared with may be sparser or far longer: this one's
+// levels can still be judged.
 func TestRCABaselineDoesNotCoarsenTheRunPastJudging(t *testing.T) {
 	levels := levelsAt(150, 30)
 	run := steppedCollector(1, 180, levels, func(float64) float64 { return 20 }, failsBetween(120, 180, 0, .5))
@@ -478,7 +478,7 @@ func TestRCABaselineDoesNotCoarsenTheRunPastJudging(t *testing.T) {
 	causes, _, _ := run.series()
 	theirs, _, _ := baseline.series()
 	const id = "dependency/http:payments/error_rate"
-	if a, b := seriesByID(causes)[id].Widths, seriesByID(theirs)[id].Widths; len(a) != 1 || len(b) != 1 || a[0].Bucket != b[0].Bucket {
+	if a, b := seriesByID(causes)[id].Widths, seriesByID(theirs)[id].Widths; len(a) != 1 || len(b) != 1 || a[0].Bucket > 12*time.Second || a[0].Bucket <= time.Second || b[0].Bucket != rca.MaxRowWindow {
 		t.Fatalf("%v %v", a, b)
 	}
 }
@@ -517,6 +517,45 @@ func TestRCAStragglersDoNotWidenWindows(t *testing.T) {
 		for _, pool := range []int{0, 20} {
 			if got := rows.needs(0, c.counts, 5, pool, 0).agree(nil).widest; got < c.least || got > c.most {
 				t.Errorf("%s, pool %d: %s", name, pool, got)
+			}
+		}
+	}
+}
+
+// A baseline too short for the width a quiet dependency needs costs it only
+// the comparison, not its own judgement.
+func TestRCAShortBaselineDoesNotNarrowTheRun(t *testing.T) {
+	levels, short := levelsAt(3570, 30), levelsAt(150, 30)
+	for seed := range int64(3) {
+		for _, failing := range []float64{0, .8} {
+			run := steppedCollector(seed, 3600, levels, func(float64) float64 { return .2 }, failsBetween(1800, 3600, 0, failing))
+			baseline := steppedCollector(seed+10, 180, short, func(float64) float64 { return .2 }, nil)
+			compareDependencies(run, baseline)
+			if got := rises(t, run, levels); failing == 0 && len(got) > 0 || failing > 0 && (len(got) != 1 || got[0].Onset.Sub(exemplarFixtureStart.Add(1800*time.Second)).Abs() > 2*time.Minute) {
+				t.Errorf("seed %d, failing %v: %+v", seed, failing, got)
+			}
+		}
+	}
+}
+
+// Steady minutes with pauses between them are judged one by one: each must
+// hold enough windows to confirm a change.
+func TestRCAShortPlateausCanConfirmAnOnset(t *testing.T) {
+	var starts []int
+	for i := range 24 {
+		starts = append(starts, 30+i*120)
+	}
+	levels := levelsAt(60, starts...)
+	for i := range levels {
+		levels[i].VUsers = 100
+	}
+	for _, rate := range []float64{.5, .7, .9} {
+		for seed := range int64(3) {
+			for _, failing := range []float64{0, 1} {
+				run := steppedCollector(seed, 2920, levels, func(float64) float64 { return rate }, failsBetween(float64(starts[12]-10), 2920, 0, failing))
+				if got := rises(t, run, levels); (len(got) > 0) != (failing > 0) {
+					t.Errorf("%v/s, seed %d, failing %v: %d onsets", rate, seed, failing, len(got))
+				}
 			}
 		}
 	}

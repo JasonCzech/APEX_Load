@@ -178,7 +178,7 @@ type dependencyCollector struct {
 	// load both count a series on the wider of the widths they need, as
 	// percentiles of few and of many requests differ by themselves.
 	peer *dependencyCollector
-	// maxPoints bounds each series' points (rowSeriesPoints), set by series.
+	// maxPoints bounds each series' points (dependencySeriesPoints), set by series.
 	maxPoints int
 }
 
@@ -622,7 +622,7 @@ func (c *dependencyCollector) boundPoints() {
 			}
 		}
 	}
-	c.maxPoints = rowSeriesPoints(n)
+	c.maxPoints = dependencySeriesPoints(n)
 }
 
 var dependencyMeasures = func() []dependencyMeasure {

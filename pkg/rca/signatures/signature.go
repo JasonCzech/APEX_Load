@@ -132,7 +132,8 @@ type Observation struct {
 	// Minor says it accounts for little of the symptom's change.
 	Minor bool
 	// DownloadMs is how long the symptom's own calls to what the series
-	// measures took to download before it slowed, when DownloadKnown.
+	// measures took to download before it slowed, all of it when DownloadKnown
+	// and else at least that.
 	DownloadMs    float64
 	DownloadKnown bool
 }

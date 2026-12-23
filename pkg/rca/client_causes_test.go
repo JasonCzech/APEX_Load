@@ -77,7 +77,10 @@ func TestPayloadGrowthIsWeighedByItsOwnDownload(t *testing.T) {
 		"another's download": {map[string]float64{"POST /pay": 1, "GET /cart": 799}, nil, ConfidenceMedium, true},
 		"no download at all": {map[string]float64{"POST /pay": 0, "GET /cart": 800}, nil, ConfidenceMedium, true},
 		"its own":            {map[string]float64{"POST /pay": 700, "GET /cart": 100}, nil, ConfidenceHigh, false},
-		"not split":          {nil, nil, ConfidenceMedium, true},
+		// Later calls' time is only known together with other actions'.
+		"its own, folded":          {map[string]float64{"POST /pay": 20, "": 680, "GET /cart": 100}, nil, ConfidenceMedium, true},
+		"its own, a little folded": {map[string]float64{"POST /pay": 700, "": 50, "GET /cart": 50}, nil, ConfidenceHigh, false},
+		"not split":                {nil, nil, ConfidenceMedium, true},
 		"a tenth of the change": {map[string]float64{"POST /pay": 700, "GET /cart": 100},
 			stepSeconds("checkout", fromCause(900, 2100), map[string]func(int) float64{"POST /pay": fromCause(20, 140), "GET /cart": fromCause(850, 1930)}), ConfidenceLow, true},
 	} {
@@ -88,6 +91,9 @@ func TestPayloadGrowthIsWeighedByItsOwnDownload(t *testing.T) {
 		h := hypothesisFor(out.Hypotheses, "payload_growth")
 		if h == nil || h.Confidence != c.confidence || hasLimitation(out.Limitations, LimitationPhaseTransfer) != c.transfer {
 			t.Errorf("%s: %+v %+v", name, h, out.Limitations)
+		}
+		if h != nil && c.downloads[""] > 0 && slices.ContainsFunc(h.ConfidenceReasons, func(r string) bool { return strings.Contains(r, "other downloads grew") }) {
+			t.Errorf("%s: %+v", name, h.ConfidenceReasons)
 		}
 	}
 }

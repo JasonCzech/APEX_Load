@@ -127,7 +127,7 @@ func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummary
 	}
 	// With the most series there may be, their points stay within the bound
 	// the run's own row series have.
-	if limit := rowSeriesPoints(rca.MaxEventSeries); e.to.Sub(e.from) > time.Duration(limit)*e.bucket {
+	if limit := dependencySeriesPoints(rca.MaxEventSeries); e.to.Sub(e.from) > time.Duration(limit)*e.bucket {
 		e.bucket = (e.to.Sub(e.from)/time.Duration(limit) + time.Second).Truncate(time.Second)
 	}
 	return e

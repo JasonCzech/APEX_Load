@@ -50,9 +50,10 @@ func judgePayloadTime(ctx Context, r *Result) {
 	for _, o := range r.Supporting {
 		switch {
 		case !o.Connected:
-		case o.Growth <= 0 || !o.DownloadKnown:
+		case o.Growth <= 0 || !o.DownloadKnown && o.DownloadMs <= 0:
 			unknown = true
 		default:
+			unknown = unknown || !o.DownloadKnown
 			known = true
 			added += o.DownloadMs * math.Max(o.Growth-1, 0)
 			minor = minor && o.Minor

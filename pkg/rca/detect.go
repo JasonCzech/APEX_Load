@@ -583,6 +583,10 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 			if s.role() == RoleSymptom {
 				symptomsMatched++
 			}
+			if unlikePercentiles(s, b) {
+				out.insufficient[s.ID] = true
+				continue
+			}
 			run, b := comparable(s, b)
 			out.againstBaseline(run, detection.Levels, b, baselineLevels, BaselineRef{TestID: input.Baseline.TestID, Qualification: input.Baseline.Qualification})
 		}
@@ -708,6 +712,17 @@ func seriesRank(s Series) int {
 		return 1
 	}
 	return 0
+}
+
+// unlikePercentiles reports whether only one of two runs' percentiles was read
+// from the results of joined windows, and the other's from windows of another
+// width: percentiles of few and of many results differ by themselves, and
+// averaging does not make up for it.
+func unlikePercentiles(run, baseline Series) bool {
+	if run.Kind != SeriesLatency || run.sampled() || len(run.Widths) > 0 == (len(baseline.Widths) > 0) {
+		return false
+	}
+	return run.Native > 0 || baseline.Native > 0 || max(run.Bucket, baseline.Bucket)*10 > min(run.Bucket, baseline.Bucket)*11
 }
 
 // comparable puts a run series and its baseline on one footing. When either
@@ -1483,7 +1498,8 @@ func (d *detector) quiet() bool {
 // observe tests one bucket and returns the onset time when it confirms one.
 func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 	p := d.o.params
-	if !d.last.IsZero() && d.series.Bucket > 0 && point.At.Sub(d.last) > time.Duration(p.MaxGapBuckets+1)*d.series.Bucket {
+	// Archived windows are not all exactly as wide, so half a bucket is allowed.
+	if !d.last.IsZero() && d.series.Bucket > 0 && point.At.Sub(d.last) > time.Duration(p.MaxGapBuckets+1)*d.series.Bucket+d.series.Bucket/2 {
 		// Too long without data to call anything continuous.
 		d.finish()
 		d.points, d.zs = d.points[:0], d.zs[:0]

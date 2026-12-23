@@ -154,7 +154,7 @@ func TestRCARowSeriesShareABoundOnPoints(t *testing.T) {
 		}
 	}
 	series, limitations := e.series()
-	if n := points(series...); len(series) != 330 || n > rca.MaxRowSeriesPoints {
+	if n := points(series...); len(series) != 330 || n > rca.MaxRowDetailPoints {
 		t.Fatalf("%d series, %d points, %+v", len(series), n, limitations)
 	}
 	// 64 hosts called in bursts of five.

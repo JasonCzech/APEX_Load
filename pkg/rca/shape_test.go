@@ -243,3 +243,30 @@ func TestSkewedLatenciesStaySteady(t *testing.T) {
 		t.Errorf("%+v", ref)
 	}
 }
+
+// Real windows are not all exactly a second: three thin ones in a row must not
+// make one slowdown two.
+func TestThinWindowsDoNotSplitASlowdownOnJitteredWindows(t *testing.T) {
+	const seconds = 900
+	levels := []LoadLevel{{Start: detectStart, End: detectStart.Add(seconds * time.Second), VUsers: 5}}
+	for seed := range int64(40) {
+		rng := rand.New(rand.NewSource(seed))
+		s := Series{ID: "transaction/Checkout/p95_ms", Kind: SeriesLatency, Unit: "ms", Observation: ObservationInterval, Bucket: time.Second}
+		for i := range seconds {
+			value, count := 300.0, int32(100)
+			if i >= 600 {
+				value = 600
+			}
+			if i >= 700 && i < 703 {
+				count = 10
+			}
+			s.Points = append(s.Points, SeriesPoint{At: detectStart.Add(time.Duration(i)*time.Second + time.Duration(rng.Float64()*2e6)), Value: value + rng.NormFloat64()*6, Valid: true, Count: count})
+		}
+		if gaps := GapThinWindows(&s, levels); gaps != 3 {
+			t.Fatalf("%d gaps", gaps)
+		}
+		if found, _, _ := detect(t, DetectionInput{Series: []Series{s}, Levels: levels}); len(found) != 1 {
+			t.Errorf("seed %d: %d changes", seed, len(found))
+		}
+	}
+}

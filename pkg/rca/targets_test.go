@@ -95,7 +95,7 @@ func TestTargetBounds(t *testing.T) {
 	judged := JudgedSeries{}
 	judged.mark(ScopeTime, "transaction/b/p95_ms")
 	judged.cut = map[string][]timeSpan{}
-	states, limitations := linkTargets(anomalies, targets, judged)
+	states, limitations := linkTargets(anomalies, targets, judged, nil, nil)
 	if len(anomalies[0].Targets) != MaxAnomalyTargets || anomalies[0].Targets[9].ID != "a149" || len(states) != MaxStateSymptoms || states[0].Target.ID != "b140" || states[0].State != StateNoOnset || states[10].Target.Status != TargetWarning {
 		t.Fatalf("%+v %+v", anomalies, states[:2])
 	}
@@ -104,7 +104,7 @@ func TestTargetBounds(t *testing.T) {
 	}
 	// Detection dropped a change of the series: it may have been the breach.
 	judged.cut["transaction/b/p95_ms"] = []timeSpan{{}}
-	if states, _ = linkTargets(nil, targets[1:2], judged); states[0].State != StateNotJudged {
+	if states, _ = linkTargets(nil, targets[1:2], judged, nil, nil); states[0].State != StateNotJudged {
 		t.Errorf("%+v", states)
 	}
 	if kept := KeepTargets(anomalies, 1); len(kept[0].Targets) != 1 || len(anomalies[0].Targets) != MaxAnomalyTargets {
@@ -151,5 +151,46 @@ func TestBreachedSymptomRanksFirst(t *testing.T) {
 	ambiguous.Ambiguous = true
 	if first(targetOf("x", other, "lte", TargetWarning)) != usual || first(ambiguous) != usual {
 		t.Error("a warning or another group's target changed the order")
+	}
+}
+
+// A step up in load that breaches a target is no change at either load, and
+// does not read as one that held throughout.
+func TestTargetsBreachedByTheLoad(t *testing.T) {
+	const seconds = 1200
+	levels := []LoadLevel{{Start: detectStart, End: detectStart.Add(600 * time.Second), VUsers: 50}, {Start: detectStart.Add(630 * time.Second), End: detectStart.Add(seconds * time.Second), VUsers: 200}}
+	series := func(id, kind, unit string, low, high float64) Series {
+		s := Series{ID: id, Kind: kind, Unit: unit, Observation: ObservationInterval, Bucket: time.Second}
+		for i := range seconds {
+			value := low
+			if i >= 600 {
+				value = high
+			}
+			s.Points = append(s.Points, SeriesPoint{At: detectStart.Add(time.Duration(i) * time.Second), Value: value * (1 + float64(i*7%11)/500), Valid: true, Count: 30})
+		}
+		return s
+	}
+	target := func(id, series, comparator string, also ...TargetSeries) Target {
+		out := targetOf(id, series, comparator, TargetFail)
+		out.Also = also
+		return out
+	}
+	proxy := target("proxy", "flat", "lte")
+	proxy.Proxy = true
+	a := Analyze(AnalysisInput{Detection: DetectionInput{Levels: levels, Series: []Series{
+		series("stepped", SeriesLatency, "ms", 200, 1500), series("flat", SeriesLatency, "ms", 900, 900), series("rate", SeriesThroughput, "1/s", 50, 200),
+	}}, Targets: []Target{target("stepped", "stepped", "lte"), target("flat", "flat", "lte"), target("either", "flat", "lte", TargetSeries{"stepped", DirectionIncrease}),
+		target("unmeasured part", "flat", "lte", TargetSeries{"gone", DirectionIncrease}), proxy, target("rate", "rate", "gte")}}, nil)
+	var states []string
+	for _, s := range a.StateSymptoms {
+		states = append(states, s.Target.ID+"="+s.State)
+	}
+	if got, want := strings.Join(states, " "), "stepped=load_dependent flat=no_onset either=load_dependent unmeasured part=not_judged proxy=not_judged rate=load_dependent"; got != want || len(a.Anomalies) > 0 {
+		t.Errorf("%s %+v", got, a.Anomalies)
+	}
+	// A change of any of its series that is for the worse breaches it.
+	anomalies := []Anomaly{{ID: "e", Series: "errors", Direction: DirectionIncrease}, {ID: "t", Series: "rate", Direction: DirectionIncrease}}
+	if states, _ := linkTargets(anomalies, []Target{target("tps", "rate", "gte", TargetSeries{"errors", DirectionIncrease})}, JudgedSeries{}, nil, nil); len(states) > 0 || len(anomalies[0].Targets) != 1 || len(anomalies[1].Targets) != 0 {
+		t.Errorf("%+v %+v", states, anomalies)
 	}
 }
