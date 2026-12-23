@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { RootCauseRouteState } from '../../appRouting'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import { useApi } from '../../hooks/useApi'
 import type { RcaAssessment, RcaCoverage, RcaCritique, RcaHypothesis, ReportRootCauseSummary } from '../../types/rca'
 import { formatNumber } from '../runReport/runReportModel'
+import LoadingState from '../ux/LoadingState'
 import RootCauseInvestigation from './RootCauseInvestigation'
 import RcaBrowserBaselineSection from './RcaBrowserBaseline'
 import RcaTimeline from './RcaTimeline'
@@ -30,7 +31,7 @@ import {
   rcaHypothesisWindow,
   rcaLargestChanges,
   rcaLimitationLabel,
-  rcaLimitationText,
+  rcaLimitationText, rcaMappingImpactText, rcaMappingTargetText,
   rcaOriginLabel,
   rcaOutcomeLabel,
   rcaReasonText,
@@ -71,6 +72,9 @@ interface Props {
   // settingsHref opens the project's analysis settings, for those who may
   // change them.
   settingsHref?: string
+  // projectId is the run's project, whose dependency mappings the panel lists
+  // for those who read the run and lets those who may analyze it decide.
+  projectId?: string
   // monitorEvidenceHref opens the report's archived monitor evidence;
   // monitorSourcesHref the project's monitor sources, for those who manage
   // them.
@@ -90,6 +94,8 @@ export interface RcaHypothesisActions {
   addNote: (hypothesis: RcaHypothesis, assessment: RcaAssessment) => void
 }
 
+const RcaMappings = lazy(() => import('./RcaMappings'))
+
 const RELATION_LABELS: Record<string, string> = {
   precedes: 'began before',
   unordered: 'began at about the same time as',
@@ -100,7 +106,23 @@ function Badge({ tone, children }: { tone: string; children: React.ReactNode }) 
   return <span className={`rca-badge rca-badge-${tone}`}>{children}</span>
 }
 
-function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClose, actions }: {
+// RcaUndecidedMappings lead from a hypothesis to the mappings whose approval
+// would help it, where they are decided.
+function RcaUndecidedMappings({ assessment, hypothesis, onReviewMapping }: { assessment: RcaAssessment; hypothesis: RcaHypothesis; onReviewMapping?: (opportunityId: string) => void }) {
+  const ids = hypothesis.mapping_opportunity_ids || []
+  const opportunities = (assessment.mapping_opportunities || []).filter(o => ids.includes(o.id))
+  if (opportunities.length === 0) return null
+  return <div><strong>Undecided {opportunities.length === 1 ? 'mapping' : 'mappings'}:</strong>
+    <ul aria-label="Undecided mappings">{opportunities.map(o => {
+      const impact = o.impact?.find(i => i.hypothesis_id === hypothesis.id)
+      const text = `If ${o.dependency} is ${rcaMappingTargetText(o)}, approving that would ${impact ? rcaMappingImpactText(impact) : 'help this hypothesis'}.`
+      return <li key={o.id}>{text}{onReviewMapping && <> <button type="button" className="btn btn-sm btn-ghost" aria-label={`Review mapping: ${o.dependency} is ${rcaMappingTargetText(o)}`} onClick={() => onReviewMapping(o.id)}>Review mapping</button></>}</li>
+    })}</ul>
+  </div>
+}
+
+function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClose, actions, onReviewMapping }: {
+  onReviewMapping?: (opportunityId: string) => void
   assessment: RcaAssessment
   hypothesis: RcaHypothesis
   selected: boolean
@@ -163,6 +185,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>
         <ul>{hypothesis.confidence_reasons.map((reason, i) => <li key={i}>{rcaReasonText(reason)}</li>)}</ul>
       </details>
+      <RcaUndecidedMappings assessment={assessment} hypothesis={hypothesis} onReviewMapping={onReviewMapping} />
       <p><strong>Contradicting evidence:</strong> {hypothesis.contradicting.length ? hypothesis.contradicting.map((ref, i) => <code key={i} className="rca-locator">{rcaEvidenceLabel(ref)}</code>) : 'None found.'}</p>
       {events.length > 0 && <div><strong>Recorded events:</strong><ul aria-label="Recorded events">{events.map((ref, i) => {
         const link = rcaEvidenceLink(ref)
@@ -320,8 +343,9 @@ function rcaExplanation(assessment: RcaAssessment): string {
 // with what would disprove each, the run's largest changes on its timeline,
 // coverage and limitations, and the drill-down for the hypothesis the route
 // names. Analyst findings stay in the report annotations, apart from this.
-export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
+export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, projectId, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
   const [enrich, setEnrich] = useState(false)
+  const [mappings, setMappings] = useState<{ open: boolean; focus?: string }>({ open: false })
   const { response, loading, error } = model
   // Only a project that presents v2 shows the panel. Until a response says
   // so, it shows only for a link that names an analysis.
@@ -421,6 +445,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         {assessment.hypotheses.length === 0
           ? <p>{assessment.outcome === 'insufficient_evidence' ? 'Too little evidence was measured to judge any cause. See coverage below for what was missing.' : 'No cause the evidence supports was found.'}</p>
           : <ol className="rca-hypotheses">{assessment.hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} selected={h.id === selected?.id} actions={hypothesisActions}
+              onReviewMapping={projectId && analysisEnabled ? id => setMappings({ open: true, focus: id }) : undefined}
               onInvestigate={() => investigate(h)} onClose={() => onRouteChange({ ...pinned, hypothesis: undefined, window: undefined })} />)}</ol>}
         {route.hypothesis && !selected && <p className="run-report-muted" role="note">The linked hypothesis is not in this analysis.</p>}
         {selected
@@ -429,6 +454,10 @@ export default function RootCausePanel({ testId, model, report, history, history
           : <RcaOverview testId={testId} assessment={assessment} report={report} history={history} historyLoading={historyLoading} window={window}
               onWindowChange={w => onRouteChange({ ...pinned, hypothesis: undefined, window: w ? formatRcaWindow(w) : undefined })} />}
 
+        {projectId && analysisEnabled && <details open={mappings.open} onToggle={event => { const open = event.currentTarget.open; setMappings(current => current.open === open ? current : { open }) }}>
+          <summary>Dependency mappings{assessment.mapping_opportunities?.length ? ` (${assessment.mapping_opportunities.length} undecided in this run)` : ''}</summary>
+          {mappings.open && <Suspense fallback={<LoadingState what="mappings" inline />}><RcaMappings key={projectId} projectId={projectId} canEdit={canAnalyze} focusId={mappings.focus} /></Suspense>}
+        </details>}
         {breached.length > 0 && <details open>
           <summary>Breached targets ({breached.length})</summary>
           <ul>{breached.map(t => <li key={t.id}><Badge tone={t.status === 'fail' ? 'danger' : 'warning'}>{t.status === 'fail' ? 'Failed' : 'Warning'}</Badge> {t.text}

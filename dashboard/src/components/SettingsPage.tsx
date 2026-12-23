@@ -154,6 +154,7 @@ import { useSectionListKeys } from './ux/useSectionListKeys'
 // Loaded only when a system administrator opens it, to keep it out of the Settings chunk.
 const DatabaseBrowserPage = lazy(() => import('./DatabaseBrowserPage'))
 const ControllersPage = lazy(() => import('./ControllersPage'))
+const RcaMappings = lazy(() => import('./rca/RcaMappings'))
 const AdminSupportSettingsPanel = lazy(() => import('./AdminSupportSettingsPanel'))
 
 const NOTIFICATION_FORMAT_OPTIONS = [
@@ -1432,6 +1433,7 @@ export default function SettingsPage({
     analysis: selectedProject?.settings?.analysis?.revision ? `Revision ${selectedProject.settings.analysis.revision}` : 'Not set',
     redaction: `${customRuleCount} rule${customRuleCount === 1 ? '' : 's'}`,
     'analysis-policies': selectedProject ? selectedProject.name : 'Select project',
+    'rca-mappings': selectedProject ? selectedProject.name : 'Select project',
   }), [customRuleCount, projectDraftGitHubEnabled, projects.length, selectedProject])
   const integrationSubsectionSummaries = useMemo<Record<IntegrationSettingsSubsectionId, string>>(() => ({
     'elk-capture': activeProject?.name || 'Project scoped',
@@ -6644,7 +6646,21 @@ export default function SettingsPage({
                   <AnalysisPoliciesPanel key={selectedProject.id} projectId={selectedProject.id} canEdit={canManageScripts || canManageProjects || canManageSystem} />
                 </section>
 
-                {activeProjectSubsection !== 'catalog' && activeProjectSubsection !== 'analysis-policies' && activeProjectSubsection !== 'analysis' && (
+                <section
+                  id="settings-projects-panel-rca-mappings"
+                  className="settings-subpanel"
+                  role="tabpanel"
+                  aria-labelledby="settings-projects-tab-rca-mappings"
+                  hidden={activeProjectSubsection !== 'rca-mappings'}
+                >
+                  {activeSection === 'projects' && activeProjectSubsection === 'rca-mappings' && (
+                    <Suspense fallback={<LoadingState what="root-cause mappings" inline />}>
+                      <RcaMappings key={selectedProject.id} projectId={selectedProject.id} canEdit={canManageScripts || canManageProjects || canManageSystem} />
+                    </Suspense>
+                  )}
+                </section>
+
+                {activeProjectSubsection !== 'catalog' && activeProjectSubsection !== 'analysis-policies' && activeProjectSubsection !== 'rca-mappings' && activeProjectSubsection !== 'analysis' && (
                   <div className="settings-subsection settings-subsection-actions">
                     {projectDraftValidationError && <p className="settings-error-inline">{projectDraftValidationError}</p>}
                     {!canManageProjects && <p className="settings-error-inline">Current session can view this project but cannot change project governance.</p>}

@@ -24,6 +24,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   { id: 'limits', group: 'Workspaces', title: 'Project limits & quotas', section: 'projects', subsection: 'limits', scope: 'project' },
   { id: 'analysis', group: 'Workspaces', title: 'Project analysis', section: 'projects', subsection: 'analysis', scope: 'project' },
   { id: 'analysis-policies', group: 'Workspaces', title: 'Browser & journey policies', section: 'projects', subsection: 'analysis-policies', scope: 'project' },
+  { id: 'rca-mappings', group: 'Workspaces', title: 'Root-cause mappings', section: 'projects', subsection: 'rca-mappings', scope: 'project' },
   { id: 'github-policy', group: 'Workspaces', title: 'Project GitHub policy', section: 'projects', subsection: 'github', scope: 'project' },
   { id: 'usage', group: 'Workspaces', title: 'Usage accounting', section: 'general', subsection: 'usage', scope: 'project' },
   { id: 'elk-capture', group: 'Test Capture & Publishing', title: 'Elastic test capture', section: 'integrations', subsection: 'elk-capture', scope: 'project' },

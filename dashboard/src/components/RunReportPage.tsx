@@ -2820,6 +2820,7 @@ export default function RunReportPage({
                   liveSummary={liveRootCause}
                   onCopyLink={/^https?:$/.test(window.location.protocol) ? () => void copyReportLink() : undefined}
                   settingsHref={canManageProject ? settingsHref('analysis', effectiveHash) : undefined}
+                  projectId={test.project_id || 'default'}
                   monitorEvidenceHref={monitorEvidenceHref}
                   monitorSourcesHref={monitorSourcesHref}
                   hypothesisActions={hypothesisActions}

@@ -46,6 +46,9 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	if kind == "rca" && action == "eval" {
 		return executeRCAEval(ctx, args[1:], out)
 	}
+	if kind == "rca" && action == "mappings" {
+		return executeRCAMappingsCommand(ctx, args[1:], out)
+	}
 	if kind == "analysis" && action == "browser-resources" {
 		return runBrowserResourcesCommand(ctx, args[1:], out)
 	}
@@ -196,7 +199,7 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 		case "show":
 			path = base + "/v2"
 		default:
-			return errors.New("rca actions: analyze, status, show, bundle, eval")
+			return errors.New("rca actions: analyze, status, show, bundle, mappings, eval")
 		}
 	case "prepare":
 		if err := requireID(); err != nil {

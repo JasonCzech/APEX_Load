@@ -55,3 +55,13 @@ func TestPostgresLatestRCAAnalyses(t *testing.T) {
 	s, now := rcaPostgresFixture(t)
 	exerciseLatestRCAAnalyses(t, s, now)
 }
+
+func TestPostgresRecentCompletedRCAAnalyses(t *testing.T) {
+	s, now := rcaPostgresFixture(t)
+	exerciseRecentCompletedRCAAnalyses(t, s, now)
+}
+
+func TestPostgresAnalysisDecisions(t *testing.T) {
+	s, _ := rcaPostgresFixture(t)
+	exerciseAnalysisDecisions(t, s)
+}

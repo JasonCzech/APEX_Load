@@ -449,6 +449,7 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/analysis/mappings/{id}":                                           true,
 	"GET /api/v1/analysis/policies":                                                true,
 	"GET /api/v1/analysis/policies/{id}":                                           true,
+	"GET /api/v1/analysis/rca-mapping-candidates":                                  true,
 	"GET /api/v1/analysis/rca-mappings":                                            true,
 	"GET /api/v1/analysis/rca-metric-kinds":                                        true,
 	"GET /api/v1/analysis/rca-mappings/{id}":                                       true,

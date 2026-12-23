@@ -9,11 +9,12 @@ import type { RunArchiveReport } from '../../types'
 import type { ExemplarPage, RcaAnalysisResponse } from '../../types/rca'
 import RootCausePanel from './RootCausePanel'
 import { formatRcaClock, formatRcaTime, normalizeRcaAssessment } from './rcaModel'
-import { rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
+import { rcaTestMappingCandidates, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
 import type { RcaHypothesisActions } from './RootCausePanel'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
 
-const mocks = vi.hoisted(() => ({ api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn() } }))
+const mocks = vi.hoisted(() => ({ mappings: { candidates: vi.fn(), list: vi.fn(async () => []) }, api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn() } }))
+vi.mock('../../hooks/api/rcaMappingsApi', () => ({ rcaMappingsApi: mocks.mappings }))
 vi.mock('../../hooks/useApi', () => ({ useApi: () => mocks.api }))
 
 const exemplar = (timestamp: string, trace: string) => ({
@@ -418,5 +419,33 @@ describe('RootCausePanel', () => {
     expect(text).toContain('Selection reasons: No compatible candidate.')
     expect(text).toContain('Rejected cand-run-1: Policy revision mismatch, Step topology mismatch (archive …89abcdef)')
     expect(text).toContain('Rejected cand-run-2: Clock unqualified')
+  })
+
+  it('leads from a hypothesis to the undecided mapping that would help it', async () => {
+    const response = rcaTestResponse()
+    const assessment = response.assessment!
+    const offered = rcaTestMappingCandidates()
+    assessment.mapping_opportunities = [{ ...offered.candidates[0], impact: offered.candidates[0].runs[0].impact }]
+    assessment.hypotheses[1].mapping_opportunity_ids = ['mapping-cart']
+    mocks.mappings.candidates.mockResolvedValue(offered)
+    const show = (projectId?: string, canAnalyze = true) => act(async () => {
+      root.render(<RootCausePanel testId="run-1" model={model(response)} report={report} history={[]} canAnalyze={canAnalyze} route={{}} onRouteChange={onRouteChange} projectId={projectId} />)
+    })
+    await show()
+    const text = 'If http:cart.shop.local is cart-service (service, Dynatrace), approving that would raise Garbage collection from low to medium confidence.'
+    const card = container.querySelector('[aria-label="Hypothesis 2: Garbage collection"]')!
+    // The reason stays; without a project there is nowhere to decide it.
+    expect(card.textContent).toContain('approve the dependency\'s mapping to connect it')
+    expect(card.textContent).toContain(text)
+    expect(button('Review mapping')).toBeUndefined()
+    expect(container.querySelector('[aria-label="Hypothesis 1: Resource pressure"]')!.textContent).not.toContain('Undecided')
+
+    await show('p1', false)
+    expect(mocks.mappings.candidates).not.toHaveBeenCalled()
+    await act(async () => { button('Review mapping')!.click() })
+    await vi.waitFor(() => expect(container.querySelector('[aria-label="http:cart.shop.local is cart-service (service, Dynatrace)"]')).toBeTruthy())
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('http:cart.shop.local is cart-service (service, Dynatrace)')
+    expect(container.textContent).toContain('Your role in this project can view mappings but not decide them.')
+    expect(button('Approve')).toBeUndefined()
   })
 })

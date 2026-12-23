@@ -73,6 +73,7 @@ The `full` toolset exposes structured tools for the documented API surface:
 - `scenario_*`, `schedule_*`, `timeslot_*`, `execution_plan_*`, `data_pool_*`: scenario assembly, goal/traffic-profile/CSV sizing, group runtime setting propagation, load model validation, schedules, capacity reservations (timeslots), multi-stage execution plans, and shared CSV data pools, including CSV import with dry-run preview (`data_pool_rows_import`) and CSV export (`data_pool_rows_export`).
 - `run_*`, `archive_*`: pre-run preflight and preparation (`run_preflight`, `run_preparation_*`), run lifecycle, live metrics, live error/transaction/dependency/messaging evidence (`run_live_error_evidence`, `run_live_transaction_detail`), mid-run runtime/parameter/goal adjustments, run-scoped Live Tables (`run_live_table*`), archive reports/exemplars/native-series/business-keys/verify, v1/AI root-cause summaries (`run_archive_root_cause`, `run_archive_ai_root_cause`), comparison baselines, and retention.
 - `run_rca_*`: RCA v2 analysis queueing and status (`run_rca_analyze`, `run_rca_status`, `run_rca_assessment`), bounded `apexload.rca_bundle.v2` evidence retrieval (`run_rca_bundle`), deterministic narration verification (`run_rca_check_narration`), and immutable agent/analyst critiques (`run_rca_critiques`, `run_rca_critique_add`).
+- `rca_mapping_*`: what a run's dependencies are in monitoring: the undecided mappings recent root-cause analyses offered, with what approving each would do (`rca_mapping_candidates`), and the project's revisioned decisions (`rca_mapping_list`, `rca_mapping_get`, `rca_mapping_create`, `rca_mapping_update`, `rca_mapping_delete`).
 - `run_archive_browser_*`, `run_archive_journeys`, `analysis_policy_*`, `system_browser_benchmarks`: browser intelligence findings and `browser_score.v1` scores (`run_archive_browser_findings`), interaction patterns and heatmaps (`run_archive_browser_interactions`), journey accounting (`run_archive_journeys`), per-request synthetic or native HAR drill-down (`run_archive_browser_har_entry`, `run_archive_browser_har`, `run_archive_browser_resources`), benchmark evidence (`system_browser_benchmarks`), and revisioned analysis policies (`analysis_policy_list`, `analysis_policy_get`, `analysis_policy_create`, `analysis_policy_update`, `analysis_policy_delete`).
 - `dynatrace_*`, `elastic_*`, `prometheus_*`, `monitor_*`, `monitoring_*`: governed Dynatrace, Elasticsearch/OpenSearch, and Prometheus connections, inspections, monitor sources, scenario monitor bindings, monitoring collectors, and run telemetry.
 - `browser_replay_session_*`, `recorder_*`, `ai_*`, `support_*`, `integrations_*`, `report_*`, `results_*`: browser replay sessions (including HAR and evidence downloads), recording sessions, AI assistance, administrator support channel status and user-requested escalations (`support_status`, `support_request_create`), integrations, report profiles, and external imports.
@@ -106,6 +107,15 @@ When summarizing or critiquing a run's v2 root-cause analysis:
 2. Fetch `run_rca_bundle` (`GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle`, capped at 256 KiB under schema `apexload.rca_bundle.v2`). Ground every claim in the bundle's exact reference IDs, timestamps, and numbers.
 3. Validate draft prose with `run_rca_check_narration` (`payload: {"narrative": "..."}`), which fails closed on reference IDs absent from the bundle or numeric/timestamp claims that diverge beyond displayed rounding.
 4. Persist verified commentary via `run_rca_critique_add` (`payload: {"narrative": "...", "author_kind": "agent", "model": "..."}` with `confirm: true`), or list existing critiques via `run_rca_critiques`. Critiques must pass the narration check and are stored separately without mutating the deterministic assessment.
+
+### Root-Cause Mapping Workflow
+
+A hypothesis stays at low confidence while nothing connects its evidence to the symptom, often because a dependency's match in monitoring is undecided.
+
+1. Read `rca_mapping_candidates`. Candidates come with `gain` (levels of confidence), and per run each hypothesis's confidence `before` and `after`. A hypothesis names its own in `mapping_opportunity_ids`.
+2. Check that the dependency and the target are the same thing. A gain says what approval would do, not that the match is right; an `ambiguous` dependency matched several targets.
+3. Decide with `rca_mapping_create` (`confirm: true`). If the pair has a decision (`409`), read it with `rca_mapping_list` and revise it with `rca_mapping_update` at the revision you read.
+4. Queue `run_rca_analyze` for the affected runs with the same `baseline_test_id` and `browser_symptoms`, then compare the new assessment.
 
 ### Browser Intelligence and Analysis Policy Tools
 

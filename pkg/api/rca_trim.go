@@ -26,7 +26,7 @@ const rcaTrimKeptTargets = 5
 // trimRCAAssessment cuts an assessment until fits reports true, the least
 // load-bearing parts first: coverage's source lists, validity windows, spikes, signature verdicts,
 // capacity results,
-// browser baseline results, the graph's unused edges and then its weakest edges and uncited nodes,
+// browser baseline results, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
 // the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
 // whose anomalies go with them, and last what breached targets are left without a change. A kept hypothesis's anomalies and nodes are
 // never cut. It reports whether it cut anything.
@@ -74,6 +74,7 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 		trimmed.Status = rca.DetectionPartial
 		trimmed.Limitations = append(trimmed.Limitations, rca.Limitation{Code: rca.BrowserBaselineResultsTruncated, Detail: fmt.Sprintf("kept %d of %d browser baseline results to fit the assessment's size limit", len(trimmed.Results), before)})
 	}
+	trimMappingOpportunities(a, halve)
 	if !fits() && len(a.Graph.Edges) > 0 {
 		used := a.Graph.Edges[:0:0]
 		for _, e := range a.Graph.Edges {
@@ -119,6 +120,25 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	}
 	halve(len(a.StateSymptoms), func(n int) { a.StateSymptoms = a.StateSymptoms[:n] })
 	return cut
+}
+
+// trimMappingOpportunities drops the mapping opportunities that would help
+// least, and what names them. The hypotheses are copied, as a bundle shares
+// the stored ones.
+func trimMappingOpportunities(a *rca.Assessment, halve func(int, func(int))) {
+	before := len(a.MappingOpportunities)
+	halve(before, func(n int) { a.MappingOpportunities = a.MappingOpportunities[:n] })
+	if len(a.MappingOpportunities) == before {
+		return
+	}
+	kept := make(map[string]bool, len(a.MappingOpportunities))
+	for _, o := range a.MappingOpportunities {
+		kept[o.ID] = true
+	}
+	a.Hypotheses = slices.Clone(a.Hypotheses)
+	for i := range a.Hypotheses {
+		a.Hypotheses[i].MappingOpportunityIDs = slices.DeleteFunc(slices.Clone(a.Hypotheses[i].MappingOpportunityIDs), func(id string) bool { return !kept[id] })
+	}
 }
 
 // trimRCADetails cuts the SLA details, which come from the manifest

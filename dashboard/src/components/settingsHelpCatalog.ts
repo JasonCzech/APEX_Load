@@ -229,6 +229,14 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
     false,
     destinationDocsHref('analysis-policies'),
   ),
+  'rca-mappings': makeDestinationHelp(
+    'rca-mappings',
+    destinationTitle('rca-mappings'),
+    'Decide what the dependencies your runs call are in monitoring, those that would raise root-cause confidence most first.',
+    'An approval connects that component’s evidence to every transaction that calls the dependency. Each decision saves at once; analyze a run again to use it.',
+    false,
+    destinationDocsHref('rca-mappings'),
+  ),
   'github-policy': makeDestinationHelp(
     'github-policy',
     destinationTitle('github-policy'),

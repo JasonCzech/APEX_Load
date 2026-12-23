@@ -2527,6 +2527,18 @@ runs in Release quality. A finished run's Command Center banner states the root
 cause too. A suspect or invalid run also appears among the evidence limitations
 to review before acceptance.
 
+**Connecting dependencies to monitoring.** A hypothesis stays at low confidence
+while nothing connects its evidence to the symptom, often because nobody has
+confirmed which monitored component a dependency is. Such a hypothesis lists the
+undecided mappings that would help it, with the confidence each would give.
+**Review mapping** opens **Dependency mappings** in the same panel: approve a
+mapping only when the dependency and the component are the same thing, or reject
+it. Then choose **Analyze again** for the runs listed, since a saved analysis
+keeps the decisions it was made with. If someone else changed the decision
+first, yours is not saved and the current one is shown. Viewers can read
+mappings; editors decide them. Project administrators also find the whole
+project's list under [Settings → Root-cause mappings](#/settings?setting=rca-mappings).
+
 **Reading the Root cause panel.** The panel says whether the analysis was
 automatic or requested, the run's validity, how many series it judged, and a
 sentence on how to read the outcome:
@@ -2640,6 +2652,7 @@ capabilities; a help link does not grant permission.
 | Alert thresholds and stop policy | [Alert & stop policies](#/settings?setting=thresholds) |
 | Pass/fail limits on route latency and monitored metrics, for every run | [Metric SLAs](#/settings?setting=metric-slas) |
 | Root-cause analysis and business-key lookups for a project | [Project analysis](#/settings?setting=analysis) |
+| What the dependencies your runs call are in monitoring | [Root-cause mappings](#/settings?setting=rca-mappings) |
 | Schedule behavior and notification delivery | [Schedule defaults](#/settings?setting=scheduling), [Notification routes](#/settings?setting=notifications) |
 | Archive and recording retention | [Archive & HAR retention](#/settings?setting=retention) |
 | Shared input rows, live tables, secrets, correlation rules, object repositories and saved blocks | [Shared assets](#/shared-assets) |

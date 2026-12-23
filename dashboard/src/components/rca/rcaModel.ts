@@ -15,8 +15,7 @@ import type {
   RcaValidityWindow,
   ReportRootCause,
   RcaTarget,
-  ReportRootCauseSummary,
-} from '../../types/rca'
+  ReportRootCauseSummary, RcaMappingImpact } from '../../types/rca'
 
 const list = <T,>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? value : [])
 
@@ -50,6 +49,7 @@ export function normalizeRcaAssessment(a: RcaAssessment): RcaAssessment {
     limitations: list(a.limitations),
     detection: a.detection ? { ...a.detection, levels: list(a.detection.levels), spikes: list(a.detection.spikes) } : undefined,
     graph: a.graph ? { ...a.graph, nodes: list(a.graph.nodes), edges: list(a.graph.edges), cycles: list(a.graph.cycles) } : undefined,
+    mapping_opportunities: list(a.mapping_opportunities),
     capacity: list(a.capacity),
     littles_law: list(a.littles_law),
     browser_baseline: a.browser_baseline ? { ...a.browser_baseline, results: list(a.browser_baseline.results).map(r => ({ ...r, evidence: list(r.evidence), caveats: list(r.caveats) })), limitations: list(a.browser_baseline.limitations) } : undefined,
@@ -515,6 +515,26 @@ export function rcaEvidenceLink(ref: RcaEvidenceRef): string | undefined {
 // rcaLimitationLabel names a limitation code for people.
 export function rcaLimitationLabel(code: string): string {
   return humanize(code)
+}
+
+// rcaMappingTargetText names what a dependency may be: its name, and what
+// kind of thing it is where.
+export function rcaMappingTargetText(m: { label?: string; entity_name?: string; entity_id?: string; node_id?: string; provider?: string; type?: string }): string {
+  const name = m.label || m.entity_name || m.entity_id || m.node_id?.replace(/^(infrastructure:)?[^:]+:/, '') || ''
+  const kind = m.type || (m.node_id ? m.node_id.replace(/^infrastructure:/, '').split(':')[0] : '')
+  const where = [kind && humanize(kind).toLowerCase(), m.provider && rcaProviderLabel(m.provider)].filter(Boolean).join(', ')
+  return where ? `${name} (${where})` : name
+}
+
+// rcaMappingImpactText says what approving a mapping would do to a
+// hypothesis.
+export function rcaMappingImpactText(impact: RcaMappingImpact): string {
+  const name = rcaSignatureLabel(impact.signature)
+  if (!impact.before) return `add ${name} at ${impact.after} confidence`
+  if (!impact.after) return `leave ${name} unsupported`
+  if (impact.before === impact.after) return `connect ${name} to its symptom, still at ${impact.after} confidence`
+  const levels = ['low', 'medium', 'high']
+  return `${levels.indexOf(impact.after) > levels.indexOf(impact.before) ? 'raise' : 'lower'} ${name} from ${impact.before} to ${impact.after} confidence`
 }
 
 export function rcaGraphNodeLabel(assessment: RcaAssessment, id: string): string {

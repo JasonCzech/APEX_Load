@@ -128,6 +128,7 @@ const PANEL_DESTINATIONS = new Set([
   'federation',
   'analysis',
   'analysis-policies',
+  'rca-mappings',
 ])
 
 export function destinationPersistenceMode(id: string): DestinationPersistenceMode {

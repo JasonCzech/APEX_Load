@@ -43528,6 +43528,140 @@ paths:
       tags:
         - Analysis
       x-handler: handleUpdateAnalysisPolicy
+  /api/v1/analysis/rca-mapping-candidates:
+    get:
+      summary: RCA Mapping Candidates
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      operationId: handleRCAMappingCandidates
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  analyses_read:
+                    type: integer
+                    format: int64
+                  analyses_unjudged:
+                    type: integer
+                    format: int64
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ambiguous:
+                          type: boolean
+                        dependency:
+                          type: string
+                        entity_id:
+                          type: string
+                        gain:
+                          type: integer
+                          format: int64
+                        id:
+                          type: string
+                        label:
+                          type: string
+                        node_id:
+                          type: string
+                        provider:
+                          type: string
+                        run_count:
+                          type: integer
+                          format: int64
+                        runs:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              analysis_id:
+                                type: string
+                              baseline_test_id:
+                                type: string
+                              browser_symptoms:
+                                type: boolean
+                              completed_at:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              gain:
+                                type: integer
+                                format: int64
+                              impact:
+                                type: array
+                                items:
+                                  type: object
+                                  additionalProperties: true
+                              test_id:
+                                type: string
+                              test_name:
+                                type: string
+                            required:
+                              - analysis_id
+                              - gain
+                              - test_id
+                        target:
+                          type: string
+                        type:
+                          type: string
+                      required:
+                        - ambiguous
+                        - dependency
+                        - gain
+                        - id
+                        - label
+                        - run_count
+                        - runs
+                        - target
+                  truncated:
+                    type: boolean
+                required:
+                  - analyses_read
+                  - candidates
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
+      parameters:
+        - name: project_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Analysis
+      x-handler: handleRCAMappingCandidates
   /api/v1/analysis/rca-mappings:
     get:
       summary: Analysis Definitions
@@ -585596,6 +585730,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            mapping_opportunity_ids:
+                              type: array
+                              items:
+                                type: string
                             nodes:
                               type: array
                               items:
@@ -585710,6 +585848,43 @@ paths:
                           required:
                             - eligible
                             - queue
+                      mapping_opportunities:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            ambiguous:
+                              type: boolean
+                            dependency:
+                              type: string
+                            entity_id:
+                              type: string
+                            gain:
+                              type: integer
+                              format: int64
+                            id:
+                              type: string
+                            impact:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            label:
+                              type: string
+                            node_id:
+                              type: string
+                            provider:
+                              type: string
+                            target:
+                              type: string
+                            type:
+                              type: string
+                          required:
+                            - dependency
+                            - gain
+                            - id
+                            - label
+                            - target
                       outcome:
                         type: string
                       revision:
@@ -587334,6 +587509,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            mapping_opportunity_ids:
+                              type: array
+                              items:
+                                type: string
                             nodes:
                               type: array
                               items:
@@ -587448,6 +587627,43 @@ paths:
                           required:
                             - eligible
                             - queue
+                      mapping_opportunities:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            ambiguous:
+                              type: boolean
+                            dependency:
+                              type: string
+                            entity_id:
+                              type: string
+                            gain:
+                              type: integer
+                              format: int64
+                            id:
+                              type: string
+                            impact:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            label:
+                              type: string
+                            node_id:
+                              type: string
+                            provider:
+                              type: string
+                            target:
+                              type: string
+                            type:
+                              type: string
+                          required:
+                            - dependency
+                            - gain
+                            - id
+                            - label
+                            - target
                       outcome:
                         type: string
                       revision:
@@ -588618,6 +588834,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            mapping_opportunity_ids:
+                              type: array
+                              items:
+                                type: string
                             nodes:
                               type: array
                               items:
@@ -588732,6 +588952,43 @@ paths:
                           required:
                             - eligible
                             - queue
+                      mapping_opportunities:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            ambiguous:
+                              type: boolean
+                            dependency:
+                              type: string
+                            entity_id:
+                              type: string
+                            gain:
+                              type: integer
+                              format: int64
+                            id:
+                              type: string
+                            impact:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            label:
+                              type: string
+                            node_id:
+                              type: string
+                            provider:
+                              type: string
+                            target:
+                              type: string
+                            type:
+                              type: string
+                          required:
+                            - dependency
+                            - gain
+                            - id
+                            - label
+                            - target
                       outcome:
                         type: string
                       revision:
@@ -590766,6 +591023,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            mapping_opportunity_ids:
+                              type: array
+                              items:
+                                type: string
                             nodes:
                               type: array
                               items:
@@ -590880,6 +591141,43 @@ paths:
                           required:
                             - eligible
                             - queue
+                      mapping_opportunities:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            ambiguous:
+                              type: boolean
+                            dependency:
+                              type: string
+                            entity_id:
+                              type: string
+                            gain:
+                              type: integer
+                              format: int64
+                            id:
+                              type: string
+                            impact:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            label:
+                              type: string
+                            node_id:
+                              type: string
+                            provider:
+                              type: string
+                            target:
+                              type: string
+                            type:
+                              type: string
+                          required:
+                            - dependency
+                            - gain
+                            - id
+                            - label
+                            - target
                       outcome:
                         type: string
                       revision:

@@ -156,6 +156,80 @@ export interface RcaHypothesis {
   // path is how the graph leads from a symptom to its evidence, as node IDs;
   // absent when nothing connects them, and in older analyses.
   path?: string[]
+  // mapping_opportunity_ids name the undecided mappings whose approval would
+  // connect this hypothesis or raise its confidence.
+  mapping_opportunity_ids?: string[]
+}
+
+// RcaMappingImpact is one hypothesis's confidence before and after a mapping
+// is approved; before is absent when only the approval supports it, after
+// when it no longer would be.
+export interface RcaMappingImpact {
+  hypothesis_id: string
+  signature: string
+  before?: RcaConfidence
+  after?: RcaConfidence
+  connects?: boolean
+}
+
+interface RcaMappingOffer {
+  id: string
+  dependency: string
+  target: string
+  label: string
+  type?: string
+  provider?: string
+  entity_id?: string
+  node_id?: string
+  ambiguous?: boolean
+  // gain is the most levels of confidence approval adds to a hypothesis.
+  gain: number
+}
+
+export interface RcaMappingOpportunity extends RcaMappingOffer {
+  impact?: RcaMappingImpact[]
+}
+
+export interface RcaMappingCandidateRun {
+  test_id: string
+  test_name?: string
+  analysis_id: string
+  completed_at?: string
+  baseline_test_id?: string
+  browser_symptoms?: boolean
+  gain: number
+  impact?: RcaMappingImpact[]
+}
+
+export interface RcaMappingCandidate extends RcaMappingOffer {
+  run_count: number
+  runs: RcaMappingCandidateRun[]
+}
+
+export interface RcaMappingCandidates {
+  candidates: RcaMappingCandidate[]
+  analyses_read: number
+  // analyses_unjudged counts analyses with undecided mappings that do not say
+  // what approving them would do.
+  analyses_unjudged?: number
+  truncated?: boolean
+}
+
+export interface RcaMappingDefinition {
+  dependency: string
+  provider?: string
+  entity_id?: string
+  entity_name?: string
+  node_id?: string
+  decision: 'approved' | 'rejected'
+}
+
+export interface RcaMappingDecision {
+  id: string
+  name: string
+  revision: number
+  created_at: string
+  definition: RcaMappingDefinition
 }
 
 export type RcaVerdict = 'supported' | 'contradicted' | 'missing_evidence'
@@ -307,6 +381,7 @@ export interface RcaAssessment {
   limitations: RcaLimitation[]
   detection?: RcaDetection
   graph?: RcaGraph
+  mapping_opportunities?: RcaMappingOpportunity[]
   capacity?: RcaCapacity[]
   littles_law?: RcaLittlesLaw[]
   // Browser document cohorts against the baseline run (browser_baseline.v1).

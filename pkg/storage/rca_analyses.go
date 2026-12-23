@@ -85,6 +85,7 @@ type RCAStore interface {
 	LatestRCAAnalyses(project string, tests []string) (map[string]RCARunAnalyses, error)
 	GetRCAAnalysis(project, test, id string) (*RCAAnalysis, error)
 	LatestCompletedRCAAnalysis(project, test string) (*RCAAnalysis, error)
+	RecentCompletedRCAAnalyses(project string, limit int) ([]*RCAAnalysis, error)
 	ClaimRCAAnalysis(owner string, now time.Time, lease time.Duration) (*RCAAnalysis, error)
 	RenewRCAAnalysis(id, owner string, now time.Time, lease time.Duration) (bool, error)
 	CompleteRCAAnalysisFenced(id, owner, state string, payload []byte, now time.Time, leaseName, leaseOwner string, generation uint64) (bool, error)
@@ -487,6 +488,31 @@ func (s *SQLiteStore) LatestRCAAnalyses(project string, tests []string) (map[str
 		out[analysis.TestID] = entry
 	}
 	return out, completed.Err()
+}
+
+// RecentCompletedRCAAnalyses returns the newest completed analysis of each of a
+// project's most recently analyzed runs, newest first, without their payloads.
+func (s *SQLiteStore) RecentCompletedRCAAnalyses(project string, limit int) ([]*RCAAnalysis, error) {
+	if limit < 1 || limit > maxRCABatchRuns {
+		return nil, errors.New("invalid root-cause batch size")
+	}
+	columns := strings.Replace(rcaAnalysisColumns, "payload", "'{}' AS payload", 1)
+	rows, err := s.db.Query(`SELECT `+columns+` FROM rca_analyses a WHERE project_id = ? AND state = ?
+		AND revision = (SELECT MAX(revision) FROM rca_analyses b WHERE b.test_id = a.test_id AND b.state = ?)
+		ORDER BY completed_at DESC, id LIMIT ?`, project, RCAStateCompleted, RCAStateCompleted, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*RCAAnalysis
+	for rows.Next() {
+		analysis, err := scanRCAAnalysis(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, analysis)
+	}
+	return out, rows.Err()
 }
 
 // ClaimRCAAnalysis leases the next analysis to owner: a running one whose

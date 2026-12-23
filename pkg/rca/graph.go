@@ -3,6 +3,7 @@ package rca
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,6 +125,8 @@ type graphWalk struct {
 	// broad are the bound sources that cover many workloads or hosts, and how
 	// many.
 	broad map[string]int
+	// offers are the mappings awaiting a decision, which nothing walks.
+	offers []mappingOffer
 }
 
 // walkable is the uncut graph when it was built here, else the graph itself.
@@ -611,11 +614,15 @@ func (b *graphBuilder) walk() *graphWalk {
 		w.kinds[id] = n.Kind
 	}
 	for _, e := range b.edges {
-		if e.Used {
+		switch {
+		case e.Used:
 			w.edges = append(w.edges, *e)
+		case e.Kind == EdgeMapsTo:
+			w.offers = append(w.offers, mappingOffer{edge: *e, dependency: b.nodes[e.From].Label, target: *b.nodes[e.To]})
 		}
 	}
 	sortEdges(w.edges)
+	slices.SortFunc(w.offers, func(x, y mappingOffer) int { return strings.Compare(x.edge.ID, y.edge.ID) })
 	return w
 }
 

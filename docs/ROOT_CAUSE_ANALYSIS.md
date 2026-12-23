@@ -116,7 +116,8 @@ pipeline's single slot, whose limits govern DuckDB imports and queries.
 
 An assessment judges acceptance (the run's SLA verdict) and validity, lists
 the anomalies onset detection finds, builds the run's graph, ranks the
-hypotheses that explain the anomalies and reports capacity (all below). Each
+hypotheses that explain the anomalies, reports capacity and judges what
+approving each undecided mapping would do (all below). Each
 stage starts only within the wall-time and heap budget; a skipped stage is
 listed as `stage_skipped`.
 
@@ -848,7 +849,43 @@ decisions frozen into the evidence revision.
   apply to every run of the project, and have their own allowance of 1,000
   per project apart from saved mappings and comparisons. Dynatrace entities
   collected through Smartscape also answer to their classic IDs, which points
-  and classic relationships use.
+  and classic relationships use. A pair of dependency and target has one
+  decision: a second POST for it answers 409 and names the decision to revise,
+  since an approval would hide a rejection beside it. A PUT or DELETE against a
+  revision that has changed answers 409 too. Where a project decided a pair
+  twice before that was refused, the approval is in force and either row can
+  still be revised or deleted.
+- **Mapping opportunities.** Last of its stages, the engine judges the
+  hypotheses again for each mapping awaiting a decision, with that one edge
+  used as if approved, and records what changes: `mapping_opportunities`, each
+  with its dependency, its target, whether it is `ambiguous`, and an `impact`
+  per hypothesis whose confidence differs or whose evidence becomes connected
+  (`before`, `after`, `connects`). `gain` is the most levels of confidence any
+  hypothesis would add (from none to low, medium and high); the largest gain
+  comes first. A hypothesis lists the ones that would help it in
+  `mapping_opportunity_ids`. A gain says what approval would do, not that the
+  match is right. The stage costs one pass over the hypotheses for each mapping
+  that leads to something judged, and at most 50 are judged, those that lead
+  to a change first (`mapping_opportunities_truncated`). The budget is checked
+  before each; those not reached are not listed (`stage_skipped`).
+- **Candidates.**
+  `GET /api/v1/analysis/rca-mapping-candidates?project_id=…` (viewer; 409 where
+  the project does not compute root-cause analyses) gathers the opportunities
+  of the newest completed analysis of each of the 50 most recently analyzed
+  runs: at most 200, by gain and then by the number of runs, each naming up to
+  10 runs with their impact and the baseline their analysis used. Analyses keep
+  the evidence they froze, so pairs decided since, and every candidate of a
+  dependency approved since, are left out. `analyses_unjudged` counts analyses
+  with undecided mappings that do not say what they would do, because an older
+  engine made them or they were cut short; analyzing those runs again lists
+  them.
+- **Deciding.** The run report's Root cause panel (**Dependency mappings**, and
+  **Review mapping** on a hypothesis) and Settings › Workspaces › Root-cause
+  mappings (project administrators) list the candidates, those of one
+  dependency together, and the decisions made. Approving or rejecting revises
+  the pair's decision, or makes its first, and offers the affected runs for
+  analysis again with the baseline they had. `apexctl rca mappings` and the MCP
+  `rca_mapping_*` tools do the same.
 - **Freezing.** An evidence revision freezes the project's decisions and
   their digest, which is the analysis's `mapping` input. A decision changed
   after the latest revision makes the next POST capture a new one, so the
@@ -1251,13 +1288,15 @@ returning v1.
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Viewer | The analysis's critiques, oldest first |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Editor | 201 with the stored critique; 422 with the check when the narrative fails it |
 | `GET /api/v1/tests/{id}/archive/root-cause/links?from=&to=` | Viewer | `{links: [{provider, connection_id, url}]}`: the window (RFC 3339, at most 7 days) opened in each of the run's trace providers that has a window template (see [Deep links](OBSERVABILITY_INTEGRATIONS.md#deep-links)) |
+| `GET /api/v1/analysis/rca-mapping-candidates?project_id=` | Viewer | The undecided dependency mappings recent analyses offered, with what approving each would do (see [Root-cause graph](#root-cause-graph)) |
 | `GET /api/v1/projects/{id}/analysis-settings` | Viewer | The project's analysis settings, the flags its deployment lists force on, and the gates in effect |
 | `PUT /api/v1/projects/{id}/analysis-settings` | Project admin | Body `{expected_revision, root_cause, business_keys}`; 409 when the settings changed since that revision |
 
 - **Stored size.** An assessment larger than the 2 MiB stored limit is cut,
   not failed. The least load-bearing parts go first: the coverage rows'
   source lists, validity windows,
-  spikes, capacity results, the graph's unused and weakest edges and uncited
+  spikes, capacity results, browser baseline results, mapping opportunities
+  (smallest gain first), the graph's unused and weakest edges and uncited
   nodes, the smallest step contributions (folded into their anomaly's
   remainder), the kinds of failure that rose least, anomalies no hypothesis cites
   that breached no target (recurring bursts first), the breached targets beyond the first five without a
@@ -1442,10 +1481,15 @@ returning v1.
   `status` and `show` polls until the analysis ends (`show`: until an
   automatic analysis completes), and exits 3 (controller or transport
   failure) when a poll fails or answers with something unreadable, rather
-  than printing the last state as if it were final; MCP tools
+  than printing the last state as if it were final;
+  `apexctl rca mappings candidates|list|approve|reject|delete --project ID`
+  decides mappings (`approve` and `reject` take `--candidate ID` or a pair, and
+  `--revision` refuses if the decision changed since it was read); MCP tools
   `run_rca_analyze`, `run_rca_status`, `run_rca_assessment`,
   `run_rca_bundle`, `run_rca_check_narration`, `run_rca_critiques` and
-  `run_rca_critique_add`.
+  `run_rca_critique_add`, and `rca_mapping_candidates`, `rca_mapping_list`,
+  `rca_mapping_get`, `rca_mapping_create`, `rca_mapping_update` and
+  `rca_mapping_delete`.
 
 The schema holds `rca_evidence_revisions`, `rca_analyses` (with its
 `origin` column) and `rca_critiques` (added by pre-baseline releases 40, 42

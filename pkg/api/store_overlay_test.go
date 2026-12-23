@@ -7177,6 +7177,15 @@ func (o *sqliteStoreOverlay) RebindIdleFleetPoolSlotIfLeaseHeld(a0 context.Conte
 	return o.base().RebindIdleFleetPoolSlotIfLeaseHeld(a0, a1, a2, a3, a4, a5)
 }
 
+func (o *sqliteStoreOverlay) RecentCompletedRCAAnalyses(a0 string, a1 int) ([]*storage.RCAAnalysis, error) {
+	if fake, ok := o.fake.(interface {
+		RecentCompletedRCAAnalyses(string, int) ([]*storage.RCAAnalysis, error)
+	}); ok {
+		return fake.RecentCompletedRCAAnalyses(a0, a1)
+	}
+	return o.base().RecentCompletedRCAAnalyses(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ReconcileExhaustedRunArchiveFailures(a0 string, a1 string, a2 int) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		ReconcileExhaustedRunArchiveFailures(string, string, int) (int64, error)
@@ -7973,6 +7982,15 @@ func (o *sqliteStoreOverlay) SampleSealedKeys(a0 context.Context, a1 storage.Sea
 		return fake.SampleSealedKeys(a0, a1)
 	}
 	return o.base().SampleSealedKeys(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) SaveAnalysisDecision(a0 storage.AnalysisDefinition, a1 int64, a2 func(json.RawMessage) string) (*storage.AnalysisDefinition, error) {
+	if fake, ok := o.fake.(interface {
+		SaveAnalysisDecision(storage.AnalysisDefinition, int64, func(json.RawMessage) string) (*storage.AnalysisDefinition, error)
+	}); ok {
+		return fake.SaveAnalysisDecision(a0, a1, a2)
+	}
+	return o.base().SaveAnalysisDecision(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) SaveAnalysisDefinition(a0 storage.AnalysisDefinition, a1 int64) (*storage.AnalysisDefinition, error) {

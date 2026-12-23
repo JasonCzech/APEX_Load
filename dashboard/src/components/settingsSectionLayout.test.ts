@@ -113,6 +113,7 @@ describe('settingsSectionLayout', () => {
       'analysis',
       'redaction',
       'analysis-policies',
+      'rca-mappings',
     ])
     expect(INTEGRATION_SETTINGS_SUBSECTIONS.map(section => section.id)).toEqual([
       'library',

@@ -36613,6 +36613,7 @@ export interface operations {
                 "falsification": string;
                 "id": string;
                 "limitations": Array<string>;
+                "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
                 "rank": number;
@@ -36648,6 +36649,19 @@ export interface operations {
                 "reason"?: string;
                 "residence_s"?: number;
                 "start"?: string;
+              }>;
+              "mapping_opportunities"?: Array<{
+                "ambiguous"?: boolean;
+                "dependency": string;
+                "entity_id"?: string;
+                "gain": number;
+                "id": string;
+                "impact"?: Array<Record<string, unknown>>;
+                "label": string;
+                "node_id"?: string;
+                "provider"?: string;
+                "target": string;
+                "type"?: string;
               }>;
               "outcome": string;
               "revision": number;
@@ -94979,6 +94993,7 @@ export interface operations {
                 "falsification": string;
                 "id": string;
                 "limitations": Array<string>;
+                "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
                 "rank": number;
@@ -95014,6 +95029,19 @@ export interface operations {
                 "reason"?: string;
                 "residence_s"?: number;
                 "start"?: string;
+              }>;
+              "mapping_opportunities"?: Array<{
+                "ambiguous"?: boolean;
+                "dependency": string;
+                "entity_id"?: string;
+                "gain": number;
+                "id": string;
+                "impact"?: Array<Record<string, unknown>>;
+                "label": string;
+                "node_id"?: string;
+                "provider"?: string;
+                "target": string;
+                "type"?: string;
               }>;
               "outcome": string;
               "revision": number;
@@ -95522,6 +95550,7 @@ export interface operations {
                 "falsification": string;
                 "id": string;
                 "limitations": Array<string>;
+                "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
                 "rank": number;
@@ -95557,6 +95586,19 @@ export interface operations {
                 "reason"?: string;
                 "residence_s"?: number;
                 "start"?: string;
+              }>;
+              "mapping_opportunities"?: Array<{
+                "ambiguous"?: boolean;
+                "dependency": string;
+                "entity_id"?: string;
+                "gain": number;
+                "id": string;
+                "impact"?: Array<Record<string, unknown>>;
+                "label": string;
+                "node_id"?: string;
+                "provider"?: string;
+                "target": string;
+                "type"?: string;
               }>;
               "outcome": string;
               "revision": number;
@@ -96077,6 +96119,7 @@ export interface operations {
                 "falsification": string;
                 "id": string;
                 "limitations": Array<string>;
+                "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
                 "rank": number;
@@ -96112,6 +96155,19 @@ export interface operations {
                 "reason"?: string;
                 "residence_s"?: number;
                 "start"?: string;
+              }>;
+              "mapping_opportunities"?: Array<{
+                "ambiguous"?: boolean;
+                "dependency": string;
+                "entity_id"?: string;
+                "gain": number;
+                "id": string;
+                "impact"?: Array<Record<string, unknown>>;
+                "label": string;
+                "node_id"?: string;
+                "provider"?: string;
+                "target": string;
+                "type"?: string;
               }>;
               "outcome": string;
               "revision": number;
@@ -175787,6 +175843,71 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleRCAMappingCandidates": {
+    parameters: {
+      "query"?: {
+        "project_id"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "analyses_read": number;
+            "analyses_unjudged"?: number;
+            "candidates": Array<{
+              "ambiguous": boolean;
+              "dependency": string;
+              "entity_id"?: string;
+              "gain": number;
+              "id": string;
+              "label": string;
+              "node_id"?: string;
+              "provider"?: string;
+              "run_count": number;
+              "runs": Array<{
+                "analysis_id": string;
+                "baseline_test_id"?: string;
+                "browser_symptoms"?: boolean;
+                "completed_at"?: (string) | null;
+                "gain": number;
+                "impact"?: Array<Record<string, unknown>>;
+                "test_id": string;
+                "test_name"?: string;
+              }>;
+              "target": string;
+              "type"?: string;
+            }>;
+            "truncated"?: boolean;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -268634,6 +268755,9 @@ export interface paths {
     "get": operations["handleGetAnalysisPolicy"];
     "put": operations["handleUpdateAnalysisPolicy"];
     "delete": operations["handleDeleteAnalysisPolicy"];
+  };
+  "/api/v1/analysis/rca-mapping-candidates": {
+    "get": operations["handleRCAMappingCandidates"];
   };
   "/api/v1/analysis/rca-mappings": {
     "get": operations["handleAnalysisDefinitions_16"];

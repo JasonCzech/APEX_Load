@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ApiError } from '../../hooks/apiClient'
+import type { RcaMappingDecision, RcaMappingDefinition } from '../../types/rca'
+import RcaMappings from './RcaMappings'
+import { rcaTestMappingCandidates } from './rcaTestFixture'
+
+const mocks = vi.hoisted(() => ({ api: { candidates: vi.fn(), list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), analyzeAgain: vi.fn() }, confirm: vi.fn() }))
+vi.mock('../../hooks/api/rcaMappingsApi', () => ({ rcaMappingsApi: mocks.api }))
+vi.mock('../ux/confirmAction', () => ({ confirmAction: mocks.confirm }))
+
+const cart: RcaMappingDefinition = { dependency: 'http:cart.shop.local', provider: 'dynatrace', entity_id: 'SERVICE-1', entity_name: 'cart-service', decision: 'rejected' }
+const decided = (id: string, revision: number, definition: RcaMappingDefinition): RcaMappingDecision => ({ id, name: id, revision, created_at: '2026-10-05T12:00:00Z', definition })
+
+const CART = 'http:cart.shop.local is cart-service (service, Dynatrace)'
+
+describe('RcaMappings', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    for (const mock of Object.values(mocks.api)) mock.mockReset().mockResolvedValue({})
+    mocks.api.candidates.mockResolvedValue(rcaTestMappingCandidates())
+    mocks.api.list.mockResolvedValue([])
+    mocks.confirm.mockReset().mockResolvedValue(true)
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  const render = (props: Partial<Parameters<typeof RcaMappings>[0]> = {}) => act(async () => { root.render(<RcaMappings projectId="p1" canEdit {...props} />) })
+  const named = (label: string) => container.querySelectorAll<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const click = (target: HTMLButtonElement) => act(async () => { target.click() })
+  const region = (label: string) => container.querySelector(`section[aria-label="${label}"]`)
+
+  it('lists what would raise confidence most first, gathering a dependency\'s matches', async () => {
+    await render()
+    const groups = Array.from(container.querySelectorAll('.rca-mapping-groups > li'))
+    expect(groups.map(g => g.querySelector('h5')!.textContent)).toEqual(['http:cart.shop.local', 'http:pay.shop.local'])
+    expect(groups[0].textContent).toContain('matches more than one component')
+    expect(groups[0].querySelectorAll('.rca-mapping-candidate')).toHaveLength(2)
+    expect(groups[0].textContent).toContain('Approving would raise Garbage collection from low to medium confidence in Checkout soak. Seen in 2 runs.')
+    expect(groups[1].textContent).not.toContain('matches more than one component')
+    expect(groups[1].textContent).toContain('shop/pay (workload)')
+    expect(groups[1].textContent).toContain('Approving would change no hypothesis. Seen in 1 run.')
+  })
+
+  it('approves a new pair, then offers the runs it changes for analysis again', async () => {
+    mocks.api.analyzeAgain.mockResolvedValue({ analysis_id: 'rca-2', state: 'queued' })
+    await render()
+    await click(named(`Approve: ${CART}`)[0])
+    expect(mocks.api.create).toHaveBeenCalledWith('p1', CART.replace('service, ', ''), { ...cart, decision: 'approved' })
+    expect(mocks.api.update).not.toHaveBeenCalled()
+    expect(mocks.api.candidates).toHaveBeenCalledTimes(2)
+    // Only the run the approval would change is offered, with its baseline.
+    const reruns = region('Runs to analyze again')!
+    expect(reruns.querySelectorAll('li')).toHaveLength(1)
+    await click(named('Analyze Checkout soak again')[0])
+    expect(mocks.api.analyzeAgain).toHaveBeenCalledWith(expect.objectContaining({ test_id: 'run-1', baseline_test_id: 'run-0' }))
+    expect(reruns.querySelector('a')!.getAttribute('href')).toBe('#/report/run-1?section=diagnostics&analysis=rca-2')
+  })
+
+  it('revises the pair\'s decision rather than adding a second', async () => {
+    const current = decided('m1', 4, cart)
+    mocks.api.list.mockResolvedValue([current])
+    await render()
+    await click(named(`Approve: ${CART}`)[0])
+    expect(mocks.api.update).toHaveBeenCalledWith('p1', current, { ...cart, decision: 'approved' })
+    expect(mocks.api.create).not.toHaveBeenCalled()
+  })
+
+  it('reports a decision another person changed, and shows what it is now', async () => {
+    const read = decided('m1', 1, cart)
+    mocks.api.list.mockResolvedValueOnce([read]).mockResolvedValue([decided('m1', 2, { ...cart, decision: 'approved' })])
+    mocks.api.update.mockRejectedValue(new ApiError('analytical definition revision conflict or resource limit', 409))
+    await render()
+    await click(named(`Approve: ${CART}`)[0])
+    const notice = container.querySelector('.ux-notice-warning')!
+    expect(notice.textContent).toContain('The decision changed since it was loaded')
+    expect(notice.textContent).toContain('it is now approved')
+    expect(region('Mapping decisions')!.textContent).toContain('Approved')
+    expect(region('Runs to analyze again')).toBeNull()
+  })
+
+  it('does not call another refusal a conflict', async () => {
+    mocks.api.create.mockRejectedValue(new ApiError('analytical definition revision conflict or resource limit', 409))
+    await render()
+    await click(named(`Reject: ${CART}`)[0])
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain('The decision was not saved')
+    expect(container.textContent).not.toContain('changed since it was loaded')
+  })
+
+  it('says when an approval hides a rejection of the same pair', async () => {
+    mocks.api.list.mockResolvedValue([decided('m1', 1, cart), decided('m2', 1, { ...cart, decision: 'approved' })])
+    await render()
+    const rows = Array.from(region('Mapping decisions')!.querySelectorAll('tbody tr'))
+    expect(rows[0].textContent).toContain('Has no effect: another decision approves this pair.')
+    expect(Array.from(rows[0].querySelectorAll('button')).map(b => b.textContent)).toEqual(['Delete'])
+    expect(Array.from(rows[1].querySelectorAll('button')).map(b => b.textContent)).toEqual(['Reject', 'Delete'])
+    await click(rows[0].querySelector('button')!)
+    expect(mocks.api.remove).toHaveBeenCalledWith('p1', expect.objectContaining({ id: 'm1', revision: 1 }))
+  })
+
+  it('keeps a decision its deletion was not confirmed for', async () => {
+    mocks.confirm.mockResolvedValue(false)
+    mocks.api.list.mockResolvedValue([decided('m1', 1, cart)])
+    await render()
+    await click(named('Delete the decision: http:cart.shop.local is cart-service (Dynatrace)')[0])
+    expect(mocks.api.remove).not.toHaveBeenCalled()
+  })
+
+  it('lets a viewer read and not write', async () => {
+    mocks.api.list.mockResolvedValue([decided('m1', 1, cart)])
+    await render({ canEdit: false })
+    expect(container.textContent).toContain('can view mappings but not decide them')
+    expect(region('Undecided mappings')!.textContent).toContain('cart-service')
+    expect(container.querySelectorAll('button')).toHaveLength(0)
+  })
+
+  it('focuses the mapping a link names, or says it was decided', async () => {
+    await render({ focusId: 'mapping-pay' })
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('http:pay.shop.local is shop/pay (workload)')
+    await render({ focusId: 'mapping-gone' })
+    expect(container.textContent).toContain('The linked mapping no longer awaits a decision.')
+  })
+
+  it('tells nothing to decide from nothing judged, off and unavailable', async () => {
+    mocks.api.candidates.mockResolvedValue({ candidates: [], analyses_read: 2, analyses_unjudged: 1 })
+    await render()
+    expect(container.textContent).toContain('No mapping awaits a decision.')
+    expect(container.textContent).toContain('1 of 2 recent analyses have undecided mappings but do not say')
+    mocks.api.candidates.mockRejectedValue(new ApiError('root-cause v2 is not enabled for this project', 409))
+    await render({ projectId: 'p2' })
+    expect(container.textContent).toContain('Root-cause analyses are off')
+    mocks.api.candidates.mockRejectedValue(new Error('offline'))
+    await render({ projectId: 'p3' })
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain('offline')
+    expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent === 'Retry')).toBe(true)
+  })
+})

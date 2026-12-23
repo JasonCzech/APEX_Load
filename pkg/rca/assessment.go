@@ -68,7 +68,7 @@ func EngineVersion() string {
 			GeneratorMetrics, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
-		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces},
+		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities},
 		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, RowWindowMinShare, RatePoolRequests, RatePoolBaselineShare, MaxRowSeriesPoints, MaxRowDetailPoints, RowWindowRoom, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
 		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct, ErrorOnsetMinFailures},
@@ -116,10 +116,13 @@ type Assessment struct {
 	Limitations []Limitation      `json:"limitations"`
 	Budget      Budget            `json:"budget"`
 
-	Detection  Detection    `json:"detection"`
-	Graph      Graph        `json:"graph"`
-	Capacity   []Capacity   `json:"capacity"`
-	LittlesLaw []LittlesLaw `json:"littles_law"`
+	Detection Detection `json:"detection"`
+	Graph     Graph     `json:"graph"`
+	// MappingOpportunities are the mappings awaiting a decision, those whose
+	// approval would raise a hypothesis's confidence most first.
+	MappingOpportunities []MappingOpportunity `json:"mapping_opportunities,omitempty"`
+	Capacity             []Capacity           `json:"capacity"`
+	LittlesLaw           []LittlesLaw         `json:"littles_law"`
 	// BrowserBaseline compares the run's browser document cohorts with the
 	// baseline run's (browser_baseline.v1); absent without document series.
 	BrowserBaseline *BrowserBaseline `json:"browser_baseline,omitempty"`
@@ -235,6 +238,9 @@ type Hypothesis struct {
 	// connected evidence, as node IDs: a transaction, the action it
 	// contains, the dependency that action calls and what lies behind it.
 	Path []string `json:"path,omitempty"`
+	// MappingOpportunityIDs name the mapping opportunities whose approval
+	// would connect the evidence, or raise Confidence.
+	MappingOpportunityIDs []string `json:"mapping_opportunity_ids,omitempty"`
 	// ConfidenceCap is set when the run's validity, not the evidence, limits
 	// Confidence.
 	ConfidenceCap *ConfidenceCap `json:"confidence_cap,omitempty"`
@@ -324,8 +330,8 @@ type AnalysisInput struct {
 
 // Analyze builds an assessment within budget: acceptance, validity, the
 // anomalies onset detection finds, the run's typed graph, the hypotheses
-// that explain the anomalies, and capacity: latency knees and Little's law
-// at broker hops. Each stage starts only within the wall-time and heap
+// that explain the anomalies, capacity (latency knees and Little's law at
+// broker hops) and what approving each mapping would do. Each stage starts only within the wall-time and heap
 // budget; a skipped stage is listed.
 func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 	if budgeter == nil {
@@ -404,6 +410,13 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 	} else {
 		out.Capacity = Capacities(input.Detection.Series, out.Detection.Levels, DefaultDetectParams)
 		out.LittlesLaw = LittlesLawChecks(input.Detection.Series, out.Detection.Levels)
+	}
+	// Last, for it judges the hypotheses again for each mapping awaiting a
+	// decision: what else the budget allows comes first.
+	if out.Detection.Status != DetectionUnavailable && out.Detection.Status != DetectionSkipped {
+		var limitations []Limitation
+		out.MappingOpportunities, limitations = mappingImpact(&out, input, changes, budgeter)
+		out.Limitations = append(out.Limitations, limitations...)
 	}
 	// Only limits that cut evidence or skipped a stage are reported; a stage
 	// that finished over time still used everything it was given.

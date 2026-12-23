@@ -1,4 +1,4 @@
-import type { RcaAnalysisResponse, RcaAssessment, ReportRootCause, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAnalysisResponse, RcaAssessment, RcaMappingCandidates, ReportRootCause, ReportRootCauseSummary } from '../../types/rca'
 
 // A completed assessment for tests: Checkout's p95 rose at 12:03:20 after the
 // cart service's CPU rose at 12:02:30, right after a load step to 20 VUsers.
@@ -106,5 +106,22 @@ export function rcaTestSummary(overrides: Partial<ReportRootCauseSummary> = {}):
     state: 'completed', presented: true, analysis_enabled: true, analysis_id: 'rca-1', revision: 2, origin: 'automatic', outcome: 'supported', validity: 'unknown',
     top_hypothesis: { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', explains: ['Checkout · p95 latency'] },
     hypothesis_count: 2, anomaly_count: 2, completed_at: '2026-10-05T12:10:05Z', ...overrides,
+  }
+}
+
+// rcaTestMappingCandidates are a project's undecided mappings: a dependency
+// whose name two services share, one of which would raise the low
+// garbage-collection hypothesis above, and one that would change nothing.
+export function rcaTestMappingCandidates(testId = 'run-1'): RcaMappingCandidates {
+  const run = { test_id: testId, test_name: 'Checkout soak', analysis_id: 'rca-1', completed_at: '2026-10-05T12:10:05Z' }
+  return {
+    analyses_read: 3,
+    candidates: [
+      { id: 'mapping-cart', dependency: 'http:cart.shop.local', target: 'entity:dynatrace:SERVICE-1', label: 'cart-service', type: 'SERVICE', provider: 'dynatrace', entity_id: 'SERVICE-1', ambiguous: true, gain: 1, run_count: 2,
+        runs: [{ ...run, baseline_test_id: 'run-0', gain: 1, impact: [{ hypothesis_id: 'hypothesis-gc', signature: 'garbage_collection', before: 'low', after: 'medium', connects: true }] },
+          { ...run, test_id: 'run-quiet', test_name: 'Quiet run', gain: 0 }] },
+      { id: 'mapping-pay', dependency: 'http:pay.shop.local', target: 'workload:shop/pay', label: 'shop/pay', type: 'workload', node_id: 'workload:shop/pay', ambiguous: false, gain: 0, run_count: 1, runs: [{ ...run, gain: 0 }] },
+      { id: 'mapping-cart-old', dependency: 'http:cart.shop.local', target: 'entity:dynatrace:SERVICE-9', label: 'cart-service', type: 'SERVICE', provider: 'dynatrace', entity_id: 'SERVICE-9', ambiguous: true, gain: 0, run_count: 2, runs: [{ ...run, gain: 0 }] },
+    ],
   }
 }

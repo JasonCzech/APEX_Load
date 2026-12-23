@@ -514,6 +514,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/analysis/rca-mapping-candidates",
+      "operationId": "handleRCAMappingCandidates",
+      "summary": "RCA Mapping Candidates",
+      "category": "Analysis",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/analysis/rca-mappings",
       "operationId": "handleAnalysisDefinitions_16",
       "summary": "Analysis Definitions",

@@ -1,0 +1,185 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/dynatrace"
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+const (
+	rcaMappingCandidatesPath = "/api/v1/analysis/rca-mapping-candidates?project_id=" + storage.DefaultProjectID
+	rcaMappingsPath          = "/api/v1/analysis/rca-mappings?project_id=" + storage.DefaultProjectID
+)
+
+func rcaMappingCandidates(t *testing.T, server *Server) RCAMappingCandidatesResponse {
+	t.Helper()
+	reply := timeslotRequest(t, server, http.MethodGet, rcaMappingCandidatesPath, nil)
+	var response RCAMappingCandidatesResponse
+	if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &response) != nil {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	return response
+}
+
+func saveRCAMapping(t *testing.T, server *Server, definition map[string]any) storage.AnalysisDefinition {
+	t.Helper()
+	reply := timeslotRequest(t, server, http.MethodPost, rcaMappingsPath, map[string]any{"name": "mapping", "definition": definition})
+	var saved storage.AnalysisDefinition
+	if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &saved) != nil {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	return saved
+}
+
+// rcaMappingServer archives a run whose cart requests slow once a service's
+// CPU rises: two provider services answer to the name its requests reach, and
+// only one of them is measured.
+func rcaMappingServer(t *testing.T) *Server {
+	t.Helper()
+	server, store := baselineTestServer(t)
+	for _, run := range []string{"rca-run", "rca-second"} {
+		record := exemplarArchiveFixture(t, server, store, run, func(i int, tx *TransactionEvent) {
+			tx.DependencyTarget = "api.shop.local"
+			tx.DurationMs = 100 + float64(i%7)
+			// The second run stays steady.
+			if i >= 200 && run == "rca-run" {
+				tx.DurationMs += 300
+			}
+		})
+		var points []analysis.MetricPoint
+		for i := range 36 {
+			value := 30 + float64(i%3)
+			if i >= 15 {
+				value += 60
+			}
+			points = append(points, analysis.MetricPoint{Source: "dt-src", MetricName: "builtin:service.cpu.time", Kind: analysis.KindGauge, Unit: "%", Quality: analysis.QualityValid,
+				TimestampUTC: exemplarFixtureStart.Add(time.Duration(i) * 10 * time.Second), Value: &value,
+				Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderDynatrace, ResolutionSeconds: 10, Statistic: "avg", EntityIDs: map[string]string{"dt.entity.service": "SERVICE-1"}}})
+		}
+		writeArchiveSidecar(t, record, "monitor_points.jsonl", points, func(m *RunArchiveManifest) {
+			m.MonitorEvidenceFile = "monitor_points.jsonl"
+			m.MonitorCoverage = []RunMonitorCoverage{{SourceID: "dt-src", Dynatrace: &dynatrace.Selection{}, Topology: []monitorprovider.Entity{
+				{ID: "SERVICE-1", Name: "api.shop.local", Type: "SERVICE"}, {ID: "SERVICE-9", Name: "api.shop.local", Type: "SERVICE"}}}}
+		})
+	}
+	t.Setenv("APEXLOAD_RCA_V2_PROJECTS", storage.DefaultProjectID)
+	return server
+}
+
+func TestRCAMappingCandidatesLeadToTheDecisionThatHelpsMost(t *testing.T) {
+	server := rcaMappingServer(t)
+	if got := rcaMappingCandidates(t, server); got.AnalysesRead != 0 || got.Candidates == nil || len(got.Candidates) != 0 {
+		t.Fatalf("before any analysis: %+v", got)
+	}
+	first := completedRCAAssessment(t, server, "rca-run", map[string]any{"baseline_test_id": "rca-second"})
+	completedRCAAssessment(t, server, "rca-second", map[string]any{})
+	pressure := rcaHypothesis(first, "resource_pressure")
+	got := rcaMappingCandidates(t, server)
+	if pressure == nil || got.AnalysesRead != 2 || len(got.Candidates) != 2 || got.Truncated || got.AnalysesUnjudged != 0 {
+		t.Fatalf("%+v %+v", pressure, got)
+	}
+	best, other := got.Candidates[0], got.Candidates[1]
+	// Validity caps the confidence at medium, before and after alike.
+	if best.EntityID != "SERVICE-1" || best.Dependency != "http:api.shop.local" || !best.Ambiguous || best.Gain != 1 || best.RunCount != 2 || other.EntityID != "SERVICE-9" || other.Gain != 0 ||
+		!slices.Equal(pressure.MappingOpportunityIDs, []string{best.ID}) {
+		t.Fatalf("%+v\n%+v\n%v", best, other, pressure.MappingOpportunityIDs)
+	}
+	run := best.Runs[0]
+	if run.TestID != "rca-run" || run.TestName == "" || run.BaselineTestID != "rca-second" || run.AnalysisID != first.AnalysisID || run.Gain != 1 || best.Runs[1].Gain != 0 ||
+		!slices.ContainsFunc(run.Impact, func(i rca.MappingImpact) bool {
+			return i.Hypothesis == pressure.ID && i.Before == rca.ConfidenceLow && i.After == rca.ConfidenceMedium && i.Connects
+		}) {
+		t.Fatalf("%+v", run)
+	}
+
+	// Rejecting one leaves the other; approving either ends the dependency's
+	// search. Neither waits for the runs to be analyzed again.
+	pair := func(entity, decision string) map[string]any {
+		return map[string]any{"dependency": best.Dependency, "provider": best.Provider, "entity_id": entity, "decision": decision}
+	}
+	rejected := saveRCAMapping(t, server, pair("SERVICE-9", rca.MappingRejected))
+	if got = rcaMappingCandidates(t, server); len(got.Candidates) != 1 || got.Candidates[0].ID != best.ID {
+		t.Fatalf("after a rejection: %+v", got)
+	}
+	saveRCAMapping(t, server, pair("SERVICE-1", rca.MappingApproved))
+	if got = rcaMappingCandidates(t, server); len(got.Candidates) != 0 || got.AnalysesRead != 2 {
+		t.Fatalf("after an approval: %+v", got)
+	}
+	// Analyzed again, the approval does what the candidate said it would.
+	again := rcaHypothesis(completedRCAAssessment(t, server, "rca-run", map[string]any{"baseline_test_id": "rca-second"}), "resource_pressure")
+	if again == nil || again.ID != pressure.ID || again.Confidence != rca.ConfidenceMedium || len(again.MappingOpportunityIDs) != 0 {
+		t.Fatalf("%+v", again)
+	}
+
+	// A pair has one decision: a second is refused, a stale revision too.
+	if reply := timeslotRequest(t, server, http.MethodPost, rcaMappingsPath, map[string]any{"name": "again", "definition": pair("SERVICE-9", rca.MappingApproved)}); reply.Code != http.StatusConflict || !strings.Contains(reply.Body.String(), rejected.ID) {
+		t.Fatalf("a second decision: %d %s", reply.Code, reply.Body.String())
+	}
+	item := strings.Replace(rcaMappingsPath, "?", "/"+rejected.ID+"?", 1)
+	if reply := timeslotRequest(t, server, http.MethodPut, item, map[string]any{"name": "mapping", "revision": 7, "definition": pair("SERVICE-9", rca.MappingApproved)}); reply.Code != http.StatusConflict || !strings.Contains(reply.Body.String(), "revision conflict") {
+		t.Fatalf("a stale revision: %d %s", reply.Code, reply.Body.String())
+	}
+	if reply := timeslotRequest(t, server, http.MethodPut, item, map[string]any{"name": "mapping", "revision": 1, "definition": pair("SERVICE-9", rca.MappingApproved)}); reply.Code != http.StatusOK {
+		t.Fatalf("a revision: %d %s", reply.Code, reply.Body.String())
+	}
+
+	t.Setenv("APEXLOAD_RCA_V2_PROJECTS", "")
+	if reply := timeslotRequest(t, server, http.MethodGet, rcaMappingCandidatesPath, nil); reply.Code != http.StatusConflict {
+		t.Fatalf("gate off: %d", reply.Code)
+	}
+}
+
+// An analysis made before opportunities were judged says it has undecided
+// mappings, not that none matters.
+func TestRCAMappingCandidatesCountUnjudgedAnalyses(t *testing.T) {
+	server := rcaMappingServer(t)
+	store := server.store.(*storage.SQLiteStore)
+	now := time.Now().UTC()
+	created, _, err := store.CreateRCAAnalysis(storage.DefaultProjectID, "rca-run", strings.Repeat("a", 64), []byte(`{}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimRCAAnalysis("w", now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.CompleteRCAAnalysisFenced(created.ID, "w", storage.RCAStateCompleted, []byte(`{"assessment":{"limitations":[{"code":"graph_unapproved_mappings","detail":"2 dependencies"}]}}`), now, "", "", 0); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if got := rcaMappingCandidates(t, server); got.AnalysesRead != 1 || got.AnalysesUnjudged != 1 || len(got.Candidates) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestRCAMappingViewersReadAndEditorsDecide(t *testing.T) {
+	for route, viewer := range map[string]bool{
+		"GET " + rcaMappingCandidatesPath: true, "GET " + rcaMappingsPath: true, "POST " + rcaMappingsPath: false,
+		"PUT " + strings.Replace(rcaMappingsPath, "?", "/m?", 1): false, "DELETE " + strings.Replace(rcaMappingsPath, "?", "/m?", 1): false,
+	} {
+		method, path, _ := strings.Cut(route, " ")
+		requirement, ok := accessRequirementForRequest(httptest.NewRequest(method, path, nil))
+		if !ok || slices.Contains(requirement.ProjectRoles, RoleViewer) != viewer || !slices.Contains(requirement.ProjectRoles, RoleEditor) {
+			t.Errorf("%s: %v %+v", route, ok, requirement)
+		}
+	}
+}
+
+func TestRCATrimCutsOpportunitiesBeforeTheGraph(t *testing.T) {
+	stored := []rca.Hypothesis{{ID: "h", MappingOpportunityIDs: []string{"a", "b"}}}
+	a := &rca.Assessment{Hypotheses: slices.Clone(stored), MappingOpportunities: []rca.MappingOpportunity{{ID: "a", Gain: 2}, {ID: "b", Gain: 1}}, Graph: rca.Graph{Edges: []rca.GraphEdge{{ID: "e"}}}}
+	if !trimRCAAssessment(a, func() bool { return len(a.MappingOpportunities) <= 1 }) || len(a.Graph.Edges) != 1 || a.MappingOpportunities[0].ID != "a" || !slices.Equal(a.Hypotheses[0].MappingOpportunityIDs, []string{"a"}) {
+		t.Fatalf("%+v", a)
+	}
+	if len(stored[0].MappingOpportunityIDs) != 2 || stored[0].MappingOpportunityIDs[1] != "b" {
+		t.Fatalf("the stored assessment changed: %+v", stored)
+	}
+}

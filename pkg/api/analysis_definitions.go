@@ -46,6 +46,11 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 		writeError(w, 503, "analysis definitions unavailable")
 		return
 	}
+	if kind == storage.AnalysisDefinitionKindRCAMapping {
+		// An approval would hide a rejection of the same pair, so a pair has
+		// one decision.
+		store = storage.OneDecisionPerSubject(store, rcaMappingSubject)
+	}
 	id := r.PathValue("id")
 	if r.Method == http.MethodGet {
 		if id != "" {
@@ -207,6 +212,10 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	saved, err := store.SaveAnalysisDefinition(in, in.Revision)
+	if errors.Is(err, storage.ErrAnalysisDecisionExists) {
+		writeError(w, 409, err.Error()+"; update that decision instead")
+		return
+	}
 	if err != nil {
 		writeError(w, 409, "analytical definition revision conflict or resource limit")
 		return

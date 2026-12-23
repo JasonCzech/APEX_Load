@@ -983,3 +983,47 @@ async def test_support_tools_expose_only_caller_routes_and_scope_default_project
         await run_endpoint_tool(tool("support_request_create"), payload=custom, confirm=True, client=client)
         sent = json.loads(seen[-1].content)
         assert sent.get("project_id", "") == ""
+
+
+@pytest.mark.asyncio
+async def test_rca_mapping_tools_reach_their_routes_and_gate_decisions() -> None:
+    seen: list[tuple[str, str, str]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.url.query.decode()))
+        return httpx.Response(200, json={"ok": True})
+
+    client = APEXLoadClient(
+        APEXLoadClientConfig(base_url="http://storm.test/api/v1", default_project_id="p1"),
+        transport=httpx.MockTransport(handler),
+    )
+    definition = {"dependency": "http:api.shop.local", "node_id": "workload:shop/api", "decision": "approved"}
+    for name, kwargs in [
+        ("rca_mapping_create", {"payload": {"name": "api", "definition": definition}}),
+        ("rca_mapping_update", {"path_params": {"id": "m1"}, "payload": {"name": "api", "revision": 1, "definition": definition}}),
+        ("rca_mapping_delete", {"path_params": {"id": "m1"}, "query": {"revision": 2}, "confirm": True}),
+    ]:
+        refused = json.loads(await run_endpoint_tool(tool(name), client=client, **kwargs))
+        assert refused["ok"] is False and seen == [], name
+
+    for name, kwargs in [
+        ("rca_mapping_candidates", {}),
+        ("rca_mapping_list", {"query": {"limit": 100}}),
+        ("rca_mapping_get", {"path_params": {"id": "m1"}}),
+        ("rca_mapping_create", {"payload": {"name": "api", "definition": definition}, "confirm": True}),
+        ("rca_mapping_update", {"path_params": {"id": "m1"}, "payload": {"name": "api", "revision": 1, "definition": definition}, "confirm": True}),
+        ("rca_mapping_delete", {"path_params": {"id": "m1"}, "query": {"revision": 2}, "confirm": True, "reason": "made by mistake"}),
+    ]:
+        result = json.loads(await run_endpoint_tool(tool(name), client=client, **kwargs))
+        assert result["ok"] is True, name
+
+    assert [(method, path) for method, path, _ in seen] == [
+        ("GET", "/api/v1/analysis/rca-mapping-candidates"),
+        ("GET", "/api/v1/analysis/rca-mappings"),
+        ("GET", "/api/v1/analysis/rca-mappings/m1"),
+        ("POST", "/api/v1/analysis/rca-mappings"),
+        ("PUT", "/api/v1/analysis/rca-mappings/m1"),
+        ("DELETE", "/api/v1/analysis/rca-mappings/m1"),
+    ]
+    assert all("project_id=p1" in query for _, _, query in seen)
+    assert "revision=2" in seen[-1][2]
