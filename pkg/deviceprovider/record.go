@@ -20,6 +20,10 @@ import (
 // avoids those words; the record holds no credential.
 const EvidenceKey = protocol.DeviceObserverEvidenceKey
 
+// VideoCleanUpPrefix begins every VideoCleanUp of a session record; the run
+// report puts those notes before a device's other ones.
+const VideoCleanUpPrefix = "video lost, clean-up needed on the iPad: "
+
 // maxFieldRunes and maxLabelRunes bound the strings a server reports, which
 // a run report shows and keys results by.
 const (

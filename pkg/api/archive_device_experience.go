@@ -234,9 +234,9 @@ type DeviceExperienceEvidence struct {
 	// Unavailable says why the evidence is not known (none was kept for
 	// the run, or its index could not be read).
 	Unavailable string `json:"unavailable,omitempty"`
-	// VideoNotes say, for an iPad on its own Appium server, how many screen
-	// recordings it took, why it was not recorded, and that a lost recording
-	// may still be on it.
+	// VideoNotes say, for an iPad on its own Appium server, that a lost
+	// recording may still be on it (and then how many it took), and why it
+	// was not recorded or no longer.
 	VideoNotes []string `json:"video_notes,omitempty"`
 }
 
@@ -1697,28 +1697,36 @@ func deviceExperienceEvidenceFor(sessions []protocol.DeviceEvidenceSession, note
 }
 
 // deviceExperienceVideoNotes are a device's DeviceExperienceEvidence
-// VideoNotes, each text once, from its sessions' records.
+// VideoNotes, each text once, from its sessions' records: the clean-ups
+// first, then the recordings taken (to compare with what is found on the
+// iPad), then why a session was not recorded, or not to its end.
 func deviceExperienceVideoNotes(sessions []protocol.DeviceEvidenceSession) []string {
 	var recordings int64
-	var notes []string
+	var cleanUps, reasons []string
 	for _, session := range sessions {
 		record, ok := deviceprovider.RecordFromEvidence(session.Record)
 		if !ok || !strings.EqualFold(record.Platform, "ios") {
 			continue
 		}
 		recordings += int64(record.VideoRecordings)
-		if text := record.VideoCleanUp; text != "" && !slices.Contains(notes, text) {
-			notes = append(notes, text)
+		if text := record.VideoCleanUp; text != "" && !slices.Contains(cleanUps, text) {
+			cleanUps = append(cleanUps, text)
 		}
-		if text := record.VideoUnavailable; text != "" && !slices.Contains(notes, "no video: "+text) {
-			notes = append(notes, "no video: "+text)
+		if record.VideoUnavailable == "" {
+			continue
+		}
+		text := "no video: " + record.VideoUnavailable
+		if record.VideoRecordings > 0 {
+			text = "video ended early: " + record.VideoUnavailable
+		}
+		if !slices.Contains(reasons, text) {
+			reasons = append(reasons, text)
 		}
 	}
-	if recordings > 0 {
-		taken := reportCountNoun(recordings, "screen recording was taken on it", "screen recordings were taken on it")
-		notes = slices.Insert(notes, 0, taken)
+	if len(cleanUps) > 0 && recordings > 0 {
+		cleanUps = append(cleanUps, reportCountNoun(recordings, "screen recording was taken on it", "screen recordings were taken on it"))
 	}
-	return notes
+	return append(cleanUps, reasons...)
 }
 
 // deviceExperienceFilesText is a device's kept videos and logs by name, as

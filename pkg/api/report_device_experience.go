@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -255,6 +256,14 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		}
 		later = append(later, fmt.Sprintf("The device metrics count %s on %s that no step named (found after a last step or between sessions); %s, so no row includes them.", deviceExperienceCrashText(remainder.Crashes, remainder.NotResponding), remainder.DeviceLabel, who))
 	}
+	// A file left on an iPad goes before every device's other notes.
+	for _, device := range experience.Devices {
+		for _, note := range device.Evidence.VideoNotes {
+			if strings.HasPrefix(note, deviceprovider.VideoCleanUpPrefix) {
+				later = append(later, device.Name+": "+note+".")
+			}
+		}
+	}
 	linkBase := strings.TrimSpace(report.DeviceArtifactLinks)
 
 	// Devices and their outcomes.
@@ -346,7 +355,9 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 			later = append(later, fmt.Sprintf("%s: the VUser's parallel branches drove other devices at the same time (%s); the row's counts include their steps.", device.Name, strings.Join(device.ParallelLabels, ", ")))
 		}
 		for _, note := range device.Evidence.VideoNotes {
-			later = append(later, device.Name+": "+note+".")
+			if !strings.HasPrefix(note, deviceprovider.VideoCleanUpPrefix) {
+				later = append(later, device.Name+": "+note+".")
+			}
 		}
 		if device.CrashesFromMetrics+device.NotRespondingFromMetrics > 0 {
 			later = append(later, fmt.Sprintf("%s: %s no step named (found after its last step or between sessions) %s counted from the device metrics.", device.Name, deviceExperienceCrashText(device.CrashesFromMetrics, device.NotRespondingFromMetrics), pluralVerb(device.CrashesFromMetrics+device.NotRespondingFromMetrics)))

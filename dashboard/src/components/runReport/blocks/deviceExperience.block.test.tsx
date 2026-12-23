@@ -134,17 +134,18 @@ describe('device experience block', () => {
       ...experience,
       timings_omitted_runs: 3,
       charts_omitted: 1,
-      devices: [{ ...experience.devices[0], parallel_labels: ['Pixel 7'], crashes: 2, crashes_from_metrics: 1, evidence: { videos: 1, screenshots: 0, logs: 0, files: [{ name: 'device_video_a_00001.mp4', kind: 'device_video' }], files_omitted: 2, video_notes: ['2 screen recordings were taken on it', 'video lost, clean-up needed on the iPad: the recording was not found on it'] } }],
+      devices: [{ ...experience.devices[0], parallel_labels: ['Pixel 7'], crashes: 2, crashes_from_metrics: 1, evidence: { videos: 1, screenshots: 0, logs: 0, files: [{ name: 'device_video_a_00001.mp4', kind: 'device_video' }], files_omitted: 2, video_notes: ['no video: the tunnel is gone'] } }, { ...experience.devices[1], evidence: { videos: 0, screenshots: 0, logs: 0, video_notes: ['video lost, clean-up needed on the iPad: the recording was not found on it', '2 screen recordings were taken on it'] } }],
       unattributed_crashes: [{ device_label: 'Pixel 6', not_responding: 2 }],
     })
     expect(notes).toEqual([
       '3 runs of device and step rows past the report\'s 512 are not timed.',
       'Charts are drawn for the first 20 devices to report a UI time in the run; 1 more device has no chart.',
       'The device metrics count 2 not-responding events on Pixel 6 that no step named (found after a last step or between sessions); several devices used it, so no row includes them.',
+      `${experience.devices[1].name}: video lost, clean-up needed on the iPad: the recording was not found on it.`,
       'Pixel 8: the VUser\'s parallel branches drove other devices at the same time (Pixel 7); the row\'s counts include their steps.',
-      'Pixel 8: 2 screen recordings were taken on it.',
-      'Pixel 8: video lost, clean-up needed on the iPad: the recording was not found on it.',
+      'Pixel 8: no video: the tunnel is gone.',
       'Pixel 8: 1 crash no step named (found after its last step or between sessions) is counted from the device metrics.',
+      `${experience.devices[1].name}: 2 screen recordings were taken on it.`,
     ])
     const files = deviceExperienceTables({ ...experience, devices: [{ ...experience.devices[0], evidence: { videos: 1, screenshots: 0, logs: 1, files: [{ name: 'device_video_a_00001.mp4', kind: 'device_video' }, { name: 'device_log_a_00001.txt', kind: 'device_log' }], files_omitted: 2 } }, experience.devices[1]] }, 'UTC').files
     expect(files.caption).toBe('Evidence files')

@@ -234,13 +234,17 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
   }
 }
 
+/** How a video note about a recording left on an iPad begins (deviceprovider.VideoCleanUpPrefix). */
+const VIDEO_CLEAN_UP = 'video lost, clean-up needed on the iPad: '
+
 const isAre = (n: number) => n === 1 ? 'is' : 'are'
 
 /**
  * The section's notes, word for word and in its order (the card's scope
  * already says it covers the whole run): what the section leaves out first,
- * then the crash remainders and the per-device notes, which grow with the
- * devices, so a block's note bound cuts those.
+ * then the crash remainders, the recordings left on an iPad and the other
+ * per-device notes, which grow with the devices, so a block's note bound
+ * cuts those.
  */
 export function deviceExperienceNotes(experience: RunArchiveDeviceExperience): string[] {
   const notes: string[] = [...(experience.device_notes ?? []), ...(experience.app_warnings ?? []), ...(experience.availability_notes ?? []), ...(experience.timing_notes ?? [])]
@@ -254,9 +258,12 @@ export function deviceExperienceNotes(experience: RunArchiveDeviceExperience): s
     notes.push(`The device metrics count ${crashText(remainder.crashes, remainder.not_responding)} on ${remainder.device_label} that no step named (found after a last step or between sessions); ${who}, so no row includes them.`)
   }
   for (const device of experience.devices ?? []) {
+    for (const note of device.evidence?.video_notes ?? []) if (note.startsWith(VIDEO_CLEAN_UP)) notes.push(`${device.name}: ${note}.`)
+  }
+  for (const device of experience.devices ?? []) {
     if (device.other_labels?.length) notes.push(`${device.name}: the VUser's session was renewed on another device (${device.other_labels.join(', ')}); the row describes its latest session.`)
     if (device.parallel_labels?.length) notes.push(`${device.name}: the VUser's parallel branches drove other devices at the same time (${device.parallel_labels.join(', ')}); the row's counts include their steps.`)
-    for (const note of device.evidence?.video_notes ?? []) notes.push(`${device.name}: ${note}.`)
+    for (const note of device.evidence?.video_notes ?? []) if (!note.startsWith(VIDEO_CLEAN_UP)) notes.push(`${device.name}: ${note}.`)
     const fromMetrics = (device.crashes_from_metrics ?? 0) + (device.not_responding_from_metrics ?? 0)
     if (fromMetrics > 0) notes.push(`${device.name}: ${crashText(device.crashes_from_metrics, device.not_responding_from_metrics)} no step named (found after its last step or between sessions) ${isAre(fromMetrics)} counted from the device metrics.`)
   }

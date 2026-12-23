@@ -93,6 +93,11 @@ function omissionNotes(report: RunArchiveReport, evidence: DeviceEvidenceList | 
   return notes
 }
 
+/** The video notes of a lane's VUser over all its sessions: the lane's own session is only the latest. */
+function laneVideoNotes(lane: DeviceLane, report: RunArchiveReport): readonly string[] | undefined {
+  return report.device_experience?.devices?.find(device => device.group === lane.group && device.vuser_id === lane.vuserId)?.evidence?.video_notes
+}
+
 interface Props {
   testId: string
   test: TestSummary
@@ -348,6 +353,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
             key={lane.id}
             lane={lane}
             state={steps[lane.id] ?? (lane.sessionKey ? IDLE : EMPTY)}
+            videoNotes={laneVideoNotes(lane, report)}
             points={windowPoints}
             from={laneWindow.from}
             to={laneWindow.to}

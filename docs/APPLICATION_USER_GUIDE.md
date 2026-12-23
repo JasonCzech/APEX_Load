@@ -1567,6 +1567,11 @@ built-in 2-second target below also needs generators that advertise
   launch measured with **appium_launch_app** is always timed. **appium_activate_app**
   with `params.ready` follows the rule above: when the app is already in front and shows
   that element, the step is not timed. Use **appium_launch_app** to measure launches.
+- **The time ends when the next screen appears, not when its animation is over.** iOS slides
+  a new screen in for about half a second, and its elements can be found from the start of
+  the slide. On a simulator, compared with the screen video, the picture began to change up
+  to 0.1 seconds before the time that APEX reports, and the slide ended about 0.4 seconds
+  after it.
 - **The first look can come late.** When the first look after the command already finds
   the element, the step's detail says so: the screen may have come sooner than the UI
   time says. The timing's resolution tells by how much at most.
@@ -1880,14 +1885,17 @@ video of each device session in the run archive.
   device session is still closed, but sessions lost earlier in the run are
   not retried.
 - **An iPad on your own Appium server.** Apple's own screen recorder records it, at 10
-  frames a second. The Mac does not need ffmpeg. A real iPad needs iPadOS 18 or newer and
-  a root tunnel on its Mac: see **Video of a held iPad** under [Held iPads](#held-ipads).
+  frames a second. The Mac does not need ffmpeg. A real iPad needs iPadOS 18 or newer, a
+  current XCUITest driver and a root tunnel on its Mac: see **Video of a held iPad** under
+  [Held iPads](#held-ipads).
   Without them the steps run as usual, and the session says why it has no video. At the
   end of a run, also a run that is stopped hard, APEX takes up to 15 seconds more to stop
   the recording, so that the iPad does not go on recording. A step's place in the video
   can be off by half the time that the start of the recording took, plus one frame. That
   was about 0.2 seconds on a simulator. The first start on a real iPad can take longer.
-  The session list gives the value for each segment.
+  The session list gives the value for each segment. A step is never cut, and the iPad's
+  recorder has no limit of its own. So a step longer than about 3 minutes with a screen
+  that moves all the time can lose its whole clip as too large.
 - **Everything on the screen is recorded.** That includes notifications and what you type
   by hand, for example when you sign in. APEX cannot recognize a secret that it did not
   type itself. Use synthetic data and a test account.
@@ -2352,29 +2360,38 @@ settings (see **Device video and screenshots** under
 a real one. A simulator needs none of the steps below.
 
 1. The iPad needs iPadOS 18 or newer.
-2. The Mac needs a tunnel to the iPad, made with administrator rights. Connect the iPads,
+2. The Mac needs Appium's XCUITest driver 11.8.1 or newer (checked with 12.22.8).
+   `appium driver list --installed` shows its version, and `appium driver update xcuitest`
+   updates it.
+3. The Mac needs a tunnel to the iPad, made with administrator rights. Connect the iPads,
    open a second Terminal window on the Mac and run
    `sudo appium driver run xcuitest tunnel-creation`. Leave it running for the whole run.
    Start it before the run: Appium looks for it once in each session.
-3. Do not start Appium with an option that allows the feature `xctest_screen_record`,
+4. Do not start Appium with an option that allows the feature `xctest_screen_record`,
    although Appium's own message proposes it. With it Appium also records without the
    tunnel, but then it leaves every recording on the iPad and says so only in its own log.
    APEX cannot see that.
-4. Use synthetic data and a test account. The video shows everything on the screen, also
+5. Use synthetic data and a test account. The video shows everything on the screen, also
    notifications and the sign-in screen while you sign in by hand.
 
 - **It may slow the iPad.** Nobody has compared step times with and without video on a real
   iPad yet. Do that on yours before you trust times that were measured with video on, and
   never compare a run with video with one without.
-- **No video.** When the tunnel is missing or the iPadOS version is too old, APEX asks once
-  in each session and then goes on without video. The run report says why.
+- **No video.** When the tunnel is missing, or the iPadOS version or the driver is too old,
+  APEX asks once in each session and then goes on without video. The iPad's lane in the run
+  report's **Device** area says why, after `no video:`. When the video stops during a
+  session, for example because the tunnel is gone, it says `video ended early:` and why. The
+  clips from before that are kept.
 - **"Video lost, clean-up needed on the iPad".** A recording could not be stopped or
-  fetched, for example because the tunnel or WebDriverAgent stopped. The recording may
-  still be on the iPad, where it takes space and shows what was on the screen. The report
-  names the reason, and the session says how many recordings it took. With the tunnel
-  running and no test on the iPad, `appium driver run xcuitest cleanup-videos -- --udid`
-  followed by the udid deletes the recordings that Xcode's test tools left on that iPad,
-  not only those of APEX. Add `--dry-run` to see them first.
+  fetched, for example because the tunnel or WebDriverAgent stopped, or because the
+  session ended: iOS then ends the recording too. A crash of the app does not end it. The
+  recording may still be on the iPad, where it takes space and shows what was on the screen.
+  The lane names the reason and how many recordings the run took on that iPad. With the
+  tunnel running and no test on the iPad,
+  `appium driver run xcuitest cleanup-videos -- --udid` followed by the udid deletes every
+  file that Xcode's test tools keep on that iPad, also recordings and screenshots of other
+  people's UI tests. `--dry-run` lists only their ids, not what they are, so ask anyone else
+  who tests on that iPad first.
 - **A recording from an earlier run** that still runs is stopped and thrown away before the
   first new one starts.
 

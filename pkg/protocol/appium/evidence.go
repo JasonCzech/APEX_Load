@@ -523,8 +523,10 @@ func (a *Appium) startSegment(ctx context.Context) {
 		return
 	}
 	if e.ios != nil {
-		if ctx.Err() != nil {
-			// The commands below go on for a moment after ctx.
+		// The commands below go on for a moment after ctx. A clip still held
+		// is an iPad that tidyRecorder could not settle: it asks again when
+		// its next try is due.
+		if ctx.Err() != nil || e.ios.held != nil {
 			return
 		}
 		if !e.ios.settled {
@@ -535,7 +537,7 @@ func (a *Appium) startSegment(ctx context.Context) {
 				a.startFailed(ctx, err)
 				return
 			}
-			if !e.recordingWanted() {
+			if ctx.Err() != nil || !e.recordingWanted() {
 				return
 			}
 		}
@@ -915,6 +917,9 @@ func (a *Appium) beforeStep(ctx context.Context, action *protocol.Action) time.D
 	a.noticeVideoStopped(ctx)
 	if e.share.KeptDespite() == "" && (e.pixelsKept() || e.keepPixelsAfterSecret) && e.secretInAction(action) {
 		a.withholdPixels(ctx, protocol.DevicePixelsWithheldSecret, true)
+	}
+	if !shed {
+		a.settleBeforeSecret(ctx, action)
 	}
 	if e.segmentDue(time.Now()) {
 		// A shed step pulls the segment it cut but starts no new one.
@@ -1385,7 +1390,9 @@ func wakeEvidenceLoop(nudge chan struct{}) {
 }
 
 // guardedEvidenceRound runs one round of the loop with the session held; a
-// panic stops the loop, never the generator.
+// panic stops the loop, never the generator. On an iPad the run's hard stop
+// ends the round's commands after recorderGrace: the engine waits for the
+// session before it ends the loop.
 func (a *Appium) guardedEvidenceRound(ctx context.Context, e *deviceEvidence) (artifacts []protocol.DeviceArtifact, handoff protocol.DeviceArtifactHandoff, ok bool) {
 	defer a.busy.Unlock()
 	defer func() {
@@ -1397,6 +1404,16 @@ func (a *Appium) guardedEvidenceRound(ctx context.Context, e *deviceEvidence) (a
 		return nil, nil, true
 	}
 	e.touchScratch(time.Now())
+	if e.ios != nil && a.runHardStop != nil {
+		round, cancel := context.WithCancel(ctx)
+		defer cancel()
+		if a.runHardStop.Err() != nil {
+			cancel()
+		}
+		stop := context.AfterFunc(a.runHardStop, cancel)
+		defer stop()
+		ctx = round
+	}
 	if a.sessionReady() {
 		a.noticeWithheld(ctx)
 		a.noticeVideoStopped(ctx)

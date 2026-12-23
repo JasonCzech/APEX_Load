@@ -3278,7 +3278,7 @@ export interface DeviceExperienceEvidence {
   files?: { name: string; kind: string }[]
   files_omitted?: number
   unavailable?: string
-  /** For an iPad on its own Appium server: its screen recordings, and what went wrong with them. */
+  /** For an iPad on its own Appium server: what went wrong with its screen recordings. */
   video_notes?: string[]
 }
 

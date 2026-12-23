@@ -130,6 +130,25 @@ describe('DeviceExperienceArea', () => {
     expect(old).not.toMatch(/simulator|not confirmed|iPadOS|hot/)
   })
 
+  it('says in the lane why an iPad has no video, and that an earlier session left a recording on it', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    const cleanUp = 'video lost, clean-up needed on the iPad: WebDriverAgent stopped while the iPad was recording'
+    // The report's session is the VUser's latest; the clean-up is an earlier one's.
+    const session = { ...report.device_sessions![0], platform: 'iOS', video_recordings: 1 }
+    const device = { group: 'Mobile', vuser_id: 1, evidence: { videos: 0, screenshots: 0, logs: 0 } }
+    const notes = async (...devices: object[]) => {
+      await renderArea({ device_sessions: [session], device_experience: { devices } } as unknown as RunArchiveReport)
+      return Array.from(container.querySelectorAll('[data-testid="device-lane"]')).map(lane => Array.from(lane.querySelectorAll('.run-report-lane-label [role="note"]')).map(note => note.textContent))
+    }
+    const missing = 'no video: video of a held iPad needs the root tunnel'
+    expect(await notes({ ...device, evidence: { ...device.evidence, video_notes: [missing] } })).toEqual([[missing], []])
+    expect(await notes(
+      { ...device, vuser_id: 2, evidence: { ...device.evidence, video_notes: [missing] } },
+      { ...device, evidence: { ...device.evidence, video_notes: [cleanUp, '3 screen recordings were taken on it'] } },
+    )).toEqual([[cleanUp, '3 screen recordings were taken on it'], []])
+    expect(await notes(device)).toEqual([[], []])
+  })
+
   it('names a step whose screen was already there as not timed', async () => {
     api.sessions.mockResolvedValue(evidence(true))
     api.steps.mockResolvedValue({ ...steps, steps: [{ event_id: 'e3', name: 'open list', started_at: iso(1000), duration_ms: 410, settle: 'ready', ready_before_tap: true, recording, step: 1, success: true }] })

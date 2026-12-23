@@ -1090,26 +1090,42 @@ func TestDeviceExperienceNoStepAndLongFailure(t *testing.T) {
 	}
 }
 
-// An iPad's recordings are counted over its sessions, and each problem is
-// said once; an Android device has no such notes.
+// Each problem with an iPad's video is said once, a clean-up first, with the
+// recordings its sessions took. A session that recorded something is not
+// said to have no video. A healthy iPad and an Android device have no notes.
 func TestDeviceExperienceVideoNotes(t *testing.T) {
 	record := func(platform string, count int, cleanUp, unavailable string) map[string]any {
 		return deviceprovider.SessionRecord{Provider: deviceprovider.Local, Platform: platform, VideoRecordings: count, VideoCleanUp: cleanUp, VideoUnavailable: unavailable}.Evidence()
 	}
-	lost := "video lost, clean-up needed on the iPad: the recording was not found on it"
-	sessions := []protocol.DeviceEvidenceSession{{Record: record("iOS", 2, lost, "")}, {Record: record("iOS", 1, lost, "the tunnel is gone")}, {}}
-	evidence := deviceExperienceEvidenceFor(sessions, "")
-	if want := []string{"3 screen recordings were taken on it", lost, "no video: the tunnel is gone"}; !slices.Equal(evidence.VideoNotes, want) {
-		t.Fatalf("notes %q, want %q", evidence.VideoNotes, want)
-	}
-	if notes := deviceExperienceEvidenceFor([]protocol.DeviceEvidenceSession{{Record: record("Android", 0, "", "the screen recorder would not start")}}, "").VideoNotes; notes != nil {
-		t.Fatalf("Android notes %q", notes)
-	}
-	view := buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: &RunArchiveDeviceExperience{Devices: []DeviceExperienceDevice{{Name: "Store iPad", Started: true, Steps: 1, Evidence: evidence}}}})
-	for _, want := range []string{"Store iPad: 3 screen recordings were taken on it.", "Store iPad: " + lost + "."} {
-		if !slices.Contains(view.Notes, want) {
-			t.Errorf("the report's notes %q lack %q", view.Notes, want)
+	const lost = "video lost, clean-up needed on the iPad: the recording was not found on it"
+	const taken = "3 screen recordings were taken on it"
+	for name, tc := range map[string]struct {
+		records []map[string]any
+		want    []string
+	}{
+		"a clean-up": {[]map[string]any{record("iOS", 0, "", "no tunnel"), record("iOS", 2, lost, ""), record("iOS", 1, lost, "the tunnel is gone"), record("iOS", 0, "", "no tunnel"), nil},
+			[]string{lost, taken, "no video: no tunnel", "video ended early: the tunnel is gone"}},
+		"it ended early":       {[]map[string]any{record("iOS", 2, "", "the tunnel is gone")}, []string{"video ended early: the tunnel is gone"}},
+		"nothing was recorded": {[]map[string]any{record("iOS", 0, "", "no tunnel")}, []string{"no video: no tunnel"}},
+		"a healthy iPad":       {[]map[string]any{record("iOS", 9, "", "")}, nil},
+		"an Android device":    {[]map[string]any{record("Android", 0, "", "the screen recorder would not start")}, nil},
+	} {
+		var sessions []protocol.DeviceEvidenceSession
+		for _, fields := range tc.records {
+			sessions = append(sessions, protocol.DeviceEvidenceSession{Record: fields})
 		}
+		if got := deviceExperienceEvidenceFor(sessions, "").VideoNotes; !slices.Equal(got, tc.want) {
+			t.Errorf("%s: notes %q, want %q", name, got, tc.want)
+		}
+	}
+	// A clean-up goes before every device's other notes.
+	view := buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: &RunArchiveDeviceExperience{Devices: []DeviceExperienceDevice{
+		{Name: "First iPad", Started: true, Steps: 1, ParallelLabels: []string{"iPad mini"}, Evidence: DeviceExperienceEvidence{VideoNotes: []string{"no video: no tunnel"}}},
+		{Name: "Store iPad", Started: true, Steps: 1, Evidence: DeviceExperienceEvidence{VideoNotes: []string{lost, taken}}},
+	}}})
+	want := []string{"Store iPad: " + lost + ".", "First iPad: the VUser's parallel branches drove other devices at the same time (iPad mini); the row's counts include their steps.", "First iPad: no video: no tunnel.", "Store iPad: " + taken + "."}
+	if got := view.Notes[len(view.Notes)-len(want):]; !slices.Equal(got, want) {
+		t.Errorf("the report's notes end with %q, want %q", got, want)
 	}
 }
 
