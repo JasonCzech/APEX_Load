@@ -2311,9 +2311,8 @@ describe('ProtocolAssetImport', () => {
     const deviceB = new File(['{"log":{"entries":[]}}'], 'device-b.har', { type: 'application/json' })
     const notHAR = new File(['x'], 'notes.txt', { type: 'text/plain' })
     await pick(container.querySelector('input[type="file"]') as HTMLInputElement, [file])
-    const mergeInput = container.querySelector('input[aria-label="More HAR captures to merge"]') as HTMLInputElement | null
-    expect(mergeInput?.multiple).toBe(true)
-    if (!mergeInput) return
+    const mergeInput = container.querySelector('input[aria-label="More HAR captures to merge"]') as HTMLInputElement
+    expect(mergeInput.multiple).toBe(true)
     await pick(mergeInput, [deviceA, deviceB])
     await pick(mergeInput, [notHAR])
     expect(container.textContent).toContain('notes.txt is not a supported')
