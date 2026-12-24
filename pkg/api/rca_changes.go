@@ -210,7 +210,9 @@ func addLoadPlan(add func(kind, scope, subject, before, after string), before, a
 		return []any{g.TargetAverageTPS, g.MinVUsers, g.MaxVUsers}
 	}
 	named(run, "goal", goal(before.GoalConfig), goal(after.GoalConfig))
-	named(run, "generator placement", loadPlacement(before.Assignment), loadPlacement(after.Assignment))
+	for _, scope := range movedPlacements(before.Assignment, after.Assignment, was, is) {
+		add(rca.ChangeWorkload, scope, "generator placement", "", "")
+	}
 	for _, name := range slices.Sorted(maps.Keys(was)) {
 		a, b := was[name], is[name]
 		if _, both := is[name]; !both {
@@ -218,7 +220,6 @@ func addLoadPlan(add func(kind, scope, subject, before, after string), before, a
 		}
 		workload(name, "start offset", plainDuration(a.StartOffset), plainDuration(b.StartOffset))
 		workload(name, "initialization", a.Initialization, b.Initialization)
-		named(name, "generator placement", groupPlacement(a, before.Assignment), groupPlacement(b, after.Assignment))
 		// Stages say how many VUsers ran and for how long.
 		if len(a.Stages) > 0 || len(b.Stages) > 0 {
 			named(name, "load stages", plainStages(a.Stages), plainStages(b.Stages))
@@ -246,6 +247,29 @@ func offeredTraffic(profile *TrafficProfile) any {
 	return []any{profile.RuntimeTarget, profile.Interpolation, plainDuration(profile.TargetDuration), groups}
 }
 
+// movedPlacements is whose load is placed otherwise. Only groups have load, so
+// each is compared by where the scheduler may put it; the run's own assignment
+// counts through them. It is the run's change when that changed and every group
+// moved, or when the runs have no group in common to tell by.
+func movedPlacements(before, after *GeneratorAssignmentSettings, was, is map[string]TestGroup) []string {
+	var moved []string
+	common := 0
+	for _, name := range slices.Sorted(maps.Keys(was)) {
+		b, both := is[name]
+		if !both {
+			continue
+		}
+		common++
+		if comparisonDigest(groupPlacement(was[name], before)) != comparisonDigest(groupPlacement(b, after)) {
+			moved = append(moved, name)
+		}
+	}
+	if len(moved) == common && comparisonDigest(loadPlacement(before)) != comparisonDigest(loadPlacement(after)) {
+		return []string{rca.ChangeScopeRun}
+	}
+	return moved
+}
+
 // loadPlacement is where an assignment puts a run's load. What is to happen
 // when a generator or the controller is lost, and what is held spare for it,
 // moves none.
@@ -261,21 +285,40 @@ func loadPlacement(a *GeneratorAssignmentSettings) GeneratorAssignmentSettings {
 	if out.Mode == generatorAssignmentModeAuto {
 		out.Mode = "" // What none is.
 	}
+	if out.SharingMode == "shared" {
+		out.SharingMode = "" // What none is.
+	}
 	return out
 }
 
-// groupPlacement is where a group's load goes: where its own assignment puts it,
-// or the run's when it has none. An explicit auto is one, and leaves the run's.
+// groupPlacement is where a group's load may go, as chooseGeneratorShardsForGroup
+// decides it: where its own assignment says, or the run's when it has none. An
+// explicit auto is one, and leaves the run's. But a group on Java hosts stays in
+// the run's pool: its own assignment can only narrow that.
 func groupPlacement(group TestGroup, run *GeneratorAssignmentSettings) GeneratorAssignmentSettings {
-	own := group.Assignment
-	if groupInheritsAssignment(group) {
-		own = run
+	ofRun := loadPlacement(run)
+	out := ofRun
+	if !groupInheritsAssignment(group) {
+		out = loadPlacement(group.Assignment)
+		// These are the run's, whatever the group's assignment.
+		out.SharingMode, out.SourceAffinity = ofRun.SharingMode, ofRun.SourceAffinity
 	}
-	out := loadPlacement(own)
-	out.SharingMode = "" // The run's, whatever the group's assignment.
-	if group.Assignment != nil {
-		out.JavaHost = group.Assignment.JavaHost // The group's, wherever it runs.
+	java := javaHostSettings(group)
+	out.JavaHost = java
+	if java == nil {
+		return out
 	}
+	out.ShardStrategy = "" // Java hosts are always shared out by capacity.
+	if ofRun.PoolID == "" || groupInheritsAssignment(group) {
+		return out
+	}
+	if out.Mode == generatorAssignmentModeSpecificHosts {
+		out.SelectedTargets = slices.DeleteFunc(slices.Clone(out.SelectedTargets), func(target string) bool {
+			return !slices.Contains(run.SelectedTargets, target)
+		})
+		return out
+	}
+	out.PoolID, out.Mode = ofRun.PoolID, ofRun.Mode
 	return out
 }
 

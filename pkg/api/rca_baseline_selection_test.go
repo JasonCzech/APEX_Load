@@ -346,9 +346,16 @@ func TestRCARunChanges(t *testing.T) {
 	}
 }
 
-// A group's placement is its own, or the run's when it has none.
+// Placement is compared by where each group's load may go: the run's own counts
+// only through the groups it places.
 func TestRCARunChangesComparesEffectivePlacement(t *testing.T) {
-	type placement struct{ run, group *GeneratorAssignmentSettings }
+	type placement struct {
+		run    *GeneratorAssignmentSettings
+		groups []*GeneratorAssignmentSettings
+	}
+	at := func(run *GeneratorAssignmentSettings, groups ...*GeneratorAssignmentSettings) placement {
+		return placement{run, groups}
+	}
 	auto := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeAuto}
 	hosts := func(targets ...string) *GeneratorAssignmentSettings {
 		return &GeneratorAssignmentSettings{Mode: generatorAssignmentModeSpecificHosts, SelectedTargets: targets}
@@ -356,6 +363,17 @@ func TestRCARunChangesComparesEffectivePlacement(t *testing.T) {
 	regions := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeRegionWeighted, RegionWeights: map[string]int{"eu": 1}}
 	pool := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeSpecificHosts, PoolID: "eu", SelectedTargets: []string{"g1"}}
 	dedicated := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeAuto, SharingMode: "dedicated"}
+	poolOf := func(id string, targets ...string) *GeneratorAssignmentSettings {
+		return &GeneratorAssignmentSettings{Mode: generatorAssignmentModeSpecificHosts, PoolID: id, SelectedTargets: targets}
+	}
+	onJava := func(a *GeneratorAssignmentSettings) *GeneratorAssignmentSettings {
+		out := *a
+		out.JavaHost = &JavaHostAssignmentSettings{ProfileID: "a"}
+		return &out
+	}
+	labelled := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeAuto, RequiredLabels: map[string]string{"disk": "fast"}}
+	sharded := hosts("g1", "g2")
+	sharded.ShardStrategy = generatorShardStrategyCapacityWeighted
 	java := func(profile string) *GeneratorAssignmentSettings {
 		return &GeneratorAssignmentSettings{Mode: generatorAssignmentModeInherit, JavaHost: &JavaHostAssignmentSettings{ProfileID: profile}}
 	}
@@ -364,24 +382,43 @@ func TestRCARunChangesComparesEffectivePlacement(t *testing.T) {
 		before, after placement
 		want          []string
 	}{
-		"auto where the run weighs regions":     {placement{regions, nil}, placement{regions, auto}, shop},
-		"auto where the run names hosts":        {placement{hosts("g1"), nil}, placement{hosts("g1"), auto}, shop},
-		"auto where the run has a pool":         {placement{pool, nil}, placement{pool, auto}, shop},
-		"no longer auto where the run is":       {placement{regions, auto}, placement{regions, nil}, shop},
-		"an empty mode inherits":                {placement{regions, nil}, placement{regions, &GeneratorAssignmentSettings{}}, nil},
-		"auto where the run has none":           {placement{nil, nil}, placement{nil, auto}, nil},
-		"auto where the run is auto":            {placement{auto, nil}, placement{auto, auto}, nil},
-		"auto where the run is dedicated":       {placement{dedicated, nil}, placement{dedicated, auto}, nil},
-		"the run's, which the group inherits":   {placement{nil, nil}, placement{regions, nil}, run},
-		"the run's, which the group overrides":  {placement{hosts("g1"), auto}, placement{regions, auto}, run},
-		"the run's, and the group stays behind": {placement{hosts("g1"), nil}, placement{regions, hosts("g1")}, run},
-		"the run's, and the group leaves both":  {placement{hosts("g1"), nil}, placement{regions, auto}, run}, // One change, of both.
-		"the group's hosts":                     {placement{nil, hosts("g1")}, placement{nil, hosts("g2")}, shop},
-		"the group's Java hosts":                {placement{regions, java("a")}, placement{regions, java("b")}, shop},
+		"auto where the run weighs regions":     {at(regions, nil), at(regions, auto), shop},
+		"auto where the run names hosts":        {at(hosts("g1"), nil), at(hosts("g1"), auto), shop},
+		"auto where the run has a pool":         {at(pool, nil), at(pool, auto), shop},
+		"no longer auto where the run is":       {at(regions, auto), at(regions, nil), shop},
+		"an empty mode inherits":                {at(regions, nil), at(regions, &GeneratorAssignmentSettings{}), nil},
+		"auto where the run has none":           {at(nil, nil), at(nil, auto), nil},
+		"auto where the run is auto":            {at(auto, nil), at(auto, auto), nil},
+		"auto where the run is dedicated":       {at(dedicated, nil), at(dedicated, auto), nil},
+		"the run's, which the group inherits":   {at(nil, nil), at(regions, nil), run},
+		"the run's, which the group overrides":  {at(hosts("g1"), auto), at(regions, auto), nil},
+		"the run's, and the group stays behind": {at(hosts("g1"), nil), at(regions, hosts("g1")), nil},
+		"the run's, and the group leaves both":  {at(hosts("g1"), nil), at(regions, auto), run}, // One change, of both.
+		"the group's hosts":                     {at(nil, hosts("g1")), at(nil, hosts("g2")), shop},
+		"the group's Java hosts":                {at(regions, java("a")), at(regions, java("b")), shop},
+		"the run's, which one group overrides":  {at(hosts("g1"), nil, auto), at(regions, nil, auto), shop},
+		"the run's, which no group overrides":   {at(hosts("g1"), nil, nil), at(regions, nil, nil), run},
+		"the run's, without a group":            {at(hosts("g1")), at(regions), run},
+		"dedicated, where the group overrides":  {at(nil, auto), at(dedicated, auto), run},
+		"shared, as it was":                     {at(nil, nil), at(&GeneratorAssignmentSettings{SharingMode: "shared"}, nil), nil},
+		"Java hosts auto in the run's pool":     {at(pool, java("a")), at(pool, onJava(auto)), nil},
+		"Java hosts auto in another pool":       {at(pool, onJava(auto)), at(poolOf("us", "g1"), onJava(auto)), run},
+		"Java hosts auto with labels":           {at(pool, java("a")), at(pool, onJava(labelled)), shop},
+		"Java hosts auto where regions weigh":   {at(regions, java("a")), at(regions, onJava(auto)), shop},
+		"Java hosts named within the pool":      {at(poolOf("eu", "g1", "g2"), java("a")), at(poolOf("eu", "g1", "g2"), onJava(hosts("g1"))), shop},
+		"Java hosts named beyond the pool":      {at(pool, onJava(hosts("g1"))), at(pool, onJava(hosts("g1", "g2"))), nil},
+		"Java hosts named as the run does":      {at(hosts("g1", "g2"), java("a")), at(hosts("g1", "g2"), onJava(sharded)), nil},
+		"other hosts named as the run does":     {at(hosts("g1", "g2"), nil), at(hosts("g1", "g2"), sharded), shop},
 	} {
 		manifest := func(p placement) *RunArchiveManifest {
-			return &RunArchiveManifest{Provenance: RunArchiveProvenance{Assignment: p.run, Groups: []TestGroup{{Name: "shop", Assignment: p.group}},
-				Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{"shop": {ScriptDigest: "v1:a", FlowDigest: "v1:a"}}}}}
+			m := &RunArchiveManifest{Provenance: RunArchiveProvenance{Assignment: p.run,
+				Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{}}}}
+			for i, assignment := range p.groups {
+				name := []string{"shop", "till"}[i]
+				m.Provenance.Groups = append(m.Provenance.Groups, TestGroup{Name: name, Assignment: assignment})
+				m.Provenance.Workload.Groups[name] = rca.WorkloadGroup{ScriptDigest: "v1:a", FlowDigest: "v1:a"}
+			}
+			return m
 		}
 		var got []string
 		for _, c := range rca.OrderRunChanges(rcaRunChanges(manifest(tc.after), manifest(tc.before))) {
