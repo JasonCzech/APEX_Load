@@ -15,9 +15,9 @@ func impactOf(anomalies []Anomaly, series []Series, input GraphInput, budgeter *
 	graph, _ := BuildGraph(input, nil)
 	a := Assessment{Anomalies: anomalies, Graph: graph, Validity: Validity{Verdict: ValidityValid}, Detection: Detection{Judged: allJudged(series), Levels: oneLevel(200)}}
 	in := AnalysisInput{Detection: DetectionInput{Series: series}}
-	a.Hypotheses, _, _, _ = hypothesize(anomalies, series, a.Detection.Judged, graph, a.Detection.Levels, DefaultDetectParams, nil, nil, &a.Validity)
+	a.Hypotheses, _, _, _ = hypothesize(anomalies, series, a.Detection.Judged, graph, a.Detection.Levels, DefaultDetectParams, nil, nil, &a.Validity, runStates{})
 	var limitations []Limitation
-	a.MappingOpportunities, limitations = mappingImpact(&a, in, nil, budgeter)
+	a.MappingOpportunities, limitations = mappingImpact(&a, in, nil, runStates{}, budgeter)
 	return a, limitations
 }
 

@@ -3,6 +3,7 @@ package rca
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 )
 
@@ -109,7 +110,8 @@ func (t Target) Worsens() string {
 	return ""
 }
 
-// States of a breached target no change explains.
+// States of a breached target no change explains. What stayed at its limit may
+// (StateEvidence).
 const (
 	// StateNoOnset: its series were judged and never changed for the worse at
 	// any one steady load, so it was in breach throughout, only while the load
@@ -224,13 +226,15 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, ser
 // worseAtOneLoad reports whether a series was, over all of one load's levels,
 // much worse than over another's.
 func worseAtOneLoad(s Series, worsens string, levels []LoadLevel) bool {
-	groups := levelGroups(levels, DefaultDetectParams.LevelTolerance)
-	if len(groups) < 2 || len(s.Points) == 0 {
-		return false
-	}
+	return apartByLoad(s, worsens, usualByLoad(s, levels, levelGroups(levels, DefaultDetectParams.LevelTolerance)))
+}
+
+// usualByLoad is a series' median at each load level group with enough
+// buckets for one.
+func usualByLoad(s Series, levels []LoadLevel, groups [][]int) map[int]float64 {
+	usual := map[int]float64{}
 	spans := segments(s, levels)
-	lowest, highest, known := 0.0, 0.0, 0
-	for _, group := range groups {
+	for g, group := range groups {
 		var values []float64
 		for _, i := range group {
 			for _, p := range spans[i] {
@@ -239,20 +243,34 @@ func worseAtOneLoad(s Series, worsens string, levels []LoadLevel) bool {
 				}
 			}
 		}
-		if len(values) < DefaultDetectParams.MinBaselineBucketsFloor {
-			continue
+		if len(values) >= DefaultDetectParams.MinBaselineBucketsFloor {
+			usual[g] = medianOf(values)
 		}
-		usual := medianOf(values)
-		if known++; known == 1 {
-			lowest, highest = usual, usual
-		}
-		lowest, highest = min(lowest, usual), max(highest, usual)
 	}
+	return usual
+}
+
+// spread is the lowest and the highest of a series' usual values.
+func spread(usual map[int]float64) (lowest, highest float64) {
+	lowest, highest = math.Inf(1), math.Inf(-1)
+	for _, value := range usual {
+		lowest, highest = min(lowest, value), max(highest, value)
+	}
+	return lowest, highest
+}
+
+// apartByLoad reports whether a series' usual values at its loads differ by
+// more than TargetLoadChange of the best.
+func apartByLoad(s Series, worsens string, usual map[int]float64) bool {
+	if len(usual) < 2 {
+		return false
+	}
+	lowest, highest := spread(usual)
 	best := lowest
 	if worsens == DirectionDecrease {
 		best = highest
 	}
-	return known > 1 && highest-lowest >= max(best*TargetLoadChange, unitFloor(s, DefaultDetectParams))
+	return highest-lowest >= max(best*TargetLoadChange, unitFloor(s, DefaultDetectParams))
 }
 
 // breachedSymptoms are the anomalies that surely breached a target the run

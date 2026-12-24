@@ -93,12 +93,13 @@ func (g Graph) approving(o mappingOffer) Graph {
 // by itself, says what that changes, and names on each hypothesis the mappings
 // that would help it. One that leads to nothing judged changes nothing and is
 // listed without being judged.
-func mappingImpact(a *Assessment, input AnalysisInput, changes map[string]*stepChange, budgeter *Budgeter) ([]MappingOpportunity, []Limitation) {
+func mappingImpact(a *Assessment, input AnalysisInput, changes map[string]*stepChange, states runStates, budgeter *Budgeter) ([]MappingOpportunity, []Limitation) {
 	if a.Graph.walk == nil || len(a.Graph.walk.offers) == 0 {
 		return nil, nil
 	}
 	walker := newGraphWalker(a.Graph)
-	// What each offer leads to: 0 a change, 1 something judged that did not
+	// What each offer leads to: 0 a change or
+	// something at its limit, 1 something judged that did not
 	// change, 2 neither.
 	changed := map[string]bool{}
 	for _, anomaly := range a.Anomalies {
@@ -106,11 +107,12 @@ func mappingImpact(a *Assessment, input AnalysisInput, changes map[string]*stepC
 	}
 	measured := map[string]int{}
 	for _, s := range input.Detection.Series {
-		if s.role() != RoleCause || !a.Detection.Judged.Judged(ScopeTime, s.ID) && !a.Detection.Judged.Judged(ScopeLoad, s.ID) {
+		held := states.series[s.ID].levels
+		if s.role() != RoleCause || len(held) == 0 && !a.Detection.Judged.Judged(ScopeTime, s.ID) && !a.Detection.Judged.Judged(ScopeLoad, s.ID) {
 			continue
 		}
 		rank := 1
-		if changed[s.ID] {
+		if changed[s.ID] || slices.ContainsFunc(held, func(e StateEvidence) bool { return e.State == StateSaturated }) {
 			rank = 0
 		}
 		for _, n := range seriesNodes(s) {
@@ -153,7 +155,7 @@ func mappingImpact(a *Assessment, input AnalysisInput, changes map[string]*stepC
 				limitations = append(limitations, Limitation{Code: LimitationStageSkipped, Detail: fmt.Sprintf("mapping impact: the analysis budget ran out after %d of %d mappings", i, len(offers))})
 				break
 			}
-			after, _, _, _ := hypothesize(a.Anomalies, input.Detection.Series, a.Detection.Judged, a.Graph.approving(o.mappingOffer), a.Detection.Levels, DefaultDetectParams, input.Phases, changes, &a.Validity)
+			after, _, _, _ := hypothesize(a.Anomalies, input.Detection.Series, a.Detection.Judged, a.Graph.approving(o.mappingOffer), a.Detection.Levels, DefaultDetectParams, input.Phases, changes, &a.Validity, states)
 			opportunity.Impact = compareHypotheses(before, a.Hypotheses, after)
 			for _, impact := range opportunity.Impact {
 				opportunity.Gain = max(opportunity.Gain, impact.gain())

@@ -370,6 +370,18 @@ func (e entities) of(s Series) string {
 	return s.ID
 }
 
+// nodesOf are the graph nodes a hypothesis on a series names: its first, and the
+// others but for infrastructure the graph does not hold.
+func (e entities) nodesOf(s Series) []string {
+	var out []string
+	for _, n := range seriesNodes(s) {
+		if n = e.graph.Resolve(n); len(out) == 0 || e.known[n] || !observedInfrastructure(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // movement is how one series moved around a symptom: within the look-back
 // and the symptom, inside the load level group the symptom began in, so
 // anomalies against another load's baseline are not read.
@@ -487,15 +499,16 @@ func Hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 // where each symptom transaction's extra time went corroborates or weakens
 // the signatures its other evidence judges, and is cited with them.
 func HypothesizeWithPhases(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution) ([]Hypothesis, string, []Limitation) {
-	hypotheses, _, outcome, limitations := hypothesize(anomalies, series, judged, graph, levels, params, attributions, nil, nil)
+	hypotheses, _, outcome, limitations := hypothesize(anomalies, series, judged, graph, levels, params, attributions, nil, nil, runStates{})
 	return hypotheses, outcome, limitations
 }
 
 // hypothesize is HypothesizeWithPhases with every signature's verdict for
 // each symptom. changes are what the steps say of the symptoms' own calls,
 // and validity whether the load generators could carry the run, nil when it
-// was not judged.
-func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution, changes map[string]*stepChange, validity *Validity) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
+// was not judged. states are how near their limits the run's resources stayed,
+// and its breaches without an onset.
+func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution, changes map[string]*stepChange, validity *Validity, states runStates) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
 	shifts, shiftRefs := phaseShifts(attributions)
 	streamed := streamedTransactions(series)
 	var transfer []string
@@ -577,6 +590,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		}
 		windowStart := symptom.Onset.Add(-LeadMargin)
 		loadGroup := levelGroupAt(levels, groups, symptom.Onset)
+		symptomGroup := groupAt(levels, groups, symptom.Onset)
+		held := map[string]*kindLevels{}
+		noLimit := map[string]*[2]bool{}
 		around := map[string]*[2]signatures.Availability{}
 		moved := map[string]signatures.Availability{}
 		// The wait series connected, and all of them.
@@ -626,6 +642,16 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				group = &[2]signatures.Availability{}
 				around[evidence] = group
 			}
+			if level, known := states.series[s.ID]; known {
+				if held[evidence] == nil {
+					held[evidence], noLimit[evidence] = &kindLevels{}, &[2]bool{}
+				}
+				unknown := &noLimit[evidence][0]
+				if connected {
+					unknown = &noLimit[evidence][1]
+				}
+				level.flat(held[evidence].of(connected), symptomGroup, connected, named.of(s), unknown)
+			}
 			state := movement(bySeries[s.ID], s, symptom, windowStart, loadGroup)
 			// A movement dropped anywhere in the look-back leaves "stayed
 			// flat" unproven, as does a window not judged through.
@@ -655,6 +681,14 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 			available.Unjudged, available.Up, available.Down, available.EarlierUp, available.EarlierDown = state.Unjudged, state.Up, state.Down, state.EarlierUp, state.EarlierDown
 			available.Counted = state.Counted
+			if level := held[kind]; level != nil {
+				said, unknown := level.others, noLimit[kind][0]
+				if available.Connected {
+					said, unknown = level.connected, noLimit[kind][1]
+				}
+				silence(&available, said, unknown)
+				ctx.States = append(ctx.States, said.Saturated...)
+			}
 			ctx.Available[kind] = available
 		}
 		// A dependency the symptom calls that nothing measured may be the
@@ -756,11 +790,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				fits[a.ID] = fits[a.ID].capped(ConfidenceLow, "surges like that of "+a.Series+" kept coming back before it, so it may have nothing to do with the symptom")
 			}
 			causes[a.ID] = a
-			for _, n := range seriesNodes(s) {
-				if n = graph.Resolve(n); len(causeNodes[a.ID]) == 0 || named.known[n] || !observedInfrastructure(n) {
-					causeNodes[a.ID] = append(causeNodes[a.ID], n)
-				}
-			}
+			causeNodes[a.ID] = named.nodesOf(s)
 			ctx.Observations = append(ctx.Observations, signatures.Observation{
 				AnomalyID: a.ID, Series: a.Series, Kind: evidence, Direction: observed(a, s), PeakZ: a.PeakZ,
 				Order: onsetOrder(a, symptom), LoadCoincident: loadCoincident(a, levels, params.LevelSettle), Connected: connected,
@@ -830,8 +860,78 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		verdicts = append(verdicts, symptomVerdicts(symptom, all, results, became))
 		peak[symptom.ID] = math.Abs(symptom.PeakZ)
 	}
-	hypotheses := make([]Hypothesis, 0, len(merged))
 	breached := breachedSymptoms(anomalies)
+	for _, s := range states.symptoms {
+		symptom, ok := s.steady(byID, levels, groups)
+		if !ok {
+			continue
+		}
+		symptoms++
+		walk, ok := walks[symptom.Series]
+		if !ok {
+			walk = walker.from(seriesNodes(byID[symptom.Series]))
+			walks[symptom.Series] = walk
+		}
+		reached := walk.reach()
+		apart := walk.apart(reached)
+		kinds := map[string]*kindLevels{}
+		cited, nodes, weak := map[string]StateEvidence{}, map[string][]string{}, map[string]string{}
+		for _, of := range series {
+			level, known := states.series[of.ID]
+			evidence := measures(of)
+			connected := known && walker.connected(seriesNodes(of), reached)
+			if !known || walk.excludes(of.ID, evidence, connected) {
+				continue
+			}
+			if kinds[evidence] == nil {
+				kinds[evidence] = &kindLevels{}
+			}
+			level.levelsFor(symptom, connected, named.of(of), levels, groups, kinds[evidence].of(connected), weak, of)
+			loose := ""
+			if connected {
+				loose, _ = walker.looselyConnected(of, evidence, reached, apart)
+			}
+			for _, e := range level.levels {
+				cited[e.ID], nodes[e.ID] = e, named.nodesOf(of)
+				if loose != "" {
+					weak[e.ID] = loose
+				}
+			}
+		}
+		said := map[string]signatures.Levels{}
+		for kind, level := range kinds {
+			said[kind] = level.decide()
+		}
+		results := make(map[string]signatures.Result, len(all))
+		var supported []string
+		for _, sig := range all {
+			r := sig.JudgeState(symptom.kind, said)
+			results[sig.Name] = r
+			if r.Verdict == signatures.Supported || r.Verdict == signatures.Contradicted {
+				measured++
+			}
+			if r.Verdict == signatures.Supported {
+				supported = append(supported, sig.Name)
+			}
+		}
+		became := map[string]string{}
+		for _, sig := range all {
+			r := results[sig.Name]
+			if r.Verdict != signatures.Supported {
+				continue
+			}
+			h := stateHypothesis(sig, r, symptom, cited, nodes, weak)
+			h.compete(sig, results, supported)
+			if best := strongestState(r.States); best != nil {
+				h.Path = walk.path(nodes[best.ID])
+			}
+			h.capByValidity(validity, symptom.Anomaly)
+			became[sig.Name] = mergeHypothesis(merged, h, r)
+		}
+		verdicts = append(verdicts, symptomVerdicts(symptom.Anomaly, all, results, became))
+		breached[symptom.ID] = s.Target.Status == TargetFail && !s.Target.Ambiguous
+	}
+	hypotheses := make([]Hypothesis, 0, len(merged))
 	explainsBreach := func(h Hypothesis) bool {
 		return slices.ContainsFunc(h.Symptoms, func(id string) bool { return breached[id] })
 	}
@@ -879,7 +979,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	}
 	switch {
 	case symptoms == 0:
-		limitations = append(limitations, Limitation{Code: LimitationNoSymptoms, Detail: "no transaction latency, error or throughput anomaly to explain"})
+		limitations = append(limitations, Limitation{Code: LimitationNoSymptoms, Detail: "no transaction latency, error or throughput anomaly, or breach of a target for them, to explain"})
 		return hypotheses, verdicts, OutcomeNoSupportedHypothesis, limitations
 	case len(hypotheses) > 0:
 		return hypotheses, verdicts, OutcomeSupported, limitations
@@ -890,15 +990,37 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	return hypotheses, verdicts, OutcomeNoSupportedHypothesis, limitations
 }
 
+func newHypothesis(sig signatures.Signature, r signatures.Result, symptom string) Hypothesis {
+	return Hypothesis{
+		Signature: sig.Name, Symptoms: []string{symptom},
+		Score: math.Round(r.Score*1000) / 1000, Falsification: sig.Falsification,
+		Chain: []ChainStep{}, Supporting: []EvidenceRef{}, Contradicting: []EvidenceRef{}, Competing: []string{}, Limitations: []string{}, ConfidenceReasons: []string{}, Nodes: []string{},
+	}
+}
+
+// compete names the other supported causes, and those competing with this one
+// that could not be judged.
+func (h *Hypothesis) compete(sig signatures.Signature, results map[string]signatures.Result, supported []string) {
+	for _, other := range supported {
+		if other != sig.Name {
+			h.Competing = append(h.Competing, other)
+		}
+	}
+	for _, name := range sig.Competing {
+		if results[name].Verdict == signatures.MissingEvidence {
+			h.Limitations = append(h.Limitations, fmt.Sprintf("competing %s could not be judged: %s", name, missingDetail(results[name])))
+		}
+	}
+}
+
 // buildHypothesis turns a supported verdict for one symptom into a
 // hypothesis: its chain of onsets, the evidence for and against it, the
 // hypotheses competing with it and how confident the evidence allows it to
 // be.
 func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anomaly, causes map[string]Anomaly, causeNodes map[string][]string, results map[string]signatures.Result, supported []string, phaseRef *EvidenceRef, fits map[string]dependencyFit, walk symptomWalk, available map[string]signatures.Availability) Hypothesis {
-	h := Hypothesis{
-		Signature: sig.Name, Symptoms: []string{symptom.ID},
-		Score: math.Round(r.Score*1000) / 1000, Falsification: sig.Falsification,
-		Chain: []ChainStep{}, Supporting: []EvidenceRef{}, Contradicting: []EvidenceRef{}, Competing: []string{}, Limitations: []string{}, ConfidenceReasons: []string{}, Nodes: []string{},
+	h := newHypothesis(sig, r, symptom.ID)
+	for _, state := range r.States {
+		h.States = append(h.States, state.ID)
 	}
 	connected, precedes, allFollow := false, false, len(r.Supporting) > 0
 	// qualifying is the strongest observation that is itself both connected
@@ -948,16 +1070,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	if phaseRef != nil && r.PhaseContradicted {
 		h.Contradicting = append(h.Contradicting, *phaseRef)
 	}
-	for _, other := range supported {
-		if other != sig.Name {
-			h.Competing = append(h.Competing, other)
-		}
-	}
-	for _, name := range sig.Competing {
-		if results[name].Verdict == signatures.MissingEvidence {
-			h.Limitations = append(h.Limitations, fmt.Sprintf("competing %s could not be judged: %s", name, missingDetail(results[name])))
-		}
-	}
+	h.compete(sig, results, supported)
 	clean := len(r.Contradicting) == 0 && len(r.Reasons) == 0
 	switch {
 	case allFollow:
@@ -1055,6 +1168,17 @@ func strongestConnected(supporting []signatures.Observation) *signatures.Observa
 	return best
 }
 
+// strongestState is the connected state furthest at its limit, or nil.
+func strongestState(states []signatures.State) *signatures.State {
+	var best *signatures.State
+	for i := range states {
+		if s := &states[i]; s.Connected && (best == nil || s.Excess > best.Excess || s.Excess == best.Excess && s.Series < best.Series) {
+			best = s
+		}
+	}
+	return best
+}
+
 // rankDeeperFirst lifts a hypothesis about something behind a dependency just
 // above the one that only names the dependency, when they share a symptom:
 // the deeper cause says why the dependency slowed or failed.
@@ -1111,6 +1235,10 @@ func partialCheckEnd(symptom, kept Anomaly, bucket time.Duration) time.Time {
 // missingDetail says why a signature lacked evidence: kinds not measured,
 // and kinds whose series detection partly cut in the window.
 func missingDetail(r signatures.Result) string {
+	if len(r.Missing) == 0 && len(r.Unjudged) == 0 && len(r.Reasons) > 0 {
+		// Levels were measured and settled nothing.
+		return strings.Join(someReasons(r.Reasons), "; ")
+	}
 	var unmeasured, cut []string
 	for _, kind := range r.Missing {
 		if slices.Contains(r.Partial, kind) {
@@ -1151,6 +1279,11 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 	for _, o := range r.Supporting {
 		support = append(support, o.Series)
 	}
+	if len(support) == 0 {
+		for _, state := range r.States {
+			support = append(support, state.Series)
+		}
+	}
 	support = uniqueSorted(support)
 	key := h.Signature + "\x00" + strings.Join(support, "\x00")
 	existing := merged[key]
@@ -1160,6 +1293,7 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 		return h.ID
 	}
 	existing.Symptoms = append(existing.Symptoms, h.Symptoms...)
+	existing.States = append(existing.States, h.States...)
 	existing.Chain = append(existing.Chain, h.Chain...)
 	existing.Supporting = append(existing.Supporting, h.Supporting...)
 	existing.Contradicting = append(existing.Contradicting, h.Contradicting...)
@@ -1185,6 +1319,7 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 // finishHypothesis orders and de-duplicates a merged hypothesis's lists.
 func finishHypothesis(h *Hypothesis) {
 	h.Symptoms = uniqueSorted(h.Symptoms)
+	h.States = uniqueSorted(h.States)
 	h.Competing = uniqueSorted(h.Competing)
 	h.Limitations = uniqueSorted(h.Limitations)
 	h.Nodes = uniqueSorted(h.Nodes)

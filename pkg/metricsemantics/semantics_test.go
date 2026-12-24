@@ -31,6 +31,9 @@ func TestTableIsConsistent(t *testing.T) {
 		if e.Polarity == signatures.LowerIsWorse && RoleOf(e.Kind) == RoleCause && (e.Bound == nil || *e.Bound != 0) {
 			t.Errorf("%s is what is left of something, which is bounded by zero", id)
 		}
+		if limit, ok := Lookup(e.Namespace, e.LimitedBy); e.LimitedBy != "" && (!ok || limit.Kind != "" || limit.Unit != e.Unit || e.Kind == "" || e.Bound != nil && *e.Bound != 0) {
+			t.Errorf("%s: %s cannot be its limit", id, e.LimitedBy)
+		}
 		if (e.Namespace == PrometheusQuery) != (len(e.Metrics) > 0) {
 			t.Errorf("%s: only a shipped query names the metrics it reads", id)
 		}

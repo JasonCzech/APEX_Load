@@ -18,13 +18,17 @@ import {
   rcaPhaseMarkers,
   rcaSeriesLabel,
   rcaSeriesPopulation,
+  rcaStateLines,
   rcaSummaryLine,
+  rcaSymptomLabel,
+  rcaUnexplainedTargetCount,
   rcaTargetAmounts,
   rcaTimelinePhases,
   rcaTimelineRows,
   rcaTone,
   rcaValidityConcerns,
 } from './rcaModel'
+import { rcaHypothesisNoteDraft, rcaHypothesisSentence } from './rcaActions'
 import { rcaTestAssessment, rcaTestSummary } from './rcaTestFixture'
 
 describe('rcaModel', () => {
@@ -39,6 +43,21 @@ describe('rcaModel', () => {
     expect(found[1].findings[0]).toBe('Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05T12:03:20Z')
     expect(rcaNothingChanged(a)).toContain('The run failed a target')
     expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
+  })
+
+  it('names a breach without a change, and what stayed at its limit', () => {
+    const a = normalizeRcaAssessment(rcaTestAssessment())
+    const target = { id: 'transaction_rule:1', source: 'transaction_rule', name: 'Checkout', series: 'transaction/Checkout/p95_ms', metric: 'p95_duration_ms', comparator: 'lte', threshold: 100, unit: 'ms', status: 'fail' }
+    a.state_symptoms = [{ state: 'no_onset', target }]
+    a.state_evidence = [{ id: 'held', series: 'monitor/prometheus/prom/pool_used/0123456789ab', kind: 'pool', level: 'vusers=50', start: '', end: '', bound: 20, bound_source: 'measured', polarity: 'higher_is_worse', median: 19.5, utilization: 0.975, headroom: 0.025, saturated_share: 1, buckets: 36, state: 'saturated', throughout: true, evidence: [] }]
+    expect(rcaUnexplainedTargetCount(a)).toBe(1)
+    const h = { ...a.hypotheses[0], symptoms: [target.id], states: ['held'], chain: [] }
+    a.hypotheses = [h]
+    expect(rcaUnexplainedTargetCount(a)).toBe(0)
+    expect(rcaSymptomLabel(a, target.id)).toBe('Checkout: p95 duration ms ≤ 100 ms')
+    expect(rcaStateLines(h, a)).toEqual(['pool_used · Prometheus stayed at 98% of its limit at vusers=50'])
+    expect(rcaHypothesisSentence(h, a)).toContain('explains Checkout: p95 duration ms ≤ 100 ms.')
+    expect(rcaHypothesisNoteDraft(h, a, 'link')).toContain('- Cause: pool_used · Prometheus stayed at 98% of its limit at vusers=50')
   })
 
   it('writes amounts in full, as the report does', () => {

@@ -395,6 +395,28 @@ export function rcaHypothesisAnomalies(h: RcaHypothesis, anomalies: RcaAnomaly[]
   return out
 }
 
+// rcaHypothesisTargets are the breached targets without a change that a
+// hypothesis explains.
+export function rcaHypothesisTargets(h: Pick<RcaHypothesis, 'symptoms'>, assessment: Pick<RcaAssessment, 'state_symptoms'>): RcaTarget[] {
+  return (assessment.state_symptoms || []).filter(s => h.symptoms.includes(s.target.id)).map(s => s.target)
+}
+
+// rcaSymptomLabel names what a hypothesis explains: a changed series or a
+// breached target without a change.
+export function rcaSymptomLabel(assessment: Pick<RcaAssessment, 'anomalies' | 'state_symptoms'>, id: string): string {
+  const anomaly = assessment.anomalies.find(a => a.id === id)
+  if (anomaly) return rcaSeriesLabel(anomaly.series)
+  const target = (assessment.state_symptoms || []).find(s => s.target.id === id)?.target
+  return target ? rcaTargetText(target) : id
+}
+
+// rcaStateLines say how near their limits the resources a hypothesis rests on
+// stayed (Go rcaStateEvidenceText).
+export function rcaStateLines(h: Pick<RcaHypothesis, 'states'>, assessment: Pick<RcaAssessment, 'state_evidence'>): string[] {
+  return (assessment.state_evidence || []).filter(e => h.states?.includes(e.id))
+    .map(e => `${rcaSeriesLabel(e.series)} stayed at ${Math.round(e.utilization * 100)}% of its limit at ${e.level}`)
+}
+
 // rcaHypothesisWindow spans a hypothesis's anomalies with a quarter of the
 // span (at least 30 s) of context on each side.
 export function rcaHypothesisWindow(h: RcaHypothesis, anomalies: RcaAnomaly[]): RcaWindow | null {
@@ -684,15 +706,15 @@ export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' |
   return [...found.values()].sort((a, b) => Number(a.status !== 'fail') - Number(b.status !== 'fail'))
 }
 
-// rcaUnexplainedTargetCount counts the targets the run failed that no change
-// explains.
-export function rcaUnexplainedTargetCount(assessment: Pick<RcaAssessment, 'state_symptoms'>): number {
-  return (assessment.state_symptoms || []).filter(s => s.target.status === 'fail').length
+// rcaUnexplainedTargetCount counts the targets the run failed that neither a
+// change nor a hypothesis explains.
+export function rcaUnexplainedTargetCount(assessment: Pick<RcaAssessment, 'state_symptoms' | 'hypotheses'>): number {
+  return (assessment.state_symptoms || []).filter(s => s.target.status === 'fail' && !assessment.hypotheses.some(h => h.symptoms.includes(s.target.id))).length
 }
 
 // rcaNothingChanged is what an analysis without a change or a hypothesis says:
 // a run that failed its targets did not go well for want of one.
-export function rcaNothingChanged(assessment: Pick<RcaAssessment, 'state_symptoms' | 'acceptance'>): string {
+export function rcaNothingChanged(assessment: Pick<RcaAssessment, 'state_symptoms' | 'hypotheses' | 'acceptance'>): string {
   const failed = rcaUnexplainedTargetCount(assessment)
   if (failed > 0) return `The run failed ${failed === 1 ? 'a target' : `${failed} targets`}, but nothing changed beyond its own spread: ${failed === 1 ? 'it' : 'they'} held throughout, drifted too slowly to detect, or could not be judged over time.`
   if (assessment.acceptance?.status === 'breached') return 'The run breached its acceptance criteria, but nothing changed beyond its own spread, so no signature has a symptom to explain.'

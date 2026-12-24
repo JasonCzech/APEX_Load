@@ -103,7 +103,9 @@ const (
 // topology. Events of a Kubernetes cluster are evidence of the causes they
 // name. An IBM MQ queue gives its depth, bounded by its maximum, and the age of
 // its oldest message.
-const rcaArchiveAdapterVersion = "archive.15"
+// archive.16: a metric names the one that measures its limit (a pool's size, a
+// container's memory limit), so its level is judged against that.
+const rcaArchiveAdapterVersion = "archive.16"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
 // names.

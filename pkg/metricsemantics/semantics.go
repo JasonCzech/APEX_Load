@@ -64,9 +64,12 @@ type Entry struct {
 	// Bound is the value the metric cannot pass, in Unit; nil when it has
 	// none of its own.
 	Bound *float64 `json:"bound,omitempty"`
-	Unit  string   `json:"unit,omitempty"`
-	Role  string   `json:"role"`
-	Label string   `json:"label"`
+	// LimitedBy is the key, in the same namespace, of the metric that measures
+	// the limit: a pool's size, a container's memory limit.
+	LimitedBy string `json:"limited_by,omitempty"`
+	Unit      string `json:"unit,omitempty"`
+	Role      string `json:"role"`
+	Label     string `json:"label"`
 	// Metrics are the metrics a shipped query reads, any one of which must
 	// still be in its expression for its ID to say what it measures.
 	Metrics []string `json:"metrics,omitempty"`
@@ -87,8 +90,32 @@ func (e Entry) Semantics() signatures.Semantics {
 	if e.Bound != nil {
 		out.Bound = signatures.Bound{Value: *e.Bound, Source: signatures.BoundDeclared}
 	}
+	if e.LimitedBy != "" {
+		out.LimitedBy = e.Namespace + "/" + e.LimitedBy
+	}
+	if limiting[e.ID()] {
+		out.Metric = e.ID()
+	}
 	return out
 }
+
+// Derived is the entry of a value computed from its metric: that is no longer
+// what the metric's limit limits, nor itself the limit of another.
+func (e Entry) Derived() Entry {
+	e.Key, e.LimitedBy = "", ""
+	return e
+}
+
+// limiting are the entries that measure another's limit.
+var limiting = func() map[string]bool {
+	out := map[string]bool{}
+	for _, e := range table {
+		if e.LimitedBy != "" {
+			out[e.Namespace+"/"+e.LimitedBy] = true
+		}
+	}
+	return out
+}()
 
 var byID = func() map[string]Entry {
 	out := make(map[string]Entry, len(table))
@@ -151,7 +178,7 @@ func (e Entry) Flipped() Entry {
 		e.Polarity = signatures.HigherIsWorse
 	}
 	e.Bound = nil
-	return e
+	return e.Derived()
 }
 
 // metricPart is an entry for some label values of a metric.

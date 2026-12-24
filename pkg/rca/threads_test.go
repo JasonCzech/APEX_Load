@@ -18,7 +18,7 @@ func threadHypothesis(reached float64, semantics signatures.Semantics) (*Hypothe
 	}
 	semantics.Kind = signatures.KindThreads
 	series[1].Measures, series[1].Semantics = signatures.KindThreads, semantics
-	hypotheses, verdicts, _, _ := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil)
+	hypotheses, verdicts, _, _ := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil, runStates{})
 	for _, v := range verdicts[0].Signatures {
 		if v.Signature == "thread_exhaustion" {
 			return hypothesisFor(hypotheses, "thread_exhaustion"), v

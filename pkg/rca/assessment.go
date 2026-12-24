@@ -34,7 +34,7 @@ const LimitationStageSkipped = "stage_skipped"
 
 // EngineVersionBase names the engine's generation; EngineVersion appends the
 // versions and a fingerprint of every value that shapes an assessment.
-const EngineVersionBase = "apexload.rca.engine.v12"
+const EngineVersionBase = "apexload.rca.engine.v13"
 
 // EngineVersion identifies everything that decides an assessment from frozen
 // inputs: the rules' and parameters' versions, a fingerprint of every value
@@ -74,7 +74,7 @@ func EngineVersion() string {
 		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct, ErrorOnsetMinFailures},
 		[]any{MaxMessagingDimensions, MaxMessagingCandidates, MaxBrokerEntities, BrokerMaxAgePolls},
 		[]any{MaxBrowserHosts, MaxBrowserHostCandidates, MaxBrowserRowEntries, MaxBrowserSymptomActions, browserSymptomMetrics},
-		[]any{MaxAnomalyTargets, MaxStateSymptoms, TargetLoadChange},
+		[]any{MaxAnomalyTargets, MaxStateSymptoms, TargetLoadChange, StateMinShare, StateMinBuckets, StateLimitAge, MaxStateEvidence},
 		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
 		DefaultBrowserBaselineParams,
@@ -108,9 +108,12 @@ type Assessment struct {
 	Anomalies        []Anomaly                 `json:"anomalies"`
 	// StateSymptoms are the breached targets no anomaly has, failures first.
 	StateSymptoms []StateSymptom `json:"state_symptoms,omitempty"`
-	Hypotheses    []Hypothesis   `json:"hypotheses"`
-	Outcome       string         `json:"outcome"`
-	Coverage      []Coverage     `json:"coverage"`
+	// StateEvidence is how near their limits the run's resources stayed at each
+	// load, those a hypothesis rests on first, then the nearest.
+	StateEvidence []StateEvidence `json:"state_evidence,omitempty"`
+	Hypotheses    []Hypothesis    `json:"hypotheses"`
+	Outcome       string          `json:"outcome"`
+	Coverage      []Coverage      `json:"coverage"`
 	// Verdicts are every signature's verdict for the largest symptoms.
 	Verdicts []SymptomVerdicts `json:"verdicts,omitempty"`
 	// CoverageGuidance is what to connect for the signatures no symptom could
@@ -226,8 +229,11 @@ type BaselineRef struct {
 type Hypothesis struct {
 	ID        string `json:"id"`
 	Signature string `json:"signature"`
-	// Symptoms are the anomalies the hypothesis explains.
-	Symptoms          []string      `json:"symptoms"`
+	// Symptoms are the anomalies the hypothesis explains, and the targets of
+	// the StateSymptoms it does.
+	Symptoms []string `json:"symptoms"`
+	// States are the StateEvidence it rests on.
+	States            []string      `json:"states,omitempty"`
 	Rank              int           `json:"rank"`
 	Score             float64       `json:"score"`
 	Confidence        string        `json:"confidence"`
@@ -399,6 +405,12 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Graph, limitations = BuildGraph(input.Graph, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 	}
+	states := runStates{symptoms: out.StateSymptoms}
+	if budgeter.Exhausted() {
+		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "state evidence: the analysis budget ran out first"})
+	} else {
+		states.series = judgeStates(input.Detection.Series, out.Detection.Levels)
+	}
 	switch {
 	case out.Detection.Status == DetectionUnavailable || out.Detection.Status == DetectionSkipped:
 		// Without detection there is no saying whether anything changed.
@@ -408,8 +420,13 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "hypotheses: the analysis budget ran out first"})
 	default:
 		var limitations []Limitation
-		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases, changes, &out.Validity)
+		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases, changes, &out.Validity, states)
 		out.Limitations = append(out.Limitations, limitations...)
+		if len(out.Verdicts) > 0 {
+			if limitation, ok := unknownLimits(states.series); ok {
+				out.Limitations = append(out.Limitations, limitation)
+			}
+		}
 		out.CoverageGuidance = unmeasuredSignatures(out.Verdicts, out.Hypotheses, input.Detection.Series)
 	}
 	out.Capacity, out.LittlesLaw = []Capacity{}, []LittlesLaw{}
@@ -423,9 +440,12 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 	// decision: what else the budget allows comes first.
 	if out.Detection.Status != DetectionUnavailable && out.Detection.Status != DetectionSkipped {
 		var limitations []Limitation
-		out.MappingOpportunities, limitations = mappingImpact(&out, input, changes, budgeter)
+		out.MappingOpportunities, limitations = mappingImpact(&out, input, changes, states, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 	}
+	var limitations []Limitation
+	out.StateEvidence, limitations = boundStates(states.series, out.Hypotheses)
+	out.Limitations = append(out.Limitations, limitations...)
 	// Only limits that cut evidence or skipped a stage are reported; a stage
 	// that finished over time still used everything it was given.
 	for _, t := range budgeter.Truncations() {

@@ -277,6 +277,10 @@ type Semantics struct {
 	Bound    Bound
 	Unit     string
 	Source   string
+	// Metric is the declared metric it was read as, and LimitedBy the one that
+	// measures its limit over time, both by their key in one table of
+	// metrics; empty when not declared or no longer the metric's own value.
+	Metric, LimitedBy string
 }
 
 // Describe reads a provider series' semantics from its metric name.
@@ -359,14 +363,15 @@ func Fingerprint() string {
 	for _, c := range classifiers {
 		table = append(table, keywords{c.kind, c.tokens, c.phrases})
 	}
-	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, penaltyAgainst, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass, penaltyHealthyGenerators, replicasReadyLong.Seconds()}
+	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, penaltyAgainst, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass, penaltyHealthyGenerators, replicasReadyLong.Seconds(), weightState, weightStateBeside}
 	body, _ := json.Marshal(struct {
 		Version     string
 		Signatures  []described
 		Classifiers []keywords
 		Rules       [][]string
 		Weights     []float64
-	}{Version, set, table, [][]string{gpuTokens, gpuComputeTokens, gpuComputePhrases, gpuQueueTokens, cacheTokens, messagingTokens, replicationTokens, replicaTokens, shareTokens, durationTokens, inverseTokens, waitTokens, invertible}, weights})
+		Limits      map[string]Limit
+	}{Version, set, table, [][]string{gpuTokens, gpuComputeTokens, gpuComputePhrases, gpuQueueTokens, cacheTokens, messagingTokens, replicationTokens, replicaTokens, shareTokens, durationTokens, inverseTokens, waitTokens, invertible}, weights, limits})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:6])
 }

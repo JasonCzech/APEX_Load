@@ -586339,6 +586339,10 @@ paths:
                               format: double
                             signature:
                               type: string
+                            states:
+                              type: array
+                              items:
+                                type: string
                             supporting:
                               type: array
                               items:
@@ -586483,6 +586487,77 @@ paths:
                         format: int64
                       schema_version:
                         type: string
+                      state_evidence:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bound:
+                              type: number
+                              format: double
+                            bound_series:
+                              type: string
+                            bound_source:
+                              type: string
+                            buckets:
+                              type: integer
+                              format: int64
+                            end:
+                              type: string
+                              format: date-time
+                            evidence:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            headroom:
+                              type: number
+                              format: double
+                            id:
+                              type: string
+                            kind:
+                              type: string
+                            level:
+                              type: string
+                            median:
+                              type: number
+                              format: double
+                            polarity:
+                              type: string
+                            saturated_share:
+                              type: number
+                              format: double
+                            series:
+                              type: string
+                            start:
+                              type: string
+                              format: date-time
+                            state:
+                              type: string
+                            throughout:
+                              type: boolean
+                            unit:
+                              type: string
+                            utilization:
+                              type: number
+                              format: double
+                          required:
+                            - bound
+                            - bound_source
+                            - buckets
+                            - end
+                            - evidence
+                            - headroom
+                            - id
+                            - kind
+                            - level
+                            - median
+                            - polarity
+                            - saturated_share
+                            - series
+                            - start
+                            - state
+                            - utilization
                       state_symptoms:
                         type: array
                         items:
@@ -588156,6 +588231,10 @@ paths:
                               format: double
                             signature:
                               type: string
+                            states:
+                              type: array
+                              items:
+                                type: string
                             supporting:
                               type: array
                               items:
@@ -588300,6 +588379,77 @@ paths:
                         format: int64
                       schema_version:
                         type: string
+                      state_evidence:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bound:
+                              type: number
+                              format: double
+                            bound_series:
+                              type: string
+                            bound_source:
+                              type: string
+                            buckets:
+                              type: integer
+                              format: int64
+                            end:
+                              type: string
+                              format: date-time
+                            evidence:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            headroom:
+                              type: number
+                              format: double
+                            id:
+                              type: string
+                            kind:
+                              type: string
+                            level:
+                              type: string
+                            median:
+                              type: number
+                              format: double
+                            polarity:
+                              type: string
+                            saturated_share:
+                              type: number
+                              format: double
+                            series:
+                              type: string
+                            start:
+                              type: string
+                              format: date-time
+                            state:
+                              type: string
+                            throughout:
+                              type: boolean
+                            unit:
+                              type: string
+                            utilization:
+                              type: number
+                              format: double
+                          required:
+                            - bound
+                            - bound_source
+                            - buckets
+                            - end
+                            - evidence
+                            - headroom
+                            - id
+                            - kind
+                            - level
+                            - median
+                            - polarity
+                            - saturated_share
+                            - series
+                            - start
+                            - state
+                            - utilization
                       state_symptoms:
                         type: array
                         items:
@@ -589505,6 +589655,10 @@ paths:
                               format: double
                             signature:
                               type: string
+                            states:
+                              type: array
+                              items:
+                                type: string
                             supporting:
                               type: array
                               items:
@@ -589649,6 +589803,77 @@ paths:
                         format: int64
                       schema_version:
                         type: string
+                      state_evidence:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bound:
+                              type: number
+                              format: double
+                            bound_series:
+                              type: string
+                            bound_source:
+                              type: string
+                            buckets:
+                              type: integer
+                              format: int64
+                            end:
+                              type: string
+                              format: date-time
+                            evidence:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            headroom:
+                              type: number
+                              format: double
+                            id:
+                              type: string
+                            kind:
+                              type: string
+                            level:
+                              type: string
+                            median:
+                              type: number
+                              format: double
+                            polarity:
+                              type: string
+                            saturated_share:
+                              type: number
+                              format: double
+                            series:
+                              type: string
+                            start:
+                              type: string
+                              format: date-time
+                            state:
+                              type: string
+                            throughout:
+                              type: boolean
+                            unit:
+                              type: string
+                            utilization:
+                              type: number
+                              format: double
+                          required:
+                            - bound
+                            - bound_source
+                            - buckets
+                            - end
+                            - evidence
+                            - headroom
+                            - id
+                            - kind
+                            - level
+                            - median
+                            - polarity
+                            - saturated_share
+                            - series
+                            - start
+                            - state
+                            - utilization
                       state_symptoms:
                         type: array
                         items:
@@ -591732,6 +591957,10 @@ paths:
                               format: double
                             signature:
                               type: string
+                            states:
+                              type: array
+                              items:
+                                type: string
                             supporting:
                               type: array
                               items:
@@ -591876,6 +592105,77 @@ paths:
                         format: int64
                       schema_version:
                         type: string
+                      state_evidence:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bound:
+                              type: number
+                              format: double
+                            bound_series:
+                              type: string
+                            bound_source:
+                              type: string
+                            buckets:
+                              type: integer
+                              format: int64
+                            end:
+                              type: string
+                              format: date-time
+                            evidence:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            headroom:
+                              type: number
+                              format: double
+                            id:
+                              type: string
+                            kind:
+                              type: string
+                            level:
+                              type: string
+                            median:
+                              type: number
+                              format: double
+                            polarity:
+                              type: string
+                            saturated_share:
+                              type: number
+                              format: double
+                            series:
+                              type: string
+                            start:
+                              type: string
+                              format: date-time
+                            state:
+                              type: string
+                            throughout:
+                              type: boolean
+                            unit:
+                              type: string
+                            utilization:
+                              type: number
+                              format: double
+                          required:
+                            - bound
+                            - bound_source
+                            - buckets
+                            - end
+                            - evidence
+                            - headroom
+                            - id
+                            - kind
+                            - level
+                            - median
+                            - polarity
+                            - saturated_share
+                            - series
+                            - start
+                            - state
+                            - utilization
                       state_symptoms:
                         type: array
                         items:

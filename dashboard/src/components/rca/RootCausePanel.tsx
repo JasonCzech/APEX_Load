@@ -24,6 +24,8 @@ import {
   rcaBreachedTargets,
   rcaErrorDetails,
   rcaNothingChanged,
+  rcaStateLines,
+  rcaSymptomLabel,
   rcaEvidenceLabel,
   rcaEvidenceLink,
   rcaConfidenceLabel,
@@ -157,7 +159,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
     }
   }
   const anomaly = (id: string) => assessment.anomalies.find(a => a.id === id)
-  const label = (id: string) => { const a = anomaly(id); return a ? rcaSeriesLabel(a.series) : id }
+  const label = (id: string) => rcaSymptomLabel(assessment, id)
   const title = rcaSignatureLabel(hypothesis.signature)
   // One line per cause and relation: a cause that preceded several changes
   // (or the same series' changes at different onsets) is read once.
@@ -173,7 +175,10 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
   }
   const path = rcaHypothesisPath(assessment, hypothesis)
   const events = hypothesis.supporting.filter(ref => ref.title)
-  const chain = [...chainGroups].map(([key, g]) => ({ key, text: `${g.cause} ${g.relation} ${rcaCollapseLabels(g.effects).join(', ')}` }))
+  const chain = [
+    ...[...chainGroups].map(([key, g]) => ({ key, text: `${g.cause} ${g.relation} ${rcaCollapseLabels(g.effects).join(', ')}` })),
+    ...rcaStateLines(hypothesis, assessment).map(text => ({ key: text, text })),
+  ]
   return (
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
       <div className="rca-hypothesis-heading">

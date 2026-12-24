@@ -2,7 +2,7 @@ import { request } from '../../hooks/apiClient'
 import type { ReportAnnotations, ReportAnnotationsInput, ReportAnnotationsResponse, ReportFinding } from '../../types'
 import type { RcaAssessment, RcaHypothesis } from '../../types/rca'
 import { expectedVerdictRevision } from '../runReport/verdictRevision'
-import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaSeriesLabel, rcaSignatureLabel } from './rcaModel'
+import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaHypothesisTargets, rcaSeriesLabel, rcaSignatureLabel, rcaStateLines, rcaSymptomLabel, rcaTargetText } from './rcaModel'
 
 // The relation words of a hypothesis chain, as the panel prints them.
 const RELATIONS: Record<string, string> = {
@@ -14,7 +14,10 @@ const RELATIONS: Record<string, string> = {
 // rcaHypothesisSentence is a hypothesis in one sentence: its signature, its
 // confidence and what it explains.
 export function rcaHypothesisSentence(h: RcaHypothesis, assessment: RcaAssessment): string {
-  const symptoms = rcaHypothesisAnomalies(h, assessment.anomalies).filter(item => item.role === 'symptom').map(item => rcaSeriesLabel(item.anomaly.series))
+  const symptoms = [
+    ...rcaHypothesisAnomalies(h, assessment.anomalies).filter(item => item.role === 'symptom').map(item => rcaSeriesLabel(item.anomaly.series)),
+    ...rcaHypothesisTargets(h, assessment).map(rcaTargetText),
+  ]
   return `${rcaSignatureLabel(h.signature)} (${h.confidence} confidence)${symptoms.length ? ` explains ${symptoms.join('; ')}` : ''}.`
 }
 
@@ -23,7 +26,7 @@ export function rcaHypothesisSentence(h: RcaHypothesis, assessment: RcaAssessmen
 // with where it came from, never edited into the generated section itself.
 export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment, analysisId: string, revision?: number): ReportFinding {
   const byId = new Map(assessment.anomalies.map(a => [a.id, a]))
-  const label = (id: string) => { const a = byId.get(id); return a ? rcaSeriesLabel(a.series) : id }
+  const label = (id: string) => rcaSymptomLabel(assessment, id)
   const chain = h.chain.map(step => {
     const cause = byId.get(step.from)
     return `${label(step.from)}${cause ? ` (${formatRcaEffect(cause)})` : ''} ${RELATIONS[step.relation] || step.relation.replace(/_/g, ' ')} ${label(step.to)}`
@@ -34,7 +37,7 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
     title: rcaSignatureLabel(h.signature),
     severity: h.confidence === 'high' ? 'major' : h.confidence === 'medium' ? 'minor' : 'info',
     observed: rcaHypothesisSentence(h, assessment),
-    evidence: [...chain, ...locators].join('\n') || undefined,
+    evidence: [...chain, ...rcaStateLines(h, assessment), ...locators].join('\n') || undefined,
     root_cause: `Generated hypothesis #${h.rank} of root-cause analysis ${analysisId}${revision ? ` (revision ${revision})` : ''}. Would disprove it: ${h.falsification || 'no check defined'}`,
     impact: h.symptoms.map(label).join('; ') || undefined,
   }
@@ -152,5 +155,6 @@ export async function createRunAnnotation(testId: string, note: { timestamp: str
 export function rcaHypothesisNoteDraft(h: RcaHypothesis, assessment: RcaAssessment, link: string): string {
   const involved = rcaHypothesisAnomalies(h, assessment.anomalies)
   const lines = involved.map(({ anomaly, role }) => `- ${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(anomaly.series)} ${formatRcaEffect(anomaly)} from ${formatRcaTime(anomaly.onset)}`)
+  lines.push(...rcaHypothesisTargets(h, assessment).map(t => `- Symptom: ${rcaTargetText(t)}`), ...rcaStateLines(h, assessment).map(text => `- Cause: ${text}`))
   return [`Root cause #${h.rank}: ${rcaHypothesisSentence(h, assessment)}`, '', ...lines, '', `Would disprove it: ${h.falsification || 'no check defined'}`, '', link].join('\n')
 }

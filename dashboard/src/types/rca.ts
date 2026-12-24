@@ -101,6 +101,29 @@ export interface RcaStateSymptom {
   state: 'no_onset' | 'load_dependent' | 'not_judged' | string
 }
 
+// How near its limit one series stayed at one load.
+export interface RcaStateEvidence {
+  id: string
+  series: string
+  kind: string
+  level: string
+  start: string
+  end: string
+  bound: number
+  bound_source: 'declared' | 'operator' | 'measured' | string
+  bound_series?: string
+  polarity: string
+  unit?: string
+  median: number
+  utilization: number
+  headroom: number
+  saturated_share: number
+  buckets: number
+  state: 'saturated' | 'near' | 'headroom' | string
+  throughout?: boolean
+  evidence: RcaEvidenceRef[]
+}
+
 // One kind of failure (the engine's error taxonomy) in an anomaly's window.
 export interface RcaErrorClassShare {
   class: string
@@ -139,7 +162,10 @@ export interface RcaChainStep {
 export interface RcaHypothesis {
   id: string
   signature: string
+  // Anomalies, and the targets of state symptoms, it explains.
   symptoms: string[]
+  // The state evidence it rests on.
+  states?: string[]
   rank: number
   score: number
   confidence: RcaConfidence
@@ -400,6 +426,9 @@ export interface RcaAssessment {
   validity: RcaValidity
   anomalies: RcaAnomaly[]
   state_symptoms?: RcaStateSymptom[]
+  // How near their limits the run's resources stayed, those a hypothesis
+  // rests on first; older analyses have none.
+  state_evidence?: RcaStateEvidence[]
   hypotheses: RcaHypothesis[]
   outcome: RcaOutcome
   coverage: RcaCoverage[]

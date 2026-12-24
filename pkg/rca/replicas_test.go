@@ -32,7 +32,7 @@ func TestReplicasWantedAreHeldAgainstThoseReady(t *testing.T) {
 		anomalies = anomalies[:1]
 		anomalies[0].Onset, anomalies[0].End = detectStart.Add(onset*detectBucket), detectStart.Add(200*detectBucket)
 		found, _, _ := detect(t, DetectionInput{Levels: oneLevel(200), Series: series[1:]})
-		hypotheses, verdicts, _, _ := hypothesize(append(anomalies, found...), series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil)
+		hypotheses, verdicts, _, _ := hypothesize(append(anomalies, found...), series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil, runStates{})
 		i := slices.IndexFunc(verdicts[0].Signatures, func(v SignatureVerdict) bool { return v.Signature == "autoscaling_lag" })
 		return hypothesisFor(hypotheses, "autoscaling_lag"), verdicts[0].Signatures[i]
 	}

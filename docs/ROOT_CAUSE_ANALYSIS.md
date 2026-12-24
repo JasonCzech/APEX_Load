@@ -936,7 +936,7 @@ decisions frozen into the evidence revision.
 
 ## Root-cause hypotheses and capacity
 
-Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v7` in
+Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v8` in
 `pkg/rca/signatures/`, one file each) explain symptoms: rising latency (including LLM `ttft` and `tpot`), rising
 errors, or falling throughput, on a transaction or action series.
 
@@ -972,6 +972,40 @@ errors, or falling throughput, on a transaction or action series.
   and is never a cause. An anomaly keeps the direction the metric moved; only
   the evidence reads it as better or worse. A bound survives `avg`, `min` and
   `max`, is scaled with its metric, and is dropped where units disagree.
+- **State evidence.** A pool that was full from the
+  first request on never changes, so what stayed near its limit is judged apart
+  from changes and listed in `state_evidence` (at most 200, those a hypothesis
+  rests on first, then the nearest their limit; `state_evidence_truncated`).
+  Each series of a kind with a limit is judged by itself at each load, over at
+  least 5 usable buckets. Its limit is the metric's declared bound, an
+  operator's, or what the metric that measures it read within two buckets (a
+  pool's size, a container's or JVM's memory limit), from the same source and
+  with no other labels, so one that autoscaling moves is followed. A measure
+  of what is left counts as the rest of the whole.
+  - `saturated`: at least 80% of the buckets are at or above 90% of the limit
+    (CPU 85%, pool and KV cache 95%, CPU throttled periods 50%).
+    `headroom`: at most 20% of them are above 70% (throttling 10%, a breaker or
+    node condition 5%). Otherwise `near`. `throughout` says it was saturated at
+    every load judged.
+  - A breached latency, error or throughput target without a change is
+    explained by a cause whose evidence was saturated at every load it held at
+    (for `load_dependent`, the loads nearer its worst), contradicted when all
+    of it had headroom, and unjudged otherwise. Its weight is 0.6, halved when
+    unconnected, times 1 plus how far it is between the threshold and the
+    limit. Nothing shows an order, so confidence is at most medium, and low
+    when it is unconnected, covers less than 90% of the symptom's steady time,
+    was saturated at the loads without the breach too, is memory (which
+    caches and heaps fill in health), or the breach was `not_judged`.
+  - A change is never explained by what was the same before it. Beside a cause
+    that changed, a saturated resource adds 0.3 on the same terms, without
+    raising its confidence. One that was near its limit throughout is not
+    counted against a cause for staying flat; one with headroom is, and one
+    whose limit is not known is, less.
+  - A resource whose limit is not known gives `state_bound_unknown`; an
+    `rca_metric_kind` decision with a bound settles it. CPU in cores or a pool
+    summed over pods has none.
+  - A hypothesis names what it rests on in `states`, and the target it explains
+    in `symptoms`; reports print both.
 - **Metric decisions.** An editor records one as an `rca_metric_kind`
   definition at `/api/v1/analysis/rca-metric-kinds?project_id=…` (GET, POST;
   GET, PUT and DELETE by ID; viewer to read; available where the project
@@ -1419,8 +1453,10 @@ request, such as connect, has no series and is `not_judged` too.
   at any one load, but was at least 20% worse at one than at another, so the
   load is what breached it.
   `not_judged` means nothing that measures it was judged over time, or
-  detection dropped one of its changes. No hypothesis explains these, and the
-  summary says how many the run failed.
+  detection dropped one of its changes. A change explains none of these; what
+  stayed at its limit may (see State evidence under
+  [Root-cause hypotheses](#root-cause-hypotheses-and-capacity)). The summary
+  says how many the run failed that nothing explains.
 - A target that matches nothing the analysis read keeps its name and has no
   node (`sla_target_unmatched`), as do most metric SLAs and monitor rules that
   judge route probes. One that was not evaluated is in neither list and is no
@@ -1489,14 +1525,14 @@ returning v1.
 - **Stored size.** An assessment larger than the 2 MiB stored limit is cut,
   not failed. The least load-bearing parts go first: the coverage rows'
   source lists, validity windows,
-  spikes, capacity results, browser baseline results, mapping opportunities
+  spikes, the state evidence no hypothesis rests on, capacity results, browser baseline results, mapping opportunities
   (smallest gain first), the graph's unused and weakest edges and uncited
   nodes, the smallest step contributions (folded into their anomaly's
   remainder), the kinds of failure that rose least, anomalies no hypothesis cites
   that breached no target (recurring bursts first), the breached targets beyond the first five without a
   change and the first of each change, the other uncited anomalies, then the
   lowest-ranked hypotheses, and last what breached targets are left without a
-  change. A kept hypothesis's anomalies and nodes stay. The cut is
+  change. A kept hypothesis's anomalies, state evidence and nodes stay. The cut is
   listed as `assessment_trimmed`. The 256 KiB bundle is cut the same way
   before its evidence and SLA details.
 - **Frozen inputs.** An analysis's `input_digest` hashes the archive's
@@ -1525,7 +1561,8 @@ returning v1.
   p95 and adds p50 and p99, names databases by host, reads the other
   protocols' and the browser's dependencies, and matches the run's targets;
   `archive.15` reads metrics by their declaration or decision before their
-  names, and connects the series of a source bound to a dependency). Changing a value makes a new analysis; a change to
+  names, and connects the series of a source bound to a dependency;
+  `archive.16` says which metric measures another's limit). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

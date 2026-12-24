@@ -36630,6 +36630,7 @@ export interface operations {
                 "rank": number;
                 "score": number;
                 "signature": string;
+                "states"?: Array<string>;
                 "supporting": Array<Record<string, unknown>>;
                 "symptoms": Array<string>;
               }>;
@@ -36678,6 +36679,27 @@ export interface operations {
               "outcome": string;
               "revision": number;
               "schema_version": string;
+              "state_evidence"?: Array<{
+                "bound": number;
+                "bound_series"?: string;
+                "bound_source": string;
+                "buckets": number;
+                "end": string;
+                "evidence": Array<Record<string, unknown>>;
+                "headroom": number;
+                "id": string;
+                "kind": string;
+                "level": string;
+                "median": number;
+                "polarity": string;
+                "saturated_share": number;
+                "series": string;
+                "start": string;
+                "state": string;
+                "throughout"?: boolean;
+                "unit"?: string;
+                "utilization": number;
+              }>;
               "state_symptoms"?: Array<{
                 "state": string;
                 "target": {
@@ -95023,6 +95045,7 @@ export interface operations {
                 "rank": number;
                 "score": number;
                 "signature": string;
+                "states"?: Array<string>;
                 "supporting": Array<Record<string, unknown>>;
                 "symptoms": Array<string>;
               }>;
@@ -95071,6 +95094,27 @@ export interface operations {
               "outcome": string;
               "revision": number;
               "schema_version": string;
+              "state_evidence"?: Array<{
+                "bound": number;
+                "bound_series"?: string;
+                "bound_source": string;
+                "buckets": number;
+                "end": string;
+                "evidence": Array<Record<string, unknown>>;
+                "headroom": number;
+                "id": string;
+                "kind": string;
+                "level": string;
+                "median": number;
+                "polarity": string;
+                "saturated_share": number;
+                "series": string;
+                "start": string;
+                "state": string;
+                "throughout"?: boolean;
+                "unit"?: string;
+                "utilization": number;
+              }>;
               "state_symptoms"?: Array<{
                 "state": string;
                 "target": {
@@ -95593,6 +95637,7 @@ export interface operations {
                 "rank": number;
                 "score": number;
                 "signature": string;
+                "states"?: Array<string>;
                 "supporting": Array<Record<string, unknown>>;
                 "symptoms": Array<string>;
               }>;
@@ -95641,6 +95686,27 @@ export interface operations {
               "outcome": string;
               "revision": number;
               "schema_version": string;
+              "state_evidence"?: Array<{
+                "bound": number;
+                "bound_series"?: string;
+                "bound_source": string;
+                "buckets": number;
+                "end": string;
+                "evidence": Array<Record<string, unknown>>;
+                "headroom": number;
+                "id": string;
+                "kind": string;
+                "level": string;
+                "median": number;
+                "polarity": string;
+                "saturated_share": number;
+                "series": string;
+                "start": string;
+                "state": string;
+                "throughout"?: boolean;
+                "unit"?: string;
+                "utilization": number;
+              }>;
               "state_symptoms"?: Array<{
                 "state": string;
                 "target": {
@@ -96175,6 +96241,7 @@ export interface operations {
                 "rank": number;
                 "score": number;
                 "signature": string;
+                "states"?: Array<string>;
                 "supporting": Array<Record<string, unknown>>;
                 "symptoms": Array<string>;
               }>;
@@ -96223,6 +96290,27 @@ export interface operations {
               "outcome": string;
               "revision": number;
               "schema_version": string;
+              "state_evidence"?: Array<{
+                "bound": number;
+                "bound_series"?: string;
+                "bound_source": string;
+                "buckets": number;
+                "end": string;
+                "evidence": Array<Record<string, unknown>>;
+                "headroom": number;
+                "id": string;
+                "kind": string;
+                "level": string;
+                "median": number;
+                "polarity": string;
+                "saturated_share": number;
+                "series": string;
+                "start": string;
+                "state": string;
+                "throughout"?: boolean;
+                "unit"?: string;
+                "utilization": number;
+              }>;
               "state_symptoms"?: Array<{
                 "state": string;
                 "target": {

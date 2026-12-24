@@ -18,6 +18,7 @@ import {
   rcaRevealElement,
   rcaGraphNodeLabel,
   rcaHypothesisAnomalies,
+  rcaHypothesisTargets,
   rcaHypothesisWindow,
   rcaPopulationStats,
   rcaProviderLabel,
@@ -56,13 +57,14 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
   const timeline = useRcaPhases(testId, report, assessment.detection)
   const populations = useMemo(() => {
     const seen = new Set<string>()
-    return involved.flatMap(({ anomaly, role }) => {
-      const ref = role === 'symptom' ? rcaSeriesPopulation(anomaly.series) : null
+    const symptoms = [...involved.filter(item => item.role === 'symptom').map(item => item.anomaly.series), ...rcaHypothesisTargets(hypothesis, assessment).map(t => t.series || '')]
+    return symptoms.flatMap(series => {
+      const ref = rcaSeriesPopulation(series)
       if (!ref || seen.has(`${ref.population}/${ref.name}`)) return []
       seen.add(`${ref.population}/${ref.name}`)
       return [ref]
     })
-  }, [involved])
+  }, [assessment, hypothesis, involved])
   const causes = involved.filter(item => item.role === 'cause')
   const names = populations.map(p => p.name)
   const errors = rcaErrorPatterns(report, names, window)

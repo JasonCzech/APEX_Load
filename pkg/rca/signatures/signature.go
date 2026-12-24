@@ -5,6 +5,7 @@
 package signatures
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"sort"
@@ -29,7 +30,10 @@ import (
 // network_loss, thread_exhaustion, cache_miss_storm, slow_query,
 // replication_lag, circuit_breaker, node_pressure, autoscaling_lag and
 // deployment_change.
-const Version = "signatures.v7"
+// signatures.v8 reads how near its limit a resource stayed: it supports a
+// cause of a symptom that was there throughout (JudgeState), adds to one a
+// change supports, and room left is a reason against one.
+const Version = "signatures.v8"
 
 // Evidence kinds: what a series measures.
 const (
@@ -230,6 +234,12 @@ type Availability struct {
 	// count flat, so its silence shows nothing.
 	Counted                bool
 	EarlierUp, EarlierDown time.Duration
+	// Held says, for a kind that did not move, that some of it stayed at or
+	// near its limit all along, and Room how much of its limit all of it left.
+	// NoLimit says its limit is not known, so neither is what its silence
+	// shows.
+	Held, Room string
+	NoLimit    bool
 }
 
 // earlier is how long before the symptom the kind had already moved in a
@@ -255,6 +265,8 @@ type Context struct {
 	// Observations are the other anomalies in the symptom's window.
 	Observations []Observation
 	Available    map[string]Availability
+	// States are what stayed at its limit at the load the symptom began at.
+	States []State
 	// Phase is where the symptom transaction's extra time went, when its
 	// time anatomy had enough samples to say; nil otherwise.
 	Phase *PhaseShift
@@ -312,6 +324,8 @@ type Result struct {
 	Verdict       string
 	Supporting    []Observation
 	Contradicting []Observation
+	// States are what stayed at its limit, for the signature.
+	States []State
 	// Reasons explain contradictions that are absences: a measured indicator
 	// that stayed within its baseline while nothing supported the signature.
 	Reasons []string
@@ -447,6 +461,9 @@ func (s Signature) Judge(ctx Context) Result {
 	}
 	r.Score += grouped(support) - grouped(late)
 	r.Score += math.Min(underWay, underWayCap)
+	if len(support) > 0 && r.Score > 0 {
+		s.addStates(ctx.States, &r)
+	}
 	// An indicator that stayed flat contradicts, unless another of the
 	// signature's indicators supports it: CPU pressure needs no memory
 	// pressure beside it. It stayed flat only if it was judged through the
@@ -488,14 +505,19 @@ func (s Signature) Judge(ctx Context) Result {
 		case available.Counted:
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
 			r.Reasons = append(r.Reasons, indicator.Kind+" was only counted where nothing timed it: a few that lasted long would not have moved the count")
+		case available.Held != "":
+			// The same before the symptom as during it: no cause of the change,
+			// and nothing against one either.
+			explained = true
+			r.Reasons = append(r.Reasons, available.Held)
 		default:
 			explained = true
-			if available.Connected {
+			if available.Connected && !available.NoLimit {
 				r.Score -= penaltyFlat
 			} else {
 				r.Score -= penaltyFlatLoose
 			}
-			r.Reasons = append(r.Reasons, indicator.Kind+" stayed within its baseline")
+			r.Reasons = append(r.Reasons, cmp.Or(available.Room, indicator.Kind+" stayed within its baseline"))
 		}
 	}
 	if s.Extra != nil {

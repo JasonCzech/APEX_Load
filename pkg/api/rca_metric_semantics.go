@@ -335,8 +335,12 @@ func typedSemantics(entry metricsemantics.Entry, unit string) (signatures.Semant
 }
 
 // boundThrough is an entry whose metric was multiplied by scale and, when
-// reshaped, rated or summed: only a bound of zero survives that.
+// reshaped, rated or summed: only a bound of zero survives that, and no limit
+// another metric measures.
 func boundThrough(entry metricsemantics.Entry, scale float64, reshaped bool) metricsemantics.Entry {
+	if reshaped || scale != 1 {
+		entry = entry.Derived()
+	}
 	if entry.Bound == nil {
 		return entry
 	}

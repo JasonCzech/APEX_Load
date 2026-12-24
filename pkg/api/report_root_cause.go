@@ -195,11 +195,19 @@ func rcaTargetAmounts(values ...float64) []string {
 	}
 }
 
-// rcaFailedStates are the targets the run failed that no change explains.
+// rcaStateEvidenceText says how near its limit a series stayed, as the
+// dashboard's rcaStateEvidenceText does.
+func rcaStateEvidenceText(e rca.StateEvidence) string {
+	return fmt.Sprintf("%s stayed at %d%% of its limit at %s", rcaSeriesTitle(e.Series), int(math.Floor(e.Utilization*100+.5)), e.Level)
+}
+
+// rcaFailedStates are the targets the run failed that neither a change nor a
+// hypothesis explains.
 func rcaFailedStates(a *rca.Assessment) []rca.Target {
+	explained := reportHypothesesOf(a.Hypotheses)
 	var out []rca.Target
 	for _, s := range a.StateSymptoms {
-		if s.Target.Status == rca.TargetFail {
+		if s.Target.Status == rca.TargetFail && len(explained[s.Target.ID]) == 0 {
 			out = append(out, s.Target)
 		}
 	}
@@ -582,7 +590,9 @@ type ReportRootCauseHypothesis struct {
 	Reasons    []string `json:"reasons,omitempty"`
 	// Path names the graph nodes from a symptom to its evidence, in order:
 	// the transaction, its action, the dependency and what lies behind it.
-	Path          []string `json:"path,omitempty"`
+	Path []string `json:"path,omitempty"`
+	// Chain says how the causes began beside what they explain, and then what
+	// stayed at its limit.
 	Chain         []string `json:"chain,omitempty"`
 	Contradicting []string `json:"contradicting,omitempty"`
 	Competing     []string `json:"competing,omitempty"`
@@ -689,11 +699,22 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	for _, anomaly := range a.Anomalies {
 		anomalies[anomaly.ID] = anomaly
 	}
+	breached := make(map[string]rca.Target, len(a.StateSymptoms))
+	for _, s := range a.StateSymptoms {
+		breached[s.Target.ID] = s.Target
+	}
 	label := func(id string) string {
 		if anomaly, ok := anomalies[id]; ok {
 			return rcaSeriesTitle(anomaly.Series)
 		}
+		if target, ok := breached[id]; ok {
+			return rcaTargetText(target)
+		}
 		return id
+	}
+	held := make(map[string]rca.StateEvidence, len(a.StateEvidence))
+	for _, e := range a.StateEvidence {
+		held[e.ID] = e
 	}
 	nodes := make(map[string]string, len(a.Graph.Nodes))
 	for _, node := range a.Graph.Nodes {
@@ -729,6 +750,11 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			}
 		}
 		out.Chain = rcaChainLines(h.Chain, anomalies, label)
+		for _, id := range h.States {
+			if e, ok := held[id]; ok {
+				out.Chain = append(out.Chain, rcaStateEvidenceText(e))
+			}
+		}
 		for _, ref := range h.Contradicting {
 			out.Contradicting = append(out.Contradicting, rcaEvidenceText(ref))
 		}

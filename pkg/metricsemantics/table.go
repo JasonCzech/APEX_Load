@@ -28,6 +28,12 @@ func (e Entry) of(bound float64) Entry {
 	return e
 }
 
+// within names the metric that measures its limit.
+func (e Entry) within(limit string) Entry {
+	e.LimitedBy = limit
+	return e
+}
+
 // detail marks a measure that only describes another entry's.
 func (e Entry) detail() Entry {
 	e.Role = RoleDetail
@@ -180,8 +186,8 @@ var table = slices.Concat(
 		entry("node_load1", signatures.KindCPU, "", "Load average (1 min)"),
 		entry("node_load5", signatures.KindCPU, "", "Load average (5 min)").detail(),
 		entry("node_load15", signatures.KindCPU, "", "Load average (15 min)").detail(),
-		entry("node_memory_MemAvailable_bytes", signatures.KindMemory, "bytes", "Host memory available").falling(),
-		entry("node_memory_MemFree_bytes", signatures.KindMemory, "bytes", "Host memory free").falling(),
+		entry("node_memory_MemAvailable_bytes", signatures.KindMemory, "bytes", "Host memory available").falling().within("node_memory_MemTotal_bytes"),
+		entry("node_memory_MemFree_bytes", signatures.KindMemory, "bytes", "Host memory free").falling().within("node_memory_MemTotal_bytes"),
 		entry("node_memory_MemTotal_bytes", "", "bytes", "Host memory installed"),
 		entry("node_memory_Cached_bytes", "", "bytes", "Host page cache"),
 		entry("node_memory_Buffers_bytes", "", "bytes", "Host buffers"),
@@ -199,9 +205,9 @@ var table = slices.Concat(
 		entry("container_cpu_cfs_periods_total", "", "count", "Container CPU periods"),
 		entry("container_spec_cpu_quota", "", "", "Container CPU quota"),
 		entry("container_spec_memory_limit_bytes", "", "bytes", "Container memory limit"),
-		entry("container_memory_working_set_bytes", signatures.KindMemory, "bytes", "Container working-set memory"),
-		entry("container_memory_usage_bytes", signatures.KindMemory, "bytes", "Container memory"),
-		entry("container_memory_rss", signatures.KindMemory, "bytes", "Container resident memory"),
+		entry("container_memory_working_set_bytes", signatures.KindMemory, "bytes", "Container working-set memory").within("container_spec_memory_limit_bytes"),
+		entry("container_memory_usage_bytes", signatures.KindMemory, "bytes", "Container memory").within("container_spec_memory_limit_bytes"),
+		entry("container_memory_rss", signatures.KindMemory, "bytes", "Container resident memory").within("container_spec_memory_limit_bytes"),
 		entry("container_memory_cache", "", "bytes", "Container page cache"),
 		entry("container_oom_events_total", signatures.KindScaling, "count", "Out-of-memory kills"),
 		entry("machine_cpu_cores", "", "cores", "Machine CPU cores"),
@@ -244,25 +250,25 @@ var table = slices.Concat(
 		entry("jvm_gc_max_data_size_bytes", "", "bytes", "JVM long-lived heap limit"),
 		entry("jvm_gc_memory_allocated_bytes_total", "", "bytes", "JVM memory allocated"),
 		entry("jvm_gc_memory_promoted_bytes_total", "", "bytes", "JVM memory promoted"),
-		entry("jvm_memory_used_bytes", signatures.KindMemory, "bytes", "JVM memory in use"),
-		entry("jvm_memory_bytes_used", signatures.KindMemory, "bytes", "JVM memory in use"),
+		entry("jvm_memory_used_bytes", signatures.KindMemory, "bytes", "JVM memory in use").within("jvm_memory_max_bytes"),
+		entry("jvm_memory_bytes_used", signatures.KindMemory, "bytes", "JVM memory in use").within("jvm_memory_bytes_max"),
 		entry("jvm_memory_committed_bytes", "", "bytes", "JVM memory committed"),
 		entry("jvm_memory_max_bytes", "", "bytes", "JVM memory limit"),
 		entry("jvm_memory_bytes_max", "", "bytes", "JVM memory limit"),
 		// Pools.
-		entry("hikaricp_connections_active", signatures.KindPool, "connections", "Pooled connections in use"),
-		entry("hikaricp_connections_idle", signatures.KindPool, "connections", "Pooled connections idle").falling(),
+		entry("hikaricp_connections_active", signatures.KindPool, "connections", "Pooled connections in use").within("hikaricp_connections_max"),
+		entry("hikaricp_connections_idle", signatures.KindPool, "connections", "Pooled connections idle").falling().within("hikaricp_connections_max"),
 		entry("hikaricp_connections_pending", signatures.KindPool, "threads", "Threads waiting for a pooled connection"),
 		entry("hikaricp_connections_max", "", "connections", "Pool size limit"),
 		// Threads.
-		entry("tomcat_threads_busy_threads", signatures.KindThreads, "threads", "Tomcat worker threads busy"),
+		entry("tomcat_threads_busy_threads", signatures.KindThreads, "threads", "Tomcat worker threads busy").within("tomcat_threads_config_max_threads"),
 		entry("tomcat_threads_current_threads", "", "threads", "Tomcat worker threads"),
 		entry("tomcat_threads_config_max_threads", "", "threads", "Tomcat worker thread limit"),
 		entry("jvm_threads_live_threads", signatures.KindThreads, "threads", "JVM threads"),
 		entry("jvm_threads_current", signatures.KindThreads, "threads", "JVM threads"),
 		entry("jvm_threads_peak_threads", "", "threads", "Most JVM threads so far"),
 		entry("jvm_threads_daemon_threads", "", "threads", "JVM daemon threads"),
-		entry("executor_active_threads", signatures.KindThreads, "threads", "Executor threads busy"),
+		entry("executor_active_threads", signatures.KindThreads, "threads", "Executor threads busy").within("executor_pool_max_threads"),
 		entry("executor_pool_max_threads", "", "threads", "Executor thread limit"),
 		entry("executor_queued_tasks", signatures.KindThreadQueue, "tasks", "Tasks waiting for an executor thread"),
 		// Databases, caches and messaging.
@@ -273,7 +279,7 @@ var table = slices.Concat(
 		entry("mysql_global_status_innodb_row_lock_waits", signatures.KindDBWait, "count", "MySQL row lock waits"),
 		entry("mysql_global_status_innodb_row_lock_time", signatures.KindDBWait, "ms", "MySQL time waiting for row locks"),
 		entry("mysql_global_status_innodb_buffer_pool_wait_free", signatures.KindMemory, "count", "MySQL waits for a free buffer page"),
-		entry("redis_memory_used_bytes", signatures.KindMemory, "bytes", "Redis memory in use"),
+		entry("redis_memory_used_bytes", signatures.KindMemory, "bytes", "Redis memory in use").within("redis_memory_max_bytes"),
 		entry("redis_memory_max_bytes", "", "bytes", "Redis memory limit"),
 		entry("kafka_consumergroup_lag", signatures.KindConsumerLag, "messages", "Kafka consumer group lag"),
 		entry("oracle_db_cpu_pct", signatures.KindCPU, "percent", "Oracle CPU in use").of(100),
@@ -341,7 +347,7 @@ var table = slices.Concat(
 		entry("builtin:tech.generic.mem.workingSetSize", signatures.KindMemory, "bytes", "Process working-set memory"),
 		entry("builtin:tech.jvm.memory.gc.suspensionTime", signatures.KindGC, "percent", "JVM time suspended by garbage collection").of(100),
 		entry("builtin:tech.jvm.memory.gc.collectionTime", signatures.KindGC, "ms", "JVM garbage collection time"),
-		entry("builtin:tech.jvm.memory.pool.used", signatures.KindMemory, "bytes", "JVM memory in use"),
+		entry("builtin:tech.jvm.memory.pool.used", signatures.KindMemory, "bytes", "JVM memory in use").within("builtin:tech.jvm.memory.pool.max"),
 		entry("builtin:tech.jvm.memory.pool.committed", "", "bytes", "JVM memory committed"),
 		entry("builtin:tech.jvm.memory.pool.max", "", "bytes", "JVM memory limit"),
 		entry("builtin:containers.cpu.usagePercent", signatures.KindCPU, "percent", "Container CPU in use"),
@@ -382,7 +388,7 @@ var table = slices.Concat(
 
 	in(Collector, []string{"linux-hosts"},
 		entry("linux-hosts/load_avg_1m", signatures.KindCPU, "cores", "Load average (1 min)"),
-		entry("linux-hosts/mem_available_mb", signatures.KindMemory, "bytes", "Host memory available").falling(),
+		entry("linux-hosts/mem_available_mb", signatures.KindMemory, "bytes", "Host memory available").falling().within("linux-hosts/mem_total_mb"),
 		entry("linux-hosts/mem_total_mb", "", "bytes", "Host memory installed"),
 	),
 	// The go-runtime pack measures the collector agent, never a target.
@@ -396,7 +402,7 @@ var table = slices.Concat(
 		entry("ssh-linux/system.load.1m", signatures.KindCPU, "ratio", "Load average (1 min)"),
 		entry("ssh-linux/system.load.5m", signatures.KindCPU, "ratio", "Load average (5 min)").detail(),
 		entry("ssh-linux/system.load.15m", signatures.KindCPU, "ratio", "Load average (15 min)").detail(),
-		entry("ssh-linux/system.memory.available", signatures.KindMemory, "bytes", "Host memory available").falling(),
+		entry("ssh-linux/system.memory.available", signatures.KindMemory, "bytes", "Host memory available").falling().within("ssh-linux/system.memory.total"),
 		entry("ssh-linux/system.memory.total", "", "bytes", "Host memory installed"),
 		entry("ssh-linux/system.uptime", "", "ms", "Host uptime"),
 	),
@@ -422,7 +428,7 @@ var table = slices.Concat(
 		entry(`system.cpu.time{state="idle"}`, signatures.KindCPU, "ms", "Host CPU time idle").falling(),
 		entry(`system.cpu.time{cpu.mode="idle"}`, signatures.KindCPU, "ms", "Host CPU time idle").falling(),
 		entry(`system.cpu.time{system.cpu.state="idle"}`, signatures.KindCPU, "ms", "Host CPU time idle").falling(),
-		entry("system.memory.usage", signatures.KindMemory, "bytes", "Host memory in use"),
+		entry("system.memory.usage", signatures.KindMemory, "bytes", "Host memory in use").within("system.memory.limit"),
 		entry("system.memory.utilization", signatures.KindMemory, "ratio", "Host memory in use").of(1),
 		entry("system.memory.limit", "", "bytes", "Host memory installed"),
 		entry("system.disk.io_time", signatures.KindDiskBusy, "ms", "Disk time in use"),
@@ -437,15 +443,15 @@ var table = slices.Concat(
 		entry("jvm.system.cpu.utilization", signatures.KindCPU, "ratio", "Host CPU in use, seen by the JVM").of(1),
 		entry("jvm.system.cpu.load_1m", signatures.KindCPU, "", "Load average (1 min), seen by the JVM"),
 		entry("jvm.cpu.count", "", "", "CPUs the JVM may use"),
-		entry("jvm.memory.used", signatures.KindMemory, "bytes", "JVM memory in use"),
+		entry("jvm.memory.used", signatures.KindMemory, "bytes", "JVM memory in use").within("jvm.memory.limit"),
 		entry("jvm.memory.committed", "", "bytes", "JVM memory committed"),
 		entry("jvm.memory.limit", "", "bytes", "JVM memory limit"),
 		entry("jvm.memory.used_after_last_gc", "", "bytes", "JVM memory in use after a collection"),
 		entry("jvm.thread.count", signatures.KindThreads, "count", "JVM threads"),
 		entry("container.cpu.time", signatures.KindCPU, "ms", "Container CPU time"),
-		entry("container.memory.usage", signatures.KindMemory, "bytes", "Container memory"),
-		entry("container.memory.working_set", signatures.KindMemory, "bytes", "Container working-set memory"),
-		entry("container.memory.rss", signatures.KindMemory, "bytes", "Container resident memory"),
+		entry("container.memory.usage", signatures.KindMemory, "bytes", "Container memory").within("k8s.container.memory_limit"),
+		entry("container.memory.working_set", signatures.KindMemory, "bytes", "Container working-set memory").within("k8s.container.memory_limit"),
+		entry("container.memory.rss", signatures.KindMemory, "bytes", "Container resident memory").within("k8s.container.memory_limit"),
 		entry("container.memory.available", signatures.KindMemory, "bytes", "Container memory available").falling(),
 		entry("k8s.pod.cpu.time", signatures.KindCPU, "ms", "Pod CPU time"),
 		entry("k8s.pod.memory.usage", signatures.KindMemory, "bytes", "Pod memory"),

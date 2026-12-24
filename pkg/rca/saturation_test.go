@@ -55,7 +55,7 @@ func judgeSharedPresets(t *testing.T, signature string, shared []string, series 
 		SharedNames:  shared,
 	}, nil)
 	all := append(base[:1:1], series...)
-	hypotheses, verdicts, _, _ := hypothesize(append(anomalies, found...), all, allJudged(all), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil)
+	hypotheses, verdicts, _, _ := hypothesize(append(anomalies, found...), all, allJudged(all), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil, runStates{})
 	i := slices.IndexFunc(verdicts[0].Signatures, func(v SignatureVerdict) bool { return v.Signature == signature })
 	return hypothesisFor(hypotheses, signature), verdicts[0].Signatures[i]
 }

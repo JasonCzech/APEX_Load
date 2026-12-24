@@ -24,11 +24,11 @@ const rcaTrimHeadroom = 1 << 10
 const rcaTrimKeptTargets = 5
 
 // trimRCAAssessment cuts an assessment until fits reports true, the least
-// load-bearing parts first: coverage's source lists, coverage guidance, validity windows, spikes, signature verdicts,
+// load-bearing parts first: coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on stayed, signature verdicts,
 // capacity results,
 // browser baseline results, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
 // the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
-// whose anomalies go with them, and last what breached targets are left without a change. A kept hypothesis's anomalies and nodes are
+// whose anomalies and levels go with them, and last what breached targets are left without a change. A kept hypothesis's anomalies and nodes are
 // never cut. It reports whether it cut anything.
 func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	cut := false
@@ -61,6 +61,9 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 			a.Detection.Spikes = kept
 		})
 	}
+	// Levels are stored nearest their limit first.
+	cited, others := splitCited(a.StateEvidence, citedStates(a), func(e rca.StateEvidence) string { return e.ID })
+	halve(len(others), func(n int) { a.StateEvidence = append(slices.Clone(cited), others[:n]...) })
 	halve(max(len(a.Capacity), len(a.LittlesLaw)), func(n int) {
 		a.Capacity, a.LittlesLaw = a.Capacity[:min(n, len(a.Capacity))], a.LittlesLaw[:min(n, len(a.LittlesLaw))]
 	})
@@ -107,7 +110,17 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	trimUncitedAnomalies(a, fits, true, &cut)
 	// Targets go last to first, warnings before failures. They are small, and
 	// what the run failed is not left unsaid to keep anything else.
-	halveTo(rcaTrimKeptTargets, len(a.StateSymptoms), func(n int) { a.StateSymptoms = a.StateSymptoms[:n] })
+	// What a hypothesis explains stays while it does.
+	explained := citedAnomalies(a)
+	breached := a.StateSymptoms
+	halveTo(rcaTrimKeptTargets, len(breached), func(n int) {
+		a.StateSymptoms = slices.Clone(breached[:n])
+		for _, s := range breached[n:] {
+			if explained[s.Target.ID] {
+				a.StateSymptoms = append(a.StateSymptoms, s)
+			}
+		}
+	})
 	listed := 0
 	for _, anomaly := range a.Anomalies {
 		listed = max(listed, len(anomaly.Targets))
@@ -118,6 +131,7 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	// the dropped ones cited.
 	for !fits() && len(a.Hypotheses) > 0 {
 		a.Hypotheses, cut = a.Hypotheses[:len(a.Hypotheses)/2], true
+		a.StateEvidence, _ = splitCited(a.StateEvidence, citedStates(a), func(e rca.StateEvidence) string { return e.ID })
 		trimUncitedAnomalies(a, fits, false, &cut)
 	}
 	halve(len(a.StateSymptoms), func(n int) { a.StateSymptoms = a.StateSymptoms[:n] })
@@ -215,6 +229,16 @@ func citedAnomalies(a *rca.Assessment) map[string]bool {
 	// Evidence for or against a hypothesis need not be a step of its chain.
 	for _, x := range a.Anomalies {
 		cited[x.ID] = cited[x.ID] || slices.ContainsFunc(x.Evidence, func(e rca.EvidenceRef) bool { return evidence[e.ID] })
+	}
+	return cited
+}
+
+func citedStates(a *rca.Assessment) map[string]bool {
+	cited := map[string]bool{}
+	for _, h := range a.Hypotheses {
+		for _, id := range h.States {
+			cited[id] = true
+		}
 	}
 	return cited
 }

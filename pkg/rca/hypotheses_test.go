@@ -275,7 +275,7 @@ func TestNoDetectionIsInsufficientEvidence(t *testing.T) {
 func TestValidityCapsHypothesisConfidence(t *testing.T) {
 	anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
 	for verdict, want := range map[string]string{ValidityValid: ConfidenceHigh, ValiditySuspect: ConfidenceMedium, ValidityUnknown: ConfidenceMedium, ValidityInvalid: ConfidenceLow} {
-		hypotheses, _, _, limitations := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil, &Validity{Verdict: verdict, Reasons: []string{"generator_cpu"}})
+		hypotheses, _, _, limitations := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil, &Validity{Verdict: verdict, Reasons: []string{"generator_cpu"}}, runStates{})
 		h := hypothesisFor(hypotheses, "resource_pressure")
 		if h.Confidence != want || (h.ConfidenceCap != nil) != (verdict != ValidityValid) || hasLimitation(limitations, LimitationValidityCapsConfidence) != (verdict != ValidityValid) {
 			t.Errorf("%s: %s capped by %v", verdict, h.Confidence, h.ConfidenceCap)

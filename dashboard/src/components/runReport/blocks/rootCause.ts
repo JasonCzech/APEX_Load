@@ -10,6 +10,7 @@ import {
   rcaBreachedTargets,
   rcaErrorDetails,
   rcaNothingChanged,
+  rcaSymptomLabel,
   rcaPathText,
   rcaOriginLabel,
   rcaOutcomeLabel,
@@ -60,15 +61,11 @@ function explanation(assessment: RcaAssessment): string {
 }
 
 function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis): string[] {
-  const label = (id: string) => {
-    const anomaly = assessment.anomalies.find(item => item.id === id)
-    return anomaly ? rcaSeriesLabel(anomaly.series) : id
-  }
   return [
     `#${hypothesis.rank}`,
     rcaSignatureLabel(hypothesis.signature),
     rcaConfidenceLabel(hypothesis.confidence),
-    rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded',
+    rcaCollapseLabels(hypothesis.symptoms.map(id => rcaSymptomLabel(assessment, id))).join('; ') || 'No symptom recorded',
     rcaPathText(assessment, hypothesis),
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     hypothesis.contradicting.length ? hypothesis.contradicting.map(ref => ref.locator).join(', ') : 'None found.',
