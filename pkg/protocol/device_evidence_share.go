@@ -279,6 +279,13 @@ type DeviceArtifactProvider interface {
 	FinishDeviceArtifacts(ctx context.Context)
 }
 
+// TeardownStepsObserver is told, while its session is open and no step runs,
+// that the script's teardown steps come next. It is not told of a script
+// without any. The time it takes counts in no step or transaction.
+type TeardownStepsObserver interface {
+	BeginTeardownSteps()
+}
+
 // StepAttemptObserver is told, before each Execute, which attempt of the
 // step it is (1 for the first; more for the engine's retries of it).
 type StepAttemptObserver interface {

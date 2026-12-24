@@ -767,6 +767,10 @@ func (run *vuserRun) runTeardown() {
 		return
 	}
 	run.teardownComplete = true
+	if len(run.vu.Script.Teardown) > 0 {
+		// Before the steps' own time starts.
+		run.vu.beginTeardownSteps()
+	}
 	tctx, tcancel := teardownContext()
 	if gate, present := protocol.RuntimePauseGateFromContext(run.iterCtx, run.vu.Script.Protocol); present {
 		tctx = bindRuntimePauseTeardown(tctx, run.vu.Script.Protocol, gate)

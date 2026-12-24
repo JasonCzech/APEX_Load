@@ -503,8 +503,9 @@ func TestHungSettingsWritesEndWithTheIdleWaits(t *testing.T) {
 	}
 }
 
-// After a hard stop no idle wait is put back: the session is deleted next. A
-// write already on its way is not waited for, and the waits count as unknown.
+// After a hard stop no idle wait is put back at the step's end: the session is
+// deleted next. A write already on its way is not waited for, and the waits
+// count as unknown.
 func TestHardStopDoesNotPutTheIdleWaitsBack(t *testing.T) {
 	for name, during := range map[string]bool{"stopped before the write": false, "stopped during the write": true} {
 		t.Run(name, func(t *testing.T) {
@@ -533,6 +534,63 @@ func TestHardStopDoesNotPutTheIdleWaitsBack(t *testing.T) {
 					t.Fatalf("writes %v, want %v; %v waited, known %v", server.writes, want, took, device.xcui.known)
 				}
 			})
+		})
+	}
+}
+
+// A step that a hard stop cuts short leaves the idle waits off, and the teardown
+// steps get them back before the first one. A teardown step that settles puts
+// them back itself.
+func TestTeardownStepsHaveTheIdleWaitsAfterAHardStop(t *testing.T) {
+	for name, hung := range map[string]bool{"the server answers": false, "the server is slow": true} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{waits: xcuiWaits(), readyAnswers: []string{"gone"}}}
+			device := startIPad(t, fake)
+			hard, stopHard := context.WithCancel(context.Background())
+			defer stopHard()
+			device.BindRunHardStop(hard)
+			step := tap(map[string]any{"ready": "Results"})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = device.Execute(hard, &step)
+			}()
+			waitFor(t, "the step's tap is sent", func() bool {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				return len(fake.xcui.commandWaits) == 1
+			})
+			stopHard()
+			<-done
+			if hung {
+				fake.mu.Lock()
+				fake.xcui.settingsHold = lateWaitsTimeout + 200*time.Millisecond
+				fake.mu.Unlock()
+			}
+			before := time.Now()
+			device.BeginTeardownSteps()
+			if took := time.Since(before); took > lateWaitsTimeout+time.Second || device.xcui.known == hung {
+				t.Fatalf("took %v, known %v", took, device.xcui.known)
+			}
+			fake.mu.Lock()
+			fake.xcui.readyAnswers = []string{"gone", "there"}
+			fake.readyLooks = 0
+			fake.mu.Unlock()
+			for _, action := range []protocol.Action{tap(map[string]any{"settle": SettleNone}), step, tap(map[string]any{"settle": SettleNone})} {
+				if _, err := device.Execute(context.Background(), &action); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The settled tap has them off, unless the server left them in doubt.
+			want := []float64{0, 10, 0, 10}
+			if hung {
+				want = []float64{0, 10, 10, 10}
+			}
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			if !slices.Equal(fake.xcui.commandWaits, want) {
+				t.Fatalf("the taps ran with an idle wait of %v, want %v", fake.xcui.commandWaits, want)
+			}
 		})
 	}
 }

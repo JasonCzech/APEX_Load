@@ -1890,12 +1890,14 @@ video of each device session in the run archive.
   [Held iPads](#held-ipads).
   Without them the steps run as usual, and the session says why it has no video. At the
   end of a run APEX stops the recording and fetches the last clip, which usually takes a few
-  seconds. If the iPad does not answer, a run on the controller can take about 45 seconds
-  longer. A load generator stops a run hard when it has not ended 5 seconds after its
-  duration is over or after you pressed **Stop**. A hard stop leaves the recorder 3 seconds
-  in all, counted from that moment, and then APEX closes the session. Teardown steps that
-  run after a hard stop are not recorded. A last clip that does not arrive in time is lost,
-  and the session says that the iPad needs a clean-up.
+  seconds. If the iPad does not answer, a run on the controller can take about 50
+  seconds longer. The recording ends before the first teardown step, so clean-up steps
+  are never in the video of an iPad. A load generator stops a run hard when it has not
+  ended 5 seconds after its duration is over or after you pressed **Stop**. A hard stop
+  leaves the recorder 3 seconds in all, counted from that moment, and then APEX closes
+  the session. A last clip that does not arrive in time is lost, and the session says
+  that the iPad needs a clean-up. If you abort a run while its iPad hangs, wait some
+  seconds before the next run on that iPad: Appium may still be closing the old session.
   A step's place in the video can be off by half the time that the start of the recording
   took, plus one frame. That was about 0.2 seconds on a simulator. The first start on a
   real iPad can take longer. The session list gives the value for each segment. A step is

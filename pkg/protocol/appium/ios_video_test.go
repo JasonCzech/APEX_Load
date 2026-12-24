@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -423,7 +424,7 @@ func TestIOSVideoTexts(t *testing.T) {
 	for _, message := range []string{tunnelGoneText, noRecordingText, endedText, notFoundText, stopLateText, wdaRefused, "something else"} {
 		texts = append(texts, videoCleanUpPrefix+stopFault(&webdriverError{status: 500, code: "unknown error", message: message}))
 	}
-	for _, err := range []error{context.DeadlineExceeded, errSessionEnded, errStopNotSent} {
+	for _, err := range []error{context.DeadlineExceeded, errSessionEnded} {
 		texts = append(texts, videoCleanUpPrefix+stopFault(err))
 	}
 	for _, text := range texts {
@@ -1023,8 +1024,7 @@ func TestIOSVideoRunEndsDuringAPull(t *testing.T) {
 	device.busy.Lock()
 	go func() {
 		defer close(done)
-		artifacts, handoff, _ := device.guardedEvidenceRound(round, device.evidence)
-		deliver(artifacts, handoff)
+		device.guardedEvidenceRound(round, device.evidence)
 	}()
 	<-entered
 	abort()
@@ -1081,8 +1081,7 @@ func TestIOSVideoHardStopDuringAHungCut(t *testing.T) {
 	device.evidence.segment = time.Nanosecond
 	go func() {
 		// The loop's round, which only the loop's end cuts short.
-		artifacts, handoff, _ := device.guardedEvidenceRound(context.Background(), device.evidence)
-		deliver(artifacts, handoff)
+		device.guardedEvidenceRound(context.Background(), device.evidence)
 	}()
 	<-entered
 	stopped := time.Now()
@@ -1114,23 +1113,33 @@ func TestIOSVideoHardStopDuringAHungCut(t *testing.T) {
 	}
 }
 
-// The recording is stopped when the hard stop is seen, by the loop or before
-// the next step, so the teardown steps cannot use up the recorder's time. None
-// is started after it.
-func TestIOSVideoStoppedBeforeTheTeardownSteps(t *testing.T) {
+// The recording ends before the first teardown step, however the steps ended,
+// so a teardown step in flight cannot hold the session while the iPad records.
+// None starts again. hardStopBudget is over at once here: a stop that waits for
+// the end of the teardown steps would come too late after a hard stop.
+func TestIOSVideoEndsBeforeTheTeardownSteps(t *testing.T) {
+	busy := fakeStopError{message: "the recorder is busy", runs: true}
 	for name, tc := range map[string]struct {
-		// noLoop leaves it to the step; busy has a step in flight at the stop.
-		noLoop, busy bool
-		stopErrors   []fakeStopError
-		log          []string
+		// before and during say when the run is stopped hard: before the
+		// teardown steps, or while one is in flight.
+		before, during, lost bool
+		stopErrors           []fakeStopError
+		log                  []string
+		reasons              []string
 	}{
-		"between two steps":    {log: []string{"info", "start", "step", "stop", "step"}},
-		"during a step":        {busy: true, log: []string{"info", "start", "step", "stop", "step"}},
-		"before the next step": {noLoop: true, log: []string{"info", "start", "step", "stop", "step"}},
-		"at the second try":    {noLoop: true, stopErrors: []fakeStopError{{message: "boom", runs: true}}, log: []string{"info", "start", "step", "stop", "info", "stop", "step"}},
+		"a graceful end":                        {log: []string{"info", "start", "step", "stop", "step"}},
+		"a hard stop during a teardown step":    {during: true, log: []string{"info", "start", "step", "stop", "step"}},
+		"a hard stop before the teardown steps": {before: true, log: []string{"info", "start", "step", "stop", "step"}},
+		"at the second try": {during: true, stopErrors: []fakeStopError{busy}, log: []string{"info", "start", "step", "stop", "info", "stop", "step"},
+			reasons: []string{protocol.DeviceEvidenceOmittedRecordingFailed}},
+		"a lost session": {lost: true, log: []string{"info", "start", "step"}, reasons: []string{protocol.DeviceEvidenceOmittedCleanUp}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			setHardStopBudget(t, time.Minute, time.Minute)
+			budget := time.Nanosecond
+			if tc.before {
+				budget = time.Minute
+			}
+			setHardStopBudget(t, budget, time.Minute)
 			fake := heldIPad()
 			device := startVideoIPad(t, fake, nil)
 			hard, stopHard := context.WithCancel(context.Background())
@@ -1138,41 +1147,68 @@ func TestIOSVideoStoppedBeforeTheTeardownSteps(t *testing.T) {
 			device.BindRunHardStop(hard)
 			run(t, device, quickStep)
 			fake.onRecorder(func(r *fakeRecorder) { r.stopErrors = tc.stopErrors })
-			if tc.noLoop {
-				device.stopEvidenceLoop(context.Background())
+			if tc.lost {
+				device.markSessionLost(errSessionEnded)
 			}
-			if tc.busy {
-				device.busy.Lock()
+			if tc.before {
+				stopHard()
 			}
-			stopHard()
-			if tc.busy {
-				time.Sleep(20 * time.Millisecond)
-				device.busy.Unlock()
-			}
-			for end := time.Now().Add(20 * time.Second); !tc.noLoop && countLog(fake.recorderLog(), "stop") == 0 && time.Now().Before(end); {
-				time.Sleep(time.Millisecond)
-			}
-			if !tc.noLoop && countLog(fake.recorderLog(), "stop") == 0 {
-				t.Fatal("the loop did not stop the recording")
+			device.BeginTeardownSteps()
+			if tc.during {
+				stopHard()
+				<-device.evidence.ios.over.Done()
 			}
 			// A teardown step runs on a context of its own.
 			step := quickStep
 			if _, err := device.Execute(context.Background(), &step); err != nil {
 				t.Fatal(err)
 			}
+			device.FlushDeviceSamples()
 			artifacts := finishTeardown(t, device, context.Background())
-			if !slices.Equal(fake.recorderLog(), tc.log) || fake.xcui.recorder.running || fake.xcui.recorder.files != 0 {
+			if !slices.Equal(fake.recorderLog(), tc.log) || !tc.lost && (fake.xcui.recorder.running || fake.xcui.recorder.files != 0) {
 				t.Fatalf("commands %v, want %v; %d files left", fake.recorderLog(), tc.log, fake.xcui.recorder.files)
 			}
-			if kept := len(keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)); kept != 1-len(tc.stopErrors) || device.record.VideoCleanUp != "" {
-				t.Fatalf("%d clips kept, record %+v", kept, device.record.Evidence())
+			videos, reasons := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo), omittedReasons(artifacts, protocol.ArtifactDeviceVideo)
+			if !slices.Equal(reasons, tc.reasons) || len(videos) != 1-len(tc.reasons) {
+				t.Fatalf("%d clips kept, omissions %v", len(videos), reasons)
+			}
+			if len(videos) == 1 && len(videos[0].Index) != 1 {
+				t.Fatalf("the clip's steps are %+v, want none of the teardown", videos[0].Index)
 			}
 		})
 	}
 }
 
-// With no time left the stop is not sent, and the note says so.
-func TestIOSVideoStopThatWasNotSent(t *testing.T) {
+// Without teardown steps the recording ends before the last look at the app,
+// which can hold the session just as long.
+func TestIOSVideoEndsBeforeTheLastLook(t *testing.T) {
+	setHardStopBudget(t, time.Nanosecond, time.Minute)
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, map[string]any{"appium_app_id": shopApp})
+	hard, stopHard := context.WithCancel(context.Background())
+	defer stopHard()
+	device.BindRunHardStop(hard)
+	run(t, device, quickStep)
+	fake.mu.Lock()
+	before := len(fake.xcui.scripts)
+	fake.mu.Unlock()
+	device.FlushDeviceSamples()
+	stopHard()
+	<-device.evidence.ios.over.Done()
+	artifacts := finishTeardown(t, device, hard)
+	fake.mu.Lock()
+	scripts := slices.Clone(fake.xcui.scripts[before:])
+	fake.mu.Unlock()
+	if len(scripts) < 2 || scripts[0] != "mobile: stopXCTestScreenRecording" {
+		t.Fatalf("commands at the end: %v", scripts)
+	}
+	if len(keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)) != 1 || fake.xcui.recorder.files != 0 {
+		t.Fatalf("artifacts %+v, %d files", artifacts, fake.xcui.recorder.files)
+	}
+}
+
+// With no time left no stop is sent, and the iPad needs a clean-up.
+func TestIOSVideoStopWithoutTime(t *testing.T) {
 	setHardStopBudget(t, time.Nanosecond, time.Minute)
 	fake := heldIPad()
 	device := startVideoIPad(t, fake, nil)
@@ -1180,12 +1216,10 @@ func TestIOSVideoStopThatWasNotSent(t *testing.T) {
 	defer stopHard()
 	device.BindRunHardStop(hard)
 	run(t, device, quickStep)
-	device.busy.Lock()
 	stopHard()
 	<-device.evidence.ios.over.Done()
-	device.busy.Unlock()
 	artifacts := finishTeardown(t, device, hard)
-	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedCleanUp}) || device.record.VideoCleanUp != videoCleanUpPrefix+"no time was left to send the stop" {
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedCleanUp}) || device.record.VideoCleanUp != videoCleanUpPrefix+"the iPad did not answer the stop in time" {
 		t.Fatalf("omissions %v, clean-up %q", reasons, device.record.VideoCleanUp)
 	}
 	if countLog(fake.recorderLog(), "stop") != 0 {
@@ -1305,6 +1339,321 @@ func TestIOSVideoHardStopDoesNotWaitForASlowDelete(t *testing.T) {
 		})
 	}
 }
+
+// The hard stop comes while the delete runs: the end does not wait for a slow
+// one, and the clip is handed off meanwhile. A delete that fails after it was
+// left is logged.
+func TestIOSVideoHardStopDuringTheDelete(t *testing.T) {
+	previous := hardStopDelete
+	hardStopDelete = 2 * time.Second
+	t.Cleanup(func() { hardStopDelete = previous })
+	logged := captureLog(t)
+	fake := heldIPad()
+	hold := make(chan struct{})
+	fake.xcui.deleteHold = hold
+	device := startVideoIPad(t, fake, nil)
+	hard, stopHard := context.WithCancel(context.Background())
+	defer stopHard()
+	device.BindRunHardStop(hard)
+	run(t, device, quickStep)
+	fake.mu.Lock()
+	fake.deleteFails = 1
+	fake.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- device.Teardown(context.Background()) }()
+	waitFor(t, "the delete is sent", func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.deletes > 0
+	})
+	if got := len(heldBy(device)); got != 0 {
+		t.Errorf("%d artifacts handed off before the hard stop", got)
+	}
+	stopHard()
+	waitFor(t, "the clip is handed off", func() bool {
+		return len(keptArtifacts(heldBy(device), protocol.ArtifactDeviceVideo)) == 1
+	})
+	if device.evidence.ios.deleteOver.Err() != nil {
+		t.Error("the clip is handed off only when the wait for the delete is over")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("teardown: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the end waits for the delete")
+	}
+	if text := logged(); text != "" {
+		t.Errorf("logged before the delete failed: %s", text)
+	}
+	close(hold)
+	waitFor(t, "the failed delete is logged", func() bool { return strings.Contains(logged(), "could not be closed") })
+	noDeviceText(t, "the log", logged())
+}
+
+// When the hard stop's wait is over before the delete is sent, nothing is saved
+// by leaving it: the end waits, and the next run finds a free iPad.
+func TestIOSVideoLateDeleteIsWaitedFor(t *testing.T) {
+	previous := hardStopDelete
+	hardStopDelete = time.Nanosecond
+	t.Cleanup(func() { hardStopDelete = previous })
+	fake := heldIPad()
+	hold := make(chan struct{})
+	fake.xcui.deleteHold = hold
+	device := startVideoIPad(t, fake, nil)
+	hard, stopHard := context.WithCancel(context.Background())
+	defer stopHard()
+	device.BindRunHardStop(hard)
+	stopHard()
+	<-device.evidence.ios.deleteOver.Done()
+	done := make(chan error, 1)
+	go func() { done <- device.Teardown(context.Background()) }()
+	select {
+	case <-done:
+		close(hold)
+		t.Fatal("the end left the delete")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(hold)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A slow archive holds the delete up for handOffWait only, whether its hand-off
+// began before the hard stop or after it. The hand-offs keep their order, and
+// each file is there until it is read.
+func TestIOSVideoSlowArchiveDoesNotHoldTheDelete(t *testing.T) {
+	for name, before := range map[string]bool{"before the hard stop": true, "after the hard stop": false} {
+		t.Run(name, func(t *testing.T) {
+			setHardStopBudget(t, time.Minute, time.Millisecond)
+			fake := heldIPad()
+			device := startVideoIPad(t, fake, nil)
+			hard, stopHard := context.WithCancel(context.Background())
+			defer stopHard()
+			device.BindRunHardStop(hard)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			var kinds []string
+			device.BindDeviceEvidence(nil, func(artifacts []protocol.DeviceArtifact) {
+				once.Do(func() { close(entered) })
+				<-release
+				for i := range artifacts {
+					if _, err := os.Stat(artifacts[i].Path); err != nil {
+						t.Errorf("a file went away before it was read: %v", err)
+					}
+					kinds = append(kinds, artifacts[i].Kind)
+					protocol.DiscardDeviceArtifact(&artifacts[i])
+				}
+			})
+			want := []string{protocol.ArtifactDeviceVideo}
+			if before {
+				// The step wakes the loop, which hands its screenshot off.
+				want = []string{protocol.ArtifactDeviceScreenshot, protocol.ArtifactDeviceVideo}
+				fake.mu.Lock()
+				fake.screenshot = base64.StdEncoding.EncodeToString(fakePNG(64))
+				fake.mu.Unlock()
+				if _, err := device.Execute(context.Background(), &protocol.Action{Type: "appium_screenshot"}); err != nil {
+					t.Fatal(err)
+				}
+				<-entered
+			}
+			stopHard()
+			done := make(chan error, 1)
+			go func() {
+				device.FinishDeviceArtifacts(hard)
+				done <- device.Teardown(context.Background())
+			}()
+			deleted := func() bool {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				return fake.deletes > 0
+			}
+			for end := time.Now().Add(20 * time.Second); !deleted() && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
+			if !deleted() {
+				t.Error("the archive holds the session's delete up")
+			}
+			<-entered
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(kinds, want) {
+				t.Fatalf("handed off %v, want %v", kinds, want)
+			}
+		})
+	}
+}
+
+// A run given up on while a hand-off reads a file removes the files only after
+// it.
+func TestIOSVideoAbandonWaitsForTheHandOff(t *testing.T) {
+	fake := heldIPad()
+	fake.screenshot = base64.StdEncoding.EncodeToString(fakePNG(64))
+	device := startVideoIPad(t, fake, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	device.BindDeviceEvidence(nil, func(artifacts []protocol.DeviceArtifact) {
+		first := false
+		once.Do(func() { first = true; close(entered) })
+		if first {
+			<-release
+			if _, err := os.Stat(artifacts[0].Path); err != nil {
+				t.Errorf("the file went away before it was read: %v", err)
+			}
+		}
+		for i := range artifacts {
+			protocol.DiscardDeviceArtifact(&artifacts[i])
+		}
+	})
+	if _, err := device.Execute(context.Background(), &protocol.Action{Type: "appium_screenshot"}); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		device.AbandonDeviceArtifacts()
+	}()
+	select {
+	case <-done:
+		t.Error("the files are removed while one is read")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	<-done
+}
+
+// An Android device goes on recording during the teardown steps.
+func TestAndroidRecordsTheTeardownSteps(t *testing.T) {
+	fake := &fakeAppium{}
+	device := startRecordingDevice(t, fake, nil)
+	run(t, device, quickStep)
+	if device.evidence.active == nil {
+		t.Fatal("nothing records")
+	}
+	device.BeginTeardownSteps()
+	if device.evidence.active == nil || device.evidence.closing {
+		t.Fatal("the recording ended before the teardown steps")
+	}
+	device.FlushDeviceSamples()
+	if device.evidence.active == nil {
+		t.Fatal("the recording ended before FinishDeviceArtifacts")
+	}
+}
+
+// A hand-off that panics does not end the generator: the teardown reports it.
+func TestHandOffPanicReachesTheTeardown(t *testing.T) {
+	var outbox evidenceOutbox
+	outbox.put(make([]protocol.DeviceArtifact, 1), func([]protocol.DeviceArtifact) { panic("no archive") })
+	<-outbox.handOff()
+	defer func() {
+		if recovered := recover(); recovered != "no archive" || !outbox.settledForTest() {
+			t.Fatalf("recovered %v", recovered)
+		}
+	}()
+	outbox.deliverAll()
+}
+
+// An omission that waits takes the session's record as it is when it is handed
+// off: the index keeps the record of a session's last artifact, and a reason
+// may have come since.
+func TestIOSVideoWaitingOmissionHasTheLatestRecord(t *testing.T) {
+	const other = "com.example.second"
+	for name, tc := range map[string]struct{ stuck, survives, renewed bool }{
+		"a refused start, the end":            {},
+		"a refused start, a new session":      {renewed: true},
+		"failed stops, the recorder runs on":  {stuck: true, survives: true, renewed: true},
+		"failed stops, the recording is gone": {stuck: true, renewed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := heldIPad()
+			fake.screenshot = base64.StdEncoding.EncodeToString(fakePNG(64))
+			fake.xcui.recorder.survives = tc.survives
+			if !tc.stuck {
+				fake.xcui.recorder.startError = "the recorder is busy"
+			}
+			device := startVideoIPad(t, fake, map[string]any{"appium_app_id": shopApp})
+			first := device.evidence.recording
+			if tc.stuck {
+				fake.onRecorder(func(r *fakeRecorder) {
+					for range maxStopFailures {
+						r.stopErrors = append(r.stopErrors, fakeStopError{message: "boom", runs: true})
+					}
+				})
+				device.busy.Lock()
+				device.stopSegment(context.Background(), true, "")
+				device.busy.Unlock()
+			}
+			run(t, device, protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": other}})
+			run(t, device, protocol.Action{Type: "appium_screenshot"})
+			record := device.record.Evidence()
+			if tc.renewed {
+				device.markSessionLost(errSessionEnded)
+				fake.onRecorder(func(r *fakeRecorder) { r.startError = "" })
+				if err := device.RenewSession(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var omitted []protocol.DeviceArtifact
+			for _, artifact := range finishTeardown(t, device, context.Background()) {
+				if artifact.Recording == first && artifact.OmittedReason != "" {
+					omitted = append(omitted, artifact)
+				}
+			}
+			if len(omitted) != 1 {
+				t.Fatalf("omitted %+v", omitted)
+			}
+			session := omitted[0].Session
+			if apps := fmt.Sprint(session["crash_watch_apps"], session["crash_watch_app"]); !strings.Contains(apps, other) || session["crash_watch_app"] != record["crash_watch_app"] {
+				t.Errorf("the omission's record names %q, the session's %v", apps, record["crash_watch_app"])
+			}
+			if tc.stuck && session["video_unavailable"] != videoStopsFailed {
+				t.Errorf("the reason is %v", session["video_unavailable"])
+			}
+			if cleanUp := session["video_cleanup"] != nil; cleanUp != (tc.stuck && !tc.survives) {
+				t.Errorf("clean-up %v", session["video_cleanup"])
+			}
+		})
+	}
+}
+
+// waitFor waits until the condition holds.
+func waitFor(t *testing.T, what string, holds func() bool) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !holds(); {
+		if time.Now().After(end) {
+			t.Fatalf("not so: %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// captureLog returns what is logged from now on.
+func captureLog(t *testing.T) func() string {
+	t.Helper()
+	var mu sync.Mutex
+	var text strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return text.Write(p)
+	}), nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return text.String()
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (write writerFunc) Write(p []byte) (int, error) { return write(p) }
 
 // setHardStopBudget sets what a hard stop leaves the recorder, and how long
 // the session's delete waits for the hand-off.

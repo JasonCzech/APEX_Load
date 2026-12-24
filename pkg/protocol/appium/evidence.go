@@ -188,7 +188,7 @@ type activeRecording struct {
 func parseDeviceEvidence(config map[string]any, ownIOS bool) *deviceEvidence {
 	evidence := &deviceEvidence{segment: DefaultVideoSegment}
 	if ownIOS {
-		evidence.segment, evidence.ios = DefaultIOSVideoSegment, &iosVideo{stoppedHard: make(chan struct{}, 1)}
+		evidence.segment, evidence.ios = DefaultIOSVideoSegment, &iosVideo{}
 	}
 	evidence.video, _ = config["appium_evidence_video"].(bool)
 	evidence.keepPixelsAfterSecret, _ = config["appium_evidence_keep_pixels_after_sensitive_input"].(bool)
@@ -492,11 +492,27 @@ func (a *Appium) applyEvidenceRecord() {
 		a.recordPending = true
 	}
 	e.record = a.record
-	for i := range e.waiting {
-		e.waiting[i].Session = a.record.Evidence()
-	}
+	a.refreshWaiting()
 	if e.videoUnavailable != "" {
 		e.endWaiting()
+	}
+}
+
+// refreshWaiting puts the current session's record as it is now on the
+// session's omissions that are not handed off yet: the evidence index keeps
+// the record of the last one, and a reason may have come since.
+func (a *Appium) refreshWaiting() {
+	e := a.evidence
+	if e == nil {
+		return
+	}
+	for i := range e.waiting {
+		if e.waiting[i].Recording == e.recording {
+			e.waiting[i].Session = a.record.Evidence()
+		}
+	}
+	if e.ios != nil && e.ios.held != nil && e.ios.held.omission.Recording == e.recording {
+		e.ios.held.omission.Session = a.record.Evidence()
 	}
 }
 
@@ -943,7 +959,6 @@ func (a *Appium) beforeStep(ctx context.Context, action *protocol.Action) time.D
 	}
 	a.noticeWithheld(ctx)
 	a.noticeVideoStopped(ctx)
-	a.stopAfterHardStop(ctx)
 	if e.share.KeptDespite() == "" && (e.pixelsKept() || e.keepPixelsAfterSecret) && e.secretInAction(action) {
 		a.withholdPixels(ctx, protocol.DevicePixelsWithheldSecret, true)
 	}
@@ -1197,6 +1212,7 @@ func removeScratch(path string) {
 func (a *Appium) takePending() ([]protocol.DeviceArtifact, protocol.DeviceArtifactHandoff) {
 	e := a.evidence
 	if e != nil && e.closing {
+		a.refreshWaiting()
 		e.endWaiting()
 	}
 	if e == nil || len(e.pending) == 0 {
@@ -1228,8 +1244,8 @@ func deliver(artifacts []protocol.DeviceArtifact, handoff protocol.DeviceArtifac
 // finished artifacts off as they are ready. It takes the session only when
 // no step holds it, so a cut never overlaps a step; a step that waits for
 // one leaves the wait out of its time (lockSession). A closing session
-// starts none. A hard stop wakes it to stop an iPad's recording as soon as
-// the step in flight lets go of the session (stopAfterHardStop).
+// starts none. An iPad's artifacts are handed off beside the loop: a slow
+// archive may hold up neither the recorder's stop nor the session's delete.
 func (a *Appium) startEvidenceLoop() {
 	e := a.evidence
 	if e == nil || e.handoff == nil || e.closing || e.loopStop != nil {
@@ -1241,9 +1257,9 @@ func (a *Appium) startEvidenceLoop() {
 	e.loopStop = func() { once.Do(func() { close(stop) }) }
 	e.loopAbort, e.loopDone, e.loopNudge = abort, done, nudge
 	tick := evidenceTick
-	var stoppedHard <-chan struct{}
+	handOff := a.outbox.deliverAll
 	if e.ios != nil {
-		stoppedHard = e.ios.stoppedHard
+		handOff = func() { a.outbox.handOff() }
 	}
 	go func() {
 		defer close(done)
@@ -1256,21 +1272,11 @@ func (a *Appium) startEvidenceLoop() {
 			case <-nudge:
 				// A step just ended with artifacts in the outbox: hand
 				// them off now, between steps, without the session.
-				a.outbox.deliverAll()
-				continue
-			case <-stoppedHard:
-				a.busy.Lock()
-				artifacts, handoff, ok := a.guardedEvidenceRound(roundCtx, e)
-				if !ok {
-					return
-				}
-				// Left to the next tick or the teardown: a slow archive may
-				// not hold the session's delete (handOffBeforeDelete).
-				a.outbox.put(artifacts, handoff)
+				handOff()
 				continue
 			case <-ticker.C:
 			}
-			a.outbox.deliverAll()
+			handOff()
 			select {
 			case <-stop:
 				return
@@ -1279,11 +1285,10 @@ func (a *Appium) startEvidenceLoop() {
 			if !a.busy.TryLock() {
 				continue
 			}
-			artifacts, handoff, ok := a.guardedEvidenceRound(roundCtx, e)
-			if !ok {
+			if !a.guardedEvidenceRound(roundCtx, e) {
 				return
 			}
-			deliver(artifacts, handoff)
+			handOff()
 		}
 	}()
 }
@@ -1305,9 +1310,10 @@ func (e *deviceEvidence) touchScratch(now time.Time) {
 type evidenceOutbox struct {
 	mu      sync.Mutex
 	batches []outboxBatch
-	// delivering counts batches taken but not yet handed off; only
-	// settledForTest reads it.
-	delivering int
+	// done closes when the hand-off in progress ends; nil without one.
+	// panicked is what ended one early, for deliverAll.
+	done     chan struct{}
+	panicked any
 }
 
 type outboxBatch struct {
@@ -1324,23 +1330,59 @@ func (o *evidenceOutbox) put(artifacts []protocol.DeviceArtifact, handoff protoc
 	o.mu.Unlock()
 }
 
-// deliverAll hands off everything in the outbox, in order.
-func (o *evidenceOutbox) deliverAll() {
+// handOff starts to hand off everything in the outbox, in order, unless a
+// hand-off is in progress, which then takes it too. The channel closes when the
+// outbox is empty.
+func (o *evidenceOutbox) handOff() <-chan struct{} {
 	o.mu.Lock()
-	batches := o.batches
-	o.batches = nil
-	o.delivering += len(batches)
-	o.mu.Unlock()
-	if len(batches) == 0 {
-		return
+	defer o.mu.Unlock()
+	if o.done != nil {
+		return o.done
 	}
+	done := make(chan struct{})
+	if len(o.batches) == 0 {
+		close(done)
+		return done
+	}
+	o.done = done
+	go o.empty(done)
+	return done
+}
+
+func (o *evidenceOutbox) empty(done chan struct{}) {
 	defer func() {
-		o.mu.Lock()
-		o.delivering -= len(batches)
-		o.mu.Unlock()
+		if recovered := recover(); recovered != nil {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			o.panicked, o.done = recovered, nil
+			close(done)
+		}
 	}()
-	for _, batch := range batches {
+	for {
+		o.mu.Lock()
+		if len(o.batches) == 0 {
+			o.done = nil
+			close(done)
+			o.mu.Unlock()
+			return
+		}
+		batch := o.batches[0]
+		o.batches = o.batches[1:]
+		o.mu.Unlock()
 		deliver(batch.artifacts, batch.handoff)
+	}
+}
+
+// deliverAll hands off everything in the outbox and waits for it, also for a
+// hand-off in progress; one that panicked panics here.
+func (o *evidenceOutbox) deliverAll() {
+	<-o.handOff()
+	o.mu.Lock()
+	panicked := o.panicked
+	o.panicked = nil
+	o.mu.Unlock()
+	if panicked != nil {
+		panic(panicked)
 	}
 }
 
@@ -1386,6 +1428,8 @@ func (a *Appium) AbandonDeviceArtifacts() {
 	a.outbox.put(a.takePending())
 	batches := a.outbox.take()
 	a.busy.Unlock()
+	// A hand-off in progress still reads its files.
+	a.outbox.deliverAll()
 	for _, batch := range batches {
 		omitted := make([]protocol.DeviceArtifact, 0, len(batch.artifacts))
 		for i := range batch.artifacts {
@@ -1410,7 +1454,7 @@ func (a *Appium) AbandonDeviceArtifacts() {
 func (o *evidenceOutbox) settledForTest() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return len(o.batches) == 0 && o.delivering == 0
+	return len(o.batches) == 0 && o.done == nil
 }
 
 // queueFinished moves what the step finished to the outbox (session held)
@@ -1436,19 +1480,20 @@ func wakeEvidenceLoop(nudge chan struct{}) {
 	}
 }
 
-// guardedEvidenceRound runs one round of the loop with the session held; a
-// panic stops the loop, never the generator. On an iPad the run's hard stop
-// ends the round's commands too (recorderContext): the engine waits for the
-// session before it ends the loop.
-func (a *Appium) guardedEvidenceRound(ctx context.Context, e *deviceEvidence) (artifacts []protocol.DeviceArtifact, handoff protocol.DeviceArtifactHandoff, ok bool) {
+// guardedEvidenceRound runs one round of the loop with the session held and
+// moves what it finished to the outbox; a panic stops the loop (ok is false),
+// never the generator. On an iPad the run's hard stop ends the round too, so
+// that no recording starts after it: a step may wait for the session, and the
+// engine ends the loop only after the step.
+func (a *Appium) guardedEvidenceRound(ctx context.Context, e *deviceEvidence) (ok bool) {
 	defer a.busy.Unlock()
 	defer func() {
 		if recover() != nil {
-			artifacts, handoff, ok = nil, nil, false
+			ok = false
 		}
 	}()
 	if a.evidence != e || e.closing {
-		return nil, nil, true
+		return true
 	}
 	e.touchScratch(time.Now())
 	if e.ios != nil && a.runHardStop != nil {
@@ -1464,15 +1509,14 @@ func (a *Appium) guardedEvidenceRound(ctx context.Context, e *deviceEvidence) (a
 	if a.sessionReady() {
 		a.noticeWithheld(ctx)
 		a.noticeVideoStopped(ctx)
-		a.stopAfterHardStop(ctx)
 		if e.segmentDue(time.Now()) {
 			a.stopSegment(ctx, true, "")
 		} else if e.active == nil {
 			a.startSegment(ctx)
 		}
 	}
-	artifacts, handoff = a.takePending()
-	return artifacts, handoff, true
+	a.outbox.put(a.takePending())
+	return true
 }
 
 // stopEvidenceLoop ends the evidence loop. A round in flight (a cut whose
@@ -1804,7 +1848,7 @@ func (a *Appium) closeEvidence(ctx context.Context) {
 }
 
 // finishEvidence runs after the session was deleted: everything finished is
-// handed off and the scratch directory is removed.
+// handed off, and then the scratch directory is removed.
 func (a *Appium) finishEvidence() {
 	a.outbox.deliverAll()
 	defer a.tornDown.Store(true)

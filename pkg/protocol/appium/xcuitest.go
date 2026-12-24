@@ -66,6 +66,8 @@ type xcuiSession struct {
 	// they could not be read, or a failed write left them in doubt.
 	waits map[string]any
 	known bool
+	// left: a hard stop kept them from being put back (putBackXCUIWaits).
+	left bool
 	// leanRead: the server answered the lean screen read. fullRead: it
 	// refused it, so the session reads whole screens throughout.
 	leanRead, fullRead bool
@@ -111,9 +113,7 @@ func (a *Appium) readXCUIWaits(ctx context.Context) {
 
 // suspendXCUIWaits switches the idle waits off. off is true when they are
 // (also when the session has none on); restore puts them back. A failed
-// write that may have been carried out is put back at once. After a hard stop
-// nothing is put back, and the waits count as unknown: the session is deleted
-// next, and an iPad's recorder needs the time.
+// write that may have been carried out is put back at once.
 func (a *Appium) suspendXCUIWaits(ctx context.Context) (off bool, restore func(attempts int)) {
 	if !a.xcui.known {
 		return false, nil
@@ -136,15 +136,53 @@ func (a *Appium) suspendXCUIWaits(ctx context.Context) (off bool, restore func(a
 	}
 	if err != nil {
 		a.xcui.known = !refused && !isSessionGone(err) && a.resetXCUIWaits(ctx)
+		a.xcui.left = !a.xcui.known && a.stoppedHard()
 		return false, nil
 	}
 	return true, func(attempts int) {
-		ctx, cancel := a.pullContext(context.WithoutCancel(ctx))
+		ctx, cancel := a.putBackContext(ctx)
 		defer cancel()
 		if err := a.writeXCUIWaits(ctx, false); err != nil {
 			a.xcui.known = attempts > 1 && !isSessionGone(err) && a.resetXCUIWaits(ctx)
+			a.xcui.left = !a.xcui.known && a.stoppedHard()
 		}
 	}
+}
+
+// putBackContext is for the writes that put the idle waits back: they are sent
+// also when the step's own context has ended. After a hard stop they are not,
+// as the session is deleted next and an iPad's recorder needs the time. Between
+// teardown steps they are: nothing records then, and the next step needs the
+// waits.
+func (a *Appium) putBackContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx = context.WithoutCancel(ctx)
+	if a.tearingDown {
+		return context.WithCancel(ctx)
+	}
+	return a.pullContext(ctx)
+}
+
+// lateWaitsTimeout bounds putBackXCUIWaits.
+const lateWaitsTimeout = time.Second
+
+// putBackXCUIWaits makes up, before the teardown steps, for the idle waits that
+// a hard stop left off: a tap would not wait for a still screen. They are
+// written once, as the originals: Appium's own copy holds the 0 of a write that
+// was carried out, so it does not skip this one.
+func (a *Appium) putBackXCUIWaits() {
+	a.tearingDown = true
+	if !a.xcui.left {
+		return
+	}
+	a.busy.Lock()
+	defer a.busy.Unlock()
+	a.xcui.left = false
+	if !a.sessionReady() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), lateWaitsTimeout)
+	defer cancel()
+	a.xcui.known = a.writeXCUIWaits(ctx, false) == nil
 }
 
 // resetXCUIWaits puts the idle waits back after a write of them failed: 0
@@ -155,7 +193,7 @@ func (a *Appium) suspendXCUIWaits(ctx context.Context) (off bool, restore func(a
 // time. It is tried once, also when the step's own context has ended, and
 // reports whether both writes were answered.
 func (a *Appium) resetXCUIWaits(ctx context.Context) bool {
-	ctx, cancel := a.pullContext(context.WithoutCancel(ctx))
+	ctx, cancel := a.putBackContext(ctx)
 	defer cancel()
 	off := a.writeXCUIWaits(ctx, true)
 	back := a.writeXCUIWaits(ctx, false)

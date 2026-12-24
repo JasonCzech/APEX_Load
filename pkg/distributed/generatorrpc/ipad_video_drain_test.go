@@ -23,11 +23,12 @@ import (
 
 // iPadHub is an Appium server with one iPad whose recorder stops after
 // stopTakes, and whose session is deleted after deleteTakes. Like Appium, it
-// deletes a session while a stop still runs.
+// deletes a session while a stop still runs. A clean-up step (mobile: pressButton)
+// goes on until cleaned is closed.
 type iPadHub struct {
 	*httptest.Server
 	stopTakes, deleteTakes time.Duration
-	closed                 chan struct{}
+	closed, cleaned        chan struct{}
 	records                atomic.Bool
 	mu                     sync.Mutex
 	log                    []string
@@ -35,7 +36,7 @@ type iPadHub struct {
 
 func newIPadHub(t *testing.T, stopTakes, deleteTakes time.Duration) *iPadHub {
 	t.Helper()
-	hub := &iPadHub{stopTakes: stopTakes, deleteTakes: deleteTakes, closed: make(chan struct{})}
+	hub := &iPadHub{stopTakes: stopTakes, deleteTakes: deleteTakes, closed: make(chan struct{}), cleaned: make(chan struct{})}
 	hub.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		answer := `{"value":null}`
 		switch {
@@ -65,6 +66,12 @@ func newIPadHub(t *testing.T, stopTakes, deleteTakes time.Duration) *iPadHub {
 				hub.records.Store(false)
 				clip := append([]byte("\x00\x00\x00\x14ftypqt  "), make([]byte, 64)...)
 				answer = `{"value":{"payload":"` + base64.StdEncoding.EncodeToString(clip) + `"}}`
+			case "mobile: pressButton":
+				hub.note("clean-up")
+				select {
+				case <-hub.cleaned:
+				case <-hub.closed:
+				}
 			}
 		}
 		_, _ = w.Write([]byte(answer))
@@ -211,6 +218,22 @@ func TestSlowIPadRecorderLeavesTheGeneratorRunning(t *testing.T) {
 	}
 }
 
+// beginRun starts a run of one virtual user on the generator.
+func beginRun(t *testing.T, service *Service, testID string, script *dsl.Script) {
+	t.Helper()
+	content, err := json.Marshal(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &pb.WorkAssignment{TestId: testID, GroupName: "Group", ScriptId: script.ID, ScriptContent: content, VuserCount: 1, TargetDuration: durationpb.New(5 * time.Minute)}
+	if ack, err := service.AssignWork(context.Background(), request); err != nil || !ack.GetAccepted() {
+		t.Fatalf("%s: assign %+v, %v", testID, ack, err)
+	}
+	if ack, err := service.CommitWork(context.Background(), &pb.WorkCommitRequest{TestId: testID}); err != nil || !ack.GetAccepted() {
+		t.Fatalf("%s: commit %+v, %v", testID, ack, err)
+	}
+}
+
 // slowIPadRecorders stops runs whose iPads are slow, and returns the
 // generator's request to end itself, nil without one.
 func slowIPadRecorders(t *testing.T) (exit *SelfTerminationRequest) {
@@ -240,21 +263,7 @@ func slowIPadRecorders(t *testing.T) (exit *SelfTerminationRequest) {
 	var asked atomic.Int64
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
 	defer target.Close()
-	begin := func(testID string, script *dsl.Script) {
-		t.Helper()
-		content, err := json.Marshal(script)
-		if err != nil {
-			t.Fatal(err)
-		}
-		request := &pb.WorkAssignment{TestId: testID, GroupName: "Group", ScriptId: script.ID, ScriptContent: content, VuserCount: 1, TargetDuration: durationpb.New(5 * time.Minute)}
-		if ack, err := service.AssignWork(context.Background(), request); err != nil || !ack.GetAccepted() {
-			t.Fatalf("%s: assign %+v, %v", testID, ack, err)
-		}
-		if ack, err := service.CommitWork(context.Background(), &pb.WorkCommitRequest{TestId: testID}); err != nil || !ack.GetAccepted() {
-			t.Fatalf("%s: commit %+v, %v", testID, ack, err)
-		}
-	}
-	begin("other", &dsl.Script{ID: "other", Name: "other", Protocol: "http", Config: dsl.ScriptConfig{BaseURL: target.URL},
+	beginRun(t, service, "other", &dsl.Script{ID: "other", Name: "other", Protocol: "http", Config: dsl.ScriptConfig{BaseURL: target.URL},
 		Actions: []dsl.Action{{Name: "Get", Type: "http", Method: http.MethodGet, Target: "/", ThinkTime: dsl.ThinkTimeConfig{Type: "fixed", MeanMs: 20}, ThinkTimeAfter: true}}})
 	stopTest := func(graceful bool) func(string) error {
 		return func(testID string) error {
@@ -281,7 +290,7 @@ func slowIPadRecorders(t *testing.T) (exit *SelfTerminationRequest) {
 	hubs := make([]*iPadHub, len(runs))
 	for i, run := range runs {
 		hubs[i] = newIPadHub(t, run.stopTakes, slowDelete)
-		begin(run.testID, deviceVideoScript(hubs[i].URL, "iOS", fmt.Sprintf("00008103-001A2B3C4D5E6F7%d", i)))
+		beginRun(t, service, run.testID, deviceVideoScript(hubs[i].URL, "iOS", fmt.Sprintf("00008103-001A2B3C4D5E6F7%d", i)))
 	}
 	for i, run := range runs {
 		waitUntil(t, run.testID+" records", func() bool { return slices.Contains(hubs[i].commands(), "start") })
@@ -326,4 +335,107 @@ func slowIPadRecorders(t *testing.T) (exit *SelfTerminationRequest) {
 		t.Fatalf("the other run is assigned: %v, the generator drains: %v", assigned, draining)
 	}
 	return nil
+}
+
+// A graceful stop whose session's delete is under way when the drain is over,
+// and takes longer than the hard grace, leaves the generator running too.
+func TestSlowIPadDeleteLeavesTheGeneratorRunning(t *testing.T) {
+	clearTransportEnv(t)
+	service := newIsolatedService(t, 50, WithExecution())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = service.Shutdown(ctx)
+	})
+	service.runSupervisionDrain = 2 * time.Second
+	hub := newIPadHub(t, 0, service.runSupervisionDrain+RunSupervisionHardGrace+3*time.Second)
+	beginRun(t, service, "run", deviceVideoScript(hub.URL, "iOS", "00008103-001A2B3C4D5E6F90"))
+	waitUntil(t, "the iPad records", func() bool { return slices.Contains(hub.commands(), "start") })
+	if _, err := service.StopTest(context.Background(), &pb.StopRequest{TestId: "run", Graceful: true}); err != nil {
+		t.Error(err)
+	}
+	waitUntil(t, "the run ends", func() bool {
+		service.mu.RLock()
+		defer service.mu.RUnlock()
+		_, terminal := service.terminalGenerationLocked("run")
+		return terminal
+	})
+	select {
+	case request := <-service.SelfTerminationRequested():
+		t.Fatalf("the generator ends itself: %+v", request)
+	default:
+	}
+	if log := hub.commands(); !slices.Equal(log, []string{"start", "stop", "delete"}) {
+		t.Fatalf("commands %v", log)
+	}
+}
+
+// The iPad's recording ends before the clean-up steps, and none starts again,
+// also when the run is stopped hard while such a step is in flight: at the
+// session's delete nothing records, and no file stays on the iPad.
+func TestIPadRecordingEndsBeforeTheCleanUpSteps(t *testing.T) {
+	clearTransportEnv(t)
+	service := newIsolatedService(t, 50, WithExecution())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := service.Shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	service.runSupervisionIPadGrace = time.Minute
+	for i, tc := range []struct {
+		testID   string
+		graceful bool
+		// drain is how long the generator waits before it stops the run hard:
+		// a short one is over while the clean-up step is in flight.
+		drain     time.Duration
+		noCleanUp bool
+	}{
+		{testID: "hard", drain: time.Minute},
+		{testID: "graceful", graceful: true, drain: time.Minute},
+		{testID: "graceful-then-hard", graceful: true, drain: 20 * time.Millisecond},
+		{testID: "no-clean-up", graceful: true, drain: time.Minute, noCleanUp: true},
+	} {
+		t.Run(tc.testID, func(t *testing.T) {
+			service.runSupervisionDrain = tc.drain
+			hub := newIPadHub(t, 0, 0)
+			script := deviceVideoScript(hub.URL, "iOS", fmt.Sprintf("00008103-001A2B3C4D5E6F8%d", i))
+			want := []string{"start", "stop", "delete"}
+			if !tc.noCleanUp {
+				script.Teardown = []dsl.Action{{Name: "Sign out", Type: "appium_execute", Params: map[string]any{"script": "mobile: pressButton"}}}
+				want = []string{"start", "stop", "clean-up", "delete"}
+			}
+			beginRun(t, service, tc.testID, script)
+			waitUntil(t, "the iPad records", func() bool { return slices.Contains(hub.commands(), "start") })
+			ended := make(chan error, 1)
+			go func() {
+				_, err := service.StopTest(context.Background(), &pb.StopRequest{TestId: tc.testID, Graceful: tc.graceful})
+				ended <- err
+			}()
+			if !tc.noCleanUp {
+				waitUntil(t, "the clean-up step runs", func() bool { return slices.Contains(hub.commands(), "clean-up") })
+				if hub.records.Load() {
+					t.Error("the iPad records the clean-up step")
+				}
+				// Past what a hard stop leaves the recorder.
+				if tc.testID == "graceful-then-hard" {
+					time.Sleep(appiumprotocol.HardStopVideoLimit + 200*time.Millisecond)
+				}
+				close(hub.cleaned)
+			}
+			if err := <-ended; err != nil {
+				t.Error(err)
+			}
+			waitUntil(t, "the run ends", func() bool {
+				service.mu.RLock()
+				defer service.mu.RUnlock()
+				_, terminal := service.terminalGenerationLocked(tc.testID)
+				return terminal
+			})
+			if log := hub.commands(); !slices.Equal(log, want) || hub.records.Load() {
+				t.Fatalf("commands %v, want %v; the iPad records: %v", log, want, hub.records.Load())
+			}
+		})
+	}
 }
