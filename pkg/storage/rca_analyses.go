@@ -76,6 +76,9 @@ type RCAAnalysis struct {
 	// Index is what an imported analysis is compared with other runs' by; a read
 	// leaves it nil.
 	Index *RCAAnalysisIndex `json:"-"`
+	// Verdicts are what an imported analysis's analysts said of it; a read leaves
+	// them nil.
+	Verdicts []RCAVerdict `json:"-"`
 }
 
 // RCAStore keeps a run's evidence revisions and analyses.
@@ -644,6 +647,9 @@ func deleteRCAForTestTx(tx *storeTx, test string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM rca_hypothesis_index WHERE test_id = ?`, test); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM rca_verdicts WHERE test_id = ?`, test); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM rca_analyses WHERE test_id = ?`, test); err != nil {

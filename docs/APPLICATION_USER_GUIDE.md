@@ -3016,6 +3016,19 @@ because it was not looked for. Below, it lists what changed since the run's anal
 before this one: the hypotheses added, removed, re-ranked or of another confidence, and
 which inputs differ. A run of no scenario has only the second part.
 
+**Saying whether it was right.** Under **Analyst verdicts**, editors record that a
+hypothesis was the cause, was not, or that it was something else, and when the fault was
+there if they know. The verdict appears beside the hypothesis with its author. It does
+not change the confidence, and a re-analysis starts without verdicts. A new verdict of
+yours replaces your last one on the same hypothesis; the old one stays listed.
+
+**Accepting a known cause.** A project administrator can open **Accept this cause** on a
+hypothesis and give a reason and a time to accept it until. Every run of the project then
+labels that cause **Accepted**, and neither the dashboard's attention list nor the
+root-cause notification raises it. A breached SLA, an invalid run or a change without a
+cause is still reported. Acceptance ends by itself at the time given, or with **Stop
+accepting this cause**; **Accepted causes of this project** lists them all.
+
 **Handing a hypothesis to a developer.** Anyone who can read the run can **Copy as
 ticket**: the hypothesis in Markdown, with what changed, where, when, its impact and
 evidence, the next steps, links and up to five exemplar traces. Trace IDs are left out

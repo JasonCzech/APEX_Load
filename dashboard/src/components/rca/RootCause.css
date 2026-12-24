@@ -404,3 +404,36 @@
   outline-offset: 2px;
   transition: outline-color 0.3s ease;
 }
+
+.rca-verdicts ul,
+.rca-acceptance ul {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+
+.rca-verdict-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rca-verdict-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.5rem 0.75rem;
+  align-items: end;
+  margin: 0.5rem 0;
+}
+
+.rca-verdict-form label {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--text-secondary);
+}
+
+.rca-verdict-form .rca-verdict-wide {
+  grid-column: 1 / -1;
+}
+
+.rca-verdict-form button {
+  justify-self: start;
+}

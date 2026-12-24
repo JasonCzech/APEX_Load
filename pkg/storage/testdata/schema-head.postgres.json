@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 124,
-  "fingerprint": "73234eb841c5aa16e160498ce40bcb19532d11252ae18489e3d9b2b775956459",
+  "version": 125,
+  "fingerprint": "d007cde442cb7bfc336418fc31c67960aa68fee7e4ecab34a1ca316a2c390fc9",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -2971,6 +2971,27 @@
       ]
     },
     {
+      "name": "rca_accepted_causes",
+      "primary_key": ["project_id","cause_key"],
+      "columns": [
+        {"name":"author_name","type":"text","not_null":true,"default":"''::text"},
+        {"name":"cause_key","type":"text","not_null":true},
+        {"name":"created_at","type":"timestamp with time zone","not_null":true},
+        {"name":"created_by","type":"text","not_null":true},
+        {"name":"expires_at","type":"timestamp with time zone","not_null":true},
+        {"name":"place","type":"text","not_null":true,"default":"''::text"},
+        {"name":"project_id","type":"text","not_null":true},
+        {"name":"reason","type":"text","not_null":true},
+        {"name":"signature","type":"text","not_null":true,"default":"''::text"}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_rca_accepted_causes_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"rca_accepted_causes_pkey","columns":["project_id","cause_key"],"unique":true,"origin":"primary_key","definition":"USING btree (project_id, cause_key)"}
+      ]
+    },
+    {
       "name": "rca_analyses",
       "primary_key": ["id"],
       "columns": [
@@ -3106,6 +3127,49 @@
       ],
       "checks": [
         "rca_hypothesis_index_rank_nonnegative CHECK ((rank >= 0))"
+      ]
+    },
+    {
+      "name": "rca_verdicts",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"actual_cause","type":"text","not_null":true,"default":"''::text"},
+        {"name":"actual_signature","type":"text","not_null":true,"default":"''::text"},
+        {"name":"analysis_id","type":"text","not_null":true},
+        {"name":"author_kind","type":"text","not_null":true,"default":"''::text"},
+        {"name":"author_name","type":"text","not_null":true,"default":"''::text"},
+        {"name":"cause_key","type":"text","not_null":true,"default":"''::text"},
+        {"name":"cause_locus","type":"text","not_null":true,"default":"''::text"},
+        {"name":"created_at","type":"timestamp with time zone","not_null":true},
+        {"name":"created_by","type":"text","not_null":true},
+        {"name":"engine","type":"text","not_null":true,"default":"''::text"},
+        {"name":"evidence_digest","type":"text","not_null":true,"default":"''::text"},
+        {"name":"fault_end","type":"timestamp with time zone"},
+        {"name":"fault_start","type":"timestamp with time zone"},
+        {"name":"hypothesis","type":"text","not_null":true,"default":"''::text"},
+        {"name":"id","type":"text","not_null":true},
+        {"name":"note","type":"text","not_null":true,"default":"''::text"},
+        {"name":"place","type":"text","not_null":true,"default":"''::text"},
+        {"name":"project_id","type":"text","not_null":true},
+        {"name":"signature","type":"text","not_null":true,"default":"''::text"},
+        {"name":"superseded_at","type":"timestamp with time zone"},
+        {"name":"test_id","type":"text","not_null":true},
+        {"name":"verdict","type":"text","not_null":true}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_rca_verdicts_analysis_id","columns":["analysis_id"],"parent_table":"rca_analyses","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"name":"apexload_fk_rca_verdicts_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"name":"apexload_fk_rca_verdicts_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_rca_verdicts_analysis_id_created_at","columns":["analysis_id","created_at"],"origin":"index","definition":"USING btree (analysis_id, created_at)"},
+        {"name":"idx_rca_verdicts_analysis_id_created_by_hypothesis","columns":["analysis_id","created_by","hypothesis"],"unique":true,"predicate":"(superseded_at IS NULL)","origin":"index","definition":"USING btree (analysis_id, created_by, hypothesis) WHERE (superseded_at IS NULL)"},
+        {"name":"idx_rca_verdicts_project_id_created_at","columns":["project_id","created_at"],"origin":"index","definition":"USING btree (project_id, created_at)"},
+        {"name":"idx_rca_verdicts_test_id","columns":["test_id"],"origin":"index","definition":"USING btree (test_id)"},
+        {"name":"rca_verdicts_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"}
+      ],
+      "checks": [
+        "rca_verdicts_verdict_known CHECK ((verdict = ANY (ARRAY['confirmed'::text, 'rejected'::text, 'actual_cause'::text])))"
       ]
     },
     {

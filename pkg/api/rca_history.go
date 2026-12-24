@@ -219,6 +219,8 @@ type RCAHistoryFinding struct {
 	Place      string `json:"place,omitempty"`
 	Confidence string `json:"confidence"`
 	Severity   string `json:"severity,omitempty"`
+	// Accepted is set while the project accepts the cause.
+	Accepted *ReportAcceptedCause `json:"accepted,omitempty"`
 	// Status is new, recurring, resolved or unknown, and StatusText says why.
 	Status     string `json:"status"`
 	StatusText string `json:"status_text"`
@@ -229,6 +231,8 @@ type RCAHistoryCause struct {
 	CauseKey string `json:"cause_key"`
 	Title    string `json:"title"`
 	Place    string `json:"place,omitempty"`
+	// Accepted is set while the project accepts the cause.
+	Accepted *ReportAcceptedCause `json:"accepted,omitempty"`
 	// Tests are the runs it was found in, the newest first.
 	Tests []string `json:"tests"`
 	// Text says in how many, and when it was first and last found.
@@ -445,11 +449,25 @@ func (s *Server) handleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
 			out.LastGoodText = "The last valid run that met its acceptance criteria."
 		}
 	}
+	out.markAccepted(s.rcaAcceptedCauses(project, time.Now()))
 	if more {
 		out.Notes = append(out.Notes, "Older analyses are still being added to the history; open it again for the rest.")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *RCAHistory) markAccepted(accepted map[string]*ReportAcceptedCause) {
+	for i := range h.Causes {
+		h.Causes[i].Accepted = accepted[h.Causes[i].CauseKey]
+	}
+	for _, run := range h.Runs {
+		for _, findings := range [][]RCAHistoryFinding{run.Found, run.Gone} {
+			for i := range findings {
+				findings[i].Accepted = accepted[findings[i].CauseKey]
+			}
+		}
+	}
 }
 
 // RCARevisionDiff is what differs between two analyses of one run.

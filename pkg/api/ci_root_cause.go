@@ -43,6 +43,11 @@ func (s *Server) ciRunRootCause(ctx context.Context, test *ManagedTest) *ciRunRo
 		out.TopHypothesis = sanitizeCIExternalText(top.Title, 256)
 		out.Confidence = top.Confidence
 		hypothesis = top.ID
+		if top.Accepted != nil && out.Headline != "" {
+			// The verdict and the headline stay; the one who reads them is told.
+			accepted := " This cause is accepted until " + rcaAcceptedUntil(top.Accepted.ExpiresAt) + "."
+			out.Headline = sanitizeCIExternalText(summary.Headline, ciRootCauseHeadlineMaxBytes-len(accepted)) + accepted
+		}
 	}
 	out.ReportURL = rcaPublicReportLink(test.ID, summary.AnalysisID, hypothesis)
 	return out

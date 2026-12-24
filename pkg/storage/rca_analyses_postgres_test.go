@@ -70,3 +70,13 @@ func TestPostgresRCAHypothesisIndex(t *testing.T) {
 	s, now := rcaPostgresFixture(t)
 	exerciseRCAHypothesisIndex(t, s, now)
 }
+
+func TestPostgresRCAVerdicts(t *testing.T) {
+	s, now := rcaPostgresFixture(t)
+	exerciseRCAVerdicts(t, s, now)
+}
+
+func TestPostgresRCAAcceptedCauses(t *testing.T) {
+	s, now := rcaPostgresFixture(t)
+	exerciseRCAAcceptedCauses(t, s, now)
+}

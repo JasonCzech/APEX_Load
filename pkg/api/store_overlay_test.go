@@ -142,6 +142,15 @@ func (o *sqliteStoreOverlay) AcceptProviderMonitorBatch(a0 string, a1 string, a2
 	return o.base().AcceptProviderMonitorBatch(a0, a1, a2, a3, a4, a5, a6)
 }
 
+func (o *sqliteStoreOverlay) AcceptRCACause(a0 storage.RCAAcceptedCause) (*storage.RCAAcceptedCause, error) {
+	if fake, ok := o.fake.(interface {
+		AcceptRCACause(storage.RCAAcceptedCause) (*storage.RCAAcceptedCause, error)
+	}); ok {
+		return fake.AcceptRCACause(a0)
+	}
+	return o.base().AcceptRCACause(a0)
+}
+
 func (o *sqliteStoreOverlay) AcceptRunEvidenceReceipt(a0 storage.RunEvidenceReceipt) (string, error) {
 	if fake, ok := o.fake.(interface {
 		AcceptRunEvidenceReceipt(storage.RunEvidenceReceipt) (string, error)
@@ -1975,6 +1984,15 @@ func (o *sqliteStoreOverlay) CreateRCACritique(a0 storage.RCACritique) (*storage
 	return o.base().CreateRCACritique(a0)
 }
 
+func (o *sqliteStoreOverlay) CreateRCAVerdict(a0 storage.RCAVerdict) (*storage.RCAVerdict, error) {
+	if fake, ok := o.fake.(interface {
+		CreateRCAVerdict(storage.RCAVerdict) (*storage.RCAVerdict, error)
+	}); ok {
+		return fake.CreateRCAVerdict(a0)
+	}
+	return o.base().CreateRCAVerdict(a0)
+}
+
 func (o *sqliteStoreOverlay) CreateReportDefinition(a0 *storage.StoredReportDefinition) error {
 	if fake, ok := o.fake.(interface {
 		CreateReportDefinition(*storage.StoredReportDefinition) error
@@ -2194,6 +2212,15 @@ func (o *sqliteStoreOverlay) CreateTestNoteAndArchiveRefreshIfLeaseHeld(a0 *stor
 		return fake.CreateTestNoteAndArchiveRefreshIfLeaseHeld(a0, a1, a2)
 	}
 	return o.base().CreateTestNoteAndArchiveRefreshIfLeaseHeld(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) CurrentRCAVerdicts(a0 string, a1 int) ([]storage.RCAProjectVerdict, error) {
+	if fake, ok := o.fake.(interface {
+		CurrentRCAVerdicts(string, int) ([]storage.RCAProjectVerdict, error)
+	}); ok {
+		return fake.CurrentRCAVerdicts(a0, a1)
+	}
+	return o.base().CurrentRCAVerdicts(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) DataPoolRowsPageState(a0 string) (string, int, error) {
@@ -3431,6 +3458,15 @@ func (o *sqliteStoreOverlay) FinalizeProtectedSourceSecretSession(a0 string, a1 
 		return fake.FinalizeProtectedSourceSecretSession(a0, a1, a2, a3)
 	}
 	return o.base().FinalizeProtectedSourceSecretSession(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) FindRCACause(a0 string, a1 string) (*storage.RCAIndexedHypothesis, error) {
+	if fake, ok := o.fake.(interface {
+		FindRCACause(string, string) (*storage.RCAIndexedHypothesis, error)
+	}); ok {
+		return fake.FindRCACause(a0, a1)
+	}
+	return o.base().FindRCACause(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) FinishConfluencePublication(a0 string, a1 string, a2 string, a3 string, a4 string, a5 string) error {
@@ -6181,6 +6217,15 @@ func (o *sqliteStoreOverlay) ListPrunedRunsWithIntervalRows(a0 context.Context, 
 	return o.base().ListPrunedRunsWithIntervalRows(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListRCAAcceptedCauses(a0 string) ([]storage.RCAAcceptedCause, error) {
+	if fake, ok := o.fake.(interface {
+		ListRCAAcceptedCauses(string) ([]storage.RCAAcceptedCause, error)
+	}); ok {
+		return fake.ListRCAAcceptedCauses(a0)
+	}
+	return o.base().ListRCAAcceptedCauses(a0)
+}
+
 func (o *sqliteStoreOverlay) ListRCAAutoAdmissions(a0 context.Context, a1 string, a2 int) ([]storage.RCAAutoAdmission, string, error) {
 	if fake, ok := o.fake.(interface {
 		ListRCAAutoAdmissions(context.Context, string, int) ([]storage.RCAAutoAdmission, string, error)
@@ -6197,6 +6242,15 @@ func (o *sqliteStoreOverlay) ListRCACritiques(a0 string, a1 string, a2 string) (
 		return fake.ListRCACritiques(a0, a1, a2)
 	}
 	return o.base().ListRCACritiques(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) ListRCAVerdicts(a0 string, a1 string, a2 string) ([]storage.RCAVerdict, error) {
+	if fake, ok := o.fake.(interface {
+		ListRCAVerdicts(string, string, string) ([]storage.RCAVerdict, error)
+	}); ok {
+		return fake.ListRCAVerdicts(a0, a1, a2)
+	}
+	return o.base().ListRCAVerdicts(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) ListReleaseFamilyMembers(a0 string) ([]*storage.Release, error) {
@@ -7459,6 +7513,15 @@ func (o *sqliteStoreOverlay) ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(a0 
 		return fake.ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(a0, a1, a2, a3, a4)
 	}
 	return o.base().ReleaseVacantWorkerTerminalPlacementIfLeaseHeld(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) RemoveRCAAcceptedCause(a0 string, a1 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		RemoveRCAAcceptedCause(string, string) (bool, error)
+	}); ok {
+		return fake.RemoveRCAAcceptedCause(a0, a1)
+	}
+	return o.base().RemoveRCAAcceptedCause(a0, a1)
 }
 
 func (o *sqliteStoreOverlay) RenewAnalysisImportAttempt(a0 context.Context, a1 string, a2 string, a3 string, a4 int64, a5 time.Duration) (time.Time, error) {

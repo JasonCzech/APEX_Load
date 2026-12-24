@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useApi } from '../../hooks/useApi'
-import type { RcaAnalysisResponse, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAnalysisResponse, ReportAcceptedCause, ReportRootCauseSummary } from '../../types/rca'
 import { rcaChangeCount, rcaSignatureLabel, rcaUnexplainedTargetCount } from './rcaModel'
 
 // A queued or running analysis is polled from every 3 s, backing off to
@@ -11,6 +11,14 @@ const POLL_MAX_MS = 15000
 
 const pendingState = (state?: string) => state === 'queued' || state === 'running'
 
+// attention is what of a response's hypotheses the project accepts: whether the
+// top one is, and then the best ranked one that is not.
+function attention(response: RcaAnalysisResponse, topID?: string): Pick<ReportRootCauseSummary, 'attention_hypothesis'> & { accepted?: ReportAcceptedCause } {
+  const told = (response.view?.hypotheses || []).slice().sort((a, b) => a.rank - b.rank)
+  const accepted = told.find(h => h.id === topID)?.accepted
+  return { accepted, attention_hypothesis: accepted ? told.find(h => !h.accepted) : undefined }
+}
+
 // rcaSummaryWithResponse is a report's root-cause summary updated with a
 // newer response for the analysis it named as its newest: a completed one
 // becomes the verdict, a failed or cancelled one the newest state beside the
@@ -19,6 +27,7 @@ export function rcaSummaryWithResponse(summary: ReportRootCauseSummary, response
   if (response.state === 'completed' && response.assessment) {
     const a = response.assessment
     const top = a.hypotheses[0]
+    const { accepted, attention_hypothesis } = attention(response, top?.id)
     return {
       ...summary,
       state: 'completed',
@@ -28,7 +37,8 @@ export function rcaSummaryWithResponse(summary: ReportRootCauseSummary, response
       outcome: a.outcome,
       validity: a.validity.verdict,
       headline: response.view?.summary,
-      top_hypothesis: top ? { id: top.id, rank: top.rank, title: rcaSignatureLabel(top.signature), confidence: top.confidence } : undefined,
+      top_hypothesis: top ? { id: top.id, rank: top.rank, title: rcaSignatureLabel(top.signature), confidence: top.confidence, ...(accepted ? { accepted } : {}) } : undefined,
+      attention_hypothesis,
       hypothesis_count: a.hypotheses.length,
       anomaly_count: rcaChangeCount(a),
       unexplained_target_count: rcaUnexplainedTargetCount(a) || undefined,
@@ -49,7 +59,13 @@ export function rcaSummaryWithResponse(summary: ReportRootCauseSummary, response
 // by a link changes nothing.
 export function rcaSummaryWithLatest(summary: ReportRootCauseSummary | undefined, response: RcaAnalysisResponse | null | undefined): ReportRootCauseSummary | undefined {
   if (!summary || summary.state === 'not_enabled' || !response?.analysis_id || !response.revision) return summary
-  if (response.analysis_id === summary.analysis_id) return summary
+  if (response.analysis_id === summary.analysis_id) {
+    // Its cause may have been accepted, or raised again, in the panel.
+    const top = summary.top_hypothesis
+    if (!top || !response.view) return summary
+    const now = attention(response, top.id)
+    return now.accepted?.text === top.accepted?.text ? summary : { ...summary, top_hypothesis: { ...top, accepted: now.accepted }, attention_hypothesis: now.attention_hypothesis }
+  }
   const newest = summary.latest?.revision ?? summary.revision ?? 0
   if (response.revision < newest) return summary
   if (response.state === 'completed' && response.assessment) return rcaSummaryWithResponse(summary, response)

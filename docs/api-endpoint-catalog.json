@@ -4296,6 +4296,46 @@
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; domain roles: Editor, ProjectAdmin; repository roles: Editor, ProjectAdmin"
     },
     {
+      "method": "DELETE",
+      "path": "/api/v1/projects/{id}/root-cause/accepted-causes",
+      "operationId": "handleRemoveRCAAcceptedCause",
+      "summary": "Remove RCA Accepted Cause",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{id}/root-cause/accepted-causes",
+      "operationId": "handleListRCAAcceptedCauses",
+      "summary": "List RCA Accepted Causes",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/{id}/root-cause/accepted-causes",
+      "operationId": "handleAcceptRCACause",
+      "summary": "Accept RCA Cause",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/{id}/root-cause/trial-candidates",
+      "operationId": "handleListRCATrialCandidates",
+      "summary": "List RCA Trial Candidates",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/projects/{id}/scenario-drafts",
       "operationId": "handleListScenarioDrafts",
@@ -8044,6 +8084,26 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: results:read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts",
+      "operationId": "handleListRCAVerdicts",
+      "summary": "List RCA Verdicts",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts",
+      "operationId": "handleCreateRCAVerdict",
+      "summary": "Create RCA Verdict",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
     },
     {
       "method": "GET",

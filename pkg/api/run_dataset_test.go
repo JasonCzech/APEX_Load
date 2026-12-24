@@ -599,6 +599,12 @@ func createRichRunDatasetFixture(t *testing.T) datasetFixtureSeed {
 	}); err != nil {
 		t.Fatalf("CreateRCACritique: %v", err)
 	}
+	for i, verdict := range []string{storage.RCAVerdictConfirmed, storage.RCAVerdictRejected} {
+		if _, err := store.CreateRCAVerdict(storage.RCAVerdict{ID: fmt.Sprint("verdict-alpha-", i), ProjectID: "project-alpha", TestID: testID, AnalysisID: createdRCA.ID, Hypothesis: "hyp-1", Verdict: verdict,
+			EvidenceDigest: evDigest, CreatedAt: endedAt.Add(time.Duration(i) * time.Second), CreatedBy: "alice", AuthorKind: "user", AuthorName: "Alice Perf"}); err != nil {
+			t.Fatalf("CreateRCAVerdict: %v", err)
+		}
+	}
 
 	segReceipt, err := json.Marshal(segPolicy)
 	if err != nil {
@@ -968,6 +974,11 @@ func TestRunDatasetCrossDomainRoundTrip(t *testing.T) {
 	critResp := doTestRequest(t, serverB, http.MethodGet, "/api/v1/tests/"+newID+"/archive/root-cause/analyses/"+rcaOut.AnalysisID+"/critiques", nil, "", "bob-beta", betaEditorRoles)
 	if critResp.Code != http.StatusOK || !strings.Contains(critResp.Body.String(), "Confirmed by DBA") {
 		t.Fatalf("critiques response = %d %s", critResp.Code, critResp.Body.String())
+	}
+	verdicts, err := storeB.ListRCAVerdicts("project-beta", newID, rcaOut.AnalysisID)
+	if err != nil || len(verdicts) != 2 || verdicts[0].SupersededAt == nil || verdicts[1].SupersededAt != nil || verdicts[1].Verdict != storage.RCAVerdictRejected || verdicts[1].AuthorName != "Alice Perf" ||
+		verdicts[1].Hypothesis != "hyp-1" || verdicts[1].EvidenceDigest != rcaOut.Inputs.Archive {
+		t.Fatalf("verdicts not restored: %+v err=%v", verdicts, err)
 	}
 
 	// Check Grafana snapshot, threshold evaluation & incidents, and telemetry segments.

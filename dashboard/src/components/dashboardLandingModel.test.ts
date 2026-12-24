@@ -74,6 +74,20 @@ describe('dashboard root-cause attention', () => {
     top_hypothesis: { id: 'h-1', rank: 1, title: 'Pool exhaustion', confidence: 'high', explains: ['Checkout · p95 latency'] }, hypothesis_count: 1, anomaly_count: 2, ...changes })
   const withRootCause = (changes: Record<string, unknown>) => ({ ...report('Pass'), ...changes } as unknown as RunArchiveReport)
 
+  it('raises no accepted cause, but the next one that is not, and a breach all the same', () => {
+    const accepted = { reason: 'known', accepted_by: 'Ann', expires_at: '2026-11-01T09:00:00Z', text: 'Accepted until 2026-11-01 09:00 UTC by Ann: known' }
+    const top = { ...summary().top_hypothesis, accepted }
+    const next = { id: 'h-2', rank: 2, title: 'Device memory', confidence: 'medium', explains: ['Pixel 8 · Android 15 · memory'] }
+    const reports = {
+      known: { ...report('Fail', false, true), validity: { verdict: 'valid' }, root_cause_summary: summary({ top_hypothesis: top }) } as unknown as RunArchiveReport,
+      more: withRootCause({ validity: { verdict: 'valid' }, root_cause_summary: summary({ top_hypothesis: top, attention_hypothesis: next }) }),
+    }
+    const items = buildDashboardAttention([], [], [{ ...archived, id: 'known', name: 'Known' }, run('more', { name: 'More' })], reports)
+    expect(items.filter(item => item.id.startsWith('rca-cause:known'))).toEqual([])
+    expect(items.map(item => item.id)).toContain('acceptance-failed:known')
+    expect(items.find(item => item.id.startsWith('rca-cause:more'))).toMatchObject({ title: 'More root cause: #2 Device memory (medium confidence)', detail: 'Leading root-cause hypothesis that is not accepted for Pixel 8 · Android 15 · memory', rootCause: { hypothesis: 'h-2' } })
+  })
+
   it('flags invalid and suspect runs and found causes, opening the root cause', () => {
     const reports = {
       broken: withRootCause({ validity: { verdict: 'invalid', reasons: ['generator_oom_kill'] }, root_cause_summary: summary({ outcome: 'insufficient_evidence', top_hypothesis: undefined }) }),

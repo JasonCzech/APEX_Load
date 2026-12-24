@@ -22634,6 +22634,98 @@ paths:
                           format: int64
                         archive_changed:
                           type: boolean
+                        attention_hypothesis:
+                          type: object
+                          properties:
+                            accepted:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
+                            added_time:
+                              type: string
+                            cause_key:
+                              type: string
+                            chain:
+                              type: array
+                              items:
+                                type: string
+                            competing:
+                              type: array
+                              items:
+                                type: string
+                            confidence:
+                              type: string
+                            consequence:
+                              type: boolean
+                            contradicting:
+                              type: array
+                              items:
+                                type: string
+                            detail:
+                              type: string
+                            disproof:
+                              type: string
+                            disproof_status:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: string
+                            explains:
+                              type: array
+                              items:
+                                type: string
+                            falsification:
+                              type: string
+                            id:
+                              type: string
+                            impact:
+                              type: array
+                              items:
+                                type: string
+                            limitations:
+                              type: array
+                              items:
+                                type: string
+                            next_steps:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: ReportNextStep'
+                                additionalProperties: true
+                            onset:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            onset_uncertainty_ms:
+                              type: integer
+                              format: int64
+                            owner:
+                              type: string
+                            path:
+                              type: array
+                              items:
+                                type: string
+                            rank:
+                              type: integer
+                              format: int64
+                            reasons:
+                              type: array
+                              items:
+                                type: string
+                            relation:
+                              type: array
+                              items:
+                                type: string
+                            severity:
+                              type: string
+                            title:
+                              type: string
+                            window_end:
+                              type: string
+                              format: date-time
+                              nullable: true
+                          nullable: true
                         auto_analyze:
                           type: boolean
                         completed_at:
@@ -22675,6 +22767,10 @@ paths:
                         top_hypothesis:
                           type: object
                           properties:
+                            accepted:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
                             added_time:
                               type: string
                             cause_key:
@@ -22981,6 +23077,11 @@ paths:
                           items:
                             type: object
                             properties:
+                              accepted:
+                                type: object
+                                description: 'Go type: ReportAcceptedCause'
+                                additionalProperties: true
+                                nullable: true
                               added_time:
                                 type: string
                               cause_key:
@@ -110019,6 +110120,435 @@ paths:
       tags:
         - Projects
       x-handler: handleCreateProjectRelease
+  /api/v1/projects/{id}/root-cause/accepted-causes:
+    delete:
+      summary: Remove RCA Accepted Cause
+      description: '**Access Control:** Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write'
+      operationId: handleRemoveRCAAcceptedCause
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: cause_key
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Projects
+      x-handler: handleRemoveRCAAcceptedCause
+    get:
+      summary: List RCA Accepted Causes
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleListRCAAcceptedCauses
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  causes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        accepted_at:
+                          type: string
+                          format: date-time
+                        accepted_by:
+                          type: string
+                        active:
+                          type: boolean
+                        cause_key:
+                          type: string
+                        expires_at:
+                          type: string
+                          format: date-time
+                        place:
+                          type: string
+                        reason:
+                          type: string
+                        signature:
+                          type: string
+                        text:
+                          type: string
+                        title:
+                          type: string
+                      required:
+                        - accepted_at
+                        - accepted_by
+                        - active
+                        - cause_key
+                        - expires_at
+                        - reason
+                        - text
+                        - title
+                required:
+                  - causes
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Projects
+      x-handler: handleListRCAAcceptedCauses
+    put:
+      summary: Accept RCA Cause
+      description: '**Access Control:** Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write'
+      operationId: handleAcceptRCACause
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                analysis_id:
+                  type: string
+                cause_key:
+                  type: string
+                expires_at:
+                  type: string
+                  format: date-time
+                  nullable: true
+                reason:
+                  type: string
+                test_id:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted_at:
+                    type: string
+                    format: date-time
+                  accepted_by:
+                    type: string
+                  active:
+                    type: boolean
+                  cause_key:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+                  place:
+                    type: string
+                  reason:
+                    type: string
+                  signature:
+                    type: string
+                  text:
+                    type: string
+                  title:
+                    type: string
+                required:
+                  - accepted_at
+                  - accepted_by
+                  - active
+                  - cause_key
+                  - expires_at
+                  - reason
+                  - text
+                  - title
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Projects
+      x-handler: handleAcceptRCACause
+  /api/v1/projects/{id}/root-cause/trial-candidates:
+    get:
+      summary: List RCA Trial Candidates
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleListRCATrialCandidates
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        actual_cause:
+                          type: string
+                        actual_signature:
+                          type: string
+                        analysis_id:
+                          type: string
+                        cause_key:
+                          type: string
+                        engine:
+                          type: string
+                        evidence:
+                          type: array
+                          items:
+                            type: string
+                        evidence_digest:
+                          type: string
+                        fault_end:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        fault_start:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        hypothesis_id:
+                          type: string
+                        needs:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              code:
+                                type: string
+                              text:
+                                type: string
+                            required:
+                              - code
+                              - text
+                        place:
+                          type: string
+                        reviewers:
+                          type: array
+                          items:
+                            type: string
+                        reviews:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              fault_end:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              fault_start:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              kind:
+                                type: string
+                              note:
+                                type: string
+                              reviewed_at:
+                                type: string
+                                format: date-time
+                              reviewer:
+                                type: string
+                            required:
+                              - reviewed_at
+                              - reviewer
+                        revision:
+                          type: integer
+                          format: int64
+                        run_id:
+                          type: string
+                        signature:
+                          type: string
+                        status:
+                          type: string
+                        target_entity:
+                          type: string
+                        title:
+                          type: string
+                        verdict:
+                          type: string
+                      required:
+                        - analysis_id
+                        - evidence
+                        - needs
+                        - reviewers
+                        - reviews
+                        - revision
+                        - run_id
+                        - status
+                        - verdict
+                  generated_at:
+                    type: string
+                    format: date-time
+                  notes:
+                    type: array
+                    items:
+                      type: string
+                  project_id:
+                    type: string
+                  schema:
+                    type: string
+                  truncated:
+                    type: boolean
+                required:
+                  - candidates
+                  - generated_at
+                  - notes
+                  - project_id
+                  - schema
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Projects
+      x-handler: handleListRCATrialCandidates
   /api/v1/projects/{id}/scenario-drafts:
     get:
       summary: List Scenario Drafts
@@ -110530,6 +111060,24 @@ paths:
                     items:
                       type: object
                       properties:
+                        accepted:
+                          type: object
+                          properties:
+                            accepted_by:
+                              type: string
+                            expires_at:
+                              type: string
+                              format: date-time
+                            reason:
+                              type: string
+                            text:
+                              type: string
+                          required:
+                            - accepted_by
+                            - expires_at
+                            - reason
+                            - text
+                          nullable: true
                         cause_key:
                           type: string
                         first_found:
@@ -110603,6 +111151,10 @@ paths:
                           items:
                             type: object
                             properties:
+                              accepted:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               cause_key:
                                 type: string
                               confidence:
@@ -110638,6 +111190,10 @@ paths:
                           items:
                             type: object
                             properties:
+                              accepted:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               cause_key:
                                 type: string
                               confidence:
@@ -587308,6 +587864,127 @@ paths:
                         format: int64
                       archive_changed:
                         type: boolean
+                      attention_hypothesis:
+                        type: object
+                        properties:
+                          accepted:
+                            type: object
+                            properties:
+                              accepted_by:
+                                type: string
+                              expires_at:
+                                type: string
+                                format: date-time
+                              reason:
+                                type: string
+                              text:
+                                type: string
+                            required:
+                              - accepted_by
+                              - expires_at
+                              - reason
+                              - text
+                            nullable: true
+                          added_time:
+                            type: string
+                          cause_key:
+                            type: string
+                          chain:
+                            type: array
+                            items:
+                              type: string
+                          competing:
+                            type: array
+                            items:
+                              type: string
+                          confidence:
+                            type: string
+                          consequence:
+                            type: boolean
+                          contradicting:
+                            type: array
+                            items:
+                              type: string
+                          detail:
+                            type: string
+                          disproof:
+                            type: string
+                          disproof_status:
+                            type: string
+                          evidence:
+                            type: array
+                            items:
+                              type: string
+                          explains:
+                            type: array
+                            items:
+                              type: string
+                          falsification:
+                            type: string
+                          id:
+                            type: string
+                          impact:
+                            type: array
+                            items:
+                              type: string
+                          limitations:
+                            type: array
+                            items:
+                              type: string
+                          next_steps:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                connection_id:
+                                  type: string
+                                kind:
+                                  type: string
+                                provider:
+                                  type: string
+                                text:
+                                  type: string
+                                url:
+                                  type: string
+                              required:
+                                - kind
+                                - text
+                          onset:
+                            type: string
+                            format: date-time
+                            nullable: true
+                          onset_uncertainty_ms:
+                            type: integer
+                            format: int64
+                          owner:
+                            type: string
+                          path:
+                            type: array
+                            items:
+                              type: string
+                          rank:
+                            type: integer
+                            format: int64
+                          reasons:
+                            type: array
+                            items:
+                              type: string
+                          relation:
+                            type: array
+                            items:
+                              type: string
+                          severity:
+                            type: string
+                          title:
+                            type: string
+                          window_end:
+                            type: string
+                            format: date-time
+                            nullable: true
+                        required:
+                          - rank
+                          - title
+                        nullable: true
                       auto_analyze:
                         type: boolean
                       completed_at:
@@ -587354,6 +588031,24 @@ paths:
                       top_hypothesis:
                         type: object
                         properties:
+                          accepted:
+                            type: object
+                            properties:
+                              accepted_by:
+                                type: string
+                              expires_at:
+                                type: string
+                                format: date-time
+                              reason:
+                                type: string
+                              text:
+                                type: string
+                            required:
+                              - accepted_by
+                              - expires_at
+                              - reason
+                              - text
+                            nullable: true
                           added_time:
                             type: string
                           cause_key:
@@ -587728,6 +588423,24 @@ paths:
                         items:
                           type: object
                           properties:
+                            accepted:
+                              type: object
+                              properties:
+                                accepted_by:
+                                  type: string
+                                expires_at:
+                                  type: string
+                                  format: date-time
+                                reason:
+                                  type: string
+                                text:
+                                  type: string
+                              required:
+                                - accepted_by
+                                - expires_at
+                                - reason
+                                - text
+                              nullable: true
                             added_time:
                               type: string
                             cause_key:
@@ -593343,6 +594056,24 @@ paths:
                         items:
                           type: object
                           properties:
+                            accepted:
+                              type: object
+                              properties:
+                                accepted_by:
+                                  type: string
+                                expires_at:
+                                  type: string
+                                  format: date-time
+                                reason:
+                                  type: string
+                                text:
+                                  type: string
+                              required:
+                                - accepted_by
+                                - expires_at
+                                - reason
+                                - text
+                              nullable: true
                             added_time:
                               type: string
                             cause_key:
@@ -598497,6 +599228,24 @@ paths:
                         items:
                           type: object
                           properties:
+                            accepted:
+                              type: object
+                              properties:
+                                accepted_by:
+                                  type: string
+                                expires_at:
+                                  type: string
+                                  format: date-time
+                                reason:
+                                  type: string
+                                text:
+                                  type: string
+                              required:
+                                - accepted_by
+                                - expires_at
+                                - reason
+                                - text
+                              nullable: true
                             added_time:
                               type: string
                             cause_key:
@@ -599594,6 +600343,267 @@ paths:
       tags:
         - Tests
       x-handler: handleCheckRCANarration
+  /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts:
+    get:
+      summary: List RCA Verdicts
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleListRCAVerdicts
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  verdicts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        actual_cause:
+                          type: string
+                        actual_signature:
+                          type: string
+                        analysis_id:
+                          type: string
+                        author:
+                          type: string
+                        author_kind:
+                          type: string
+                        cause_key:
+                          type: string
+                        created_at:
+                          type: string
+                          format: date-time
+                        fault_end:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        fault_start:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        hypothesis_id:
+                          type: string
+                        id:
+                          type: string
+                        note:
+                          type: string
+                        place:
+                          type: string
+                        revision:
+                          type: integer
+                          format: int64
+                        signature:
+                          type: string
+                        superseded_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        text:
+                          type: string
+                        title:
+                          type: string
+                        verdict:
+                          type: string
+                      required:
+                        - analysis_id
+                        - author
+                        - created_at
+                        - id
+                        - revision
+                        - text
+                        - verdict
+                required:
+                  - verdicts
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: analysis_id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleListRCAVerdicts
+    post:
+      summary: Create RCA Verdict
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      operationId: handleCreateRCAVerdict
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                actual_cause:
+                  type: string
+                actual_signature:
+                  type: string
+                fault_end:
+                  type: string
+                  format: date-time
+                  nullable: true
+                fault_start:
+                  type: string
+                  format: date-time
+                  nullable: true
+                hypothesis_id:
+                  type: string
+                note:
+                  type: string
+                verdict:
+                  type: string
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  actual_cause:
+                    type: string
+                  actual_signature:
+                    type: string
+                  analysis_id:
+                    type: string
+                  author:
+                    type: string
+                  author_kind:
+                    type: string
+                  cause_key:
+                    type: string
+                  created_at:
+                    type: string
+                    format: date-time
+                  fault_end:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  fault_start:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  hypothesis_id:
+                    type: string
+                  id:
+                    type: string
+                  note:
+                    type: string
+                  place:
+                    type: string
+                  revision:
+                    type: integer
+                    format: int64
+                  signature:
+                    type: string
+                  superseded_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  text:
+                    type: string
+                  title:
+                    type: string
+                  verdict:
+                    type: string
+                required:
+                  - analysis_id
+                  - author
+                  - created_at
+                  - id
+                  - revision
+                  - text
+                  - verdict
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: analysis_id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleCreateRCAVerdict
   /api/v1/tests/{id}/archive/root-cause/links:
     get:
       summary: Get RCA Window Links
@@ -602503,6 +603513,24 @@ paths:
                         items:
                           type: object
                           properties:
+                            accepted:
+                              type: object
+                              properties:
+                                accepted_by:
+                                  type: string
+                                expires_at:
+                                  type: string
+                                  format: date-time
+                                reason:
+                                  type: string
+                                text:
+                                  type: string
+                              required:
+                                - accepted_by
+                                - expires_at
+                                - reason
+                                - text
+                              nullable: true
                             added_time:
                               type: string
                             cause_key:

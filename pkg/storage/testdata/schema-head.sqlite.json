@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 124,
-  "fingerprint": "0959033165b5e6ee652035a45596dc877d4b92b39ae4e35f8f73f3772e7f031b",
+  "version": 125,
+  "fingerprint": "07d8acbd862dcefbfd15ce866fcb123706e2e472640b85d2b2f259ec159fcf4e",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -2978,6 +2978,27 @@
       ]
     },
     {
+      "name": "rca_accepted_causes",
+      "primary_key": ["project_id","cause_key"],
+      "columns": [
+        {"name":"author_name","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"cause_key","type":"TEXT","not_null":true},
+        {"name":"created_at","type":"DATETIME","not_null":true},
+        {"name":"created_by","type":"TEXT","not_null":true},
+        {"name":"expires_at","type":"DATETIME","not_null":true},
+        {"name":"place","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"reason","type":"TEXT","not_null":true},
+        {"name":"signature","type":"TEXT","not_null":true,"default":"''"}
+      ],
+      "foreign_keys": [
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"sqlite_autoindex_rca_accepted_causes_1","columns":["project_id","cause_key"],"unique":true,"origin":"primary_key"}
+      ]
+    },
+    {
       "name": "rca_analyses",
       "primary_key": ["id"],
       "columns": [
@@ -3113,6 +3134,49 @@
       ],
       "checks": [
         "CHECK (rank >= 0)"
+      ]
+    },
+    {
+      "name": "rca_verdicts",
+      "primary_key": ["id"],
+      "columns": [
+        {"name":"actual_cause","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"actual_signature","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"analysis_id","type":"TEXT","not_null":true},
+        {"name":"author_kind","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"author_name","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"cause_key","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"cause_locus","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"created_at","type":"DATETIME","not_null":true},
+        {"name":"created_by","type":"TEXT","not_null":true},
+        {"name":"engine","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"evidence_digest","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"fault_end","type":"DATETIME"},
+        {"name":"fault_start","type":"DATETIME"},
+        {"name":"hypothesis","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"id","type":"TEXT","not_null":true},
+        {"name":"note","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"place","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"project_id","type":"TEXT","not_null":true},
+        {"name":"signature","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"superseded_at","type":"DATETIME"},
+        {"name":"test_id","type":"TEXT","not_null":true},
+        {"name":"verdict","type":"TEXT","not_null":true}
+      ],
+      "foreign_keys": [
+        {"columns":["analysis_id"],"parent_table":"rca_analyses","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_rca_verdicts_analysis_id_created_at","columns":["analysis_id","created_at"],"origin":"index"},
+        {"name":"idx_rca_verdicts_analysis_id_created_by_hypothesis","columns":["analysis_id","created_by","hypothesis"],"unique":true,"predicate":"superseded_at IS NULL","origin":"index"},
+        {"name":"idx_rca_verdicts_project_id_created_at","columns":["project_id","created_at"],"origin":"index"},
+        {"name":"idx_rca_verdicts_test_id","columns":["test_id"],"origin":"index"},
+        {"name":"sqlite_autoindex_rca_verdicts_1","columns":["id"],"unique":true,"origin":"primary_key"}
+      ],
+      "checks": [
+        "CHECK (verdict IN ('confirmed', 'rejected', 'actual_cause'))"
       ]
     },
     {

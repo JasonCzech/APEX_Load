@@ -971,9 +971,19 @@ export interface ReportNextStep {
   url?: string
 }
 
+// ReportAcceptedCause says that the project accepts a cause until expires_at (Go
+// ReportAcceptedCause); text says until when, by whom and why.
+export interface ReportAcceptedCause {
+  reason: string
+  accepted_by: string
+  expires_at: string
+  text: string
+}
+
 export interface ReportRootCauseHypothesis {
   id?: string
   cause_key?: string
+  accepted?: ReportAcceptedCause
   rank: number
   title: string
   confidence?: string
@@ -1092,6 +1102,9 @@ export interface ReportRootCauseSummary {
   // headline is the completed analysis's narrative headline.
   headline?: string
   top_hypothesis?: ReportRootCauseHypothesis
+  // The best ranked hypothesis whose cause is not accepted, given only when the
+  // top one's is.
+  attention_hypothesis?: ReportRootCauseHypothesis
   hypothesis_count: number
   anomaly_count: number
   // How many targets the run failed without a change that says when.
@@ -1168,6 +1181,7 @@ export interface RcaHistoryFinding {
   place?: string
   confidence: RcaConfidence
   severity?: string
+  accepted?: ReportAcceptedCause
   status: RcaCauseStatus
   status_text: string
 }
@@ -1193,6 +1207,7 @@ export interface RcaHistoryCause {
   cause_key: string
   title: string
   place?: string
+  accepted?: ReportAcceptedCause
   tests: string[]
   first_found: string
   last_found: string
@@ -1241,6 +1256,65 @@ export interface RcaRevisionDiff {
   }>
   inputs: Array<{ input: string; text: string }>
   notes: string[]
+}
+
+// RcaVerdictKind is what an analyst says of a hypothesis; rejected without one
+// says that none was right.
+export type RcaVerdictKind = 'confirmed' | 'rejected' | 'actual_cause'
+
+// RcaAnalystVerdict is what an analyst said of a hypothesis, or of an analysis as a whole
+// (Go RCAVerdict). It changes nothing of the analysis.
+export interface RcaAnalystVerdict {
+  id: string
+  analysis_id: string
+  revision: number
+  hypothesis_id?: string
+  cause_key?: string
+  signature?: string
+  title?: string
+  place?: string
+  verdict: RcaVerdictKind
+  actual_signature?: string
+  actual_cause?: string
+  fault_start?: string
+  fault_end?: string
+  note?: string
+  created_at: string
+  author: string
+  author_kind?: string
+  // When the author's next verdict took this one's place.
+  superseded_at?: string
+  text: string
+}
+
+export interface RcaVerdictRequest {
+  hypothesis_id?: string
+  verdict: RcaVerdictKind
+  actual_signature?: string
+  actual_cause?: string
+  fault_start?: string
+  fault_end?: string
+  note?: string
+}
+
+// RcaAcceptedCause is a cause a project accepts until expires_at (Go
+// RCAAcceptedCause); active is false once it has expired.
+export interface RcaAcceptedCause extends ReportAcceptedCause {
+  cause_key: string
+  signature?: string
+  title: string
+  place?: string
+  accepted_at: string
+  active: boolean
+}
+
+export interface RcaAcceptCauseRequest {
+  cause_key: string
+  reason: string
+  expires_at: string
+  // An analysis that found it.
+  test_id?: string
+  analysis_id?: string
 }
 
 // ProjectAnalysisGates are a project's analysis gates (Go AnalysisGates).

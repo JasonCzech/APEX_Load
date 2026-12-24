@@ -122,7 +122,7 @@ func TestRCAImpactSeverityIsOneEverywhere(t *testing.T) {
 		if !strings.Contains(strings.Join(narrativeLines(view.Narrative), "\n"), title+": ") {
 			t.Errorf("%s is not in the narrative", severity)
 		}
-		if _, top := rcaSummaryAnswer(a); top.Severity != severity {
+		if _, top := rcaSummaryAnswer(a); top[0].Severity != severity {
 			t.Errorf("%s in the summary: %+v", severity, top)
 		}
 		for format, text := range rcaExportTexts(t, report, "engineer") {

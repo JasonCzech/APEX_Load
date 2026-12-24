@@ -455,11 +455,11 @@ func TestArchiveAPIRoutesUseModularCatalogs(t *testing.T) {
 			}
 		}
 	}
-	// 51 since RCA 4.8 added GET .../root-cause/analyses/{analysis_id}/diff
-	// (4.7 added its /handoff; 4.2 added its /charts; MP4.3 added GET .../archive/device/sessions/{session}/log;
+	// 53 since RCA 4.9 added GET and POST .../root-cause/analyses/{analysis_id}/verdicts
+	// (4.8 added its /diff; 4.7 added its /handoff; 4.2 added its /charts; MP4.3 added GET .../archive/device/sessions/{session}/log;
 	// MP4.2 added .../archive/device/sessions/{session}/steps; MP4.1 added
 	// .../archive/device/sessions and .../archive/device/artifacts/{artifact}).
-	if got, want := len(modular), 51; got != want {
+	if got, want := len(modular), 53; got != want {
 		t.Fatalf("modular archive route count = %d, want %d", got, want)
 	}
 
@@ -522,6 +522,7 @@ func TestArchiveRouteCatalogPreservesAccessContracts(t *testing.T) {
 		"/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts",
 		"/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff",
 		"/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff",
+		"/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts",
 		"/api/v1/tests/{id}/archive/comparison",
 	}
 	for _, path := range readPaths {

@@ -8243,6 +8243,36 @@ export interface operations {
               "analysis_id"?: string;
               "anomaly_count"?: number;
               "archive_changed"?: boolean;
+              "attention_hypothesis"?: ({
+                "accepted"?: (Record<string, unknown>) | null;
+                "added_time"?: string;
+                "cause_key"?: string;
+                "chain"?: Array<string>;
+                "competing"?: Array<string>;
+                "confidence"?: string;
+                "consequence"?: boolean;
+                "contradicting"?: Array<string>;
+                "detail"?: string;
+                "disproof"?: string;
+                "disproof_status"?: string;
+                "evidence"?: Array<string>;
+                "explains"?: Array<string>;
+                "falsification"?: string;
+                "id"?: string;
+                "impact"?: Array<string>;
+                "limitations"?: Array<string>;
+                "next_steps"?: Array<Record<string, unknown>>;
+                "onset"?: (string) | null;
+                "onset_uncertainty_ms"?: number;
+                "owner"?: string;
+                "path"?: Array<string>;
+                "rank"?: number;
+                "reasons"?: Array<string>;
+                "relation"?: Array<string>;
+                "severity"?: string;
+                "title"?: string;
+                "window_end"?: (string) | null;
+              }) | null;
               "auto_analyze"?: boolean;
               "completed_at"?: (string) | null;
               "headline"?: string;
@@ -8260,6 +8290,7 @@ export interface operations {
               "revision"?: number;
               "state"?: string;
               "top_hypothesis"?: ({
+                "accepted"?: (Record<string, unknown>) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -8367,6 +8398,7 @@ export interface operations {
               }>;
               "faults"?: Array<string>;
               "hypotheses"?: Array<{
+                "accepted"?: (Record<string, unknown>) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -13190,6 +13222,80 @@ export interface operations {
         headers: {
           "Retry-After"?: string;
         };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleAcceptRCACause": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "analysis_id"?: string;
+          "cause_key"?: string;
+          "expires_at"?: (string) | null;
+          "reason"?: string;
+          "test_id"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "accepted_at": string;
+            "accepted_by": string;
+            "active": boolean;
+            "cause_key": string;
+            "expires_at": string;
+            "place"?: string;
+            "reason": string;
+            "signature"?: string;
+            "text": string;
+            "title": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -37513,6 +37619,12 @@ export interface operations {
               }>;
               "faults"?: Array<string>;
               "hypotheses": Array<{
+                "accepted"?: ({
+                  "accepted_by": string;
+                  "expires_at": string;
+                  "reason": string;
+                  "text": string;
+                }) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -49232,6 +49344,87 @@ export interface operations {
         };
       };
       "422": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleCreateRCAVerdict": {
+    parameters: {
+      "path": {
+        "analysis_id": string;
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "actual_cause"?: string;
+          "actual_signature"?: string;
+          "fault_end"?: (string) | null;
+          "fault_start"?: (string) | null;
+          "hypothesis_id"?: string;
+          "note"?: string;
+          "verdict"?: string;
+        };
+      };
+    };
+    responses: {
+      "201": {
+        content: {
+          "application/json": {
+            "actual_cause"?: string;
+            "actual_signature"?: string;
+            "analysis_id": string;
+            "author": string;
+            "author_kind"?: string;
+            "cause_key"?: string;
+            "created_at": string;
+            "fault_end"?: (string) | null;
+            "fault_start"?: (string) | null;
+            "hypothesis_id"?: string;
+            "id": string;
+            "note"?: string;
+            "place"?: string;
+            "revision": number;
+            "signature"?: string;
+            "superseded_at"?: (string) | null;
+            "text": string;
+            "title"?: string;
+            "verdict": string;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -97417,6 +97610,12 @@ export interface operations {
               }>;
               "faults"?: Array<string>;
               "hypotheses": Array<{
+                "accepted"?: ({
+                  "accepted_by": string;
+                  "expires_at": string;
+                  "reason": string;
+                  "text": string;
+                }) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -98362,6 +98561,12 @@ export interface operations {
               }>;
               "faults"?: Array<string>;
               "hypotheses": Array<{
+                "accepted"?: ({
+                  "accepted_by": string;
+                  "expires_at": string;
+                  "reason": string;
+                  "text": string;
+                }) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -99286,6 +99491,12 @@ export interface operations {
         content: {
           "application/json": {
             "causes": Array<{
+              "accepted"?: ({
+                "accepted_by": string;
+                "expires_at": string;
+                "reason": string;
+                "text": string;
+              }) | null;
               "cause_key": string;
               "first_found": string;
               "last_found": string;
@@ -99311,6 +99522,7 @@ export interface operations {
               "engine": string;
               "engine_changed"?: boolean;
               "found": Array<{
+                "accepted"?: (Record<string, unknown>) | null;
                 "cause_key": string;
                 "confidence": string;
                 "hypothesis_id": string;
@@ -99323,6 +99535,7 @@ export interface operations {
                 "title": string;
               }>;
               "gone": Array<{
+                "accepted"?: (Record<string, unknown>) | null;
                 "cause_key": string;
                 "confidence": string;
                 "hypothesis_id": string;
@@ -116618,6 +116831,47 @@ export interface operations {
               "analysis_id"?: string;
               "anomaly_count": number;
               "archive_changed"?: boolean;
+              "attention_hypothesis"?: ({
+                "accepted"?: ({
+                  "accepted_by": string;
+                  "expires_at": string;
+                  "reason": string;
+                  "text": string;
+                }) | null;
+                "added_time"?: string;
+                "cause_key"?: string;
+                "chain"?: Array<string>;
+                "competing"?: Array<string>;
+                "confidence"?: string;
+                "consequence"?: boolean;
+                "contradicting"?: Array<string>;
+                "detail"?: string;
+                "disproof"?: string;
+                "disproof_status"?: string;
+                "evidence"?: Array<string>;
+                "explains"?: Array<string>;
+                "falsification"?: string;
+                "id"?: string;
+                "impact"?: Array<string>;
+                "limitations"?: Array<string>;
+                "next_steps"?: Array<{
+                  "connection_id"?: string;
+                  "kind": string;
+                  "provider"?: string;
+                  "text": string;
+                  "url"?: string;
+                }>;
+                "onset"?: (string) | null;
+                "onset_uncertainty_ms"?: number;
+                "owner"?: string;
+                "path"?: Array<string>;
+                "rank": number;
+                "reasons"?: Array<string>;
+                "relation"?: Array<string>;
+                "severity"?: string;
+                "title": string;
+                "window_end"?: (string) | null;
+              }) | null;
               "auto_analyze"?: boolean;
               "completed_at"?: (string) | null;
               "headline"?: string;
@@ -116635,6 +116889,12 @@ export interface operations {
               "revision"?: number;
               "state": string;
               "top_hypothesis"?: ({
+                "accepted"?: ({
+                  "accepted_by": string;
+                  "expires_at": string;
+                  "reason": string;
+                  "text": string;
+                }) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -116752,6 +117012,12 @@ export interface operations {
               }>;
               "faults"?: Array<string>;
               "hypotheses": Array<{
+                "accepted"?: ({
+                  "accepted_by": string;
+                  "expires_at": string;
+                  "reason": string;
+                  "text": string;
+                }) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -148942,6 +149208,52 @@ export interface operations {
       };
     };
   };
+  "handleListRCAAcceptedCauses": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "causes": Array<{
+              "accepted_at": string;
+              "accepted_by": string;
+              "active": boolean;
+              "cause_key": string;
+              "expires_at": string;
+              "place"?: string;
+              "reason": string;
+              "signature"?: string;
+              "text": string;
+              "title": string;
+            }>;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleListRCACritiques": {
     parameters: {
       "path": {
@@ -148954,6 +149266,134 @@ export interface operations {
       "200": {
         content: {
           "application/json": Record<string, unknown>;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListRCATrialCandidates": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "candidates": Array<{
+              "actual_cause"?: string;
+              "actual_signature"?: string;
+              "analysis_id": string;
+              "cause_key"?: string;
+              "engine"?: string;
+              "evidence": Array<string>;
+              "evidence_digest"?: string;
+              "fault_end"?: (string) | null;
+              "fault_start"?: (string) | null;
+              "hypothesis_id"?: string;
+              "needs": Array<{
+                "code": string;
+                "text": string;
+              }>;
+              "place"?: string;
+              "reviewers": Array<string>;
+              "reviews": Array<{
+                "fault_end"?: (string) | null;
+                "fault_start"?: (string) | null;
+                "kind"?: string;
+                "note"?: string;
+                "reviewed_at": string;
+                "reviewer": string;
+              }>;
+              "revision": number;
+              "run_id": string;
+              "signature"?: string;
+              "status": string;
+              "target_entity"?: string;
+              "title"?: string;
+              "verdict": string;
+            }>;
+            "generated_at": string;
+            "notes": Array<string>;
+            "project_id": string;
+            "schema": string;
+            "truncated"?: boolean;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListRCAVerdicts": {
+    parameters: {
+      "path": {
+        "analysis_id": string;
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "verdicts": Array<{
+              "actual_cause"?: string;
+              "actual_signature"?: string;
+              "analysis_id": string;
+              "author": string;
+              "author_kind"?: string;
+              "cause_key"?: string;
+              "created_at": string;
+              "fault_end"?: (string) | null;
+              "fault_start"?: (string) | null;
+              "hypothesis_id"?: string;
+              "id": string;
+              "note"?: string;
+              "place"?: string;
+              "revision": number;
+              "signature"?: string;
+              "superseded_at"?: (string) | null;
+              "text": string;
+              "title"?: string;
+              "verdict": string;
+            }>;
+          };
         };
       };
       "401": {
@@ -198434,6 +198874,50 @@ export interface operations {
         };
       };
       "502": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleRemoveRCAAcceptedCause": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "cause_key"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "204": {
+        content?: never;
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -274667,6 +275151,14 @@ export interface paths {
     "get": operations["handleListProjectReleases"];
     "post": operations["handleCreateProjectRelease"];
   };
+  "/api/v1/projects/{id}/root-cause/accepted-causes": {
+    "get": operations["handleListRCAAcceptedCauses"];
+    "put": operations["handleAcceptRCACause"];
+    "delete": operations["handleRemoveRCAAcceptedCause"];
+  };
+  "/api/v1/projects/{id}/root-cause/trial-candidates": {
+    "get": operations["handleListRCATrialCandidates"];
+  };
   "/api/v1/projects/{id}/scenario-drafts": {
     "get": operations["handleListScenarioDrafts"];
     "post": operations["handleCreateScenarioDraft"];
@@ -275701,6 +276193,10 @@ export interface paths {
   };
   "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check": {
     "post": operations["handleCheckRCANarration"];
+  };
+  "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts": {
+    "get": operations["handleListRCAVerdicts"];
+    "post": operations["handleCreateRCAVerdict"];
   };
   "/api/v1/tests/{id}/archive/root-cause/links": {
     "get": operations["handleGetRCAWindowLinks"];

@@ -255,7 +255,7 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 			[3]string{key, "falsification", h.Falsification}, [3]string{key, "limitations", strings.Join(h.Limitations, "; ")},
 			[3]string{key, "evidence", strings.Join(h.Evidence, "; ")},
 			[3]string{key, "disproof_status", h.DisproofStatus}, [3]string{key, "disproof_check", h.Disproof},
-			[3]string{key, "next_steps", strings.Join(h.nextStepTexts(), " ")}, [3]string{key, "owner", h.Owner})
+			[3]string{key, "next_steps", strings.Join(h.nextStepTexts(), " ")}, [3]string{key, "owner", h.Owner}, [3]string{key, "accepted", h.acceptedText()})
 		if view.Source == reportRootCauseV2 {
 			rows = append(rows, [3]string{key, "contradicting", reportListOr(h.Contradicting, "none found")},
 				[3]string{key, "onset", reportOptionalUTC(h.Onset)}, [3]string{key, "onset_uncertainty_ms", h.onsetUncertaintyCell()},

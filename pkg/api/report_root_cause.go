@@ -811,6 +811,9 @@ type ReportRootCauseHypothesis struct {
 	// CauseKey names the cause in every run of the scenario; v1 findings have
 	// none.
 	CauseKey string `json:"cause_key,omitempty"`
+	// Accepted is set while the project accepts the cause. It changes nothing of
+	// what the analysis concluded.
+	Accepted *ReportAcceptedCause `json:"accepted,omitempty"`
 	// Confidence is set for v2 hypotheses. Severity is how much what a v2
 	// hypothesis explains cost the run (critical, major, minor or info), whatever
 	// its confidence, and a v1 finding's own.
@@ -1025,6 +1028,7 @@ func (s *Server) latestRootCauseV2(project, testID string) (*ReportRootCause, er
 	if s.rcaArchiveChanged(context.Background(), testID, payload) {
 		view.Notes = append(view.Notes, rcaArchiveChangedNote)
 	}
+	s.markAccepted(project, &view)
 	return &view, nil
 }
 

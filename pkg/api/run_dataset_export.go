@@ -77,6 +77,28 @@ type RunDatasetRCAEntry struct {
 	CompletedAt    *time.Time              `json:"completed_at,omitempty"`
 	Payload        json.RawMessage         `json:"payload"`
 	Critiques      []RunDatasetRCACritique `json:"critiques,omitempty"`
+	Verdicts       []RunDatasetRCAVerdict  `json:"verdicts,omitempty"`
+}
+
+// RunDatasetRCAVerdict preserves what an analyst said of an exported RCA
+// analysis, those superseded included.
+type RunDatasetRCAVerdict struct {
+	CreatedAt       time.Time  `json:"created_at"`
+	CreatedBy       string     `json:"created_by"`
+	AuthorKind      string     `json:"author_kind,omitempty"`
+	AuthorName      string     `json:"author_name,omitempty"`
+	HypothesisID    string     `json:"hypothesis_id,omitempty"`
+	CauseKey        string     `json:"cause_key,omitempty"`
+	CauseLocus      string     `json:"cause_locus,omitempty"`
+	Signature       string     `json:"signature,omitempty"`
+	Place           string     `json:"place,omitempty"`
+	Verdict         string     `json:"verdict"`
+	ActualSignature string     `json:"actual_signature,omitempty"`
+	ActualCause     string     `json:"actual_cause,omitempty"`
+	FaultStart      *time.Time `json:"fault_start,omitempty"`
+	FaultEnd        *time.Time `json:"fault_end,omitempty"`
+	Note            string     `json:"note,omitempty"`
+	SupersededAt    *time.Time `json:"superseded_at,omitempty"`
 }
 
 // RunDatasetRCACritique preserves a critique attached to an exported RCA
@@ -380,6 +402,15 @@ func (s *Server) buildRunDatasetEnvelope(ctx context.Context, test *ManagedTest,
 								CreatedBy: critique.CreatedBy,
 								Payload:   append(json.RawMessage(nil), critique.Payload...),
 							})
+						}
+					}
+					if verdictStore, ok := s.store.(storage.RCAVerdictStore); ok {
+						if verdicts, vErr := verdictStore.ListRCAVerdicts(projectID, test.ID, analysis.ID); vErr == nil {
+							for _, v := range verdicts {
+								entry.Verdicts = append(entry.Verdicts, RunDatasetRCAVerdict{CreatedAt: v.CreatedAt, CreatedBy: v.CreatedBy, AuthorKind: v.AuthorKind, AuthorName: v.AuthorName,
+									HypothesisID: v.Hypothesis, CauseKey: v.CauseKey, CauseLocus: v.CauseLocus, Signature: v.Signature, Place: v.Place,
+									Verdict: v.Verdict, ActualSignature: v.ActualSignature, ActualCause: v.ActualCause, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note, SupersededAt: v.SupersededAt})
+							}
 						}
 					}
 					entries = append(entries, entry)

@@ -604,6 +604,10 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 		if view.Source == reportRootCauseV2 && hypothesis.Severity != "" {
 			impact = " (" + rcaLowerFirst(rcaImpactTitle(hypothesis.Severity)) + ")"
 		}
+		if hypothesis.Accepted != nil {
+			severity = agentSeverityInfo
+			impact += " (accepted until " + rcaAcceptedUntil(hypothesis.Accepted.ExpiresAt) + ")"
+		}
 		role := "cause"
 		if hypothesis.Consequence {
 			role = "consequence"

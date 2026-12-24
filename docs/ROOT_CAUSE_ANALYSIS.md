@@ -2183,6 +2183,12 @@ returning v1.
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check` | Viewer | Whether a narrative `{narrative}` stays within the analysis's bundle (see Agents and critiques) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Viewer | The analysis's critiques, oldest first |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Editor | 201 with the stored critique; 422 with the check when the narrative fails it |
+| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts` | Viewer | What analysts said of the analysis, the oldest first, replaced verdicts included (see Analyst verdicts below) |
+| `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts` | Editor | 201 with the stored verdict; body `{hypothesis_id, verdict, actual_signature, actual_cause, fault_start, fault_end, note}`; 409 until the analysis completes |
+| `GET /api/v1/projects/{id}/root-cause/accepted-causes` | Viewer | The causes the project accepts, the first to expire first, expired ones marked (see Accepted causes below) |
+| `PUT /api/v1/projects/{id}/root-cause/accepted-causes` | Project admin | Body `{cause_key, reason, expires_at}`, all required, with `test_id` and `analysis_id` for a cause of an analysis not yet indexed; 404 when no analysis of the project found it |
+| `DELETE /api/v1/projects/{id}/root-cause/accepted-causes?cause_key=` | Project admin | 204; the cause is raised again |
+| `GET /api/v1/projects/{id}/root-cause/trial-candidates` | Viewer | `apexload.rca_trial_candidates.v1`: the verdicts in force as candidates for the evaluation corpus, never trials |
 | `GET /api/v1/tests/{id}/archive/root-cause/links?from=&to=` | Viewer | `{links: [{provider, connection_id, url}]}`: the window (RFC 3339, at most 7 days) opened in each of the run's trace providers that has a window template (see [Deep links](OBSERVABILITY_INTEGRATIONS.md#deep-links)) |
 | `GET /api/v1/analysis/rca-mapping-candidates?project_id=` | Viewer | The undecided dependency mappings recent analyses offered, with what approving each would do (see [Root-cause graph](#root-cause-graph)) |
 | `GET /api/v1/projects/{id}/analysis-settings` | Viewer | The project's analysis settings, the flags its deployment lists force on, and the gates in effect |
@@ -2499,6 +2505,27 @@ returning v1.
   The revision difference lists the hypotheses added, removed, re-ranked or of
   another confidence, and which inputs differ: evidence, provider answers, mapping
   and metric decisions, baseline, policy, page metrics or engine.
+- **Analyst verdicts.** An editor can say of a hypothesis that it was `confirmed`,
+  `rejected`, or that the `actual_cause` was another, by signature or in words, with
+  when the fault began and ended if known. `rejected` without a hypothesis says that
+  none was right. An author's next verdict on the same thing replaces the one before,
+  which is kept with `superseded_at`; other authors' verdicts stand beside it. At most
+  200 are kept per analysis. A verdict belongs to its revision, is not carried to a
+  re-analysis and changes neither the assessment nor any confidence shown. Verdicts
+  are stored in `rca_verdicts` (migration 125), go with the run and travel in its
+  dataset export, where they keep the author's name and not the account.
+- **Accepted causes.** A project administrator can accept a cause, by `cause_key`, for
+  a reason and until a time at most 366 days ahead (`rca_accepted_causes`, at most 500
+  per project). Until then it is labelled `accepted` wherever the hypothesis is shown:
+  the panel, the reports and exports, tickets, history, agent briefs and the CI
+  headline. The dashboard's attention list names the best ranked hypothesis that is not
+  accepted (`attention_hypothesis` of the report's summary), or none.
+  `rca_analysis_completed` leaves accepted causes out, counts them in its conditions,
+  and is not sent when nothing else needs attention. It is still sent when the run is
+  suspect or invalid, breached its acceptance criteria or has a change that no cause
+  explains. Acceptance alters no assessment, rank, validity, SLA result or CI outcome,
+  and is evaluated on each read, so it lapses by itself. An accepted cause of a kind of
+  device holds for every device of that kind.
 - **Wording.** Titles and texts are written once, in Go: a signature's title
   in its definition (outside the fingerprint, so rewording one is no new
   signature set), the rest beside `reportRootCauseFromV2`. `cmd/rcacatalog`,
@@ -2581,6 +2608,7 @@ returning v1.
   `rca_mapping_get`, `rca_mapping_create`, `rca_mapping_update` and
   `rca_mapping_delete`.
 
+Migration 125 adds `rca_verdicts` and `rca_accepted_causes`.
 The schema holds `rca_evidence_revisions`, `rca_analyses` (with its
 `origin` column) and `rca_critiques` (added by pre-baseline releases 40, 42
 and 55; the fresh baseline creates them). The project

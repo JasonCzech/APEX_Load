@@ -713,7 +713,9 @@ a completed CI run's response and `apexctl ci run`'s JSON result carry
 `root_cause`: the `state` of the run's newest analysis (`none`, `queued`,
 `running`, `completed`, `failed` or `cancelled`), and once one completed its
 `headline`, `outcome`, `top_hypothesis`, `confidence`, `analysis_id` and a `report_url`
-that opens it; `auto_analyze` says the project analyzes every archived run, so
+that opens it. The headline ends by saying so when the project
+[accepts](ROOT_CAUSE_ANALYSIS.md#root-cause-analysis-service) the leading cause;
+`auto_analyze` says the project analyzes every archived run, so
 a run without one yet reads `analysis pending`. It never changes the
 outcome or the exit code.
 

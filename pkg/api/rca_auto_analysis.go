@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
@@ -210,7 +209,7 @@ func (s *Server) notifyRCAAnalysisCompleted(analysis *storage.RCAAnalysis, asses
 			return
 		}
 	}
-	event := rcaAnalysisCompletedEvent(analysis, assessment)
+	event := rcaAnalysisCompletedEvent(analysis, assessment, s.rcaAcceptedCauses(analysis.ProjectID, time.Now()))
 	if test, ok := s.runner.GetTestSummary(analysis.TestID); ok && test != nil {
 		event.TestName = firstNonEmpty(test.Name, analysis.TestID)
 	}
@@ -220,26 +219,32 @@ func (s *Server) notifyRCAAnalysisCompleted(analysis *storage.RCAAnalysis, asses
 // rcaAnalysisCompletedEvent is the rca_analysis_completed event for a
 // completed analysis: its outcome as the status, a severity that follows the
 // run's validity and whether a cause is supported, the same one-line summary
-// the reports state, and the leading hypotheses with the report's route.
-func rcaAnalysisCompletedEvent(analysis *storage.RCAAnalysis, assessment *rca.Assessment) NotificationEvent {
+// the reports state, and the leading hypotheses with the report's route. Accepted
+// causes are left out and counted.
+func rcaAnalysisCompletedEvent(analysis *storage.RCAAnalysis, assessment *rca.Assessment, accepted map[string]*ReportAcceptedCause) NotificationEvent {
+	announced := rcaAnnouncementOf(assessment, analysis.CompletedAt, accepted)
 	severity := "info"
 	switch {
+	case announced.quiet:
 	case assessment.Validity.Verdict == rca.ValidityInvalid:
 		severity = "danger"
 	case assessment.Validity.Verdict == rca.ValiditySuspect, assessment.Outcome == rca.OutcomeSupported:
 		severity = "warning"
 	}
 	top := ""
-	if len(assessment.Hypotheses) > 0 {
-		top = assessment.Hypotheses[0].ID
+	if len(announced.hypotheses) > 0 {
+		top = announced.hypotheses[0].ID
 	}
 	conditions := []string{"run:" + analysis.TestID, fmt.Sprintf("analysis:%s@%d", analysis.ID, analysis.Revision), "origin:" + firstNonEmpty(analysis.Origin, storage.RCAOriginRequested),
 		"validity:" + firstNonEmpty(assessment.Validity.Verdict, rca.ValidityUnknown)}
-	for i, hypothesis := range assessment.Hypotheses {
+	for i, hypothesis := range announced.hypotheses {
 		if i >= maxRCAEventHypotheses {
 			break
 		}
 		conditions = append(conditions, fmt.Sprintf("hypothesis:#%d %s (%s confidence)", hypothesis.Rank, rcaSignatureTitle(hypothesis.Signature), hypothesis.Confidence))
+	}
+	if announced.accepted > 0 {
+		conditions = append(conditions, fmt.Sprintf("accepted:%d", announced.accepted))
 	}
 	conditions = append(conditions, rcaReportCondition+rcaPublicReportLink(analysis.TestID, analysis.ID, top)) // Last, as above.
 	stamp := time.Now().UTC()
@@ -247,5 +252,5 @@ func rcaAnalysisCompletedEvent(analysis *storage.RCAAnalysis, assessment *rca.As
 		stamp = analysis.CompletedAt.UTC()
 	}
 	return NotificationEvent{Type: notificationEventRCAAnalysisCompleted, TestID: analysis.TestID, ProjectID: analysis.ProjectID, TestName: analysis.TestID,
-		Status: assessment.Outcome, Severity: severity, Summary: strings.TrimSpace(reportRootCauseFromV2(assessment, analysis.CompletedAt).Summary), Conditions: conditions, Timestamp: stamp}
+		Status: assessment.Outcome, Severity: severity, Summary: announced.summary, Conditions: conditions, Timestamp: stamp}
 }

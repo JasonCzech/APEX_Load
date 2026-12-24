@@ -36,7 +36,7 @@ function Findings({ label, findings }: { label: string; findings: RcaHistoryFind
   if (findings.length === 0) return null
   return <ul aria-label={label}>{findings.map((f, i) => {
     const status = STATUS[f.status] || STATUS.unknown
-    return <li key={`${f.cause_key}-${i}`}><RcaBadge tone={status.tone}>{status.label}</RcaBadge> <strong>{causeName(f)}</strong>. {f.status_text}</li>
+    return <li key={`${f.cause_key}-${i}`}><RcaBadge tone={status.tone}>{status.label}</RcaBadge> <strong>{causeName(f)}</strong>. {f.status_text}{f.accepted ? ` ${f.accepted.text}` : ''}</li>
   })}</ul>
 }
 
@@ -82,7 +82,7 @@ export default function RcaHistory({ testId, analysisId, projectId, scenarioId }
       <p>{told.last_good_text}{told.last_good && <> <strong>{told.last_good.test_name || told.last_good.test_id}</strong> · {formatRcaTime(told.last_good.started_at)}</>}</p>
       {told.causes.length > 0 && <div className="table-viewport-wrap"><table className="rca-table" data-table-pagination="off" aria-label="Causes across runs">
         <thead><tr><th scope="col">Cause</th><th scope="col">Found</th><th scope="col">First</th><th scope="col">Last</th></tr></thead>
-        <tbody>{told.causes.map(c => <tr key={c.cause_key}><th scope="row">{causeName(c)}</th><td>{c.text}</td><td>{formatRcaTime(c.first_found)}</td><td>{formatRcaTime(c.last_found)}</td></tr>)}</tbody>
+        <tbody>{told.causes.map(c => <tr key={c.cause_key}><th scope="row">{causeName(c)}{c.accepted ? ' (accepted)' : ''}</th><td>{c.text}</td><td>{formatRcaTime(c.first_found)}</td><td>{formatRcaTime(c.last_found)}</td></tr>)}</tbody>
       </table></div>}
       {earlier.length > 0 && <details><summary>Earlier runs ({earlier.length})</summary><ul className="rca-history">{earlier.map(run => <Run key={run.test_id} run={run} testId={testId} />)}</ul></details>}
       {told.notes.map(note => <p key={note} className="run-report-muted" role="note">{note}</p>)}

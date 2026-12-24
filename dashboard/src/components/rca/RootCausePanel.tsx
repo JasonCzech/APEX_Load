@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type { RootCauseRouteState } from '../../appRouting'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import { useApi } from '../../hooks/useApi'
 import { copyTextToClipboard } from '../../utils/clipboardUtils'
-import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, RcaNarrative, ReportRootCauseHypothesis, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, RcaNarrative, RcaAnalystVerdict, ReportRootCauseHypothesis, ReportRootCauseSummary } from '../../types/rca'
 import { formatNumber } from '../runReport/runReportModel'
 import LazyLoadBoundary from '../LazyLoadBoundary'
 import LoadingState from '../ux/LoadingState'
@@ -15,6 +15,7 @@ import RcaCauseTable from './RcaCauseTable'
 import RcaDevices from './RcaDevices'
 import RcaHistory from './RcaHistory'
 import RcaTimeline from './RcaTimeline'
+import RcaVerdicts, { RcaAcceptance, RcaAcceptedCauses, RcaCurrentVerdicts, useRcaVerdicts } from './RcaVerdicts'
 import {
   formatRcaDuration,
   formatRcaClock,
@@ -101,6 +102,8 @@ interface Props {
   // projectId is the run's project, whose dependency mappings the panel lists
   // for those who read the run and lets those who may analyze it decide.
   projectId?: string
+  // canAcceptCauses lets a project administrator accept a cause for a time.
+  canAcceptCauses?: boolean
   // scenarioId is the scenario the run is of, with whose other runs its causes
   // are compared.
   scenarioId?: string
@@ -146,7 +149,7 @@ function rcaLinkedCandidate({ impact, ...offer }: RcaMappingOpportunity, testId:
   return { ...offer, run_count: 1, runs: [{ ...response?.request, test_id: testId, analysis_id: response?.analysis_id || '', gain: offer.gain, impact }] }
 }
 
-function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate, onClose, handoff, actions, onReviewMapping }: {
+function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate, onClose, handoff, actions, verdicts, acceptance, onReviewMapping }: {
   onReviewMapping?: (opportunity: RcaMappingOpportunity) => void
   assessment: RcaAssessment
   hypothesis: RcaHypothesis
@@ -158,6 +161,10 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
   // handoff reads the hypothesis as a ticket, in Markdown.
   handoff: () => Promise<string>
   actions?: RcaHypothesisActions
+  // What analysts said of it.
+  verdicts: RcaAnalystVerdict[]
+  // acceptance says that its cause is accepted, and changes that.
+  acceptance?: ReactNode
 }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
@@ -211,10 +218,13 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
         <span title={hypothesis.confidence_reasons[0] ? rcaSeriesInWords(assessment, hypothesis.confidence_reasons[0], rcaReasonText) : undefined}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
         {told?.severity && <span title={told.impact?.[0]}><RcaBadge tone={rcaTone(told.severity)}>{rcaImpactLabel(told.severity)}</RcaBadge></span>}
+        {told?.accepted && <span title={told.accepted.text}><RcaBadge tone="info">Accepted</RcaBadge></span>}
         {selected
           ? <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close investigation</button>
           : <button type="button" className="btn btn-sm btn-secondary" onClick={onInvestigate}>Investigate</button>}
       </div>
+      {acceptance}
+      <RcaCurrentVerdicts verdicts={verdicts} />
       <p><strong>Explains:</strong> {rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded'}</p>
       {(told?.impact?.length ?? 0) > 0 && <div><strong>Impact:</strong><ul aria-label="Impact">{told!.impact!.map(line => <li key={line}>{line}</li>)}</ul></div>}
       {rcaHypothesisRelations(hypothesis, assessment).map(line => <p key={line}><strong>Related causes:</strong> {line}</p>)}
@@ -357,7 +367,7 @@ function RcaNarrativeText({ narrative }: { narrative: RcaNarrative }) {
 // with what would disprove each, the run's largest changes on its timeline,
 // coverage and limitations, and the drill-down for the hypothesis the route
 // names. Analyst findings stay in the report annotations, apart from this.
-export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, projectId, scenarioId, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
+export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, projectId, canAcceptCauses = false, scenarioId, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
   const api = useApi()
   const [enrich, setEnrich] = useState(false)
   const [mappings, setMappings] = useState<{ open: boolean; linked?: RcaMappingCandidate }>({ open: false })
@@ -371,6 +381,7 @@ export default function RootCausePanel({ testId, model, report, history, history
   }, [cancelNotice])
   useEffect(() => setCancelNotice(null), [testId])
   const { response, loading, error } = model
+  const verdicts = useRcaVerdicts(testId, response?.presented && response.assessment ? response.analysis_id : undefined)
   // Only a project that presents v2 shows the panel. Until a response says
   // so, it shows only for a link that names an analysis.
   if (response && !response.presented) {
@@ -489,6 +500,8 @@ export default function RootCausePanel({ testId, model, report, history, history
         {assessment.hypotheses.length === 0
           ? <p>{assessment.outcome === 'insufficient_evidence' ? 'Too little evidence was measured to judge any cause. See coverage below for what was missing.' : 'No cause the evidence supports was found.'}</p>
           : <ol className="rca-hypotheses">{assessment.hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} told={rcaToldHypothesis(response, h.id)} selected={h.id === selected?.id} handoff={() => api.getRootCauseHandoff(testId, response?.analysis_id || assessment.analysis_id, h.id)} actions={hypothesisActions}
+              verdicts={verdicts.verdicts.filter(v => v.hypothesis_id === h.id)}
+              acceptance={(told => told && response?.analysis_id && <RcaAcceptance hypothesis={told} projectId={projectId} testId={testId} analysisId={response.analysis_id} canAccept={canAcceptCauses} onChange={model.reload} />)(rcaToldHypothesis(response, h.id))}
               onReviewMapping={projectId && analysisEnabled ? opportunity => setMappings({ open: true, linked: rcaLinkedCandidate(opportunity, testId, response) }) : undefined}
               onInvestigate={() => investigate(h)} onClose={() => onRouteChange({ ...pinned, hypothesis: undefined, window: undefined })} />)}</ol>}
         {faults.length > 0 && <div><strong>Faults and what follows from them:</strong><ul aria-label="Faults">{faults.map(line => <li key={line}>{line}</li>)}</ul></div>}
@@ -576,6 +589,8 @@ export default function RootCausePanel({ testId, model, report, history, history
           <ul>{assessment.capacity!.map((c, i) => <li key={i}>{rcaSeriesLabel(assessment, c.series)}: {c.knee !== undefined ? `latency bends at about ${formatNumber(c.knee, 1)} ${c.load_unit}` : c.reason || 'no knee found'}</li>)}</ul>
         </details>}
         {response?.analysis_id && <RcaHistory testId={testId} analysisId={response.analysis_id} projectId={projectId} scenarioId={scenarioId} />}
+        {response?.analysis_id && <RcaVerdicts key={response.analysis_id} testId={testId} analysisId={response.analysis_id} hypotheses={assessment.hypotheses.map(h => ({ id: h.id, label: `#${h.rank} ${rcaSignatureLabel(h.signature)}` }))} model={verdicts} canGive={canAnalyze} />}
+        {projectId && <RcaAcceptedCauses key={projectId} projectId={projectId} canAccept={canAcceptCauses} onChange={model.reload} />}
         {response?.analysis_id && <RcaCritiques testId={testId} analysisId={response.analysis_id} />}
         <p className="rca-provenance run-report-muted">Engine {assessment.inputs.engine} · evidence revision {assessment.inputs.evidence_revision}{assessment.inputs.baseline ? ' · with baseline' : ''}{assessment.inputs.browser_selection ? ` · browser selection receipt …${assessment.inputs.browser_selection.slice(-8)}` : ''}</p>
       </>}

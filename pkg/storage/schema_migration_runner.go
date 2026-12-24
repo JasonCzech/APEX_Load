@@ -126,6 +126,7 @@ var schemaMigrations = []schemaMigration{
 	confluenceDataCenterMigration(),
 	intervalDeviceMetricsMigration(),
 	rcaHypothesisIndexMigration(),
+	rcaVerdictsMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data

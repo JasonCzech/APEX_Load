@@ -156,6 +156,24 @@ var runArchiveAPIRouteCatalog = preserveRawAccessRequirementsForMethod(apiRouteC
 		newAuthenticatedAPIRoute(http.MethodPost, "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques", "handleCreateRCACritique", rcaNarrationAccess(editorProjectAccess(resolveTestProjectID)), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleCreateRCACritique)
 		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts", "handleListRCAVerdicts", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleListRCAVerdicts)
+		}),
+		newAuthenticatedAPIRoute(http.MethodPost, "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts", "handleCreateRCAVerdict", editorProjectAccessWithBodyLimit(resolveTestProjectID, maxRCAVerdictBodyBytes), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleCreateRCAVerdict)
+		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/projects/{id}/root-cause/accepted-causes", "handleListRCAAcceptedCauses", viewerProjectAccess(resolveProjectIDFromPath), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleListRCAAcceptedCauses)
+		}),
+		newAuthenticatedAPIRoute(http.MethodPut, "/api/v1/projects/{id}/root-cause/accepted-causes", "handleAcceptRCACause", projectAdminAccessWithBodyLimit(resolveProjectIDFromPath, maxRCAVerdictBodyBytes), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleAcceptRCACause)
+		}),
+		newAuthenticatedAPIRoute(http.MethodDelete, "/api/v1/projects/{id}/root-cause/accepted-causes", "handleRemoveRCAAcceptedCause", projectAdminAccess(resolveProjectIDFromPath), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleRemoveRCAAcceptedCause)
+		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/projects/{id}/root-cause/trial-candidates", "handleListRCATrialCandidates", viewerProjectAccess(resolveProjectIDFromPath), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleListRCATrialCandidates)
+		}),
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/root-cause/v2", "handleGetRCAAssessmentV2", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleGetRCAAssessmentV2)
 		}),

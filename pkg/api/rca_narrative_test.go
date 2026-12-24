@@ -284,7 +284,7 @@ func TestRCANarrativeHeadlineIsTheSameEverywhere(t *testing.T) {
 			t.Errorf("%s does not say %q", format, said)
 		}
 	}
-	if headline, top := rcaSummaryAnswer(a); headline != want || top == nil || top.ID != "h1" {
+	if headline, top := rcaSummaryAnswer(a); headline != want || len(top) == 0 || top[0].ID != "h1" {
 		t.Errorf("summary answer %q %+v", headline, top)
 	}
 	if got := ciRootCauseText(&ciRunRootCause{State: "completed", Outcome: "supported", TopHypothesis: "Resource pressure", Headline: want}); got != want {

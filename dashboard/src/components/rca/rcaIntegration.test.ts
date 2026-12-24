@@ -77,6 +77,18 @@ describe('rcaSummaryWithLatest', () => {
     expect(next).toMatchObject({ state: 'queued', analysis_id: 'rca-1', outcome: 'supported', latest: { analysis_id: 'rca-3', revision: 3, state: 'queued', origin: 'requested' } })
     expect(rcaSummaryLine(next)?.text).toBe('#1 Resource pressure (medium confidence) · re-analysis queued')
   })
+  it('says at once that the leading cause was accepted in the panel, or raised again', () => {
+    const accepted = { reason: 'known', accepted_by: 'Ann', expires_at: '2026-11-01T09:00:00Z', text: 'Accepted until 2026-11-01 09:00 UTC by Ann: known' }
+    const view = rcaTestReportView()
+    const response = (label?: typeof accepted) => ({ analysis_id: 'rca-1', revision: 2, state: 'completed' as const, presented: true, view: { ...view, hypotheses: view.hypotheses.map(h => h.rank === 1 ? { ...h, accepted: label } : h) } })
+    const next = rcaSummaryWithLatest(summary, response(accepted))!
+    expect(next.attention_hypothesis?.id).toBe('hypothesis-gc')
+    expect(rcaSummaryLine(next)).toMatchObject({ text: '#1 Resource pressure (medium confidence, accepted)', tone: 'info' })
+    const raised = rcaSummaryWithLatest(next, response())!
+    expect(raised.attention_hypothesis).toBeUndefined()
+    expect(rcaSummaryLine(raised)).toMatchObject({ text: '#1 Resource pressure (medium confidence)', tone: 'warning' })
+    expect(rcaSummaryWithLatest(summary, response())).toBe(summary)
+  })
   it('takes the panel\'s newer completed analysis as the verdict', () => {
     const next = rcaSummaryWithLatest(summary, { analysis_id: 'rca-3', revision: 3, state: 'completed', presented: true, origin: 'requested', assessment: assessment() })
     expect(next).toMatchObject({ state: 'completed', analysis_id: 'rca-3', revision: 3, origin: 'requested', latest: undefined })

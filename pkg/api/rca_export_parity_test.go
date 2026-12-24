@@ -62,6 +62,10 @@ var rcaExportFields = map[string]*rcaExportOmission{
 
 	"hypotheses.id":                       {[]string{"html", "pdf", "docx", "light", "pptx", "csv"}, "an identifier; these name a hypothesis by its rank"},
 	"hypotheses.cause_key":                {rcaExportFormats, "an identifier other runs of the scenario know the cause by; the history compares them"},
+	"hypotheses.accepted.reason":          {rcaExportFormats, "the text says it"},
+	"hypotheses.accepted.accepted_by":     {rcaExportFormats, "the text says it"},
+	"hypotheses.accepted.expires_at":      {rcaExportFormats, "the text says it"},
+	"hypotheses.accepted.text":            nil,
 	"hypotheses.rank":                     nil,
 	"hypotheses.title":                    nil,
 	"hypotheses.confidence":               nil,
@@ -343,7 +347,7 @@ func TestRootCauseExportParity(t *testing.T) {
 // rcaExecutiveFields are what the decision detail keeps of the model, beside the
 // charts it draws.
 var rcaExecutiveFields = []string{"summary", "decision", "confidence", "validity", "validity_reasons", "acceptance", "causes_summary", "notes",
-	"hypotheses.rank", "hypotheses.title", "hypotheses.confidence", "hypotheses.severity", "hypotheses.impact"}
+	"hypotheses.rank", "hypotheses.title", "hypotheses.confidence", "hypotheses.severity", "hypotheses.impact", "hypotheses.accepted.text"}
 
 // TestRootCauseExecutiveDetailInEveryFormat: an executive report shows one
 // hypothesis, how many more there are and what has to be decided, and no

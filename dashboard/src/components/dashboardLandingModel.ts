@@ -129,12 +129,13 @@ export function buildDashboardAttention(
         detail: rcaValidityReasonLabel(report?.validity?.reasons?.[0] || '') || 'The load generators or telemetry could not carry the reported load.', testId: test.id,
         ...(presented ? { destination: 'root-cause' as const, rootCause: { analysis: summary?.analysis_id } } : {}) })
     }
-    if (presented && summary?.outcome === 'supported' && summary.top_hypothesis) {
-      const top = summary.top_hypothesis
+    // An accepted cause needs nobody's attention; the next one may.
+    const top = summary?.top_hypothesis?.accepted ? summary.attention_hypothesis : summary?.top_hypothesis
+    if (presented && summary?.outcome === 'supported' && top) {
       // The same wording as the run's report and Results: rank, title and
       // confidence, so a low-confidence hypothesis never reads as fact.
-      items.push({ id: `rca-cause:${test.id}:${summary.analysis_id || ''}`, tone: 'info', title: `${test.name} root cause: ${rcaSummaryLine(summary)?.text || top.title}`,
-        detail: `Leading root-cause hypothesis${top.explains?.length ? ` for ${top.explains[0]}` : ''}`,
+      items.push({ id: `rca-cause:${test.id}:${summary.analysis_id || ''}`, tone: 'info', title: `${test.name} root cause: ${rcaSummaryLine({ ...summary, top_hypothesis: top })?.text || top.title}`,
+        detail: `${summary.top_hypothesis?.accepted ? 'Leading root-cause hypothesis that is not accepted' : 'Leading root-cause hypothesis'}${top.explains?.length ? ` for ${top.explains[0]}` : ''}`,
         testId: test.id, destination: 'root-cause', rootCause: { analysis: summary.analysis_id, hypothesis: top.id } })
     }
   }

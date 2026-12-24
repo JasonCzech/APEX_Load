@@ -168,6 +168,9 @@ func newRCAHandoff(a *rca.Assessment, view *ReportRootCause, h ReportRootCauseHy
 	if len(h.Explains) > 0 {
 		out.Title += ": " + h.Explains[0]
 	}
+	if text := h.acceptedText(); text != "" {
+		out.Notes = append([]string{text}, out.Notes...)
+	}
 	evidence := slices.Clone(h.Chain)
 	if h.AddedTime != "" {
 		evidence = append(evidence, h.AddedTime)

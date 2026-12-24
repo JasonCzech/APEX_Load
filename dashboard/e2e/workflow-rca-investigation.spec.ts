@@ -37,6 +37,25 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   const gates = { root_cause: { enabled: true, present: true, auto_analyze: false, auto_enrich: false }, business_keys: { enabled: true } }
   await page.route('**/api/v1/projects/*/analysis-settings', route => route.fulfill({ json: { project_id: workspace.projectId, settings: { ...gates, revision: 1 }, forced_by_env: { root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false }, business_keys: { enabled: false } }, effective: gates } }))
   await page.route('**/api/v1/projects/*/scenarios/nightly/root-cause/history?run=*', route => route.fulfill({ json: rcaTestHistory(runId) }))
+  // The controller's part of verdicts and accepted causes.
+  const verdicts: Array<Record<string, unknown>> = []
+  let acceptedCauses: Array<Record<string, unknown>> = []
+  await page.route('**/api/v1/projects/*/root-cause/accepted-causes**', async route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON()
+      acceptedCauses = [{ ...body, title: 'Garbage collection', place: 'shop/cart', accepted_by: 'Ann', accepted_at: '2026-10-06T10:00:00Z', active: true, text: `Accepted by Ann: ${body.reason}` }]
+      return route.fulfill({ json: acceptedCauses[0] })
+    }
+    if (route.request().method() === 'DELETE') {
+      acceptedCauses = []
+      return route.fulfill({ status: 204 })
+    }
+    return route.fulfill({ json: { causes: acceptedCauses } })
+  })
+  const analysis = () => {
+    const view = rcaTestReportView()
+    return rcaTestResponse({ view: { ...view, hypotheses: view.hypotheses.map(h => ({ ...h, cause_key: `key-${h.rank}`, accepted: acceptedCauses.find(c => c.cause_key === `key-${h.rank}`) as never })) } })
+  }
   let requested: unknown
   let rca2Polls = 0
   await page.route('**/api/v1/tests**', async route => {
@@ -69,10 +88,17 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
       { schema: 'apexload.phase_event.v1', kind: 'ramp_start', level: 20, target: 'checkout', at: '2026-10-05T12:01:40Z' },
       { schema: 'apexload.phase_event.v1', kind: 'level_reached', level: 20, target: 'checkout', at: '2026-10-05T12:02:00Z', deliveries: [{ sink: 'grafana', format: 'grafana', status: 'delivered' }] },
     ].map(event => JSON.stringify(event)).join('\n') + '\n' })
-    if (path === `${base}/archive/root-cause/v2` || path === `${base}/archive/root-cause/analyses/rca-1`) return route.fulfill({ json: rcaTestResponse() })
+    if (path === `${base}/archive/root-cause/v2` || path === `${base}/archive/root-cause/analyses/rca-1`) return route.fulfill({ json: analysis() })
     if (path === `${base}/archive/root-cause/analyses/rca-1/charts`) {
       const all = rcaTestCharts()
       return route.fulfill({ json: { ...all, charts: all.charts.filter(c => c.hypothesis_id === url.searchParams.get('hypothesis')) } })
+    }
+    if (path.endsWith('/verdicts')) {
+      if (method === 'POST') {
+        verdicts.push({ id: `v${verdicts.length}`, analysis_id: 'rca-1', revision: 2, ...route.request().postDataJSON(), created_at: '2026-10-06T10:00:00Z', author: 'Ann', text: 'Not the cause: Garbage collection' })
+        return route.fulfill({ status: 201, json: verdicts[verdicts.length - 1] })
+      }
+      return route.fulfill({ json: { verdicts } })
     }
     if (path === `${base}/archive/root-cause/analyses/rca-1/diff`) return route.fulfill({ json: rcaTestRevisionDiff(runId) })
     if (path === `${base}/archive/root-cause/analyses` && method === 'POST') {
@@ -158,6 +184,24 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await expect(history).toContainText('Checkout soak, Friday')
   await expect(history.getByRole('list', { name: 'Changed hypotheses' })).toContainText('Added at #2 with high confidence')
   await history.locator(':scope > summary').click()
+
+  // An analyst's verdict stands beside the hypothesis, whose confidence stays,
+  // and an accepted cause is labelled until it is raised again.
+  const said = panel.locator('[data-report-focus="rca-verdicts"]')
+  await said.locator(':scope > summary').click()
+  await said.getByRole('combobox', { name: 'About' }).selectOption({ label: '#2 Garbage collection' })
+  await said.getByRole('combobox', { name: 'Verdict' }).selectOption({ label: 'It was not the cause' })
+  await said.getByRole('button', { name: 'Record verdict' }).click()
+  const second = panel.getByRole('listitem', { name: 'Hypothesis 2: Garbage collection' })
+  await expect(second.getByRole('list', { name: 'Analyst verdicts' }).getByRole('listitem')).toHaveText('Not the cause: Garbage collection, says Ann')
+  await expect(second).toContainText('Low confidence')
+  await said.locator(':scope > summary').click()
+  await second.locator('.rca-acceptance > details > summary').click()
+  await second.getByRole('textbox', { name: 'Reason' }).fill('the old collector')
+  await second.getByRole('button', { name: 'Accept', exact: true }).click()
+  await expect(second).toContainText('Accepted cause: Accepted by Ann: the old collector')
+  await second.getByRole('button', { name: 'Stop accepting this cause' }).click()
+  await expect(second).not.toContainText('Accepted cause:')
 
   // The drill-down: one timeline with onsets, uncertainty and the load step,
   // the transaction population, exemplars in the window, cause evidence and

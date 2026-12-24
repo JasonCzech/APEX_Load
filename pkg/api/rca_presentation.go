@@ -81,7 +81,8 @@ func reportRootCauseFacts(view *ReportRootCause, location *time.Location) []repo
 	return rows
 }
 
-// Strength is a hypothesis's confidence and impact, or a finding's severity.
+// Strength is a hypothesis's confidence and impact, or a finding's severity, and
+// whether its cause is accepted.
 func (h ReportRootCauseHypothesis) Strength() string {
 	var parts []string
 	if h.Confidence != "" {
@@ -93,7 +94,19 @@ func (h ReportRootCauseHypothesis) Strength() string {
 	case h.Severity != "":
 		parts = append(parts, h.Severity)
 	}
+	if h.Accepted != nil {
+		parts = append(parts, "accepted")
+	}
 	return strings.Join(parts, ", ")
+}
+
+// acceptedText says until when the project accepts the cause, by whom and why, or
+// is empty.
+func (h ReportRootCauseHypothesis) acceptedText() string {
+	if h.Accepted == nil {
+		return ""
+	}
+	return h.Accepted.Text
 }
 
 // nextStepTexts are the hypothesis's next steps, each in its own words.
@@ -113,6 +126,7 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 			rows = append(rows, reportRootCauseRow{Label: label, Values: values})
 		}
 	}
+	add("Accepted cause", h.acceptedText())
 	add("Explains", strings.Join(h.Explains, "; "))
 	add("Impact", h.Impact...)
 	add("Related causes", h.Relation...)

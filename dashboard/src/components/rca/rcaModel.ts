@@ -875,7 +875,7 @@ export function rcaSummaryLine(summary?: ReportRootCauseSummary | null): RcaSumm
   let verdict: RcaSummaryLine | null = null
   if (summary.outcome === 'supported' && summary.top_hypothesis) {
     const top = summary.top_hypothesis
-    verdict = line(`#${top.rank || 1} ${top.title}${top.confidence ? ` (${top.confidence} confidence)` : ''}`, 'warning', 'investigate')
+    verdict = line(`#${top.rank || 1} ${top.title}${top.confidence ? ` (${top.confidence} confidence${top.accepted ? ', accepted' : ''})` : ''}`, top.accepted ? 'info' : 'warning', 'investigate')
   } else if (summary.outcome === 'no_supported_hypothesis') {
     verdict = line(`No cause supported · ${plural(summary.anomaly_count || 0, 'change', 'changes')} detected${summary.unexplained_target_count ? ` · ${plural(summary.unexplained_target_count, 'failed target', 'failed targets')} without one` : ''}`, 'info', 'review')
   } else if (summary.outcome === 'insufficient_evidence') {

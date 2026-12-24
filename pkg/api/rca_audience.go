@@ -9,7 +9,8 @@ const reportRootCauseDecision = "decision"
 
 // reportRootCauseForProfile is the root cause a profile shows. The decision
 // detail keeps the headline, the decision, whether the run can be relied on and
-// each hypothesis's title, confidence, impact and chart; what the evidence is,
+// each hypothesis's title, confidence, impact and chart, and whether its cause is
+// accepted; what the evidence is,
 // where it is stored and how it was judged is the Engineer report's. Every
 // format renders the returned model, so none has to know of it.
 func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportProfile) *ReportRootCause {
@@ -21,7 +22,7 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 		Acceptance: view.Acceptance, CausesSummary: view.CausesSummary, Notes: view.Notes, Charts: view.Charts, Hypotheses: []ReportRootCauseHypothesis{},
 	}
 	for _, h := range view.Hypotheses {
-		out.Hypotheses = append(out.Hypotheses, ReportRootCauseHypothesis{ID: h.ID, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact})
+		out.Hypotheses = append(out.Hypotheses, ReportRootCauseHypothesis{ID: h.ID, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact, Accepted: h.Accepted})
 	}
 	return out
 }

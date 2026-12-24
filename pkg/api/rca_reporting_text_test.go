@@ -263,7 +263,7 @@ func TestRCANotificationLinksAreAbsoluteWithAPublicURL(t *testing.T) {
 	assessment.Hypotheses[0].ID = "hypothesis-0123456789abcdef"
 	path := "/" + rcaReportLink(testID, analysisID, "hypothesis-0123456789abcdef")
 	event := func() NotificationEvent {
-		return rcaAnalysisCompletedEvent(&storage.RCAAnalysis{ID: analysisID, TestID: testID, Revision: 1}, assessment)
+		return rcaAnalysisCompletedEvent(&storage.RCAAnalysis{ID: analysisID, TestID: testID, Revision: 1}, assessment, nil)
 	}
 	t.Setenv("APEXLOAD_PUBLIC_URL", "")
 	if conditions := event().Conditions; !slices.Contains(conditions, "report:"+path) {
