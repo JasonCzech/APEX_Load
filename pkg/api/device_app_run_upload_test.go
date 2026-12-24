@@ -628,7 +628,7 @@ func TestTakeoverReloadEndsWithTheNewerRow(t *testing.T) {
 				if test == nil {
 					return false, 0
 				}
-				return true, int(test.Groups[0].script.Config.Pacing.DelayMs)
+				return true, test.Groups[0].script.Config.Pacing.DelayMs
 			}
 			if known, delay := inMemory(); !known || delay == 2000 {
 				t.Fatalf("the request left known = %v, delay = %d", known, delay)
