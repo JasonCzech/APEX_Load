@@ -434,6 +434,7 @@ export function buildConfiguredSettingsSummary(
       makeEntryFromCatalog('archive_retention.enabled', context, { focusFieldId: 'archive_retention.enabled' }),
       makeEntryFromCatalog('archive_retention.default_retention_days', context, { focusFieldId: 'archive_retention.default_retention_days' }),
       makeEntryFromCatalog('archive_retention.har_retention_days', context, { focusFieldId: 'archive_retention.har_retention_days' }),
+      makeEntryFromCatalog('archive_retention.device_evidence_retention_days', context, { focusFieldId: 'archive_retention.device_evidence_retention_days' }),
       makeEntryFromCatalog('archive_retention.har_artifact_dir', context, { focusFieldId: 'archive_retention.har_artifact_dir' }),
     ]
     groups.push({ id: 'platform', title: 'Platform', entries: platformEntries })

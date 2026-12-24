@@ -1095,9 +1095,9 @@ func buildImportedManagedTest(
 	}
 	for i := range test.Groups {
 		test.Groups[i].ScriptID = ""
-		test.Groups[i].RuntimeSettings = maskRuntimeSettings(test.Groups[i].RuntimeSettings)
+		test.Groups[i].RuntimeSettings = maskRuntimeSettingsOn(test.Groups[i].RuntimeSettings, test.Groups[i].DeviceProvider)
 	}
-	test.RuntimeSettings = maskRuntimeSettings(test.RuntimeSettings)
+	test.RuntimeSettings = maskRuntimeSettingsOn(test.RuntimeSettings, runDeviceProvider(test.Groups))
 	if test.TotalVUsers <= 0 && manifest != nil && manifest.Provenance.TotalVUsers > 0 {
 		test.TotalVUsers = manifest.Provenance.TotalVUsers
 	}

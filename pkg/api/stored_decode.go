@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
@@ -30,6 +31,8 @@ type storedTestGroup struct {
 	RedactionRules     []engine.RedactionRule        `json:"redaction_rules,omitempty"`
 	// LiteralRuntimeIdentities persists TestGroup.literalRuntimeIdentities.
 	LiteralRuntimeIdentities bool `json:"literal_runtime_identities,omitempty"`
+	// EarlyEnd persists TestGroup.earlyEnd, in nanoseconds.
+	EarlyEnd time.Duration `json:"early_end,omitempty"`
 }
 
 func encodeStoredGroups(groups []TestGroup) any {
@@ -48,6 +51,7 @@ func encodeStoredGroups(groups []TestGroup) any {
 			SharedDataSources:         cloneDataSources(group.sharedDataSources),
 			RedactionRules:            cloneRedactionRules(group.redactionRules),
 			LiteralRuntimeIdentities:  group.literalRuntimeIdentities,
+			EarlyEnd:                  group.earlyEnd,
 		}
 		stored = append(stored, entry)
 	}
@@ -92,6 +96,7 @@ func decodeStoredGroups(value any) []TestGroup {
 		group.sharedDataSources = cloneDataSources(entry.SharedDataSources)
 		group.redactionRules = cloneRedactionRules(entry.RedactionRules)
 		group.literalRuntimeIdentities = entry.LiteralRuntimeIdentities
+		group.earlyEnd = entry.EarlyEnd
 		groups = append(groups, group)
 	}
 	return groups

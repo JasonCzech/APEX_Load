@@ -30,6 +30,41 @@ export const ROUTE_LATENCY_METRICS: ReadonlyArray<{ metric: string; unit: string
 ]
 
 /**
+ * Device observer metrics, one series per device label (pkg/analysis
+ * DeviceMetrics). Crashes and not-responding events are running totals.
+ * Memory growth is each reporting interval's memory minus the device label's
+ * lowest known level in its first interval in the window (that interval's
+ * average or last sample, whichever is lower); battery drop is the label's
+ * highest level in its first interval in the window minus each later level.
+ * Both are per label, not per session. The stored series keep no minimum, so
+ * they judge avg or max.
+ */
+export const DEVICE_METRICS: ReadonlyArray<{ metric: string; unit: string; displayName: string }> = [
+  { metric: 'app_crashes', unit: 'count', displayName: 'Device app crashes' },
+  { metric: 'app_not_responding', unit: 'count', displayName: 'Device app not-responding events' },
+  { metric: 'mem_pss_mb', unit: 'MiB', displayName: 'Device app memory (PSS)' },
+  { metric: 'mem_pss_growth_mb', unit: 'MiB', displayName: 'Device app memory growth' },
+  { metric: 'cpu_pct', unit: 'percent', displayName: 'Device app CPU' },
+  { metric: 'battery_drop_pct', unit: 'percent', displayName: 'Device battery drop' },
+  { metric: 'janky_frames_pct', unit: 'percent', displayName: 'Device janky frames' },
+]
+
+/** The dimension a device SLA filters on. */
+export const DEVICE_METRIC_SLA_DIMENSION = 'device_label'
+
+const MAX_METRIC_SLA_DIMENSION_BYTES = 128
+/** A device_label filter can name every label a device summary keeps (pkg/analysis MaxDeviceMetricSLALabelBytes). */
+const MAX_DEVICE_METRIC_SLA_LABEL_BYTES = 384
+
+/** The longest value, in bytes, a filter of an SLA of this family may have. */
+export function metricSlaFilterValueLimit(family: MetricSLA['family'], key: string): number {
+  return family === 'device' && key.trim() === DEVICE_METRIC_SLA_DIMENSION ? MAX_DEVICE_METRIC_SLA_LABEL_BYTES : MAX_METRIC_SLA_DIMENSION_BYTES
+}
+
+/** A device SLA's default minimum coverage (pkg/analysis DefaultDeviceMetricSLAMinCoveragePct). */
+export const DEFAULT_DEVICE_METRIC_SLA_MIN_COVERAGE_PCT = 60
+
+/**
  * The message the Prometheus coverage guard leaves on a rule it could not
  * judge (pkg/api/prometheus_archive_rules.go). A warning rule keeps status
  * "warning" with it, so the legacy projection reads it as not evaluated.
@@ -118,6 +153,10 @@ function lowerFirst(text: string) {
 export function metricSlaMetricDisplayName(sla: Pick<MetricSLA, 'family' | 'metric'>): string {
   if (sla.family === 'network_latency') {
     const entry = ROUTE_LATENCY_METRICS.find(item => item.metric === sla.metric)
+    if (entry) return lowerFirst(entry.displayName)
+  }
+  if (sla.family === 'device') {
+    const entry = DEVICE_METRICS.find(item => item.metric === sla.metric)
     if (entry) return lowerFirst(entry.displayName)
   }
   return sla.metric
@@ -501,7 +540,7 @@ export function validateMetricSlas(slas: readonly MetricSLA[], options: { prefix
     const name = label(index)
     const push = (prop: string, message: string) => issues.push({ field: `${field}.${prop}`, message: `${name}: ${message}` })
     const metric = sla.metric.trim()
-    if (sla.family !== 'network_latency' && sla.family !== 'monitor') push('family', 'choose route latency or a monitored metric.')
+    if (sla.family !== 'network_latency' && sla.family !== 'monitor' && sla.family !== 'device') push('family', 'choose route latency, a monitored metric or a device metric.')
     if (!metric) push('metric', 'choose a metric.')
     else if (byteLength(metric) > 256) push('metric', 'the metric name is too long (256 bytes at most).')
     if (sla.family === 'network_latency') {
@@ -509,6 +548,13 @@ export function validateMetricSlas(slas: readonly MetricSLA[], options: { prefix
       if (metric && !entry) push('metric', 'choose a route latency metric from the list.')
       else if (entry && (sla.unit ?? '') !== entry.unit) push('unit', `this metric is measured in ${entry.unit}.`)
       if (sla.source_id || sla.pack) push('metric', 'route latency SLAs cannot name a monitor source or pack.')
+    } else if (sla.family === 'device') {
+      const entry = DEVICE_METRICS.find(item => item.metric === metric)
+      if (metric && !entry) push('metric', 'choose a device metric from the list.')
+      else if (entry && (sla.unit ?? '') !== entry.unit) push('unit', `this metric is measured in ${entry.unit}.`)
+      if (sla.source_id || sla.pack) push('metric', 'device SLAs cannot name a monitor source or pack.')
+      if (sla.statistic === 'min') push('statistic', 'device SLAs judge the average or the maximum: the stored device series keep no minimum.')
+      if (Object.keys(sla.dimensions ?? {}).some(key => key !== DEVICE_METRIC_SLA_DIMENSION)) push('dimensions', `device SLAs filter only on ${DEVICE_METRIC_SLA_DIMENSION}.`)
     } else if (byteLength(sla.unit ?? '') > 64) {
       push('unit', 'the unit is too long (64 bytes at most).')
     }
@@ -531,7 +577,7 @@ export function validateMetricSlas(slas: readonly MetricSLA[], options: { prefix
     if (byteLength(sla.name ?? '') > 128) push('name', 'the name is too long (128 bytes at most).')
     const dimensionKeys = Object.keys(sla.dimensions ?? {})
     if (dimensionKeys.length > MAX_METRIC_SLA_DIMENSIONS) push('dimensions', `filters are limited to ${MAX_METRIC_SLA_DIMENSIONS}.`)
-    else if (dimensionKeys.some(key => !key.trim() || byteLength(key) > 128 || byteLength(sla.dimensions?.[key] ?? '') > 128)) push('dimensions', 'each filter needs a name, and names and values of at most 128 bytes.')
+    else if (dimensionKeys.some(key => !key.trim() || byteLength(key) > MAX_METRIC_SLA_DIMENSION_BYTES || byteLength(sla.dimensions?.[key] ?? '') > metricSlaFilterValueLimit(sla.family, key))) push('dimensions', sla.family === 'device' ? `a filter needs a name, and a ${DEVICE_METRIC_SLA_DIMENSION} of at most ${MAX_DEVICE_METRIC_SLA_LABEL_BYTES} bytes.` : `each filter needs a name, and names and values of at most ${MAX_METRIC_SLA_DIMENSION_BYTES} bytes.`)
     const id = sla.id ?? ''
     if (id !== '') {
       if (!METRIC_SLA_ID_PATTERN.test(id)) push('id', 'the id may use lower-case letters, digits, "-" and "_" (at most 64).')
@@ -674,6 +720,8 @@ export function metricSlaApplicability(sla: MetricSLA, context: { sources: reado
   // An SLA that is switched off is not part of a run at all: nothing to judge and nothing to block.
   if (owned && !sla.enabled) return { state: 'unknown', text: 'Off: not judged' }
   if (sla.family === 'network_latency') return { state: 'applies', text: 'Applies to every endpoint the controller probes. Distributed runs are not probed yet.' }
+  // Device SLAs need no monitor: they read the device observer's own series.
+  if (sla.family === 'device') return { state: 'unknown', text: 'Judged for each device a run\'s device observer (Appium) groups report; a run without one does not judge it.' }
   const unknown: MetricSlaApplicability = { state: 'unknown', text: 'Applicability is checked when the run starts' }
   if (!sla.metric.trim()) return unknown
   if (context.monitoringEnabled === false) return owned ? { state: 'blocks_start', text: 'A run cannot start with this SLA: run monitoring is off for this project' } : { state: 'not_applicable', text: 'Not applicable: run monitoring is off for this project' }

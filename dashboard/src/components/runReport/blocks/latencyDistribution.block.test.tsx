@@ -122,6 +122,17 @@ describe('Latency distribution block', () => {
     expect(snapshot.scope).toMatch(/^Latency distribution for: All transactions · Whole run/)
   })
 
+  it('counts the timed samples, and says how many were not', async () => {
+    mocks.get.mockResolvedValue(distribution({ count: 1400, not_timed: 400, over_sla_count: 100 }))
+    const ctx = context()
+    await stage(ctx, {})
+    const snapshot = await snapshotLatencyDistribution(ctx, {}, container, { capture: fakeCapture })
+    expect(snapshot.facts?.find(fact => fact.label === 'Samples')?.value).toBe('1,000')
+    expect(snapshot.notes?.some(note => note.startsWith('400 of 1,400 samples not timed'))).toBe(true)
+    mocks.get.mockResolvedValue(distribution({ count: 7, not_timed: 7 }))
+    expect((await snapshotLatencyDistribution(ctx, {}, null)).notes?.[0]).toMatch(/^Not timed: none of the 7 samples/)
+  })
+
   it('says so when the run kept no distributions', async () => {
     mocks.get.mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))
     const snapshot = await snapshotLatencyDistribution(context(), {}, null)

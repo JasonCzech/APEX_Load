@@ -141,11 +141,9 @@ func buildReportCharts(report *RunArchiveReport) reportCharts {
 			if p.TargetTPS > 0 {
 				hasTarget = true
 			}
-			if p.HasP95() {
-				p95[i] = p.P95Ms
-			} else {
-				hasCompleteP95 = false
-			}
+			var recorded bool
+			p95[i], recorded = p.chartP95()
+			hasCompleteP95 = hasCompleteP95 && recorded
 			errPct[i] = p.ErrorPct
 			vusers[i] = float64(p.ActiveVUsers)
 		}
@@ -211,6 +209,9 @@ func topActionLatencyBars(actions map[string]RunArchiveActionStats, limit int) [
 	}
 	bars := make([]reportChartBar, 0, len(names))
 	for _, name := range names {
+		if actions[name].noResponseTime() {
+			continue
+		}
 		bars = append(bars, reportChartBar{Label: name, Value: actions[name].AvgResponseMs})
 	}
 	sort.SliceStable(bars, func(i, j int) bool { return bars[i].Value > bars[j].Value })
@@ -250,6 +251,46 @@ func reportChartRangeColor(r reportChartRange) string {
 // reportChartFinite is a value a chart can place: not NaN or infinite.
 func reportChartFinite(value float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+// reportChartHasGaps reports a series with a point it cannot place.
+func reportChartHasGaps(values []float64) bool {
+	for _, v := range values {
+		if !reportChartFinite(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// reportChartFiniteRuns are the runs of placeable points of a series, as
+// [start, end) index pairs.
+func reportChartFiniteRuns(values []float64) [][2]int {
+	var runs [][2]int
+	start := -1
+	for i, v := range values {
+		switch {
+		case reportChartFinite(v) && start < 0:
+			start = i
+		case !reportChartFinite(v) && start >= 0:
+			runs = append(runs, [2]int{start, i})
+			start = -1
+		}
+	}
+	if start >= 0 {
+		runs = append(runs, [2]int{start, len(values)})
+	}
+	return runs
+}
+
+// svgAxisLabelWidth estimates an x axis end label's width (11 px text).
+func svgAxisLabelWidth(label string) int {
+	return int(math.Ceil(6.2 * float64(len([]rune(label)))))
+}
+
+// svgTitleWidth estimates a chart title's width (15 px, semibold).
+func svgTitleWidth(title string) int {
+	return int(float64(len([]rune(title))) * 8.6)
 }
 
 // svgChartPathPoints are a series' points as SVG coordinates, with the
@@ -305,9 +346,26 @@ func svgLineChartWithRanges(title, unit, startLabel, endLabel string, series []r
 		return ""
 	}
 
+	// Legend (top-right) for multi-series; when it would run into the
+	// title, it sits on the x axis's row between the end labels instead,
+	// and on a row of its own under them when it would run into those (a
+	// long zone name in the times).
+	legend := reportChartLegendSeries(series, ranges)
+	legendWidth := 0
+	for _, s := range legend {
+		legendWidth += 16 + 8*len([]rune(s.Label))
+	}
+	lx, ly, height := reportChartPadL+plotW, 14, reportChartHeight
+	if titleEnd := reportChartPadL + svgTitleWidth(title) + 16; lx-legendWidth < titleEnd {
+		lx, ly = reportChartPadL+plotW/2+legendWidth/2, baseY+11
+		if lx-legendWidth < reportChartPadL+svgAxisLabelWidth(startLabel)+8 || lx > reportChartPadL+plotW-svgAxisLabelWidth(endLabel)-8 {
+			ly, height = reportChartHeight, reportChartHeight+20
+		}
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" role="img" aria-label="%s" preserveAspectRatio="xMidYMid meet" style="width:100%%;height:auto;background:%s;border:1px solid %s;border-radius:14px">`,
-		reportChartWidth, reportChartHeight, svgAttr(title), reportChartSurface, reportChartGrid)
+		reportChartWidth, height, svgAttr(title), reportChartSurface, reportChartGrid)
 	fmt.Fprintf(&b, `<text x="%d" y="24" fill="%s" font-family="Avenir Next, Segoe UI, sans-serif" font-size="15" font-weight="600">%s</text>`,
 		reportChartPadL, reportChartInk, svgText(title))
 
@@ -351,11 +409,25 @@ func svgLineChartWithRanges(title, unit, startLabel, endLabel string, series []r
 			svgAttr(r.Label), svgAttr(reportChartRangeColor(r)), strings.Join(append(upper, lower...), " "))
 	}
 
-	// Series polylines.
+	// Series polylines. A series with no value at some points (NaN: no
+	// sample there) breaks into runs, never drawn through zero; a point
+	// alone between gaps is a dot.
 	for _, s := range series {
-		pts := svgChartPathPoints(s.Values, s.Step, xAt, yAt)
-		fmt.Fprintf(&b, `<polyline fill="none" stroke="%s" stroke-width="2" stroke-linejoin="round" points="%s"/>`,
-			svgAttr(s.Color), strings.Join(pts, " "))
+		if !reportChartHasGaps(s.Values) {
+			pts := svgChartPathPoints(s.Values, s.Step, xAt, yAt)
+			fmt.Fprintf(&b, `<polyline fill="none" stroke="%s" stroke-width="2" stroke-linejoin="round" points="%s"/>`,
+				svgAttr(s.Color), strings.Join(pts, " "))
+			continue
+		}
+		for _, run := range reportChartFiniteRuns(s.Values) {
+			if run[1]-run[0] == 1 {
+				fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="2.5" fill="%s"/>`, xAt(run[0]), yAt(s.Values[run[0]]), svgAttr(s.Color))
+				continue
+			}
+			pts := svgChartPathPoints(s.Values[run[0]:run[1]], s.Step, func(i int) float64 { return xAt(run[0] + i) }, yAt)
+			fmt.Fprintf(&b, `<polyline fill="none" stroke="%s" stroke-width="2" stroke-linejoin="round" points="%s"/>`,
+				svgAttr(s.Color), strings.Join(pts, " "))
+		}
 	}
 
 	// X-axis end labels + unit.
@@ -364,15 +436,13 @@ func svgLineChartWithRanges(title, unit, startLabel, endLabel string, series []r
 	fmt.Fprintf(&b, `<text x="%d" y="%d" fill="%s" font-family="Avenir Next, Segoe UI, sans-serif" font-size="11" text-anchor="end">%s</text>`,
 		reportChartPadL+plotW, baseY+20, reportChartMuted, svgText(endLabel))
 
-	// Legend (top-right) for multi-series.
-	if legend := reportChartLegendSeries(series, ranges); len(legend) > 1 {
-		lx := reportChartPadL + plotW
+	if len(legend) > 1 {
 		for i := len(legend) - 1; i >= 0; i-- {
 			s := legend[i]
-			fmt.Fprintf(&b, `<rect x="%d" y="14" width="10" height="10" fill="%s"/>`, lx-12, svgAttr(s.Color))
-			fmt.Fprintf(&b, `<text x="%d" y="23" fill="%s" font-family="Avenir Next, Segoe UI, sans-serif" font-size="11" text-anchor="end">%s</text>`,
-				lx-16, reportChartMuted, svgText(s.Label))
-			lx -= 16 + 8*len(s.Label)
+			fmt.Fprintf(&b, `<rect x="%d" y="%d" width="10" height="10" fill="%s"/>`, lx-12, ly, svgAttr(s.Color))
+			fmt.Fprintf(&b, `<text x="%d" y="%d" fill="%s" font-family="Avenir Next, Segoe UI, sans-serif" font-size="11" text-anchor="end">%s</text>`,
+				lx-16, ly+9, reportChartMuted, svgText(s.Label))
+			lx -= 16 + 8*len([]rune(s.Label))
 		}
 	}
 

@@ -1,0 +1,67 @@
+[
+ {
+  "timestamp": 1797780371000,
+  "level": "ALL",
+  "message": "12-20 10:26:11.149 31007 31007 D AndroidRuntime: Shutting down VM"
+ },
+ {
+  "timestamp": 1797780371000,
+  "level": "ALL",
+  "message": "12-20 10:26:11.149 31007 31007 E AndroidRuntime: FATAL EXCEPTION: main"
+ },
+ {
+  "timestamp": 1797780371000,
+  "level": "ALL",
+  "message": "12-20 10:26:11.149 31007 31007 E AndroidRuntime: Process: com.example.otherapp, PID: 31007"
+ },
+ {
+  "timestamp": 1797780371000,
+  "level": "ALL",
+  "message": "12-20 10:26:11.149 31007 31007 E AndroidRuntime: java.lang.IllegalStateException: synthetic failure in another app"
+ },
+ {
+  "timestamp": 1797780371000,
+  "level": "ALL",
+  "message": "12-20 10:26:11.149 31007 31007 E AndroidRuntime: \tat com.example.otherapp.MainActivity.onResume(MainActivity.java:42)"
+ },
+ {
+  "timestamp": 1797780371001,
+  "level": "ALL",
+  "message": "12-20 10:26:11.150   672   813 I ActivityManager: Process com.example.otherapp (pid 31007) has died: fg  TOP"
+ },
+ {
+  "timestamp": 1797780371002,
+  "level": "ALL",
+  "message": "12-20 10:26:11.151   672   800 E ActivityManager: ANR in com.example.otherapp (com.example.otherapp/.MainActivity)"
+ },
+ {
+  "timestamp": 1797780371003,
+  "level": "ALL",
+  "message": "12-20 10:26:11.152   672   800 I WindowManager: ANR in Window{a1b2c3d u0 com.example.otherapp/com.example.otherapp.MainActivity}. Reason:Input dispatching timed out (synthetic)"
+ },
+ {
+  "timestamp": 1797780371004,
+  "level": "ALL",
+  "message": "12-20 10:26:11.153 31020 31020 E AndroidRuntime: FATAL EXCEPTION: main"
+ },
+ {
+  "timestamp": 1797780371004,
+  "level": "ALL",
+  "message": "12-20 10:26:11.153 31020 31020 E AndroidRuntime: Process: com.google.android.contactsextra, PID: 31020"
+ },
+ {
+  "timestamp": 1797780371004,
+  "level": "ALL",
+  "message": "12-20 10:26:11.153 31020 31020 E AndroidRuntime: java.lang.RuntimeException: synthetic failure in a look-alike app"
+ },
+ {
+  "timestamp": 1797780371005,
+  "level": "ALL",
+  "message": "12-20 10:26:11.154   526   526 I adbd    : Remote process closed the socket (on MSG_PEEK)"
+ },
+ {
+  "timestamp": 1797780371006,
+  "level": "ALL",
+  "message": "not a threadtime line: FATAL EXCEPTION: main Process: com.google.android.contacts, PID: 1"
+ }
+]

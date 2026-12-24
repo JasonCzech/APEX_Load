@@ -56,11 +56,12 @@ export function groupTransactionTpsSeriesKey(group: string, transaction: string)
 }
 
 /**
- * A transaction's attempts or errors in one archived interval, kept so a
- * subset of transactions (the script ones) can have its own error rate. The
- * prefix keeps it out of the transaction charts.
+ * A transaction's attempts, errors or attempts that were not timed in one
+ * archived interval, kept so a subset of transactions (the script ones) can
+ * have its own error rate and average. The prefix keeps it out of the
+ * transaction charts.
  */
-export function transactionCountKey(name: string, count: 'attempts' | 'errors') {
+export function transactionCountKey(name: string, count: 'attempts' | 'errors' | 'notTimed') {
   return `transaction-count:${encodeURIComponent(name)}:${count}`
 }
 

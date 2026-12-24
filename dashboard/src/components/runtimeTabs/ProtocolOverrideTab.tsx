@@ -2,6 +2,7 @@ import { type ReactNode } from 'react'
 import { RuntimeSectionHeading } from './RuntimeHeadingContext'
 
 import { type ScenarioRuntimeSettingsDraft } from '../../types'
+import { type AppiumDevice } from '../../types/scripts'
 import { INHERIT_NOT_SET, inheritLabel, inheritedPlaceholder as inh } from '../runtimeFieldParsers'
 import { resetOverrideField, setOverrideField } from '../runtimeSettingsModel'
 import { ClearableTextOverrideInput, MaskedTextOverrideInput, SecretOverrideInput, TriStateOverrideSelect } from '../runtime-settings/ScenarioOverrideFields'
@@ -12,6 +13,7 @@ import { CANONICAL_RUNTIME_GROUP_IDS, getCanonicalGroupForPath, type CanonicalRu
 import { runtimeSelectOptionLabel } from '../runtime-settings/scenarioOverrideOptions'
 import ListOverrideTextarea from './ListOverrideTextarea'
 import MapOverrideEditor from './MapOverrideEditor'
+import DeviceListOverrideField from './DeviceListOverrideField'
 import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
 import SecretNameOverrideInput from './SecretNameOverrideInput'
 import {
@@ -420,6 +422,19 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
           </div>
         )
       }
+      case 'devices':
+        return (
+          <DeviceListOverrideField
+            label={label}
+            inherited={(inheritedAt(path) as AppiumDevice[] | undefined) ?? []}
+            listed={overridden(path) ? (overrideValue(path) as AppiumDevice[] | undefined) ?? [] : undefined}
+            // A scope-wide mount does not know each group's provider, so it offers every field.
+            provider={String(effectiveAt('appium.provider.name') || (valuesKnown ? '' : 'any'))}
+            capabilities={asRecord(effectiveAt('appium.capabilities'))}
+            options={asRecord(effectiveAt('appium.provider.options'))}
+            onChange={next => setPath(path, next)}
+          />
+        )
       case 'map':
       case 'capabilities':
         return <MapOverrideEditor spec={spec} effective={asRecord(effectiveAt(path))} inherited={asRecord(inheritedAt(path))} overridden={overridden} setPath={setPath} resetPath={resetPath} />
@@ -478,7 +493,7 @@ export function renderProtocolOverrideFields({ section, effectiveAt, inheritedAt
               <div className="scenario-browser-grid">
                 {subgroup.specs.map(spec => {
                   const owns = spec.kind === 'map' || spec.kind === 'capabilities'
-                  const wide = owns || spec.kind === 'textarea' || spec.kind === 'list' || spec.kind === 'brokers'
+                  const wide = owns || spec.kind === 'textarea' || spec.kind === 'list' || spec.kind === 'brokers' || spec.kind === 'devices'
                   // A curated hint (the Solace message VPN) wins over the catalog description.
                   // When paired with ScenarioRightRail Contextual help, catalog descriptions
                   // render in the companion panel instead of repeating in narrow grid cells.

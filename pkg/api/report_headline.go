@@ -58,6 +58,15 @@ func reportHeadline(report *RunArchiveReport) reportHeadlineMetrics {
 	}
 }
 
+// averageResponseText is the headline's average response time in a sentence,
+// after the article given.
+func (h reportHeadlineMetrics) averageResponseText(article string) string {
+	if h.noResponseTime() {
+		return "no timed response"
+	}
+	return article + formatReportMs(h.AvgResponseMs) + " average response time"
+}
+
 func reportPopulationActions(report *RunArchiveReport) (map[string]RunArchiveActionStats, float64) {
 	if report == nil {
 		return nil, 0

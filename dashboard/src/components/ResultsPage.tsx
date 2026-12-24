@@ -2448,7 +2448,7 @@ function ResultsPage({
                                     </div>
                                     <div className="results-compare-metric">
                                       <span className="results-compare-label">Avg latency</span>
-                                      <span className="results-compare-value">{cardAvgResponseMs === undefined ? MISSING_VALUE : `${cardAvgResponseMs.toFixed(1)} ms`}</span>
+                                      <span className="results-compare-value">{cardAvgResponseMs === undefined || Number.isNaN(cardAvgResponseMs) ? MISSING_VALUE : `${cardAvgResponseMs.toFixed(1)} ms`}</span>
                                     </div>
                                     <div className="results-compare-metric">
                                       <span className="results-compare-label">Error rate</span>

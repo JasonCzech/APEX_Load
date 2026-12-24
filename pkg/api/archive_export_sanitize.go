@@ -100,11 +100,24 @@ func prepareSanitizedRunArchivePlanWith(ctx context.Context, record *storage.Run
 	if !includeHAR {
 		maskedManifest.BrowserHARArtifacts = nil
 	}
+	// Device screen recordings and screenshots are never exported: each is
+	// downloaded on its own by an editor, within its retention.
+	if omitted := int64(len(manifest.DeviceArtifacts)); omitted > 0 {
+		reasons := maps.Clone(manifest.DeviceEvidenceOmitted)
+		if reasons == nil {
+			reasons = map[string]int64{}
+		}
+		reasons[protocol.DeviceEvidenceOmittedSafeExport] += omitted
+		maskedManifest.DeviceEvidenceOmitted, maskedManifest.DeviceEvidenceIncomplete = reasons, true
+	}
+	// The sessions sidecar (device labels, step names) leaves with them;
+	// the export keeps the session count and the omission counts.
+	maskedManifest.DeviceArtifacts, maskedManifest.DeviceEvidenceFile, maskedManifest.DeviceEvidenceArtifact = nil, "", nil
 	for _, artifact := range manifest.Artifacts {
 		if artifact.Name == strings.TrimSpace(manifest.TransactionsParquetFile) && artifact.Name != "" {
 			continue
 		}
-		if artifact.RecordType == runArchiveHARRecordType && !includeHAR {
+		if artifact.RecordType == runArchiveHARRecordType && !includeHAR || artifact.RecordType == runArchiveDeviceRecordType || artifact.RecordType == runArchiveDeviceSessionsRecordType {
 			harNames = append(harNames, artifact.Name)
 			continue
 		}

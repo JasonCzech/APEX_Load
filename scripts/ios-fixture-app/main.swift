@@ -1,0 +1,231 @@
+import UIKit
+
+// APEX lab fixture: each button shows its result after a known delay, so a
+// measured step time can be compared with the truth.
+final class Home: UIViewController {
+    let stack = UIStackView()
+    let more = UIStackView()
+    let result = UILabel()
+    let spinner = UIActivityIndicatorView(style: .large)
+    let box = UIView()
+    let stopped = UIActivityIndicatorView(style: .large)
+    let turning = UIActivityIndicatorView(style: .large)
+    let url = UITextField()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        for (column, x) in [(stack, 40), (more, 280)] {
+            column.axis = .vertical
+            column.spacing = 12
+            column.alignment = .leading
+            view.addSubview(column)
+            column.translatesAutoresizingMaskIntoConstraints = false
+            column.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: CGFloat(x)).isActive = true
+            column.topAnchor.constraint(equalTo: view.topAnchor, constant: 60).isActive = true
+        }
+        for ms in [0, 500, 1000, 3000] { add("delay\(ms)") { [weak self] in self?.show("ready\(ms)", after: ms) } }
+        add("spin2000") { [weak self] in
+            self?.spinner.startAnimating()
+            self?.show("spun", after: 2000) { self?.spinner.stopAnimating() }
+        }
+        add("animate") { [weak self] in self?.animate() }
+        add("calm") { [weak self] in self?.calm() }
+        add("nothing") {}
+        add("freeze8") { [weak self] in
+            Thread.sleep(forTimeInterval: 8)
+            self?.show("thawed", after: 0)
+        }
+        add("crash") { fatalError("fixture crash") }
+        add("reset") { [weak self] in self?.set("idle", text: "idle") }
+        set("idle", text: "idle")
+        stack.addArrangedSubview(result)
+        spinner.accessibilityIdentifier = "spinner"
+        stack.addArrangedSubview(spinner)
+        box.frame = CGRect(x: 600, y: 100, width: 60, height: 60)
+        box.backgroundColor = .systemOrange
+        view.addSubview(box)
+        addMore()
+    }
+
+    /// The second column: work on the main thread, a stopped indicator beside
+    /// a turning one, a highlight that changes nothing, and a request.
+    func addMore() {
+        add("work", to: more) { [weak self] in self?.work() }
+        add("twoindicators", to: more) { [weak self] in
+            self?.turning.startAnimating()
+            self?.show("oneleft", after: 3000) { self?.turning.stopAnimating() }
+        }
+        // Both stay on the screen when they are stopped.
+        for (indicator, id) in [(stopped, "stopped"), (turning, "turning")] {
+            indicator.hidesWhenStopped = false
+            indicator.accessibilityIdentifier = id
+            more.addArrangedSubview(indicator)
+        }
+        let highlight = add("highlight", to: more) {}
+        highlight.addAction(UIAction { [weak highlight] _ in
+            highlight?.isSelected = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400)) { highlight?.isSelected = false }
+        }, for: .primaryActionTriggered)
+        url.accessibilityIdentifier = "url"
+        url.placeholder = "http://localhost:8080/"
+        url.borderStyle = .roundedRect
+        url.keyboardType = .URL
+        url.autocapitalizationType = .none
+        url.autocorrectionType = .no
+        url.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        more.addArrangedSubview(url)
+        add("fetch", to: more) { [weak self] in self?.fetch() }
+        add("push", to: more) { [weak self] in self?.push() }
+        let list = UILabel()
+        list.text = "list"
+        list.accessibilityIdentifier = "list"
+        list.isAccessibilityElement = true
+        more.addArrangedSubview(list)
+    }
+
+    @discardableResult
+    func add(_ id: String, to column: UIStackView? = nil, _ run: @escaping () -> Void) -> UIButton {
+        let button = UIButton(type: .system, primaryAction: UIAction(title: id) { _ in run() })
+        button.accessibilityIdentifier = id
+        (column ?? stack).addArrangedSubview(button)
+        return button
+    }
+
+    /// The result label: its identifier says which result is shown.
+    func set(_ id: String, text: String) {
+        result.text = text
+        result.accessibilityIdentifier = id
+    }
+
+    func log(_ id: String, since tapped: Date) {
+        NSLog("APEXFIXTURE %@ shown at %.3f, %.0f ms after the tap", id, Date().timeIntervalSince1970, Date().timeIntervalSince(tapped) * 1000)
+    }
+
+    func show(_ id: String, after ms: Int, _ also: @escaping () -> Void = {}) {
+        let tapped = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) {
+            also()
+            self.set(id, text: id)
+            self.log(id, since: tapped)
+        }
+    }
+
+    /// A fixed amount of work in 200 slices on the main thread. The run loop
+    /// turns between the slices, so a screen read is answered there and its
+    /// cost shows in the time the work took.
+    func work() {
+        let tapped = Date()
+        var value = 0.5
+        func slice(_ left: Int) {
+            for _ in 0..<400_000 { value = sin(value) + 1 }
+            if left > 1 {
+                DispatchQueue.main.async { slice(left - 1) }
+                return
+            }
+            // The value is shown so that the compiler keeps the work.
+            set("worked", text: String(format: "worked in %.0f ms (%.3f)", Date().timeIntervalSince(tapped) * 1000, value))
+            log("worked", since: tapped)
+        }
+        slice(200)
+    }
+
+    /// Requests the address in the url field and shows the status.
+    func fetch() {
+        let tapped = Date()
+        view.endEditing(true)
+        guard let address = URL(string: url.text ?? ""), address.scheme != nil else {
+            set("fetchfailed", text: "not an address")
+            return
+        }
+        URLSession.shared.dataTask(with: URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData)) { _, response, error in
+            DispatchQueue.main.async {
+                let id = error == nil ? "fetched" : "fetchfailed"
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                self.set(id, text: error?.localizedDescription ?? "status \(status)")
+                self.log(id, since: tapped)
+            }
+        }.resume()
+    }
+
+    /// Slides a second screen in. While a slide runs, both screens are in the
+    /// view hierarchy, as in any app with a navigation controller.
+    func push() {
+        let detail = Detail()
+        detail.back = { [weak self] in self?.slide(to: "list") { $0.popViewController(animated: true) } }
+        slide(to: "detail") { $0.pushViewController(detail, animated: true) }
+    }
+
+    /// The log line comes at the end of the slide.
+    func slide(to id: String, _ move: (UINavigationController) -> Void) {
+        let tapped = Date()
+        guard let navigation = navigationController else { return }
+        move(navigation)
+        navigation.transitionCoordinator?.animate(alongsideTransition: nil) { _ in self.log(id, since: tapped) }
+    }
+
+    func animate() {
+        still()
+        UIView.animate(withDuration: 0.7, delay: 0, options: [.repeat, .autoreverse, .allowUserInteraction]) { self.box.frame.origin.y = 600 }
+        show("animating", after: 0)
+    }
+
+    func calm() {
+        still()
+        show("calmed", after: 0)
+    }
+
+    /// Stops the square and puts it back: animating it to where it already is
+    /// would move nothing.
+    func still() {
+        box.layer.removeAllAnimations()
+        box.frame.origin.y = 100
+    }
+}
+
+/// The screen `push` slides in.
+final class Detail: UIViewController {
+    var back: () -> Void = {}
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        let label = UILabel()
+        label.text = "detail"
+        label.accessibilityIdentifier = "detail"
+        label.isAccessibilityElement = true
+        let button = UIButton(type: .system, primaryAction: UIAction(title: "back") { [weak self] _ in self?.back() })
+        button.accessibilityIdentifier = "back"
+        let column = UIStackView(arrangedSubviews: [label, button])
+        column.axis = .vertical
+        column.spacing = 12
+        column.alignment = .leading
+        view.addSubview(column)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        column.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 40).isActive = true
+        column.topAnchor.constraint(equalTo: view.topAnchor, constant: 60).isActive = true
+    }
+}
+
+final class Scene: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    func scene(_ s: UIScene, willConnectTo _: UISceneSession, options _: UIScene.ConnectionOptions) {
+        guard let ws = s as? UIWindowScene else { return }
+        window = UIWindow(windowScene: ws)
+        // The bar stays hidden, so the first screen looks as it would alone.
+        let navigation = UINavigationController(rootViewController: Home())
+        navigation.isNavigationBarHidden = true
+        window?.rootViewController = navigation
+        window?.makeKeyAndVisible()
+    }
+}
+
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ a: UIApplication, configurationForConnecting c: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let conf = UISceneConfiguration(name: nil, sessionRole: c.role)
+        conf.delegateClass = Scene.self
+        return conf
+    }
+}
+
+UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))

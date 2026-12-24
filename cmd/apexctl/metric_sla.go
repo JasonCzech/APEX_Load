@@ -27,8 +27,13 @@ func metricSLASentence(sla analysis.MetricSLA) string {
 		comparator = cliSafeText(sla.Comparator, 16)
 	}
 	metric := sla.Metric
-	if sla.Family == analysis.MetricSLAFamilyNetworkLatency {
+	switch sla.Family {
+	case analysis.MetricSLAFamilyNetworkLatency:
 		if entry, ok := analysis.RouteLatencyMetric(sla.Metric); ok {
+			metric = strings.ToLower(entry.DisplayName[:1]) + entry.DisplayName[1:]
+		}
+	case analysis.MetricSLAFamilyDevice:
+		if entry, ok := analysis.DeviceMetric(sla.Metric); ok {
 			metric = strings.ToLower(entry.DisplayName[:1]) + entry.DisplayName[1:]
 		}
 	}
@@ -113,6 +118,9 @@ func metricSLAResultLines(results []analysis.MetricSLAResult) []string {
 		if result.Legacy {
 			line += " (provider-pinned)"
 		}
+		if result.Status == analysis.MetricSLAStatusNotEvaluated && result.Message != "" {
+			line += ": " + cliSafeText(result.Message, 512)
+		}
 		lines = append(lines, line)
 	}
 	return lines
@@ -193,7 +201,7 @@ func metricSLAsJudged(results []analysis.MetricSLAResult) bool {
 // that always reads its SLA status (apexctl run) has a summary even when it
 // had none.
 func slaSummaryHasCriteria(sla *SLASummary) bool {
-	if len(sla.Details) > 0 || len(sla.TransactionRuleResults) > 0 || len(sla.TransactionResponseTimeSLAResults) > 0 {
+	if len(sla.Details) > 0 || len(sla.Notes) > 0 || len(sla.TransactionRuleResults) > 0 || len(sla.TransactionResponseTimeSLAResults) > 0 {
 		return true
 	}
 	for _, result := range sla.MetricSLAResults {

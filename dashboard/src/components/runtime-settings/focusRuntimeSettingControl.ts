@@ -35,6 +35,12 @@ const EXTRA_GOVERNING_CONTROLS: Readonly<Record<string, string>> = {
   // for exclusive ones.
   'eventhubs.checkpoint_container_url': 'eventhubs.consumer_mode',
   'eventhubs.owner_level': 'eventhubs.consumer_mode',
+  // The cloud options and the app file show for a device cloud.
+  'appium.provider.options': 'appium.provider.name',
+  'appium.app.file.file_name': 'appium.provider.name',
+  'appium.app.file.storage_ref': 'appium.provider.name',
+  'appium.app.file.sha256': 'appium.provider.name',
+  'appium.app.file.size_bytes': 'appium.provider.name',
 }
 
 /**

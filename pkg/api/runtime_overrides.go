@@ -985,7 +985,26 @@ func rejectManagedHARArtifactDirOverride(overrides *RuntimeSettingsOverride) err
 	return nil
 }
 
+// authorOnlyPixelsOverridePath is the D-K8 opt-in only a script's author
+// sets. It still parses in an override (like config.think_time.force) but
+// has no effect: applyRuntimeOverridesLayer keeps the authored value.
+const authorOnlyPixelsOverridePath = "appium.evidence.keep_pixels_after_sensitive_input"
+
 func applyRuntimeOverridesLayer(script *dsl.Script, overrides *RuntimeSettingsOverride) error {
+	// keep_pixels_after_sensitive_input is the script author's alone (D-K8):
+	// no runtime override changes it.
+	if script != nil {
+		var authored *bool
+		if value := script.Config.Appium.Evidence.KeepPixelsAfterSecret; value != nil {
+			copied := *value
+			authored = &copied
+		}
+		defer func() { script.Config.Appium.Evidence.KeepPixelsAfterSecret = authored }()
+	}
+	return applyRuntimeOverridesLayerUnguarded(script, overrides)
+}
+
+func applyRuntimeOverridesLayerUnguarded(script *dsl.Script, overrides *RuntimeSettingsOverride) error {
 	if len(overrides.OverrideFields) > 0 {
 		return applyRuntimeOverridesPartial(script, overrides)
 	}
@@ -2062,6 +2081,7 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 	}
 
 	srcCfg := overrideToScriptConfig(overrides)
+	scriptApp := namedDeviceApp(script.Config.Appium)
 	for _, path := range normalized {
 		if path == "env" || strings.HasPrefix(path, "env.") || path == "redaction_rules" {
 			continue
@@ -2097,6 +2117,7 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 	// Setting one half of a credential pair replaces the credential source,
 	// so the script's other half cannot outrank it at run time.
 	clearShadowedRuntimeCredentialSources(&script.Config, normalized, &srcCfg)
+	clearReplacedDeviceApp(&script.Config.Appium, scriptApp, normalized, srcCfg.Appium.App)
 	return nil
 }
 
@@ -2956,6 +2977,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 		_ = applyLogPreservingConfigOverrideField(&mergedCfg, &baseSrcCfg, path)
 	}
 
+	baseApp := namedDeviceApp(mergedCfg.Appium)
 	for _, path := range groupFields {
 		if path == "env" || strings.HasPrefix(path, "env.") || path == "redaction_rules" {
 			continue
@@ -2979,6 +3001,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 	// half; the cleared path stays listed so applying the merge also clears
 	// the script's.
 	clearShadowedRuntimeCredentialSources(&mergedCfg, groupFields, &groupSrcCfg)
+	clearReplacedDeviceApp(&mergedCfg.Appium, baseApp, groupFields, groupSrcCfg.Appium.App)
 
 	combinedFields := combineOverrideFields(baseFields, groupFields)
 	// A partial group's http.cache_enabled leaf collapses under a v1 base's

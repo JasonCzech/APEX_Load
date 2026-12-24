@@ -490,6 +490,7 @@ export function buildBreachWindows(history: MetricsHistoryPoint[], p95SlaMs?: nu
   const windows: TimelineBreachWindow<string | number>[] = []
   let activeStart: string | number | undefined
   let activeEnd: string | number | undefined
+  let slow = false // the last interval over a limit was over the P95 one
 
   // A lost interval ends a window: nothing says the breach held through it.
   // Loss is read from markLostIntervals' markers, not from the spacing here:
@@ -500,6 +501,7 @@ export function buildBreachWindows(history: MetricsHistoryPoint[], p95SlaMs?: nu
     if (activeStart !== undefined && activeEnd !== undefined) windows.push({ start: activeStart, end: activeEnd })
     activeStart = undefined
     activeEnd = undefined
+    slow = false
   }
   history.forEach(point => {
     if (point.resourceSampleOnly === 1) return
@@ -508,18 +510,16 @@ export function buildBreachWindows(history: MetricsHistoryPoint[], p95SlaMs?: nu
       return
     }
     if (!finite(point.p95) && !finite(point.errorPct)) return
-    const breached = (finite(p95SlaMs) && finite(point.p95) && point.p95 > p95SlaMs) ||
-      (finite(maxErrorPct) && finite(point.errorPct) && point.errorPct > maxErrorPct)
-    if (breached) {
+    const overP95 = finite(p95SlaMs) && finite(point.p95) && point.p95 > p95SlaMs
+    if (overP95 || (finite(maxErrorPct) && finite(point.errorPct) && point.errorPct > maxErrorPct)) {
+      slow = overP95 || (slow && point.responseNotTimed === 1)
       activeStart = activeStart ?? coordinate(point)
       activeEnd = coordinate(point)
       return
     }
-    if (activeStart !== undefined && activeEnd !== undefined) {
-      windows.push({ start: activeStart, end: activeEnd })
-    }
-    activeStart = undefined
-    activeEnd = undefined
+    // No attempt was timed: nothing says the response time is under the limit again.
+    if (slow && point.responseNotTimed === 1) return
+    close()
   })
   if (activeStart !== undefined && activeEnd !== undefined) windows.push({ start: activeStart, end: activeEnd })
   return windows

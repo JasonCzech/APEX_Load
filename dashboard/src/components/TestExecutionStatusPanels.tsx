@@ -14,6 +14,7 @@ import type { BrowserDocumentSummary } from '../types/browserDocumentEvidence'
 import { MISSING_VALUE } from './runReport/reportPresentation'
 import { ratioParts, usedHTTP3, versionMixHeadline } from './runReport/httpVersionMixModel'
 import { formatDateTime } from '../utils/dateTime'
+import { hasNoResponseTime } from '../utils/responseTime'
 import { formatGapToTarget, goalStanding, isOffTarget } from './goalThroughputModel'
 
 // The segments list renders only once a run's policy changed (two or more
@@ -337,7 +338,7 @@ export default function TestExecutionStatusPanels({
               const errors = value.errors ?? 0
               return (
                 <div className="regional-activity-row" key={region}>
-                  <div><strong>{region}</strong><span>{attempts.toLocaleString()} tx · {errors.toLocaleString()} errors · {(value.p95_ms ?? 0).toFixed(1)} ms p95</span></div>
+                  <div><strong>{region}</strong><span>{attempts.toLocaleString()} tx · {errors.toLocaleString()} errors · {hasNoResponseTime(value) ? MISSING_VALUE : (value.p95_ms ?? 0).toFixed(1)} ms p95</span></div>
                   <div className="regional-activity-track" aria-label={`${region} activity ${attempts} transactions`}>
                     <span style={{ width: `${Math.max(2, attempts / regionalActivityMax * 100)}%` }} />
                   </div>
@@ -753,11 +754,11 @@ export default function TestExecutionStatusPanels({
                   <span className="gm-label">TPS</span>
                 </div>
                 <div className="gm-stat">
-                  <span className="gm-value">{groupMetric.avg_response_ms?.toFixed(0)}</span>
+                  <span className="gm-value">{hasNoResponseTime(groupMetric) ? MISSING_VALUE : groupMetric.avg_response_ms?.toFixed(0)}</span>
                   <span className="gm-label">Avg ms</span>
                 </div>
                 <div className="gm-stat">
-                  <span className="gm-value">{groupMetric.p90_ms?.toFixed(0)}</span>
+                  <span className="gm-value">{hasNoResponseTime(groupMetric) ? MISSING_VALUE : groupMetric.p90_ms?.toFixed(0)}</span>
                   <span className="gm-label">P90</span>
                 </div>
                 <div className="gm-stat">

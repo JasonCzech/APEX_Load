@@ -1032,6 +1032,23 @@ func archivePublicationArtifactNames(ctx context.Context, record *storage.RunArc
 	return append(dataNames, runArchiveManifestFileName), nil
 }
 
+// archivePublicationLazyArtifacts are the lazy device files of an
+// object-store source archive.
+func archivePublicationLazyArtifacts(ctx context.Context, record *storage.RunArchiveRecord) (map[string]RunArchiveArtifact, error) {
+	if archiveRecordBackend(record) == archiveBackendFilesystem {
+		return nil, nil
+	}
+	manifestData, err := readLocalFileLimitedContext(ctx, record.ManifestPath, maxArchiveManifestDownloadBytes)
+	if err != nil {
+		return nil, fmt.Errorf("read archive publication manifest: %w", err)
+	}
+	manifest, _, err := decodeMaterializationManifest(record, manifestData)
+	if err != nil {
+		return nil, fmt.Errorf("validate archive publication manifest: %w", err)
+	}
+	return lazyArchiveArtifacts(manifest), nil
+}
+
 // stageMaterializedArchiveForPublication makes a token-private writable copy of
 // a downloaded archive. Materialization cache entries are immutable and may
 // have concurrent readers; an adjunct refresh must never edit that shared cache
@@ -1106,9 +1123,21 @@ func stageMaterializedArchiveForPublicationInRoot(ctx context.Context, archiveRo
 	}
 	defer targetHandle.Remove(manifestTemp)
 
+	// An object-store source's device files are lazy in its reader cache:
+	// each is fetched (and verified) before it is copied, so the refreshed
+	// archive keeps its device evidence.
+	lazy, err := archivePublicationLazyArtifacts(ctx, source)
+	if err != nil {
+		return "", "", err
+	}
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return "", "", err
+		}
+		if descriptor, isLazy := lazy[name]; isLazy {
+			if err := ensureLazyArchiveArtifact(ctx, source, descriptor, nil); err != nil {
+				return "", "", fmt.Errorf("fetch source archive device artifact %s: %w", name, err)
+			}
 		}
 		sourceFile, _, err := openArchiveArtifactForRead(source.ArchivePath, name)
 		if err != nil {
