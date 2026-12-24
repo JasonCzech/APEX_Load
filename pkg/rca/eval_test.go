@@ -204,11 +204,86 @@ func TestCorpusReadinessCountsTheWholeCorpus(t *testing.T) {
 }
 
 func TestRecoveryNeedsTheTargetEntity(t *testing.T) {
-	trial := EvalTrial{ExpectedSignature: "resource_pressure", TargetEntity: "SERVICE-ORDERS"}
+	trial := EvalSignature{Signature: "resource_pressure", TargetEntity: "SERVICE-ORDERS"}
 	on := Hypothesis{Signature: "resource_pressure", Nodes: []string{EntityNodeID("dynatrace", "SERVICE-ORDERS")}}
 	off := Hypothesis{Signature: "resource_pressure", Nodes: []string{EntityNodeID("dynatrace", "SERVICE-CART")}}
-	full := EvalTrial{ExpectedSignature: "resource_pressure", TargetEntity: EntityNodeID("dynatrace", "SERVICE-ORDERS")}
-	if !recovers(trial, on) || recovers(trial, off) || !recovers(full, on) || recovers(EvalTrial{ExpectedSignature: "retries"}, on) {
+	full := EvalSignature{Signature: "resource_pressure", TargetEntity: EntityNodeID("dynatrace", "SERVICE-ORDERS")}
+	if !recovers(trial, on) || recovers(trial, off) || !recovers(full, on) || recovers(EvalSignature{Signature: "retries"}, on) {
 		t.Fatal("target matching")
+	}
+}
+
+func TestSeveralExpectedSignatures(t *testing.T) {
+	start := detectStart
+	label := func(signature, role string) EvalSignature { return EvalSignature{Signature: signature, Role: role} }
+	wait, pool, gc := label("database_wait", EvalRoleRoot), label("pool_exhaustion", EvalRoleConsequence), label("garbage_collection", EvalRoleRoot)
+	for name, tc := range map[string]struct {
+		expected         []EvalSignature
+		match            string
+		found            []string
+		top1, top3, high int
+	}{
+		"the root first":                        {[]EvalSignature{wait, pool}, "", []string{"database_wait", "pool_exhaustion"}, 1, 1, 0},
+		"the consequence first":                 {[]EvalSignature{wait, pool}, "", []string{"pool_exhaustion", "database_wait"}, 0, 1, 0},
+		"only the consequence":                  {[]EvalSignature{wait, pool}, "", []string{"pool_exhaustion"}, 0, 0, 0},
+		"one not expected":                      {[]EvalSignature{wait, pool}, "", []string{"database_wait", "retries"}, 1, 1, 1},
+		"both roots":                            {[]EvalSignature{wait, pool, gc}, "", []string{"database_wait", "pool_exhaustion", "retries", "garbage_collection"}, 1, 1, 1},
+		"one of two roots":                      {[]EvalSignature{wait, gc}, EvalMatchAll, []string{"database_wait"}, 1, 0, 0},
+		"one of two right answers":              {[]EvalSignature{wait, gc}, EvalMatchAny, []string{"garbage_collection"}, 1, 1, 0},
+		"a right answer, too far down the list": {[]EvalSignature{wait, gc}, EvalMatchAny, []string{"retries", "rebalance", "consumer_lag", "database_wait"}, 0, 0, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manifest := EvalManifest{Schema: EvalManifestSchema, Trials: []EvalTrial{{ID: "t", Seed: "s", Class: "lock", FaultStart: &start, Assessment: "t.json", ExpectedSignatures: tc.expected, ExpectedMatch: tc.match}}}
+			scores, err := ScoreEvaluation(manifest, map[string]Assessment{"t": evalAssessment(start, ConfidenceHigh, tc.found...)}, SplitAll)
+			if err != nil || scores.Top1.Successes != tc.top1 || scores.Top3.Successes != tc.top3 || scores.UnsupportedHighConfidence.Successes != tc.high || scores.Top1.Total != 1 {
+				t.Fatalf("%v %+v", err, scores)
+			}
+		})
+	}
+	// Each root's own start is what its onset is judged by.
+	late := start.Add(10 * time.Minute)
+	delayed := gc
+	delayed.FaultStart = &late
+	manifest := EvalManifest{Schema: EvalManifestSchema, Trials: []EvalTrial{{ID: "t", Seed: "s", Class: "two", FaultStart: &start, Assessment: "t.json", ExpectedSignatures: []EvalSignature{wait, delayed}}}}
+	scores, err := ScoreEvaluation(manifest, map[string]Assessment{"t": evalAssessment(late, ConfidenceHigh, "garbage_collection", "database_wait")}, SplitAll)
+	if err != nil || scores.OnsetWithinTolerance.Successes != 1 || scores.OnsetErrorMedianSeconds != 0 {
+		t.Fatalf("%v %+v", err, scores)
+	}
+}
+
+func TestExpectedSignaturesAreChecked(t *testing.T) {
+	start := detectStart
+	root := EvalSignature{Signature: "database_wait", Role: EvalRoleRoot}
+	check := func(schema string, change func(*EvalTrial)) error {
+		trial := EvalTrial{ID: "t", Seed: "s", Class: "lock", FaultStart: &start, Assessment: "t.json"}
+		change(&trial)
+		return EvalManifest{Schema: schema, Trials: []EvalTrial{trial}}.Validate()
+	}
+	for _, schema := range []string{EvalManifestSchemaV1, EvalManifestSchema} {
+		if err := check(schema, func(t *EvalTrial) { t.ExpectedSignature, t.TargetEntity = "database_wait", "ORDERS-DB" }); err != nil {
+			t.Errorf("one signature under %s: %v", schema, err)
+		}
+	}
+	for name, change := range map[string]func(*EvalTrial){
+		"both forms": func(t *EvalTrial) { t.ExpectedSignature, t.ExpectedSignatures = "retries", []EvalSignature{root} },
+		"no root": func(t *EvalTrial) {
+			t.ExpectedSignatures = []EvalSignature{{Signature: "retries", Role: EvalRoleConsequence}}
+		},
+		"no role": func(t *EvalTrial) { t.ExpectedSignatures = []EvalSignature{root, {Signature: "retries"}} },
+		"unknown signature": func(t *EvalTrial) {
+			t.ExpectedSignatures = []EvalSignature{{Signature: "astrology", Role: EvalRoleRoot}}
+		},
+		"twice":              func(t *EvalTrial) { t.ExpectedSignatures = []EvalSignature{root, root} },
+		"unknown match":      func(t *EvalTrial) { t.ExpectedSignatures, t.ExpectedMatch = []EvalSignature{root}, "some" },
+		"match without any":  func(t *EvalTrial) { t.ExpectedSignature, t.ExpectedMatch = "retries", EvalMatchAny },
+		"the trial's target": func(t *EvalTrial) { t.ExpectedSignatures, t.TargetEntity = []EvalSignature{root}, "ORDERS-DB" },
+		"a healthy control":  func(t *EvalTrial) { t.ExpectedSignatures, t.Class = []EvalSignature{root}, HealthyClass },
+	} {
+		if check(EvalManifestSchema, change) == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if check(EvalManifestSchemaV1, func(t *EvalTrial) { t.ExpectedSignatures = []EvalSignature{root} }) == nil {
+		t.Error("v1 accepted several signatures")
 	}
 }

@@ -7,5 +7,6 @@ var Rebalance = Signature{
 	Indicators:    []Indicator{{KindRebalance, Increase}},
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"consumer_lag"},
+	LeadsTo:       []string{"consumer_lag"},
 	Falsification: "no consumer-group rebalance occurs in the window",
 }

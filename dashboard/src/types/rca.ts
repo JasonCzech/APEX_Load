@@ -188,7 +188,7 @@ export interface RcaAttribution {
 export interface RcaChainStep {
   from: string
   to: string
-  relation: 'precedes' | 'precedes_by_lag' | 'unordered' | 'load_coincident' | string
+  relation: 'precedes' | 'precedes_by_lag' | 'unordered' | 'load_coincident' | 'leads_to' | string
   // What else the two show of their order, when their onsets do not say.
   temporal?: RcaTemporal
 }
@@ -218,6 +218,11 @@ export interface RcaHypothesis {
   // window is the part of the symptom's time it comes from, absent when it
   // holds for the whole run.
   confidence_cap?: { reason: string; window?: { start: string; end: string } }
+  // secondary_to is the hypothesis this one follows from; possible_upstream are
+  // others that may come before it. variants were taken into this one.
+  secondary_to?: string
+  possible_upstream?: string[]
+  variants?: { id: string; symptoms: string[]; confidence: RcaConfidence; score: number }[]
   chain: RcaChainStep[]
   supporting: RcaEvidenceRef[]
   contradicting: RcaEvidenceRef[]
@@ -509,6 +514,10 @@ export interface RcaAssessment {
   // engines before v13 have none.
   attributions?: RcaAttribution[]
   hypotheses: RcaHypothesis[]
+  // faults group the hypotheses by what each follows from, and
+  // unexplained_symptoms are what none explains; engines before v13 have none.
+  faults?: { root: string; members: string[]; symptoms: string[] }[]
+  unexplained_symptoms?: string[]
   outcome: RcaOutcome
   coverage: RcaCoverage[]
   verdicts?: RcaSymptomVerdicts[]

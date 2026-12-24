@@ -62,6 +62,7 @@ func EngineVersion() string {
 		Baselines  []any
 		Temporal   []any
 		Attributed []any
+		Chains     []any
 		Browser    BrowserBaselineParams
 		Metrics    string
 	}{
@@ -83,6 +84,7 @@ func EngineVersion() string {
 		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, RollingRuns, RollingMinRuns, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
 		[]any{LagMinPairs, LagMinCorrelation, LagMinSigmas, LagPeakWidth, LagMaxShifts, LagMinCoverage, CoRecoveryBuckets, MaxTemporalCauses, MaxTemporalPairs},
 		[]any{AttributionTailShare, AttributionMinTail, AttributionMinErrors, MaxAttributions, MaxAttributionComponents, MaxAttributedTransactions, MaxAttributedCalls},
+		[]any{MaxChainHops, SecondaryFactor, ClusterOverlap, MaxChainEvidence, MaxChainComparisons, MaxUnexplainedSymptoms},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
 	})
@@ -121,8 +123,13 @@ type Assessment struct {
 	// between phases and calls, in the order of the anomalies.
 	Attributions []Attribution `json:"attributions,omitempty"`
 	Hypotheses   []Hypothesis  `json:"hypotheses"`
-	Outcome      string        `json:"outcome"`
-	Coverage     []Coverage    `json:"coverage"`
+	// Faults are the hypotheses by what each follows from, the best ranked
+	// first. UnexplainedSymptoms are the anomalies, and the targets of the
+	// StateSymptoms, that no hypothesis explains.
+	Faults              []Fault    `json:"faults,omitempty"`
+	UnexplainedSymptoms []string   `json:"unexplained_symptoms,omitempty"`
+	Outcome             string     `json:"outcome"`
+	Coverage            []Coverage `json:"coverage"`
 	// Verdicts are every signature's verdict for the largest symptoms.
 	Verdicts []SymptomVerdicts `json:"verdicts,omitempty"`
 	// CoverageGuidance is what to connect for the signatures no symptom could
@@ -292,6 +299,18 @@ type Hypothesis struct {
 	ExplainsSymptom string   `json:"explains_symptom,omitempty"`
 	ExplainsWhere   []string `json:"explains_where,omitempty"`
 	ExplainsPhases  []string `json:"explains_phases,omitempty"`
+	// SecondaryTo is the hypothesis this one follows from: a cause known to lead
+	// to it, that came first. PossibleUpstream are others that may come before
+	// it, where the evidence does not settle that.
+	SecondaryTo      string   `json:"secondary_to,omitempty"`
+	PossibleUpstream []string `json:"possible_upstream,omitempty"`
+	// Variants are the hypotheses taken into this one, whose symptoms and
+	// evidence it lists as its own.
+	Variants []HypothesisVariant `json:"variants,omitempty"`
+	// decisive are the series that decide it: the connected ones, when any is.
+	decisive []string
+	// behind is the best ranked cause behind the dependency it only names.
+	behind string
 	// explained is the added time that is a share of, in ms.
 	explained float64
 
@@ -301,7 +320,9 @@ type Hypothesis struct {
 	doubted bool
 }
 
-// ChainStep is one link in a hypothesis's causal chain.
+// ChainStep is one link in a hypothesis's causal chain: from a change behind it
+// to a symptom, or, where Relation is leads_to, from one behind the hypothesis it
+// follows from to one of its own.
 type ChainStep struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
@@ -472,6 +493,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, limitations...)
 	}
 	states.symptoms, states.attributions = out.StateSymptoms, attributionsBySymptom(out.Attributions)
+	hypothesized := false
 	switch {
 	case out.Detection.Status == DetectionUnavailable || out.Detection.Status == DetectionSkipped:
 		// Without detection there is no saying whether anything changed.
@@ -480,6 +502,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Outcome = OutcomeInsufficientEvidence
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "hypotheses: the analysis budget ran out first"})
 	default:
+		hypothesized = true
 		var limitations []Limitation
 		states.temporal = newTemporalJudge(out.Anomalies, input.Detection.Series, out.Detection.Levels, budgeter)
 		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases, changes, &out.Validity, states)
@@ -510,6 +533,9 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 	// What else changed is asked only once nothing in the run explains it.
 	if input.Detection.Baseline != nil && out.Detection.Status != DetectionUnavailable && out.Detection.Status != DetectionSkipped {
 		out.introduce(input.Changes, input.Detection.Series)
+	}
+	if hypothesized {
+		out.describeFaults(input.Detection.Series)
 	}
 	var limitations []Limitation
 	out.StateEvidence, limitations = boundStates(states.series, out.Hypotheses)

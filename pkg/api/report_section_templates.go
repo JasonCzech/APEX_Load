@@ -451,6 +451,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <div class="finding-head"><span class="fid">#{{.Rank}}</span><span class="ft">{{.Title}}</span>{{if .Confidence}}<span class="pill">{{.Confidence}} confidence</span>{{else if .Severity}}<span class="pill">{{rootCauseOutcome .Severity}}</span>{{end}}</div>
   <div class="finding-body"><dl>
     {{if .Explains}}<dt>Explains</dt><dd>{{join .Explains}}</dd>{{end}}
+    {{range .Relation}}<dt>Related causes</dt><dd>{{.}}</dd>{{end}}
     {{if .Detail}}<dt>Detail</dt><dd>{{.Detail}}</dd>{{end}}
     {{if .AddedTime}}<dt>Added time</dt><dd>{{.AddedTime}}</dd>{{end}}
     {{if .Path}}<dt>Path</dt><dd>{{range $i, $n := .Path}}{{if $i}} &rarr; {{end}}{{$n}}{{end}}</dd>{{end}}
@@ -464,6 +465,8 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 </div>
 {{end}}
 {{if .RootCause}}{{if gt (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}}<p class="muted">{{sub (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}} more ranked in the Engineer report.</p>{{end}}
+{{if .RootCause.Faults}}<h3>Faults and what follows from them</h3><ul>{{range .RootCause.Faults}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{if .RootCause.Unexplained}}<p>Not explained: {{join .RootCause.Unexplained}}</p>{{end}}
 {{if .RootCause.Targets}}<h3>Breached targets</h3>{{range .RootCause.Targets}}<div class="breached-target"><p>{{.Target}} ({{.Status}})</p><ul>{{range .Findings}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
 {{if .RootCause.MoreTargets}}<p class="muted">{{.RootCause.MoreTargets}} more breached targets in the Engineer report.</p>{{end}}
 {{if .RootCause.LoadResponse}}<h3>As the load grew</h3><ul>{{range .RootCause.LoadResponse}}<li>{{.}}</li>{{end}}</ul>{{end}}

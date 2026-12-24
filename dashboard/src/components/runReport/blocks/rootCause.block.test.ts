@@ -64,6 +64,13 @@ describe('root cause block', () => {
     expect(snapshot.notes?.some(note => note.startsWith('Evidence coverage gaps'))).toBe(true)
   })
 
+  it('says what follows from what', async () => {
+    const value = assessment({ hypotheses: [hypothesis(1, 'database_wait'), hypothesis(2, 'pool_exhaustion', { secondary_to: 'h1' })], faults: [{ root: 'h1', members: ['h1', 'h2'], symptoms: [] }] })
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, value) }))
+    expect(snapshot.tables![0].rows[1][3]).toBe('No symptom recorded. Follows from #1 Database wait')
+    expect(snapshot.notes).toContain(`Faults and what follows from them: #1 Database wait, with #2 ${rcaSignatureLabel('pool_exhaustion')}.`)
+  })
+
   it('lists the steps behind each change', async () => {
     const anomaly = {
       id: 'a1', series: 'transaction/Checkout/error_rate', onset: '2026-10-05T12:03:20Z', end: '2026-10-05T12:06:00Z', onset_uncertainty_ns: 0, scope: 'load', direction: 'increase',

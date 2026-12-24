@@ -49,7 +49,12 @@ type ReportRootCause struct {
 	ValidityReasons []string                    `json:"validity_reasons,omitempty"`
 	Acceptance      string                      `json:"acceptance,omitempty"`
 	Hypotheses      []ReportRootCauseHypothesis `json:"hypotheses"`
-	Coverage        []rca.Coverage              `json:"coverage,omitempty"`
+	// Faults say which hypotheses follow from which, one line per fault, when
+	// any does.
+	Faults []string `json:"faults,omitempty"`
+	// Unexplained are the symptoms no hypothesis explains.
+	Unexplained []string       `json:"unexplained,omitempty"`
+	Coverage    []rca.Coverage `json:"coverage,omitempty"`
 	// CoverageGuidance is what to connect for the causes that could not be
 	// judged.
 	CoverageGuidance []ReportCoverageGuidance `json:"coverage_guidance,omitempty"`
@@ -766,6 +771,11 @@ type ReportRootCauseHypothesis struct {
 	Severity   string   `json:"severity,omitempty"`
 	Detail     string   `json:"detail,omitempty"`
 	Explains   []string `json:"explains,omitempty"`
+	// Relation says what the hypothesis follows from, or may, and how many
+	// others of its cause were taken into it. Consequence is set when it follows
+	// from another.
+	Relation    []string `json:"relation,omitempty"`
+	Consequence bool     `json:"consequence,omitempty"`
 	// AddedTime says how much of the time added to what it explains was spent
 	// where the cause is said to be.
 	AddedTime string   `json:"added_time,omitempty"`
@@ -911,7 +921,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	for _, h := range a.Hypotheses {
 		out := ReportRootCauseHypothesis{
 			ID: h.ID, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence,
-			Falsification: h.Falsification, AddedTime: rcaAddedTimeText(h),
+			Falsification: h.Falsification, AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
 		}
 		for _, reason := range h.ConfidenceReasons {
 			out.Reasons = append(out.Reasons, rcaReasonText(reason))
@@ -948,6 +958,11 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		}
 		view.Hypotheses = append(view.Hypotheses, out)
 	}
+	view.Faults = rcaFaultLines(a)
+	for _, id := range a.UnexplainedSymptoms {
+		view.Unexplained = append(view.Unexplained, label(id))
+	}
+	view.Unexplained = rcaCollapseLabels(view.Unexplained)
 	ranks := reportHypothesesOf(a.Hypotheses)
 	view.Contributions, view.Errors = reportStepContributions(a.Anomalies, ranks), reportErrorStructure(a.Anomalies, ranks)
 	view.Attributions = reportAttributions(a, anomalies, ranks)
@@ -1054,6 +1069,8 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 			out.Errors = append(out.Errors, e)
 		}
 	}
+	out.Faults = view.Faults[:min(len(view.Faults), reportProfileChanges)]
+	out.Unexplained = view.Unexplained[:min(len(view.Unexplained), reportProfileChanges)]
 	out.LoadResponse = view.LoadResponse[:min(len(view.LoadResponse), reportProfileChanges)]
 	out.Changes = view.Changes[:min(len(view.Changes), reportProfileChanges)]
 	if len(view.Targets) > reportProfileChanges {
@@ -1086,7 +1103,67 @@ func rcaAssessmentSummary(a *rca.Assessment, label func(string) string) string {
 	if len(top.Symptoms) > 0 {
 		subject = " for " + label(top.Symptoms[0])
 	}
-	return fmt.Sprintf("%s is the leading hypothesis%s (%s confidence).", rcaSignatureTitle(top.Signature), subject, top.Confidence)
+	text := fmt.Sprintf("%s is the leading hypothesis%s (%s confidence).", rcaSignatureTitle(top.Signature), subject, top.Confidence)
+	var following []string
+	for _, h := range a.Hypotheses {
+		if h.SecondaryTo == top.ID {
+			following = append(following, rcaSignatureTitle(h.Signature))
+		}
+	}
+	if len(following) > 0 {
+		text += " It can account for what follows from it: " + strings.Join(following, ", ") + "."
+	}
+	return text
+}
+
+// rcaHypothesisRelations says what a hypothesis follows from, as the
+// dashboard's rcaHypothesisRelations does.
+func rcaHypothesisRelations(h rca.Hypothesis, hypotheses []rca.Hypothesis) []string {
+	var lines []string
+	var maybe []string
+	for _, other := range hypotheses {
+		name := fmt.Sprintf("#%d %s", other.Rank, rcaSignatureTitle(other.Signature))
+		if other.ID == h.SecondaryTo {
+			lines = append(lines, "Follows from "+name)
+		}
+		if slices.Contains(h.PossibleUpstream, other.ID) {
+			maybe = append(maybe, name)
+		}
+	}
+	if len(maybe) > 0 {
+		lines = append(lines, "May follow from "+strings.Join(maybe, ", ")+", which the evidence does not settle")
+	}
+	if n := len(h.Variants); n > 0 {
+		lines = append(lines, fmt.Sprintf("Includes %d other finding%s of this cause on mostly the same evidence", n, pluralSuffix(n)))
+	}
+	return lines
+}
+
+// rcaFaultLines lists each fault with what follows from it, or nothing when
+// nothing does, as the dashboard's rcaFaultLines does.
+func rcaFaultLines(a *rca.Assessment) []string {
+	names := make(map[string]string, len(a.Hypotheses))
+	for _, h := range a.Hypotheses {
+		names[h.ID] = fmt.Sprintf("#%d %s", h.Rank, rcaSignatureTitle(h.Signature))
+	}
+	var lines []string
+	chained := false
+	for _, f := range a.Faults {
+		line := names[f.Root]
+		if len(f.Members) > 1 {
+			chained = true
+			var others []string
+			for _, id := range f.Members[1:] {
+				others = append(others, names[id])
+			}
+			line += ", with " + strings.Join(others, ", ")
+		}
+		lines = append(lines, line)
+	}
+	if !chained {
+		return nil
+	}
+	return lines
 }
 
 // rcaEvidenceText names a piece of evidence: a provider's or the run's own event by its title,
@@ -1378,6 +1455,8 @@ func rcaRelationText(relation string) string {
 		return "began at about the same time as"
 	case rca.RelationLoadCoincident:
 		return "began with a load step, as did"
+	case rca.RelationLeadsTo:
+		return "came first and can lead to"
 	}
 	return strings.ReplaceAll(relation, "_", " ")
 }

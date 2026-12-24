@@ -157,18 +157,9 @@ func (j *temporalJudge) grade(symptom Anomaly, observations []signatures.Observa
 	out := map[string]*Temporal{}
 	var track *lagTrack
 	for _, o := range kept {
-		cause := causes[o.AnomalyID]
-		key := temporalPair{symptom.ID, cause.ID, cause.Onset.UnixNano(), cause.End.UnixNano()}
-		found, known := j.judged[key]
-		if !known {
-			if j.budgeter != nil && j.budgeter.Exhausted() {
-				return out, 0, true
-			}
-			if track == nil {
-				track = j.track(symptom)
-			}
-			found = compareOverTime(cause, symptom, j.track(cause), track)
-			j.judged[key] = found
+		found, ok := j.compare(causes[o.AnomalyID], symptom, &track)
+		if !ok {
+			return out, 0, true
 		}
 		if found != nil {
 			out[o.AnomalyID] = found
@@ -176,6 +167,28 @@ func (j *temporalJudge) grade(symptom Anomaly, observations []signatures.Observa
 		}
 	}
 	return out, len(unordered) - len(kept), false
+}
+
+// compare says what a cause and a symptom, or two causes, show of their order
+// over the run, and false when the budget ran out first. track keeps the
+// symptom's for its next comparison, and may be nil.
+func (j *temporalJudge) compare(cause, symptom Anomaly, track **lagTrack) (*Temporal, bool) {
+	key := temporalPair{symptom.ID, cause.ID, cause.Onset.UnixNano(), cause.End.UnixNano()}
+	if found, known := j.judged[key]; known {
+		return found, true
+	}
+	if j.budgeter != nil && j.budgeter.Exhausted() {
+		return nil, false
+	}
+	if track == nil {
+		track = new(*lagTrack)
+	}
+	if *track == nil {
+		*track = j.track(symptom)
+	}
+	found := compareOverTime(cause, symptom, j.track(cause), *track)
+	j.judged[key] = found
+	return found, true
 }
 
 // lagTrack is a series as its correlation over time reads it: how each bucket

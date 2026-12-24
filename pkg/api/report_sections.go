@@ -233,6 +233,9 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		if len(h.Explains) > 0 {
 			*lines = append(*lines, "  Explains: "+strings.Join(h.Explains, "; "))
 		}
+		for _, relation := range h.Relation {
+			*lines = append(*lines, "  "+relation)
+		}
 		if h.AddedTime != "" {
 			*lines = append(*lines, "  "+h.AddedTime)
 		}
@@ -255,6 +258,12 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 	}
 	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
 		*lines = append(*lines, fmt.Sprintf("%d more ranked in the Engineer report.", omitted))
+	}
+	for _, fault := range view.Faults {
+		*lines = append(*lines, "Fault: "+fault)
+	}
+	if len(view.Unexplained) > 0 {
+		*lines = append(*lines, "Not explained: "+strings.Join(view.Unexplained, "; "))
 	}
 	for _, t := range view.Targets {
 		*lines = append(*lines, "Breached target ("+t.Status+"): "+t.Target)
@@ -354,13 +363,19 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		key := fmt.Sprintf("hypothesis_%d", h.Rank)
 		rows = append(rows,
 			[3]string{key, "title", h.Title}, [3]string{key, "confidence", h.Confidence}, [3]string{key, "severity", h.Severity},
-			[3]string{key, "detail", h.Detail}, [3]string{key, "explains", strings.Join(h.Explains, "; ")}, [3]string{key, "added_time", h.AddedTime},
+			[3]string{key, "detail", h.Detail}, [3]string{key, "explains", strings.Join(h.Explains, "; ")}, [3]string{key, "added_time", h.AddedTime}, [3]string{key, "relation", strings.Join(h.Relation, "; ")},
 			[3]string{key, "path", strings.Join(h.Path, " > ")}, [3]string{key, "chain", strings.Join(h.Chain, "; ")}, [3]string{key, "competing", strings.Join(h.Competing, "; ")},
 			[3]string{key, "falsification", h.Falsification}, [3]string{key, "limitations", strings.Join(h.Limitations, "; ")},
 			[3]string{key, "evidence", strings.Join(h.Evidence, "; ")})
 		if view.Source == reportRootCauseV2 {
 			rows = append(rows, [3]string{key, "contradicting", reportListOr(h.Contradicting, "none found")})
 		}
+	}
+	for i, fault := range view.Faults {
+		rows = append(rows, [3]string{fmt.Sprintf("fault_%d", i+1), "hypotheses", fault})
+	}
+	if len(view.Unexplained) > 0 {
+		rows = append(rows, [3]string{"", "not_explained", strings.Join(view.Unexplained, "; ")})
 	}
 	for i, t := range view.Targets {
 		key := fmt.Sprintf("breached_target_%d", i+1)

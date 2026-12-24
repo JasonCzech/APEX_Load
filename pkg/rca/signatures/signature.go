@@ -36,7 +36,7 @@ import (
 // capacity_limit, for what bends as the load grows (JudgeBend), and
 // change_introduced, for what only the way the run was set up explains. An
 // observation whose onset is unordered with the symptom's weighs more for
-// each other sign that it came first.
+// each other sign that it came first. A signature declares those it leads to.
 const Version = "signatures.v8"
 
 // Evidence kinds: what a series measures.
@@ -306,8 +306,11 @@ type Signature struct {
 	// it has not risen in time they support nothing.
 	Principal string
 	// Symptoms are the symptom kinds the signature can explain.
-	Symptoms      []string
-	Competing     []string
+	Symptoms  []string
+	Competing []string
+	// LeadsTo are the signatures this one is known to cause in turn, none of
+	// which leads back to it.
+	LeadsTo       []string
 	Falsification string
 	// Phases are the request phases whose growth in the symptom
 	// transaction's extra time corroborates the signature.

@@ -7,6 +7,7 @@ var DatabaseWait = Signature{
 	Indicators:    []Indicator{{KindDBWait, Increase}},
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"pool_exhaustion", "resource_pressure"},
+	LeadsTo:       []string{"pool_exhaustion"},
 	Falsification: "database wait and lock times stay within their baselines while the symptom holds",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 }

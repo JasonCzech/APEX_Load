@@ -200,11 +200,16 @@ func (a *Assessment) introduce(changes []RunChange, series []Series) {
 	}
 	var h *Hypothesis
 	for _, h = range merged { // The same evidence made one of them.
-		finishHypothesis(h)
+		h.tidy()
+		h.sayBreadth()
 	}
 	at := slices.IndexFunc(a.Hypotheses, func(o Hypothesis) bool { return confidenceOrder(o.Confidence) > confidenceOrder(h.Confidence) })
 	if at < 0 {
 		at = len(a.Hypotheses)
+	}
+	// Never between a cause and what follows from it.
+	for at < len(a.Hypotheses) && a.Hypotheses[at].SecondaryTo != "" {
+		at++
 	}
 	a.Hypotheses = slices.Insert(a.Hypotheses, at, *h)
 	for i := range a.Hypotheses {
@@ -225,9 +230,14 @@ func (a *Assessment) introduce(changes []RunChange, series []Series) {
 	}
 }
 
-// unexplainedShifts are the symptoms found against the baseline run that no
-// hypothesis explains, nor the same change of the series found otherwise.
+// unexplainedShifts are the unexplained changes found against the baseline run.
 func (a *Assessment) unexplainedShifts(series []Series) []Anomaly {
+	return slices.DeleteFunc(a.unexplainedChanges(series), func(x Anomaly) bool { return x.Scope != ScopeLoad })
+}
+
+// unexplainedChanges are the symptoms that no hypothesis explains, nor the same
+// change of the series found otherwise.
+func (a *Assessment) unexplainedChanges(series []Series) []Anomaly {
 	byID := make(map[string]Series, len(series))
 	for _, s := range series {
 		byID[s.ID] = s
@@ -247,7 +257,7 @@ func (a *Assessment) unexplainedShifts(series []Series) []Anomaly {
 	}
 	var out []Anomaly
 	for _, x := range a.Anomalies {
-		if x.Scope != ScopeLoad || symptomKind(x, byID[x.Series]) == "" ||
+		if explained[x.ID] || symptomKind(x, byID[x.Series]) == "" ||
 			slices.ContainsFunc(explaining[change{x.Series, x.Direction}], func(o Anomaly) bool { return x.Onset.Before(o.End) && o.Onset.Before(x.End) }) {
 			continue
 		}

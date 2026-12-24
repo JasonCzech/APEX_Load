@@ -341,6 +341,7 @@ func Fingerprint() string {
 	type described struct {
 		Name, Falsification string
 		Required, Competing []string
+		LeadsTo             []string
 		Indicators          []Indicator
 		Symptoms            []string
 		Phases              []PhaseIndicator
@@ -352,7 +353,7 @@ func Fingerprint() string {
 	}
 	var set []described
 	for _, s := range All() {
-		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.Indicators, s.Symptoms, s.Phases, s.ErrorClasses, s.InWindow, s.Ceiling, s.CeilingReason, s.Principal, s.RequiresAll})
+		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.LeadsTo, s.Indicators, s.Symptoms, s.Phases, s.ErrorClasses, s.InWindow, s.Ceiling, s.CeilingReason, s.Principal, s.RequiresAll})
 	}
 	// The classifier table's fields are unexported, which JSON would skip.
 	type keywords struct {

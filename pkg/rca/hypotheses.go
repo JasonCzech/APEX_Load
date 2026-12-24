@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -979,7 +980,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		return slices.ContainsFunc(h.Symptoms, func(id string) bool { return breached[id] })
 	}
 	for _, h := range merged {
-		finishHypothesis(h)
+		h.tidy()
 		hypotheses = append(hypotheses, *h)
 	}
 	sort.SliceStable(hypotheses, func(i, j int) bool {
@@ -1003,10 +1004,25 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		}
 		return a.ID < b.ID
 	})
-	hypotheses = rankDeeperFirst(hypotheses, walker)
+	// Which of them are one, and which follow from another.
+	linker := newChainLinker(anomalies, byID, graph, states)
+	hypotheses, taken := linker.cluster(hypotheses)
+	linker.link(hypotheses[:min(len(hypotheses), MaxHypotheses)])
+	limitations = append(limitations, linker.limitations()...)
+	for i := range verdicts {
+		for j := range verdicts[i].Signatures {
+			v := &verdicts[i].Signatures[j]
+			v.HypothesisID = cmp.Or(taken[v.HypothesisID], v.HypothesisID)
+		}
+	}
+	hypotheses = rankConsequences(rankDeeperFirst(hypotheses, walker))
+	dropRelated(hypotheses)
+	for i := range hypotheses {
+		hypotheses[i].sayBreadth()
+	}
 	if len(hypotheses) > MaxHypotheses {
 		limitations = append(limitations, Limitation{Code: LimitationHypothesesTruncated, Detail: fmt.Sprintf("kept the %d best ranked of %d hypotheses", MaxHypotheses, len(hypotheses))})
-		hypotheses = hypotheses[:MaxHypotheses]
+		hypotheses = keepHypotheses(hypotheses, MaxHypotheses)
 	}
 	for i := range hypotheses {
 		hypotheses[i].Rank = i + 1
@@ -1261,9 +1277,10 @@ func rankDeeperFirst(hypotheses []Hypothesis, walker graphWalker) []Hypothesis {
 		}
 		var above, below []Hypothesis
 		var names []string
+		behindIt := ""
 		for j, h := range hypotheses {
 			if j != i && deeper(h) {
-				names = append(names, h.Signature)
+				names, behindIt = append(names, h.Signature), cmp.Or(behindIt, h.ID)
 			}
 			switch {
 			case j <= i:
@@ -1277,6 +1294,7 @@ func rankDeeperFirst(hypotheses []Hypothesis, walker graphWalker) []Hypothesis {
 			continue
 		}
 		named := hypotheses[i]
+		named.behind = behindIt
 		named.ConfidenceReasons = append(slices.Clone(named.ConfidenceReasons), ReasonCauseBehind+strings.Join(uniqueSorted(names), ", "))
 		hypotheses = slices.Concat(hypotheses[:i], above, []Hypothesis{named}, below)
 		i += len(above)
@@ -1339,34 +1357,37 @@ func confidenceOrder(c string) int {
 // seen both over time and against the baseline, is one hypothesis, as
 // strong as its strongest instance.
 func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.Result) string {
-	support := make([]string, 0, len(r.Supporting))
+	var support, connected []string
+	add := func(series string, isConnected bool) {
+		support = append(support, series)
+		if isConnected {
+			connected = append(connected, series)
+		}
+	}
 	for _, o := range r.Supporting {
-		support = append(support, o.Series)
+		add(o.Series, o.Connected)
 	}
 	if len(support) == 0 {
 		for _, state := range r.States {
-			support = append(support, state.Series)
+			add(state.Series, state.Connected)
 		}
 	}
-	support = uniqueSorted(support)
-	key := h.Signature + "\x00" + strings.Join(support, "\x00")
+	support, connected = uniqueSorted(support), uniqueSorted(connected)
+	identity := []string{h.Signature, strings.Join(support, ",")}
+	h.decisive = support
+	if len(connected) > 0 && len(connected) < len(support) {
+		// The same series, connected to other symptoms otherwise, are another
+		// cause: each of two databases is behind what calls it.
+		identity, h.decisive = append(identity, strings.Join(connected, ",")), connected
+	}
+	key := strings.Join(identity, "\x00")
 	existing := merged[key]
 	if existing == nil {
-		h.ID = stableID("hypothesis", h.Signature, strings.Join(support, ","))
+		h.ID = stableID("hypothesis", identity...)
 		merged[key] = &h
 		return h.ID
 	}
-	existing.Symptoms = append(existing.Symptoms, h.Symptoms...)
-	existing.States = append(existing.States, h.States...)
-	existing.Chain = append(existing.Chain, h.Chain...)
-	existing.Supporting = append(existing.Supporting, h.Supporting...)
-	existing.Contradicting = append(existing.Contradicting, h.Contradicting...)
-	existing.Competing = append(existing.Competing, h.Competing...)
-	existing.Limitations = append(existing.Limitations, h.Limitations...)
-	existing.Nodes = append(existing.Nodes, h.Nodes...)
-	if len(existing.Path) == 0 || h.Score > existing.Score && len(h.Path) > 0 {
-		existing.Path = h.Path
-	}
+	existing.fold(h)
 	if h.Score > existing.Score {
 		existing.Score = h.Score
 	}
@@ -1377,12 +1398,27 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 		existing.earned = h.earned
 	}
 	existing.doubted = existing.doubted && h.doubted
-	existing.adoptShare(h)
 	return existing.ID
 }
 
-// finishHypothesis orders and de-duplicates a merged hypothesis's lists.
-func finishHypothesis(h *Hypothesis) {
+// fold adds what another hypothesis of the signature explains and rests on.
+func (h *Hypothesis) fold(other Hypothesis) {
+	h.Symptoms = append(h.Symptoms, other.Symptoms...)
+	h.States = append(h.States, other.States...)
+	h.Chain = append(h.Chain, other.Chain...)
+	h.Supporting = append(h.Supporting, other.Supporting...)
+	h.Contradicting = append(h.Contradicting, other.Contradicting...)
+	h.Competing = append(h.Competing, other.Competing...)
+	h.Limitations = append(h.Limitations, other.Limitations...)
+	h.Nodes = append(h.Nodes, other.Nodes...)
+	if len(h.Path) == 0 || other.Score > h.Score && len(other.Path) > 0 {
+		h.Path = other.Path
+	}
+	h.adoptShare(other)
+}
+
+// tidy orders and de-duplicates a merged hypothesis's lists.
+func (h *Hypothesis) tidy() {
 	h.Symptoms = uniqueSorted(h.Symptoms)
 	h.States = uniqueSorted(h.States)
 	h.Competing = uniqueSorted(h.Competing)
@@ -1397,6 +1433,10 @@ func finishHypothesis(h *Hypothesis) {
 	h.Chain = uniqueBy(h.Chain, func(c ChainStep) string { return c.From + "\x00" + c.To })
 	h.Supporting = uniqueBy(h.Supporting, func(e EvidenceRef) string { return e.ID })
 	h.Contradicting = uniqueBy(h.Contradicting, func(e EvidenceRef) string { return e.ID })
+}
+
+// sayBreadth adds how much the hypothesis explains, and how many others do too.
+func (h *Hypothesis) sayBreadth() {
 	if len(h.Symptoms) > 1 {
 		h.ConfidenceReasons = append(h.ConfidenceReasons, fmt.Sprintf("the same evidence explains %d symptoms", len(h.Symptoms)))
 	}

@@ -54,6 +54,9 @@ import {
   sameRcaWindow,
   type RcaWindow,
   rcaRelationText,
+  rcaHypothesisRelations,
+  rcaFaultLines,
+  rcaUnexplainedLabels,
   rcaTemporalText,
 } from './rcaModel'
 import { useRcaPhases } from './useRcaPhases'
@@ -193,6 +196,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
           : <button type="button" className="btn btn-sm btn-secondary" onClick={onInvestigate}>Investigate</button>}
       </div>
       <p><strong>Explains:</strong> {rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded'}</p>
+      {rcaHypothesisRelations(hypothesis, assessment).map(line => <p key={line}><strong>Related causes:</strong> {line}</p>)}
       {hypothesis.explains_pct != null && <p><strong>Added time:</strong> {rcaAddedTimeText(hypothesis)}</p>}
       {path && <p><strong>Path:</strong> {path}</p>}
       {chain.length > 0 && <ul className="rca-chain" aria-label="Evidence chain">{chain.map(line => <li key={line.key}>{line.text}</li>)}</ul>}
@@ -394,6 +398,8 @@ export default function RootCausePanel({ testId, model, report, history, history
   const assessment = response?.assessment
   const pinned = response?.analysis_id ? { analysis: response.analysis_id, rev: response.revision ? String(response.revision) : undefined } : {}
   const selected = assessment?.hypotheses.find(h => h.id === route.hypothesis)
+  const faults = assessment ? rcaFaultLines(assessment) : []
+  const unexplained = assessment ? rcaUnexplainedLabels(assessment) : []
   const window = parseRcaWindow(route.window)
   const pending = response?.state === 'queued' || response?.state === 'running'
   // The newest analysis may be queued or running (an automatic one, say)
@@ -484,6 +490,8 @@ export default function RootCausePanel({ testId, model, report, history, history
           : <ol className="rca-hypotheses">{assessment.hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} selected={h.id === selected?.id} actions={hypothesisActions}
               onReviewMapping={projectId && analysisEnabled ? opportunity => setMappings({ open: true, linked: rcaLinkedCandidate(opportunity, testId, response) }) : undefined}
               onInvestigate={() => investigate(h)} onClose={() => onRouteChange({ ...pinned, hypothesis: undefined, window: undefined })} />)}</ol>}
+        {faults.length > 0 && <div><strong>Faults and what follows from them:</strong><ul aria-label="Faults">{faults.map(line => <li key={line}>{line}</li>)}</ul></div>}
+        {unexplained.length > 0 && <p><strong>Not explained:</strong> {unexplained.join('; ')}</p>}
         {route.hypothesis && !selected && <p className="run-report-muted" role="note">The linked hypothesis is not in this analysis.</p>}
         {selected
           ? <RootCauseInvestigation key={selected.id} testId={testId} assessment={assessment} hypothesis={selected} window={window} report={report} history={history} historyLoading={historyLoading}

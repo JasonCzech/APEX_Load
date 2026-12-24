@@ -1520,6 +1520,37 @@ errors, or falling throughput, on a transaction or action series.
   lies behind a slow or failing dependency and explains one of the same
   symptoms then ranks just above that dependency's own hypothesis, because it
   says why the dependency slowed. The best 100 are kept.
+- **What is one cause.** A symptom's connected evidence identifies its cause, so
+  two databases that wait behind different transactions are two hypotheses.
+  Hypotheses of one signature that overlap in time and share at least half of
+  their series (of all that either has, `ClusterOverlap`) are one: the best
+  ranked stays, takes in what the others explain, and lists them as `variants`.
+- **What follows from what.** A signature declares those it leads to:
+  `database_wait` to `pool_exhaustion` to `retries`, `rebalance` to
+  `consumer_lag`, `kv_cache_saturation` and `gpu_compute_saturation` to
+  `inference_queueing`, and `garbage_collection` to `resource_pressure`. A
+  hypothesis follows from another (`secondary_to`) when its signature is one of
+  those, they explain a symptom in common, and before each of its changes began
+  a change behind the other, on the same thing or on one that lies behind or in
+  front of it in the graph. Which came first is read from the onsets, or from
+  the lag through the run where those do not say. The earlier one must still
+  have been under way, or have begun at most 5 minutes before, and its evidence
+  must earn no less confidence. Only the graph's direction counts: two things on
+  one host are not related by that. A `leads_to` step in the chain shows the two
+  changes. The hypothesis keeps its confidence, has its score halved
+  (`SecondaryFactor`), and ranks directly after the one it follows from.
+  When the order, or how the two are related, is not settled, or the earlier
+  one's evidence is the weaker, `possible_upstream` names it and nothing else
+  changes. Resources that stayed near a limit have no onset, so they never
+  settle an order. A chain has at most 4 links; what lies further is a fault of
+  its own (`chain_truncated`).
+- **Faults.** `faults` groups the hypotheses: a `root` that follows from none,
+  its `members` and the `symptoms` they explain. A slow or failing dependency's
+  hypothesis belongs to the fault of the best ranked cause found behind it.
+  Several faults that explain one symptom compete, and a hypothesis's
+  `competing` leaves out its own fault's members. `unexplained_symptoms` are the
+  breached targets and then the anomalies no hypothesis explains, the largest
+  first, at most 100 (`unexplained_symptoms_truncated`).
 - **Share of the added time.** `explains_pct` is how much of the time added to
   `explains_symptom` ([attribution](#root-cause-onset-detection)) was spent in
   calls to the dependencies the hypothesis is about (`explains_where`), in the
@@ -1594,11 +1625,14 @@ request, such as connect, has no series and is `not_judged` too.
 
 The engine is calibrated and judged on a labelled corpus in
 `docs/qa/rca-eval/README.md` (WP3.9). Each trial names its run,
-fault class, fault window and the signature that should rank first; healthy
+fault class, fault window and the signature that should rank first, or several
+(`expected_signatures`), each a `root` or a `consequence`; healthy
 controls name none. A trial's seed fixes its split: 30% calibrate, 70% are
 held out, decided by the seed's hash before any tuning (`rca.EvalSplit`).
 `apexctl rca eval --corpus DIR` scores a split's assessments. It reports
-top-1 and top-3 recovery, unsupported high-confidence conclusions, false
+top-1 and top-3 recovery of the roots (all of `n` within the first `n` + 2,
+unless the trial takes `any`; a consequence is neither a hit nor a wrong
+conclusion), unsupported high-confidence conclusions, false
 attribution on controls, abstention, per-class recall and onset error, each
 rate with a Wilson 95% interval. It also checks the release bars (top-1
 ≥ 80%, top-3 ≥ 90%, no unsupported high-confidence conclusion, false
@@ -1654,11 +1688,11 @@ returning v1.
   source lists, validity windows,
   spikes, the state evidence and the changes since the baseline no hypothesis rests on, load responses and capacity results, browser baseline results, the components and then the smallest of the attributions, mapping opportunities
   (smallest gain first), the graph's unused and weakest edges and uncited
-  nodes, the smallest step contributions (folded into their anomaly's
+  nodes, unexplained symptoms, the smallest step contributions (folded into their anomaly's
   remainder), the kinds of failure that rose least, anomalies no hypothesis cites
   that breached no target (recurring bursts first), the breached targets beyond the first five without a
   change and the first of each change, the other uncited anomalies, then the
-  lowest-ranked hypotheses, and last what breached targets are left without a
+  lowest-ranked hypotheses and their place in the faults, and last what breached targets are left without a
   change. A kept hypothesis's anomalies, state evidence and nodes stay. The cut is
   listed as `assessment_trimmed`. The 256 KiB bundle is cut the same way
   before its evidence and SLA details.

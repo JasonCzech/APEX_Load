@@ -46,6 +46,47 @@ func writeRCACorpus(t *testing.T) string {
 	return dir
 }
 
+func TestRCAEvalReadsSeveralExpectedSignatures(t *testing.T) {
+	corpus := writeRCACorpus(t)
+	path := filepath.Join(corpus, "manifest.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	several := strings.Replace(string(raw), `"expected_signature":"resource_pressure"`,
+		`"expected_signatures":[{"signature":"garbage_collection","role":"root"},{"signature":"resource_pressure","role":"consequence"}]`, 1)
+	for name, tc := range map[string]struct {
+		manifest, want string
+	}{
+		"a consequence is no root and no wrong conclusion": {several, ""},
+		"the first manifest version":                       {strings.Replace(string(raw), rca.EvalManifestSchema, rca.EvalManifestSchemaV1, 1), ""},
+		"which has one signature":                          {strings.Replace(several, rca.EvalManifestSchema, rca.EvalManifestSchemaV1, 1), "expected_signatures"},
+	} {
+		if err := os.WriteFile(path, []byte(tc.manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all"}, &out)
+		if tc.want != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%s: %v", name, err)
+			}
+			continue
+		}
+		var scores rca.EvalScores
+		if err != nil || json.Unmarshal(out.Bytes(), &scores) != nil {
+			t.Fatalf("%s: %v %s", name, err, out.String())
+		}
+		root := 1
+		if tc.manifest == several {
+			root = 0
+		}
+		if scores.Top1.Successes != root || scores.Top1.Total != 1 || scores.UnsupportedHighConfidence.Successes != 0 {
+			t.Fatalf("%s: %+v", name, scores)
+		}
+	}
+}
+
 func TestRCAEvalScoresACorpusDeterministically(t *testing.T) {
 	corpus := writeRCACorpus(t)
 	var first, second bytes.Buffer

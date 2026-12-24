@@ -445,3 +445,74 @@ func TestReportRootCauseTellsTemporalEvidence(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// chainedAssessment is a database wait that filled a pool, and a garbage
+// collection nothing links to them, with one symptom left over.
+func chainedAssessment() *rca.Assessment {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	change := func(id, series string) rca.Anomaly {
+		return rca.Anomaly{ID: id, Series: series, Onset: at, End: at.Add(time.Minute), Effect: 100, Unit: "ms", Scope: rca.ScopeTime}
+	}
+	return &rca.Assessment{
+		Outcome:   rca.OutcomeSupported,
+		Anomalies: []rca.Anomaly{change("slow", "transaction/Checkout/p95_ms"), change("search", "transaction/Search/p95_ms"), change("wait", "monitor/dynatrace/dt/db_wait/1"), change("pool", "monitor/dynatrace/dt/pool/1")},
+		Hypotheses: []rca.Hypothesis{
+			{ID: "h-wait", Signature: "database_wait", Rank: 1, Confidence: rca.ConfidenceHigh, Symptoms: []string{"slow"}, Variants: []rca.HypothesisVariant{{ID: "h-variant"}}},
+			{ID: "h-pool", Signature: "pool_exhaustion", Rank: 2, Confidence: rca.ConfidenceHigh, Symptoms: []string{"slow"}, SecondaryTo: "h-wait",
+				Chain: []rca.ChainStep{{From: "wait", To: "pool", Relation: rca.RelationLeadsTo}}},
+			{ID: "h-gc", Signature: "garbage_collection", Rank: 3, Confidence: rca.ConfidenceLow, Symptoms: []string{"slow"}, PossibleUpstream: []string{"h-wait"}},
+		},
+		Faults:              []rca.Fault{{Root: "h-wait", Members: []string{"h-wait", "h-pool"}, Symptoms: []string{"slow"}}, {Root: "h-gc", Members: []string{"h-gc"}, Symptoms: []string{"slow"}}},
+		UnexplainedSymptoms: []string{"search"},
+	}
+}
+
+func TestReportRootCauseTellsWhatFollowsFromWhat(t *testing.T) {
+	view := reportRootCauseFromV2(chainedAssessment(), nil)
+	wait, pool, gc := rcaSignatureTitle("database_wait"), rcaSignatureTitle("pool_exhaustion"), rcaSignatureTitle("garbage_collection")
+	if !strings.HasSuffix(view.Summary, "It can account for what follows from it: "+pool+".") || !slices.Equal(view.Faults, []string{"#1 " + wait + ", with #2 " + pool, "#3 " + gc}) ||
+		len(view.Unexplained) != 1 || !strings.Contains(view.Unexplained[0], "Search") {
+		t.Fatalf("%q %q %q", view.Summary, view.Faults, view.Unexplained)
+	}
+	if !view.Hypotheses[1].Consequence || view.Hypotheses[1].Relation[0] != "Follows from #1 "+wait || !strings.Contains(view.Hypotheses[1].Chain[0], "came first and can lead to") ||
+		view.Hypotheses[0].Relation[0] != "Includes 1 other finding of this cause on mostly the same evidence" || !strings.HasPrefix(view.Hypotheses[2].Relation[0], "May follow from #1 "+wait) {
+		t.Fatalf("%+v", view.Hypotheses)
+	}
+	var lines []string
+	pdfRootCauseLines(&lines, &view, view.Hypotheses)
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{"  Follows from #1 " + wait, "Fault: #1 " + wait + ", with #2 " + pool, "Not explained: "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+	findings := agentRCAFindings("run", &RunArchiveReport{RootCauseView: &view})
+	if len(findings) != 3 || !strings.HasPrefix(findings[0].Title, "Likely cause #1") || !strings.HasPrefix(findings[1].Title, "Likely consequence #2") {
+		t.Fatalf("%+v", findings)
+	}
+	// Without a chain the faults would only repeat the hypotheses.
+	a := chainedAssessment()
+	a.Hypotheses[1].SecondaryTo = ""
+	a.Faults = []rca.Fault{{Root: "h-wait", Members: []string{"h-wait"}}, {Root: "h-pool", Members: []string{"h-pool"}}}
+	if view := reportRootCauseFromV2(a, nil); view.Faults != nil || strings.Contains(view.Summary, "follows") {
+		t.Fatalf("%q %q", view.Faults, view.Summary)
+	}
+}
+
+func TestRCAFaultsAreTrimmedWithTheirHypotheses(t *testing.T) {
+	a := chainedAssessment()
+	stored := a.Hypotheses
+	if !trimRCAAssessment(a, func() bool { return len(a.Hypotheses) <= 1 }) {
+		t.Fatal("not trimmed")
+	}
+	if len(a.Hypotheses) != 1 || len(a.Faults) != 1 || !slices.Equal(a.Faults[0].Members, []string{"h-wait"}) || len(a.UnexplainedSymptoms) != 0 || len(stored) != 3 || len(stored[2].PossibleUpstream) != 1 {
+		t.Fatalf("%+v %+v %v", a.Hypotheses, a.Faults, a.UnexplainedSymptoms)
+	}
+	// Symptoms whose anomalies went are not named.
+	b := chainedAssessment()
+	b.Hypotheses[0].Chain = []rca.ChainStep{{From: "wait", To: "slow"}}
+	trimRCAAssessment(b, func() bool { return len(b.Anomalies) <= 3 })
+	if len(b.Hypotheses) != 3 || len(b.Faults) != 2 || len(b.UnexplainedSymptoms) != 0 {
+		t.Fatalf("%+v", b)
+	}
+}

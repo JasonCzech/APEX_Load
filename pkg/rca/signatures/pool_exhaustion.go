@@ -8,6 +8,7 @@ var PoolExhaustion = Signature{
 	Indicators:    []Indicator{{KindPool, Increase}},
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"database_wait", "resource_pressure"},
+	LeadsTo:       []string{"retries"},
 	Falsification: "pool usage and pool waits stay within their baselines while the symptom holds",
 	// A client-side pool, SNAT or ephemeral-port exhaustion shows as connect
 	// growth; a server-side pool wait as server time.

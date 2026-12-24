@@ -49,6 +49,8 @@ export function normalizeRcaAssessment(a: RcaAssessment): RcaAssessment {
       limitations: list(h.limitations),
       nodes: list(h.nodes),
     })),
+    faults: list(a.faults),
+    unexplained_symptoms: list(a.unexplained_symptoms),
     coverage: list(a.coverage),
     coverage_guidance: list(a.coverage_guidance).map(g => ({ ...g, missing_kinds: list(g.missing_kinds), suggestions: list(g.suggestions) })),
     verdicts: list(a.verdicts).map(v => ({ ...v, not_applicable: list(v.not_applicable), signatures: list(v.signatures).map(s => ({ ...s, reasons: list(s.reasons), missing: list(s.missing) })) })),
@@ -673,6 +675,39 @@ const RELATION_LABELS: Record<string, string> = {
   precedes_by_lag: 'changed ahead of',
   unordered: 'began at about the same time as',
   load_coincident: 'began with a load step, as did',
+  leads_to: 'came first and can lead to',
+}
+
+const rankedName = (h: RcaHypothesis) => `#${h.rank} ${rcaSignatureLabel(h.signature)}`
+
+// rcaHypothesisRelations says what a hypothesis follows from (Go
+// rcaHypothesisRelations).
+export function rcaHypothesisRelations(h: RcaHypothesis, assessment: RcaAssessment): string[] {
+  const upstream = assessment.hypotheses.find(other => other.id === h.secondary_to)
+  const maybe = assessment.hypotheses.filter(other => h.possible_upstream?.includes(other.id)).map(rankedName)
+  const variants = h.variants?.length ?? 0
+  return [
+    ...(upstream ? [`Follows from ${rankedName(upstream)}`] : []),
+    ...(maybe.length ? [`May follow from ${maybe.join(', ')}, which the evidence does not settle`] : []),
+    ...(variants ? [`Includes ${variants} other finding${variants === 1 ? '' : 's'} of this cause on mostly the same evidence`] : []),
+  ]
+}
+
+// rcaFaultLines lists each fault with what follows from it, or nothing when
+// nothing does (Go rcaFaultLines).
+export function rcaFaultLines(assessment: RcaAssessment): string[] {
+  const faults = assessment.faults ?? []
+  if (!faults.some(f => f.members.length > 1)) return []
+  const names = new Map(assessment.hypotheses.map(h => [h.id, rankedName(h)]))
+  return faults.map(f => {
+    const [root, ...others] = f.members.map(id => names.get(id) ?? id)
+    return others.length ? `${root}, with ${others.join(', ')}` : root
+  })
+}
+
+// rcaUnexplainedLabels names the symptoms no hypothesis explains.
+export function rcaUnexplainedLabels(assessment: RcaAssessment): string[] {
+  return rcaCollapseLabels((assessment.unexplained_symptoms ?? []).map(id => rcaSymptomLabel(assessment, id)))
 }
 
 // rcaRelationText says how a cause began beside its symptom (Go

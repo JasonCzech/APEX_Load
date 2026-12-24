@@ -27,7 +27,7 @@ const rcaTrimKeptTargets = 5
 // load-bearing parts first: the runs refused as a baseline, coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on stayed, the changes since the baseline no hypothesis rests on, signature verdicts,
 // what the load did to each series, capacity results,
 // browser baseline results, what each change's added time was spent on, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
-// the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
+// the symptoms no hypothesis explains, the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
 // whose anomalies and levels go with them, and last what breached targets are left without a change. A kept hypothesis's anomalies and nodes are
 // never cut. It reports whether it cut anything.
 func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
@@ -124,6 +124,9 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 		cited, other := splitCited(a.Graph.Nodes, citedNodes(a), func(n rca.GraphNode) string { return n.ID })
 		halve(len(other), func(n int) { a.Graph.Nodes = append(slices.Clone(cited), other[:n]...) })
 	}
+	// Unexplained symptoms are listed the most telling first, and only name
+	// what is listed elsewhere.
+	halve(len(a.UnexplainedSymptoms), func(n int) { a.UnexplainedSymptoms = a.UnexplainedSymptoms[:n] })
 	// Step contributions go smallest first, into their anomaly's remainder;
 	// the anomalies are copied, as a bundle shares the stored ones.
 	contributions := 0
@@ -159,11 +162,22 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	// Hypotheses are stored best first; each cut frees the anomalies only
 	// the dropped ones cited.
 	for !fits() && len(a.Hypotheses) > 0 {
-		a.Hypotheses, cut = a.Hypotheses[:len(a.Hypotheses)/2], true
+		a.KeepHypotheses(len(a.Hypotheses) / 2)
+		cut = true
 		a.StateEvidence, _ = splitCited(a.StateEvidence, citedStates(a), func(e rca.StateEvidence) string { return e.ID })
 		trimUncitedAnomalies(a, fits, false, &cut)
 	}
 	halve(len(a.StateSymptoms), func(n int) { a.StateSymptoms = a.StateSymptoms[:n] })
+	if cut {
+		listed := map[string]bool{}
+		for _, x := range a.Anomalies {
+			listed[x.ID] = true
+		}
+		for _, s := range a.StateSymptoms {
+			listed[s.Target.ID] = true
+		}
+		a.UnexplainedSymptoms = slices.DeleteFunc(slices.Clone(a.UnexplainedSymptoms), func(id string) bool { return !listed[id] })
+	}
 	return cut
 }
 

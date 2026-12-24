@@ -1,0 +1,358 @@
+package rca
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+)
+
+// chainCause is one series that rose for a while, on one thing.
+type chainCause struct {
+	kind, entity string
+	from, to     time.Duration
+	// unsure is the onset's uncertainty, 10 s when unset.
+	unsure time.Duration
+	labels map[string]string
+	peak   float64
+}
+
+func (c chainCause) id() string { return "monitor/dynatrace/dt/" + c.kind + "/" + c.entity }
+
+// chainWorld is a shop: checkout calls the orders service, which uses the
+// orders database, and search calls the search service, which uses its own.
+// The databases may run on one host.
+func chainWorld(oneHost bool, symptoms map[string]time.Duration, causes []chainCause) ([]Anomaly, []Series, Graph) {
+	input := GraphInput{
+		Calls: []GraphCall{
+			{Transaction: "checkout", Action: "POST /order", DependencyType: "http", Target: "orders.shop.local"},
+			{Transaction: "search", Action: "GET /search", DependencyType: "http", Target: "search.shop.local"},
+		},
+		Mappings: []GraphMapping{
+			{ID: "m1", Revision: 1, Dependency: "http:orders.shop.local", Provider: "dynatrace", EntityID: "ORDERS", Decision: MappingApproved},
+			{ID: "m2", Revision: 1, Dependency: "http:search.shop.local", Provider: "dynatrace", EntityID: "SEARCH", Decision: MappingApproved},
+		},
+		Relations: []GraphRelation{
+			{Provider: "dynatrace", From: "ORDERS", To: "ORDERS-DB", Kind: RelationCalls},
+			{Provider: "dynatrace", From: "SEARCH", To: "SEARCH-DB", Kind: RelationCalls},
+			{Provider: "dynatrace", From: "ORDERS", To: "ORDERS-POD", Kind: RelationContains},
+		},
+	}
+	for _, id := range []string{"ORDERS", "SEARCH", "ORDERS-DB", "SEARCH-DB", "ORDERS-POD", "DB-HOST"} {
+		input.Entities = append(input.Entities, GraphEntity{Provider: "dynatrace", ID: id, Name: id, Type: "SERVICE"})
+	}
+	if oneHost {
+		for _, db := range []string{"ORDERS-DB", "SEARCH-DB"} {
+			input.Relations = append(input.Relations, GraphRelation{Provider: "dynatrace", From: db, To: "DB-HOST", Kind: RelationRunsOn})
+		}
+	}
+	graph, _ := BuildGraph(input, nil)
+	var anomalies []Anomaly
+	var series []Series
+	add := func(id, name string, from, to, unsure time.Duration, peak float64, s Series) {
+		if unsure == 0 {
+			unsure = 10 * time.Second
+		}
+		anomalies = append(anomalies, Anomaly{ID: id, Series: name, Onset: detectStart.Add(from), End: detectStart.Add(to), OnsetUncertainty: unsure, Scope: ScopeTime,
+			Direction: DirectionIncrease, PeakZ: peak, Evidence: []EvidenceRef{{ID: "e-" + id, Kind: "interval"}}})
+		if s.ID = name; !slices.ContainsFunc(series, func(o Series) bool { return o.ID == name }) {
+			series = append(series, s)
+		}
+	}
+	for _, name := range []string{"checkout", "search"} {
+		if at, ok := symptoms[name]; ok {
+			add(name, "transaction/"+name+"/p95_ms", at, at+10*time.Minute, 0, 12, Series{Kind: SeriesLatency})
+		}
+	}
+	for _, c := range causes {
+		s := Series{Kind: SeriesProvider, Measures: c.kind, Nodes: []string{EntityNodeID("dynatrace", c.entity)}}
+		if c.labels != nil {
+			s.Measured = &Measured{Source: "dt", Dimensions: c.labels}
+		}
+		if c.peak == 0 {
+			c.peak = 8
+		}
+		add(c.kind+"@"+c.entity+"@"+c.from.String(), c.id(), c.from, c.to, c.unsure, c.peak, s)
+	}
+	return anomalies, series, graph
+}
+
+func judgeChain(oneHost bool, symptoms map[string]time.Duration, causes ...chainCause) []Hypothesis {
+	anomalies, series, graph := chainWorld(oneHost, symptoms, causes)
+	hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(360), DefaultDetectParams)
+	return hypotheses
+}
+
+const minute = time.Minute
+
+func TestWhatFollowsFromAnotherCause(t *testing.T) {
+	slow := map[string]time.Duration{"checkout": 20 * minute}
+	wait := chainCause{kind: signatures.KindDBWait, entity: "ORDERS-DB", from: 17 * minute, to: 30 * minute}
+	pool := chainCause{kind: signatures.KindPool, entity: "ORDERS", from: 18 * minute, to: 30 * minute}
+	on := func(c chainCause, entity string) chainCause { c.entity = entity; return c }
+	at := func(c chainCause, from time.Duration) chainCause { c.from = from; return c }
+	labelled := func(c chainCause, db string) chainCause {
+		c.entity, c.labels = "DB-HOST", map[string]string{"datname": db}
+		return c
+	}
+	vague := at(pool, 17*minute+20*time.Second)
+	vague.unsure = minute
+	const none, possible, secondary = "none", "possible", "secondary"
+	for name, tc := range map[string]struct {
+		causes []chainCause
+		want   string
+		faults int
+	}{
+		"the lock waits, then the pool of what uses it": {[]chainCause{wait, pool}, secondary, 1},
+		"the pool of one of its pods":                   {[]chainCause{wait, on(pool, "ORDERS-POD")}, secondary, 1},
+		"the database's own pool":                       {[]chainCause{wait, on(pool, "ORDERS-DB")}, secondary, 1},
+		"a pool alone":                                  {[]chainCause{pool}, none, 1},
+		"the pool first":                                {[]chainCause{wait, at(pool, 16*minute)}, none, 2},
+		"too close to order":                            {[]chainCause{wait, vague}, possible, 2},
+		"a pool on something unrelated":                 {[]chainCause{wait, on(pool, "SEARCH")}, none, 2},
+		"another database on the same host":             {[]chainCause{wait, on(pool, "SEARCH-DB")}, none, 2},
+		"two databases one host's labels tell apart":    {[]chainCause{labelled(wait, "orders"), labelled(pool, "audit")}, possible, 2},
+		"one database a host's labels name":             {[]chainCause{labelled(wait, "orders"), labelled(pool, "orders")}, secondary, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hypotheses := judgeChain(true, slow, tc.causes...)
+			cause, effect := hypothesisFor(hypotheses, "database_wait"), hypothesisFor(hypotheses, "pool_exhaustion")
+			if effect == nil {
+				t.Fatalf("%+v", hypotheses)
+			}
+			got := none
+			switch {
+			case effect.SecondaryTo != "":
+				got = secondary
+				if effect.SecondaryTo != cause.ID || effect.Rank != cause.Rank+1 || len(effect.Competing) != 0 || len(cause.Competing) != 0 {
+					t.Fatalf("cause %+v effect %+v", cause, effect)
+				}
+			case len(effect.PossibleUpstream) > 0:
+				got = possible
+			}
+			if faults := faultsOf(hypotheses); got != tc.want || len(faults) != tc.faults {
+				t.Fatalf("%s, want %s; faults %+v", got, tc.want, faults)
+			}
+			alone := hypothesisFor(judgeChain(true, slow, tc.causes[len(tc.causes)-1]), "pool_exhaustion").Score
+			if tc.want == secondary {
+				alone = math.Round(alone*SecondaryFactor*1000) / 1000
+			}
+			if effect.Score != alone {
+				t.Fatalf("score %v, want %v", effect.Score, alone)
+			}
+			if leads := slices.ContainsFunc(effect.Chain, func(s ChainStep) bool { return s.Relation == RelationLeadsTo }); leads != (tc.want == secondary) {
+				t.Fatalf("%+v", effect.Chain)
+			}
+		})
+	}
+}
+
+func TestAChangeWithoutTheCauseIsNotExplainedAway(t *testing.T) {
+	// The pool filled twice; only the second time did the database wait first.
+	hypotheses := judgeChain(true, map[string]time.Duration{"checkout": 40 * minute, "search": 11 * minute},
+		chainCause{kind: signatures.KindPool, entity: "ORDERS", from: 10 * minute, to: 15 * minute},
+		chainCause{kind: signatures.KindDBWait, entity: "ORDERS-DB", from: 37 * minute, to: 50 * minute},
+		chainCause{kind: signatures.KindPool, entity: "ORDERS", from: 38 * minute, to: 50 * minute})
+	for _, h := range hypotheses {
+		if h.Signature == "pool_exhaustion" && slices.Contains(h.Symptoms, "search") && h.SecondaryTo != "" {
+			t.Fatalf("%+v", h)
+		}
+	}
+}
+
+func TestAWeakerCauseExplainsNothingAway(t *testing.T) {
+	anomalies, series, graph := chainWorld(true, map[string]time.Duration{"checkout": 20 * minute}, []chainCause{
+		{kind: signatures.KindDBWait, entity: "ORDERS-DB", from: 17 * minute, to: 30 * minute},
+		{kind: signatures.KindPool, entity: "ORDERS", from: 18 * minute, to: 30 * minute}})
+	for i := range anomalies {
+		// Its surges keep coming back, so it is low confidence.
+		anomalies[i].Recurring = anomalies[i].Series == series[1].ID
+	}
+	hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(360), DefaultDetectParams)
+	wait, pool := hypothesisFor(hypotheses, "database_wait"), hypothesisFor(hypotheses, "pool_exhaustion")
+	if wait.Confidence == ConfidenceHigh || pool.Rank != 1 || pool.SecondaryTo != "" || !slices.Equal(pool.PossibleUpstream, []string{wait.ID}) {
+		t.Fatalf("wait %+v pool %+v", wait, pool)
+	}
+}
+
+func TestChainsReachThroughSeveralCauses(t *testing.T) {
+	hypotheses := judgeChain(true, map[string]time.Duration{"checkout": 20 * minute},
+		chainCause{kind: signatures.KindRetries, entity: "ORDERS", from: 19 * minute, to: 30 * minute, peak: 20},
+		chainCause{kind: signatures.KindPool, entity: "ORDERS", from: 18 * minute, to: 30 * minute},
+		chainCause{kind: signatures.KindDBWait, entity: "ORDERS-DB", from: 17 * minute, to: 30 * minute},
+		chainCause{kind: signatures.KindGC, entity: "ORDERS", from: 16 * minute, to: 30 * minute})
+	faults := faultsOf(hypotheses)
+	wait, pool, retries := hypothesisFor(hypotheses, "database_wait"), hypothesisFor(hypotheses, "pool_exhaustion"), hypothesisFor(hypotheses, "retries")
+	at := slices.IndexFunc(faults, func(f Fault) bool { return f.Root == wait.ID })
+	if len(faults) != 2 || at < 0 || !slices.Equal(faults[at].Members, []string{wait.ID, pool.ID, retries.ID}) || !slices.Equal(faults[at].Symptoms, []string{"checkout"}) {
+		t.Fatalf("%+v", faults)
+	}
+	if !slices.Equal(retries.Competing, []string{"garbage_collection"}) {
+		t.Fatalf("%+v", retries.Competing)
+	}
+}
+
+func TestTwoUnrelatedFaults(t *testing.T) {
+	// One signature for two databases, each behind its own transaction: neither
+	// takes the other in, though each is also seen, unconnected, beside both.
+	hypotheses := judgeChain(false, map[string]time.Duration{"checkout": 20 * minute, "search": 21 * minute},
+		chainCause{kind: signatures.KindDBWait, entity: "ORDERS-DB", from: 17 * minute, to: 30 * minute},
+		chainCause{kind: signatures.KindDBWait, entity: "SEARCH-DB", from: 18 * minute, to: 30 * minute})
+	faults := faultsOf(hypotheses)
+	if len(faults) != 2 || len(faults[0].Symptoms) != 1 || len(faults[1].Symptoms) != 1 || faults[0].Symptoms[0] == faults[1].Symptoms[0] || faults[0].Root == faults[1].Root {
+		t.Fatalf("%+v of %+v", faults, hypotheses)
+	}
+}
+
+func TestClusters(t *testing.T) {
+	changes := map[string]Anomaly{}
+	of := func(id, signature string, from time.Duration, series ...string) Hypothesis {
+		h := Hypothesis{ID: id, Signature: signature, Symptoms: []string{"s-" + id}, Confidence: ConfidenceMedium, decisive: series}
+		for _, s := range series {
+			a := Anomaly{ID: fmt.Sprint(id, s, len(changes)), Series: s, Onset: detectStart.Add(from), End: detectStart.Add(from + 5*minute)}
+			changes[a.ID] = a
+			h.Chain = append(h.Chain, ChainStep{From: a.ID, To: h.Symptoms[0]})
+		}
+		return h
+	}
+	for name, tc := range map[string]struct {
+		in   []Hypothesis
+		want [][]string
+	}{
+		"half in common":       {[]Hypothesis{of("a", "retries", 0, "x", "y"), of("b", "retries", 0, "x")}, [][]string{{"a", "b"}}},
+		"less than half":       {[]Hypothesis{of("a", "retries", 0, "x", "y"), of("b", "retries", 0, "y", "z")}, [][]string{{"a"}, {"b"}}},
+		"nothing in common":    {[]Hypothesis{of("a", "retries", 0, "x"), of("b", "retries", 0, "y")}, [][]string{{"a"}, {"b"}}},
+		"at another time":      {[]Hypothesis{of("a", "retries", 0, "x", "y"), of("b", "retries", 20*minute, "x")}, [][]string{{"a"}, {"b"}}},
+		"another signature":    {[]Hypothesis{of("a", "retries", 0, "x"), of("b", "database_wait", 0, "x")}, [][]string{{"a"}, {"b"}}},
+		"with every member":    {[]Hypothesis{of("a", "retries", 0, "x", "y"), of("b", "retries", 0, "x"), of("c", "retries", 0, "y")}, [][]string{{"a", "b"}, {"c"}}},
+		"the second one it is": {[]Hypothesis{of("a", "retries", 0, "x"), of("b", "retries", 0, "y", "z"), of("c", "retries", 0, "z")}, [][]string{{"a"}, {"b", "c"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kept, into := (&chainLinker{changes: changes}).cluster(tc.in)
+			var got [][]string
+			for _, h := range kept {
+				ids := []string{h.ID}
+				for _, v := range h.Variants {
+					ids = append(ids, v.ID)
+					if into[v.ID] != h.ID || !slices.Contains(h.Symptoms, v.Symptoms[0]) {
+						t.Fatalf("%+v %v", h, into)
+					}
+				}
+				got = append(got, ids)
+			}
+			if !slices.EqualFunc(got, tc.want, slices.Equal) {
+				t.Fatalf("%v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLongChainsAreCut(t *testing.T) {
+	anomalies, series, graph := chainWorld(true, nil, []chainCause{{kind: signatures.KindPool, entity: "ORDERS", from: 0, to: 60 * minute}})
+	byID := map[string]Series{series[0].ID: series[0]}
+	l := newChainLinker(anomalies, byID, graph, runStates{})
+	var hypotheses []Hypothesis
+	l.leads = map[string][]string{}
+	names := []string{"a", "b", "c", "d", "e", "f", "g"}
+	for i, name := range names {
+		a := Anomaly{ID: name, Series: series[0].ID, Onset: detectStart.Add(time.Duration(i) * minute), End: detectStart.Add(60 * minute)}
+		l.changes[name] = a
+		hypotheses = append(hypotheses, Hypothesis{ID: name, Signature: name, Symptoms: []string{"s"}, Score: 1, decisive: []string{a.Series}, Chain: []ChainStep{{From: name, To: "s"}}})
+		if i > 0 {
+			l.leads[names[i-1]] = []string{name}
+		}
+	}
+	slices.Reverse(hypotheses)
+	l.link(hypotheses)
+	faults := faultsOf(rankConsequences(hypotheses))
+	f := hypotheses[1]
+	if len(faults) != 2 || len(faults[0].Members)+len(faults[1].Members) != 7 || f.SecondaryTo != "" || !slices.Equal(f.PossibleUpstream, []string{"e"}) || len(f.Chain) != 1 || f.Score != 1 ||
+		hypotheses[0].SecondaryTo != "f" || !hasLimitation(l.limitations(), LimitationChainTruncated) {
+		t.Fatalf("%+v of %+v", faults, hypotheses)
+	}
+}
+
+func TestLeadsToIsAcyclic(t *testing.T) {
+	leads := map[string][]string{}
+	for _, sig := range signatures.All() {
+		leads[sig.Name] = sig.LeadsTo
+	}
+	var visit func(name string, above []string)
+	visit = func(name string, above []string) {
+		if slices.Contains(above, name) {
+			t.Fatalf("%v leads back to %s", above, name)
+		}
+		next, known := leads[name]
+		if !known {
+			t.Fatalf("%v leads to an unknown signature %q", above, name)
+		}
+		for _, to := range next {
+			visit(to, append(slices.Clone(above), name))
+		}
+	}
+	for name := range leads {
+		visit(name, nil)
+	}
+}
+
+func TestKeepHypothesesKeepsFaultsWhole(t *testing.T) {
+	stored := []Hypothesis{{ID: "a", Symptoms: []string{"1"}}, {ID: "b", SecondaryTo: "a", Symptoms: []string{"2"}, PossibleUpstream: []string{"c"}}, {ID: "c", Symptoms: []string{"3"}}}
+	a := Assessment{Hypotheses: stored, Faults: faultsOf(stored)}
+	a.KeepHypotheses(2)
+	if len(a.Hypotheses) != 2 || len(a.Faults) != 1 || !slices.Equal(a.Faults[0].Symptoms, []string{"1", "2"}) || len(a.Hypotheses[1].PossibleUpstream) != 0 || len(stored[1].PossibleUpstream) != 1 {
+		t.Fatalf("%+v %+v", a, stored)
+	}
+	a.KeepHypotheses(1)
+	if len(a.Faults) != 1 || !slices.Equal(a.Faults[0].Members, []string{"a"}) || !slices.Equal(a.Faults[0].Symptoms, []string{"1"}) {
+		t.Fatalf("%+v", a.Faults)
+	}
+}
+
+func TestUnexplainedSymptomsAreListed(t *testing.T) {
+	a := Assessment{
+		Anomalies: []Anomaly{
+			{ID: "small", Series: "transaction/a/p95_ms", Direction: DirectionIncrease, PeakZ: 4, Scope: ScopeTime, Onset: detectStart, End: detectStart.Add(minute)},
+			{ID: "large", Series: "transaction/b/p95_ms", Direction: DirectionIncrease, PeakZ: 9, Scope: ScopeTime, Onset: detectStart, End: detectStart.Add(minute)},
+			{ID: "explained", Series: "transaction/c/p95_ms", Direction: DirectionIncrease, PeakZ: 9, Scope: ScopeTime, Onset: detectStart, End: detectStart.Add(minute)},
+			{ID: "again", Series: "transaction/c/p95_ms", Direction: DirectionIncrease, PeakZ: 9, Scope: ScopeLoad, Onset: detectStart, End: detectStart.Add(minute)},
+			{ID: "faster", Series: "transaction/a/p95_ms", Direction: DirectionDecrease, PeakZ: -9, Scope: ScopeTime, Onset: detectStart, End: detectStart.Add(minute)},
+		},
+		StateSymptoms: []StateSymptom{{Target: Target{ID: "target"}}},
+		Hypotheses:    []Hypothesis{{ID: "h", Symptoms: []string{"explained"}}},
+	}
+	var series []Series
+	for _, name := range []string{"a", "b", "c"} {
+		series = append(series, Series{ID: "transaction/" + name + "/p95_ms", Kind: SeriesLatency})
+	}
+	a.describeFaults(series)
+	if !slices.Equal(a.UnexplainedSymptoms, []string{"target", "large", "small"}) || len(a.Faults) != 1 {
+		t.Fatalf("%v %+v", a.UnexplainedSymptoms, a.Faults)
+	}
+}
+
+func TestLagOrdersTwoCauses(t *testing.T) {
+	_, _, graph := hypothesisFixture(10*time.Minute, 0, true)
+	for name, tc := range map[string]struct {
+		lag  time.Duration
+		want bool
+	}{"ahead by 40 s": {40 * time.Second, true}, "together": {0, false}, "behind by 40 s": {-40 * time.Second, false}} {
+		cause, effect, series, levels := temporalFixture{lag: tc.lag, bucket: time.Minute, noise: 1, driver: 4}.build(1)
+		byID := map[string]Series{}
+		for _, s := range series {
+			// Both are causes on one service, as a wait and a pool are.
+			s.Kind, s.Nodes = SeriesProvider, []string{EntityNodeID("dynatrace", "SERVICE-1")}
+			byID[s.ID] = s
+		}
+		if onsetOrder(cause, effect) != signatures.Unordered {
+			t.Fatalf("%s: the onsets say", name)
+		}
+		linker := newChainLinker([]Anomaly{cause, effect}, byID, graph, runStates{temporal: newTemporalJudge([]Anomaly{cause, effect}, series, levels, nil)})
+		steps, all := linker.follows([]evidencePiece{{cause.Series, &cause, cause.Onset, cause.End}}, []evidencePiece{{effect.Series, &effect, effect.Onset, effect.End}})
+		if all != tc.want || steps == nil || tc.want && (len(steps) != 1 || steps[0].Temporal == nil || steps[0].Relation != RelationLeadsTo) {
+			t.Fatalf("%s: %+v %v", name, steps, all)
+		}
+	}
+}

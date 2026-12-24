@@ -10,6 +10,9 @@ import {
   rcaAttributionLines,
   rcaContributionText,
   rcaBreachedTargets,
+  rcaFaultLines,
+  rcaHypothesisRelations,
+  rcaUnexplainedLabels,
   rcaErrorDetails,
   rcaNothingChanged,
   rcaSymptomLabel,
@@ -73,7 +76,7 @@ function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis): 
     `#${hypothesis.rank}`,
     rcaSignatureLabel(hypothesis.signature),
     rcaConfidenceLabel(hypothesis.confidence),
-    rcaCollapseLabels(hypothesis.symptoms.map(id => rcaSymptomLabel(assessment, id))).join('; ') || 'No symptom recorded',
+    [rcaCollapseLabels(hypothesis.symptoms.map(id => rcaSymptomLabel(assessment, id))).join('; ') || 'No symptom recorded', ...rcaHypothesisRelations(hypothesis, assessment)].join('. '),
     rcaAddedTimeText(hypothesis) || 'Not known',
     rcaPathText(assessment, hypothesis),
     hypothesis.falsification || 'No falsification check is defined for this signature.',
@@ -148,6 +151,10 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     (assessment.changes || []).map(change => [rcaRunChangeText(change, true)]),
     { caption: 'Changed since the baseline' },
   )
+  const faults = rcaFaultLines(assessment)
+  if (faults.length) notes.push(`Faults and what follows from them: ${faults.join('; ')}.`)
+  const unexplained = rcaUnexplainedLabels(assessment)
+  if (unexplained.length) notes.push(`Not explained: ${unexplained.join('; ')}.`)
   const chosen = rcaBaselineSelectionText(assessment.baseline_selection)
   if (chosen) notes.push(chosen)
   const contributions = snapshotTable(

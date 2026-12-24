@@ -8106,6 +8106,7 @@ export interface operations {
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "evidence"?: Array<string>;
@@ -8116,6 +8117,7 @@ export interface operations {
                 "path"?: Array<string>;
                 "rank"?: number;
                 "reasons"?: Array<string>;
+                "relation"?: Array<string>;
                 "severity"?: string;
                 "title"?: string;
               }) | null;
@@ -8184,11 +8186,13 @@ export interface operations {
                 "details"?: Array<string>;
                 "hypotheses"?: Array<number>;
               }>;
+              "faults"?: Array<string>;
               "hypotheses"?: Array<{
                 "added_time"?: string;
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "evidence"?: Array<string>;
@@ -8199,6 +8203,7 @@ export interface operations {
                 "path"?: Array<string>;
                 "rank"?: number;
                 "reasons"?: Array<string>;
+                "relation"?: Array<string>;
                 "severity"?: string;
                 "title"?: string;
               }>;
@@ -8216,6 +8221,7 @@ export interface operations {
                 "status"?: string;
                 "target"?: string;
               }>;
+              "unexplained"?: Array<string>;
               "validity"?: string;
               "validity_reasons"?: Array<string>;
             }) | null;
@@ -36649,6 +36655,11 @@ export interface operations {
                 }>;
                 "status": string;
               };
+              "faults"?: Array<{
+                "members": Array<string>;
+                "root": string;
+                "symptoms": Array<string>;
+              }>;
               "graph": {
                 "aliases"?: Record<string, string>;
                 "cycles": Array<Array<string>>;
@@ -36694,12 +36705,15 @@ export interface operations {
                 "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
+                "possible_upstream"?: Array<string>;
                 "rank": number;
                 "score": number;
+                "secondary_to"?: string;
                 "signature": string;
                 "states"?: Array<string>;
                 "supporting": Array<Record<string, unknown>>;
                 "symptoms": Array<string>;
+                "variants"?: Array<Record<string, unknown>>;
               }>;
               "inputs": {
                 "archive": string;
@@ -36805,6 +36819,7 @@ export interface operations {
                   "unit"?: string;
                 };
               }>;
+              "unexplained_symptoms"?: Array<string>;
               "validity": {
                 "anomalies": Array<{
                   "end": string;
@@ -95140,6 +95155,11 @@ export interface operations {
                 }>;
                 "status": string;
               };
+              "faults"?: Array<{
+                "members": Array<string>;
+                "root": string;
+                "symptoms": Array<string>;
+              }>;
               "graph": {
                 "aliases"?: Record<string, string>;
                 "cycles": Array<Array<string>>;
@@ -95185,12 +95205,15 @@ export interface operations {
                 "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
+                "possible_upstream"?: Array<string>;
                 "rank": number;
                 "score": number;
+                "secondary_to"?: string;
                 "signature": string;
                 "states"?: Array<string>;
                 "supporting": Array<Record<string, unknown>>;
                 "symptoms": Array<string>;
+                "variants"?: Array<Record<string, unknown>>;
               }>;
               "inputs": {
                 "archive": string;
@@ -95296,6 +95319,7 @@ export interface operations {
                   "unit"?: string;
                 };
               }>;
+              "unexplained_symptoms"?: Array<string>;
               "validity": {
                 "anomalies": Array<{
                   "end": string;
@@ -95806,6 +95830,11 @@ export interface operations {
                 }>;
                 "status": string;
               };
+              "faults"?: Array<{
+                "members": Array<string>;
+                "root": string;
+                "symptoms": Array<string>;
+              }>;
               "graph": {
                 "aliases"?: Record<string, string>;
                 "cycles": Array<Array<string>>;
@@ -95851,12 +95880,15 @@ export interface operations {
                 "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
+                "possible_upstream"?: Array<string>;
                 "rank": number;
                 "score": number;
+                "secondary_to"?: string;
                 "signature": string;
                 "states"?: Array<string>;
                 "supporting": Array<Record<string, unknown>>;
                 "symptoms": Array<string>;
+                "variants"?: Array<Record<string, unknown>>;
               }>;
               "inputs": {
                 "archive": string;
@@ -95962,6 +95994,7 @@ export interface operations {
                   "unit"?: string;
                 };
               }>;
+              "unexplained_symptoms"?: Array<string>;
               "validity": {
                 "anomalies": Array<{
                   "end": string;
@@ -96484,6 +96517,11 @@ export interface operations {
                 }>;
                 "status": string;
               };
+              "faults"?: Array<{
+                "members": Array<string>;
+                "root": string;
+                "symptoms": Array<string>;
+              }>;
               "graph": {
                 "aliases"?: Record<string, string>;
                 "cycles": Array<Array<string>>;
@@ -96529,12 +96567,15 @@ export interface operations {
                 "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
+                "possible_upstream"?: Array<string>;
                 "rank": number;
                 "score": number;
+                "secondary_to"?: string;
                 "signature": string;
                 "states"?: Array<string>;
                 "supporting": Array<Record<string, unknown>>;
                 "symptoms": Array<string>;
+                "variants"?: Array<Record<string, unknown>>;
               }>;
               "inputs": {
                 "archive": string;
@@ -96640,6 +96681,7 @@ export interface operations {
                   "unit"?: string;
                 };
               }>;
+              "unexplained_symptoms"?: Array<string>;
               "validity": {
                 "anomalies": Array<{
                   "end": string;
@@ -113109,6 +113151,7 @@ export interface operations {
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "evidence"?: Array<string>;
@@ -113119,6 +113162,7 @@ export interface operations {
                 "path"?: Array<string>;
                 "rank": number;
                 "reasons"?: Array<string>;
+                "relation"?: Array<string>;
                 "severity"?: string;
                 "title": string;
               }) | null;
@@ -113191,11 +113235,13 @@ export interface operations {
                 "details": Array<string>;
                 "hypotheses"?: Array<number>;
               }>;
+              "faults"?: Array<string>;
               "hypotheses": Array<{
                 "added_time"?: string;
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "evidence"?: Array<string>;
@@ -113206,6 +113252,7 @@ export interface operations {
                 "path"?: Array<string>;
                 "rank": number;
                 "reasons"?: Array<string>;
+                "relation"?: Array<string>;
                 "severity"?: string;
                 "title": string;
               }>;
@@ -113223,6 +113270,7 @@ export interface operations {
                 "status": string;
                 "target": string;
               }>;
+              "unexplained"?: Array<string>;
               "validity"?: string;
               "validity_reasons"?: Array<string>;
             }) | null;

@@ -8,6 +8,7 @@ var KVCacheSaturation = Signature{
 	Indicators:    []Indicator{{KindKVCache, Increase}, {KindPreemption, Increase}},
 	Symptoms:      symptomsOfInference,
 	Competing:     []string{"gpu_compute_saturation", "inference_queueing", "resource_pressure"},
+	LeadsTo:       []string{"inference_queueing"},
 	Falsification: "KV-cache usage and sequence preemptions on the inference engine stay within their baselines through the window",
 }
 
@@ -19,6 +20,7 @@ var GPUComputeSaturation = Signature{
 	Indicators:    []Indicator{{KindGPUCompute, Increase}},
 	Symptoms:      symptomsOfInference,
 	Competing:     []string{"kv_cache_saturation", "inference_queueing", "resource_pressure"},
+	LeadsTo:       []string{"inference_queueing"},
 	Falsification: "GPU compute and memory-bandwidth utilization on the inference hosts stay within their baselines through the window",
 }
 

@@ -16,8 +16,10 @@ import (
 
 // Evaluation contracts.
 const (
-	EvalManifestSchema = "apexload.rca_eval_manifest.v1"
-	EvalScoresSchema   = "apexload.rca_eval_scores.v1"
+	EvalManifestSchema = "apexload.rca_eval_manifest.v2"
+	// EvalManifestSchemaV1 is still read: its trials expect one signature.
+	EvalManifestSchemaV1 = "apexload.rca_eval_manifest.v1"
+	EvalScoresSchema     = "apexload.rca_eval_scores.v1"
 )
 
 // Evaluation splits. A trial's split is fixed by its seed before any
@@ -55,6 +57,30 @@ const (
 	OnsetTolerance = time.Minute
 )
 
+// Roles of an expected signature: what was injected, and what that is known to
+// bring about.
+const (
+	EvalRoleRoot        = "root"
+	EvalRoleConsequence = "consequence"
+)
+
+// How many of a trial's roots must be found: every one, for faults injected
+// together, or any, where several signatures are right.
+const (
+	EvalMatchAll = "all"
+	EvalMatchAny = "any"
+)
+
+// EvalSignature is one signature a trial expects.
+type EvalSignature struct {
+	Signature string `json:"signature"`
+	// TargetEntity is what the hypothesis must be about, when set.
+	TargetEntity string `json:"target_entity,omitempty"`
+	// FaultStart is when this fault began, when that is not the trial's.
+	FaultStart *time.Time `json:"fault_start,omitempty"`
+	Role       string     `json:"role"`
+}
+
 // EvalTrial is one labelled run of the corpus.
 type EvalTrial struct {
 	ID string `json:"id"`
@@ -72,10 +98,15 @@ type EvalTrial struct {
 	// controls have none. A trial whose right answer is not a signature
 	// expects an outcome (a missing-evidence trial: insufficient_evidence)
 	// or a validity verdict (a generator bottleneck: suspect or invalid)
-	// instead.
+	// instead. It stands for one root about TargetEntity in ExpectedSignatures.
 	ExpectedSignature string `json:"expected_signature,omitempty"`
-	ExpectedOutcome   string `json:"expected_outcome,omitempty"`
-	ExpectedValidity  string `json:"expected_validity,omitempty"`
+	// ExpectedSignatures are the roots that should be found and the consequences
+	// that may be, and ExpectedMatch whether all of the roots must be (the
+	// default) or any.
+	ExpectedSignatures []EvalSignature `json:"expected_signatures,omitempty"`
+	ExpectedMatch      string          `json:"expected_match,omitempty"`
+	ExpectedOutcome    string          `json:"expected_outcome,omitempty"`
+	ExpectedValidity   string          `json:"expected_validity,omitempty"`
 	// BaselineRunID is the run a replay compares the trial's levels with.
 	BaselineRunID string `json:"baseline_run_id,omitempty"`
 	// Assessment is the trial's assessment file, relative to the corpus.
@@ -88,6 +119,60 @@ type EvalTrial struct {
 type EvalManifest struct {
 	Schema string      `json:"schema"`
 	Trials []EvalTrial `json:"trials"`
+}
+
+// expected are the signatures a trial expects of one role.
+func (t EvalTrial) expected(role string) []EvalSignature {
+	if t.ExpectedSignature != "" {
+		if role != EvalRoleRoot {
+			return nil
+		}
+		return []EvalSignature{{Signature: t.ExpectedSignature, TargetEntity: t.TargetEntity, FaultStart: t.FaultStart, Role: role}}
+	}
+	var out []EvalSignature
+	for _, s := range t.ExpectedSignatures {
+		if s.Role == role {
+			if s.FaultStart == nil {
+				s.FaultStart = t.FaultStart
+			}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// checkExpected checks what a trial says of the signatures it expects.
+func (t EvalTrial) checkExpected(schema string, known map[string]bool) error {
+	switch several := len(t.ExpectedSignatures) > 0; {
+	case several && t.ExpectedSignature != "":
+		return errors.New("expected_signature and expected_signatures are both set")
+	case (several || t.ExpectedMatch != "") && schema == EvalManifestSchemaV1:
+		return fmt.Errorf("expected_signatures and expected_match need %s", EvalManifestSchema)
+	case several && t.TargetEntity != "":
+		return errors.New("target_entity goes with expected_signature; each of expected_signatures has its own")
+	case t.ExpectedMatch != "" && !several:
+		return errors.New("expected_match needs expected_signatures")
+	case t.ExpectedMatch != "" && t.ExpectedMatch != EvalMatchAll && t.ExpectedMatch != EvalMatchAny:
+		return fmt.Errorf("unknown expected match %q", t.ExpectedMatch)
+	case t.ExpectedSignature != "" && !known[t.ExpectedSignature]:
+		return fmt.Errorf("unknown expected signature %q", t.ExpectedSignature)
+	case several && len(t.expected(EvalRoleRoot)) == 0:
+		return errors.New("no expected signature is a root")
+	}
+	seen := map[[2]string]bool{}
+	for _, s := range t.ExpectedSignatures {
+		key := [2]string{s.Signature, s.TargetEntity}
+		switch {
+		case !known[s.Signature]:
+			return fmt.Errorf("unknown expected signature %q", s.Signature)
+		case s.Role != EvalRoleRoot && s.Role != EvalRoleConsequence:
+			return fmt.Errorf("expected signature %s: role must be %s or %s", s.Signature, EvalRoleRoot, EvalRoleConsequence)
+		case seen[key]:
+			return fmt.Errorf("signature %s is expected twice", s.Signature)
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 // EvalSplit is the split a seed fixes: the first eight bytes of its SHA-256,
@@ -103,8 +188,8 @@ func EvalSplit(seed string) string {
 // Validate checks a manifest: unique trial IDs and seeds, a recorded split
 // that matches its seed, and labels a fault trial needs.
 func (m EvalManifest) Validate() error {
-	if m.Schema != EvalManifestSchema {
-		return fmt.Errorf("manifest schema must be %s", EvalManifestSchema)
+	if m.Schema != EvalManifestSchema && m.Schema != EvalManifestSchemaV1 {
+		return fmt.Errorf("manifest schema must be %s or %s", EvalManifestSchema, EvalManifestSchemaV1)
 	}
 	known := map[string]bool{}
 	for _, s := range signatures.All() {
@@ -112,6 +197,10 @@ func (m EvalManifest) Validate() error {
 	}
 	ids, seeds := map[string]bool{}, map[string]bool{}
 	for _, t := range m.Trials {
+		signaturesExpected := t.ExpectedSignature != "" || len(t.ExpectedSignatures) > 0
+		if err := t.checkExpected(m.Schema, known); err != nil {
+			return fmt.Errorf("trial %s: %w", t.ID, err)
+		}
 		switch {
 		case t.ID == "" || ids[t.ID]:
 			return fmt.Errorf("trial %q: missing or duplicate ID", t.ID)
@@ -121,17 +210,15 @@ func (m EvalManifest) Validate() error {
 			return fmt.Errorf("trial %s: recorded split %s differs from its seed's %s", t.ID, t.Split, EvalSplit(t.Seed))
 		case t.Class == "" || t.Assessment == "":
 			return fmt.Errorf("trial %s: class and assessment are required", t.ID)
-		case t.Class == HealthyClass && t.ExpectedSignature != "":
+		case t.Class == HealthyClass && signaturesExpected:
 			return fmt.Errorf("trial %s: a healthy control expects no signature", t.ID)
 		case t.Case != "" && !evalCases[t.Case]:
 			return fmt.Errorf("trial %s: unknown case %q", t.ID, t.Case)
-		case t.ExpectedSignature != "" && !known[t.ExpectedSignature]:
-			return fmt.Errorf("trial %s: unknown expected signature %q", t.ID, t.ExpectedSignature)
 		case t.ExpectedOutcome != "" && t.ExpectedOutcome != OutcomeSupported && t.ExpectedOutcome != OutcomeInsufficientEvidence && t.ExpectedOutcome != OutcomeNoSupportedHypothesis:
 			return fmt.Errorf("trial %s: unknown expected outcome %q", t.ID, t.ExpectedOutcome)
 		case t.ExpectedValidity != "" && t.ExpectedValidity != ValidityValid && t.ExpectedValidity != ValidityUnknown && t.ExpectedValidity != ValiditySuspect && t.ExpectedValidity != ValidityInvalid:
 			return fmt.Errorf("trial %s: unknown expected validity %q", t.ID, t.ExpectedValidity)
-		case t.Class != HealthyClass && (t.FaultStart == nil || t.ExpectedSignature == "" && t.ExpectedOutcome == "" && t.ExpectedValidity == ""):
+		case t.Class != HealthyClass && (t.FaultStart == nil || !signaturesExpected && t.ExpectedOutcome == "" && t.ExpectedValidity == ""):
 			return fmt.Errorf("trial %s: a fault trial needs a fault start and an expected signature, outcome or validity", t.ID)
 		}
 		ids[t.ID], seeds[t.Seed] = true, true
@@ -209,11 +296,14 @@ type EvalScores struct {
 	Trials          int      `json:"trials"`
 	FaultTrials     int      `json:"fault_trials"`
 	HealthyControls int      `json:"healthy_controls"`
-	Top1            Rate     `json:"top1"`
-	Top3            Rate     `json:"top3"`
+	// Top1 counts fault trials whose first hypothesis is an expected root, and
+	// Top3 those with one within the first three. Where all of n roots must be
+	// found, Top3 needs every one within the first n+2.
+	Top1 Rate `json:"top1"`
+	Top3 Rate `json:"top3"`
 	// UnsupportedHighConfidence counts trials with a high-confidence
-	// hypothesis that is wrong: any on a healthy control, or a signature
-	// other than the expected one on a fault trial.
+	// hypothesis that is wrong: any on a healthy control, or on a fault trial a
+	// signature it does not expect, as a root or a consequence.
 	UnsupportedHighConfidence Rate `json:"unsupported_high_confidence"`
 	// FalseAttribution counts healthy controls with any supported hypothesis.
 	FalseAttribution Rate `json:"false_attribution"`
@@ -263,9 +353,11 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 		engines[a.Inputs.Engine] = true
 		ranked := slices.Clone(a.Hypotheses)
 		sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Rank < ranked[j].Rank })
+		roots := t.expected(EvalRoleRoot)
+		labels := slices.Concat(roots, t.expected(EvalRoleConsequence))
 		highWrong := false
 		for _, h := range ranked {
-			if h.Confidence == ConfidenceHigh && (t.Class == HealthyClass || !recovers(t, h)) {
+			if h.Confidence == ConfidenceHigh && !slices.ContainsFunc(labels, func(s EvalSignature) bool { return recovers(s, h) }) {
 				highWrong = true
 			}
 		}
@@ -297,7 +389,7 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 			continue
 		}
 		scores.FaultTrials++
-		if t.ExpectedSignature != "" {
+		if len(roots) > 0 {
 			signatureTrials++
 			c := classes[t.Class]
 			if c == nil {
@@ -308,32 +400,24 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 			if a.Outcome != OutcomeSupported {
 				abstained++
 			}
-			first := false
-			for i, h := range ranked {
-				if i >= 3 {
-					break
-				}
-				if !recovers(t, h) {
-					continue
-				}
+			within, first := rootsWithin(ranked, roots, t.ExpectedMatch)
+			if within {
 				top3++
 				c.top3++
-				if i == 0 {
-					first = true
-					top1++
-					c.top1++
-					recovered++
-					if onset, ok := earliestCause(a, h); ok {
-						err := math.Abs(onset.Sub(*t.FaultStart).Seconds())
-						onsetErrors = append(onsetErrors, err)
-						if err <= OnsetTolerance.Seconds() {
-							onsetOK++
-						}
+			}
+			if first != nil {
+				top1++
+				c.top1++
+				recovered++
+				if onset, ok := earliestCause(a, ranked[0]); ok {
+					err := math.Abs(onset.Sub(*first.FaultStart).Seconds())
+					onsetErrors = append(onsetErrors, err)
+					if err <= OnsetTolerance.Seconds() {
+						onsetOK++
 					}
 				}
-				break
 			}
-			correct = correct && first
+			correct = correct && first != nil
 		}
 		if t.Case != "" {
 			c := cases[t.Case]
@@ -386,7 +470,7 @@ func corpusGaps(manifest EvalManifest) []string {
 		switch {
 		case t.Class == HealthyClass:
 			controls++
-		case t.ExpectedSignature != "":
+		case len(t.expected(EvalRoleRoot)) > 0:
 			perClass[t.Class]++
 		}
 		if t.Case != "" {
@@ -412,18 +496,39 @@ func corpusGaps(manifest EvalManifest) []string {
 	return gaps
 }
 
-// recovers reports whether a hypothesis names the trial's fault: the
-// expected signature, about the target entity when the trial names one. A
-// target matches a node ID exactly or the entity ID that ends it.
-func recovers(t EvalTrial, h Hypothesis) bool {
-	if t.ExpectedSignature == "" || h.Signature != t.ExpectedSignature {
+// rootsWithin reports whether the ranked hypotheses find the roots early enough:
+// any of them within the first three, or each of n within the first n+2. first
+// is the root the first hypothesis names, or nil.
+func rootsWithin(ranked []Hypothesis, roots []EvalSignature, match string) (within bool, first *EvalSignature) {
+	needed, depth := len(roots), len(roots)+2
+	if match == EvalMatchAny {
+		needed, depth = 1, 3
+	}
+	found := 0
+	for i := range roots {
+		at := slices.IndexFunc(ranked, func(h Hypothesis) bool { return recovers(roots[i], h) })
+		if at >= 0 && at < depth {
+			found++
+		}
+		if at == 0 && first == nil {
+			first = &roots[i]
+		}
+	}
+	return found >= needed, first
+}
+
+// recovers reports whether a hypothesis names an expected signature, about the
+// target entity when there is one. A target matches a node ID exactly or the
+// entity ID that ends it.
+func recovers(s EvalSignature, h Hypothesis) bool {
+	if h.Signature != s.Signature {
 		return false
 	}
-	if t.TargetEntity == "" {
+	if s.TargetEntity == "" {
 		return true
 	}
 	for _, node := range h.Nodes {
-		if node == t.TargetEntity || strings.HasSuffix(node, ":"+t.TargetEntity) {
+		if node == s.TargetEntity || strings.HasSuffix(node, ":"+s.TargetEntity) {
 			return true
 		}
 	}
@@ -431,7 +536,7 @@ func recovers(t EvalTrial, h Hypothesis) bool {
 }
 
 // earliestCause is the earliest onset among the anomalies a hypothesis's
-// chain starts from.
+// chain starts from, those of the hypothesis it follows from left out.
 func earliestCause(a Assessment, h Hypothesis) (time.Time, bool) {
 	onsets := make(map[string]time.Time, len(a.Anomalies))
 	for _, anomaly := range a.Anomalies {
@@ -439,7 +544,7 @@ func earliestCause(a Assessment, h Hypothesis) (time.Time, bool) {
 	}
 	var earliest time.Time
 	for _, step := range h.Chain {
-		if onset, ok := onsets[step.From]; ok && (earliest.IsZero() || onset.Before(earliest)) {
+		if onset, ok := onsets[step.From]; ok && step.Relation != RelationLeadsTo && (earliest.IsZero() || onset.Before(earliest)) {
 			earliest = onset
 		}
 	}

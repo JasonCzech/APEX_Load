@@ -18,7 +18,11 @@ import {
   rcaErrorPatterns,
   rcaEvidenceLabel,
   rcaEvidenceLink,
+  rcaFaultLines,
   rcaHypothesisAnomalies,
+  rcaHypothesisRelations,
+  rcaRelationText,
+  rcaUnexplainedLabels,
   rcaHypothesisWindow,
   rcaLoadSteps,
   rcaNothingChanged,
@@ -276,5 +280,25 @@ describe('rcaTemporalText', () => {
     // A lag that did not settle the order is not told as one.
     expect(rcaTemporalText({ order_basis: 'unknown', lag })).toBe('')
     expect(rcaTemporalText(undefined)).toBe('')
+  })
+})
+
+describe('faults', () => {
+  it('says what follows from what, and what nothing explains', () => {
+    const a = normalizeRcaAssessment(rcaTestAssessment())
+    // An analysis from before faults has none.
+    expect([rcaFaultLines(a), rcaUnexplainedLabels(a), rcaHypothesisRelations(a.hypotheses[1], a)]).toEqual([[], [], []])
+    const [cause, effect] = a.hypotheses
+    a.faults = [{ root: cause.id, members: [cause.id], symptoms: [] }, { root: effect.id, members: [effect.id], symptoms: [] }]
+    expect(rcaFaultLines(a)).toEqual([])
+    effect.secondary_to = cause.id
+    effect.variants = [{ id: 'v', symptoms: [], confidence: 'low', score: 0.1 }]
+    a.faults = [{ root: cause.id, members: [cause.id, effect.id], symptoms: [] }]
+    a.unexplained_symptoms = ['anomaly-sym']
+    expect(rcaFaultLines(a)).toEqual(['#1 Resource pressure, with #2 Garbage collection'])
+    expect(rcaUnexplainedLabels(a)).toEqual(['Checkout · p95 latency'])
+    expect(rcaHypothesisRelations(effect, a)).toEqual(['Follows from #1 Resource pressure', 'Includes 1 other finding of this cause on mostly the same evidence'])
+    expect(rcaHypothesisRelations({ ...effect, secondary_to: undefined, variants: undefined, possible_upstream: [cause.id] }, a)).toEqual(['May follow from #1 Resource pressure, which the evidence does not settle'])
+    expect(rcaRelationText('leads_to')).toBe('came first and can lead to')
   })
 })

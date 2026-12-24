@@ -84,6 +84,21 @@ describe('RootCausePanel', () => {
     expect(text).toContain('Other steps and overlap between parallel steps: −30 ms mean, -10% of the change')
   })
 
+  it('says which hypotheses follow from which', async () => {
+    const response = rcaTestResponse()
+    await render(model(response))
+    expect(container.textContent).not.toContain('Faults and what follows from them')
+    const [cause, effect] = response.assessment!.hypotheses
+    effect.secondary_to = cause.id
+    response.assessment!.faults = [{ root: cause.id, members: [cause.id, effect.id], symptoms: ['anomaly-sym'] }]
+    response.assessment!.unexplained_symptoms = ['anomaly-sym']
+    await render(model({ ...response }))
+    const text = container.textContent || ''
+    expect(text).toContain('Follows from #1 Resource pressure')
+    expect(text).toContain('#1 Resource pressure, with #2 Garbage collection')
+    expect(text).toContain('Not explained: Checkout · p95 latency')
+  })
+
   it('says what failed behind a change', async () => {
     const response = rcaTestResponse()
     await render(model(response))

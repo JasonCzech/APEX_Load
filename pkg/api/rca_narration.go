@@ -236,6 +236,9 @@ func rcaBundleFacts(bundle RCABundle) (map[string]bool, []float64, []time.Time) 
 	}
 	for _, h := range a.Hypotheses {
 		ids[h.ID] = true
+		for _, v := range h.Variants {
+			ids[v.ID] = true
+		}
 		for _, ref := range h.Supporting {
 			ids[ref.ID] = true
 		}

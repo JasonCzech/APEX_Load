@@ -7,6 +7,7 @@ var GarbageCollection = Signature{
 	Indicators:    []Indicator{{KindGC, Increase}},
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"resource_pressure"},
+	LeadsTo:       []string{"resource_pressure"},
 	Falsification: "garbage-collection time stays within its baseline before and during the symptom",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 }

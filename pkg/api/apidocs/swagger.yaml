@@ -22261,6 +22261,8 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            consequence:
+                              type: boolean
                             contradicting:
                               type: array
                               items:
@@ -22291,6 +22293,10 @@ paths:
                               type: integer
                               format: int64
                             reasons:
+                              type: array
+                              items:
+                                type: string
+                            relation:
                               type: array
                               items:
                                 type: string
@@ -22480,6 +22486,10 @@ paths:
                                 items:
                                   type: integer
                                   format: int64
+                        faults:
+                          type: array
+                          items:
+                            type: string
                         hypotheses:
                           type: array
                           items:
@@ -22497,6 +22507,8 @@ paths:
                                   type: string
                               confidence:
                                 type: string
+                              consequence:
+                                type: boolean
                               contradicting:
                                 type: array
                                 items:
@@ -22527,6 +22539,10 @@ paths:
                                 type: integer
                                 format: int64
                               reasons:
+                                type: array
+                                items:
+                                  type: string
+                              relation:
                                 type: array
                                 items:
                                   type: string
@@ -22574,6 +22590,10 @@ paths:
                                 type: string
                               target:
                                 type: string
+                        unexplained:
+                          type: array
+                          items:
+                            type: string
                         validity:
                           type: string
                         validity_reasons:
@@ -582666,6 +582686,8 @@ paths:
                               type: string
                           confidence:
                             type: string
+                          consequence:
+                            type: boolean
                           contradicting:
                             type: array
                             items:
@@ -582696,6 +582718,10 @@ paths:
                             type: integer
                             format: int64
                           reasons:
+                            type: array
+                            items:
+                              type: string
+                          relation:
                             type: array
                             items:
                               type: string
@@ -582934,6 +582960,10 @@ paths:
                           required:
                             - change
                             - details
+                      faults:
+                        type: array
+                        items:
+                          type: string
                       hypotheses:
                         type: array
                         items:
@@ -582951,6 +582981,8 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            consequence:
+                              type: boolean
                             contradicting:
                               type: array
                               items:
@@ -582981,6 +583013,10 @@ paths:
                               type: integer
                               format: int64
                             reasons:
+                              type: array
+                              items:
+                                type: string
+                            relation:
                               type: array
                               items:
                                 type: string
@@ -583035,6 +583071,10 @@ paths:
                             - findings
                             - status
                             - target
+                      unexplained:
+                        type: array
+                        items:
+                          type: string
                       validity:
                         type: string
                       validity_reasons:
@@ -586503,6 +586543,25 @@ paths:
                           - series_excluded
                           - spikes
                           - status
+                      faults:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            members:
+                              type: array
+                              items:
+                                type: string
+                            root:
+                              type: string
+                            symptoms:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - members
+                            - root
+                            - symptoms
                       graph:
                         type: object
                         properties:
@@ -586651,12 +586710,18 @@ paths:
                               type: array
                               items:
                                 type: string
+                            possible_upstream:
+                              type: array
+                              items:
+                                type: string
                             rank:
                               type: integer
                               format: int64
                             score:
                               type: number
                               format: double
+                            secondary_to:
+                              type: string
                             signature:
                               type: string
                             states:
@@ -586672,6 +586737,11 @@ paths:
                               type: array
                               items:
                                 type: string
+                            variants:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                           required:
                             - chain
                             - competing
@@ -586989,6 +587059,10 @@ paths:
                           required:
                             - state
                             - target
+                      unexplained_symptoms:
+                        type: array
+                        items:
+                          type: string
                       validity:
                         type: object
                         properties:
@@ -588629,6 +588703,25 @@ paths:
                           - series_excluded
                           - spikes
                           - status
+                      faults:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            members:
+                              type: array
+                              items:
+                                type: string
+                            root:
+                              type: string
+                            symptoms:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - members
+                            - root
+                            - symptoms
                       graph:
                         type: object
                         properties:
@@ -588777,12 +588870,18 @@ paths:
                               type: array
                               items:
                                 type: string
+                            possible_upstream:
+                              type: array
+                              items:
+                                type: string
                             rank:
                               type: integer
                               format: int64
                             score:
                               type: number
                               format: double
+                            secondary_to:
+                              type: string
                             signature:
                               type: string
                             states:
@@ -588798,6 +588897,11 @@ paths:
                               type: array
                               items:
                                 type: string
+                            variants:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                           required:
                             - chain
                             - competing
@@ -589115,6 +589219,10 @@ paths:
                           required:
                             - state
                             - target
+                      unexplained_symptoms:
+                        type: array
+                        items:
+                          type: string
                       validity:
                         type: object
                         properties:
@@ -590283,6 +590391,25 @@ paths:
                           - series_excluded
                           - spikes
                           - status
+                      faults:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            members:
+                              type: array
+                              items:
+                                type: string
+                            root:
+                              type: string
+                            symptoms:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - members
+                            - root
+                            - symptoms
                       graph:
                         type: object
                         properties:
@@ -590431,12 +590558,18 @@ paths:
                               type: array
                               items:
                                 type: string
+                            possible_upstream:
+                              type: array
+                              items:
+                                type: string
                             rank:
                               type: integer
                               format: int64
                             score:
                               type: number
                               format: double
+                            secondary_to:
+                              type: string
                             signature:
                               type: string
                             states:
@@ -590452,6 +590585,11 @@ paths:
                               type: array
                               items:
                                 type: string
+                            variants:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                           required:
                             - chain
                             - competing
@@ -590769,6 +590907,10 @@ paths:
                           required:
                             - state
                             - target
+                      unexplained_symptoms:
+                        type: array
+                        items:
+                          type: string
                       validity:
                         type: object
                         properties:
@@ -592819,6 +592961,25 @@ paths:
                           - series_excluded
                           - spikes
                           - status
+                      faults:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            members:
+                              type: array
+                              items:
+                                type: string
+                            root:
+                              type: string
+                            symptoms:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - members
+                            - root
+                            - symptoms
                       graph:
                         type: object
                         properties:
@@ -592967,12 +593128,18 @@ paths:
                               type: array
                               items:
                                 type: string
+                            possible_upstream:
+                              type: array
+                              items:
+                                type: string
                             rank:
                               type: integer
                               format: int64
                             score:
                               type: number
                               format: double
+                            secondary_to:
+                              type: string
                             signature:
                               type: string
                             states:
@@ -592988,6 +593155,11 @@ paths:
                               type: array
                               items:
                                 type: string
+                            variants:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                           required:
                             - chain
                             - competing
@@ -593305,6 +593477,10 @@ paths:
                           required:
                             - state
                             - target
+                      unexplained_symptoms:
+                        type: array
+                        items:
+                          type: string
                       validity:
                         type: object
                         properties:

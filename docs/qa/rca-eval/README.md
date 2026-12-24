@@ -12,7 +12,7 @@ and fault injection described in [Collecting trials](#collecting-trials).
 
 | Path | Holds |
 | --- | --- |
-| `manifest.json` | `apexload.rca_eval_manifest.v1`: one entry per trial |
+| `manifest.json` | `apexload.rca_eval_manifest.v2`: one entry per trial |
 | `assessments/<trial>.json` | The trial's assessment: bare, or an analysis or bundle response |
 | `scores/<date>-<split>.json` | `apexload.rca_eval_scores.v1` results worth keeping |
 
@@ -34,12 +34,22 @@ Each trial records:
   - `expected_signature`: the signature that should rank first. When
     `target_entity` is set, the hypothesis must also be about it, matched
     against the graph nodes its evidence measured, by node ID or by the
-    entity ID that ends one.
+    entity ID that ends one. It is short for one entry with the role `root` in
+    `expected_signatures`, and a trial has one or the other.
+  - `expected_signatures`: for several faults at once, or a fault with known
+    consequences. Each has a `signature`, a `role` (`root` for what was
+    injected, `consequence` for what that brings about), and optionally a
+    `target_entity` and its own `fault_start`. At least one is a root.
+    `expected_match` says whether `all` of the roots must be found (the
+    default) or `any`, where several signatures are right.
   - `expected_outcome`: for a missing-evidence trial, usually
     `insufficient_evidence`.
   - `expected_validity`: for a generator bottleneck, `suspect` or `invalid`.
 
   Controls expect no signature.
+
+  A `apexload.rca_eval_manifest.v1` manifest, which has only
+  `expected_signature`, is still read.
 - `assessment`: the trial's assessment file, inside this directory.
 - `split`, optional. When recorded, it must equal the seed's split.
 
@@ -63,6 +73,11 @@ trials only when asked to, with `--split held_out` or `--split all`.
 | Unsupported high-confidence conclusions | 0 |
 | False attribution on healthy controls | ≤ 5% |
 
+A trial counts for top-1 when its first hypothesis is an expected root, and for
+top-3 when one is within the first three. Where all of `n` roots must be found,
+top-3 needs every one within the first `n` + 2. A labelled consequence counts
+for neither, but at high confidence it is no wrong conclusion either.
+
 The minimums are judged on the whole corpus, both splits, whichever split
 is scored. The scores also report abstention, per-class recall, agreement
 with expected outcomes and validity verdicts, how often each special case
@@ -70,8 +85,8 @@ got its right answer, and onset error. Onset
 error is given as the share of top-1 recoveries whose earliest cause began
 within one minute of the fault, plus its median and 90th percentile. Every
 rate carries a Wilson 95% interval. A wrong conclusion is any high-confidence
-hypothesis on a control, or one whose signature is not the expected one on a
-fault trial. False attribution is a control whose outcome is `supported`.
+hypothesis on a control, or one whose signature a fault trial expects neither as a
+root nor as a consequence. False attribution is a control whose outcome is `supported`.
 
 ## Running the harness
 
