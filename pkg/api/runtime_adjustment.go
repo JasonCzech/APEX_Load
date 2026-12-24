@@ -67,6 +67,20 @@ func effectiveGroupDuration(group TestGroup, fallback time.Duration) time.Durati
 	return fallback
 }
 
+// groupEndAfter is how long after the run's active origin a group that runs for
+// duration ends. A group with a start offset begins that much later, and ends
+// with the run at the latest.
+func groupEndAfter(group TestGroup, duration, run time.Duration) time.Duration {
+	offset := groupStartOffsetDuration(group)
+	if offset <= 0 {
+		return duration
+	}
+	if run > 0 && offset+duration > run {
+		return run
+	}
+	return offset + duration
+}
+
 func runtimeAdjustmentRevision(test *ManagedTest) string {
 	if test == nil {
 		return ""
@@ -181,8 +195,15 @@ func applyRuntimeAdjustmentRequest(test *ManagedTest, req RuntimeAdjustmentReque
 		if group.RuntimeState == "" {
 			group.RuntimeState = "running"
 		}
-		if targetDuration > maxDuration {
-			maxDuration = targetDuration
+		end := groupEndAfter(*group, targetDuration, 0)
+		// A group whose duration was not changed never lengthens the run, also
+		// one whose start offset leaves it no time of its own. (The dashboard
+		// sends every selected group's current duration.)
+		if targetDuration == currentDuration && test.Duration > 0 && end > test.Duration {
+			end = test.Duration
+		}
+		if end > maxDuration {
+			maxDuration = end
 		}
 		previews = append(previews, RuntimeAdjustmentGroupPreview{
 			Name: group.Name, CurrentDuration: currentDuration.String(), TargetDuration: targetDuration.String(),
@@ -267,6 +288,9 @@ func (tr *TestRunner) PreviewRuntimeAdjustment(id string, req RuntimeAdjustmentR
 	activeOrigin := runtimeGroupActiveOrigin(&currentSnapshot, start)
 	for i := range groups {
 		duration, _ := time.ParseDuration(groups[i].TargetDuration)
+		if i < len(currentSnapshot.Groups) {
+			duration = groupEndAfter(currentSnapshot.Groups[i], duration, projection.Duration)
+		}
 		end := activeOrigin.Add(duration + currentSnapshot.CumulativePause)
 		groups[i].EffectiveEndAt = end.UTC().Format(time.RFC3339)
 	}
@@ -610,7 +634,7 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 			}
 			test.Groups[index].TargetDuration = result.TargetDuration
 			test.Groups[index].earlyEnd = 0
-			if end := effectiveGroupDuration(test.Groups[index], test.Duration); end < test.Duration {
+			if end := effectiveGroupDuration(test.Groups[index], test.Duration); groupEndAfter(test.Groups[index], end, test.Duration) < test.Duration {
 				test.Groups[index].earlyEnd = end
 			}
 			if test.Groups[index].RuntimeState == "" {
@@ -884,10 +908,11 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 			// The engine owns the final scenario deadline and its configured
 			// ramp-down. A second controller timer at the same instant races that
 			// teardown and can incorrectly restore the group to running.
-			if target >= fallbackDuration {
+			after := groupEndAfter(*group, target, fallbackDuration)
+			if after >= fallbackDuration {
 				return
 			}
-			remaining := activeOrigin.Add(target + pause).Sub(time.Now())
+			remaining := activeOrigin.Add(after + pause).Sub(time.Now())
 			if remaining > 0 || status != "RUNNING" {
 				delay := min(remaining, time.Second)
 				if delay <= 0 {
@@ -1066,7 +1091,8 @@ func refreshRuntimeGroupEffectiveEndsLocked(test *ManagedTest, start time.Time) 
 		if test.Groups[index].RuntimeState == "ended" {
 			continue
 		}
-		end := origin.Add(effectiveGroupDuration(test.Groups[index], test.Duration) + test.CumulativePause).UTC()
+		group := test.Groups[index]
+		end := origin.Add(groupEndAfter(group, effectiveGroupDuration(group, test.Duration), test.Duration) + test.CumulativePause).UTC()
 		test.Groups[index].EffectiveEndAt = &end
 	}
 }
