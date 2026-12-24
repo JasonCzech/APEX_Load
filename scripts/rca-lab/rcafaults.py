@@ -11,6 +11,10 @@ lab's node, PostgreSQL's and Kafka's own tools, the processes' own counters, and
 client of the gateway sees. The probe measures before the fault, after it was put in and
 after it was cleared, and the journal keeps all three. The analysis engine, its evidence
 and Prometheus have no part in it.
+
+A fault shows by its effect, and lasts by its cause: once it was seen to work, it is there
+for as long as what was put in is still in. How slow clients are by then says nothing
+about that, since queues fill and cold services get warm.
 """
 from __future__ import annotations
 
@@ -235,16 +239,16 @@ def take_out(lab: Lab, kind: str) -> None:
             lab.node(*tc, "tc", "qdisc", "del", "dev", "eth0", "root")
 
 
-def look_until(lab: Lab, kind: str, params: dict, good: Callable[[dict], bool], wait: float) -> tuple[bool, dict]:
-    """Measure until what is seen is good. A look that fails says neither. A control is
-    looked at once: one that is not well at any look was not well, whatever comes after."""
+def look_until(look: Callable[[], dict], good: Callable[[dict], bool], wait: float, once: bool = False) -> tuple[bool, dict]:
+    """Look until what is seen is good, or once: then the first look that sees anything
+    decides, whatever would come after. A look that fails says neither."""
     deadline = time.monotonic() + wait
     while True:
         try:
-            seen = FAULTS[kind].measure(lab, params)
+            seen = look()
             if good(seen):
                 return True, seen
-            if kind == "healthy":
+            if once:
                 return False, seen
         except LabError as err:
             seen = {"error": str(err)}
@@ -269,6 +273,24 @@ def undisturbed(lab: Lab, entry: dict) -> bool:
     replaced = {f["target"] for f in lab.journal() if f["kind"] == "restart" and f["id"] != entry["id"] and f["applied_at"] >= entry["applied_at"]}
     then, now = entry["evidence"].get("containers", {}), lab.containers()
     return all(now.get(app) == ids for app, ids in then.items() if app not in replaced)
+
+
+def cause(lab: Lab, entry: dict) -> dict:
+    """What there is now of what was put in, read where it was put."""
+    kind, seen = entry["kind"], {}
+    for app, names in FAULTS[kind].settings.items():
+        now = lab.admin(app, "get")
+        seen |= {name: now.get(name) for name in names}
+    if kind == "network_db":
+        shown = lab.node("nsenter", "-t", str(lab.pid("service")), "-n", *NETEM)
+        seen = {name: value for name, value in entry["parameters"].items() if "qdisc netem 40:" in shown}
+    return {"in_force": seen, "undisturbed": undisturbed(lab, entry)}
+
+
+def lasted(entry: dict, seen: dict) -> bool:
+    """Whether a fault that was verified is still there, by its cause alone. Of a restart,
+    whose effect fades by itself, there is only that nothing else restarted."""
+    return seen["undisturbed"] and seen["in_force"] == entry["parameters"]
 
 
 def parameters(kind: str, changes: list[str]) -> dict:
@@ -303,7 +325,7 @@ def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False) ->
     try:
         put_in(lab, kind, params)
         entry["verified"], entry["evidence"]["during"] = look_until(
-            lab, kind, params, lambda seen: fault.holds(before, seen, params), HOLD_WAIT)
+            lambda: fault.measure(lab, params), lambda seen: fault.holds(before, seen, params), HOLD_WAIT, once=kind == "healthy")
         if entry["verified"]:
             entry["evidence"]["containers"] = lab.containers()
         lab.save_fault(entry)
@@ -325,9 +347,8 @@ def clear(lab: Lab, entry: dict, check: bool = True) -> dict:
     kind, params, before = entry["kind"], entry["parameters"], entry["evidence"]["before"]
     holds = FAULTS[kind].holds
     if check and entry["verified"] and kind != "healthy":
-        # A restart's effect fades by itself; that nothing else restarted is all there is to see.
         entry["verified"], entry["evidence"]["until"] = look_until(
-            lab, kind, params, lambda seen: undisturbed(lab, entry) and (kind == "restart" or holds(before, seen, params)), HOLD_WAIT)
+            lambda: cause(lab, entry), lambda seen: lasted(entry, seen), HOLD_WAIT, once=True)
         if not entry["verified"]:
             entry["error"] = "the fault was gone, or a container had restarted, before it was taken out"
             lab.save_fault(entry)
@@ -342,7 +363,8 @@ def clear(lab: Lab, entry: dict, check: bool = True) -> dict:
         if kind == "healthy":
             return holds(before, seen, params) and undisturbed(lab, entry)
         return not holds(before, seen, params) and answering(seen, before, others)
-    entry["clear_verified"], entry["evidence"]["after"] = look_until(lab, kind, params, gone, CLEAR_WAIT)
+    entry["clear_verified"], entry["evidence"]["after"] = look_until(
+        lambda: FAULTS[kind].measure(lab, params), gone, CLEAR_WAIT, once=kind == "healthy")
     entry["clear_verified_at"] = utc()
     entry["cleared_at"] = entry["cleared_at"] or entry["clear_verified_at"]
     lab.save_fault(entry)

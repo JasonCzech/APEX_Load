@@ -29,6 +29,7 @@ class FakeLab(Lab):
         self.set, self.netem, self.uid, self.cold = {}, False, 1, 0
         self.broken, self.deaf = set(), False
         self.restarts, self.sick, self.slow = {}, 0, 0
+        self.saturated = False
         self.counts, self.gc, self.usage = {"gateway": 0.0, "service": 0.0}, 0.0, 0
 
     def value(self, name):
@@ -83,6 +84,8 @@ class FakeLab(Lab):
 
     def burst(self, method, path, requests, concurrency):
         self.cold = max(self.cold - 1, 0)
+        if self.saturated and (any(self.set.values()) or self.netem):
+            return {"statuses": {"504": requests}, "median_ms": None, "mean_bytes": None}
         self.counts["gateway"] += requests
         self.counts["service"] += requests * (2.3 if self.value("fail_percent") else 1)
         refused = requests // 2 if self.value("quota_rps") else 0
@@ -187,6 +190,33 @@ class FaultsTest(unittest.TestCase):
                 rcafaults.clear(self.lab, entry)
                 saved, = self.lab.journal()
                 self.assertEqual((saved["verified"], saved["clear_verified"], "error" in saved), (held, True, not held))
+        # Its cause decides, for every kind, whatever clients see by then.
+        for kind in (kind for kind in FAULTS if kind != "healthy"):
+            settings = [name for names in FAULTS[kind].settings.values() for name in names]
+            for name, state, held in (("no request is answered any more", {"saturated": True}, True),
+                                      ("the system was slower before it, and no longer is", {"slow": 0}, True),
+                                      *((setting + " is off", {"set": {setting: 0}}, False) for setting in settings),
+                                      *((setting + " is another", {"set": {setting: 1}}, False) for setting in settings),
+                                      *([("the delay is off", {"netem": False}, False)] if kind == "network_db" else [])):
+                with self.subTest(kind=kind, name=name):
+                    self.setUp()
+                    self.lab.slow = 390 if "slow" in state else 0
+                    entry = rcafaults.apply(self.lab, kind, [])
+                    vars(self.lab).update({**state, "set": {**self.lab.set, **state.get("set", {})}})
+                    rcafaults.clear(self.lab, entry)
+                    self.assertEqual((entry["verified"], entry["clear_verified"]), (held, True), entry)
+        # A look that fails says neither; one that keeps failing cannot vouch for the fault.
+        for failures, held in ((2, True), (10 ** 6, False)):
+            with self.subTest(failures=failures):
+                self.setUp()
+                entry, admin, left = rcafaults.apply(self.lab, "downstream", []), FakeLab.admin, iter(range(failures))
+
+                def flaky(lab, app, *args):
+                    if args[0] == "get" and next(left, None) is not None:
+                        raise LabError("no answer")
+                    return admin(lab, app, *args)
+                with mock.patch.object(FakeLab, "admin", flaky):
+                    self.assertEqual(rcafaults.clear(self.lab, entry)["verified"], held)
         # A planned restart is no surprise to the faults that were there before it.
         self.setUp()
         first = rcafaults.apply(self.lab, "rate_limit", [])
@@ -205,6 +235,18 @@ class FaultsTest(unittest.TestCase):
                     for entry in reversed(entries):
                         rcafaults.clear(self.lab, entry)
                         self.assertTrue(entry["verified"] and entry["clear_verified"], entry)
+
+    def test_a_fault_put_into_a_cold_service_outlasts_its_warm_up(self):
+        for kind in (kind for kind in FAULTS if kind not in ("healthy", "restart")):
+            with self.subTest(kind=kind):
+                self.setUp()
+                entries = [rcafaults.apply(self.lab, "restart", [])]
+                self.lab.cold = 99
+                entries.append(rcafaults.apply(self.lab, kind, [], True))
+                self.lab.cold = 0
+                for entry in reversed(entries):
+                    rcafaults.clear(self.lab, entry)
+                    self.assertTrue(entry["verified"] and entry["clear_verified"], entry)
 
     def test_how_well_clients_are_answered(self):
         quota, storm = {"kind": "rate_limit"}, {"kind": "retry_storm"}

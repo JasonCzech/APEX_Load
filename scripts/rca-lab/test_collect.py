@@ -177,7 +177,7 @@ class CollectTest(unittest.TestCase):
         self.plan["trials"] = [self.trial("restart-001", "restart")]
         at = {}
         look = rcafaults.look_until
-        with mock.patch("rcafaults.look_until", lambda *a: (look(*a), at.update({len(at): self.clock.now}))[0]):
+        with mock.patch("rcafaults.look_until", lambda *a, **k: (look(*a, **k), at.update({len(at): self.clock.now}))[0]):
             self.collection().collect()
         fault, = self.lab.journal()
         self.assertTrue(fault["verified"] and fault["clear_verified"])

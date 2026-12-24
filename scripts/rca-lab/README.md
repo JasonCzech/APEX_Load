@@ -89,9 +89,11 @@ fault, with it, and after it was cleared. A probe sends a short burst of request
 own (at most 100), so it adds a little load. `apply` refuses when the system is not well
 beforehand. A fault that does not show within a minute is taken out, and the command fails.
 
-- **It lasts.** `clear` looks once more before it takes a fault out. One that no longer
-  shows, or whose system had a container restart meanwhile, is no longer `verified`: the
-  settings live in the processes and are gone with them.
+- **It lasts** for as long as its cause does. Before `clear` takes a fault out, it reads the
+  settings or the `netem` discipline back. If they are not what was put in, or a container
+  restarted meanwhile, the fault is no longer `verified`. How slow clients are by then does
+  not count: a fault may have grown until no request is answered in time, or have been put
+  into a service that was still cold.
 - **It is gone** when its effect no longer shows and clients get only 200, or what the
   other faults still in force answer (429 of `rate_limit`, 503 of `retry_storm`). Clear
   several in the reverse of the order they went in, as `clear` without a kind does.
@@ -114,9 +116,9 @@ and check it with the generator's own measurements.
 | `expected_signatures` | What the table above says; any of them is right |
 | `applied_at` | Just before the fault was put in, by this host's clock (UTC) |
 | `cleared_at` | When it had been taken out; for a restart, when `clear` first saw the service warm again. `collect.py` watches for that from the start, unless other faults are in force: then it is when they were out, which is later. `null` while in force |
-| `verified` | Whether the probe saw the fault, and still did before it was taken out. A trial with `false` is not to be labelled |
+| `verified` | Whether the probe saw the fault, and what was put in was still there, undisturbed, before it was taken out. A trial with `false` is not to be labelled |
 | `clear_verified`, `clear_verified_at` | Whether and when the probe saw it gone |
-| `evidence` | What the probe measured `before`, `during`, just before it was taken out (`until`) and `after`, and the `containers` each app ran in |
+| `evidence` | What the probe measured `before`, `during` and `after`, what was still in force just before it was taken out (`until`), and the `containers` each app ran in |
 | `error` | Why it failed, when it did |
 
 ## Collecting trials
