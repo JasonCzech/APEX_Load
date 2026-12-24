@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { request } from '../hooks/apiClient'
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
 import { readRuntimePath, formatRuntimeEvidenceValue } from './runtimeFieldEvidenceModel'
-import { readImportedRuntimeSettingDispositions } from './scriptEditorRuntimeSettingsModel'
+import { readImportedRuntimeSettingDispositions, runtimeComparisonValue } from './scriptEditorRuntimeSettingsModel'
 import { importRuntimeFields } from './importRuntimeSettingsModel'
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import type { RuntimeSettingsSectionId } from './scriptEditorRuntimeSettingsModel'
@@ -61,7 +61,8 @@ export function RuntimeFieldEvidence({ script, baseline, fields, sectionId, sect
       <thead><tr><th>Setting</th><th>Current value</th><th>Value origin</th><th>Execution support</th></tr></thead>
       <tbody>{tableRows.map(({ entry, path, applicable }) => {
         const configured = readRuntimePath(script.config, path)
-        const changed = baseline && JSON.stringify(configured) !== JSON.stringify(readRuntimePath(baseline, path))
+        const key = path.split('.').pop() || path
+        const changed = baseline && runtimeComparisonValue({ [key]: configured }) !== runtimeComparisonValue({ [key]: readRuntimePath(baseline, path) })
         const origin = changed ? 'Edited' : importedFields.has(path) ? 'Imported' : configured === undefined ? 'Engine default' : 'Script value'
         const support = supportLabels[entry.status] || entry.status.replace(/_/g, ' ')
         const hasDetails = Boolean(entry.concept || entry.notes || entry.execution_scope)

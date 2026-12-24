@@ -34,6 +34,7 @@ import {
   httpTransportTabIsAvailable,
   readImportedRuntimeFiles,
   readImportedRuntimeSettingDispositions,
+  runtimeComparisonValue,
   summarizeImportedRuntimeDispositions,
   type HTTPTransportTabId,
   type RuntimeSettingsSectionId,
@@ -273,7 +274,7 @@ export function ScriptRuntimeSettingsView({
     for (const category of RUNTIME_WORKSPACE_CATEGORIES) {
       const differs = category.id === 'imported_source'
         ? ['block_scheduling', 'action_sequence', 'blocks'].some(field => JSON.stringify(config.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]) !== JSON.stringify(baselineConfig?.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]))
-        : category.fields.some(field => JSON.stringify(config[field]) !== JSON.stringify(baselineConfig?.[field]))
+        : category.fields.some(field => runtimeComparisonValue(config[field]) !== runtimeComparisonValue(baselineConfig?.[field]))
           || (category.id === 'errors' && (baselineConfig
             ? JSON.stringify(transactionRules) !== JSON.stringify(baselineGoalConfig?.transaction_rules || [])
             : transactionRules.length > 0))
