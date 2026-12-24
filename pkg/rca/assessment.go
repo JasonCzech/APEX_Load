@@ -38,7 +38,7 @@ const LimitationAssessmentTrimmed = "assessment_trimmed"
 
 // EngineVersionBase names the engine's generation; EngineVersion appends the
 // versions and a fingerprint of every value that shapes an assessment.
-const EngineVersionBase = "apexload.rca.engine.v16"
+const EngineVersionBase = "apexload.rca.engine.v17"
 
 // ArchiveAdapterVersion names how pkg/api reads an archive into the engine's
 // inputs (rcaArchiveAdapterVersion there says what each version reads). The

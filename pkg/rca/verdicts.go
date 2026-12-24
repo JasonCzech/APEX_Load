@@ -21,6 +21,16 @@ const MaxVerdictAnomalies = 20
 // symptoms.
 const LimitationVerdictsTruncated = "signature_verdicts_truncated"
 
+// What a contradicted verdict rests on.
+const (
+	// ContradictionConnected: something that has to do with the symptom, by the
+	// run's graph or as part of the symptom's own time, speaks against the cause.
+	ContradictionConnected = "connected"
+	// ContradictionWeak: only what nothing connects to the symptom, or what says
+	// little, does. The cause is not supported, but not ruled out either.
+	ContradictionWeak = "weak"
+)
+
 // SymptomVerdicts is every signature's verdict for one symptom: which causes
 // were considered, and why each was supported, rejected or unmeasured.
 type SymptomVerdicts struct {
@@ -41,7 +51,11 @@ type SignatureVerdict struct {
 	Missing       []string `json:"missing,omitempty"`
 	Supporting    []string `json:"supporting,omitempty"`
 	Contradicting []string `json:"contradicting,omitempty"`
-	Score         float64  `json:"score,omitempty"`
+	// Contradiction says what a contradicted verdict rests on:
+	// ContradictionConnected or ContradictionWeak. Analyses from before engine
+	// v17 do not say.
+	Contradiction string  `json:"contradiction,omitempty"`
+	Score         float64 `json:"score,omitempty"`
 	// HypothesisID names the hypothesis a supported verdict became, unless
 	// the hypothesis list was cut, or nothing connects its evidence to this
 	// symptom, which a connected cause explains, but does to another.
@@ -74,6 +88,12 @@ func symptomVerdicts(symptom Anomaly, all []signatures.Signature, results map[st
 			Signature: sig.Name, Verdict: r.Verdict, Reasons: slices.Clone(r.Reasons), Missing: slices.Clone(r.Missing),
 			Supporting: observationIDs(strongestObservations(r.Supporting)), Contradicting: observationIDs(strongestObservations(r.Contradicting)),
 			Score: math.Round(r.Score*1000) / 1000, HypothesisID: hypotheses[sig.Name],
+		}
+		if r.Verdict == signatures.Contradicted {
+			v.Contradiction = ContradictionWeak
+			if r.Refuted {
+				v.Contradiction = ContradictionConnected
+			}
 		}
 		if r.Verdict == signatures.Contradicted && len(v.Reasons) == 0 && len(r.Contradicting) > 0 {
 			var kinds []string

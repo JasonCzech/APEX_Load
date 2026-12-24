@@ -2868,7 +2868,8 @@ root-cause section is generated: a project that presents root-cause v2 shows
 the latest completed analysis, ranked hypotheses with their confidence, the
 evidence that would contradict or disprove each, and its limitations;
 otherwise it shows the v1 summary. Every format renders it from the same
-model, and the analysis ZIP adds `root_cause_hypotheses.csv` and
+model, and the analysis ZIP adds `root_cause_hypotheses.csv`,
+`root_cause_causes.csv` (what became of every cause) and
 `root_cause_details.csv`, which holds everything else the section says.
 
 The Executive and Engineer HTML, PDF, and Word exports include the archived
@@ -2961,6 +2962,21 @@ sentence on how to read the outcome:
 - **Insufficient evidence** — too few series were measured. Coverage lists what
   is missing; turning on trace context, binding monitor sources or running
   longer at each load level usually helps.
+
+**Causes considered** says what became of every cause the analysis knows, over all
+the run's changes, with the reason:
+
+| Result | Meaning |
+|---|---|
+| **Supported** | The evidence supports it for at least one change. |
+| **Ruled out** | Evidence connected to a change contradicts it, such as a pool that kept its headroom on the slow service. |
+| **Not supported (weak evidence)** | It was judged, but nothing connects what speaks against it to a change. Do not treat it as excluded. |
+| **Not measured** | Nothing recorded its evidence. The row says what to connect to judge it in the next run. |
+
+When the changes differ, the reason says so ("Ruled out for 2 of 3 symptoms").
+Causes that can explain none of the run's changes are only counted. **By symptom**
+has each change's own results. An older analysis says to re-analyze the run
+instead. The Engineer exports list the causes too; the Executive ones count them.
 
 For runs on mobile devices, **Devices at the symptom** shows what the devices
 logged around the onset, crashes and errors first, and opens their video and

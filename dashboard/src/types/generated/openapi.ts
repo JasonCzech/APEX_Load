@@ -8317,6 +8317,17 @@ export interface operations {
                 "summary"?: string;
                 "version"?: string;
               }) | null;
+              "causes"?: Array<{
+                "applicable_symptom_count"?: number;
+                "measure_with"?: Array<string>;
+                "reason"?: string;
+                "references"?: Array<string>;
+                "signature"?: string;
+                "status"?: string;
+                "symptom_count"?: number;
+                "title"?: string;
+              }>;
+              "causes_summary"?: string;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
@@ -37418,6 +37429,17 @@ export interface operations {
                 "summary": string;
                 "version": string;
               }) | null;
+              "causes"?: Array<{
+                "applicable_symptom_count": number;
+                "measure_with"?: Array<string>;
+                "reason": string;
+                "references"?: Array<string>;
+                "signature": string;
+                "status": string;
+                "symptom_count": number;
+                "title": string;
+              }>;
+              "causes_summary"?: string;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
@@ -97274,6 +97296,17 @@ export interface operations {
                 "summary": string;
                 "version": string;
               }) | null;
+              "causes"?: Array<{
+                "applicable_symptom_count": number;
+                "measure_with"?: Array<string>;
+                "reason": string;
+                "references"?: Array<string>;
+                "signature": string;
+                "status": string;
+                "symptom_count": number;
+                "title": string;
+              }>;
+              "causes_summary"?: string;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
@@ -98174,6 +98207,17 @@ export interface operations {
                 "summary": string;
                 "version": string;
               }) | null;
+              "causes"?: Array<{
+                "applicable_symptom_count": number;
+                "measure_with"?: Array<string>;
+                "reason": string;
+                "references"?: Array<string>;
+                "signature": string;
+                "status": string;
+                "symptom_count": number;
+                "title": string;
+              }>;
+              "causes_summary"?: string;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
@@ -116201,6 +116245,17 @@ export interface operations {
                 "summary": string;
                 "version": string;
               }) | null;
+              "causes"?: Array<{
+                "applicable_symptom_count": number;
+                "measure_with"?: Array<string>;
+                "reason": string;
+                "references"?: Array<string>;
+                "signature": string;
+                "status": string;
+                "symptom_count": number;
+                "title": string;
+              }>;
+              "causes_summary"?: string;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;

@@ -35,7 +35,7 @@ func (s Signature) JudgeBend(w Weights, l Levels, measured bool) Result {
 	case !measured:
 		r.Missing = append(r.Missing, s.Required...)
 	case l.Connected:
-		r.Verdict, r.Score, r.Reasons = Contradicted, -w.PenaltyFlat, l.Clear
+		r.Verdict, r.Score, r.Reasons, r.Refuted = Contradicted, -w.PenaltyFlat, l.Clear, true
 	default:
 		r.Reasons = l.Unsettled
 	}

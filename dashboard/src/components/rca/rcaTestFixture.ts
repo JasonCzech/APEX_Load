@@ -119,6 +119,11 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
       { id: 'hypothesis-gc', rank: 2, title: 'Garbage collection', confidence: 'low', explains: ['Checkout · p95 latency'],
         contradicting: ['monitor_points.jsonl#monitor/prometheus/prom/jvm_gc_seconds_rate/0123456789ab'], falsification: 'GC pauses stay flat while latency rises' },
     ],
+    causes_summary: '1 supported, 0 ruled out, 0 not supported (weak evidence), 1 not measured, 1 not applicable.',
+    causes: [
+      { signature: 'resource_pressure', title: 'Resource pressure', status: 'supported', reason: 'Hypothesis #1 (medium confidence)', symptom_count: 1, applicable_symptom_count: 1, references: ['hypothesis-cpu'] },
+      { signature: 'database_wait', title: 'Database wait', status: 'not_measured', reason: 'Nothing measured database waits', symptom_count: 1, applicable_symptom_count: 1 },
+    ],
     limitations: ['Validity caps confidence: run validity is unknown, so confidence is at most medium'],
     ...overrides,
   }

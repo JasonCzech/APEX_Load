@@ -134,6 +134,13 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await expect(first).toContainText('Contradicting evidence: None found.')
   await expect(panel.getByRole('listitem', { name: 'Hypothesis 2: Garbage collection' })).toContainText('jvm_gc_seconds_rate')
 
+  // What became of every cause, those nothing measured too.
+  const causes = panel.locator('[data-report-focus="rca-causes"]')
+  await causes.locator(':scope > summary').click()
+  await expect(causes).toContainText(rcaTestReportView().causes_summary!)
+  await expect(causes.getByRole('table', { name: 'Causes considered' }).getByRole('row', { name: 'Database wait' })).toContainText('Not measured')
+  await causes.locator(':scope > summary').click()
+
   // The drill-down: one timeline with onsets, uncertainty and the load step,
   // the transaction population, exemplars in the window, cause evidence and
   // matching errors.

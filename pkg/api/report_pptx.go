@@ -414,6 +414,9 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 				block.Lines = append(block.Lines, value)
 				return nil
 			}
+			if section.ID == "rca" && strings.HasPrefix(key, csvCauseKey) {
+				return nil // One table, below.
+			}
 			rows = append(rows, pptxCSVRow{Group: group, Key: key, Metric: metric, Value: value})
 			return nil
 		})
@@ -426,6 +429,10 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		block.Subtitle = window
 	}
 	pptxShapeServerRows(&block, rows, reportTimeLocation(report))
+	if section.ID == "rca" && data.RootCause != nil && len(data.RootCause.Causes) > 0 {
+		table, notes := pptxCauseTable(data.RootCause.Causes)
+		block.Tables, block.Notes = append(block.Tables, table), append(block.Notes, notes...)
+	}
 	if isScopedReport(report) {
 		// The KPI set of a scoped report covers its window, as the PDF
 		// says ("Headline metrics: … · filtered window").

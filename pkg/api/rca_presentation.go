@@ -27,6 +27,8 @@ type reportRootCauseRow struct {
 type reportRootCauseGroup struct {
 	Title string                `json:"title,omitempty"`
 	Items []reportRootCauseItem `json:"items"`
+	// Whole says the light page lists every item: the group is short by nature.
+	Whole bool `json:"-"`
 }
 
 // reportRootCauseItem is one entry of a group and the lines that belong to it.
@@ -80,6 +82,7 @@ func reportRootCauseFacts(view *ReportRootCause, brief bool, location *time.Loca
 	if view.Acceptance != "" {
 		add("Acceptance criteria", rcaHumanize(view.Acceptance))
 	}
+	add("Causes considered", view.CausesSummary)
 	for _, note := range view.Notes {
 		add("", note)
 	}
@@ -158,6 +161,14 @@ func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHy
 	add("Next actions", texts(view.NextActions)...)
 	add("Faults and what follows from them", texts(view.Faults)...)
 	add("Not explained", texts(view.Unexplained)...)
+	for at := 0; at < len(view.Causes); {
+		status := view.Causes[at].Status
+		group := reportRootCauseGroup{Title: "Causes: " + rcaCauseStatusTitle(status), Whole: true}
+		for ; at < len(view.Causes) && view.Causes[at].Status == status; at++ {
+			group.Items = append(group.Items, reportRootCauseItem{Text: view.Causes[at].causeText(), Details: view.Causes[at].MeasureWith})
+		}
+		groups = append(groups, group)
+	}
 	var items []reportRootCauseItem
 	for _, t := range view.Targets {
 		items = append(items, reportRootCauseItem{Text: t.Target + " (" + t.Status + ")", Details: t.Findings})
@@ -213,13 +224,6 @@ func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHy
 		}
 	}
 	add("Evidence coverage gaps", items...)
-	items = nil
-	for _, g := range view.CoverageGuidance {
-		if !brief {
-			items = append(items, reportRootCauseItem{Text: g.Title + ": " + g.Text, Details: g.Suggestions})
-		}
-	}
-	add("Causes that could not be judged", items...)
 	add("Limitations", texts(view.Limitations)...)
 	return groups
 }

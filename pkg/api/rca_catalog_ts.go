@@ -65,6 +65,7 @@ func rcaCatalogTables() []rcaCatalogTable {
 		{"RCA_PROVIDER_TITLES", "The monitoring providers.", providers},
 		{"RCA_CLAIM_TITLES", "The question each claim of the narrative answers.", rcaClaimTitles},
 		{"RCA_OUTCOME_TITLES", "What an analysis concluded.", rcaOutcomeTitles},
+		{"RCA_CAUSE_STATUS_TITLES", "What became of a cause over the run's symptoms.", rcaCauseStatusTitles},
 		{"RCA_VALIDITY_TITLES", "A run's validity verdict.", rcaValidityTitles},
 		{"RCA_VALIDITY_REASON_TEXTS", "Why a run's validity is in doubt, by rule.", reasons},
 		{"RCA_CODE_TITLES", "Limitation and status codes that their own words do not say well; any other code reads as its words.", rcaCodeTitles},
@@ -106,6 +107,9 @@ func GenerateRCACatalogTS() ([]byte, error) {
 		return nil, err
 	}
 	if err := write("How the reason begins that names, by signature, the causes behind a dependency.", "RCA_REASON_CAUSE_BEHIND", "string", rca.ReasonCauseBehind); err != nil {
+		return nil, err
+	}
+	if err := write("Why a supported verdict became no hypothesis.", "RCA_REASON_CONNECTED_ELSEWHERE", "string", rca.ReasonConnectedElsewhere); err != nil {
 		return nil, err
 	}
 	if err := write("The fewest earlier runs whose spread judges a run's levels.", "RCA_ROLLING_MIN_RUNS", "number", rca.RollingMinRuns); err != nil {

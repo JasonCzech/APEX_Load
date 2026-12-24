@@ -3,12 +3,14 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { RootCauseRouteState } from '../../appRouting'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import { useApi } from '../../hooks/useApi'
-import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCoverageGuidance, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, RcaNarrative, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, RcaNarrative, ReportRootCauseSummary } from '../../types/rca'
 import { formatNumber } from '../runReport/runReportModel'
 import LazyLoadBoundary from '../LazyLoadBoundary'
 import LoadingState from '../ux/LoadingState'
 import RootCauseInvestigation from './RootCauseInvestigation'
 import RcaBrowserBaselineSection from './RcaBrowserBaseline'
+import RcaBadge from './RcaBadge'
+import RcaCauseTable from './RcaCauseTable'
 import RcaDevices from './RcaDevices'
 import RcaTimeline from './RcaTimeline'
 import {
@@ -44,7 +46,6 @@ import {
   rcaRankingSentence,
   rcaLimitationDetail,
   rcaSeriesInWords,
-  rcaSentence,
   rcaSeriesLabel,
   rcaSignatureLabel,
   rcaStatusLabel,
@@ -115,10 +116,6 @@ export interface RcaHypothesisActions {
 }
 
 const RcaMappings = lazy(() => import('./RcaMappings'))
-
-function Badge({ tone, children }: { tone: string; children: React.ReactNode }) {
-  return <span className={`rca-badge rca-badge-${tone}`}>{children}</span>
-}
 
 // RcaUndecidedMappings lead from a hypothesis to the mappings whose approval
 // would help it, where they are decided.
@@ -196,7 +193,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
       <div className="rca-hypothesis-heading">
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
-        <span title={hypothesis.confidence_reasons[0] ? rcaSeriesInWords(assessment, hypothesis.confidence_reasons[0], rcaReasonText) : undefined}><Badge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</Badge></span>
+        <span title={hypothesis.confidence_reasons[0] ? rcaSeriesInWords(assessment, hypothesis.confidence_reasons[0], rcaReasonText) : undefined}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
         {selected
           ? <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close investigation</button>
           : <button type="button" className="btn btn-sm btn-secondary" onClick={onInvestigate}>Investigate</button>}
@@ -296,38 +293,6 @@ function RcaOverview({ testId, assessment, report, history, historyLoading, wind
   )
 }
 
-const VERDICT_LABELS: Record<string, string> = { supported: 'Supported', contradicted: 'Contradicted', missing_evidence: 'Not measured' }
-
-// RcaCausesConsidered shows what every applicable signature concluded for
-// each symptom, so a cause that was rejected reads differently from one that
-// could not be judged.
-function RcaCausesConsidered({ assessment }: { assessment: RcaAssessment }) {
-  const verdicts = assessment.verdicts || []
-  if (verdicts.length === 0) return null
-  const label = (series: string, id: string) => { const a = assessment.anomalies.find(x => x.id === id); return rcaSeriesLabel(assessment, a?.series || series) }
-  return (
-    <details data-report-focus="rca-causes">
-      <summary>Causes considered ({verdicts.length} {verdicts.length === 1 ? 'symptom' : 'symptoms'})</summary>
-      {verdicts.map(v => (
-        <div key={v.symptom} className="table-viewport-wrap">
-          <table className="rca-table" data-table-pagination="off">
-            <caption>{label(v.series, v.symptom)}</caption>
-            <thead><tr><th scope="col">Cause</th><th scope="col">Result</th><th scope="col">Why</th></tr></thead>
-            <tbody>{v.signatures.map(s => (
-              <tr key={s.signature}>
-                <th scope="row">{rcaSignatureLabel(s.signature)}</th>
-                <td>{VERDICT_LABELS[s.verdict] || rcaStatusLabel(s.verdict)}</td>
-                <td>{[...(s.reasons || []).map(reason => rcaSeriesInWords(assessment, reason, rcaSentence)), ...(s.missing?.length ? [`Not measured: ${s.missing.map(rcaStatusLabel).join(', ').toLowerCase()}`] : [])].join('; ')}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-          {(v.not_applicable?.length || 0) > 0 && <p className="run-report-muted">{v.not_applicable!.length} causes cannot explain this kind of change.</p>}
-        </div>
-      ))}
-    </details>
-  )
-}
-
 // RcaCoverageList lists evidence coverage, naming the monitor sources that
 // left a gap with links to their archived evidence and, for those who manage
 // them, the project's monitor sources.
@@ -336,7 +301,7 @@ function RcaCoverageList({ coverage, monitorEvidenceHref, monitorSourcesHref }: 
     <ul className="rca-coverage">{coverage.map((c, i) => {
       const gaps = (c.sources || []).filter(source => source.reason)
       return (
-        <li key={i}><Badge tone={rcaTone(c.status)}>{rcaStatusLabel(c.status)}</Badge> {rcaStatusLabel(c.evidence)}{c.detail ? `: ${c.detail}` : ''}
+        <li key={i}><RcaBadge tone={rcaTone(c.status)}>{rcaStatusLabel(c.status)}</RcaBadge> {rcaStatusLabel(c.evidence)}{c.detail ? `: ${c.detail}` : ''}
           {gaps.length > 0 && <ul className="rca-coverage-sources" aria-label="Monitor sources with gaps">{gaps.map(source => (
             <li key={source.id}>{source.pack || 'Monitor'} source <code>{source.id}</code>{source.required ? ' (required)' : ''}: {rcaStatusLabel(source.reason || '')}
               {monitorEvidenceHref && <> · <a href={monitorEvidenceHref}>Archived monitor evidence</a></>}
@@ -347,23 +312,6 @@ function RcaCoverageList({ coverage, monitorEvidenceHref, monitorSourcesHref }: 
       )
     })}</ul>
   )
-}
-
-// RcaCoverageGuidanceList says what to connect, for a later run, for the
-// causes this one could not judge. What a monitor source would measure links to
-// the sources for those who manage them.
-function RcaCoverageGuidanceList({ guidance, monitorSourcesHref }: { guidance: RcaCoverageGuidance[]; monitorSourcesHref?: string }) {
-  if (guidance.length === 0) return null
-  return <>
-    <p><strong>To judge more causes in the next run:</strong></p>
-    <ul className="rca-coverage" aria-label="What would let more causes be judged">{guidance.map(g => (
-      <li key={g.signature}><strong>{rcaSignatureLabel(g.signature)}</strong>{g.text ? `: ${g.text}` : ''}
-        <ul className="rca-coverage-sources">{g.suggestions.map((s, i) => (
-          <li key={i}>{s.text}{monitorSourcesHref && s.action !== 'run_evidence' && <> · <a href={monitorSourcesHref}>Monitor sources</a></>}</li>
-        ))}</ul>
-      </li>
-    ))}</ul>
-  </>
 }
 
 // RcaNarrativeText is the analysis told in the server's words, the ones every
@@ -468,7 +416,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         <div>
           <div className="rca-panel-title">
             <h2>Root cause</h2>
-            {assessment && <Badge tone={outcomeTone}>{outcomeText}</Badge>}
+            {assessment && <RcaBadge tone={outcomeTone}>{outcomeText}</RcaBadge>}
           </div>
           <p className="run-report-muted">Generated from the run's archived evidence{response?.revision ? ` · ${rcaOriginLabel(response.origin).toLowerCase()} analysis, revision ${response.revision}` : ''}{response?.completed_at ? ` · ${formatRcaTime(response.completed_at)}` : ''}.</p>
         </div>
@@ -499,7 +447,7 @@ export default function RootCausePanel({ testId, model, report, history, history
       {assessment && <>
         <dl className="rca-facts">
           <div><dt>Analysis</dt><dd>{rcaOriginLabel(response?.origin)} · revision {response?.revision ?? assessment.revision}</dd></div>
-          <div><dt>Run validity</dt><dd><Badge tone={rcaTone(assessment.validity.verdict)}>{rcaValidityLabel(assessment.validity.verdict)}</Badge></dd></div>
+          <div><dt>Run validity</dt><dd><RcaBadge tone={rcaTone(assessment.validity.verdict)}>{rcaValidityLabel(assessment.validity.verdict)}</RcaBadge></dd></div>
           <div><dt>Series judged</dt><dd>{detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'}</dd></div>
           <div><dt>Anomalies</dt><dd>{rcaAnomalyCountText(assessment)}</dd></div>
         </dl>
@@ -531,7 +479,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         </details>}
         {breached.length > 0 && <details open>
           <summary>Breached targets ({breached.length})</summary>
-          <ul>{breached.map(t => <li key={t.id}><Badge tone={t.status === 'fail' ? 'danger' : 'warning'}>{t.status === 'fail' ? 'Failed' : 'Warning'}</Badge> {t.text}
+          <ul>{breached.map(t => <li key={t.id}><RcaBadge tone={t.status === 'fail' ? 'danger' : 'warning'}>{t.status === 'fail' ? 'Failed' : 'Warning'}</RcaBadge> {t.text}
             <ul>{t.findings.map((finding, i) => <li key={i}>{finding}</li>)}</ul></li>)}</ul>
         </details>}
         {contributed.length > 0 && <details open>
@@ -572,11 +520,10 @@ export default function RootCausePanel({ testId, model, report, history, history
         </details>
         {response && <RcaDevices testId={testId} response={response} assessment={assessment} />}
         <RcaBrowserBaselineSection baseline={assessment.browser_baseline} selection={assessment.browser_selection} receiptDigest={assessment.inputs.browser_selection} />
-        <RcaCausesConsidered assessment={assessment} />
+        <RcaCauseTable assessment={assessment} view={response?.view} monitorSourcesHref={monitorSourcesHref} />
         <details data-report-focus="rca-coverage">
           <summary>Evidence coverage ({assessment.coverage.filter(c => c.status !== 'complete' && c.status !== 'not_used').length} gaps)</summary>
           <RcaCoverageList coverage={assessment.coverage} monitorEvidenceHref={monitorEvidenceHref} monitorSourcesHref={monitorSourcesHref} />
-          <RcaCoverageGuidanceList guidance={assessment.coverage_guidance || []} monitorSourcesHref={monitorSourcesHref} />
         </details>
         {(assessment.limitations.length > 0 || assessment.validity.limitations.length > 0) && <details data-report-focus="rca-limitations">
           <summary>Limitations ({assessment.limitations.length + assessment.validity.limitations.length})</summary>

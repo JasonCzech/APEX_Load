@@ -102,6 +102,17 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 			_ = archive.Close()
 			return err
 		}
+		causeRows := [][]string{}
+		if rc := data.RootCause; rc != nil {
+			for _, c := range rc.Causes {
+				causeRows = append(causeRows, []string{runID, rc.AnalysisID, toInt(rc.Revision), c.Signature, c.Title, c.Status, c.Reason, toInt(int64(c.SymptomCount)), toInt(int64(c.ApplicableSymptomCount)),
+					strings.Join(c.MeasureWith, "; "), strings.Join(c.References, "; ")})
+			}
+		}
+		if err := writeCSV("root_cause_causes.csv", []string{"run_id", "analysis_id", "revision", "signature", "title", "status", "reason", "symptom_count", "applicable_symptom_count", "measure_with", "references"}, causeRows); err != nil {
+			_ = archive.Close()
+			return err
+		}
 		// Everything else the section says, as the report CSV writes it.
 		detailRows := [][]string{}
 		if data.RootCause != nil {
@@ -142,6 +153,7 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 		"Peak TPS is successful named transactions per second. Captured records include the archive population.",
 		"The legacy report CSV remains a separate section/key/metric/value export for existing integrations.",
 		"root_cause_hypotheses.csv is generated analysis (root-cause v2 where the project presents it, else v1); findings.csv holds analyst-authored or derived findings.",
+		"root_cause_causes.csv has every cause that could explain a symptom of the run and what became of it; it is empty when the profile only counts them or the analysis does not tell (causes_considered in root_cause_details.csv).",
 		"root_cause_details.csv has everything the generated analysis says, one value per row, keyed as in the report CSV's rca section.",
 		"", "Profile: " + profile.Label, "Run ID: " + runID, "",
 	}, "\n"))

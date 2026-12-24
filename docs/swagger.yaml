@@ -22834,6 +22834,35 @@ paths:
                             version:
                               type: string
                           nullable: true
+                        causes:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              applicable_symptom_count:
+                                type: integer
+                                format: int64
+                              measure_with:
+                                type: array
+                                items:
+                                  type: string
+                              reason:
+                                type: string
+                              references:
+                                type: array
+                                items:
+                                  type: string
+                              signature:
+                                type: string
+                              status:
+                                type: string
+                              symptom_count:
+                                type: integer
+                                format: int64
+                              title:
+                                type: string
+                        causes_summary:
+                          type: string
                         changes:
                           type: array
                           items:
@@ -587186,6 +587215,42 @@ paths:
                           - summary
                           - version
                         nullable: true
+                      causes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            applicable_symptom_count:
+                              type: integer
+                              format: int64
+                            measure_with:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            references:
+                              type: array
+                              items:
+                                type: string
+                            signature:
+                              type: string
+                            status:
+                              type: string
+                            symptom_count:
+                              type: integer
+                              format: int64
+                            title:
+                              type: string
+                          required:
+                            - applicable_symptom_count
+                            - reason
+                            - signature
+                            - status
+                            - symptom_count
+                            - title
+                      causes_summary:
+                        type: string
                       changes:
                         type: array
                         items:
@@ -592657,6 +592722,42 @@ paths:
                           - summary
                           - version
                         nullable: true
+                      causes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            applicable_symptom_count:
+                              type: integer
+                              format: int64
+                            measure_with:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            references:
+                              type: array
+                              items:
+                                type: string
+                            signature:
+                              type: string
+                            status:
+                              type: string
+                            symptom_count:
+                              type: integer
+                              format: int64
+                            title:
+                              type: string
+                          required:
+                            - applicable_symptom_count
+                            - reason
+                            - signature
+                            - status
+                            - symptom_count
+                            - title
+                      causes_summary:
+                        type: string
                       changes:
                         type: array
                         items:
@@ -597578,6 +597679,42 @@ paths:
                           - summary
                           - version
                         nullable: true
+                      causes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            applicable_symptom_count:
+                              type: integer
+                              format: int64
+                            measure_with:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            references:
+                              type: array
+                              items:
+                                type: string
+                            signature:
+                              type: string
+                            status:
+                              type: string
+                            symptom_count:
+                              type: integer
+                              format: int64
+                            title:
+                              type: string
+                          required:
+                            - applicable_symptom_count
+                            - reason
+                            - signature
+                            - status
+                            - symptom_count
+                            - title
+                      causes_summary:
+                        type: string
                       changes:
                         type: array
                         items:
@@ -601014,6 +601151,42 @@ paths:
                           - summary
                           - version
                         nullable: true
+                      causes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            applicable_symptom_count:
+                              type: integer
+                              format: int64
+                            measure_with:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            references:
+                              type: array
+                              items:
+                                type: string
+                            signature:
+                              type: string
+                            status:
+                              type: string
+                            symptom_count:
+                              type: integer
+                              format: int64
+                            title:
+                              type: string
+                          required:
+                            - applicable_symptom_count
+                            - reason
+                            - signature
+                            - status
+                            - symptom_count
+                            - title
+                      causes_summary:
+                        type: string
                       changes:
                         type: array
                         items:

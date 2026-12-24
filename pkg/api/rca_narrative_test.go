@@ -40,7 +40,7 @@ func narrativeTestAssessment(confidence string) *rca.Assessment {
 		UnexplainedSymptoms: []string{"login"},
 		Verdicts: []rca.SymptomVerdicts{{Symptom: "slow", Series: "transaction/Checkout/p95_ms", Signatures: []rca.SignatureVerdict{
 			{Signature: "resource_pressure", Verdict: signatures.Supported, HypothesisID: "h1"},
-			{Signature: "pool_exhaustion", Verdict: signatures.Contradicted, Reasons: []string{"the pool kept 60% headroom"}, Contradicting: []string{"cpu"}},
+			{Signature: "pool_exhaustion", Verdict: signatures.Contradicted, Reasons: []string{"the pool kept 60% headroom"}, Contradicting: []string{"cpu"}, Contradiction: rca.ContradictionConnected},
 			{Signature: "database_wait", Verdict: signatures.MissingEvidence},
 		}}},
 		Coverage:         []rca.Coverage{{Evidence: "monitor_sources", Status: rca.CoveragePartial, Detail: "1 of 2 sources"}, {Evidence: "intervals", Status: rca.CoverageComplete}},

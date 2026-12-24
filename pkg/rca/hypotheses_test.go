@@ -492,3 +492,26 @@ func TestLLMInferenceEvaluationCorpusAndFaultTrials(t *testing.T) {
 		t.Fatalf("expected Top1=1.0 FalseAttribution=0.0 OnsetWithinTolerance=1.0, got %+v", scores)
 	}
 }
+
+// TestContradictionSaysWhetherItIsConnected: a flat CPU rules pressure out on
+// the service the graph puts behind the symptom, and not on one nothing connects.
+func TestContradictionSaysWhetherItIsConnected(t *testing.T) {
+	for mapped, want := range map[bool]string{true: ContradictionConnected, false: ContradictionWeak} {
+		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, mapped)
+		_, verdicts, _, _ := hypothesize(anomalies[:1], series, allJudged(series), graph, oneLevel(200), DefaultParams, nil, nil, nil, runStates{})
+		found := false
+		for _, v := range verdicts[0].Signatures {
+			if v.Signature == "resource_pressure" {
+				found = true
+				if v.Verdict != signatures.Contradicted || v.Contradiction != want {
+					t.Errorf("mapped %t: %+v", mapped, v)
+				}
+			} else if (v.Verdict == signatures.Contradicted) != (v.Contradiction != "") {
+				t.Errorf("%+v", v)
+			}
+		}
+		if !found {
+			t.Errorf("mapped %t: no verdict", mapped)
+		}
+	}
+}

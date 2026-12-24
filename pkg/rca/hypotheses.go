@@ -773,6 +773,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if reason := drained(a, symptom, evidence); reason != "" {
 				available := ctx.Available[evidence]
 				available.Slight = append(available.Slight, reason)
+				available.SlightConnected = available.SlightConnected || connected
 				ctx.Available[evidence] = available
 				continue
 			}
@@ -781,6 +782,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if fit.slight {
 					available := ctx.Available[evidence]
 					available.Slight = append(available.Slight, fit.reason)
+					available.SlightConnected = available.SlightConnected || connected
 					ctx.Available[evidence] = available
 					continue
 				}
@@ -796,6 +798,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if fit.slight {
 					available := ctx.Available[evidence]
 					available.Slight = append(available.Slight, fit.reason)
+					available.SlightConnected = available.SlightConnected || connected
 					ctx.Available[evidence] = available
 					continue
 				}
@@ -811,6 +814,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if fit.slight {
 					if available := ctx.Available[evidence]; len(available.Slight) < maxSlightGenerators {
 						available.Slight = append(available.Slight, fit.reason)
+						available.SlightConnected = available.SlightConnected || connected
 						ctx.Available[evidence] = available
 					}
 					continue
@@ -826,6 +830,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if fit.slight {
 					if available := ctx.Available[evidence]; len(available.Slight) < maxSlightGenerators {
 						available.Slight = append(available.Slight, fit.reason)
+						available.SlightConnected = available.SlightConnected || connected
 						ctx.Available[evidence] = available
 					}
 					continue

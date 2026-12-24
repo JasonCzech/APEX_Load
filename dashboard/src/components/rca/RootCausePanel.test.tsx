@@ -8,8 +8,8 @@ import type { RootCauseRouteState } from '../../appRouting'
 import type { RunArchiveReport } from '../../types'
 import type { ExemplarPage, RcaAnalysisResponse } from '../../types/rca'
 import RootCausePanel from './RootCausePanel'
-import { formatRcaClock, formatRcaTime, normalizeRcaAssessment } from './rcaModel'
-import { rcaTestCharts, rcaTestMappingCandidates, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
+import { formatRcaClock, formatRcaTime, normalizeRcaAssessment, rcaSignatureLabel } from './rcaModel'
+import { rcaTestCharts, rcaTestMappingCandidates, rcaTestReportView, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
 import type { RcaHypothesisActions } from './RootCausePanel'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
 
@@ -192,16 +192,33 @@ describe('RootCausePanel', () => {
     expect(text).toContain('Evidence coverage (1 gaps)')
     expect(text).toContain('Validity caps confidence')
     // Rejected and unmeasured causes read differently.
-    expect(text).toContain('Causes considered (1 symptom)')
+    expect(text).toContain('Causes considered (2)')
+    expect(text).toContain(rcaTestReportView().causes_summary!)
+    expect([...container.querySelectorAll('table[aria-label="Causes considered"] tbody tr')].map(row => [...row.children].map(cell => cell.textContent))).toEqual([
+      ['Resource pressure', 'Supported', 'Hypothesis #1 (medium confidence)'],
+      ['Database wait', 'Not measured', 'Nothing measured database waits'],
+    ])
+    expect(text).toContain('By symptom (1)')
     expect(text).toContain('Not measured: db wait')
     expect(text).toContain('1 causes cannot explain this kind of change.')
   })
 
-  it('shows no causes table for an analysis stored without verdicts', async () => {
-    const response = rcaTestResponse()
+  it('says why an analysis stored without verdicts lists no causes', async () => {
+    const causes_summary = 'Not recorded by this analysis. Re-analyze the run to see ruled-out causes.'
+    const response = rcaTestResponse({ view: rcaTestReportView({ causes: undefined, causes_summary }) })
     delete response.assessment!.verdicts
     await render(model(response))
-    expect(container.textContent).not.toContain('Causes considered')
+    const causes = container.querySelector('[data-report-focus="rca-causes"]')!
+    expect(causes.textContent).toBe(`Causes considered${causes_summary}`)
+    expect(causes.querySelector('table')).toBeNull()
+  })
+
+  it('calls a cause ruled out only when connected evidence contradicts it', async () => {
+    const response = rcaTestResponse()
+    const rejected = (signature: string, contradiction?: string) => ({ signature, verdict: 'contradicted', contradiction })
+    response.assessment!.verdicts![0].signatures = [rejected('pool_exhaustion', 'connected'), rejected('garbage_collection', 'weak'), rejected('retries')]
+    await render(model(response))
+    expect([...container.querySelectorAll('[data-report-focus="rca-causes"] details tbody tr')].map(row => row.children[1].textContent)).toEqual(['Ruled out', 'Not supported (weak evidence)', 'Not supported (weak evidence)'])
   })
 
   it('pins the analysis, hypothesis and window in the route when investigating', async () => {
@@ -482,18 +499,19 @@ describe('RootCausePanel', () => {
       { signature: 'garbage_collection', missing_kinds: ['gc'], text: 'Nothing measured garbage collection.', suggestions: [{ action: 'add_metric' as const, kind: 'gc', pack: 'prometheus-query', preset: 'jvm_gc_seconds_rate', source_id: 'prom', text: 'Add the preset jvm_gc_seconds_rate.' }] },
       { signature: 'network_phase', missing_kinds: ['dns'], text: 'Nothing measured DNS lookup time.', suggestions: [{ action: 'run_evidence' as const, kind: 'dns', text: 'The run measures this itself.' }] },
     ]
+    const view = rcaTestReportView({ causes: coverage_guidance.map(g => ({ signature: g.signature, title: rcaSignatureLabel(g.signature), status: 'not_measured', reason: g.text, symptom_count: 1, applicable_symptom_count: 1, measure_with: g.suggestions.map(s => s.text) })) })
     const render = (monitorSourcesHref?: string) => act(async () => {
-      root.render(<RootCausePanel testId="run-1" model={model(rcaTestResponse({ assessment: { ...assessment, coverage_guidance } }))} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange} monitorSourcesHref={monitorSourcesHref} />)
+      root.render(<RootCausePanel testId="run-1" model={model(rcaTestResponse({ view, assessment: { ...assessment, coverage_guidance } }))} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange} monitorSourcesHref={monitorSourcesHref} />)
     })
     await render('/monitoring?tab=sources')
-    const causes = [...container.querySelectorAll('[aria-label="What would let more causes be judged"] > li')]
+    const causes = [...container.querySelectorAll('table[aria-label="Causes considered"] tbody tr')]
     expect(causes.map(c => c.textContent)).toEqual([
-      'Garbage collection: Nothing measured garbage collection.Add the preset jvm_gc_seconds_rate. · Monitor sources',
-      'Network phase delay: Nothing measured DNS lookup time.The run measures this itself.',
+      'Garbage collectionNot measuredNothing measured garbage collection.Add the preset jvm_gc_seconds_rate. · Monitor sources',
+      'Network phase delayNot measuredNothing measured DNS lookup time.The run measures this itself.',
     ])
     expect(causes[0].querySelector('a')?.getAttribute('href')).toBe('/monitoring?tab=sources')
     await render()
-    expect(container.querySelector('[aria-label="What would let more causes be judged"] a')).toBeNull()
+    expect(container.querySelector('table[aria-label="Causes considered"] a')).toBeNull()
   })
 
   it('names the monitor sources behind a coverage gap with links to their evidence', async () => {

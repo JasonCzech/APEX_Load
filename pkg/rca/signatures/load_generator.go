@@ -24,6 +24,8 @@ var LoadGenerator = Signature{
 			return
 		}
 		r.Reasons = append(r.Reasons, "the generators were within their limits during the run's "+strings.Join(anomaly.Names, " and "))
+		// They make every request, so this has to do with any symptom.
+		r.Refuted = true
 		if len(r.Supporting) > 0 {
 			r.Score -= ctx.weights().PenaltyHealthyGenerators
 		}

@@ -211,6 +211,9 @@ func csvFindingsRows(write reportCSVWriteFunc, section string, findings []Report
 	return nil
 }
 
+// csvCauseKey begins the key of each cause's rows.
+const csvCauseKey = "cause_"
+
 // csvRootCauseRows writes the generated root cause as CSV rows; each
 // hypothesis is keyed by its rank.
 func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRootCause, hypotheses []ReportRootCauseHypothesis) error {
@@ -227,6 +230,7 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		{"", "validity", view.Validity},
 		{"", "validity_reasons", strings.Join(rcaValidityReasonTexts(view.ValidityReasons), "; ")},
 		{"", "acceptance", view.Acceptance},
+		{"", "causes_considered", view.CausesSummary},
 		{"", "engine", view.Engine},
 		{"", "completed_at", reportOptionalUTC(view.CompletedAt)},
 	}
@@ -327,9 +331,10 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	for _, c := range view.Coverage {
 		rows = append(rows, [3]string{"coverage", c.Evidence, strings.TrimSpace(c.Status + " " + c.Detail)})
 	}
-	for i, g := range view.CoverageGuidance {
-		key := fmt.Sprintf("unjudged_cause_%d", i+1)
-		rows = append(rows, [3]string{key, "cause", g.Title}, [3]string{key, "text", g.Text}, [3]string{key, "suggestions", strings.Join(g.Suggestions, "; ")})
+	for i, c := range view.Causes {
+		key := fmt.Sprintf("%s%d", csvCauseKey, i+1)
+		rows = append(rows, [3]string{key, "cause", c.Title}, [3]string{key, "signature", c.Signature}, [3]string{key, "result", c.Status}, [3]string{key, "symptoms", fmt.Sprint(c.SymptomCount)},
+			[3]string{key, "applicable_symptoms", fmt.Sprint(c.ApplicableSymptomCount)}, [3]string{key, "reason", c.Reason}, [3]string{key, "measure_with", strings.Join(c.MeasureWith, "; ")})
 	}
 	for _, limitation := range view.Limitations {
 		rows = append(rows, [3]string{"", "limitation", limitation})

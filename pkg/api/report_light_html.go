@@ -1659,8 +1659,12 @@ func buildLightRootCause(d *runArchiveHTMLReportData, loc *time.Location) *light
 		out.Groups = append(out.Groups, reportRootCauseGroup{Items: []reportRootCauseItem{{Text: lightRootCauseMore(more)}}})
 	}
 	for _, group := range reportRootCauseGroups(view, d.RootCauseHypotheses, brief) {
-		items := make([]reportRootCauseItem, 0, min(len(group.Items), maxLightRootCauseItems))
-		for _, item := range group.Items[:min(len(group.Items), maxLightRootCauseItems)] {
+		limit := min(len(group.Items), maxLightRootCauseItems)
+		if group.Whole {
+			limit = len(group.Items)
+		}
+		items := make([]reportRootCauseItem, 0, limit)
+		for _, item := range group.Items[:limit] {
 			items = append(items, reportRootCauseItem{Text: truncateLightRunes(item.Text, maxLightRootCauseRunes), Details: lightRootCauseTexts(item.Details)})
 		}
 		if more := len(group.Items) - len(items); more > 0 {

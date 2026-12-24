@@ -9,7 +9,6 @@ import (
 	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/rca"
-	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // rcaNarrativeVersion names how an assessment is told. It is not part of the
@@ -181,6 +180,7 @@ type rcaNarrator struct {
 	anomalies map[string]rca.Anomaly
 	breached  map[string]rca.Target
 	words     rcaSeriesWords
+	causes    []ReportRootCauseCause
 	// label names a symptom or a cause by its ID.
 	label  func(string) string
 	claims []RCANarrativeClaim
@@ -190,6 +190,7 @@ type rcaNarrator struct {
 // same words.
 func newRCANarrative(a *rca.Assessment, words rcaSeriesWords) *RCANarrative {
 	n := &rcaNarrator{a: a, anomalies: map[string]rca.Anomaly{}, breached: map[string]rca.Target{}, words: words}
+	n.causes, _ = rcaCauseFates(a, words)
 	listed := map[string]string{}
 	for _, v := range a.Verdicts {
 		if v.Series != "" {
@@ -643,32 +644,20 @@ func (n *rcaNarrator) confidence(h rca.Hypothesis, several bool) {
 	n.add(rcaClaimCertainty, h.ID, text, refs)
 }
 
-// ruledOut names the causes the evidence contradicts for a symptom.
+// ruledOut names the causes that evidence connected to a symptom contradicts,
+// for the symptom told of or another, as the table of causes does.
 func (n *rcaNarrator) ruledOut(hypothesis, symptom string) {
 	refs := []string{symptom}
 	var causes []string
-	for _, v := range n.verdicts(symptom) {
-		if v.Verdict != signatures.Contradicted {
+	for _, c := range n.causes {
+		if c.Status != rcaCauseRuledOut {
 			continue
 		}
-		text := rcaSignatureTitle(v.Signature)
-		if len(v.Reasons) > 0 {
-			text += " (" + rcaLowerFirst(n.words.say(v.Reasons[0], rcaSentence)) + ")"
-		}
-		if causes = append(causes, text); len(causes) <= rcaNarrativeItems {
-			refs = append(refs, v.Contradicting...)
+		if causes = append(causes, c.Title+c.span()+" ("+c.brief+")"); len(causes) <= rcaNarrativeItems {
+			refs = append(refs, c.References...)
 		}
 	}
 	n.add(rcaClaimRuledOut, hypothesis, rcaListed(causes, "; "), refs)
-}
-
-func (n *rcaNarrator) verdicts(symptom string) []rca.SignatureVerdict {
-	for _, v := range n.a.Verdicts {
-		if v.Symptom == symptom {
-			return v.Signatures
-		}
-	}
-	return nil
 }
 
 // trimmed says the assessment was cut to fit its size, so what it does not list
@@ -699,9 +688,9 @@ func (n *rcaNarrator) missing(symptom string) {
 		n.add(rcaClaimMissing, "", "About the devices: "+rcaListed(devices, "; "), nil)
 	}
 	var unmeasured []string
-	for _, v := range n.verdicts(symptom) {
-		if v.Verdict == signatures.MissingEvidence {
-			unmeasured = append(unmeasured, rcaLowerFirst(rcaSignatureTitle(v.Signature)))
+	for _, c := range n.causes {
+		if c.Status == rcaCauseNotMeasured {
+			unmeasured = append(unmeasured, rcaLowerFirst(c.Title))
 		}
 	}
 	if len(unmeasured) > 0 {

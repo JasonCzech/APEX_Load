@@ -109,7 +109,7 @@ func (s Signature) JudgeState(w Weights, symptom string, levels map[string]Level
 	}
 	var support []contribution
 	var clear, unsettled []string
-	penalty, measured := w.PenaltyFlatLoose, false
+	penalty, measured, connected := w.PenaltyFlatLoose, false, false
 	for _, kind := range kinds {
 		l, ok := levels[kind]
 		if !ok {
@@ -123,6 +123,7 @@ func (s Signature) JudgeState(w Weights, symptom string, levels map[string]Level
 		}
 		if l.Connected {
 			penalty = w.PenaltyFlat
+			connected = connected || len(l.Clear) > 0
 		}
 		clear, unsettled = append(clear, l.Clear...), append(unsettled, l.Unsettled...)
 	}
@@ -135,7 +136,7 @@ func (s Signature) JudgeState(w Weights, symptom string, levels map[string]Level
 	case len(unsettled) > 0:
 		r.Verdict, r.Reasons = MissingEvidence, uniqueSorted(unsettled)
 	default:
-		r.Verdict, r.Score, r.Reasons = Contradicted, -penalty, uniqueSorted(clear)
+		r.Verdict, r.Score, r.Reasons, r.Refuted = Contradicted, -penalty, uniqueSorted(clear), connected
 	}
 	r.Missing = nil
 	return r

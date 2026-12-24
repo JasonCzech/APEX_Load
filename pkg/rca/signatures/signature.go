@@ -246,6 +246,8 @@ type Availability struct {
 	// Slight are the kind's changes too small to explain the symptom, each
 	// as a reason.
 	Slight []string
+	// SlightConnected says one of those is connected to the symptom.
+	SlightConnected bool
 	// Names are what validity found, for KindValidityAnomaly.
 	Names []string
 	// Up and Down say a series of the kind moved that way around the
@@ -377,6 +379,11 @@ type Result struct {
 	// symptom's window.
 	Unjudged []string
 	Score    float64
+	// Refuted says something that has to do with the symptom speaks against the
+	// signature: evidence connected to it, or where its own time went. What a
+	// series nothing connects to the symptom did is weak evidence, and what was
+	// not measured well enough to say is none.
+	Refuted bool
 	// PhaseSupported says the symptom transaction's phase shift
 	// strengthened the signature; PhaseContradicted that it weakened it.
 	PhaseSupported    bool
@@ -422,7 +429,7 @@ func (s Signature) Judge(ctx Context) Result {
 		return o.Kind == s.Principal && o.Order != Follows && s.indicates(o)
 	})
 	moved := map[string]bool{}
-	refused, unknown := []string{}, map[string]bool{}
+	refused, unknown, refusedConnected := []string{}, map[string]bool{}, false
 	var support, late []contribution
 	// After-onset (InWindow) support is weak and, however many series give
 	// it (one per device), adds at most what one unordered observation
@@ -439,6 +446,8 @@ func (s Signature) Judge(ctx Context) Result {
 				refused = append(refused, reason)
 				if lacking {
 					unknown[o.Kind] = true
+				} else if o.Connected {
+					refusedConnected = true
 				}
 				continue
 			}
@@ -461,6 +470,7 @@ func (s Signature) Judge(ctx Context) Result {
 			continue
 		}
 		if o.Order == Follows {
+			r.Refuted = r.Refuted || o.Connected
 			r.Contradicting = append(r.Contradicting, o)
 			late = append(late, contributionOf(o, w.PenaltyFollows))
 			continue
@@ -481,6 +491,7 @@ func (s Signature) Judge(ctx Context) Result {
 	if len(r.Supporting) == 0 {
 		r.Reasons = append(r.Reasons, refused...)
 		explained = len(refused) > 0 && len(unknown) == 0
+		r.Refuted = r.Refuted || refusedConnected
 		for kind := range unknown {
 			r.Unjudged = append(r.Unjudged, kind)
 		}
@@ -494,6 +505,7 @@ func (s Signature) Judge(ctx Context) Result {
 			continue
 		}
 		r.Reasons = append(r.Reasons, available.Slight...)
+		r.Refuted = r.Refuted || available.SlightConnected
 		if available.Unmeasured != "" {
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
 			r.Reasons = append(r.Reasons, indicator.Kind+" was not measured for "+available.Unmeasured)
@@ -504,9 +516,11 @@ func (s Signature) Judge(ctx Context) Result {
 			explained = true
 		case lead > 0:
 			explained = true
+			r.Refuted = r.Refuted || available.Connected
 			r.Reasons = append(r.Reasons, indicator.Kind+" had already moved "+lead.Round(time.Second).String()+" before the symptom, too early to count as its cause")
 		case available.otherWay(indicator.Direction):
 			explained = true
+			r.Refuted = r.Refuted || available.Connected
 			r.Reasons = append(r.Reasons, indicator.Kind+" moved the other way")
 		case available.Unjudged:
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
@@ -523,6 +537,7 @@ func (s Signature) Judge(ctx Context) Result {
 			explained = true
 			if available.Connected && !available.NoLimit {
 				r.Score -= w.PenaltyFlat
+				r.Refuted = true
 			} else {
 				r.Score -= w.PenaltyFlatLoose
 			}
@@ -530,7 +545,10 @@ func (s Signature) Judge(ctx Context) Result {
 		}
 	}
 	if s.Extra != nil {
+		score := r.Score
 		s.Extra(ctx, &r)
+		// It weighs what was measured beside the support against it.
+		r.Refuted = r.Refuted || r.Score < score && slices.ContainsFunc(r.Supporting, func(o Observation) bool { return o.Connected })
 	}
 	// Like a phase, the kind of failure never turns a contradicted signature
 	// into a hypothesis.
@@ -541,6 +559,7 @@ func (s Signature) Judge(ctx Context) Result {
 	// Phase attribution only strengthens a signature the rest of its
 	// evidence already supports, so it is applied last.
 	s.judgePhases(w, ctx.Phase, &r)
+	r.Refuted = r.Refuted || r.PhaseContradicted
 	r.Reasons, r.Notes, r.Unjudged = uniqueSorted(r.Reasons), uniqueSorted(r.Notes), uniqueSorted(r.Unjudged)
 	switch {
 	case len(r.Supporting) > 0 && r.Score > 0:
@@ -552,6 +571,7 @@ func (s Signature) Judge(ctx Context) Result {
 	default:
 		r.Verdict = Contradicted
 	}
+	r.Refuted = r.Refuted && r.Verdict == Contradicted
 	return r
 }
 

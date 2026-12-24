@@ -2,6 +2,7 @@ import type { MetricsHistoryPoint, RunArchiveActionStats, RunArchiveErrorPattern
 import type { TimelineOverlay } from '../runReport/timelineOverlays'
 import { formatDateTime, formatTimeOfDay } from '../../utils/dateTime'
 import {
+  RCA_CAUSE_STATUS_TITLES,
   RCA_CLAIM_TITLES,
   RCA_CODE_TITLES,
   RCA_COMPARATOR_TEXTS,
@@ -13,6 +14,7 @@ import {
   RCA_PHASE_TITLES,
   RCA_PROVIDER_TITLES,
   RCA_REASON_CAUSE_BEHIND,
+  RCA_REASON_CONNECTED_ELSEWHERE,
   RCA_RELATION_TEXTS,
   RCA_ROLLING_MIN_RUNS,
   RCA_SHAPE_TEXTS,
@@ -39,6 +41,7 @@ import type {
   RcaLoadResponse,
   RcaRunChange,
   RcaOrigin,
+  RcaSignatureVerdict,
   RcaValidityWindow,
   ReportRootCause,
   RcaTarget,
@@ -115,6 +118,18 @@ export const rcaSignatureLabel = (signature: string) => RCA_SIGNATURE_TITLES[sig
 
 export const rcaOutcomeLabel = (outcome: string) => RCA_OUTCOME_TITLES[outcome] || humanize(outcome)
 export const rcaValidityLabel = (verdict: string) => RCA_VALIDITY_TITLES[verdict] || humanize(verdict)
+
+// rcaCauseStatusLabel is what became of a cause over the run's symptoms.
+export const rcaCauseStatusLabel = (status: string) => RCA_CAUSE_STATUS_TITLES[status] || humanize(status)
+
+// rcaVerdictLabel is what one symptom's verdict says of a cause, in the same
+// words (Go rcaVerdictStatus). A contradiction rules a cause out only when it is
+// connected to the symptom.
+export function rcaVerdictLabel(v: Pick<RcaSignatureVerdict, 'verdict' | 'contradiction' | 'hypothesis_id' | 'reasons'>): string {
+  if (v.verdict === 'supported') return rcaCauseStatusLabel(!v.hypothesis_id && v.reasons?.includes(RCA_REASON_CONNECTED_ELSEWHERE) ? 'not_supported' : 'supported')
+  if (v.verdict === 'contradicted') return rcaCauseStatusLabel(v.contradiction === 'connected' ? 'ruled_out' : 'not_supported')
+  return v.verdict === 'missing_evidence' ? rcaCauseStatusLabel('not_measured') : humanize(v.verdict)
+}
 
 // rcaValidityReasonLabel says a run-validity reason code in words.
 export const rcaValidityReasonLabel = (reason: string) => RCA_VALIDITY_REASON_TEXTS[reason] || humanize(reason)

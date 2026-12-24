@@ -77,6 +77,18 @@ describe('root cause block', () => {
     expect(told.rows[1][1]).not.toContain('UTC')
   })
 
+  it('lists what became of every cause, as the exports do', async () => {
+    const presented = rootCause(true)
+    presented.response.view = rcaTestReportView()
+    const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
+    const table = snapshot.tables!.find(t => t.caption === 'Causes considered')!
+    expect(table.rows).toEqual([
+      ['Resource pressure', 'Supported', 'Hypothesis #1 (medium confidence)', ''],
+      ['Database wait', 'Not measured', 'Nothing measured database waits', ''],
+    ])
+    expect(snapshot.notes).toContain(`Causes considered: ${rcaTestReportView().causes_summary}`)
+  })
+
   it('names the tables it has no room for', async () => {
     const a = rcaTestAssessment()
     const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
@@ -88,7 +100,7 @@ describe('root cause block', () => {
     presented.response.view = rcaTestReportView()
     const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
     expect(snapshot.tables).toHaveLength(6)
-    expect(snapshot.notes?.[0]).toBe('On the page only: anomalies, left out.')
+    expect(snapshot.notes?.[0]).toBe('On the page only: results behind each change; anomalies, left out.')
   })
 
   it('says what follows from what', async () => {

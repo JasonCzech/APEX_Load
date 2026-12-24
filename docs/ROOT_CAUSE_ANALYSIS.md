@@ -1425,7 +1425,25 @@ device's launch and screen times.
   in either direction in the 15 minutes before it; otherwise the reason says
   it moved earlier, moved the other way or was not judged. Every signature's
   verdict for each symptom is kept in the assessment (`verdicts`, at most 50
-  symptoms; `signature_verdicts_truncated`).
+  symptoms; `signature_verdicts_truncated`). A contradicted verdict's
+  `contradiction` is `connected` when what speaks against the cause has to do
+  with the symptom (a connected indicator that stayed flat with its limit known,
+  moved the other way, too early or only after the symptom, a resource that kept
+  its headroom, healthy generators) and `weak` otherwise. Engine v17 added it;
+  no conclusion changed.
+- **Causes over the run.** `causes` on the report model
+  (`pkg/api/rca_causes.go`) is what became of each signature over all symptoms,
+  computed on each read from the verdicts and hypotheses and not stored. `status`
+  is the first of `supported`, `ruled_out` (a connected contradiction),
+  `not_supported` (weak evidence only) and `not_measured` that any symptom gave;
+  `reason` says for how many when they differ. Ruled-out causes are ordered by
+  how strongly the evidence speaks against them, those not measured by the order
+  of the coverage guidance, whose suggestions they carry as `measure_with`.
+  Signatures that explain no symptom are only counted in `causes_summary`, which
+  also says why there is no list: an analysis from before engine v10, a skipped
+  stage, a trimmed assessment or a run without a symptom never reads as "nothing
+  was ruled out". Assessments before engine v17 did not record the connection, so
+  their contradicted causes are `not_supported`.
 - **Coverage guidance.** `coverage_guidance` names what to connect for the
   signatures that lacked their evidence for every symptom they can explain.
   Those competing with a hypothesis come first, the best ranked's before the
@@ -1455,8 +1473,8 @@ device's launch and screen times.
   any is not a gap. One that refused some of them is (`check_source`, with what
   it answered), as is one whose poll failed whole with no later poll finishing
   its read of that window (a refused or pending one did not), and so are node conditions where a kubernetes source does not
-  read the namespace `default`, which holds the events of nodes. The Root cause panel lists them under **Evidence
-  coverage**, and the report model carries them as `coverage_guidance`. They
+  read the namespace `default`, which holds the events of nodes. The causes table shows them
+  (`measure_with`), and the report model carries them as `coverage_guidance`. They
   are cut right after the coverage's source lists when an assessment is too
   large.
 - **Ordering.** A cause precedes a symptom only when the symptom began later
@@ -2329,13 +2347,16 @@ returning v1.
   ZIP's hypotheses table hold them, with the end of its window, and new
   columns only follow the ones before them. HTML, PDF, Word and light HTML
   print the same labelled rows (`pkg/api/rca_presentation.go`); PowerPoint and
-  the ZIP's `root_cause_details.csv` reuse the CSV's rows.
+  the ZIP's `root_cause_details.csv` reuse the CSV's rows. The causes have their
+  own `root_cause_causes.csv` in the ZIP, with headers even when empty, and one
+  PowerPoint slide, whose speaker notes give every reason.
   `TestRootCauseExportParity` lists every field of the model and the formats
   that leave it out on purpose, and fails on a field nobody decided on. Left
   out of every format: the verdict on each signature for each symptom, the
   individual sources behind a coverage row (its detail counts them) and what
   the server's summaries already state. Analysis and hypothesis IDs are in
-  tables only. The Executive profile shows one hypothesis in every format and
+  tables only. The Executive profile shows one hypothesis and only counts
+  the causes in every format, and
   its documents omit coverage gaps, the narrative's `missing` claims and storage
   locators. Light HTML shows at
   most six hypotheses and twelve lines a list, and says how many more there

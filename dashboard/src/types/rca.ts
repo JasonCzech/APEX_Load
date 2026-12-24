@@ -357,6 +357,9 @@ export interface RcaSignatureVerdict {
   supporting?: string[]
   contradicting?: string[]
   score?: number
+  // contradiction says whether what contradicts the cause has to do with the
+  // symptom ('connected') or not ('weak'); analyses before engine v17 have none.
+  contradiction?: 'connected' | 'weak' | string
   hypothesis_id?: string
 }
 
@@ -812,6 +815,21 @@ export interface RcaNarrativeValue {
 // ReportRootCause is the generated root cause as every report format
 // presents it (Go ReportRootCause): from v2 where the project presents it,
 // else from v1. Analyst findings are never part of it.
+// ReportRootCauseCause is what became of one cause over all the run's symptoms
+// (Go ReportRootCauseCause).
+export interface ReportRootCauseCause {
+  signature: string
+  title: string
+  status: 'supported' | 'ruled_out' | 'not_supported' | 'not_measured' | string
+  reason: string
+  // symptom_count symptoms gave the status, of those the cause could explain.
+  symptom_count: number
+  applicable_symptom_count: number
+  references?: string[]
+  // measure_with says what would measure a cause that was not.
+  measure_with?: string[]
+}
+
 export interface ReportRootCause {
   source: 'v1' | 'v2'
   schema_version: string
@@ -833,6 +851,10 @@ export interface ReportRootCause {
   // coverage_guidance is what to connect for the causes that could not be
   // judged.
   coverage_guidance?: { title: string; text: string; suggestions: string[] }[]
+  // causes_summary counts what became of every known cause, or says why the
+  // analysis does not tell; causes lists those that could explain a symptom.
+  causes_summary?: string
+  causes?: ReportRootCauseCause[]
   // load_response says what ran out or bends as the load grew, and where.
   load_response?: string[]
   // baseline_selection says which run was chosen as the baseline, or why none was.

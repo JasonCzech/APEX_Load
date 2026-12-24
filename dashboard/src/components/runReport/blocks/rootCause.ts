@@ -5,6 +5,7 @@ import {
   rcaAnomalyCountText,
   rcaClaimLabel,
   rcaClaimText,
+  rcaCauseStatusLabel,
   rcaCollapseLabels,
   rcaConfidenceLabel,
   rcaAddedTimeText,
@@ -123,8 +124,14 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     (narrative?.claims ?? []).map(claim => [rcaClaimLabel(claim.kind), rcaClaimText(claim, rcaTime)]),
     { caption: 'What the analysis found' },
   )
+  const causes = snapshotTable(
+    [{ label: 'Cause' }, { label: 'Result' }, { label: 'Why' }, { label: 'What would measure it' }],
+    (response?.view?.causes ?? []).map(c => [c.title, rcaCauseStatusLabel(c.status), c.reason, c.measure_with?.join(' ') || '']),
+    { caption: 'Causes considered' },
+  )
   const notes = [...(narrative ? [narrative.headline] : []), ...(assessment.hypotheses.length ? [rcaRankingSentence(assessment.hypotheses.length)] : []), ...assessment.validity.reasons.map(rcaValidityReasonLabel)]
   const unfiltered = unfilteredNote(ctx, 'the root-cause analysis')
+  if (response?.view?.causes_summary) notes.push(`Causes considered: ${response.view.causes_summary}`)
   if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
   const hypotheses = snapshotTable(
@@ -197,11 +204,11 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   // Onsets and the completion time are the viewer's clock: the note names the zone.
   const firstTime = assessment.anomalies.find(a => Number.isFinite(Date.parse(a.onset)))?.onset ?? response?.completed_at
   if (firstTime) notes.push(`Times in ${reportTimeZone(firstTime, ctx.timeZone)}.`)
-  const truncated = hypotheses.truncated + targets.truncated + loads.truncated + changes.truncated + contributions.truncated + attributions.truncated + failures.truncated + anomalies.truncated
+  const truncated = hypotheses.truncated + causes.truncated + targets.truncated + loads.truncated + changes.truncated + contributions.truncated + attributions.truncated + failures.truncated + anomalies.truncated
   if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
   const gaps = assessment.coverage.filter(item => item.status !== 'complete' && item.status !== 'not_used')
   if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
-  const tables = [hypotheses.table, told.table, targets.table, loads.table, changes.table, contributions.table, attributions.table, failures.table, anomalies.table].filter(table => table !== undefined)
+  const tables = [hypotheses.table, told.table, causes.table, targets.table, loads.table, changes.table, contributions.table, attributions.table, failures.table, anomalies.table].filter(table => table !== undefined)
   const dropped = tables.slice(REPORT_LIMITS.tablesPerBlock)
   if (dropped.length) notes.push(`On the page only: ${dropped.map(table => (table.caption || '').toLowerCase()).join('; ')}, left out.`)
   return finishSnapshot({

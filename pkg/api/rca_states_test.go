@@ -64,6 +64,10 @@ func TestRCAStateFromArchive(t *testing.T) {
 	if i := slices.IndexFunc(considered, func(c ReportConsideredCause) bool { return c.Title == "Pool exhaustion" }); i < 0 || considered[i].Verdict != "contradicted" || !strings.Contains(considered[i].Reasons[0], "60% headroom") {
 		t.Fatalf("%+v", considered)
 	}
+	causes := reportRootCauseFromV2(idle, nil).Causes
+	if i := slices.IndexFunc(causes, func(c ReportRootCauseCause) bool { return c.Signature == "pool_exhaustion" }); i < 0 || causes[i].Status != rcaCauseRuledOut || !strings.Contains(causes[i].Reason, "60% headroom") {
+		t.Fatalf("%+v", causes)
+	}
 }
 
 // Levels nothing rests on go with the spikes; what a hypothesis rests on and

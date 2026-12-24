@@ -83,6 +83,13 @@ type ReportRootCause struct {
 	MoreTargets int `json:"-"`
 	// MoreChanges is how many of both a profile left to the Engineer report.
 	MoreChanges int `json:"-"`
+	// CausesSummary counts what became of every known cause, or says why the
+	// analysis does not tell.
+	CausesSummary string `json:"causes_summary,omitempty"`
+	// Causes are what became of each cause that could explain a symptom of the
+	// run, over all of them: supported ones first, then ruled out by the
+	// strength of what contradicts them, then the rest by relevance.
+	Causes []ReportRootCauseCause `json:"causes,omitempty"`
 	// Considered is what every signature concluded for each symptom.
 	Considered  []ReportConsideredCauses `json:"considered,omitempty"`
 	Limitations []string                 `json:"limitations,omitempty"`
@@ -1094,6 +1101,8 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	for _, c := range a.Changes {
 		view.Changes = append(view.Changes, rcaRunChangeText(c))
 	}
+	causes, notApplicable := rcaCauseFates(a, words)
+	view.Causes, view.CausesSummary = causes, rcaCausesSummary(a, causes, notApplicable)
 	for _, symptom := range a.Verdicts {
 		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}}
 		for _, v := range symptom.Signatures {
@@ -1172,7 +1181,8 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 		return len(shown) == 0 || slices.ContainsFunc(ranks, func(rank int) bool { return shown[rank] })
 	}
 	out := *view
-	out.Contributions, out.Attributions, out.Errors = nil, nil, nil
+	// The summary counts the causes.
+	out.Contributions, out.Attributions, out.Errors, out.Causes = nil, nil, nil, nil
 	for _, a := range view.Attributions {
 		if explained(a.Hypotheses) && len(out.Attributions) < reportProfileChanges {
 			out.Attributions = append(out.Attributions, a)
