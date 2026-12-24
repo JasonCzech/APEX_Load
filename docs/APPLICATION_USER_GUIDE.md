@@ -1570,10 +1570,10 @@ built-in 2-second target below also needs generators that advertise
   with `params.ready` follows the rule above: when the app is already in front and shows
   that element, the step is not timed. Use **appium_launch_app** to measure launches.
 - **The time ends when the next screen appears, not when its animation is over.** iOS slides
-  a new screen in for about half a second, and its elements can be found from the start of
-  the slide. On a simulator, compared with the screen video, the picture began to change up
-  to 0.1 seconds before the time that APEX reports, and the slide ended about 0.4 seconds
-  after it.
+  a new screen in for about a third of a second, and its elements can be found from the
+  start of the slide. With `params.ready`, on a simulator, the slide had begun about 0.2
+  seconds before the time that APEX reports and ended about 0.1 seconds after it. A step
+  that waits for a still screen instead (`stable`) ended about 0.2 seconds after the slide.
 - **The first look can come late.** When the first look after the command already finds
   the element, the step's detail says so: the screen may have come sooner than the UI
   time says. The timing's resolution tells by how much at most.
@@ -1590,12 +1590,16 @@ built-in 2-second target below also needs generators that advertise
   provider of the Appium server or device cloud to allow the `waitForIdleTimeout` and
   `animationCoolOffTimeout` settings, and give a step that changes the screen a
   `params.ready`.
-- **A tap itself takes time.** In our simulator tests a tap took about 0.4 to 0.5 seconds
-  even with the waits off, and that is part of the UI time. APEX does not subtract it,
-  because it can only guess the amount on your device. Compare runs with each other, not
-  with a stopwatch.
+- **A quick result reads slower than it is.** On a simulator a tap command took about 0.35
+  seconds even with the waits off, and APEX can look at the screen only after it. A result
+  that showed 0.2 seconds after the tap was sent was reported at 0.4 seconds. One that came
+  after the tap command had ended was typically reported less than 0.1 seconds late. No
+  time was too early, but on a busy Mac single steps were up to 2.5 seconds late. APEX subtracts nothing, because it can only guess the amount on your
+  device. Compare runs, builds and load levels with each other, not with a stopwatch.
 
-These figures come from the iPad simulator. A real iPad has not been measured yet.
+These figures come from the iPad simulator, see
+[Settle timing accuracy](PROTOCOL_SUPPORT.md#settle-timing-accuracy). A real iPad has not
+been measured yet.
 
 **The built-in 2-second target.** With no response-time SLA of your own, every screen
 change of an Appium script is judged against 2 seconds: each transaction marked

@@ -1,0 +1,99 @@
+{
+  "name": "iPad timing calibration",
+  "version": "1",
+  "protocol": "appium",
+  "config": {
+    "appium": {
+      "server_url": "http://127.0.0.1:4723",
+      "provider": {
+        "name": "local"
+      },
+      "capabilities": {
+        "platformName": "iOS",
+        "appium:automationName": "XCUITest",
+        "appium:udid": "YOUR_DEVICE_UDID",
+        "appium:bundleId": "com.apexload.fixture",
+        "appium:forceAppLaunch": true,
+        "appium:processArguments": {
+          "args": [
+            "-clock",
+            "1"
+          ]
+        }
+      }
+    },
+    "run_logic": {
+      "auto_transactions": "per_action"
+    },
+    "pacing": {
+      "type": "fixed_delay",
+      "delay_ms": 1000
+    }
+  },
+  "actions": [
+    {
+      "name": "delay0",
+      "type": "appium_tap",
+      "target": "delay0",
+      "params": {
+        "ready": "ready0"
+      }
+    },
+    {
+      "name": "reset 1",
+      "type": "appium_tap",
+      "target": "reset",
+      "params": {
+        "ready": "idle"
+      }
+    },
+    {
+      "name": "delay500",
+      "type": "appium_tap",
+      "target": "delay500",
+      "params": {
+        "ready": "ready500"
+      }
+    },
+    {
+      "name": "reset 2",
+      "type": "appium_tap",
+      "target": "reset",
+      "params": {
+        "ready": "idle"
+      }
+    },
+    {
+      "name": "delay1000",
+      "type": "appium_tap",
+      "target": "delay1000",
+      "params": {
+        "ready": "ready1000"
+      }
+    },
+    {
+      "name": "reset 3",
+      "type": "appium_tap",
+      "target": "reset",
+      "params": {
+        "ready": "idle"
+      }
+    },
+    {
+      "name": "push",
+      "type": "appium_tap",
+      "target": "push",
+      "params": {
+        "ready": "detail"
+      }
+    },
+    {
+      "name": "back",
+      "type": "appium_tap",
+      "target": "back",
+      "params": {
+        "ready": "list"
+      }
+    }
+  ]
+}

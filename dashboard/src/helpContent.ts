@@ -163,6 +163,7 @@ const CROSS_FILE_SECTION_OWNER: Record<string, string> = {
   'docs/PROTOCOL_SUPPORT.md#compiling-the-script-source': 'java',
   'docs/PROTOCOL_SUPPORT.md#tested-adopter-dispositions': 'web-api-support',
   'docs/PROTOCOL_SUPPORT.md#jmeter-messaging-fidelity': 'messaging',
+  'docs/PROTOCOL_SUPPORT.md#settle-timing-accuracy': 'browser',
   'docs/HELP_CENTER.md#authentication-or-permission-denied': 'troubleshooting',
   'docs/HELP_CENTER.md#create-and-prove-the-script': 'first-test',
   'docs/APPLICATION_USER_GUIDE.md#capturing-optimal-har-files-for-comparison-and-dsl-conversion': 'imports',

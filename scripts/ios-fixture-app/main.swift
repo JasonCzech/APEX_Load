@@ -261,6 +261,44 @@ final class Detail: UIViewController {
     }
 }
 
+/// A clock that a program can read in a video (-clock 1): one row of 40 black
+/// or white cells across the screen, the wall time in ms in 32 bits and a
+/// checksum in 8, for the moment the frame is displayed. It is one view
+/// without accessibility content, so a screen read does not see it change.
+final class Clock: UIView {
+    static let cells = 40
+    private var bits: [CALayer] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        for _ in 0..<Clock.cells {
+            let cell = CALayer()
+            layer.addSublayer(cell)
+            bits.append(cell)
+        }
+        CADisplayLink(target: self, selector: #selector(tick)).add(to: .main, forMode: .common)
+    }
+
+    required init?(coder _: NSCoder) { nil }
+
+    @objc func tick(_ link: CADisplayLink) {
+        let shown = Date().timeIntervalSince1970 + link.targetTimestamp - CACurrentMediaTime()
+        let ms = UInt32(truncatingIfNeeded: Int64(shown * 1000))
+        let sum = UInt8(truncatingIfNeeded: ms ^ (ms >> 8) ^ (ms >> 16) ^ (ms >> 24)) ^ 0xA5
+        let value = UInt64(ms) << 8 | UInt64(sum)
+        let width = bounds.width / CGFloat(Clock.cells)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, cell) in bits.enumerated() {
+            cell.frame = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
+            cell.backgroundColor = (value >> UInt64(Clock.cells - 1 - index) & 1 == 1 ? UIColor.white : UIColor.black).cgColor
+        }
+        CATransaction.commit()
+    }
+}
+
 final class Scene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     func scene(_ s: UIScene, willConnectTo _: UISceneSession, options _: UIScene.ConnectionOptions) {
@@ -271,6 +309,11 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
         navigation.isNavigationBarHidden = true
         window?.rootViewController = navigation
         window?.makeKeyAndVisible()
+        if let window, UserDefaults.standard.bool(forKey: "clock") {
+            // Three cells above the bottom edge, one cell high.
+            let cell = window.bounds.width / CGFloat(Clock.cells)
+            window.addSubview(Clock(frame: CGRect(x: 0, y: window.bounds.height - 3 * cell, width: window.bounds.width, height: cell)))
+        }
     }
 }
 
@@ -283,7 +326,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 }
 
 // Launch arguments or defaults: -launchBlock 6 stops the main thread for 6 s
-// before the first screen, -launchCrash 0.5 crashes that long after the start.
+// before the first screen, -launchCrash 0.5 crashes that long after the start,
+// -clock 1 shows a clock that scripts/device-timing-calibration reads.
 let launchCrash = UserDefaults.standard.double(forKey: "launchCrash")
 if launchCrash > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + launchCrash) { fatalError("fixture crash at launch") } }
 Thread.sleep(forTimeInterval: UserDefaults.standard.double(forKey: "launchBlock"))

@@ -46,13 +46,14 @@ between two taps of the same button, or the result is already there.
 | `signin` | none | Opens the address in the field `url` in a web sign-in sheet, or `http://127.0.0.1:8080/` when the field holds no web address. iPadOS asks first whether the app may use it to sign in |
 | `dialog` | none | iPadOS asks whether the app may send notifications. It asks once per installation |
 
-Two launch arguments change how the app starts (`arguments` of
+Launch arguments change how the app starts (`arguments` of
 `mobile: launchApp`):
 
 | Argument | What happens |
 | --- | --- |
 | `-launchBlock 6` | The main thread stops for 6 s before the first screen |
 | `-launchCrash 0.5` | The app crashes 0.5 s after its start |
+| `-clock 1` | A row of black and white cells near the bottom shows the time in every frame, for [device-timing-calibration](../device-timing-calibration/README.md) |
 
 While a screen slides, the elements of both screens are in the app's view
 hierarchy. To check that APEX does not take the screen sliding away for the
