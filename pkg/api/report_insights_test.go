@@ -225,19 +225,20 @@ func TestInsightGeneratorMemoryGrowth(t *testing.T) {
 func TestInsightScalabilityKnee(t *testing.T) {
 	insights, _ := buildReportInsights(auditedInsightReport(), nil)
 	found := insightsByID(insights, insightScalabilityKnee)
-	if len(found) != 1 || found[0].Severity != insightSeverityInfo || found[0].Evidence["knee_vusers"] != 16 || found[0].Evidence["peak_vusers"] != 20 {
+	if len(found) != 1 || found[0].Severity != insightSeverityInfo || found[0].Evidence["knee_vusers"] != 18 || found[0].Evidence["last_good_vusers"] != 16 || found[0].Evidence["peak_vusers"] != 20 {
 		t.Fatalf("scalability_knee = %+v", found)
 	}
-	want := "Throughput stopped scaling at 16 VUsers: 51.5 transactions/s there against 59.1 transactions/s at 20 VUsers; the stage added 1.40 per VUser against a median of 3.50 before it."
+	want := "Throughput stopped scaling between 16 and 18 VUsers: 51.4 transactions/s at 18 VUsers against 59.1 transactions/s at 20 VUsers; it gained 1.00 per added VUser from there on, against 3.14 before."
 	if found[0].Sentence != want || found[0].Jump != (ReportInsightJump{Section: "performance", Focus: "scalability"}) {
 		t.Fatalf("sentence = %q", found[0].Sentence)
 	}
-	// A knee at the peak stage is no finding.
+	// One first seen at the peak has nothing beyond it to compare with.
 	report := auditedInsightReport()
-	peak := 20
-	report.Scalability.KneeAtVUsers = &peak
-	if insights, _ := buildReportInsights(report, nil); len(insightsByID(insights, insightScalabilityKnee)) != 0 {
-		t.Fatal("knee at the peak fired")
+	good, peak := 18, 20
+	report.Scalability.KneeLastGoodVUsers, report.Scalability.KneeAtVUsers = &good, &peak
+	insights, _ = buildReportInsights(report, nil)
+	if found := insightsByID(insights, insightScalabilityKnee); len(found) != 1 || !strings.HasPrefix(found[0].Sentence, "Throughput stopped scaling between 18 and 20 VUsers: 59.1 transactions/s at 20 VUsers; it gained") {
+		t.Fatalf("%+v", found)
 	}
 }
 

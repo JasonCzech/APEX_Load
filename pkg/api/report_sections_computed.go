@@ -212,14 +212,17 @@ func reportScalabilitySentences(report *RunArchiveReport) []string {
 	switch {
 	case scalability.KneeAtVUsers != nil:
 		sentence := fmt.Sprintf("Knee at %s VUsers.", formatReportCount(int64(*scalability.KneeAtVUsers)))
+		if scalability.KneeLastGoodVUsers != nil {
+			sentence = fmt.Sprintf("Knee between %s and %s VUsers.", formatReportCount(int64(*scalability.KneeLastGoodVUsers)), formatReportCount(int64(*scalability.KneeAtVUsers)))
+		}
 		if scalability.KneeMarginalThroughput != nil && scalability.MedianMarginalThroughput != nil {
-			sentence += fmt.Sprintf(" Throughput gained %s/s per added VUser there, against %s/s before it.", formatReportThroughput(*scalability.KneeMarginalThroughput), formatReportThroughput(*scalability.MedianMarginalThroughput))
+			sentence += fmt.Sprintf(" Throughput gained %s/s per added VUser past it, against %s/s before it.", formatReportThroughput(*scalability.KneeMarginalThroughput), formatReportThroughput(*scalability.MedianMarginalThroughput))
 		}
 		sentences = append(sentences, sentence)
 	case notEvaluated[insightScalabilityKnee] != "":
 		sentences = append(sentences, "Knee not evaluated: "+notEvaluated[insightScalabilityKnee])
 	default:
-		sentences = append(sentences, "No knee: throughput kept pace with the added VUsers.")
+		sentences = append(sentences, "No knee: no load stage past which throughput clearly stops keeping pace with the added VUsers.")
 	}
 	switch {
 	case scalability.SLACrossedAtVUsers != nil:
@@ -277,6 +280,9 @@ func scalabilityCSV(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error
 	}
 	if scalability.KneeAtVUsers != nil {
 		summary = append(summary, [2]string{"knee_at_vusers", strconv.Itoa(*scalability.KneeAtVUsers)})
+	}
+	if scalability.KneeLastGoodVUsers != nil {
+		summary = append(summary, [2]string{"knee_last_good_vusers", strconv.Itoa(*scalability.KneeLastGoodVUsers)}, [2]string{"knee_quality", scalability.KneeQuality})
 	}
 	if scalability.KneeMarginalThroughput != nil {
 		summary = append(summary, [2]string{"knee_marginal_throughput", formatCSVFloat(*scalability.KneeMarginalThroughput)})

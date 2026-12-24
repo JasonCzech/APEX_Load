@@ -20,6 +20,10 @@ import {
   rcaTone,
   rcaValidityLabel,
   type RcaTone,
+  rcaAgainst,
+  rcaLoadResponseText,
+  rcaScopeText,
+  rcaSentence,
 } from '../../rca/rcaModel'
 import { reportTime, reportTimeZone } from '../metricVocabulary'
 import { formatNumber } from '../runReportModel'
@@ -119,7 +123,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
       rcaSeriesLabel(a.series),
       formatRcaEffect(a),
       `${rcaTime(a.onset)}${a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}`,
-      a.scope === 'load' ? `Against baseline${a.level ? ` (${a.level})` : ''}` : 'Over time',
+      rcaScopeText(a),
       a.recovered ? 'Yes' : 'No',
     ]),
     { caption: 'Anomalies' },
@@ -129,11 +133,16 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     rcaBreachedTargets(assessment, rcaTime).flatMap(t => t.findings.map(finding => [t.text, t.status === 'fail' ? 'Failed' : 'Warning', finding])),
     { caption: 'Breached targets' },
   )
+  const loads = snapshotTable(
+    [{ label: 'What happened' }],
+    (assessment.load_response || []).map(rcaLoadResponseText).filter(Boolean).map(text => [text]),
+    { caption: 'As the load grew' },
+  )
   const contributions = snapshotTable(
     [{ label: 'Series' }, { label: 'Against' }, { label: 'Step' }],
     assessment.anomalies.flatMap(a => (a.contributions || []).map(c => [
       rcaSeriesLabel(a.series),
-      a.scope === 'load' ? 'The baseline run' : 'Earlier intervals at the same load',
+      rcaSentence(rcaAgainst(a)),
       rcaContributionText(a, c),
     ])),
     { caption: 'Steps behind each change' },
@@ -142,7 +151,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     [{ label: 'Series' }, { label: 'Against' }, { label: 'Results' }],
     assessment.anomalies.flatMap(a => rcaErrorDetails(a, rcaTime).map(line => [
       rcaSeriesLabel(a.series),
-      a.scope === 'load' ? 'The baseline run' : 'Earlier intervals at the same load',
+      rcaSentence(rcaAgainst(a)),
       line,
     ])),
     { caption: 'Results behind each change' },
@@ -150,14 +159,14 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   // Onsets and the completion time are the viewer's clock: the note names the zone.
   const firstTime = assessment.anomalies.find(a => Number.isFinite(Date.parse(a.onset)))?.onset ?? response?.completed_at
   if (firstTime) notes.push(`Times in ${reportTimeZone(firstTime, ctx.timeZone)}.`)
-  const truncated = hypotheses.truncated + targets.truncated + contributions.truncated + failures.truncated + anomalies.truncated
+  const truncated = hypotheses.truncated + targets.truncated + loads.truncated + contributions.truncated + failures.truncated + anomalies.truncated
   if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
   const gaps = assessment.coverage.filter(item => item.status !== 'complete' && item.status !== 'not_used')
   if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
   return finishSnapshot({
     scope: `Whole run · ${rcaOriginLabel(response?.origin).toLowerCase()} analysis, revision ${response?.revision ?? assessment.revision}${response?.completed_at ? ` · ${rcaTime(response.completed_at)}` : ''}`,
     facts,
-    tables: [hypotheses.table, targets.table, contributions.table, failures.table, anomalies.table],
+    tables: [hypotheses.table, targets.table, loads.table, contributions.table, failures.table, anomalies.table],
     notes,
   })
 }

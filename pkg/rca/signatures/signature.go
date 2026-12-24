@@ -32,7 +32,8 @@ import (
 // deployment_change.
 // signatures.v8 reads how near its limit a resource stayed: it supports a
 // cause of a symptom that was there throughout (JudgeState), adds to one a
-// change supports, and room left is a reason against one.
+// change supports, and room left is a reason against one. It adds
+// capacity_limit, for what bends as the load grows (JudgeBend).
 const Version = "signatures.v8"
 
 // Evidence kinds: what a series measures.
@@ -644,7 +645,7 @@ func All() []Signature {
 		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent, LoadGenerator, BrokerBacklog,
 		CPUThrottling, DiskIOSaturation, NetworkLoss, ThreadExhaustion,
 		CacheMissStorm, SlowQuery, ReplicationLag, CircuitBreaker,
-		NodePressure, AutoscalingLag, DeploymentChange,
+		NodePressure, AutoscalingLag, DeploymentChange, CapacityLimit,
 	}
 }
 

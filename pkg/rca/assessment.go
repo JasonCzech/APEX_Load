@@ -67,7 +67,7 @@ func EngineVersion() string {
 			eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
 			GeneratorMetrics, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
-		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
+		[]any{KneeSlopeRatio, MinKneeLevels, KneeMinImprovement, KneeLevelError, KneeMinRise, KneeStrongLevels, MaxLoadResponses, MaxCapacityResources, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities, MaxCoverageGuidance, MaxCoverageSuggestions},
 		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, RowWindowMinShare, RatePoolRequests, RatePoolBaselineShare, MaxRowSeriesPoints, MaxRowDetailPoints, RowWindowRoom, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
@@ -128,7 +128,10 @@ type Assessment struct {
 	// approval would raise a hypothesis's confidence most first.
 	MappingOpportunities []MappingOpportunity `json:"mapping_opportunities,omitempty"`
 	Capacity             []Capacity           `json:"capacity"`
-	LittlesLaw           []LittlesLaw         `json:"littles_law"`
+	// LoadResponse is how the run's symptoms and causes answered the load as it
+	// grew: what ran out or bends first.
+	LoadResponse []LoadResponse `json:"load_response,omitempty"`
+	LittlesLaw   []LittlesLaw   `json:"littles_law"`
 	// BrowserBaseline compares the run's browser document cohorts with the
 	// baseline run's (browser_baseline.v1); absent without document series.
 	BrowserBaseline *BrowserBaseline `json:"browser_baseline,omitempty"`
@@ -174,8 +177,10 @@ type Anomaly struct {
 	// of the level span the anomaly was found in.
 	End              time.Time     `json:"end"`
 	OnsetUncertainty time.Duration `json:"onset_uncertainty_ns"`
-	// Scope is time (against earlier intervals at the same load in this run)
-	// or load (against the baseline run at the same level).
+	// Scope is time (against earlier intervals at the same load in this run),
+	// load (against the baseline run at the same level) or level (against what
+	// this run's lower loads predict, from the first load that departs from it
+	// on; Effect is of the highest).
 	Scope     string `json:"scope"`
 	Direction string `json:"direction"`
 	Recovered bool   `json:"recovered"`
@@ -343,8 +348,8 @@ type AnalysisInput struct {
 // Analyze builds an assessment within budget (its coverage guidance names what
 // was not measured, for the caller to suggest sources for and bound): acceptance, validity, the
 // anomalies onset detection finds, the run's typed graph, the hypotheses
-// that explain the anomalies, capacity (latency knees and Little's law at
-// broker hops) and what approving each mapping would do. Each stage starts only within the wall-time and heap
+// that explain the anomalies, capacity (where anything bends as the load grew,
+// and Little's law at broker hops) and what approving each mapping would do. Each stage starts only within the wall-time and heap
 // budget; a skipped stage is listed.
 func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 	if budgeter == nil {
@@ -390,6 +395,21 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		// apart from onsets and hypotheses.
 		out.BrowserBaseline = DetectBrowserBaseline(input.Detection, BrowserBaselineParamsFor(input.Detection.BrowserPolicy))
 	}
+	// How near its limit each resource stayed, and what bends as the load grew.
+	var states runStates
+	if budgeter.Exhausted() {
+		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "state evidence and load response: the analysis budget ran out first"})
+	} else {
+		var limitations []Limitation
+		var bends []Anomaly
+		states.series = judgeStates(input.Detection.Series, out.Detection.Levels)
+		states.load, bends, limitations = respond(input.Detection.Series, out.Detection.Levels, states.series, &out.Detection.Judged, DefaultDetectParams, budgeter)
+		out.Limitations = append(out.Limitations, limitations...)
+		if len(bends) > 0 {
+			out.Anomalies = append(out.Anomalies, bends...)
+			sortByOnset(out.Anomalies)
+		}
+	}
 	// Which limits each change breached, and which were breached without one.
 	{
 		var limitations []Limitation
@@ -405,12 +425,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Graph, limitations = BuildGraph(input.Graph, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 	}
-	states := runStates{symptoms: out.StateSymptoms}
-	if budgeter.Exhausted() {
-		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "state evidence: the analysis budget ran out first"})
-	} else {
-		states.series = judgeStates(input.Detection.Series, out.Detection.Levels)
-	}
+	states.symptoms = out.StateSymptoms
 	switch {
 	case out.Detection.Status == DetectionUnavailable || out.Detection.Status == DetectionSkipped:
 		// Without detection there is no saying whether anything changed.
@@ -429,11 +444,13 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		}
 		out.CoverageGuidance = unmeasuredSignatures(out.Verdicts, out.Hypotheses, input.Detection.Series)
 	}
-	out.Capacity, out.LittlesLaw = []Capacity{}, []LittlesLaw{}
+	var cutResponses []Limitation
+	out.LoadResponse, cutResponses = states.load.list()
+	out.Limitations = append(out.Limitations, cutResponses...)
+	out.Capacity, out.LittlesLaw = states.load.capacities(input.Detection.Series), []LittlesLaw{}
 	if budgeter.Exhausted() {
-		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "capacity: the analysis budget ran out first"})
+		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "Little's law: the analysis budget ran out first"})
 	} else {
-		out.Capacity = Capacities(input.Detection.Series, out.Detection.Levels, DefaultDetectParams)
 		out.LittlesLaw = LittlesLawChecks(input.Detection.Series, out.Detection.Levels)
 	}
 	// Last, for it judges the hypotheses again for each mapping awaiting a

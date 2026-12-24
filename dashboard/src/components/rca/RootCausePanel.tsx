@@ -44,6 +44,9 @@ import {
   rcaTone,
   rcaValidityConcerns,
   rcaValidityLabel,
+  rcaAgainst,
+  rcaLoadResponseText,
+  rcaScopeText,
   sameRcaWindow,
   type RcaWindow,
 } from './rcaModel'
@@ -422,6 +425,8 @@ export default function RootCausePanel({ testId, model, report, history, history
   const outcomeTone = assessment?.outcome === 'supported' && leading ? rcaTone(leading.confidence) : 'warning'
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
   const contributed = (assessment?.anomalies || []).filter(a => a.contributions?.length)
+  const responses = assessment?.load_response || []
+  const bends = responses.map(rcaLoadResponseText).filter(Boolean)
   const breached = assessment ? rcaBreachedTargets(assessment, formatRcaTime) : []
   const failed = (assessment?.anomalies || []).filter(a => rcaErrorDetails(a, formatRcaTime).length > 0)
 
@@ -495,14 +500,14 @@ export default function RootCausePanel({ testId, model, report, history, history
           <summary>Steps behind each change ({contributed.length})</summary>
           <p className="run-report-muted">Each step's part of the change of its transaction's mean. Steps that run in parallel can add up to more than 100%.</p>
           {contributed.map(a => <div key={a.id}>
-            <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {a.scope === 'load' ? 'the baseline run' : 'earlier intervals at the same load'}</p>
+            <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {rcaAgainst(a)}</p>
             <ul>{a.contributions!.map((c, i) => <li key={i}>{rcaContributionText(a, c)}</li>)}</ul>
           </div>)}
         </details>}
         {failed.length > 0 && <details open>
           <summary>Results behind each change ({failed.length})</summary>
           {failed.map(a => <div key={a.id}>
-            <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {a.scope === 'load' ? 'the baseline run' : 'earlier intervals at the same load'}</p>
+            <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {rcaAgainst(a)}</p>
             <ul>{rcaErrorDetails(a, formatRcaTime).map((line, i) => <li key={i}>{line}</li>)}</ul>
           </div>)}
         </details>}
@@ -514,7 +519,7 @@ export default function RootCausePanel({ testId, model, report, history, history
                 <thead><tr><th scope="col">Series</th><th scope="col">Change</th><th scope="col">Onset</th><th scope="col">Scope</th><th scope="col">Recovered</th></tr></thead>
                 <tbody>{assessment.anomalies.map(a => <tr key={a.id}><th scope="row">{rcaSeriesLabel(a.series)}</th><td>{formatRcaEffect(a)}</td>
                   <td>{formatRcaTime(a.onset)}{a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}</td>
-                  <td>{a.scope === 'load' ? `Against baseline${a.level ? ` (${a.level})` : ''}` : 'Over time'}</td><td>{a.recovered ? 'Yes' : 'No'}</td></tr>)}</tbody>
+                  <td>{rcaScopeText(a)}</td><td>{a.recovered ? 'Yes' : 'No'}</td></tr>)}</tbody>
               </table>
             </div>
           )}
@@ -533,7 +538,12 @@ export default function RootCausePanel({ testId, model, report, history, history
             {assessment.validity.limitations.map((item, i) => <li key={`validity-${i}`}>{item}</li>)}
           </ul>
         </details>}
-        {(assessment.capacity?.length ?? 0) > 0 && <details>
+        {responses.length > 0 && <details open={bends.length > 0}>
+          <summary>As the load grew ({bends.length})</summary>
+          {bends.length > 0 && <ul>{bends.map((text, i) => <li key={i}>{text}</li>)}</ul>}
+          {responses.length > bends.length && <p className="run-report-muted">{responses.length - bends.length} {bends.length > 0 ? 'other ' : ''}series stayed flat or grew only in step with the load, which explains nothing.</p>}
+        </details>}
+        {responses.length === 0 && (assessment.capacity?.length ?? 0) > 0 && <details>
           <summary>Capacity ({assessment.capacity!.length})</summary>
           <ul>{assessment.capacity!.map((c, i) => <li key={i}>{rcaSeriesLabel(c.series)}: {c.knee !== undefined ? `latency bends at about ${formatNumber(c.knee, 1)} ${c.load_unit}` : c.reason || 'no knee found'}</li>)}</ul>
         </details>}

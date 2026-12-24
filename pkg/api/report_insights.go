@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/rca"
 )
 
 // Insight ids: the closed set of rules (PT2.15), in the order they are
@@ -183,7 +185,7 @@ func buildReportInsights(report *RunArchiveReport, memory []archiveStageMemory) 
 	switch {
 	case scalability == nil:
 		skip(insightScalabilityKnee, "the run has no load stages")
-	case scalabilityKneeStages(scalability) < scalabilityMinKneeStages:
+	case len(scalabilityKneeStages(scalability.Points)) < rca.MinKneeLevels:
 		skip(insightScalabilityKnee, "the run has fewer than four complete ramp-up load stages")
 	case scalability.KneeAtVUsers != nil:
 		if insight := insightKnee(scalability); insight != nil {
@@ -196,7 +198,7 @@ func buildReportInsights(report *RunArchiveReport, memory []archiveStageMemory) 
 		skip(insightSLACrossedAtLoad, "no P95 latency limit was configured")
 	case scalability == nil:
 		skip(insightSLACrossedAtLoad, "the run has no load stages")
-	case scalabilityKneeStages(scalability) < scalabilityMinCrossingStages:
+	case len(scalabilityKneeStages(scalability.Points)) < scalabilityMinCrossingStages:
 		skip(insightSLACrossedAtLoad, "the run has fewer than two complete ramp-up load stages")
 	case scalability.SLACrossedAtVUsers != nil:
 		for _, point := range scalability.Points {
@@ -418,19 +420,6 @@ func insightsTimeOutsideRequests(report *RunArchiveReport, slaMs float64, hasSLA
 	return out, ""
 }
 
-// scalabilityKneeStages counts the stages the knee rule can read: ramp-up,
-// complete and each at a higher load than the one before.
-func scalabilityKneeStages(scalability *RunArchiveScalability) int {
-	count, last := 0, 0
-	for _, point := range scalability.Points {
-		if point.RampDown || point.Partial || point.VUsers <= last {
-			continue
-		}
-		count, last = count+1, point.VUsers
-	}
-	return count
-}
-
 func insightKnee(scalability *RunArchiveScalability) *ReportInsight {
 	var knee, peak *RunArchiveScalabilityPoint
 	for i := range scalability.Points {
@@ -445,7 +434,7 @@ func insightKnee(scalability *RunArchiveScalability) *ReportInsight {
 			peak = point
 		}
 	}
-	if knee == nil || peak == nil || knee.VUsers >= peak.VUsers {
+	if knee == nil {
 		return nil
 	}
 	unit := "script transactions/s"
@@ -453,9 +442,17 @@ func insightKnee(scalability *RunArchiveScalability) *ReportInsight {
 		unit = "transactions/s"
 	}
 	evidence := map[string]float64{"knee_vusers": float64(knee.VUsers), "peak_vusers": float64(peak.VUsers), "knee_throughput": insightRound(knee.Throughput), "peak_throughput": insightRound(peak.Throughput)}
-	sentence := fmt.Sprintf("Throughput stopped scaling at %s: %s %s there against %s %s at %s", insightVUsers(knee.VUsers), insightOneDecimal(knee.Throughput), unit, insightOneDecimal(peak.Throughput), unit, insightVUsers(peak.VUsers))
+	where := "at " + insightVUsers(knee.VUsers)
+	if good := scalability.KneeLastGoodVUsers; good != nil {
+		where = fmt.Sprintf("between %d and %s", *good, insightVUsers(knee.VUsers))
+		evidence["last_good_vusers"] = float64(*good)
+	}
+	sentence := fmt.Sprintf("Throughput stopped scaling %s: %s %s at %s", where, insightOneDecimal(knee.Throughput), unit, insightVUsers(knee.VUsers))
+	if peak.VUsers > knee.VUsers {
+		sentence += fmt.Sprintf(" against %s %s at %s", insightOneDecimal(peak.Throughput), unit, insightVUsers(peak.VUsers))
+	}
 	if scalability.KneeMarginalThroughput != nil && scalability.MedianMarginalThroughput != nil {
-		sentence += fmt.Sprintf("; the stage added %s per VUser against a median of %s before it", insightTwoDecimals(*scalability.KneeMarginalThroughput), insightTwoDecimals(*scalability.MedianMarginalThroughput))
+		sentence += fmt.Sprintf("; it gained %s per added VUser from there on, against %s before", insightTwoDecimals(*scalability.KneeMarginalThroughput), insightTwoDecimals(*scalability.MedianMarginalThroughput))
 		evidence["marginal_throughput"], evidence["median_marginal_throughput"] = insightRound(*scalability.KneeMarginalThroughput), insightRound(*scalability.MedianMarginalThroughput)
 	}
 	return &ReportInsight{

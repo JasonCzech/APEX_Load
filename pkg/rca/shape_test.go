@@ -194,7 +194,7 @@ func TestDetailPercentilesGiveNoKnee(t *testing.T) {
 	p95 := p95Series(400, func(i int) float64 { return []float64{100, 105, 110, 400}[i/100] }, func(int) int { return 200 })
 	p50, p99 := p95, p95
 	p50.ID, p50.Role, p99.ID, p99.Role = "transaction/Checkout/p50_ms", RoleDetail, "transaction/Checkout/p99_ms", RoleDetail
-	if alone, all := Capacities([]Series{p95}, levels, DefaultDetectParams), Capacities([]Series{p95, p50, p99}, levels, DefaultDetectParams); len(alone) != 1 || len(all) != 1 {
+	if alone, all := capacitiesOf(levels, p95), capacitiesOf(levels, p95, p50, p99); len(alone) != 1 || len(all) != 1 {
 		t.Fatalf("%d and %d", len(alone), len(all))
 	}
 }

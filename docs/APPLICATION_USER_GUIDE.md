@@ -2314,7 +2314,7 @@ The report is arranged as questions, one section each:
 - **Performance** — the headline tiles, the synchronized timeline, the **Latency
   distribution** (histogram, percentile curve and heatmap for the selected transaction
   and time window), the SLA scoreboards, the **Scalability** curve (throughput and P95
-  by VUsers, with the knee and the SLA crossing; **View as table** opens the load impact
+  by VUsers, with the two stages the knee is between and the SLA crossing; **View as table** opens the load impact
   table), and protocol, journey, messaging and LLM panels.
 - **Where time goes** — first **Response time by component over time** (continuous
   stacked bars by DNS, connect, TLS, server and download across the run timeline

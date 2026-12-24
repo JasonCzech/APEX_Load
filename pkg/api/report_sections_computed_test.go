@@ -4,11 +4,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jasonczech/apexload/pkg/rca"
 )
 
 func computedSectionsReport() *RunArchiveReport {
 	report := consistencyMatrixReport()
-	knee, crossed := 6, 8
+	good, knee, crossed := 4, 6, 8
 	gained, median := 0.4, 2.5
 	report.Insights = []ReportInsight{
 		{ID: insightSLACrossedAtLoad, Severity: insightSeverityMajor, Sentence: "P95 crossed the 800 ms SLA at 8 VUsers <checkout>.", Evidence: map[string]float64{"vusers": 8, "p95_ms": 871}},
@@ -18,7 +20,7 @@ func computedSectionsReport() *RunArchiveReport {
 	report.Scalability = &RunArchiveScalability{
 		ThroughputBasis: scalabilityBasisScript,
 		SLAMs:           800,
-		KneeAtVUsers:    &knee, KneeMarginalThroughput: &gained, MedianMarginalThroughput: &median,
+		KneeAtVUsers:    &knee, KneeLastGoodVUsers: &good, KneeQuality: rca.KneeStrong, KneeMarginalThroughput: &gained, MedianMarginalThroughput: &median,
 		SLACrossedAtVUsers: &crossed,
 		Points: []RunArchiveScalabilityPoint{
 			{StageIndex: 0, VUsers: 2, Throughput: 4.26, P95Ms: 310, P95Group: "checkout"},
@@ -99,7 +101,7 @@ func TestScalabilitySectionRendersStagesAndSentences(t *testing.T) {
 		"<h2>Scalability</h2>", "successful script transactions per second",
 		`<td class="num">2</td><td class="num">8</td><td class="num">1,250.5</td><td class="num">871</td><td>checkout</td><td>Partial</td>`,
 		`<td class="num">&lt;0.01</td><td class="num">42.3</td><td>—</td><td>Ramp-down</td>`,
-		"Knee at 6 VUsers. Throughput gained 0.40/s per added VUser there, against 2.5/s before it.",
+		"Knee between 4 and 6 VUsers. Throughput gained 0.40/s per added VUser past it, against 2.5/s before it.",
 		"SLA crossed at 8 VUsers: P95 went over the 800 ms limit and no later ramp-up stage came back under it.",
 	} {
 		if !strings.Contains(html, want) {
@@ -112,6 +114,7 @@ func TestScalabilitySectionRendersStagesAndSentences(t *testing.T) {
 	for _, want := range [][4]string{
 		{"scalability", "", "throughput_basis", "script_transactions"},
 		{"scalability", "", "knee_at_vusers", "6"},
+		{"scalability", "", "knee_last_good_vusers", "4"},
 		{"scalability", "", "sla_crossed_at_vusers", "8"},
 		{"scalability", "stage_1", "partial", "true"},
 		{"scalability", "stage_2", "ramp_down", "true"},

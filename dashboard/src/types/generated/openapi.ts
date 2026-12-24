@@ -8192,6 +8192,7 @@ export interface operations {
                 "title"?: string;
               }>;
               "limitations"?: Array<string>;
+              "load_response"?: Array<string>;
               "next_actions"?: Array<string>;
               "notes"?: Array<string>;
               "outcome"?: string;
@@ -8279,7 +8280,9 @@ export interface operations {
             }>;
             "scalability"?: ({
               "knee_at_vusers"?: (number) | null;
+              "knee_last_good_vusers"?: (number) | null;
               "knee_marginal_throughput"?: (number) | null;
+              "knee_quality"?: string;
               "median_marginal_throughput"?: (number) | null;
               "points"?: Array<{
                 "p95_group"?: string;
@@ -36513,9 +36516,12 @@ export interface operations {
                 "max_wall_time_ns": number;
               };
               "capacity": Array<{
+                "first_degraded_load"?: (number) | null;
                 "knee"?: (number) | null;
+                "last_good_load"?: (number) | null;
                 "levels": Array<Record<string, unknown>>;
                 "load_unit": string;
+                "quality"?: string;
                 "reason"?: string;
                 "series": string;
                 "slope_after": number;
@@ -36662,6 +36668,23 @@ export interface operations {
                 "reason"?: string;
                 "residence_s"?: number;
                 "start"?: string;
+              }>;
+              "load_response"?: Array<{
+                "bound_at_load"?: (number) | null;
+                "class": string;
+                "first_degraded_load"?: (number) | null;
+                "kind": string;
+                "last_good_load"?: (number) | null;
+                "levels": Array<Record<string, unknown>>;
+                "load_unit": string;
+                "quality"?: string;
+                "reason"?: string;
+                "role": string;
+                "series": string;
+                "slope_after": number;
+                "slope_before": number;
+                "state"?: string;
+                "unit"?: string;
               }>;
               "mapping_opportunities"?: Array<{
                 "ambiguous"?: boolean;
@@ -94928,9 +94951,12 @@ export interface operations {
                 "max_wall_time_ns": number;
               };
               "capacity": Array<{
+                "first_degraded_load"?: (number) | null;
                 "knee"?: (number) | null;
+                "last_good_load"?: (number) | null;
                 "levels": Array<Record<string, unknown>>;
                 "load_unit": string;
+                "quality"?: string;
                 "reason"?: string;
                 "series": string;
                 "slope_after": number;
@@ -95077,6 +95103,23 @@ export interface operations {
                 "reason"?: string;
                 "residence_s"?: number;
                 "start"?: string;
+              }>;
+              "load_response"?: Array<{
+                "bound_at_load"?: (number) | null;
+                "class": string;
+                "first_degraded_load"?: (number) | null;
+                "kind": string;
+                "last_good_load"?: (number) | null;
+                "levels": Array<Record<string, unknown>>;
+                "load_unit": string;
+                "quality"?: string;
+                "reason"?: string;
+                "role": string;
+                "series": string;
+                "slope_after": number;
+                "slope_before": number;
+                "state"?: string;
+                "unit"?: string;
               }>;
               "mapping_opportunities"?: Array<{
                 "ambiguous"?: boolean;
@@ -95520,9 +95563,12 @@ export interface operations {
                 "max_wall_time_ns": number;
               };
               "capacity": Array<{
+                "first_degraded_load"?: (number) | null;
                 "knee"?: (number) | null;
+                "last_good_load"?: (number) | null;
                 "levels": Array<Record<string, unknown>>;
                 "load_unit": string;
+                "quality"?: string;
                 "reason"?: string;
                 "series": string;
                 "slope_after": number;
@@ -95669,6 +95715,23 @@ export interface operations {
                 "reason"?: string;
                 "residence_s"?: number;
                 "start"?: string;
+              }>;
+              "load_response"?: Array<{
+                "bound_at_load"?: (number) | null;
+                "class": string;
+                "first_degraded_load"?: (number) | null;
+                "kind": string;
+                "last_good_load"?: (number) | null;
+                "levels": Array<Record<string, unknown>>;
+                "load_unit": string;
+                "quality"?: string;
+                "reason"?: string;
+                "role": string;
+                "series": string;
+                "slope_after": number;
+                "slope_before": number;
+                "state"?: string;
+                "unit"?: string;
               }>;
               "mapping_opportunities"?: Array<{
                 "ambiguous"?: boolean;
@@ -96124,9 +96187,12 @@ export interface operations {
                 "max_wall_time_ns": number;
               };
               "capacity": Array<{
+                "first_degraded_load"?: (number) | null;
                 "knee"?: (number) | null;
+                "last_good_load"?: (number) | null;
                 "levels": Array<Record<string, unknown>>;
                 "load_unit": string;
+                "quality"?: string;
                 "reason"?: string;
                 "series": string;
                 "slope_after": number;
@@ -96273,6 +96339,23 @@ export interface operations {
                 "reason"?: string;
                 "residence_s"?: number;
                 "start"?: string;
+              }>;
+              "load_response"?: Array<{
+                "bound_at_load"?: (number) | null;
+                "class": string;
+                "first_degraded_load"?: (number) | null;
+                "kind": string;
+                "last_good_load"?: (number) | null;
+                "levels": Array<Record<string, unknown>>;
+                "load_unit": string;
+                "quality"?: string;
+                "reason"?: string;
+                "role": string;
+                "series": string;
+                "slope_after": number;
+                "slope_before": number;
+                "state"?: string;
+                "unit"?: string;
               }>;
               "mapping_opportunities"?: Array<{
                 "ambiguous"?: boolean;
@@ -100839,9 +100922,12 @@ export interface operations {
               "evaluated_prompts": number;
             }) | null;
             "knee"?: ({
+              "first_degraded_load": number;
+              "last_good_load": number;
               "load": number;
               "load_unit": string;
               "metric": string;
+              "quality": string;
               "reason"?: string;
               "slope_after": number;
               "slope_before": number;
@@ -109768,9 +109854,12 @@ export interface operations {
                   "evaluated_prompts": number;
                 }) | null;
                 "knee"?: ({
+                  "first_degraded_load": number;
+                  "last_good_load": number;
                   "load": number;
                   "load_unit": string;
                   "metric": string;
+                  "quality": string;
                   "reason"?: string;
                   "slope_after": number;
                   "slope_before": number;
@@ -112867,6 +112956,7 @@ export interface operations {
                 "title": string;
               }>;
               "limitations"?: Array<string>;
+              "load_response"?: Array<string>;
               "next_actions"?: Array<string>;
               "notes"?: Array<string>;
               "outcome": string;
@@ -113031,7 +113121,9 @@ export interface operations {
             }>;
             "scalability"?: ({
               "knee_at_vusers"?: (number) | null;
+              "knee_last_good_vusers"?: (number) | null;
               "knee_marginal_throughput"?: (number) | null;
+              "knee_quality"?: string;
               "median_marginal_throughput"?: (number) | null;
               "points": Array<{
                 "p95_group"?: string;

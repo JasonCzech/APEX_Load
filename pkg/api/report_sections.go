@@ -262,6 +262,9 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 	if view.MoreTargets > 0 {
 		*lines = append(*lines, fmt.Sprintf("%d more breached targets in the Engineer report.", view.MoreTargets))
 	}
+	for _, response := range view.LoadResponse {
+		*lines = append(*lines, "As the load grew: "+response)
+	}
 	for _, c := range view.Contributions {
 		*lines = append(*lines, "Steps behind "+c.Change)
 		for _, step := range c.Steps {
@@ -350,6 +353,9 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	}
 	if view.MoreTargets > 0 {
 		rows = append(rows, [3]string{"", "note", fmt.Sprintf("%d more breached targets in the Engineer report.", view.MoreTargets)})
+	}
+	for i, response := range view.LoadResponse {
+		rows = append(rows, [3]string{fmt.Sprintf("load_response_%d", i+1), "text", response})
 	}
 	for i, c := range view.Contributions {
 		key := fmt.Sprintf("step_contributions_%d", i+1)

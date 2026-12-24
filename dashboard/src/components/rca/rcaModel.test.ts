@@ -8,6 +8,9 @@ import {
   parseRcaSeries,
   parseRcaWindow,
   rcaBreachedTargets,
+  rcaLoadResponseText,
+  rcaScopeText,
+  rcaAgainst,
   rcaErrorPatterns,
   rcaEvidenceLabel,
   rcaEvidenceLink,
@@ -194,6 +197,15 @@ describe('rcaModel', () => {
     const window = { start: Date.parse('2026-10-05T12:00:10Z'), end: Date.parse('2026-10-05T12:00:20Z') }
     expect(rcaTimelineRows(history, window).map(row => row.p95)).toEqual([300, 400])
     expect(rcaTimelineRows([point('2026-10-05T12:00:10Z', 1)], null).map(row => new Date(row.t).toISOString())).toEqual(['2026-10-05T12:00:10.000Z'])
+  })
+
+  it('says where a series ran out or bends as the load grew', () => {
+    const response = { series: 'transaction/Checkout/p95_ms', role: 'symptom', kind: 'latency', class: 'bends', load_unit: 'vusers', levels: [], slope_before: 0, slope_after: 20, last_good_load: 30, first_degraded_load: 40, quality: 'strong' }
+    expect(rcaLoadResponseText(response)).toBe('Checkout · p95 latency bends between 30 and 40 VUsers (strong fit)')
+    expect(rcaLoadResponseText({ ...response, load_unit: 'rate', class: 'reaches_bound', bound_at_load: 40 })).toBe('Checkout · p95 latency reached its limit at 40 per second')
+    expect(rcaLoadResponseText({ ...response, class: 'expected_with_load', last_good_load: undefined, first_degraded_load: undefined })).toBe('')
+    expect(rcaScopeText({ scope: 'level', level: '40 VUsers' })).toBe('As the load grew (from 40 VUsers)')
+    expect((['time', 'load', 'level'] as const).map(scope => rcaAgainst({ scope }))).toEqual(['earlier intervals at the same load', 'the baseline run', 'what the lower loads predict'])
   })
 
   it('keeps the spans that were not valid and tones the controller statuses', () => {

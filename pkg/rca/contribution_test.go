@@ -215,16 +215,16 @@ func TestKeepContributionsFoldsTheSmallest(t *testing.T) {
 }
 
 func TestCapacityIgnoresDetailSeries(t *testing.T) {
-	s := detectSeries("action/pay/p95_ms", noisy(rand.New(rand.NewSource(1)), 90, 100, 1))
+	s := detectSeries("action/pay/p95_ms", noisy(rand.New(rand.NewSource(1)), 120, 100, 1))
 	levels := []LoadLevel{}
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		levels = append(levels, LoadLevel{Start: detectStart.Add(time.Duration(i*30) * detectBucket), End: detectStart.Add(time.Duration(i*30+30) * detectBucket), VUsers: float64(10 * (i + 1))})
 	}
-	if len(Capacities([]Series{s}, levels, DefaultDetectParams)) != 1 {
+	if len(capacitiesOf(levels, s)) != 1 {
 		t.Fatal("no fit")
 	}
 	s.Role = RoleDetail
-	if len(Capacities([]Series{s}, levels, DefaultDetectParams)) != 0 {
+	if len(capacitiesOf(levels, s)) != 0 {
 		t.Fatal("a detail series was fitted")
 	}
 }

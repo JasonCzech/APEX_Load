@@ -62,8 +62,15 @@ type CapacitySweepLevel struct {
 	HourlyEffectiveCostUSD        *float64 `json:"hourly_effective_cost_usd,omitempty"`
 }
 
-// CapacitySweepKnee describes the load knee detected by piecewise linear fit.
+// CapacitySweepKnee is the load past which latency steepens
+// (rca.FitLoadResponse), between LastGoodLoad and FirstDegradedLoad. Load is
+// the last good one.
 type CapacitySweepKnee struct {
+	LastGoodLoad      float64 `json:"last_good_load"`
+	FirstDegradedLoad float64 `json:"first_degraded_load"`
+	// Quality is strong when leaving out any one level moves the knee by at
+	// most one, and adequate otherwise.
+	Quality     string  `json:"quality"`
 	Load        float64 `json:"load"`
 	LoadUnit    string  `json:"load_unit"`
 	Metric      string  `json:"metric"`
@@ -514,7 +521,7 @@ func finalizeCapacitySweepSpans(
 		report.Levels = append(report.Levels, lvl)
 	}
 
-	// Fit knee using rca.KneeFit on TTFT p95 (if LLM data present) or E2E p95.
+	// Fit knee using rca.FitLoadResponse on TTFT p95 (if LLM data present) or E2E p95.
 	useTTFT := false
 	for _, l := range report.Levels {
 		if l.TTFTP95Ms > 0 {
@@ -522,7 +529,8 @@ func finalizeCapacitySweepSpans(
 			break
 		}
 	}
-	capLevels := make([]rca.CapacityLevel, 0, len(report.Levels))
+	loads := make([]float64, 0, len(report.Levels))
+	kneeLevels := make([]rca.ResponseLevel, 0, len(report.Levels))
 	metricName := "p95_ms"
 	if useTTFT {
 		metricName = "ttft_p95_ms"
@@ -532,26 +540,30 @@ func finalizeCapacitySweepSpans(
 		if useTTFT {
 			val = l.TTFTP95Ms
 		}
-		capLevels = append(capLevels, rca.CapacityLevel{
-			Load:  l.OfferedLoad,
-			P95Ms: val,
-		})
+		if val <= 0 {
+			continue // Nothing succeeded there, so nothing was timed.
+		}
+		loads = append(loads, l.OfferedLoad)
+		kneeLevels = append(kneeLevels, rca.ResponseLevel{Load: l.OfferedLoad, Value: val})
 	}
-	kneeLoad, before, after, reason := rca.KneeFit(capLevels, 5.0)
+	fit := rca.FitLoadResponse(kneeLevels[:rca.RampUp(loads, 0)], false, rca.DefaultDetectParams.LatencyFloorMs)
 	loadUnit := "vusers"
 	if mode == "rate" {
 		loadUnit = "tps"
 	}
-	if kneeLoad != nil {
+	if fit.LastGoodLoad != nil {
 		report.Knee = &CapacitySweepKnee{
-			Load:        *kneeLoad,
-			LoadUnit:    loadUnit,
-			Metric:      metricName,
-			SlopeBefore: before,
-			SlopeAfter:  after,
+			Load:              *fit.LastGoodLoad,
+			LastGoodLoad:      *fit.LastGoodLoad,
+			FirstDegradedLoad: *fit.FirstDegradedLoad,
+			Quality:           fit.Quality,
+			LoadUnit:          loadUnit,
+			Metric:            metricName,
+			SlopeBefore:       fit.SlopeBefore,
+			SlopeAfter:        fit.SlopeAfter,
 		}
 	} else {
-		report.KneeNote = reason
+		report.KneeNote = fit.Reason
 	}
 
 	// Max sustainable rate at SLO: highest GoodputTPS (or SystemOutputTokensPerSec) among levels with MeetsSLO.

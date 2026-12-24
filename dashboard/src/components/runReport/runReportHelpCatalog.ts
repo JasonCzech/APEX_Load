@@ -380,7 +380,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Performance',
     title: 'Scalability curve',
     summary:
-      'Throughput and P95 per load stage against VUsers, with the knee (where added VUsers stop adding throughput) and the stage where P95 crossed its limit.',
+      'Throughput and P95 per load stage against VUsers, with the knee (the stages between which added VUsers stop adding throughput) and the stage where P95 crossed its limit.',
     points: ['Hollow markers are partial stages and do not count toward the knee. View as table opens the Load impact heatmap tab.'],
   },
   'time-anatomy-stack': {

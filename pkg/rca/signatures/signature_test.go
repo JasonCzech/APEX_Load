@@ -15,6 +15,9 @@ func latencySymptom() Observation {
 // evidence.
 func TestEverySignatureHasPositiveContradictedAndMissingCases(t *testing.T) {
 	for _, s := range All() {
+		if s.Name == CapacityLimit.Name {
+			continue // JudgeBend judges it.
+		}
 		indicator := s.Indicators[0]
 		direction := indicator.Direction
 		if direction == "" {
@@ -39,6 +42,32 @@ func TestEverySignatureHasPositiveContradictedAndMissingCases(t *testing.T) {
 		if s.Falsification == "" || len(s.Competing) == 0 || len(s.Required) == 0 {
 			t.Errorf("%s is incompletely declared", s.Name)
 		}
+	}
+}
+
+func TestJudgeBend(t *testing.T) {
+	full := State{ID: "state", Kind: KindPool, Connected: true}
+	for name, tc := range map[string]struct {
+		levels   Levels
+		measured bool
+		want     string
+	}{
+		"ran out":                  {Levels{Connected: true, Saturated: []State{full}, Clear: []string{"cpu stayed flat"}}, true, Supported},
+		"connected and unmoved":    {Levels{Connected: true, Clear: []string{"cpu stayed flat"}}, true, Contradicted},
+		"unconnected and unmoved":  {Levels{Unsettled: []string{"no resource connected"}}, true, MissingEvidence},
+		"nothing that can run out": {Levels{}, false, MissingEvidence},
+	} {
+		r := CapacityLimit.JudgeBend(tc.levels, tc.measured)
+		if r.Verdict != tc.want || (r.Score > 0) != (tc.want == Supported) || (r.Score < 0) != (tc.want == Contradicted) || (len(r.Missing) > 0) == tc.measured {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	// No other symptom has anything to do with it.
+	if r := CapacityLimit.Judge(Context{Symptom: latencySymptom()}); r.Verdict != NotApplicable {
+		t.Errorf("%+v", r)
+	}
+	if s := CapacityLimit; s.Falsification == "" || len(s.Competing) == 0 || len(s.Required) == 0 {
+		t.Error("incompletely declared")
 	}
 }
 

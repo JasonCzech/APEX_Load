@@ -31,7 +31,7 @@ export default function CapacitySweepPanel({ sweep }: { sweep?: CapacitySweepRep
       <h3>Capacity sweep analysis</h3>
       {sweep.knee ? (
         <p className="run-report-muted">
-          Detected latency knee at load {formatFixed(sweep.knee.load, 1)} ({sweep.mode}){sweep.knee.ttft_p95_ms !== undefined ? ` with TTFT P95 ${formatFixed(sweep.knee.ttft_p95_ms, 1)} ms` : ''} (slope {formatFixed(sweep.knee.slope_before, 2)} → {formatFixed(sweep.knee.slope_after, 2)}{sweep.knee.r_squared !== undefined ? `, R²=${formatFixed(sweep.knee.r_squared, 2)}` : ''}).
+          Detected latency knee {sweep.knee.first_degraded_load !== undefined ? `between loads ${formatFixed(sweep.knee.load, 1)} and ${formatFixed(sweep.knee.first_degraded_load, 1)}` : `at load ${formatFixed(sweep.knee.load, 1)}`} ({sweep.mode}){sweep.knee.ttft_p95_ms !== undefined ? ` with TTFT P95 ${formatFixed(sweep.knee.ttft_p95_ms, 1)} ms` : ''} (slope {formatFixed(sweep.knee.slope_before, 2)} → {formatFixed(sweep.knee.slope_after, 2)}{sweep.knee.r_squared !== undefined ? `, R²=${formatFixed(sweep.knee.r_squared, 2)}` : ''}).
           {sweep.max_sustainable_rate
             ? ` Max sustainable rate: ${formatFixed(sweep.max_sustainable_rate.offered_load, 1)} (${formatFixed(sweep.max_sustainable_rate.good_output_tokens_per_s ?? sweep.max_sustainable_rate.system_output_tokens_per_sec ?? 0, 1)} good output tok/s).`
             : ''}

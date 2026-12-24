@@ -157,7 +157,7 @@ func TestStateOfALoadDependentBreach(t *testing.T) {
 			a := Assessment{StateSymptoms: []StateSymptom{{Target: input.Targets[0], State: StateLoadDependent}}}
 			graph, _ := BuildGraph(input.Graph, nil)
 			held := judgeStates(input.Detection.Series, levels)
-			hypotheses, _, _, _ := hypothesize(nil, input.Detection.Series, allJudged(input.Detection.Series), graph, levels, DefaultDetectParams, nil, nil, nil, runStates{held, a.StateSymptoms})
+			hypotheses, _, _, _ := hypothesize(nil, input.Detection.Series, allJudged(input.Detection.Series), graph, levels, DefaultDetectParams, nil, nil, nil, runStates{series: held, symptoms: a.StateSymptoms})
 			h := hypothesisFor(hypotheses, "pool_exhaustion")
 			if tc.confidence == "" {
 				if h != nil {

@@ -9,6 +9,7 @@ import type {
   RcaEvidenceRef,
   RcaHypothesis,
   RcaLoadLevel,
+  RcaLoadResponse,
   RcaOrigin,
   RcaOutcome,
   RcaValidityVerdict,
@@ -52,6 +53,7 @@ export function normalizeRcaAssessment(a: RcaAssessment): RcaAssessment {
     graph: a.graph ? { ...a.graph, nodes: list(a.graph.nodes), edges: list(a.graph.edges), cycles: list(a.graph.cycles) } : undefined,
     mapping_opportunities: list(a.mapping_opportunities),
     capacity: list(a.capacity),
+    load_response: list(a.load_response),
     littles_law: list(a.littles_law),
     browser_baseline: a.browser_baseline ? { ...a.browser_baseline, results: list(a.browser_baseline.results).map(r => ({ ...r, evidence: list(r.evidence), caveats: list(r.caveats) })), limitations: list(a.browser_baseline.limitations) } : undefined,
     browser_selection: a.browser_selection ? {
@@ -70,6 +72,7 @@ const humanize = (value: string) => {
 const SIGNATURE_LABELS: Record<string, string> = {
   autoscaling_lag: 'Autoscaling lag',
   cache_miss_storm: 'Cache misses',
+  capacity_limit: 'Capacity limit',
   circuit_breaker: 'Circuit breaker open',
   cold_start: 'Cold start',
   consumer_lag: 'Consumer lag',
@@ -680,6 +683,28 @@ export function rcaTargetText(t: RcaTarget): string {
   return `${t.name}: ${measure} ${COMPARATOR_TEXT[t.comparator] || t.comparator} ${limit}${unit}${t.observed === undefined ? '' : `, observed ${observed}${unit}`}`
 }
 
+// rcaAgainst says what a change is measured against (Go rcaChangeText).
+export function rcaAgainst(a: Pick<RcaAnomaly, 'scope'>): string {
+  if (a.scope === 'load') return 'the baseline run'
+  return a.scope === 'level' ? 'what the lower loads predict' : 'earlier intervals at the same load'
+}
+
+// rcaScopeText names what an anomaly was found by, for a table.
+export function rcaScopeText(a: Pick<RcaAnomaly, 'scope' | 'level'>): string {
+  if (a.scope === 'load') return `Against baseline${a.level ? ` (${a.level})` : ''}`
+  return a.scope === 'level' ? `As the load grew${a.level ? ` (from ${a.level})` : ''}` : 'Over time'
+}
+
+// rcaLoadResponseText says where a series ran out or bends as the load grew,
+// or is empty when it did neither (Go rcaLoadResponseText).
+export function rcaLoadResponseText(r: RcaLoadResponse): string {
+  const unit = r.load_unit === 'rate' ? 'per second' : 'VUsers'
+  if (r.class === 'reaches_bound' && r.bound_at_load !== undefined) return `${rcaSeriesLabel(r.series)} reached its limit at ${rcaTargetAmounts(r.bound_at_load)[0]} ${unit}`
+  if (r.last_good_load === undefined || r.first_degraded_load === undefined) return ''
+  const [good, degraded] = rcaTargetAmounts(r.last_good_load, r.first_degraded_load)
+  return `${rcaSeriesLabel(r.series)} bends between ${good} and ${degraded} ${unit} (${r.quality} fit)`
+}
+
 export interface RcaBreachedTarget {
   id: string
   text: string
@@ -699,7 +724,7 @@ export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' |
   }
   for (const a of assessment.anomalies || []) {
     for (const t of a.targets || []) {
-      add(t, `${rcaSeriesLabel(a.series)} (${formatRcaEffect(a)}, against ${a.scope === 'load' ? 'the baseline run' : 'earlier intervals at the same load'}) from ${formatTime(a.onset)}${t.ambiguous ? ', counted over every group that ran it' : ''}`)
+      add(t, `${rcaSeriesLabel(a.series)} (${formatRcaEffect(a)}, against ${rcaAgainst(a)}) from ${formatTime(a.onset)}${t.ambiguous ? ', counted over every group that ran it' : ''}`)
     }
   }
   for (const s of assessment.state_symptoms || []) add(s.target, STATE_TEXT[s.state] || humanize(s.state))

@@ -39,10 +39,10 @@ func TestScalabilityKneeAndSLACrossing(t *testing.T) {
 	if math.Abs(out.Points[7].Throughput-51.5) > 1e-9 || out.Points[3].P95Ms != 810 {
 		t.Fatalf("points sum throughput and take the worst P95: %+v", out.Points)
 	}
-	if out.KneeAtVUsers == nil || *out.KneeAtVUsers != 16 {
-		t.Fatalf("knee = %v, want 16", out.KneeAtVUsers)
+	if out.KneeAtVUsers == nil || *out.KneeAtVUsers != 18 || out.KneeLastGoodVUsers == nil || *out.KneeLastGoodVUsers != 16 {
+		t.Fatalf("knee = %v, want between 16 and 18", out.KneeAtVUsers)
 	}
-	if out.KneeMarginalThroughput == nil || math.Abs(*out.KneeMarginalThroughput-1.4) > 1e-9 || out.MedianMarginalThroughput == nil || math.Abs(*out.MedianMarginalThroughput-3.5) > 1e-9 {
+	if out.KneeMarginalThroughput == nil || math.Abs(*out.KneeMarginalThroughput-1) > .01 || out.MedianMarginalThroughput == nil || math.Abs(*out.MedianMarginalThroughput-3.14) > .01 {
 		t.Fatalf("marginal %v median %v", out.KneeMarginalThroughput, out.MedianMarginalThroughput)
 	}
 	if out.SLACrossedAtVUsers == nil || *out.SLACrossedAtVUsers != 8 {
@@ -61,7 +61,7 @@ func TestScalabilityKneeAndSLACrossing(t *testing.T) {
 		}
 	}
 	scripted := buildRunArchiveScalability(auditedScalabilityLevels(), script, nil, 800)
-	if scripted.ThroughputBasis != scalabilityBasisScript || math.Abs(scripted.Points[7].Throughput-25.75) > 1e-9 || scripted.KneeAtVUsers == nil || *scripted.KneeAtVUsers != 16 {
+	if scripted.ThroughputBasis != scalabilityBasisScript || math.Abs(scripted.Points[7].Throughput-25.75) > 1e-9 || scripted.KneeAtVUsers == nil || *scripted.KneeAtVUsers != 18 {
 		t.Fatalf("script scalability = %+v", scripted)
 	}
 	delete(script, 0)
@@ -139,8 +139,8 @@ func TestScalabilityRampDownIgnored(t *testing.T) {
 			t.Fatalf("point %d ramp-down = %v", i, point.RampDown)
 		}
 	}
-	if out.KneeAtVUsers == nil || *out.KneeAtVUsers != 16 {
-		t.Fatalf("knee = %v, want 16", out.KneeAtVUsers)
+	if out.KneeAtVUsers == nil || *out.KneeAtVUsers != 18 || out.KneeLastGoodVUsers == nil || *out.KneeLastGoodVUsers != 16 {
+		t.Fatalf("knee = %v, want between 16 and 18", out.KneeAtVUsers)
 	}
 	if out.SLACrossedAtVUsers == nil || *out.SLACrossedAtVUsers != 8 {
 		t.Fatalf("ramp-down under the limit must not undo the crossing: %v", out.SLACrossedAtVUsers)

@@ -128,37 +128,6 @@ func TestOutcomesWithoutSupport(t *testing.T) {
 	}
 }
 
-func TestKneeFit(t *testing.T) {
-	curve := []CapacityLevel{{10, 100}, {20, 102}, {30, 104}, {40, 106}, {50, 250}, {60, 400}}
-	knee, before, after, reason := KneeFit(curve, 5)
-	if knee == nil || *knee != 40 || before > 1 || after < 10 || reason != "" {
-		t.Fatalf("knee %v %.2f %.2f %q", knee, before, after, reason)
-	}
-	linear := []CapacityLevel{{10, 100}, {20, 110}, {30, 120}, {40, 130}}
-	if knee, _, _, reason := KneeFit(linear, 5); knee != nil || reason == "" {
-		t.Fatalf("linear knee %v", knee)
-	}
-	if knee, _, _, reason := KneeFit(curve[:2], 5); knee != nil || !strings.Contains(reason, "fewer than 3") {
-		t.Fatalf("two levels: %v %q", knee, reason)
-	}
-}
-
-func TestCapacitiesFromLevels(t *testing.T) {
-	var values []float64
-	var levels []LoadLevel
-	for i, p95 := range []float64{100, 103, 106, 300} {
-		start := detectStart.Add(time.Duration(i*20) * detectBucket)
-		levels = append(levels, LoadLevel{Start: start, End: start.Add(20 * detectBucket), VUsers: float64(10 * (i + 1))})
-		for j := 0; j < 20; j++ {
-			values = append(values, p95)
-		}
-	}
-	c := Capacities([]Series{detectSeries(symptomSeries, values)}, levels, DefaultDetectParams)
-	if len(c) != 1 || len(c[0].Levels) != 4 || c[0].Knee == nil || *c[0].Knee != 30 || c[0].LoadUnit != LoadUnitVUsers {
-		t.Fatalf("%+v", c)
-	}
-}
-
 func TestLittlesLaw(t *testing.T) {
 	queue := InfrastructureNodeID("queue", "orders")
 	series := func(id, measure, unit string, value func(i int) float64) Series {

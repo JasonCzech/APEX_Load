@@ -56,7 +56,7 @@ export interface ScalabilityMark {
   kind: 'knee' | 'sla'
   vusers: number
   label: string
-  /** The knee's marginal throughput against the earlier stages' median. */
+  /** The knee's marginal throughput against the marginal throughput before it. */
   detail?: string
 }
 
@@ -64,19 +64,20 @@ function perVUser(value: number): string {
   return `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}/s per added VUser`
 }
 
-/** "Knee at N VUsers" and "SLA crossed at N VUsers", as the server found them. */
+/** "Knee between M and N VUsers" ("at N" in older archives) and "SLA crossed at N VUsers", as the server found them. */
 export function scalabilityMarks(scalability: RunArchiveScalability): ScalabilityMark[] {
   const marks: ScalabilityMark[] = []
   const knee = scalability.knee_at_vusers
+  const good = scalability.knee_last_good_vusers
   const crossed = scalability.sla_crossed_at_vusers
   if (finite(knee)) {
     const gained = scalability.knee_marginal_throughput
-    const median = scalability.median_marginal_throughput
+    const before = scalability.median_marginal_throughput
     marks.push({
       kind: 'knee',
       vusers: knee,
-      label: `Knee at ${knee.toLocaleString()} VUsers`,
-      detail: finite(gained) && finite(median) ? `Throughput gained ${perVUser(gained)} there, against ${perVUser(median)} before it.` : undefined,
+      label: finite(good) ? `Knee between ${good.toLocaleString()} and ${knee.toLocaleString()} VUsers` : `Knee at ${knee.toLocaleString()} VUsers`,
+      detail: finite(gained) && finite(before) ? `Throughput gained ${perVUser(gained)} ${finite(good) ? 'past it' : 'there'}, against ${perVUser(before)} before it.` : undefined,
     })
   }
   if (finite(crossed)) marks.push({ kind: 'sla', vusers: crossed, label: `SLA crossed at ${crossed.toLocaleString()} VUsers` })

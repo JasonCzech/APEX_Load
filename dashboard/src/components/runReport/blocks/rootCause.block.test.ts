@@ -81,6 +81,13 @@ describe('root cause block', () => {
     expect(snapshot.notes?.[0]).toContain('The run failed a target')
   })
 
+  it('lists what ran out or bends as the load grew', async () => {
+    const response = { series: 'transaction/Checkout/p95_ms', role: 'symptom', kind: 'latency', class: 'bends', load_unit: 'vusers', levels: [], slope_before: 0, slope_after: 20, last_good_load: 30, first_degraded_load: 40, quality: 'strong' }
+    const flat = { ...response, series: 'transaction/Login/p95_ms', class: 'flat', last_good_load: undefined, first_degraded_load: undefined }
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ load_response: [response, flat] })) }))
+    expect(snapshot.tables!.find(t => t.caption === 'As the load grew')?.rows).toEqual([['Checkout · p95 latency bends between 30 and 40 VUsers (strong fit)']])
+  })
+
   it('says when no cause was supported', async () => {
     const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ outcome: 'insufficient_evidence', hypotheses: [] })) }))
     expect(snapshot.facts?.find(fact => fact.label === 'Hypotheses')?.value).toBe('Too little evidence was measured to judge any cause.')

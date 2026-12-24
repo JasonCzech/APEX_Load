@@ -22504,6 +22504,10 @@ paths:
                           type: array
                           items:
                             type: string
+                        load_response:
+                          type: array
+                          items:
+                            type: string
                         next_actions:
                           type: array
                           items:
@@ -22742,10 +22746,16 @@ paths:
                           type: integer
                           format: int64
                           nullable: true
+                        knee_last_good_vusers:
+                          type: integer
+                          format: int64
+                          nullable: true
                         knee_marginal_throughput:
                           type: number
                           format: double
                           nullable: true
+                        knee_quality:
+                          type: string
                         median_marginal_throughput:
                           type: number
                           format: double
@@ -543140,12 +543150,20 @@ paths:
                   knee:
                     type: object
                     properties:
+                      first_degraded_load:
+                        type: number
+                        format: double
+                      last_good_load:
+                        type: number
+                        format: double
                       load:
                         type: number
                         format: double
                       load_unit:
                         type: string
                       metric:
+                        type: string
+                      quality:
                         type: string
                       reason:
                         type: string
@@ -543156,9 +543174,12 @@ paths:
                         type: number
                         format: double
                     required:
+                      - first_degraded_load
+                      - last_good_load
                       - load
                       - load_unit
                       - metric
+                      - quality
                       - slope_after
                       - slope_before
                     nullable: true
@@ -572740,12 +572761,20 @@ paths:
                           knee:
                             type: object
                             properties:
+                              first_degraded_load:
+                                type: number
+                                format: double
+                              last_good_load:
+                                type: number
+                                format: double
                               load:
                                 type: number
                                 format: double
                               load_unit:
                                 type: string
                               metric:
+                                type: string
+                              quality:
                                 type: string
                               reason:
                                 type: string
@@ -572756,9 +572785,12 @@ paths:
                                 type: number
                                 format: double
                             required:
+                              - first_degraded_load
+                              - last_good_load
                               - load
                               - load_unit
                               - metric
+                              - quality
                               - slope_after
                               - slope_before
                             nullable: true
@@ -582856,6 +582888,10 @@ paths:
                         type: array
                         items:
                           type: string
+                      load_response:
+                        type: array
+                        items:
+                          type: string
                       next_actions:
                         type: array
                         items:
@@ -583351,10 +583387,16 @@ paths:
                         type: integer
                         format: int64
                         nullable: true
+                      knee_last_good_vusers:
+                        type: integer
+                        format: int64
+                        nullable: true
                       knee_marginal_throughput:
                         type: number
                         format: double
                         nullable: true
+                      knee_quality:
+                        type: string
                       median_marginal_throughput:
                         type: number
                         format: double
@@ -585932,7 +585974,15 @@ paths:
                         items:
                           type: object
                           properties:
+                            first_degraded_load:
+                              type: number
+                              format: double
+                              nullable: true
                             knee:
+                              type: number
+                              format: double
+                              nullable: true
+                            last_good_load:
                               type: number
                               format: double
                               nullable: true
@@ -585942,6 +585992,8 @@ paths:
                                 type: object
                                 additionalProperties: true
                             load_unit:
+                              type: string
+                            quality:
                               type: string
                             reason:
                               type: string
@@ -586443,6 +586495,61 @@ paths:
                           required:
                             - eligible
                             - queue
+                      load_response:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bound_at_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            class:
+                              type: string
+                            first_degraded_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            kind:
+                              type: string
+                            last_good_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            levels:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            load_unit:
+                              type: string
+                            quality:
+                              type: string
+                            reason:
+                              type: string
+                            role:
+                              type: string
+                            series:
+                              type: string
+                            slope_after:
+                              type: number
+                              format: double
+                            slope_before:
+                              type: number
+                              format: double
+                            state:
+                              type: string
+                            unit:
+                              type: string
+                          required:
+                            - class
+                            - kind
+                            - levels
+                            - load_unit
+                            - role
+                            - series
+                            - slope_after
+                            - slope_before
                       mapping_opportunities:
                         type: array
                         items:
@@ -587824,7 +587931,15 @@ paths:
                         items:
                           type: object
                           properties:
+                            first_degraded_load:
+                              type: number
+                              format: double
+                              nullable: true
                             knee:
+                              type: number
+                              format: double
+                              nullable: true
+                            last_good_load:
                               type: number
                               format: double
                               nullable: true
@@ -587834,6 +587949,8 @@ paths:
                                 type: object
                                 additionalProperties: true
                             load_unit:
+                              type: string
+                            quality:
                               type: string
                             reason:
                               type: string
@@ -588335,6 +588452,61 @@ paths:
                           required:
                             - eligible
                             - queue
+                      load_response:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bound_at_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            class:
+                              type: string
+                            first_degraded_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            kind:
+                              type: string
+                            last_good_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            levels:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            load_unit:
+                              type: string
+                            quality:
+                              type: string
+                            reason:
+                              type: string
+                            role:
+                              type: string
+                            series:
+                              type: string
+                            slope_after:
+                              type: number
+                              format: double
+                            slope_before:
+                              type: number
+                              format: double
+                            state:
+                              type: string
+                            unit:
+                              type: string
+                          required:
+                            - class
+                            - kind
+                            - levels
+                            - load_unit
+                            - role
+                            - series
+                            - slope_after
+                            - slope_before
                       mapping_opportunities:
                         type: array
                         items:
@@ -589248,7 +589420,15 @@ paths:
                         items:
                           type: object
                           properties:
+                            first_degraded_load:
+                              type: number
+                              format: double
+                              nullable: true
                             knee:
+                              type: number
+                              format: double
+                              nullable: true
+                            last_good_load:
                               type: number
                               format: double
                               nullable: true
@@ -589258,6 +589438,8 @@ paths:
                                 type: object
                                 additionalProperties: true
                             load_unit:
+                              type: string
+                            quality:
                               type: string
                             reason:
                               type: string
@@ -589759,6 +589941,61 @@ paths:
                           required:
                             - eligible
                             - queue
+                      load_response:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bound_at_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            class:
+                              type: string
+                            first_degraded_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            kind:
+                              type: string
+                            last_good_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            levels:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            load_unit:
+                              type: string
+                            quality:
+                              type: string
+                            reason:
+                              type: string
+                            role:
+                              type: string
+                            series:
+                              type: string
+                            slope_after:
+                              type: number
+                              format: double
+                            slope_before:
+                              type: number
+                              format: double
+                            state:
+                              type: string
+                            unit:
+                              type: string
+                          required:
+                            - class
+                            - kind
+                            - levels
+                            - load_unit
+                            - role
+                            - series
+                            - slope_after
+                            - slope_before
                       mapping_opportunities:
                         type: array
                         items:
@@ -591550,7 +591787,15 @@ paths:
                         items:
                           type: object
                           properties:
+                            first_degraded_load:
+                              type: number
+                              format: double
+                              nullable: true
                             knee:
+                              type: number
+                              format: double
+                              nullable: true
+                            last_good_load:
                               type: number
                               format: double
                               nullable: true
@@ -591560,6 +591805,8 @@ paths:
                                 type: object
                                 additionalProperties: true
                             load_unit:
+                              type: string
+                            quality:
                               type: string
                             reason:
                               type: string
@@ -592061,6 +592308,61 @@ paths:
                           required:
                             - eligible
                             - queue
+                      load_response:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bound_at_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            class:
+                              type: string
+                            first_degraded_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            kind:
+                              type: string
+                            last_good_load:
+                              type: number
+                              format: double
+                              nullable: true
+                            levels:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            load_unit:
+                              type: string
+                            quality:
+                              type: string
+                            reason:
+                              type: string
+                            role:
+                              type: string
+                            series:
+                              type: string
+                            slope_after:
+                              type: number
+                              format: double
+                            slope_before:
+                              type: number
+                              format: double
+                            state:
+                              type: string
+                            unit:
+                              type: string
+                          required:
+                            - class
+                            - kind
+                            - levels
+                            - load_unit
+                            - role
+                            - series
+                            - slope_after
+                            - slope_before
                       mapping_opportunities:
                         type: array
                         items:

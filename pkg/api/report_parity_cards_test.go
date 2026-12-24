@@ -375,6 +375,10 @@ func compareScalabilityParity(t *testing.T, c parityCase, snapshot blockParitySn
 	summary := csv[""]
 	vusers := func(csvKey string) parityFactMatch {
 		return func(value string) (bool, string) {
+			// A knee is between two stages, and the CSV's is the second.
+			if _, second, ok := strings.Cut(value, " and "); ok {
+				value = second
+			}
 			return parityMatches(strings.TrimSuffix(value, " VUsers"), summary[csvKey]), summary[csvKey]
 		}
 	}

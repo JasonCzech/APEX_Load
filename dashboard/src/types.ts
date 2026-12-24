@@ -1691,7 +1691,11 @@ export interface CapacitySweepReport {
   levels: CapacitySweepLevelPoint[]
   knee?: {
     level_index?: number
+    /** The last good load; the knee is between it and first_degraded_load. */
     load: number
+    last_good_load?: number
+    first_degraded_load?: number
+    quality?: string
     load_unit?: string
     metric?: string
     ttft_p95_ms?: number

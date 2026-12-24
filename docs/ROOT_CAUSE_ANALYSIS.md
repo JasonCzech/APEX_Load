@@ -154,7 +154,7 @@ evidence.
   transaction the engine records under each script's name, so a slow request
   is named rather than only a slow iteration. Once a script authored a
   transaction, transactions are the symptoms and the actions' series are
-  detail: detected, but never a symptom or cause and not fitted for a knee.
+  detail: detected, but never a symptom or cause and not fitted against the load.
   The 100 busiest actions keep detail series, within what the series budget
   leaves (`action_series_detail_cut`). A transaction absent from a complete interval completed
   nothing in it, so its throughput there is zero. Provider series come from the
@@ -1006,6 +1006,35 @@ errors, or falling throughput, on a transaction or action series.
     summed over pods has none.
   - A hypothesis names what it rests on in `states`, and the target it explains
     in `symptoms`; reports print both.
+- **Load response.** How each symptom and cause answered the load as the run
+  ramped up (`load_response`, `pkg/rca/loadresponse.go`; at most 200, what ran
+  out or bends first; `load_response_truncated`).
+  - One function, `FitLoadResponse`, finds a knee for the engine, the run
+    report's scalability curve and the capacity sweep. It compares one line
+    with two that join at a load, by squared error weighted by each median's
+    standard error (never less than 3% of the value). There is a knee when the
+    second slope is at least three times the first (for throughput, at most a
+    third of it), the highest load is away from what the loads before predict
+    by more than the unit's floor and 10%, and the squared error falls by at
+    least 6.6. It takes 4 different loads. It is `strong` with 5 or more when
+    leaving out any one moves it by at most one load, and `adequate` otherwise.
+  - The loads are those up to the run's peak, in one unit: VUsers, or the
+    arrival rate when VUsers do not tell the loads apart. Each needs 5 usable
+    buckets. A run that held two or three loads, or whose loads share no unit,
+    gives `load_levels_insufficient`.
+  - `class` is `flat`, `expected_with_load`, `bends` or `reaches_bound` (it was
+    saturated from `bound_at_load` on and not at a lower load). What only grew
+    with the load explains nothing.
+  - A bend is an anomaly of scope `level`: it begins with the first degraded
+    load, and its effect is how far the highest load is from what the loads
+    before the bend predict.
+  - `capacity_limit` explains a symptom's bend by the resources that reached
+    their limit or bend at the same load or the one before: those at their
+    limit first, then the nearest, then by series ID (5 are named). Resources
+    connected to the symptom decide when any was fitted. The load moves both,
+    so confidence is at most medium, and low when nothing connects them, the
+    resource is memory, or the symptom also changed while that load was held.
+    With no such resource only the knee is reported.
 - **Metric decisions.** An editor records one as an `rca_metric_kind`
   definition at `/api/v1/analysis/rca-metric-kinds?project_id=…` (GET, POST;
   GET, PUT and DELETE by ID; viewer to read; available where the project
@@ -1050,7 +1079,8 @@ errors, or falling throughput, on a transaction or action series.
   series are `downstream_latency` (server time), `downstream_errors` (error
   rate), `payload_size` (response bytes), DNS, connect and TLS evidence, and
   retries and rate-limit evidence beside any provider's.
-- **Window and path.** For each symptom, the anomalies of the same scope that
+- **Window and path.** For each symptom (a `level` one is judged by its load
+  instead, see Load response), the anomalies of the same scope that
   began within five minutes before its onset and before its end are
   candidates. The graph is walked from the symptom's transaction or action
   through used `calls`, `contains`, `maps_to`, `measured_by` and `shares_infrastructure`
@@ -1409,12 +1439,10 @@ errors, or falling throughput, on a transaction or action series.
 
 Capacity is reported beside the hypotheses:
 
-- **Knee.** For each transaction or action latency series (detail excepted) measured at three
-  or more steady loads, the median p95 per load is fitted with two lines
-  joined at an interior level, choosing the join with the least squared
-  error. The join is the knee when the second slope is positive, at least
-  three times the first, and raises p95 by more than 5 ms; otherwise the
-  result says why there is none.
+- **Knee.** Each transaction's or action's p95 against the load (`capacity`),
+  from the load response below. `last_good_load` and `first_degraded_load` are
+  the loads it bends between, `quality` how sure that is, and `knee` the last
+  good load. Without a bend `reason` says why.
 - **Little's law** applies only at a broker queue (a queue named in the
   series' dimensions, or else the provider entity they name) whose depth, arrival rate
   (a count per time, such as `/s`, `per minute` or `per 15 s`, read as per second) and residence time (a time unit) were all measured, in each
@@ -1525,7 +1553,7 @@ returning v1.
 - **Stored size.** An assessment larger than the 2 MiB stored limit is cut,
   not failed. The least load-bearing parts go first: the coverage rows'
   source lists, validity windows,
-  spikes, the state evidence no hypothesis rests on, capacity results, browser baseline results, mapping opportunities
+  spikes, the state evidence no hypothesis rests on, load responses and capacity results, browser baseline results, mapping opportunities
   (smallest gain first), the graph's unused and weakest edges and uncited
   nodes, the smallest step contributions (folded into their anomaly's
   remainder), the kinds of failure that rose least, anomalies no hypothesis cites

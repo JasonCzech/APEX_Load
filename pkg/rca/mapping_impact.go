@@ -108,7 +108,7 @@ func mappingImpact(a *Assessment, input AnalysisInput, changes map[string]*stepC
 	measured := map[string]int{}
 	for _, s := range input.Detection.Series {
 		held := states.series[s.ID].levels
-		if s.role() != RoleCause || len(held) == 0 && !a.Detection.Judged.Judged(ScopeTime, s.ID) && !a.Detection.Judged.Judged(ScopeLoad, s.ID) {
+		if s.role() != RoleCause || len(held) == 0 && !a.Detection.Judged.Judged(ScopeTime, s.ID) && !a.Detection.Judged.Judged(ScopeLoad, s.ID) && !a.Detection.Judged.Judged(ScopeLevel, s.ID) {
 			continue
 		}
 		rank := 1

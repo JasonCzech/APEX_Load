@@ -1434,7 +1434,7 @@ const lightDashboardScript = `(function () {
       if (payload.scalability) {
         var sc = payload.scalability;
         var info = [];
-        if (sc.knee_at_vusers) info.push('Throughput knee at ' + sc.knee_at_vusers + ' VUsers');
+        if (sc.knee_at_vusers) info.push('Throughput knee ' + (sc.knee_last_good_vusers ? 'between ' + sc.knee_last_good_vusers + ' and ' : 'at ') + sc.knee_at_vusers + ' VUsers');
         if (sc.sla_crossed_at_vusers) info.push('SLA crossed at ' + sc.sla_crossed_at_vusers + ' VUsers');
         if (info.length) box.appendChild(el('p', '', info.join(' · ')));
         if (sc.points && sc.points.length) {

@@ -95,6 +95,8 @@ type heldLevels struct {
 type runStates struct {
 	series   map[string]heldLevels
 	symptoms []StateSymptom
+	// load is how everything answered the load as it grew.
+	load loadResponses
 }
 
 // judgeStates judges the level of every series that may be a cause and whose

@@ -42,7 +42,8 @@ export interface RcaAnomaly {
   onset: string
   end: string
   onset_uncertainty_ns: number
-  scope: 'time' | 'load'
+  // level (since engine v13) is against what the run's lower loads predict.
+  scope: 'time' | 'load' | 'level'
   direction: 'increase' | 'decrease'
   recovered: boolean
   // recurring says that surges of events like this one kept coming back
@@ -411,10 +412,34 @@ export interface RcaCapacity {
   series: string
   load_unit: string
   levels: { load: number; p95_ms: number }[]
+  // knee is the last good load; engines before v13 have only it.
   knee?: number
+  last_good_load?: number
+  first_degraded_load?: number
   slope_before: number
   slope_after: number
+  quality?: 'adequate' | 'strong' | string
   reason?: string
+}
+
+// RcaLoadResponse is how one series answered the load as it grew.
+export interface RcaLoadResponse {
+  series: string
+  role: string
+  kind: string
+  unit?: string
+  class: 'flat' | 'expected_with_load' | 'bends' | 'reaches_bound' | string
+  load_unit: string
+  levels: { load: number; value: number; samples?: number; scale?: number }[]
+  last_good_load?: number
+  first_degraded_load?: number
+  slope_before: number
+  slope_after: number
+  quality?: 'adequate' | 'strong' | string
+  reason?: string
+  bound_at_load?: number
+  // state is the state evidence that says it was at its limit there.
+  state?: string
 }
 
 export interface RcaAssessment {
@@ -441,6 +466,8 @@ export interface RcaAssessment {
   graph?: RcaGraph
   mapping_opportunities?: RcaMappingOpportunity[]
   capacity?: RcaCapacity[]
+  // What ran out or bends as the load grew first; engines before v13 have none.
+  load_response?: RcaLoadResponse[]
   littles_law?: RcaLittlesLaw[]
   // Browser document cohorts against the baseline run (browser_baseline.v1).
   browser_baseline?: RcaBrowserBaseline
@@ -569,6 +596,8 @@ export interface ReportRootCause {
   // coverage_guidance is what to connect for the causes that could not be
   // judged.
   coverage_guidance?: { title: string; text: string; suggestions: string[] }[]
+  // load_response says what ran out or bends as the load grew, and where.
+  load_response?: string[]
   // targets are the limits the run breached, failures first, each with the
   // changes that breached it or that there was none.
   targets?: { target: string; status: string; findings: string[] }[]

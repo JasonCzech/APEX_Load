@@ -59,6 +59,8 @@ type ReportRootCause struct {
 	// Targets are the limits the run breached, failures first, each with the
 	// changes that breached it or that there was none.
 	Targets []ReportBreachedTarget `json:"targets,omitempty"`
+	// LoadResponse says what ran out or bends as the load grew, and where.
+	LoadResponse []string `json:"load_response,omitempty"`
 	// MoreTargets is how many of them a profile left to the Engineer report.
 	MoreTargets int `json:"-"`
 	// MoreChanges is how many of both a profile left to the Engineer report.
@@ -201,6 +203,23 @@ func rcaStateEvidenceText(e rca.StateEvidence) string {
 	return fmt.Sprintf("%s stayed at %d%% of its limit at %s", rcaSeriesTitle(e.Series), int(math.Floor(e.Utilization*100+.5)), e.Level)
 }
 
+// rcaLoadResponseText says where a series ran out or bends as the load grew, ""
+// when it did neither, as the dashboard's rcaLoadResponseText does.
+func rcaLoadResponseText(r rca.LoadResponse) string {
+	unit := "VUsers"
+	if r.LoadUnit == rca.LoadUnitRate {
+		unit = "per second"
+	}
+	switch {
+	case r.Class == rca.ResponseReachesBound && r.BoundAtLoad != nil:
+		return fmt.Sprintf("%s reached its limit at %s %s", rcaSeriesTitle(r.Series), rcaTargetAmounts(*r.BoundAtLoad)[0], unit)
+	case r.LastGoodLoad != nil && r.FirstDegradedLoad != nil:
+		loads := rcaTargetAmounts(*r.LastGoodLoad, *r.FirstDegradedLoad)
+		return fmt.Sprintf("%s bends between %s and %s %s (%s fit)", rcaSeriesTitle(r.Series), loads[0], loads[1], unit, r.Quality)
+	}
+	return ""
+}
+
 // rcaFailedStates are the targets the run failed that neither a change nor a
 // hypothesis explains.
 func rcaFailedStates(a *rca.Assessment) []rca.Target {
@@ -253,8 +272,11 @@ func reportStepContributions(anomalies []rca.Anomaly, ranks map[string][]int) []
 // rcaChangeText names an anomaly's change and what it is measured against.
 func rcaChangeText(a rca.Anomaly) string {
 	against := "earlier intervals at the same load"
-	if a.Scope == rca.ScopeLoad {
+	switch a.Scope {
+	case rca.ScopeLoad:
 		against = "the baseline run"
+	case rca.ScopeLevel:
+		against = "what the lower loads predict"
 	}
 	return fmt.Sprintf("%s (%s, against %s)", rcaSeriesTitle(a.Series), rcaEffectText(a), against)
 }
@@ -769,6 +791,11 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	ranks := reportHypothesesOf(a.Hypotheses)
 	view.Contributions, view.Errors = reportStepContributions(a.Anomalies, ranks), reportErrorStructure(a.Anomalies, ranks)
 	view.Targets = reportBreachedTargets(a)
+	for _, r := range a.LoadResponse {
+		if text := rcaLoadResponseText(r); text != "" {
+			view.LoadResponse = append(view.LoadResponse, text)
+		}
+	}
 	for _, symptom := range a.Verdicts {
 		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}}
 		for _, v := range symptom.Signatures {
@@ -857,6 +884,7 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 			out.Errors = append(out.Errors, e)
 		}
 	}
+	out.LoadResponse = view.LoadResponse[:min(len(view.LoadResponse), reportProfileChanges)]
 	if len(view.Targets) > reportProfileChanges {
 		out.Targets, out.MoreTargets = view.Targets[:reportProfileChanges], len(view.Targets)-reportProfileChanges
 	}
@@ -903,6 +931,7 @@ func rcaEvidenceText(ref rca.EvidenceRef) string {
 var rcaSignatureTitles = map[string]string{
 	"autoscaling_lag":     "Autoscaling lag",
 	"cache_miss_storm":    "Cache misses",
+	"capacity_limit":      "Capacity limit",
 	"circuit_breaker":     "Circuit breaker open",
 	"cold_start":          "Cold start",
 	"consumer_lag":        "Consumer lag",

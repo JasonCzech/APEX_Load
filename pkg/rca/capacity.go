@@ -13,11 +13,6 @@ import (
 
 // Capacity parameters, recalibrated by the evaluation corpus.
 const (
-	// KneeSlopeRatio: the knee is where p95's slope against offered load at
-	// least triples.
-	KneeSlopeRatio = 3.0
-	// MinKneeLevels qualified stable levels are needed for a fit.
-	MinKneeLevels = 3
 	// LittlesFlatFraction: a window's queue depth is flat when its trend
 	// moves it by at most this share of its mean (or one message).
 	LittlesFlatFraction = 0.10
@@ -39,114 +34,14 @@ type CapacityLevel struct {
 	P95Ms float64 `json:"p95_ms"`
 }
 
-// Capacity is one transaction's latency against offered load. Knee is the
-// load where the slope at least tripled, absent when it never did.
+// Capacity is one transaction's latency against offered load, and where it
+// bends (LoadFit). Knee is the last good load, absent when it does not.
 type Capacity struct {
-	Series      string          `json:"series"`
-	LoadUnit    string          `json:"load_unit"`
-	Levels      []CapacityLevel `json:"levels"`
-	Knee        *float64        `json:"knee,omitempty"`
-	SlopeBefore float64         `json:"slope_before"`
-	SlopeAfter  float64         `json:"slope_after"`
-	Reason      string          `json:"reason,omitempty"`
-}
-
-// KneeFit fits two lines to p95 against load, joined at an interior level,
-// choosing the join with the least squared error; the join is the knee when
-// the second slope is positive, at least triples the first and raises p95
-// by more than floorMs.
-func KneeFit(levels []CapacityLevel, floorMs float64) (*float64, float64, float64, string) {
-	points := append([]CapacityLevel(nil), levels...)
-	sort.Slice(points, func(i, j int) bool { return points[i].Load < points[j].Load })
-	if len(points) < MinKneeLevels {
-		return nil, 0, 0, fmt.Sprintf("fewer than %d qualified load levels", MinKneeLevels)
-	}
-	best, bestError := -1, math.Inf(1)
-	var before, after float64
-	for b := 1; b < len(points)-1; b++ {
-		s1, e1 := fitLine(points[:b+1])
-		s2, e2 := fitLine(points[b:])
-		if e1+e2 < bestError-1e-12 {
-			best, bestError, before, after = b, e1+e2, s1, s2
-		}
-	}
-	rise := points[len(points)-1].P95Ms - points[best].P95Ms
-	if after <= 0 || after < KneeSlopeRatio*math.Max(before, 0) || rise <= floorMs {
-		return nil, before, after, "p95 does not steepen threefold across the levels"
-	}
-	knee := points[best].Load
-	return &knee, before, after, ""
-}
-
-// fitLine is the least-squares slope through the points and its squared
-// error.
-func fitLine(points []CapacityLevel) (float64, float64) {
-	n := float64(len(points))
-	var sx, sy, sxx, sxy float64
-	for _, p := range points {
-		sx, sy, sxx, sxy = sx+p.Load, sy+p.P95Ms, sxx+p.Load*p.Load, sxy+p.Load*p.P95Ms
-	}
-	denominator := n*sxx - sx*sx
-	if denominator == 0 {
-		return 0, 0
-	}
-	slope := (n*sxy - sx*sy) / denominator
-	intercept := (sy - slope*sx) / n
-	var squared float64
-	for _, p := range points {
-		residual := p.P95Ms - (intercept + slope*p.Load)
-		squared += residual * residual
-	}
-	return slope, squared
-}
-
-// Capacities fits a knee for each transaction or action latency series
-// measured at enough distinct loads.
-func Capacities(series []Series, levels []LoadLevel, params DetectParams) []Capacity {
-	sorted := sortedLevels(levels)
-	groups := levelGroups(sorted, params.LevelTolerance)
-	if len(groups) < MinKneeLevels {
-		return []Capacity{}
-	}
-	out := []Capacity{}
-	for _, s := range series {
-		if s.role() == RoleDetail || measures(s) != signatures.KindLatency || !strings.HasPrefix(s.ID, NodeTransaction+"/") && !strings.HasPrefix(s.ID, NodeAction+"/") {
-			continue
-		}
-		s.Points = sortedPoints(s.Points)
-		spans := segments(s, sorted)
-		c := Capacity{Series: s.ID, LoadUnit: LoadUnitVUsers, Levels: []CapacityLevel{}}
-		for _, group := range groups {
-			var values []float64
-			for _, index := range group {
-				for _, p := range spans[index] {
-					if usable(p) {
-						values = append(values, p.Value)
-					}
-				}
-			}
-			if len(values) == 0 {
-				continue
-			}
-			sort.Float64s(values)
-			level := sorted[group[0]]
-			load := level.VUsers
-			if load <= 0 {
-				load, c.LoadUnit = level.Rate, LoadUnitRate
-			}
-			c.Levels = append(c.Levels, CapacityLevel{Load: load, P95Ms: medianSorted(values)})
-		}
-		if len(c.Levels) < MinKneeLevels {
-			continue
-		}
-		sort.Slice(c.Levels, func(i, j int) bool { return c.Levels[i].Load < c.Levels[j].Load })
-		c.Knee, c.SlopeBefore, c.SlopeAfter, c.Reason = KneeFit(c.Levels, params.LatencyFloorMs)
-		out = append(out, c)
-		if len(out) >= MaxCapacityResults {
-			break
-		}
-	}
-	return out
+	Series   string          `json:"series"`
+	LoadUnit string          `json:"load_unit"`
+	Levels   []CapacityLevel `json:"levels"`
+	Knee     *float64        `json:"knee,omitempty"`
+	LoadFit
 }
 
 // LittlesLaw is one broker queue's check of depth = arrival rate x
@@ -308,11 +203,11 @@ func trendSlope(points []SeriesPoint) float64 {
 		return 0
 	}
 	origin := points[0].At
-	levels := make([]CapacityLevel, len(points))
+	line := make([]weighted, len(points))
 	for i, p := range points {
-		levels[i] = CapacityLevel{Load: p.At.Sub(origin).Seconds(), P95Ms: p.Value}
+		line[i] = weighted{p.At.Sub(origin).Seconds(), p.Value, 1}
 	}
-	slope, _ := fitLine(levels)
+	slope, _ := fitLine(line)
 	return slope
 }
 

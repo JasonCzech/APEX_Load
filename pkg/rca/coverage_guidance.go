@@ -126,7 +126,8 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 	}
 	var found []ranked
 	for _, sig := range all {
-		if lacking[sig.Name] == 0 || judged[sig.Name] ||
+		// What can run out is asked for by the signature of each such kind.
+		if lacking[sig.Name] == 0 || judged[sig.Name] || sig.Name == signatures.CapacityLimit.Name ||
 			signatures.AboutInference(sig.Name) && !inference || sig.Name == signatures.DeviceAppCrash.Name && !devices {
 			continue
 		}

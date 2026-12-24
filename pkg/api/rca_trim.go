@@ -25,7 +25,7 @@ const rcaTrimKeptTargets = 5
 
 // trimRCAAssessment cuts an assessment until fits reports true, the least
 // load-bearing parts first: coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on stayed, signature verdicts,
-// capacity results,
+// what the load did to each series, capacity results,
 // browser baseline results, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
 // the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
 // whose anomalies and levels go with them, and last what breached targets are left without a change. A kept hypothesis's anomalies and nodes are
@@ -64,8 +64,9 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	// Levels are stored nearest their limit first.
 	cited, others := splitCited(a.StateEvidence, citedStates(a), func(e rca.StateEvidence) string { return e.ID })
 	halve(len(others), func(n int) { a.StateEvidence = append(slices.Clone(cited), others[:n]...) })
-	halve(max(len(a.Capacity), len(a.LittlesLaw)), func(n int) {
+	halve(max(len(a.Capacity), len(a.LittlesLaw), len(a.LoadResponse)), func(n int) {
 		a.Capacity, a.LittlesLaw = a.Capacity[:min(n, len(a.Capacity))], a.LittlesLaw[:min(n, len(a.LittlesLaw))]
+		a.LoadResponse = a.LoadResponse[:min(n, len(a.LoadResponse))]
 	})
 	// Browser baseline results are advisory and never cited, so they go
 	// before the graph, anomalies and hypotheses (anomalies first are kept).

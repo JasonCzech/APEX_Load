@@ -559,7 +559,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	groups := levelGroups(levels, params.LevelTolerance)
 	for _, symptom := range anomalies {
 		kind := symptomKind(symptom, byID[symptom.Series])
-		if kind == "" {
+		if kind == "" || symptom.Scope == ScopeLevel {
 			continue
 		}
 		symptoms++
@@ -856,6 +856,37 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					became[signatures.ProviderEvent.Name] = became[sig.Name]
 				}
 			}
+		}
+		verdicts = append(verdicts, symptomVerdicts(symptom, all, results, became))
+		peak[symptom.ID] = math.Abs(symptom.PeakZ)
+	}
+	// What bends as the load grew has no moment to compare onsets with: it is
+	// explained by what ran out, or bends too, at that load.
+	for _, symptom := range anomalies {
+		if symptom.Scope != ScopeLevel || symptomKind(symptom, byID[symptom.Series]) == "" || states.load.bySeries[symptom.Series] == nil {
+			continue
+		}
+		symptoms++
+		walk, ok := walks[symptom.Series]
+		if !ok {
+			walk = walker.from(seriesNodes(byID[symptom.Series]))
+			walks[symptom.Series] = walk
+		}
+		found, said := states.load.near(symptom, byID, walker, walk, named)
+		r := signatures.CapacityLimit.JudgeBend(said, len(states.load.resources) > 0)
+		if r.Verdict != signatures.MissingEvidence {
+			measured++
+		}
+		results := make(map[string]signatures.Result, len(all))
+		for _, sig := range all {
+			results[sig.Name] = signatures.Result{Signature: sig.Name, Verdict: signatures.NotApplicable}
+		}
+		results[r.Signature] = r
+		became := map[string]string{}
+		if r.Verdict == signatures.Supported {
+			h := states.load.capacityHypothesis(r, symptom, found, states.load.shiftedAt(symptom, bySeries[symptom.Series], levels, groups), walk, named)
+			h.capByValidity(validity, symptom)
+			became[r.Signature] = mergeHypothesis(merged, h, r)
 		}
 		verdicts = append(verdicts, symptomVerdicts(symptom, all, results, became))
 		peak[symptom.ID] = math.Abs(symptom.PeakZ)
