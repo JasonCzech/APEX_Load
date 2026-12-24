@@ -52,6 +52,11 @@ export interface RcaAnomaly {
   // recurring says that surges of events like this one kept coming back
   // before it.
   recurring?: boolean
+  // pattern says how a change that is no step differed.
+  pattern?: 'bursts' | 'dispersion' | 'tail' | string
+  // fdr_rejected says that chance explains a change like this among so many
+  // series; it supports nothing.
+  fdr_rejected?: boolean
   level: string
   effect: number
   unit: string
@@ -416,7 +421,11 @@ export interface RcaDetection {
   series_evaluated: number
   series_excluded: number
   levels: RcaLoadLevel[]
-  spikes: { series: string; at: string; value: number; z: number; scope: string; level: string }[]
+  // buckets and end are of spikes since detect.v7.
+  spikes: { series: string; at: string; value: number; z: number; scope: string; level: string; buckets?: number; end?: string }[]
+  // tests count, for symptoms and for causes, the series tested for changes
+  // that chance explains, those that could not be, and the changes set aside.
+  tests?: { family: 'symptom' | 'cause' | string; tested: number; untested: number; rejected: number; level: number }[]
 }
 
 export interface RcaGraphNode {

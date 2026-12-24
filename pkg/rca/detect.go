@@ -325,6 +325,10 @@ type DetectionInput struct {
 	// BrowserPolicy is what the run's pinned browser_policy sets for its
 	// browser baselines; nil when the run pinned none.
 	BrowserPolicy *BrowserBaselinePolicy
+	// percentiles and targets are AnalysisInput's: what tells a slower tail,
+	// and the limits whose breach is never set aside as chance.
+	percentiles, baselinePercentiles *PercentileEvidence
+	targets                          []Target
 }
 
 // JudgedSeries records, per scope, the series detection compared with a
@@ -462,8 +466,11 @@ type Detection struct {
 	SeriesEvaluated int          `json:"series_evaluated"`
 	SeriesExcluded  int          `json:"series_excluded"`
 	Levels          []LoadLevel  `json:"levels"`
-	// Spikes are single-bucket excursions: annotated, never onsets.
+	// Spikes are excursions of one or two buckets: annotated, never onsets.
 	Spikes []Spike `json:"spikes"`
+	// Tests say, for the symptoms and for the causes, how many series were
+	// tested and how many changes were set aside as chance.
+	Tests []DetectionTests `json:"tests,omitempty"`
 	// Judged is what detection compared with a baseline; it is not part of
 	// the assessment.
 	Judged JudgedSeries `json:"-"`
@@ -472,7 +479,8 @@ type Detection struct {
 	references map[string][]timeSpan
 }
 
-// Spike is a one-bucket excursion beyond the alarm, with in-band neighbours.
+// Spike is an excursion of one or two buckets with in-band neighbours. At is
+// its first bucket, and Value and Z are of its furthest.
 type Spike struct {
 	Series string `json:"series"`
 	// Role is the series' role (Anomaly.Role).
@@ -482,6 +490,9 @@ type Spike struct {
 	Z     float64   `json:"z"`
 	Scope string    `json:"scope"`
 	Level string    `json:"level"`
+	// Buckets is how many buckets it lasted, and End when the last ended.
+	Buckets int       `json:"buckets,omitempty"`
+	End     time.Time `json:"end,omitzero"`
 }
 
 // Detect finds onsets in the run's series against both baselines: earlier
@@ -524,6 +535,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 			baseline[s.ID] = boundedSeries(s, budgeter)
 		}
 	}
+	tails, baselineTails := tailsOf(input.percentiles), tailsOf(input.baselinePercentiles)
 	out := &detectOutput{params: params, judged: JudgedSeries{}, insufficient: map[string]bool{}, references: map[string][]timeSpan{}}
 	// matched counts the series compared with the baseline's: those that can
 	// be a symptom apart from the rest, as only they start an analysis.
@@ -580,6 +592,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 			continue
 		}
 		out.inRun(s, detection.Levels)
+		out.slowerTail(tailInput{series: s, levels: detection.Levels, run: tails})
 		if s.role() == RoleSymptom {
 			symptomSeries++
 		}
@@ -594,6 +607,8 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 			}
 			run, b := comparable(s, b)
 			out.againstBaseline(run, detection.Levels, b, baselineLevels, BaselineRef{TestID: input.Baseline.TestID, Qualification: input.Baseline.Qualification}, input.Baseline.History)
+			out.slowerTail(tailInput{series: run, levels: detection.Levels, run: tails, before: baselineTails, earlier: &b, beforeLevels: baselineLevels,
+				baseline: BaselineRef{TestID: input.Baseline.TestID, Qualification: input.Baseline.Qualification}})
 		}
 	}
 	switch {
@@ -616,18 +631,34 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	isDevice := func(a Anomaly) bool { return kindOf[a.Series].eventRule() != "" }
 	isSymptom := func(a Anomaly) bool { return symptomKind(a, kindOf[a.Series]) != "" }
 	isDetail := func(a Anomaly) bool { return kindOf[a.Series].role() == RoleDetail }
+	var untested *Limitation
+	if detection.Tests, untested = out.controlDiscoveries(series, input.targets); untested != nil {
+		limitations = append(limitations, *untested)
+	}
 	out.boundDeviceBursts(isDevice, isSymptom)
-	anomalies, cut, _ := keepAnomalies(out.anomalies, params.MaxAnomalies, isSymptom, isDetail)
+	found, chance := splitChance(out.anomalies)
+	anomalies, cut, _ := keepAnomalies(found, params.MaxAnomalies, isSymptom, isDetail)
+	// What chance explains fills only the room all the rest leaves.
+	if room := params.MaxAnomalies - len(anomalies); room > 0 || params.MaxAnomalies <= 0 {
+		kept, left := strongest(chance, room, func(a Anomaly) float64 { return math.Abs(a.PeakZ) }, func(a Anomaly) string { return a.ID })
+		anomalies, cut = append(slices.Clip(anomalies), kept...), cut+left
+	} else {
+		cut += len(chance)
+	}
 	// A series says nothing over an anomaly that was cut: it did not stay
 	// flat there.
 	for _, a := range dropped(out.anomalies, anomalies) {
+		out.judged.markCut(a.Series, a.Onset, a.End)
+	}
+	// Nor did it over one that may be chance.
+	for _, a := range chance {
 		out.judged.markCut(a.Series, a.Onset, a.End)
 	}
 	if out.burstsCut > 0 {
 		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("an event series with more than %d bursts kept every burst a symptom needs, its first and last, and up to %d of the rest spread evenly by onset, those that keep coming back only in the room the others leave; %d bursts cut, and those series say nothing over the cut bursts' time", maxDeviceBursts+2, maxDeviceBursts, out.burstsCut)})
 	}
 	if cut > 0 {
-		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("kept %d of %d anomalies: the primary series' largest first, then the event bursts each kept primary anomaly's window needs, then the strongest other event bursts, then joint action-dimension slices, then detail series, then bursts that keep coming back", len(anomalies), len(anomalies)+cut)})
+		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("kept %d of %d anomalies: the primary series' largest first, then the event bursts each kept primary anomaly's window needs, then the strongest other event bursts, then joint action-dimension slices, then detail series, then bursts that keep coming back, then changes chance explains", len(anomalies), len(anomalies)+cut)})
 	}
 	sort.SliceStable(anomalies, func(i, j int) bool {
 		if !anomalies[i].Onset.Equal(anomalies[j].Onset) {
@@ -965,6 +996,8 @@ type detectOutput struct {
 	// references are the baseline buckets behind each explained anomaly
 	// (explainedSeries).
 	references map[string][]timeSpan
+	// tests are how far each series strayed in each level judged.
+	tests []levelTest
 	// burstsCut counts the device bursts events() dropped over its bound.
 	burstsCut int
 	// Scratch space for robust references, reused across series.
@@ -979,6 +1012,10 @@ type reference struct {
 	// count is the usual number of results behind a bucket of a percentile, 0
 	// when it does not matter (countWeight).
 	count float64
+	// spread is the scale before its floors, and buckets how many it was
+	// estimated from.
+	spread  float64
+	buckets int
 }
 
 func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
@@ -1005,14 +1042,16 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 		// what a cache's worth is lost by.
 		of = math.Min(of, whole-of)
 	}
-	scale := math.Max(p.MADScale*medianSorted(deviations), math.Max(relative*of, unitFloor(s, p)))
+	spread := p.MADScale * medianSorted(deviations)
+	scale := math.Max(spread, math.Max(relative*of, unitFloor(s, p)))
 	if scale <= 0 {
 		scale = p.UnitFloor
 	}
-	out := reference{median: median, scale: scale, noise: s.Noise}
+	out := reference{median: median, scale: scale, noise: s.Noise, spread: spread, buckets: len(points)}
 	if s.Kind == SeriesLatency && !s.sampled() {
 		if n := len(sorted); n > 0 {
-			out.scale = math.Max(out.scale, sorted[int(p.UpperSpread*float64(n-1))]-median)
+			upper := sorted[int(p.UpperSpread*float64(n-1))] - median
+			out.scale, out.spread = math.Max(out.scale, upper), math.Max(out.spread, upper)
 		}
 		counts := sorted[:0]
 		for _, p := range points {
@@ -1165,6 +1204,9 @@ func unitFloor(s Series, p DetectParams) float64 {
 	case SeriesLatency:
 		return p.LatencyFloorMs
 	case SeriesErrorRate:
+		if s.Unit == "ratio" {
+			return p.ErrorRateFloorPct / 100
+		}
 		return p.ErrorRateFloorPct
 	case SeriesThroughput:
 		return p.ThroughputFloor
@@ -1306,8 +1348,12 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 			}
 			label := levels[index].Label()
 			d := o.newDetector(s, ScopeTime, label, BaselineRef{Qualification: BaselineSameRun}, len(spans[index]))
-			d.against = func(onset time.Time) []timeSpan {
-				return bucketSpans(slices.DeleteFunc(slices.Clone(baseline), func(b SeriesPoint) bool { return !b.At.Before(onset) }), s.Bucket)
+			d.before = func(at time.Time) []SeriesPoint {
+				return baseline[:sort.Search(len(baseline), func(i int) bool { return !baseline[i].At.Before(at) })]
+			}
+			d.baselineBuckets = max(len(baseline), minimum)
+			if judged {
+				d.line(baseline)
 			}
 			for _, point := range spans[index] {
 				if !usableForSeries(s, point) {
@@ -1317,6 +1363,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 					baseline = append(baseline, point)
 					if len(baseline) == minimum {
 						ref, judged = rebuild(), true
+						d.line(baseline)
 					}
 					d.skip(point)
 					continue
@@ -1342,7 +1389,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 					ref = rebuild()
 				}
 			}
-			d.finish()
+			d.done()
 		}
 		if !judged && !skippedInvalidWindow {
 			short = true
@@ -1474,14 +1521,16 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 		usual, runs := o.rolling(refs)
 		ref.Runs = runs
 		d := o.newDetector(s, ScopeLoad, level.Label(), ref, len(spans[index]))
-		d.against = func(time.Time) []timeSpan { return bucketSpans(used, b.Bucket) }
+		d.before, d.beforeBucket = func(time.Time) []SeriesPoint { return used }, b.Bucket
+		d.baselineBuckets = len(used)
+		d.line(used)
 		d.ref = usual
 		for _, point := range spans[index] {
 			if usableForSeries(s, point) {
 				d.observe(point, o.score(d.ref, point))
 			}
 		}
-		d.finish()
+		d.done()
 	}
 	if short {
 		o.insufficient[s.ID] = true
@@ -1508,20 +1557,34 @@ type detector struct {
 	zs       []float64
 	last     time.Time
 	dirs     [2]direction
-	// against gives the baseline buckets an onset is measured from.
-	against func(onset time.Time) []timeSpan
+	// before gives the baseline buckets a change at a time is measured from,
+	// in time order, and beforeBucket their width.
+	before       func(at time.Time) []SeriesPoint
+	beforeBucket time.Duration
+	// steps and excursions are what the current stretch of points held.
+	steps      []indexSpan
+	excursions []excursion
+	levelTest
 }
+
+// indexSpan is a run of a detector's points, to exclusive.
+type indexSpan struct{ from, to int }
 
 // direction is one side of the CUSUM: index 0 watches increases, 1 decreases.
 type direction struct {
 	sign     float64
 	sum      float64
 	lastZero int
-	// alarmRun counts consecutive buckets beyond K while the alarm is on.
+	// alarmRun counts consecutive buckets beyond K from the one that brought
+	// the sum to H, or alone added SpikeH.
 	alarmRun int
-	// A one-bucket excursion over the alarm, pending its next bucket.
-	spike       int
-	spikeSum    float64
+	// The first bucket of an excursion that may yet be a spike, -1 for none,
+	// and the sum and run before it.
+	spike    int
+	spikeSum float64
+	spikeRun scoreRun
+	// run is of the scores since the CUSUM was last zero.
+	run         scoreRun
 	active      bool
 	onset       int
 	uncertainty time.Duration
@@ -1532,7 +1595,7 @@ type direction struct {
 }
 
 func (o *detectOutput) newDetector(s Series, scope, level string, baseline BaselineRef, capacity int) *detector {
-	d := &detector{o: o, series: s, scope: scope, level: level, baseline: baseline, points: make([]SeriesPoint, 0, capacity), zs: make([]float64, 0, capacity)}
+	d := &detector{o: o, series: s, scope: scope, level: level, baseline: baseline, beforeBucket: s.Bucket, points: make([]SeriesPoint, 0, capacity), zs: make([]float64, 0, capacity)}
 	d.dirs[0] = direction{sign: 1, lastZero: -1, spike: -1}
 	d.dirs[1] = direction{sign: -1, lastZero: -1, spike: -1}
 	return d
@@ -1545,7 +1608,7 @@ func (d *detector) skip(point SeriesPoint) { d.last = point.At }
 // spike. Ordinary noise beyond K stays quiet, so the baseline keeps its spread.
 func (d *detector) quiet() bool {
 	for _, dir := range d.dirs {
-		if dir.active || dir.sum >= d.o.params.H || dir.spike >= 0 {
+		if dir.active || dir.sum >= d.o.params.QuietH || dir.spike >= 0 {
 			return false
 		}
 	}
@@ -1559,7 +1622,7 @@ func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 	if !d.last.IsZero() && d.series.Bucket > 0 && point.At.Sub(d.last) > time.Duration(p.MaxGapBuckets+1)*d.series.Bucket+d.series.Bucket/2 {
 		// Too long without data to call anything continuous.
 		d.finish()
-		d.points, d.zs = d.points[:0], d.zs[:0]
+		d.points, d.zs, d.steps, d.excursions = d.points[:0], d.zs[:0], d.steps[:0], d.excursions[:0]
 		for i := range d.dirs {
 			d.dirs[i] = direction{sign: d.dirs[i].sign, lastZero: -1, spike: -1}
 		}
@@ -1571,61 +1634,92 @@ func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 	i := len(d.points) - 1
 	weight := countWeight(d.ref, point)
 	var confirmed time.Time
+	d.tested++
 	for k := range d.dirs {
 		dir := &d.dirs[k]
-		x := dir.sign * z
-		previous := dir.sum
-		dir.sum = math.Max(0, dir.sum+weight*(x-p.K))
-		if dir.active {
-			dir.peak = math.Max(dir.peak, x)
-			if x <= p.K {
-				dir.inBand++
-			} else {
-				dir.inBand = 0
-			}
-			if dir.inBand >= p.RecoveryBuckets {
-				d.close(dir, i-p.RecoveryBuckets+1, true)
-				dir.sum, dir.lastZero, dir.alarmRun = 0, i, 0
-			}
-			continue
-		}
-		if dir.spike >= 0 {
-			if x <= p.K {
-				// The excursion lasted one bucket: a spike, not an onset.
-				d.spikeAt(dir, dir.spike)
-				// Its contribution leaves the CUSUM, and no later change point
-				// may start at or before it.
-				dir.sum = math.Max(0, dir.spikeSum+weight*(x-p.K))
-				dir.lastZero = max(dir.lastZero, dir.spike)
-				dir.spike, dir.alarmRun = -1, 0
-				if dir.sum == 0 {
-					dir.lastZero = i
-				}
-				continue
-			}
-			dir.spike = -1
-		}
-		// Only buckets beyond K while the alarm is on confirm an onset, so
-		// noise that happened to precede a change cannot complete it.
-		if dir.sum >= p.H && x > p.K {
-			dir.alarmRun++
-		} else {
-			dir.alarmRun = 0
-		}
-		switch {
-		case dir.alarmRun >= p.ConfirmBuckets:
-			d.open(dir, i)
+		if d.step(dir, i, weight) {
 			confirmed = d.points[dir.onset].At
-		case dir.alarmRun == 1 && weight*(x-p.K) >= p.H:
-			// This bucket alone reaches the alarm; its next bucket decides
-			// whether it was a spike.
-			dir.spike, dir.spikeSum = i, previous
 		}
-		if dir.sum == 0 {
-			dir.lastZero = i
+		// An excursion still pending may be a spike, which is no change.
+		if dir.spike < 0 {
+			d.strayed = math.Max(d.strayed, d.ref.strayed(dir.run))
 		}
 	}
 	return confirmed
+}
+
+// step tests bucket i on one side, and reports whether it confirms an onset.
+func (d *detector) step(dir *direction, i int, weight float64) bool {
+	p := d.o.params
+	x := dir.sign * d.zs[i]
+	previous := dir.sum
+	dir.sum = math.Max(0, dir.sum+weight*(x-p.K))
+	run := dir.run
+	dir.run.add(weight * x)
+	defer func() {
+		if dir.sum == 0 {
+			dir.run = scoreRun{}
+		}
+	}()
+	if dir.active {
+		dir.peak = math.Max(dir.peak, x)
+		if x <= p.K {
+			dir.inBand++
+		} else {
+			dir.inBand = 0
+		}
+		if dir.inBand >= p.RecoveryBuckets {
+			d.close(dir, i-p.RecoveryBuckets+1, true)
+			dir.sum, dir.lastZero, dir.alarmRun = 0, i, 0
+		}
+		return false
+	}
+	if dir.spike >= 0 {
+		furthest := 0.0
+		for _, z := range d.zs[dir.spike:i] {
+			furthest = math.Max(furthest, dir.sign*z)
+		}
+		if x <= math.Max(p.K, p.SpikeReturn*furthest) {
+			// The excursion was too short for an onset.
+			d.spikeAt(dir, i)
+			// Its contribution leaves the CUSUM, and no later change point
+			// may start at or before it.
+			dir.sum = math.Max(0, dir.spikeSum+weight*(x-p.K))
+			dir.run = dir.spikeRun
+			dir.run.add(weight * x)
+			dir.lastZero = max(dir.lastZero, i-1)
+			dir.spike, dir.alarmRun = -1, 0
+			if dir.sum == 0 {
+				dir.lastZero = i
+			}
+			return false
+		}
+		if i-dir.spike >= p.SpikeBuckets {
+			dir.spike = -1
+		}
+	}
+	// Only buckets beyond K confirm an onset, from the one that raised the
+	// alarm or was far out alone, so noise that happened to precede a change
+	// cannot complete it.
+	alone := weight*(x-p.K) >= p.SpikeH
+	if x > p.K && (dir.sum >= p.H || alone || dir.alarmRun > 0) {
+		dir.alarmRun++
+	} else {
+		dir.alarmRun = 0
+	}
+	opened := dir.alarmRun >= p.ConfirmBuckets && dir.sum >= p.H
+	switch {
+	case opened:
+		d.open(dir, i)
+	case dir.alarmRun == 1 && alone:
+		// This bucket alone is far out; those after it decide whether it was
+		// a spike.
+		dir.spike, dir.spikeSum, dir.spikeRun = i, previous, run
+	}
+	if dir.sum == 0 {
+		dir.lastZero = i
+	}
+	return opened
 }
 
 // open declares an onset confirmed at bucket i. The onset is the maximum-
@@ -1653,14 +1747,11 @@ func (d *detector) open(dir *direction, i int) {
 		}
 	}
 	s := d.series
-	clockUncertainty := s.ClockUncertainty
-	if s.Document != nil && s.Document.ClockUncertainty > clockUncertainty {
-		clockUncertainty = s.Document.ClockUncertainty
-	}
 	dir.active, dir.onset, dir.ref, dir.inBand, dir.alarmRun = true, onset, d.ref, 0, 0
-	dir.uncertainty = spread + s.Bucket + clockUncertainty
-	if _, _, ok := explainedSeries(s.ID); ok && d.against != nil {
-		dir.against = d.against(d.points[onset].At)
+	dir.spike = -1
+	dir.uncertainty = spread + s.Bucket + s.clock()
+	if _, _, ok := explainedSeries(s.ID); ok && d.before != nil {
+		dir.against = bucketSpans(d.before(d.points[onset].At), d.beforeBucket)
 	}
 	dir.peak = 0
 	for j := onset; j <= i; j++ {
@@ -1693,21 +1784,13 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 	if s.sampled() {
 		level, _ = weightedMean(d.points[dir.onset:end])
 	}
-	direction := DirectionIncrease
-	if dir.sign < 0 {
-		direction = DirectionDecrease
-	}
-	id := stableID("anomaly", s.ID, d.scope, direction, onsetAt.UTC().Format(time.RFC3339Nano))
-	window := fmt.Sprintf("%s?from=%s&to=%s", s.Evidence.Locator, onsetAt.UTC().Format(time.RFC3339Nano), endAt.UTC().Format(time.RFC3339Nano))
-	d.o.anomalies = append(d.o.anomalies, Anomaly{
-		ID: id, Series: s.ID, Role: s.role(), Onset: onsetAt.UTC(), End: endAt.UTC(), OnsetUncertainty: dir.uncertainty,
-		Scope: d.scope, Direction: direction, Recovered: recovered, Level: d.level,
-		Effect: level - dir.ref.median, from: dir.ref.median, Unit: s.Unit, PeakZ: dir.sign * dir.peak,
-		Baseline: d.baseline,
-		Evidence: []EvidenceRef{{ID: stableID("evidence", window), Kind: s.Evidence.Kind, Locator: window}},
-	})
+	d.steps = append(d.steps, indexSpan{dir.onset, end})
+	a := d.o.anomaly(s, d.scope, dir.sign, "", onsetAt, endAt, recovered)
+	a.OnsetUncertainty, a.Level, a.Baseline = dir.uncertainty, d.level, d.baseline
+	a.from, a.Effect, a.PeakZ = dir.ref.median, level-dir.ref.median, dir.sign*dir.peak
+	d.o.anomalies = append(d.o.anomalies, a)
 	if dir.against != nil {
-		d.o.references[id], dir.against = dir.against, nil
+		d.o.references[a.ID], dir.against = dir.against, nil
 	}
 	dir.active = false
 }
@@ -1727,11 +1810,30 @@ func bucketSpans(points []SeriesPoint, bucket time.Duration) []timeSpan {
 	return out
 }
 
-func (d *detector) spikeAt(dir *direction, i int) {
-	d.o.spikes = append(d.o.spikes, Spike{Series: d.series.ID, Role: d.series.role(), At: d.points[i].At.UTC(), Value: d.points[i].Value, Z: d.zs[i], Scope: d.scope, Level: d.level})
+// spikeAt records the pending excursion, which ended before bucket end.
+func (d *detector) spikeAt(dir *direction, end int) {
+	peak := dir.spike
+	for i := dir.spike; i < end; i++ {
+		if dir.sign*d.zs[i] > dir.sign*d.zs[peak] {
+			peak = i
+		}
+	}
+	d.excursions = append(d.excursions, excursion{indexSpan{dir.spike, end}, dir.sign, d.ref.median})
+	d.o.spikes = append(d.o.spikes, Spike{Series: d.series.ID, Role: d.series.role(), At: d.points[dir.spike].At.UTC(), Value: d.points[peak].Value, Z: d.zs[peak], Scope: d.scope, Level: d.level,
+		Buckets: end - dir.spike, End: d.points[end-1].At.Add(d.series.Bucket).UTC()})
 }
 
-// finish closes what is still open when the span ends.
+// done ends a level: what is still open closes, and how far the series strayed
+// joins the tests.
+func (d *detector) done() {
+	d.finish()
+	if d.tested > 0 {
+		d.levelTest.series, d.levelTest.scope = d.series.ID, d.scope
+		d.o.tests = append(d.o.tests, d.levelTest)
+	}
+}
+
+// finish closes what is still open when a stretch of points ends.
 func (d *detector) finish() {
 	for k := range d.dirs {
 		dir := &d.dirs[k]
@@ -1739,11 +1841,13 @@ func (d *detector) finish() {
 			d.close(dir, len(d.points), false)
 		}
 		if dir.spike >= 0 {
-			// No later bucket arrived; as far as the span shows, it was one bucket.
-			d.spikeAt(dir, dir.spike)
+			// No later bucket arrived; as far as the span shows, it was short.
+			d.spikeAt(dir, len(d.points))
 			dir.spike = -1
 		}
 	}
+	d.correlate()
+	d.shapes()
 }
 
 // stableID derives an ID from the values that identify the object, so the

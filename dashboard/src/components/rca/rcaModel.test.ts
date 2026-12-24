@@ -156,6 +156,8 @@ describe('rcaModel', () => {
     expect(formatRcaEffect({ effect: 12.5, unit: '1/s' })).toBe('+12.5/s')
     expect(formatRcaEffect({ effect: Number.NaN, unit: 'ms' })).toBe('Not recorded')
     expect(formatRcaEffect({ effect: 120, unit: 'events', recurring: true })).toBe('+120 events, recurring')
+    expect(formatRcaEffect({ effect: 120, unit: 'ms', pattern: 'bursts' })).toBe('+120 ms, in short bursts')
+    expect(formatRcaEffect({ effect: 120, unit: 'ms', pattern: 'tail', fdr_rejected: true })).toBe('+120 ms, slowest results only, within chance')
     // A small change keeps two significant digits rather than reading as zero.
     expect(formatRcaEffect({ effect: 0.0012, unit: '%' })).toBe('+0.0012 pts')
     expect(formatRcaEffect({ effect: -0.5, unit: 'ms' })).toBe('−0.5 ms')

@@ -63,6 +63,7 @@ func EngineVersion() string {
 		Temporal   []any
 		Attributed []any
 		Chains     []any
+		Chance     []any
 		Browser    BrowserBaselineParams
 		Metrics    string
 	}{
@@ -85,6 +86,7 @@ func EngineVersion() string {
 		[]any{LagMinPairs, LagMinCorrelation, LagMinSigmas, LagPeakWidth, LagMaxShifts, LagMinCoverage, CoRecoveryBuckets, MaxTemporalCauses, MaxTemporalPairs},
 		[]any{AttributionTailShare, AttributionMinTail, AttributionMinErrors, MaxAttributions, MaxAttributionComponents, MaxAttributedTransactions, MaxAttributedCalls},
 		[]any{MaxChainHops, SecondaryFactor, ClusterOverlap, MaxChainEvidence, MaxChainComparisons, MaxUnexplainedSymptoms},
+		[]any{minChance, spreadFreedom, tailSuspect, nullTableDigest()},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
 	})
@@ -209,6 +211,14 @@ type Anomaly struct {
 	Scope     string `json:"scope"`
 	Direction string `json:"direction"`
 	Recovered bool   `json:"recovered"`
+	// Pattern is what kind of change it is when no step: bursts (short
+	// excursions that kept coming, Effect being theirs), dispersion (values
+	// varied more about the same middle, Effect being how much more) or tail
+	// (the slowest results slowed, by Effect, and typical ones did not).
+	Pattern string `json:"pattern,omitempty"`
+	// FDRRejected says as many series as were tested show a change like this by
+	// chance: it is listed, and no conclusion rests on it.
+	FDRRejected bool `json:"fdr_rejected,omitempty"`
 	// Recurring says that surges of events like this one kept coming back
 	// before it, so on its own it is weak evidence.
 	Recurring bool `json:"recurring,omitempty"`
@@ -436,6 +446,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Validity = AssessValidity(input.Validity, DefaultValidityRules)
 	}
 	var changes map[string]*stepChange
+	var chance []Anomaly
 	if budgeter.Exhausted() {
 		out.Detection = Detection{Status: DetectionSkipped, ParamsVersion: DetectParamsVersion, Params: DefaultDetectParams, Levels: []LoadLevel{}, Spikes: []Spike{}}
 		out.Limitations = append(out.Limitations, input.Detection.Limitations...)
@@ -446,8 +457,11 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 			input.Detection.Series, limitations = browserSymptoms(input.Detection, DefaultDetectParams)
 			out.Limitations = append(out.Limitations, limitations...)
 		}
+		input.Detection.percentiles, input.Detection.baselinePercentiles, input.Detection.targets = input.Percentiles, input.BaselinePercentiles, input.Targets
 		out.Anomalies, out.Detection, limitations = Detect(input.Detection, DefaultDetectParams, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
+		// No later stage reads what chance explains.
+		out.Anomalies, chance = splitChance(out.Anomalies)
 		// Which steps account for each transaction's change.
 		changes, limitations = contribute(out.Anomalies, out.Detection.references, input.Steps, input.BaselineSteps, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
@@ -536,6 +550,10 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 	}
 	if hypothesized {
 		out.describeFaults(input.Detection.Series)
+	}
+	if len(chance) > 0 {
+		out.Anomalies = append(out.Anomalies, chance...)
+		sortByOnset(out.Anomalies)
 	}
 	var limitations []Limitation
 	out.StateEvidence, limitations = boundStates(states.series, out.Hypotheses)

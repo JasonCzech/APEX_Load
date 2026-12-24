@@ -622,3 +622,20 @@ func TestRCATrimCutsRecurringBurstsFirst(t *testing.T) {
 		t.Fatalf("kept %+v", a.Anomalies)
 	}
 }
+
+// What chance explains goes before anything else, and counts for nothing.
+func TestRCATrimCutsChanceFirst(t *testing.T) {
+	a := &rca.Assessment{Anomalies: []rca.Anomaly{{ID: "burst", Role: rca.RoleCause, PeakZ: 12, Recurring: true}, {ID: "detail", Role: rca.RoleDetail, PeakZ: 5}, {ID: "slow", Role: rca.RoleSymptom, PeakZ: 5}}}
+	for i := range 30 {
+		a.Anomalies = append(a.Anomalies, rca.Anomaly{ID: fmt.Sprintf("x%02d", i), Role: rca.RoleSymptom, PeakZ: 200, FDRRejected: true})
+	}
+	if got := rcaChangeCount(a.Anomalies); got != 2 {
+		t.Errorf("%d changes", got)
+	}
+	trimRCAAssessment(a, func() bool { return len(a.Anomalies) <= 4 })
+	for _, id := range []string{"burst", "detail", "slow"} {
+		if !slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool { return x.ID == id }) {
+			t.Errorf("%s was cut: %+v", id, a.Anomalies)
+		}
+	}
+}

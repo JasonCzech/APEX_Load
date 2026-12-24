@@ -36422,6 +36422,7 @@ export interface operations {
                 "end": string;
                 "errors"?: Array<Record<string, unknown>>;
                 "evidence": Array<Record<string, unknown>>;
+                "fdr_rejected"?: boolean;
                 "first_failure"?: ({
                   "action"?: string;
                   "at": string;
@@ -36434,6 +36435,7 @@ export interface operations {
                 "level": string;
                 "onset": string;
                 "onset_uncertainty_ns": number;
+                "pattern"?: string;
                 "peak_z": number;
                 "recovered": boolean;
                 "recurring"?: boolean;
@@ -36610,6 +36612,9 @@ export interface operations {
                 }>;
                 "params": {
                   "backlog_floor_messages": number;
+                  "burst_min": number;
+                  "burst_min_rate": number;
+                  "burst_window": number;
                   "confirm_buckets": number;
                   "cusum_h": number;
                   "cusum_k": number;
@@ -36619,6 +36624,7 @@ export interface operations {
                   "event_noise_margin": number;
                   "event_noise_sigmas": number;
                   "event_surge": number;
+                  "fdr_level": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -36630,12 +36636,20 @@ export interface operations {
                   "min_baseline_buckets": number;
                   "min_baseline_buckets_floor": number;
                   "min_baseline_span_ns": number;
+                  "pattern_p": number;
                   "payload_floor_bytes": number;
                   "payload_relative_floor": number;
+                  "quiet_h": number;
                   "recovery_buckets": number;
                   "relative_floor": number;
                   "sampling_errors": number;
                   "score_floor": number;
+                  "spike_buckets": number;
+                  "spike_h": number;
+                  "spike_return": number;
+                  "spread_ratio": number;
+                  "spread_window": number;
+                  "tail_samples": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
                   "upper_spread": number;
@@ -36646,6 +36660,8 @@ export interface operations {
                 "series_excluded": number;
                 "spikes": Array<{
                   "at": string;
+                  "buckets"?: number;
+                  "end"?: string;
                   "level": string;
                   "role"?: string;
                   "scope": string;
@@ -36654,6 +36670,13 @@ export interface operations {
                   "z": number;
                 }>;
                 "status": string;
+                "tests"?: Array<{
+                  "family": string;
+                  "level": number;
+                  "rejected": number;
+                  "tested": number;
+                  "untested": number;
+                }>;
               };
               "faults"?: Array<{
                 "members": Array<string>;
@@ -94922,6 +94945,7 @@ export interface operations {
                 "end": string;
                 "errors"?: Array<Record<string, unknown>>;
                 "evidence": Array<Record<string, unknown>>;
+                "fdr_rejected"?: boolean;
                 "first_failure"?: ({
                   "action"?: string;
                   "at": string;
@@ -94934,6 +94958,7 @@ export interface operations {
                 "level": string;
                 "onset": string;
                 "onset_uncertainty_ns": number;
+                "pattern"?: string;
                 "peak_z": number;
                 "recovered": boolean;
                 "recurring"?: boolean;
@@ -95110,6 +95135,9 @@ export interface operations {
                 }>;
                 "params": {
                   "backlog_floor_messages": number;
+                  "burst_min": number;
+                  "burst_min_rate": number;
+                  "burst_window": number;
                   "confirm_buckets": number;
                   "cusum_h": number;
                   "cusum_k": number;
@@ -95119,6 +95147,7 @@ export interface operations {
                   "event_noise_margin": number;
                   "event_noise_sigmas": number;
                   "event_surge": number;
+                  "fdr_level": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -95130,12 +95159,20 @@ export interface operations {
                   "min_baseline_buckets": number;
                   "min_baseline_buckets_floor": number;
                   "min_baseline_span_ns": number;
+                  "pattern_p": number;
                   "payload_floor_bytes": number;
                   "payload_relative_floor": number;
+                  "quiet_h": number;
                   "recovery_buckets": number;
                   "relative_floor": number;
                   "sampling_errors": number;
                   "score_floor": number;
+                  "spike_buckets": number;
+                  "spike_h": number;
+                  "spike_return": number;
+                  "spread_ratio": number;
+                  "spread_window": number;
+                  "tail_samples": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
                   "upper_spread": number;
@@ -95146,6 +95183,8 @@ export interface operations {
                 "series_excluded": number;
                 "spikes": Array<{
                   "at": string;
+                  "buckets"?: number;
+                  "end"?: string;
                   "level": string;
                   "role"?: string;
                   "scope": string;
@@ -95154,6 +95193,13 @@ export interface operations {
                   "z": number;
                 }>;
                 "status": string;
+                "tests"?: Array<{
+                  "family": string;
+                  "level": number;
+                  "rejected": number;
+                  "tested": number;
+                  "untested": number;
+                }>;
               };
               "faults"?: Array<{
                 "members": Array<string>;
@@ -95597,6 +95643,7 @@ export interface operations {
                 "end": string;
                 "errors"?: Array<Record<string, unknown>>;
                 "evidence": Array<Record<string, unknown>>;
+                "fdr_rejected"?: boolean;
                 "first_failure"?: ({
                   "action"?: string;
                   "at": string;
@@ -95609,6 +95656,7 @@ export interface operations {
                 "level": string;
                 "onset": string;
                 "onset_uncertainty_ns": number;
+                "pattern"?: string;
                 "peak_z": number;
                 "recovered": boolean;
                 "recurring"?: boolean;
@@ -95785,6 +95833,9 @@ export interface operations {
                 }>;
                 "params": {
                   "backlog_floor_messages": number;
+                  "burst_min": number;
+                  "burst_min_rate": number;
+                  "burst_window": number;
                   "confirm_buckets": number;
                   "cusum_h": number;
                   "cusum_k": number;
@@ -95794,6 +95845,7 @@ export interface operations {
                   "event_noise_margin": number;
                   "event_noise_sigmas": number;
                   "event_surge": number;
+                  "fdr_level": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -95805,12 +95857,20 @@ export interface operations {
                   "min_baseline_buckets": number;
                   "min_baseline_buckets_floor": number;
                   "min_baseline_span_ns": number;
+                  "pattern_p": number;
                   "payload_floor_bytes": number;
                   "payload_relative_floor": number;
+                  "quiet_h": number;
                   "recovery_buckets": number;
                   "relative_floor": number;
                   "sampling_errors": number;
                   "score_floor": number;
+                  "spike_buckets": number;
+                  "spike_h": number;
+                  "spike_return": number;
+                  "spread_ratio": number;
+                  "spread_window": number;
+                  "tail_samples": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
                   "upper_spread": number;
@@ -95821,6 +95881,8 @@ export interface operations {
                 "series_excluded": number;
                 "spikes": Array<{
                   "at": string;
+                  "buckets"?: number;
+                  "end"?: string;
                   "level": string;
                   "role"?: string;
                   "scope": string;
@@ -95829,6 +95891,13 @@ export interface operations {
                   "z": number;
                 }>;
                 "status": string;
+                "tests"?: Array<{
+                  "family": string;
+                  "level": number;
+                  "rejected": number;
+                  "tested": number;
+                  "untested": number;
+                }>;
               };
               "faults"?: Array<{
                 "members": Array<string>;
@@ -96284,6 +96353,7 @@ export interface operations {
                 "end": string;
                 "errors"?: Array<Record<string, unknown>>;
                 "evidence": Array<Record<string, unknown>>;
+                "fdr_rejected"?: boolean;
                 "first_failure"?: ({
                   "action"?: string;
                   "at": string;
@@ -96296,6 +96366,7 @@ export interface operations {
                 "level": string;
                 "onset": string;
                 "onset_uncertainty_ns": number;
+                "pattern"?: string;
                 "peak_z": number;
                 "recovered": boolean;
                 "recurring"?: boolean;
@@ -96472,6 +96543,9 @@ export interface operations {
                 }>;
                 "params": {
                   "backlog_floor_messages": number;
+                  "burst_min": number;
+                  "burst_min_rate": number;
+                  "burst_window": number;
                   "confirm_buckets": number;
                   "cusum_h": number;
                   "cusum_k": number;
@@ -96481,6 +96555,7 @@ export interface operations {
                   "event_noise_margin": number;
                   "event_noise_sigmas": number;
                   "event_surge": number;
+                  "fdr_level": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -96492,12 +96567,20 @@ export interface operations {
                   "min_baseline_buckets": number;
                   "min_baseline_buckets_floor": number;
                   "min_baseline_span_ns": number;
+                  "pattern_p": number;
                   "payload_floor_bytes": number;
                   "payload_relative_floor": number;
+                  "quiet_h": number;
                   "recovery_buckets": number;
                   "relative_floor": number;
                   "sampling_errors": number;
                   "score_floor": number;
+                  "spike_buckets": number;
+                  "spike_h": number;
+                  "spike_return": number;
+                  "spread_ratio": number;
+                  "spread_window": number;
+                  "tail_samples": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
                   "upper_spread": number;
@@ -96508,6 +96591,8 @@ export interface operations {
                 "series_excluded": number;
                 "spikes": Array<{
                   "at": string;
+                  "buckets"?: number;
+                  "end"?: string;
                   "level": string;
                   "role"?: string;
                   "scope": string;
@@ -96516,6 +96601,13 @@ export interface operations {
                   "z": number;
                 }>;
                 "status": string;
+                "tests"?: Array<{
+                  "family": string;
+                  "level": number;
+                  "rejected": number;
+                  "tested": number;
+                  "untested": number;
+                }>;
               };
               "faults"?: Array<{
                 "members": Array<string>;

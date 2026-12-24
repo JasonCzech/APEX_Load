@@ -585764,6 +585764,8 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            fdr_rejected:
+                              type: boolean
                             first_failure:
                               type: object
                               properties:
@@ -585796,6 +585798,8 @@ paths:
                               type: integer
                               format: int64
                               description: Duration in nanoseconds.
+                            pattern:
+                              type: string
                             peak_z:
                               type: number
                               format: double
@@ -586373,6 +586377,15 @@ paths:
                               backlog_floor_messages:
                                 type: number
                                 format: double
+                              burst_min:
+                                type: integer
+                                format: int64
+                              burst_min_rate:
+                                type: number
+                                format: double
+                              burst_window:
+                                type: integer
+                                format: int64
                               confirm_buckets:
                                 type: integer
                                 format: int64
@@ -586398,6 +586411,9 @@ paths:
                                 type: number
                                 format: double
                               event_surge:
+                                type: number
+                                format: double
+                              fdr_level:
                                 type: number
                                 format: double
                               latency_floor_ms:
@@ -586435,10 +586451,16 @@ paths:
                                 type: integer
                                 format: int64
                                 description: Duration in nanoseconds.
+                              pattern_p:
+                                type: number
+                                format: double
                               payload_floor_bytes:
                                 type: number
                                 format: double
                               payload_relative_floor:
+                                type: number
+                                format: double
+                              quiet_h:
                                 type: number
                                 format: double
                               recovery_buckets:
@@ -586453,6 +586475,24 @@ paths:
                               score_floor:
                                 type: number
                                 format: double
+                              spike_buckets:
+                                type: integer
+                                format: int64
+                              spike_h:
+                                type: number
+                                format: double
+                              spike_return:
+                                type: number
+                                format: double
+                              spread_ratio:
+                                type: number
+                                format: double
+                              spread_window:
+                                type: integer
+                                format: int64
+                              tail_samples:
+                                type: integer
+                                format: int64
                               throughput_floor_per_s:
                                 type: number
                                 format: double
@@ -586466,6 +586506,9 @@ paths:
                                 type: string
                             required:
                               - backlog_floor_messages
+                              - burst_min
+                              - burst_min_rate
+                              - burst_window
                               - confirm_buckets
                               - cusum_h
                               - cusum_k
@@ -586475,6 +586518,7 @@ paths:
                               - event_noise_margin
                               - event_noise_sigmas
                               - event_surge
+                              - fdr_level
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -586486,12 +586530,20 @@ paths:
                               - min_baseline_buckets
                               - min_baseline_buckets_floor
                               - min_baseline_span_ns
+                              - pattern_p
                               - payload_floor_bytes
                               - payload_relative_floor
+                              - quiet_h
                               - recovery_buckets
                               - relative_floor
                               - sampling_errors
                               - score_floor
+                              - spike_buckets
+                              - spike_h
+                              - spike_return
+                              - spread_ratio
+                              - spread_window
+                              - tail_samples
                               - throughput_floor_per_s
                               - unit_floor
                               - upper_spread
@@ -586510,6 +586562,12 @@ paths:
                               type: object
                               properties:
                                 at:
+                                  type: string
+                                  format: date-time
+                                buckets:
+                                  type: integer
+                                  format: int64
+                                end:
                                   type: string
                                   format: date-time
                                 level:
@@ -586535,6 +586593,31 @@ paths:
                                 - z
                           status:
                             type: string
+                          tests:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                family:
+                                  type: string
+                                level:
+                                  type: number
+                                  format: double
+                                rejected:
+                                  type: integer
+                                  format: int64
+                                tested:
+                                  type: integer
+                                  format: int64
+                                untested:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - family
+                                - level
+                                - rejected
+                                - tested
+                                - untested
                         required:
                           - levels
                           - params
@@ -587924,6 +588007,8 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            fdr_rejected:
+                              type: boolean
                             first_failure:
                               type: object
                               properties:
@@ -587956,6 +588041,8 @@ paths:
                               type: integer
                               format: int64
                               description: Duration in nanoseconds.
+                            pattern:
+                              type: string
                             peak_z:
                               type: number
                               format: double
@@ -588533,6 +588620,15 @@ paths:
                               backlog_floor_messages:
                                 type: number
                                 format: double
+                              burst_min:
+                                type: integer
+                                format: int64
+                              burst_min_rate:
+                                type: number
+                                format: double
+                              burst_window:
+                                type: integer
+                                format: int64
                               confirm_buckets:
                                 type: integer
                                 format: int64
@@ -588558,6 +588654,9 @@ paths:
                                 type: number
                                 format: double
                               event_surge:
+                                type: number
+                                format: double
+                              fdr_level:
                                 type: number
                                 format: double
                               latency_floor_ms:
@@ -588595,10 +588694,16 @@ paths:
                                 type: integer
                                 format: int64
                                 description: Duration in nanoseconds.
+                              pattern_p:
+                                type: number
+                                format: double
                               payload_floor_bytes:
                                 type: number
                                 format: double
                               payload_relative_floor:
+                                type: number
+                                format: double
+                              quiet_h:
                                 type: number
                                 format: double
                               recovery_buckets:
@@ -588613,6 +588718,24 @@ paths:
                               score_floor:
                                 type: number
                                 format: double
+                              spike_buckets:
+                                type: integer
+                                format: int64
+                              spike_h:
+                                type: number
+                                format: double
+                              spike_return:
+                                type: number
+                                format: double
+                              spread_ratio:
+                                type: number
+                                format: double
+                              spread_window:
+                                type: integer
+                                format: int64
+                              tail_samples:
+                                type: integer
+                                format: int64
                               throughput_floor_per_s:
                                 type: number
                                 format: double
@@ -588626,6 +588749,9 @@ paths:
                                 type: string
                             required:
                               - backlog_floor_messages
+                              - burst_min
+                              - burst_min_rate
+                              - burst_window
                               - confirm_buckets
                               - cusum_h
                               - cusum_k
@@ -588635,6 +588761,7 @@ paths:
                               - event_noise_margin
                               - event_noise_sigmas
                               - event_surge
+                              - fdr_level
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -588646,12 +588773,20 @@ paths:
                               - min_baseline_buckets
                               - min_baseline_buckets_floor
                               - min_baseline_span_ns
+                              - pattern_p
                               - payload_floor_bytes
                               - payload_relative_floor
+                              - quiet_h
                               - recovery_buckets
                               - relative_floor
                               - sampling_errors
                               - score_floor
+                              - spike_buckets
+                              - spike_h
+                              - spike_return
+                              - spread_ratio
+                              - spread_window
+                              - tail_samples
                               - throughput_floor_per_s
                               - unit_floor
                               - upper_spread
@@ -588670,6 +588805,12 @@ paths:
                               type: object
                               properties:
                                 at:
+                                  type: string
+                                  format: date-time
+                                buckets:
+                                  type: integer
+                                  format: int64
+                                end:
                                   type: string
                                   format: date-time
                                 level:
@@ -588695,6 +588836,31 @@ paths:
                                 - z
                           status:
                             type: string
+                          tests:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                family:
+                                  type: string
+                                level:
+                                  type: number
+                                  format: double
+                                rejected:
+                                  type: integer
+                                  format: int64
+                                tested:
+                                  type: integer
+                                  format: int64
+                                untested:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - family
+                                - level
+                                - rejected
+                                - tested
+                                - untested
                         required:
                           - levels
                           - params
@@ -589612,6 +589778,8 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            fdr_rejected:
+                              type: boolean
                             first_failure:
                               type: object
                               properties:
@@ -589644,6 +589812,8 @@ paths:
                               type: integer
                               format: int64
                               description: Duration in nanoseconds.
+                            pattern:
+                              type: string
                             peak_z:
                               type: number
                               format: double
@@ -590221,6 +590391,15 @@ paths:
                               backlog_floor_messages:
                                 type: number
                                 format: double
+                              burst_min:
+                                type: integer
+                                format: int64
+                              burst_min_rate:
+                                type: number
+                                format: double
+                              burst_window:
+                                type: integer
+                                format: int64
                               confirm_buckets:
                                 type: integer
                                 format: int64
@@ -590246,6 +590425,9 @@ paths:
                                 type: number
                                 format: double
                               event_surge:
+                                type: number
+                                format: double
+                              fdr_level:
                                 type: number
                                 format: double
                               latency_floor_ms:
@@ -590283,10 +590465,16 @@ paths:
                                 type: integer
                                 format: int64
                                 description: Duration in nanoseconds.
+                              pattern_p:
+                                type: number
+                                format: double
                               payload_floor_bytes:
                                 type: number
                                 format: double
                               payload_relative_floor:
+                                type: number
+                                format: double
+                              quiet_h:
                                 type: number
                                 format: double
                               recovery_buckets:
@@ -590301,6 +590489,24 @@ paths:
                               score_floor:
                                 type: number
                                 format: double
+                              spike_buckets:
+                                type: integer
+                                format: int64
+                              spike_h:
+                                type: number
+                                format: double
+                              spike_return:
+                                type: number
+                                format: double
+                              spread_ratio:
+                                type: number
+                                format: double
+                              spread_window:
+                                type: integer
+                                format: int64
+                              tail_samples:
+                                type: integer
+                                format: int64
                               throughput_floor_per_s:
                                 type: number
                                 format: double
@@ -590314,6 +590520,9 @@ paths:
                                 type: string
                             required:
                               - backlog_floor_messages
+                              - burst_min
+                              - burst_min_rate
+                              - burst_window
                               - confirm_buckets
                               - cusum_h
                               - cusum_k
@@ -590323,6 +590532,7 @@ paths:
                               - event_noise_margin
                               - event_noise_sigmas
                               - event_surge
+                              - fdr_level
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -590334,12 +590544,20 @@ paths:
                               - min_baseline_buckets
                               - min_baseline_buckets_floor
                               - min_baseline_span_ns
+                              - pattern_p
                               - payload_floor_bytes
                               - payload_relative_floor
+                              - quiet_h
                               - recovery_buckets
                               - relative_floor
                               - sampling_errors
                               - score_floor
+                              - spike_buckets
+                              - spike_h
+                              - spike_return
+                              - spread_ratio
+                              - spread_window
+                              - tail_samples
                               - throughput_floor_per_s
                               - unit_floor
                               - upper_spread
@@ -590358,6 +590576,12 @@ paths:
                               type: object
                               properties:
                                 at:
+                                  type: string
+                                  format: date-time
+                                buckets:
+                                  type: integer
+                                  format: int64
+                                end:
                                   type: string
                                   format: date-time
                                 level:
@@ -590383,6 +590607,31 @@ paths:
                                 - z
                           status:
                             type: string
+                          tests:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                family:
+                                  type: string
+                                level:
+                                  type: number
+                                  format: double
+                                rejected:
+                                  type: integer
+                                  format: int64
+                                tested:
+                                  type: integer
+                                  format: int64
+                                untested:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - family
+                                - level
+                                - rejected
+                                - tested
+                                - untested
                         required:
                           - levels
                           - params
@@ -592182,6 +592431,8 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            fdr_rejected:
+                              type: boolean
                             first_failure:
                               type: object
                               properties:
@@ -592214,6 +592465,8 @@ paths:
                               type: integer
                               format: int64
                               description: Duration in nanoseconds.
+                            pattern:
+                              type: string
                             peak_z:
                               type: number
                               format: double
@@ -592791,6 +593044,15 @@ paths:
                               backlog_floor_messages:
                                 type: number
                                 format: double
+                              burst_min:
+                                type: integer
+                                format: int64
+                              burst_min_rate:
+                                type: number
+                                format: double
+                              burst_window:
+                                type: integer
+                                format: int64
                               confirm_buckets:
                                 type: integer
                                 format: int64
@@ -592816,6 +593078,9 @@ paths:
                                 type: number
                                 format: double
                               event_surge:
+                                type: number
+                                format: double
+                              fdr_level:
                                 type: number
                                 format: double
                               latency_floor_ms:
@@ -592853,10 +593118,16 @@ paths:
                                 type: integer
                                 format: int64
                                 description: Duration in nanoseconds.
+                              pattern_p:
+                                type: number
+                                format: double
                               payload_floor_bytes:
                                 type: number
                                 format: double
                               payload_relative_floor:
+                                type: number
+                                format: double
+                              quiet_h:
                                 type: number
                                 format: double
                               recovery_buckets:
@@ -592871,6 +593142,24 @@ paths:
                               score_floor:
                                 type: number
                                 format: double
+                              spike_buckets:
+                                type: integer
+                                format: int64
+                              spike_h:
+                                type: number
+                                format: double
+                              spike_return:
+                                type: number
+                                format: double
+                              spread_ratio:
+                                type: number
+                                format: double
+                              spread_window:
+                                type: integer
+                                format: int64
+                              tail_samples:
+                                type: integer
+                                format: int64
                               throughput_floor_per_s:
                                 type: number
                                 format: double
@@ -592884,6 +593173,9 @@ paths:
                                 type: string
                             required:
                               - backlog_floor_messages
+                              - burst_min
+                              - burst_min_rate
+                              - burst_window
                               - confirm_buckets
                               - cusum_h
                               - cusum_k
@@ -592893,6 +593185,7 @@ paths:
                               - event_noise_margin
                               - event_noise_sigmas
                               - event_surge
+                              - fdr_level
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -592904,12 +593197,20 @@ paths:
                               - min_baseline_buckets
                               - min_baseline_buckets_floor
                               - min_baseline_span_ns
+                              - pattern_p
                               - payload_floor_bytes
                               - payload_relative_floor
+                              - quiet_h
                               - recovery_buckets
                               - relative_floor
                               - sampling_errors
                               - score_floor
+                              - spike_buckets
+                              - spike_h
+                              - spike_return
+                              - spread_ratio
+                              - spread_window
+                              - tail_samples
                               - throughput_floor_per_s
                               - unit_floor
                               - upper_spread
@@ -592928,6 +593229,12 @@ paths:
                               type: object
                               properties:
                                 at:
+                                  type: string
+                                  format: date-time
+                                buckets:
+                                  type: integer
+                                  format: int64
+                                end:
                                   type: string
                                   format: date-time
                                 level:
@@ -592953,6 +593260,31 @@ paths:
                                 - z
                           status:
                             type: string
+                          tests:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                family:
+                                  type: string
+                                level:
+                                  type: number
+                                  format: double
+                                rejected:
+                                  type: integer
+                                  format: int64
+                                tested:
+                                  type: integer
+                                  format: int64
+                                untested:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - family
+                                - level
+                                - rejected
+                                - tested
+                                - untested
                         required:
                           - levels
                           - params

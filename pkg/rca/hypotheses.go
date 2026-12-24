@@ -794,6 +794,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, reason)
 				}
 			}
+			if ceiling := fits[a.ID].ceiling; a.Pattern != "" && (ceiling == "" || ceiling == ConfidenceHigh) {
+				fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, patternReason(a))
+			}
 			if a.Recurring {
 				fits[a.ID] = fits[a.ID].capped(ConfidenceLow, "surges like that of "+a.Series+" kept coming back before it, so it may have nothing to do with the symptom")
 			}
@@ -859,6 +862,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if s := byID[symptom.Series]; s.Thin && confidenceOrder(h.Confidence) < confidenceOrder(ConfidenceMedium) {
 					h.Confidence = ConfidenceMedium
 					h.ConfidenceReasons = append(h.ConfidenceReasons, thinReason(s))
+				}
+				if symptom.Pattern != "" && confidenceOrder(h.Confidence) < confidenceOrder(ConfidenceMedium) {
+					h.Confidence = ConfidenceMedium
+					h.ConfidenceReasons = append(h.ConfidenceReasons, patternReason(symptom))
 				}
 				h.capByValidity(validity, symptom)
 				if attribution := states.attributions[symptom.ID]; attribution != nil {

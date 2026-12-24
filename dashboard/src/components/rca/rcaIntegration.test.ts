@@ -8,6 +8,7 @@ import {
   normalizeRcaAssessment,
   rcaErrorPatternAnchor,
   rcaAnomalyCountText,
+  rcaChangeCount,
   rcaLargestChanges,
   rcaPathText,
   rcaReasonText,
@@ -100,6 +101,17 @@ describe('rcaLargestChanges', () => {
     const all = { ...a, hypotheses: [], anomalies: [...logs, first, ...a.anomalies] }
     expect(rcaLargestChanges(all).map(x => x.id)).toEqual(['anomaly-sym', 'anomaly-cpu', 'log-first', 'log-1', 'log-2'])
     expect(rcaTimelineOverlays(all, [], 2).filter(o => o.kind === 'anomaly').map(o => o.id)).toEqual(['anomaly-anomaly-sym', 'anomaly-anomaly-cpu'])
+  })
+})
+
+describe('changes that chance explains', () => {
+  it('are listed but count for nothing', () => {
+    const a = assessment()
+    const before = rcaChangeCount(a)
+    const all = { ...a, anomalies: [...a.anomalies, { ...a.anomalies[0], id: 'chance', series: 'transaction/Other/p95_ms', role: 'symptom', peak_z: 300, fdr_rejected: true }] }
+    expect(rcaChangeCount(all)).toBe(before)
+    expect(rcaAnomalyCountText(all)).toBe(`${rcaAnomalyCountText(a)}, 1 within chance`)
+    expect(rcaLargestChanges(all).map(x => x.id)).not.toContain('chance')
   })
 })
 

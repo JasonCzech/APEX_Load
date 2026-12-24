@@ -18,7 +18,9 @@ import "time"
 // upper spread too, and its buckets weigh by their results.
 // detect.v7 compares a symptom with several earlier runs where enough are
 // comparable: the middle of what each usually had, by how far it varies within
-// a run and between them.
+// a run and between them. It takes a higher alarm for an onset, keeps
+// excursions of two buckets, also finds bursts, changes of spread and slower
+// tails (Pattern), and sets aside what as many series would show by chance.
 const DetectParamsVersion = "detect.v7"
 
 // DetectParams are onset detection's starting values.
@@ -73,9 +75,14 @@ type DetectParams struct {
 	EventNoiseMargin float64 `json:"event_noise_margin"`
 	EventMinCount    float64 `json:"event_min_count"`
 	EventSurge       float64 `json:"event_surge"`
-	// Two-sided CUSUM on robust z-scores: K is the allowance, H the alarm.
-	K float64 `json:"cusum_k"`
-	H float64 `json:"cusum_h"`
+	// Two-sided CUSUM on robust z-scores: K is the allowance, H the alarm an
+	// onset needs. A bucket that alone adds SpikeH starts an excursion, and a
+	// baseline takes no more buckets while the CUSUM is at QuietH or over, so
+	// that a slow drift is not absorbed before it reaches H.
+	K      float64 `json:"cusum_k"`
+	H      float64 `json:"cusum_h"`
+	SpikeH float64 `json:"spike_h"`
+	QuietH float64 `json:"quiet_h"`
 	// MinBaselineBuckets must precede the first tested bucket of a series on
 	// the run's own grid. A coarser series (a provider polled every 30 s or
 	// 60 s) needs only as many buckets as span MinBaselineSpan, never fewer
@@ -90,10 +97,33 @@ type DetectParams struct {
 	MinBaselineBucketsFloor int           `json:"min_baseline_buckets_floor"`
 	MinBaselineSpan         time.Duration `json:"min_baseline_span_ns"`
 	MaxBaselineBuckets      int           `json:"max_baseline_buckets"`
-	// ConfirmBuckets consecutive buckets beyond K declare an onset; as many
-	// RecoveryBuckets within K end it. A shorter excursion is a spike.
-	ConfirmBuckets  int `json:"confirm_buckets"`
-	RecoveryBuckets int `json:"recovery_buckets"`
+	// ConfirmBuckets consecutive buckets beyond K, the first of which brought
+	// the CUSUM to H or alone added SpikeH, declare an onset once it is at H;
+	// RecoveryBuckets within K end it. An excursion of at most SpikeBuckets is a spike;
+	// it is over once a bucket is within K, or within SpikeReturn of how far it
+	// went, so that noise after it is not taken for more of it.
+	ConfirmBuckets  int     `json:"confirm_buckets"`
+	RecoveryBuckets int     `json:"recovery_buckets"`
+	SpikeBuckets    int     `json:"spike_buckets"`
+	SpikeReturn     float64 `json:"spike_return"`
+	// PatternP is the chance, over all of a level, below which a pattern other
+	// than a step is one.
+	PatternP float64 `json:"pattern_p"`
+	// Bursts are at least BurstMin excursions in BurstWindow buckets, more than
+	// chance gives at the baseline's own rate of them or BurstMinRate a bucket.
+	BurstMin     int     `json:"burst_min"`
+	BurstWindow  int     `json:"burst_window"`
+	BurstMinRate float64 `json:"burst_min_rate"`
+	// A series varies more when the spread of SpreadWindow buckets in a row is
+	// SpreadRatio times the baseline's, about the same middle.
+	SpreadWindow int     `json:"spread_window"`
+	SpreadRatio  float64 `json:"spread_ratio"`
+	// TailSamples are the results buckets are pooled to before their p99 is
+	// compared.
+	TailSamples int `json:"tail_samples"`
+	// FDRLevel is the share of chance changes allowed among those kept, for
+	// symptoms and for causes.
+	FDRLevel float64 `json:"fdr_level"`
 	// LevelSettle is how much of each load level is skipped. The archive's
 	// steady spans already exclude it; it is recorded so an assessment
 	// states the rule it was built under.
@@ -113,9 +143,11 @@ var DefaultDetectParams = DetectParams{
 	Version:  DetectParamsVersion,
 	MADScale: 1.4826, UpperSpread: 0.9, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, BacklogFloor: 10, ScoreFloor: 0.01, SamplingErrors: 2, EventFloor: 0.1,
 	EventNoiseSigmas: 3, EventNoiseMargin: 1, EventMinCount: 5, EventSurge: 2,
-	K: 0.5, H: 5,
+	K: 0.5, H: 8, SpikeH: 5, QuietH: 5,
 	MinBaselineBuckets: 10, MinBaselineBucketsFloor: 5, MinBaselineSpan: 5 * time.Minute, MaxBaselineBuckets: 120,
-	ConfirmBuckets: 3, RecoveryBuckets: 3,
+	ConfirmBuckets: 3, RecoveryBuckets: 3, SpikeBuckets: 2, SpikeReturn: 0.2,
+	PatternP: 0.001, BurstMin: 3, BurstWindow: 30, BurstMinRate: 0.01, SpreadWindow: 10, SpreadRatio: 2, TailSamples: 1000,
+	FDRLevel:    0.1,
 	LevelSettle: 30 * time.Second, LevelTolerance: 0.05,
 	MaxGapBuckets: 3,
 	MaxAnomalies:  500, MaxSpikes: 200,

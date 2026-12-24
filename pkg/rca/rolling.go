@@ -86,5 +86,6 @@ func (o *detectOutput) rolling(refs []reference) (reference, int) {
 	}
 	sort.Float64s(between)
 	out.scale = math.Hypot(medianSorted(within), o.params.MADScale*medianSorted(between))
+	out.spread = math.Min(out.spread, out.scale)
 	return out, len(refs)
 }

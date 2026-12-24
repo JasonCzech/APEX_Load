@@ -311,6 +311,13 @@ func TestRCAEnrichmentWindows(t *testing.T) {
 		burst.Recurring = true
 		a.Anomalies = append(a.Anomalies, burst)
 	}
+	// What chance explains is not asked about at all.
+	chance := anomaly("chance", rca.RoleSymptom, 40000, 40060, 300)
+	chance.FDRRejected = true
+	if got := enrichmentWindows(&rca.Assessment{Anomalies: []rca.Anomaly{chance}}); len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+	a.Anomalies = append(a.Anomalies, chance)
 	got = enrichmentWindows(a)
 	if len(got) != rcaEnrichmentMaxWindows || !got[0].From.Equal(eventAt(1000-120)) || !got[1].From.Equal(eventAt(9000-120)) {
 		t.Fatalf("%v", got)

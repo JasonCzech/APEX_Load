@@ -1461,8 +1461,22 @@ func rcaRelationText(relation string) string {
 	return strings.ReplaceAll(relation, "_", " ")
 }
 
+// rcaPatternTexts say how a change that is no step differed.
+var rcaPatternTexts = map[string]string{
+	rca.PatternBursts: "in short bursts", rca.PatternDispersion: "more variable", rca.PatternTail: "slowest results only",
+}
+
 // rcaEffectText states an anomaly's change in its unit.
 func rcaEffectText(a rca.Anomaly) string {
+	if a.FDRRejected {
+		a.FDRRejected = false
+		return rcaEffectText(a) + ", within chance"
+	}
+	if a.Pattern != "" {
+		pattern := a.Pattern
+		a.Pattern = ""
+		return rcaEffectText(a) + ", " + firstNonEmpty(rcaPatternTexts[pattern], strings.ReplaceAll(pattern, "_", " "))
+	}
 	if a.Recurring {
 		a.Recurring = false
 		return rcaEffectText(a) + ", recurring"
@@ -1513,6 +1527,9 @@ func rcaLimitationText(l rca.Limitation) string {
 }
 
 func rcaHumanize(value string) string {
+	if value == rca.LimitationFDRNotApplied {
+		return "Changes not tested against chance"
+	}
 	text := strings.TrimSpace(strings.ReplaceAll(value, "_", " "))
 	if text == "" {
 		return value

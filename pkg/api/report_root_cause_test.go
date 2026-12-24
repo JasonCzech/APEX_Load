@@ -516,3 +516,15 @@ func TestRCAFaultsAreTrimmedWithTheirHypotheses(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 }
+
+func TestReportRCAEffectOfPatternsAndChance(t *testing.T) {
+	for want, a := range map[string]rca.Anomaly{
+		"+120 ms, in short bursts":                     {Effect: 120, Unit: "ms", Pattern: rca.PatternBursts},
+		"-120 ms, more variable":                       {Effect: -120, Unit: "ms", Pattern: rca.PatternDispersion},
+		"+120 ms, slowest results only, within chance": {Effect: 120, Unit: "ms", Pattern: rca.PatternTail, FDRRejected: true},
+	} {
+		if got := rcaEffectText(a); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}

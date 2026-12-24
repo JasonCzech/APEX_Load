@@ -1,0 +1,234 @@
+package rca
+
+import (
+	"math"
+	"math/rand"
+	"testing"
+	"time"
+)
+
+func TestShortExcursionsAreSpikes(t *testing.T) {
+	for name, c := range map[string]struct {
+		out     []float64
+		buckets int
+		peak    float64
+		onsets  int
+	}{
+		"one bucket":    {[]float64{600}, 1, 600, 0},
+		"two buckets":   {[]float64{300, 500}, 2, 500, 0},
+		"three buckets": {[]float64{300, 500, 300}, 0, 0, 1},
+	} {
+		values := append(append(steady(40), c.out...), steady(30)...)
+		anomalies, detection, _ := detect(t, DetectionInput{Levels: oneLevel(len(values)), Series: []Series{detectSeries("transaction/a/p95_ms", values)}})
+		if len(anomalies) != c.onsets || (c.buckets > 0) != (len(detection.Spikes) == 1) {
+			t.Errorf("%s: %+v %+v", name, anomalies, detection.Spikes)
+			continue
+		}
+		if c.buckets == 0 {
+			continue
+		}
+		if s := detection.Spikes[0]; s.Buckets != c.buckets || s.Value != c.peak || bucketOf(s.At) != 40 || bucketOf(s.End) != 40+c.buckets {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+}
+
+func TestPatterns(t *testing.T) {
+	const n, change = 180, 90
+	flat := func(rng *rand.Rand, _ int) float64 { return 10 * rng.NormFloat64() }
+	every := func(period, buckets int, by float64, until int) func(*rand.Rand, int) float64 {
+		return func(rng *rand.Rand, i int) float64 {
+			if v := flat(rng, i); i >= change && i < until && i%period < buckets {
+				return v + by
+			} else {
+				return v
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		value     func(*rand.Rand, int) float64
+		pattern   string
+		direction string
+		recovered bool
+	}{
+		"nothing":               {value: flat},
+		"two excursions":        {value: every(8, 1, 150, change+14)},
+		"far apart":             {value: every(40, 1, 150, n)},
+		"bursts":                {every(6, 1, 150, n), PatternBursts, DirectionIncrease, false},
+		"bursts of two buckets": {every(7, 2, 150, n), PatternBursts, DirectionIncrease, false},
+		"drops":                 {every(6, 1, -150, n), PatternBursts, DirectionDecrease, false},
+		"bursts that ended":     {every(6, 1, 150, 130), PatternBursts, DirectionIncrease, true},
+		"more spread": {func(rng *rand.Rand, i int) float64 {
+			if i >= change {
+				return 5 * flat(rng, i)
+			}
+			return flat(rng, i)
+		}, PatternDispersion, "", false},
+		"a step": {func(rng *rand.Rand, i int) float64 {
+			if i >= change {
+				return 100 + 3*flat(rng, i)
+			}
+			return flat(rng, i)
+		}, "", DirectionIncrease, false},
+	} {
+		found := 0
+		for seed := range int64(20) {
+			rng, values := rand.New(rand.NewSource(seed)), make([]float64, n)
+			for i := range values {
+				values[i] = 400 + c.value(rng, i)
+			}
+			anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(n), Series: []Series{detectSeries("transaction/a/p95_ms", values)}})
+			quiet := c.pattern == "" && c.direction == ""
+			for i, a := range anomalies {
+				for _, b := range anomalies[:i] {
+					if a.Onset.Before(b.End) && b.Onset.Before(a.End) && (a.Pattern != "" || b.Pattern != "") {
+						t.Errorf("%s: %+v and %+v tell one change twice", name, a, b)
+					}
+				}
+			}
+			for _, a := range anomalies {
+				if !a.FDRRejected && a.Pattern == c.pattern && (c.direction == "" || a.Direction == c.direction) && (a.Recovered == c.recovered || a.Pattern == PatternDispersion) && math.Abs(float64(bucketOf(a.Onset)-change)) <= 12 {
+					found++
+					break
+				}
+			}
+			if quiet && len(anomalies) > 0 {
+				t.Errorf("%s: %+v", name, anomalies)
+			}
+		}
+		// More spread also strays far enough to be a step in about a quarter.
+		if (c.pattern != "" || c.direction != "") && found < 14 {
+			t.Errorf("%s: found in %d of 20", name, found)
+		}
+	}
+}
+
+// tailRun is a transaction whose slowest share of results take factor as long
+// from bucket 90 of 180 on.
+func tailRun(seed int64, perBucket int, share, factor float64) (Series, *PercentileEvidence) {
+	rng := rand.New(rand.NewSource(seed))
+	p95 := detectSeries("transaction/checkout/p95_ms", make([]float64, 180))
+	evidence := &PercentileEvidence{}
+	windows := make([]Distribution, len(p95.Points))
+	for i := range windows {
+		windows[i] = distributionOf(perBucket, func() float64 {
+			v := 200 * math.Exp(rng.NormFloat64()*.2)
+			if i >= 90 && rng.Float64() < share {
+				v *= factor
+			}
+			return v
+		})
+		at := p95.Points[i].At
+		evidence.Windows = append(evidence.Windows, StepWindow{Start: at, End: at.Add(detectBucket)})
+		p95.Points[i].Value, p95.Points[i].Count = windows[i].quantile(.95), int32(perBucket)
+	}
+	evidence.Series = []PercentileSeries{{ID: "transaction/checkout", Merged: func(in []bool) Distribution {
+		counts := map[float64]int{}
+		for i, w := range windows {
+			for _, b := range w {
+				if in[i] {
+					counts[b.Value] += b.Count
+				}
+			}
+		}
+		var out Distribution
+		for _, v := range sortedValues(counts) {
+			out = append(out, DistributionBin{v, counts[v]})
+		}
+		return out
+	}}}
+	return p95, evidence
+}
+
+// A slower tail is found however few results a bucket holds: as a tail, or as a
+// step where it also moved the p95, and never as both.
+func TestASlowerTailIsFound(t *testing.T) {
+	for name, c := range map[string]struct {
+		perBucket     int
+		share, factor float64
+		// tails and changes are the fewest runs of 20 with each.
+		tails, changes int
+	}{
+		"nothing changed":            {100, 0, 1, 0, 0},
+		"1% four times as slow":      {100, .01, 4, 12, 14}, // within the run; against a baseline run all 20
+		"too few results for a pool": {3, .01, 4, 0, 0},
+		"everyone":                   {100, 1, 2, 0, 20},
+	} {
+		tails, changes := map[string]int{}, map[string]int{}
+		for seed := range int64(20) {
+			series, evidence := tailRun(seed, c.perBucket, c.share, c.factor)
+			base, before := tailRun(seed+100, c.perBucket, 0, 1)
+			anomalies, detection, _ := detect(t, DetectionInput{Levels: oneLevel(180), Series: []Series{series}, percentiles: evidence, baselinePercentiles: before,
+				Baseline: &DetectionBaseline{TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(180), Series: []Series{base}}})
+			for _, scope := range []string{ScopeTime, ScopeLoad} {
+				tail, change := false, false
+				for i, a := range anomalies {
+					if a.Scope != scope || a.FDRRejected {
+						continue
+					}
+					change = change || a.Direction == DirectionIncrease && bucketOf(a.End) > 90
+					if a.Pattern != PatternTail {
+						continue
+					}
+					tail = true
+					if a.Effect < 25 || a.Role != RoleSymptom || bucketOf(a.End) <= 90 || len(detection.references[a.ID]) == 0 {
+						t.Errorf("%s: %+v", name, a)
+					}
+					for j, b := range anomalies {
+						if i != j && b.Scope == scope && b.Onset.Before(a.End) && a.Onset.Before(b.End) {
+							t.Errorf("%s: %+v is also %+v", name, a, b)
+						}
+					}
+				}
+				if tail {
+					tails[scope]++
+				}
+				if change {
+					changes[scope]++
+				}
+			}
+		}
+		for _, scope := range []string{ScopeTime, ScopeLoad} {
+			t.Logf("%s, %s: %d tails, %d changes", name, scope, tails[scope], changes[scope])
+			if tails[scope] < c.tails || changes[scope] < c.changes || c.tails == 0 && tails[scope] > 0 {
+				t.Errorf("%s, %s: %d tails, %d changes of 20", name, scope, tails[scope], changes[scope])
+			}
+		}
+	}
+}
+
+// What a change that is no step explains, or is explained by, is medium at most.
+func TestPatternsLimitConfidence(t *testing.T) {
+	for _, which := range []int{0, 1} {
+		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
+		anomalies[which].Pattern = PatternBursts
+		hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+		if h := hypothesisFor(hypotheses, "resource_pressure"); h == nil || h.Confidence != ConfidenceMedium {
+			t.Fatalf("%d: %+v", which, h)
+		}
+	}
+}
+
+func TestDistributionTails(t *testing.T) {
+	for _, c := range []struct{ got, want float64 }{
+		{binomialTail(30, 3, .01), .003318},
+		{binomialTail(30, 4, .01), .000220},
+		{binomialTail(10, 0, .5), 1},
+		{binomialTail(10, 11, .5), 0},
+		{incompleteBeta(9, .5, 18/(18+4.0)), .060833}, // F(1,18) over 4
+		{brownForsythe([]float64{1, 2, 3, 4, 5}, []float64{11, 12, 13, 14, 15}), 1},
+	} {
+		if math.Abs(c.got-c.want) > 1e-3*math.Max(c.want, .01) {
+			t.Errorf("%g, want %g", c.got, c.want)
+		}
+	}
+}
+
+func sortedValues(counts map[float64]int) []float64 {
+	out := make([]float64, 0, len(counts))
+	for v := range counts {
+		out = append(out, v)
+	}
+	medianOf(out) // sorts in place
+	return out
+}

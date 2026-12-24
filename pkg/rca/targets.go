@@ -273,6 +273,22 @@ func apartByLoad(s Series, worsens string, usual map[int]float64) bool {
 	return highest-lowest >= max(best*TargetLoadChange, unitFloor(s, DefaultDetectParams))
 }
 
+// breachingWays tells whether a change breaches one of the breached limits of
+// what its series measures.
+func breachingWays(targets []Target) func(Anomaly) bool {
+	worsens := map[string][]string{}
+	for _, t := range targets {
+		if t.breached() {
+			for _, s := range t.measuredBy() {
+				worsens[s.ID] = append(worsens[s.ID], s.Worsens)
+			}
+		}
+	}
+	return func(a Anomaly) bool {
+		return slices.ContainsFunc(worsens[a.Series], func(way string) bool { return way == "" || way == a.Direction })
+	}
+}
+
 // breachedSymptoms are the anomalies that surely breached a target the run
 // failed.
 func breachedSymptoms(anomalies []Anomaly) map[string]bool {

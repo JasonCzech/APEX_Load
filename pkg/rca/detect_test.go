@@ -287,10 +287,8 @@ func TestDetectionIsDeterministic(t *testing.T) {
 	}
 }
 
-// TestDetectFalseOnsetRate pins the uncalibrated parameters' behaviour on
-// healthy series: k = 0.5 and h = 5 alarm about once per 465 buckets even
-// with a perfect baseline, and WP3.9 calibrates them. This guards against
-// regressions that make it worse.
+// TestDetectFalseOnsetRate holds 200 healthy series-hours to 0.05 changes each,
+// before those that chance explains are set aside.
 func TestDetectFalseOnsetRate(t *testing.T) {
 	onsets := 0
 	for seed := int64(1); seed <= 200; seed++ {
@@ -298,7 +296,7 @@ func TestDetectFalseOnsetRate(t *testing.T) {
 		anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(len(values)), Series: []Series{detectSeries("healthy", values)}})
 		onsets += len(anomalies)
 	}
-	if rate := float64(onsets) / 200; rate > 0.35 {
+	if rate := float64(onsets) / 200; rate > 0.05 {
 		t.Fatalf("%.2f false onsets per series-hour", rate)
 	}
 }

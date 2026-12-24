@@ -658,15 +658,55 @@ evidence.
   none, and one in ten requests is no change. Those means leave out a brief
   incident in the baseline: buckets more than five standard errors (and one
   event) from the rest, while they are at most a quarter of it. A small rise of a low rate, such
-  as 1% to 5% at 20 requests per second, can therefore go unseen. Two-sided CUSUM with k = 0.5 and h = 5. An onset needs three
+  as 1% to 5% at 20 requests per second, can therefore go unseen. Two-sided CUSUM with k = 0.5 and h = 8. An onset needs three
   consecutive buckets beyond k while the alarm is on, so noise just before a
   change cannot complete it. The onset is the maximum-likelihood change point
   since the CUSUM last left zero. Its uncertainty spans every change point
   within two log-likelihood units, plus one bucket and the series' clock
-  uncertainty (WP2.2). Three in-band buckets end an anomaly as `recovered`. A
-  single bucket that alone reaches the alarm, with an in-band bucket after it,
-  is a spike: listed under `detection.spikes`, never an onset. A gap of more
+  uncertainty (WP2.2). Three in-band buckets end an anomaly as `recovered`. An
+  excursion of one or two buckets that starts more than 5 (`spike_h`) beyond k is a
+  spike: listed under `detection.spikes` with its largest value, how many
+  buckets it lasted and when it ended, never an onset. It is over once a bucket
+  is within k, or within a fifth of how far it went. A gap of more
   than three buckets (give or take half of one) resets the CUSUM.
+- **Patterns.** Not every change is a step. An anomaly's `pattern` (absent for
+  a step) says how else a series changed (`pkg/rca/detect_shapes.go`); `shape`
+  describes a p95 step and is something else. None is reported where a step of
+  the same series and scope already is, and each must have a chance below 0.001
+  (`pattern_p`) over all the places it was looked for.
+  - `bursts`: at least three excursions to the same side within 30 buckets,
+    more than the baseline's own rate of them (at least 1%) explains. With a
+    baseline that had none that takes four.
+  - `dispersion`: over 10 buckets and more, a spread at least twice the
+    baseline's around about the same middle, and Brown-Forsythe on the whole
+    stretch.
+  - `tail`: a transaction's p95 or p99 rose past the floor while its p50 did
+    not. Buckets are pooled until 1,000 results stand behind each percentile,
+    and the results beyond the baseline's percentile are compared. The anomaly
+    is on the p95 series, its effect the change of the percentile that moved.
+    A slower tail that also moved the bucket p95s is a step.
+
+  A pattern's start is less certain than a step's, so a hypothesis that
+  explains one, or whose cause is one, is of medium confidence at most.
+- **Chance.** Among hundreds of series some stray without a change
+  (`pkg/rca/fdr.go`). Each series is tested once within the run and once
+  against the baseline run: how far its largest run strayed from the baseline,
+  as a t statistic, times the levels it was looked for in. How often noise
+  strays as far comes from a table (`fdr_null.json`) of this detector run on
+  simulated noise, by scope, number of baseline buckets, length and
+  correlation of neighbouring buckets (estimated from the series), with a
+  fitted tail beyond what was simulated. Benjamini-Hochberg at 10% (`fdr_level`)
+  then decides, for the symptoms and for the causes apart. The changes of a
+  series it rejects stay listed with `fdr_rejected` and support nothing: no
+  hypothesis, no unexplained symptom, no count, no enrichment, and they are cut
+  first. The series does not read as unchanged there either. A symptom's change
+  that breached a target, and series of events, are never rejected.
+  `detection.tests` counts for each family what was `tested`, `untested` (no
+  baseline at any level) and `rejected`. With parameters the table was not made
+  for nothing is rejected (`fdr_not_applied`). After a change of the detector
+  or its parameters `TestNullTable` fails; make the table again with
+  `APEXLOAD_RCA_NULL_TABLE=write go test ./pkg/rca -run TestNullTable -timeout 60m`
+  (some minutes).
 - **Anomalies** carry a stable ID, series, onset, end, uncertainty, scope,
   direction, level, effect (median minus baseline median, in the series' unit),
   peak z, baseline and an evidence reference to the series window. At most 500
@@ -692,13 +732,31 @@ evidence.
 - **Live findings.** The run's live 3σ findings stay as they are, labelled
   "advisory (live)" in the run summary.
 
-Measured on synthetic 10-second series with noise of one standard deviation,
-500 trials each: a step of 3σ is placed exactly in 82% of trials and within
-one bucket in 94%; 5σ, 97% and 99%; 10σ, 99.6%. Healthy one-hour series
-produce about 0.24 false onsets per series-hour. That is inherent to k = 0.5 and
-h = 5, which alarm about once per 465 buckets even with a perfect baseline.
-Raising h to 8 would cut false onsets to about 0.03 while missing no more 3σ
-steps (about 2% at either setting).
+Measured on synthetic 10-second series (`TestDetectorErrorRates`): changes per
+healthy series-hour over 1,000 hours, and steps of 3σ lasting 30 buckets after
+60 that were not found, of 1,000. Each series is alone in its analysis; among
+many, chance takes more of the changes away.
+
+| Noise, series | False, v6 | False, v7 | False and kept, v7 | Missed, v6 | Missed, v7 |
+|---|---|---|---|---|---|
+| Gaussian, latency | 0.066 | 0.013 | 0.003 | 0% | 0% |
+| Gaussian, provider | 0.23 | 0.053 | 0.024 | 0% | 0.4% |
+| Long-tailed (lognormal), latency | 0.19 | 0.076 | 0.015 | 0% | 0.9% |
+| Long-tailed (lognormal), provider | 1.18 | 0.55 | 0.26 | 0% | 4.1% |
+
+An onset is within one bucket of the step in 91% to 94% of those. Long-tailed
+noise on a provider's series is still taken for a change too often: nothing
+says of such a series that it strays further up than down. A single changed
+series among 100 is kept in 99% of trials at 3σ for 30 buckets after 60, and
+at 2σ for 60, but in 75% to 86% at 3σ for 20 after 20, and in 51% to 73% for
+10 after 60: a short change of moderate size may be listed as chance.
+A spread four times the baseline's for 30 buckets after 60 is
+found in 78% to 84% of trials. One result in a hundred taking four times as long is found in 14 of 20
+runs of 180 buckets of 100 within the run, whose first 1,000 results are few
+to compare with, and in all 20 against a baseline run.
+The chance is honest for noise whose neighbouring buckets are unrelated, and
+up to five times too small at a correlation of 0.6; above that, more changes of
+slowly wandering series are kept than the level promises.
 The fault corpus (WP3.9) calibrates these values; until then they are the
 plan's starting values.
 
@@ -1690,7 +1748,7 @@ returning v1.
   (smallest gain first), the graph's unused and weakest edges and uncited
   nodes, unexplained symptoms, the smallest step contributions (folded into their anomaly's
   remainder), the kinds of failure that rose least, anomalies no hypothesis cites
-  that breached no target (recurring bursts first), the breached targets beyond the first five without a
+  that breached no target (those chance explains first, then recurring bursts), the breached targets beyond the first five without a
   change and the first of each change, the other uncited anomalies, then the
   lowest-ranked hypotheses and their place in the faults, and last what breached targets are left without a
   change. A kept hypothesis's anomalies, state evidence and nodes stay. The cut is

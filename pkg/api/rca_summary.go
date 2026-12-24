@@ -83,11 +83,11 @@ var (
 )
 
 // rcaChangeCount counts the anomalies a conclusion can rest on, without the
-// detail that only describes them.
+// detail that only describes them and the changes that chance explains.
 func rcaChangeCount(anomalies []rca.Anomaly) int {
 	n := 0
 	for _, a := range anomalies {
-		if rcaRoleRank(a.Role) < 2 {
+		if rcaRoleRank(a.Role) < 2 && !a.FDRRejected {
 			n++
 		}
 	}

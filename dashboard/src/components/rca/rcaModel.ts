@@ -72,6 +72,7 @@ export function normalizeRcaAssessment(a: RcaAssessment): RcaAssessment {
 }
 
 const humanize = (value: string) => {
+  if (value === 'fdr_not_applied') return 'Changes not tested against chance'
   const text = value.replace(/_/g, ' ').trim()
   return text ? text[0].toUpperCase() + text.slice(1) : value
 }
@@ -339,7 +340,12 @@ export function rcaSeriesPopulation(id: string): { population: 'transaction' | '
   return s.dimension === 'transaction' || s.dimension === 'action' ? { population: s.dimension, name: s.name } : null
 }
 
-export function formatRcaEffect(anomaly: Pick<RcaAnomaly, 'effect' | 'unit' | 'recurring'>): string {
+// PATTERN_TEXT says how a change that is no step differed (Go rcaPatternTexts).
+const PATTERN_TEXT: Record<string, string> = { bursts: 'in short bursts', dispersion: 'more variable', tail: 'slowest results only' }
+
+export function formatRcaEffect({ fdr_rejected, pattern, ...anomaly }: Pick<RcaAnomaly, 'effect' | 'unit' | 'recurring' | 'pattern' | 'fdr_rejected'>): string {
+  if (fdr_rejected) return `${formatRcaEffect({ ...anomaly, pattern })}, within chance`
+  if (pattern) return `${formatRcaEffect(anomaly)}, ${PATTERN_TEXT[pattern] || pattern.replace(/_/g, ' ')}`
   if (anomaly.recurring) return `${formatRcaEffect({ effect: anomaly.effect, unit: anomaly.unit })}, recurring`
   const value = anomaly.effect
   if (!Number.isFinite(value)) return 'Not recorded'
@@ -1036,20 +1042,23 @@ export function rcaAnomalyRole(assessment: Pick<RcaAssessment, 'anomalies'>, ano
 const isDetail = (role: string) => role === 'detail' || role === 'context'
 
 // rcaChangeCount counts the anomalies a conclusion can rest on, without the
-// detail that only describes them.
+// detail that only describes them and the changes that chance explains.
 export const rcaChangeCount = (assessment: Pick<RcaAssessment, 'anomalies'>): number =>
-  assessment.anomalies.filter(a => !isDetail(rcaAnomalyRole(assessment, a))).length
+  assessment.anomalies.filter(a => !a.fdr_rejected && !isDetail(rcaAnomalyRole(assessment, a))).length
 
-// rcaAnomalyCountText states the anomaly count, the detail apart.
+// rcaAnomalyCountText states the anomaly count, the detail and what chance
+// explains apart.
 export function rcaAnomalyCountText(assessment: Pick<RcaAssessment, 'anomalies'>): string {
   const changes = rcaChangeCount(assessment)
-  const detail = assessment.anomalies.length - changes
-  return `${changes.toLocaleString('en-US')}${detail ? ` and ${detail.toLocaleString('en-US')} of detail` : ''}`
+  const chance = assessment.anomalies.filter(a => a.fdr_rejected).length
+  const detail = assessment.anomalies.length - changes - chance
+  return `${changes.toLocaleString('en-US')}${detail ? ` and ${detail.toLocaleString('en-US')} of detail` : ''}${chance ? `, ${chance.toLocaleString('en-US')} within chance` : ''}`
 }
 
 // rcaLargestChanges are an assessment's strongest anomalies: the symptoms,
 // then the causes, then the detail, then bursts that keep coming back, which
-// are no news however large, each series once. Within each they rank
+// are no news however large, each series once. Changes that chance explains are
+// none. Within each they rank
 // by peak z, the effect measured against each series' own spread, so changes
 // in different units compare; earlier onsets first among equals.
 export function rcaLargestChanges(assessment: RcaAssessment, limit = 5): RcaAnomaly[] {
@@ -1059,7 +1068,7 @@ export function rcaLargestChanges(assessment: RcaAssessment, limit = 5): RcaAnom
     return role === 'symptom' ? 0 : isDetail(role) ? 2 : 1
   }
   const seen = new Set<string>()
-  return [...assessment.anomalies]
+  return assessment.anomalies.filter(a => !a.fdr_rejected)
     .sort((a, b) => order(a) - order(b) || Math.abs(b.peak_z || 0) - Math.abs(a.peak_z || 0) || Date.parse(a.onset) - Date.parse(b.onset))
     .filter(a => !seen.has(a.series) && Boolean(seen.add(a.series)))
     .slice(0, Math.max(0, limit))
