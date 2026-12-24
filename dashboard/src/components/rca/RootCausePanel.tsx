@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { RootCauseRouteState } from '../../appRouting'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import { useApi } from '../../hooks/useApi'
+import { copyTextToClipboard } from '../../utils/clipboardUtils'
 import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, RcaNarrative, ReportRootCauseHypothesis, ReportRootCauseSummary } from '../../types/rca'
 import { formatNumber } from '../runReport/runReportModel'
 import LazyLoadBoundary from '../LazyLoadBoundary'
@@ -141,7 +142,7 @@ function rcaLinkedCandidate({ impact, ...offer }: RcaMappingOpportunity, testId:
   return { ...offer, run_count: 1, runs: [{ ...response?.request, test_id: testId, analysis_id: response?.analysis_id || '', gain: offer.gain, impact }] }
 }
 
-function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate, onClose, actions, onReviewMapping }: {
+function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate, onClose, handoff, actions, onReviewMapping }: {
   onReviewMapping?: (opportunity: RcaMappingOpportunity) => void
   assessment: RcaAssessment
   hypothesis: RcaHypothesis
@@ -150,6 +151,8 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
   selected: boolean
   onInvestigate: () => void
   onClose: () => void
+  // handoff reads the hypothesis as a ticket, in Markdown.
+  handoff: () => Promise<string>
   actions?: RcaHypothesisActions
 }) {
   const [busy, setBusy] = useState(false)
@@ -171,6 +174,10 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
     } finally {
       setBusy(false)
     }
+  }
+  const copyHandoff = async () => {
+    if (await copyTextToClipboard(await handoff())) return 'Copied as a ticket, in Markdown.'
+    throw new Error('The browser did not let the ticket be copied.')
   }
   const anomaly = (id: string) => assessment.anomalies.find(a => a.id === id)
   const label = (id: string) => rcaSymptomLabel(assessment, id)
@@ -230,12 +237,15 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
       })}</ol></div>}
       {told?.owner && <p><strong>Likely owner:</strong> {told.owner}</p>}
       {hypothesis.limitations.length > 0 && <ul className="rca-limitations" aria-label="Hypothesis limitations">{hypothesis.limitations.map((item, i) => <li key={i}>{rcaSeriesInWords(assessment, item, rcaLimitationText)}</li>)}</ul>}
-      {actions && <div className="rca-hypothesis-actions" role="group" aria-label={`Use hypothesis ${hypothesis.rank}`}>
-        <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.recordFinding(hypothesis, assessment))}>Record as finding</button>
-        <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.annotate(hypothesis, assessment))}>Annotate timeline</button>
-        <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => actions.addNote(hypothesis, assessment)}>Add test note</button>
+      <div className="rca-hypothesis-actions" role="group" aria-label={`Use hypothesis ${hypothesis.rank}`}>
+        <button type="button" className="btn btn-sm btn-ghost" disabled={busy} title="What, where, when, evidence, next steps and exemplar traces, for whoever can fix it" onClick={() => void act(copyHandoff)}>Copy as ticket</button>
+        {actions && <>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.recordFinding(hypothesis, assessment))}>Record as finding</button>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.annotate(hypothesis, assessment))}>Annotate timeline</button>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => actions.addNote(hypothesis, assessment)}>Add test note</button>
+        </>}
         {message && <span className={message.error ? 'run-report-error' : 'run-report-muted'} role={message.error ? 'alert' : 'status'}>{message.text}</span>}
-      </div>}
+      </div>
     </li>
   )
 }
@@ -344,6 +354,7 @@ function RcaNarrativeText({ narrative }: { narrative: RcaNarrative }) {
 // coverage and limitations, and the drill-down for the hypothesis the route
 // names. Analyst findings stay in the report annotations, apart from this.
 export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, projectId, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
+  const api = useApi()
   const [enrich, setEnrich] = useState(false)
   const [mappings, setMappings] = useState<{ open: boolean; linked?: RcaMappingCandidate }>({ open: false })
   // What a cancel here came to; it takes the focus the removed button had.
@@ -464,6 +475,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           <div><dt>Series judged</dt><dd>{detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'}</dd></div>
           <div><dt>Anomalies</dt><dd>{rcaAnomalyCountText(assessment)}</dd></div>
         </dl>
+        {response?.view?.decision && <p><strong>Decision needed:</strong> {response.view.decision}</p>}
         {response?.view?.narrative && <RcaNarrativeText narrative={response.view.narrative} />}
         {assessment.validity.reasons.length > 0 && <ul className="rca-validity-reasons" aria-label="Validity reasons">{assessment.validity.reasons.map((reason, i) => <li key={i}>{rcaValidityReasonLabel(reason)}</li>)}</ul>}
         {assessment.acceptance.details.length > 0 && <details><summary>Acceptance: {rcaStatusLabel(assessment.acceptance.status)} ({assessment.acceptance.details.length} details)</summary><ul>{assessment.acceptance.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul></details>}
@@ -472,7 +484,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         {assessment.hypotheses.length > 0 && <p className="run-report-muted rca-ranking">{rcaRankingSentence(assessment.hypotheses.length)}</p>}
         {assessment.hypotheses.length === 0
           ? <p>{assessment.outcome === 'insufficient_evidence' ? 'Too little evidence was measured to judge any cause. See coverage below for what was missing.' : 'No cause the evidence supports was found.'}</p>
-          : <ol className="rca-hypotheses">{assessment.hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} told={rcaToldHypothesis(response, h.id)} selected={h.id === selected?.id} actions={hypothesisActions}
+          : <ol className="rca-hypotheses">{assessment.hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} told={rcaToldHypothesis(response, h.id)} selected={h.id === selected?.id} handoff={() => api.getRootCauseHandoff(testId, response?.analysis_id || assessment.analysis_id, h.id)} actions={hypothesisActions}
               onReviewMapping={projectId && analysisEnabled ? opportunity => setMappings({ open: true, linked: rcaLinkedCandidate(opportunity, testId, response) }) : undefined}
               onInvestigate={() => investigate(h)} onClose={() => onRouteChange({ ...pinned, hypothesis: undefined, window: undefined })} />)}</ol>}
         {faults.length > 0 && <div><strong>Faults and what follows from them:</strong><ul aria-label="Faults">{faults.map(line => <li key={line}>{line}</li>)}</ul></div>}

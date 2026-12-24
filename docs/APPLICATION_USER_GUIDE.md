@@ -2829,7 +2829,7 @@ The control sits in the page header as well as the export dialog, and on the pag
 
 | Audience | Contains | Export formats |
 | --- | --- | --- |
-| **Executive** | Acceptance assessment, executive summary, performance analysis, imported dashboard panels, SLA scorecard, release trend, top risks, generated root cause (leading hypothesis), run context and confidence, recommendations, sign-off | HTML, JSON, CSV, analysis ZIP, PDF, DOCX |
+| **Executive** | Acceptance assessment, executive summary, performance analysis, imported dashboard panels, SLA scorecard, release trend, top risks, generated root cause (leading hypothesis and the decision needed), run context and confidence, recommendations, sign-off | HTML, JSON, CSV, analysis ZIP, PDF, DOCX |
 | **Engineer** (API default) | Generated root-cause analysis, findings, data sources and glossary, generator assignment manifest, evidence coverage, schema compatibility, errors, resources, actions, browser evidence, SOAP, network phases and more | HTML, JSON, CSV, analysis ZIP, PDF, DOCX, JSONL, Parquet |
 | **Audit** | Acceptance assessment, run identity, authorization and sign-off, governance and provenance, evidence tiers, evidence coverage, change attribution, artifact integrity, report authorship | HTML, JSON, CSV, analysis ZIP, PDF, DOCX |
 
@@ -2992,6 +2992,11 @@ Causes that can explain none of the run's changes are only counted. **By symptom
 has each change's own results. An older analysis says to re-analyze the run
 instead. The Engineer exports list the causes too; the Executive ones count them.
 
+**Decision needed** says what the run leaves you to decide about the release, such as
+accepting a breach or holding the release. It is in the panel and in every report. The
+Executive report has it with the headline and the leading cause's confidence and
+impact, and leaves the evidence to the Engineer report.
+
 For runs on mobile devices, **Devices at the symptom** shows what the devices
 logged around the onset, crashes and errors first, and opens their video and
 screenshots at that moment. It needs editor access. The files expire with the
@@ -3001,6 +3006,12 @@ run's.
 
 The same marks appear on the **Performance** timeline, where selecting one
 opens its hypothesis, and error patterns name the hypotheses they overlap.
+
+**Handing a hypothesis to a developer.** Anyone who can read the run can **Copy as
+ticket**: the hypothesis in Markdown, with what changed, where, when, its impact and
+evidence, the next steps, links and up to five exemplar traces. Trace IDs are left out
+where the script redacts run evidence. The ticket links the report when the controller
+knows its public address (`APEXLOAD_PUBLIC_URL`).
 
 **Acting on a hypothesis.** Editors can **Re-analyze** (optionally capturing
 evidence afresh, or against the baseline open in **Compare**; **Baseline

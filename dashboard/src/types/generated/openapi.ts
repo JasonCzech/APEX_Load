@@ -8213,6 +8213,7 @@ export interface operations {
               "id"?: string;
               "included_sections"?: Array<string>;
               "label"?: string;
+              "root_cause_detail"?: string;
               "root_cause_hypothesis_limit"?: number;
               "section_order"?: Array<string>;
             }>;
@@ -8356,6 +8357,7 @@ export interface operations {
                 "text"?: string;
                 "title"?: string;
               }>;
+              "decision"?: string;
               "engine"?: string;
               "errors"?: Array<{
                 "change"?: string;
@@ -37498,6 +37500,7 @@ export interface operations {
                 "text": string;
                 "title": string;
               }>;
+              "decision"?: string;
               "engine"?: string;
               "errors"?: Array<{
                 "change": string;
@@ -97398,6 +97401,7 @@ export interface operations {
                 "text": string;
                 "title": string;
               }>;
+              "decision"?: string;
               "engine"?: string;
               "errors"?: Array<{
                 "change": string;
@@ -98339,6 +98343,7 @@ export interface operations {
                 "text": string;
                 "title": string;
               }>;
+              "decision"?: string;
               "engine"?: string;
               "errors"?: Array<{
                 "change": string;
@@ -99119,6 +99124,111 @@ export interface operations {
               "step_ms": number;
             }>;
           };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetRCAHandoff": {
+    parameters: {
+      "path": {
+        "analysis_id": string;
+        "id": string;
+      };
+      "query"?: {
+        "format"?: string;
+        "hypothesis"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "acceptance": string;
+            "analysis_id": string;
+            "confidence": string;
+            "contradicting"?: Array<string>;
+            "disproof"?: string;
+            "evidence": Array<string>;
+            "exemplar_note"?: string;
+            "exemplars": Array<{
+              "at": string;
+              "duration_ms": number;
+              "error_class"?: string;
+              "group"?: string;
+              "links"?: Array<{
+                "text": string;
+                "url": string;
+              }>;
+              "name": string;
+              "status_code"?: number;
+              "success": boolean;
+              "trace_id"?: string;
+            }>;
+            "falsification"?: string;
+            "hypothesis_id": string;
+            "impact": Array<string>;
+            "links": Array<{
+              "text": string;
+              "url": string;
+            }>;
+            "next_steps": Array<string>;
+            "notes"?: Array<string>;
+            "owner"?: string;
+            "rank": number;
+            "report_path": string;
+            "report_url"?: string;
+            "revision": number;
+            "schema": string;
+            "severity"?: string;
+            "test_id": string;
+            "test_name"?: string;
+            "title": string;
+            "validity": string;
+            "what": Array<string>;
+            "when": {
+              "end"?: (string) | null;
+              "onset"?: (string) | null;
+              "onset_uncertainty_ms"?: number;
+            };
+            "where": {
+              "app_build"?: string;
+              "components"?: Array<string>;
+              "device_evidence"?: Array<string>;
+              "devices"?: Array<string>;
+              "path"?: Array<string>;
+              "transactions"?: Array<string>;
+            };
+          };
+          "text/markdown": string;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "401": {
@@ -116265,6 +116375,7 @@ export interface operations {
               "id": string;
               "included_sections": Array<string>;
               "label": string;
+              "root_cause_detail"?: string;
               "root_cause_hypothesis_limit"?: number;
               "section_order"?: Array<string>;
             }>;
@@ -116418,6 +116529,7 @@ export interface operations {
                 "text": string;
                 "title": string;
               }>;
+              "decision"?: string;
               "engine"?: string;
               "errors"?: Array<{
                 "change": string;
@@ -148871,6 +148983,7 @@ export interface operations {
               "id": string;
               "included_sections": Array<string>;
               "label": string;
+              "root_cause_detail"?: string;
               "root_cause_hypothesis_limit"?: number;
               "section_order"?: Array<string>;
             }>;
@@ -275361,6 +275474,9 @@ export interface paths {
   "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques": {
     "get": operations["handleListRCACritiques"];
     "post": operations["handleCreateRCACritique"];
+  };
+  "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff": {
+    "get": operations["handleGetRCAHandoff"];
   };
   "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check": {
     "post": operations["handleCheckRCANarration"];

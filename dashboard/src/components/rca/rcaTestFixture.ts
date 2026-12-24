@@ -119,6 +119,7 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
   return {
     source: 'v2', schema_version: 'apexload.root_cause.v2', analysis_id: 'rca-1', revision: 2, engine: 'apexload.rca.engine.v2+test',
     outcome: 'supported', summary: rcaTestNarrative.headline, narrative: rcaTestNarrative,
+    decision: 'Accept the breach or hold the release while the likely cause is confirmed: the run breached its acceptance criteria. Whether the run is valid is not known.',
     validity: 'unknown', validity_reasons: ['generator_stats_missing'], acceptance: 'breached',
     hypotheses: [
       { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', severity: 'minor', explains: ['Checkout · p95 latency'],

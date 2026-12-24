@@ -1640,15 +1640,15 @@ func buildLightRootCause(d *runArchiveHTMLReportData, loc *time.Location) *light
 	if d == nil || d.RootCause == nil {
 		return nil
 	}
-	view, brief := d.RootCause, reportRootCauseBrief(d.Profile)
+	view := d.RootCause
 	hypotheses := d.RootCauseHypotheses
 	if len(hypotheses) > maxLightHypotheses {
 		hypotheses = hypotheses[:maxLightHypotheses]
 	}
-	out := &lightRootCauseSummary{Facts: lightRootCauseRows(reportRootCauseFacts(view, brief, loc)), Next: append([]string(nil), view.NextActions...)}
+	out := &lightRootCauseSummary{Facts: lightRootCauseRows(reportRootCauseFacts(view, loc)), Next: append([]string(nil), view.NextActions...)}
 	for _, h := range hypotheses {
 		row := lightRootCauseHypothesisRow{
-			Rank: h.Rank, Title: h.Title, Strength: h.Strength(), Rows: lightRootCauseRows(reportHypothesisRows(view, h, brief, loc)),
+			Rank: h.Rank, Title: h.Title, Strength: h.Strength(), Rows: lightRootCauseRows(reportHypothesisRows(view, h, loc)),
 		}
 		if spec, ok := rcaDocumentChartSpec(view, h, loc); ok {
 			row.Chart = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svgPanelChart(spec)))
@@ -1658,7 +1658,7 @@ func buildLightRootCause(d *runArchiveHTMLReportData, loc *time.Location) *light
 	if more := len(d.RootCauseHypotheses) - len(hypotheses); more > 0 {
 		out.Groups = append(out.Groups, reportRootCauseGroup{Items: []reportRootCauseItem{{Text: lightRootCauseMore(more)}}})
 	}
-	for _, group := range reportRootCauseGroups(view, d.RootCauseHypotheses, brief) {
+	for _, group := range reportRootCauseGroups(view, d.RootCauseHypotheses) {
 		limit := min(len(group.Items), maxLightRootCauseItems)
 		if group.Whole {
 			limit = len(group.Items)

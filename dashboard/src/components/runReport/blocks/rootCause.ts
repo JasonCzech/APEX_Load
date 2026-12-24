@@ -135,7 +135,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     (response?.view?.causes ?? []).map(c => [c.title, rcaCauseStatusLabel(c.status), c.reason, c.measure_with?.join(' ') || '']),
     { caption: 'Causes considered' },
   )
-  const notes = [...(narrative ? [narrative.headline] : []), ...(assessment.hypotheses.length ? [rcaRankingSentence(assessment.hypotheses.length)] : []), ...assessment.validity.reasons.map(rcaValidityReasonLabel)]
+  const notes = [...(narrative ? [narrative.headline] : []), ...(response?.view?.decision ? [`Decision needed: ${response.view.decision}`] : []), ...(assessment.hypotheses.length ? [rcaRankingSentence(assessment.hypotheses.length)] : []), ...assessment.validity.reasons.map(rcaValidityReasonLabel)]
   const unfiltered = unfilteredNote(ctx, 'the root-cause analysis')
   if (response?.view?.causes_summary) notes.push(`Causes considered: ${response.view.causes_summary}`)
   if (unfiltered) notes.unshift(unfiltered)

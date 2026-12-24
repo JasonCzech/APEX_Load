@@ -880,6 +880,8 @@ export interface ReportRootCause {
   outcome: string
   // summary is v1's summary or v2's narrative headline.
   summary: string
+  // decision is what a v2 analysis leaves to be decided about the release.
+  decision?: string
   // narrative tells a v2 assessment claim by claim.
   narrative?: RcaNarrative
   confidence?: string

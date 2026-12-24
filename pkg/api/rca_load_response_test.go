@@ -65,7 +65,7 @@ func TestRCACapacityLimitFromArchive(t *testing.T) {
 		t.Fatalf("%q", view.LoadResponse)
 	}
 	var lines []string
-	pdfRootCauseLines(&lines, &view, view.Hypotheses, false, time.UTC)
+	pdfRootCauseLines(&lines, &view, view.Hypotheses, time.UTC)
 	if text := strings.Join(lines, "\n"); !strings.Contains(text, "As the load grew:\n") || !strings.Contains(text, "Capacity limit") {
 		t.Fatal(text)
 	}

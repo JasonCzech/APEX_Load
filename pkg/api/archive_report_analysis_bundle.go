@@ -91,10 +91,14 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 		hypothesisRows := [][]string{}
 		if rc := data.RootCause; rc != nil {
 			for _, h := range data.RootCauseHypotheses {
+				id := h.ID
+				if rc.AnalysisID == "" {
+					id = "" // Nothing to look it up in.
+				}
 				hypothesisRows = append(hypothesisRows, []string{runID, rc.Source, rc.AnalysisID, toInt(rc.Revision), toInt(int64(h.Rank)), h.Title, h.Confidence, h.Severity,
 					strings.Join(h.Explains, "; "), strings.Join(h.Chain, "; "), strings.Join(h.Contradicting, "; "), h.Falsification, strings.Join(h.Path, " > "),
 					reportOptionalUTC(h.Onset), h.onsetUncertaintyCell(), reportOptionalUTC(h.WindowEnd), strings.Join(h.Reasons, "; "),
-					h.ID, h.Detail, h.AddedTime, strings.Join(h.Relation, "; "), strings.Join(h.Competing, "; "), strings.Join(h.Limitations, "; "), strings.Join(h.Evidence, "; "), strings.Join(h.Impact, " "),
+					id, h.Detail, h.AddedTime, strings.Join(h.Relation, "; "), strings.Join(h.Competing, "; "), strings.Join(h.Limitations, "; "), strings.Join(h.Evidence, "; "), strings.Join(h.Impact, " "),
 					h.DisproofStatus, h.Disproof, strings.Join(h.nextStepTexts(), " "), h.Owner})
 			}
 		}

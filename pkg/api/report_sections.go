@@ -226,6 +226,7 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		{"", "analysis_id", view.AnalysisID},
 		{"", "outcome", view.Outcome},
 		{"", "summary", view.Summary},
+		{"", "decision_needed", view.Decision},
 		{"", "confidence", view.Confidence},
 		{"", "validity", view.Validity},
 		{"", "validity_reasons", strings.Join(rcaValidityReasonTexts(view.ValidityReasons), "; ")},
@@ -277,9 +278,6 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		key := fmt.Sprintf("breached_target_%d", i+1)
 		rows = append(rows, [3]string{key, "target", t.Target}, [3]string{key, "status", t.Status}, [3]string{key, "findings", strings.Join(t.Findings, "; ")})
 	}
-	if view.MoreTargets > 0 {
-		rows = append(rows, [3]string{"", "note", fmt.Sprintf("%d more breached targets in the Engineer report.", view.MoreTargets)})
-	}
 	for i, response := range view.LoadResponse {
 		rows = append(rows, [3]string{fmt.Sprintf("load_response_%d", i+1), "text", response})
 	}
@@ -300,9 +298,6 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	for i, e := range view.Errors {
 		key := fmt.Sprintf("error_structure_%d", i+1)
 		rows = append(rows, [3]string{key, "change", e.Change}, [3]string{key, "details", strings.Join(e.Details, "; ")})
-	}
-	if view.MoreChanges > 0 {
-		rows = append(rows, [3]string{"", "note", fmt.Sprintf("%d more changes have their steps or failures in the Engineer report.", view.MoreChanges)})
 	}
 	if b := view.BrowserBaseline; b != nil {
 		rows = append(rows, [3]string{"browser_baseline", "summary", b.Summary})
@@ -951,7 +946,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	add(reportSectionRenderer{ID: "rca", Label: "Root-Cause Analysis",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("rca"))
-			pdfRootCauseLines(lines, d.RootCause, d.RootCauseHypotheses, reportRootCauseBrief(d.Profile), reportTimeLocation(d.Report))
+			pdfRootCauseLines(lines, d.RootCause, d.RootCauseHypotheses, reportTimeLocation(d.Report))
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {

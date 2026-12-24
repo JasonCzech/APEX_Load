@@ -481,6 +481,40 @@ func (s *Server) handleGetRCAWindowLinks(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, out)
 }
 
+var errArchivedExemplarInvalid = errors.New("archived exemplar is invalid")
+
+// forEachArchivedExemplar calls visit for each exemplar of a run, with its place
+// in the archive's file order. The manifest must name an exemplars file.
+func forEachArchivedExemplar(record *storage.RunArchiveRecord, manifest *RunArchiveManifest, visit func(seq int, exemplar ArchiveExemplar)) error {
+	file, _, err := openArchiveArtifactForRead(record.ArchivePath, manifest.ExemplarsFile)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for seq := 0; scanner.Scan(); seq++ {
+		var exemplar ArchiveExemplar
+		if err := json.Unmarshal(scanner.Bytes(), &exemplar); err != nil {
+			return errArchivedExemplarInvalid
+		}
+		visit(seq, exemplar)
+	}
+	return scanner.Err()
+}
+
+// linkExemplar adds the links that open an exemplar's trace in each target.
+func linkExemplar(exemplar ArchiveExemplar, targets []traceLinkTarget) LinkedExemplar {
+	linked := LinkedExemplar{ArchiveExemplar: exemplar, Links: []ExemplarLink{}}
+	values := deeplink.Values{TraceID: exemplar.TraceID, From: exemplar.Timestamp.Add(-exemplarLinkWindow), To: exemplar.Timestamp.Add(exemplarLinkWindow)}
+	for _, t := range targets {
+		if link, err := t.template.Expand(values); err == nil {
+			linked.Links = append(linked.Links, ExemplarLink{Provider: t.provider, ConnectionID: t.connectionID, URL: link})
+		}
+	}
+	return linked
+}
+
 // handleGetRunArchiveExemplars pages through a run's post-run exemplars,
 // optionally for one group, transaction name, population, reason and time
 // window, each with deep links into the run's trace providers. sort is
@@ -542,28 +576,12 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	file, _, err := openArchiveArtifactForRead(record.ArchivePath, manifest.ExemplarsFile)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to read archive exemplars")
-		return
-	}
-	defer file.Close()
 	// Exemplars are read from the archive; links are secondary, so a link
 	// settings failure leaves them unlinked rather than failing the page.
 	targets, err := s.runTraceLinkTargets(test)
 	if err != nil {
 		slog.Warn("exemplar trace links unavailable", "test_id", test.ID, "error", err)
 		out.LinksUnavailable, targets = true, nil
-	}
-	link := func(exemplar ArchiveExemplar) LinkedExemplar {
-		linked := LinkedExemplar{ArchiveExemplar: exemplar, Links: []ExemplarLink{}}
-		values := deeplink.Values{TraceID: exemplar.TraceID, From: exemplar.Timestamp.Add(-exemplarLinkWindow), To: exemplar.Timestamp.Add(exemplarLinkWindow)}
-		for _, t := range targets {
-			if link, err := t.template.Expand(values); err == nil {
-				linked.Links = append(linked.Links, ExemplarLink{Provider: t.provider, ConnectionID: t.connectionID, URL: link})
-			}
-		}
-		return linked
 	}
 	// The default order ranks the whole file but keeps only the page's
 	// offset+limit best, so memory follows the page, not the archive.
@@ -574,43 +592,40 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 		keep = math.MaxInt
 	}
 	top := &exemplarTopK{k: keep}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for seq := 0; scanner.Scan(); seq++ {
-		var exemplar ArchiveExemplar
-		if err := json.Unmarshal(scanner.Bytes(), &exemplar); err != nil {
-			writeError(w, http.StatusInternalServerError, "archived exemplar is invalid")
-			return
-		}
+	err = forEachArchivedExemplar(record, manifest, func(seq int, exemplar ArchiveExemplar) {
 		if len(nameSet) > 0 {
 			if _, ok := nameSet[exemplar.Name]; !ok {
-				continue
+				return
 			}
 		}
 		if group != "" && exemplar.Group != group || population != "" && exemplar.Population != population ||
 			reason != "" && exemplar.Reason != reason ||
 			!scope.matchesTimestamp(exemplar.Timestamp) ||
 			(matcher != nil && !matcher.matchesTimestamp(exemplar.Timestamp.UTC())) {
-			continue
+			return
 		}
 		out.Total++
 		if order == exemplarSortDuration {
 			top.offer(rankedExemplar{ArchiveExemplar: exemplar, seq: seq})
-			continue
+			return
 		}
 		if out.Total <= page.Offset || len(out.Exemplars) >= page.Limit {
-			continue
+			return
 		}
-		out.Exemplars = append(out.Exemplars, link(exemplar))
+		out.Exemplars = append(out.Exemplars, linkExemplar(exemplar, targets))
+	})
+	if errors.Is(err, errArchivedExemplarInvalid) {
+		writeError(w, http.StatusInternalServerError, errArchivedExemplarInvalid.Error())
+		return
 	}
-	if err := scanner.Err(); err != nil {
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read archive exemplars")
 		return
 	}
 	if order == exemplarSortDuration {
 		ranked := top.ranked()
 		for index := page.Offset; index < len(ranked) && len(out.Exemplars) < page.Limit; index++ {
-			out.Exemplars = append(out.Exemplars, link(ranked[index].ArchiveExemplar))
+			out.Exemplars = append(out.Exemplars, linkExemplar(ranked[index].ArchiveExemplar, targets))
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

@@ -725,6 +725,7 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle":                               true,
 	"GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts":                               true,
 	"GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques":                            true,
+	"GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff":                              true,
 	"GET /api/v1/tests/{id}/archive/root-cause/links":                                                       true,
 	"GET /api/v1/tests/{id}/archive/root-cause/v2":                                                          true,
 	"GET /api/v1/tests/{id}/archive/summaries":                                                              true,

@@ -2177,6 +2177,7 @@ returning v1.
 | `GET /api/v1/tests/{id}/archive/root-cause/v2` | Viewer | The latest completed analysis, or `{"state":"none"}` |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle` | Viewer | `apexload.rca_bundle.v2`: the assessment (with its coverage and limitations), the evidence excerpts its reference IDs name and the evidence revision's inventory, at most 256 KiB (`truncated` when something was cut) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts); 404 when it has none, 409 until the analysis completes |
+| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff?hypothesis=&format=markdown\|json` | Viewer | One hypothesis (the leading one unless named) as a ticket, in Markdown or as `apexload.rca_handoff.v1` JSON (see Tickets below); 404 without such a hypothesis, 409 until the analysis completes |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check` | Viewer | Whether a narrative `{narrative}` stays within the analysis's bundle (see Agents and critiques) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Viewer | The analysis's critiques, oldest first |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Editor | 201 with the stored critique; 422 with the check when the narrative fails it |
@@ -2433,10 +2434,12 @@ returning v1.
   out of every format: the verdict on each signature for each symptom, the
   individual sources behind a coverage row (its detail counts them) and what
   the server's summaries already state. Analysis and hypothesis IDs are in
-  tables only. The Executive profile shows one hypothesis and only counts
-  the causes in every format, and
-  its documents omit coverage gaps, the narrative's `missing` claims and storage
-  locators. Light HTML shows at
+  tables only. The Executive profile (`root_cause_detail: decision`) says in every
+  format the headline, the decision needed, the run's validity and acceptance, how
+  many causes were considered, and the leading hypothesis's title, confidence,
+  impact and chart; no evidence, locator, identifier or z-score is in it. The view
+  is cut before it is rendered (`pkg/api/rca_audience.go`), so no format has to
+  know of it. Light HTML shows at
   most six hypotheses and twelve lines a list, and says how many more there
   are. Device log lines and screens are never exported: they are for editors
   and expire. It
@@ -2450,6 +2453,24 @@ returning v1.
   rank (`rca.top_hypotheses` keeps the rank). The brief and the findings have
   nothing between major and a blocker, so there a critical impact is major, and
   the text says critical.
+- **Decision needed.** `decision` on the view says what the run leaves to be
+  decided, from its validity, its acceptance and the leading hypothesis's impact
+  and confidence: repeat an invalid run, accept a breach or hold the release (hold
+  it, when the impact is critical), look into a large change that broke no
+  criterion, or judge a run without criteria. Every format, the panel and the
+  page's report block print it. v1 has none.
+- **Tickets.** `pkg/api/rca_handoff.go` writes one hypothesis for the people who can
+  fix it: what changed, where (transactions, path, components, devices and the app
+  build they opened), when, the impact, the evidence, the next steps and links. Any
+  viewer can copy it from the panel (**Copy as ticket**). It adds up to five
+  exemplar traces of the transaction that changed, or of its actions, from while it
+  was changed: errors first, then the slowest. It says why there are none: nothing
+  was captured, or the archive is gone while the analysis remains. A ticket leaves
+  the run's access control, so the trace IDs and trace links of a group whose
+  script redacts run evidence, or is no longer known, are left out, and device logs
+  are only counted. Names of the system under test are escaped for Markdown. The
+  report link needs `APEXLOAD_PUBLIC_URL`; without it the ticket gives the report's
+  path and says so. It is made on each read and not stored.
 - **Wording.** Titles and texts are written once, in Go: a signature's title
   in its definition (outside the fingerprint, so rewording one is no new
   signature set), the rest beside `reportRootCauseFromV2`. `cmd/rcacatalog`,

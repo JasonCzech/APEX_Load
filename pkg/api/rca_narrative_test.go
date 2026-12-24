@@ -255,15 +255,12 @@ func TestRCANarrativeTimesFollowTheReportZone(t *testing.T) {
 		t.Skip(err)
 	}
 	view := reportRootCauseFromV2(narrativeTestAssessment(rca.ConfidenceHigh), nil)
-	facts := fmt.Sprint(reportRootCauseFacts(&view, false, location))
+	facts := fmt.Sprint(reportRootCauseFacts(&view, location))
 	if !strings.Contains(facts, "Oct 5, 2026, 7:03:20 AM CDT ± 10 s and had recovered by Oct 5, 2026, 7:06:20 AM CDT") || strings.Contains(facts, "UTC") {
 		t.Errorf("%s", facts)
 	}
 	if !strings.Contains(view.Narrative.Claims[1].Text, "12:03:20 PM UTC") {
 		t.Errorf("%+v", view.Narrative.Claims[1])
-	}
-	if brief := fmt.Sprint(reportRootCauseFacts(&view, true, location)); strings.Contains(brief, "What is missing") || !strings.Contains(brief, "How sure") {
-		t.Errorf("brief: %s", brief)
 	}
 }
 

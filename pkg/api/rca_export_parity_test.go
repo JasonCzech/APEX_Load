@@ -41,6 +41,7 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"engine":                            nil,
 	"outcome":                           nil,
 	"summary":                           nil,
+	"decision":                          nil,
 	"narrative.version":                 {rcaExportFormats, "how the narrative is told; the source names the analysis"},
 	"narrative.template":                {rcaExportFormats, "the outcome says it"},
 	"narrative.headline":                {rcaExportFormats, "the summary, which is the same sentence"},
@@ -115,21 +116,19 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"causes.measure_with":             nil,
 	"contributions.change":            nil,
 	"contributions.steps":             nil,
-	"contributions.hypotheses":        {rcaExportFormats, "only chooses what a short profile shows"},
+	"contributions.hypotheses":        {rcaExportFormats, "only chooses what a hand-off of one hypothesis holds"},
 	"attributions.change":             nil,
 	"attributions.lines":              nil,
-	"attributions.hypotheses":         {rcaExportFormats, "only chooses what a short profile shows"},
+	"attributions.hypotheses":         {rcaExportFormats, "only chooses what a hand-off of one hypothesis holds"},
 	"errors.change":                   nil,
 	"errors.details":                  nil,
-	"errors.hypotheses":               {rcaExportFormats, "only chooses what a short profile shows"},
+	"errors.hypotheses":               {rcaExportFormats, "only chooses what a hand-off of one hypothesis holds"},
 	"targets.target":                  nil,
 	"targets.status":                  nil,
 	"targets.findings":                nil,
 	"load_response":                   nil,
 	"baseline_selection":              nil,
 	"changes":                         nil,
-	"MoreTargets":                     nil,
-	"MoreChanges":                     nil,
 	"considered.symptom":              {rcaExportFormats, "every signature for every symptom runs to hundreds of lines; the page lists them"},
 	"considered.causes.title":         {rcaExportFormats, "as considered.symptom"},
 	"considered.causes.verdict":       {rcaExportFormats, "as considered.symptom"},
@@ -340,23 +339,34 @@ func TestRootCauseExportParity(t *testing.T) {
 	}
 }
 
-// TestRootCauseExecutiveLimitInEveryFormat: a short profile shows its one
-// hypothesis and how many more there are, and where nothing is stored.
-func TestRootCauseExecutiveLimitInEveryFormat(t *testing.T) {
-	view, _ := rcaMarkedView(t)
-	first := view.Hypotheses[0]
-	first.Rank, first.Title, first.Evidence = 1, "Leading cause", []string{"stored/locator"}
-	second := first
+// rcaExecutiveFields are what the decision detail keeps of the model, beside the
+// charts it draws.
+var rcaExecutiveFields = []string{"summary", "decision", "confidence", "validity", "validity_reasons", "acceptance", "causes_summary", "notes",
+	"hypotheses.rank", "hypotheses.title", "hypotheses.confidence", "hypotheses.severity", "hypotheses.impact"}
+
+// TestRootCauseExecutiveDetailInEveryFormat: an executive report shows one
+// hypothesis, how many more there are and what has to be decided, and no
+// locator, identifier or evidence.
+func TestRootCauseExecutiveDetailInEveryFormat(t *testing.T) {
+	view, marks := rcaMarkedView(t)
+	second := view.Hypotheses[0]
 	second.Rank, second.Title = 2, "Second cause"
-	view.Hypotheses = []ReportRootCauseHypothesis{first, second}
+	view.Hypotheses = append(view.Hypotheses, second)
 	report := consistencyMatrixReport()
 	report.RootCauseView = view
 	for format, text := range rcaExportTexts(t, report, "executive") {
-		if !strings.Contains(text, "Leading cause") || strings.Contains(text, "Second cause") || !strings.Contains(text, "1 more ranked in the Engineer report") {
+		if strings.Contains(text, "Second cause") || !strings.Contains(text, "1 more ranked in the Engineer report") {
 			t.Errorf("%s does not keep to one hypothesis", format)
 		}
-		if slices.Contains(rcaDocuments, format) && strings.Contains(text, "stored/locator") {
-			t.Errorf("%s prints where the evidence is stored", format)
+		for path, texts := range marks {
+			// A number or a flag may stand for something else.
+			if len(texts) == 0 || !strings.HasPrefix(texts[0], "Mark") && path != "hypotheses.onset" && path != "completed_at" {
+				continue
+			}
+			said, kept := slices.ContainsFunc(texts, func(mark string) bool { return strings.Contains(text, mark) }), slices.Contains(rcaExecutiveFields, path)
+			if said != kept && !strings.HasPrefix(path, "Charts.") {
+				t.Errorf("%s: in the executive %s = %t, want %t", path, format, said, kept)
+			}
 		}
 	}
 }

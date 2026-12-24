@@ -2931,6 +2931,9 @@ export interface RunArchiveReportProfile {
   // root_cause_hypothesis_limit caps the generated hypotheses the rca
   // section shows; absent shows them all.
   root_cause_hypothesis_limit?: number
+  // root_cause_detail is how much that section says: 'decision' for the
+  // headline, the decision needed and each cause's confidence and impact.
+  root_cause_detail?: string
 }
 
 export interface ReportProfilesResponse {

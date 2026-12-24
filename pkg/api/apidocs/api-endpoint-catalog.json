@@ -8006,6 +8006,16 @@
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff",
+      "operationId": "handleGetRCAHandoff",
+      "summary": "Get RCA Handoff",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check",
       "operationId": "handleCheckRCANarration",

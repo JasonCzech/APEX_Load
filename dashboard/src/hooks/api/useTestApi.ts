@@ -856,6 +856,16 @@ export function useTestApi() {
     [],
   )
 
+  // getRootCauseHandoff is one hypothesis as a ticket, in Markdown.
+  const getRootCauseHandoff = useCallback(async (id: string, analysisId: string, hypothesis: string): Promise<string> => {
+    const response = await apiFetch(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/handoff${buildQuery({ hypothesis, format: 'markdown' })}`)
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null)
+      throw new Error(typeof payload?.error === 'string' ? payload.error : response.statusText || 'The ticket could not be read')
+    }
+    return response.text()
+  }, [])
+
   // getRootCauseWindowLinks opens one time window of a run in each of its
   // trace providers that has a window link template.
   const getRootCauseWindowLinks = useCallback(
@@ -1157,6 +1167,7 @@ export function useTestApi() {
       getTestArchiveIterationWaterfall,
       getRootCauseCritiques,
       getRootCauseCharts,
+      getRootCauseHandoff,
       getRootCauseWindowLinks,
       listTestNotes,
       createTestNote,
@@ -1269,6 +1280,7 @@ export function useTestApi() {
       getTestArchiveIterationWaterfall,
       getRootCauseCritiques,
       getRootCauseCharts,
+      getRootCauseHandoff,
       getRootCauseWindowLinks,
       listTestNotes,
       createTestNote,

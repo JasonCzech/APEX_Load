@@ -1088,8 +1088,10 @@ func buildRunArchiveReportProfiles() []RunArchiveReportProfile {
 			// folds completeness + change attribution into one compact confidence block.
 			IncludedSections: []string{"baseline_comparison", "verdict", "executive_overview", "graphs", "dashboard_panels", "sla_rollup", "telemetry_acceptance", "release_trend", "risk_summary", "rca", "run_context", "recommendations", "signoff"},
 			SectionOrder:     []string{"baseline_comparison", "verdict", "executive_overview", "graphs", "dashboard_panels", "sla_rollup", "telemetry_acceptance", "release_trend", "risk_summary", "rca", "run_context", "recommendations", "signoff"},
-			// The executive report states the leading hypothesis only.
+			// The executive report states the leading hypothesis only, and what
+			// has to be decided.
 			RootCauseHypothesisLimit: 1,
+			RootCauseDetail:          reportRootCauseDecision,
 		},
 		{
 			ID:               "engineer",

@@ -44,6 +44,9 @@ type ReportRootCause struct {
 	Outcome string `json:"outcome"`
 	// Summary is v1's summary or v2's narrative headline.
 	Summary string `json:"summary"`
+	// Decision is what the run leaves to be decided about the release, from its
+	// validity, its acceptance and the leading hypothesis's impact; v1 has none.
+	Decision string `json:"decision,omitempty"`
 	// Narrative tells a v2 assessment claim by claim; v1 has none.
 	Narrative *RCANarrative `json:"narrative,omitempty"`
 	// Confidence is v1's overall confidence; v2 states it per hypothesis.
@@ -79,10 +82,6 @@ type ReportRootCause struct {
 	// Changes say what differs in how the run and its baseline were set up,
 	// the likeliest cause first: settings by name alone, and no commit.
 	Changes []string `json:"changes,omitempty"`
-	// MoreTargets is how many of them a profile left to the Engineer report.
-	MoreTargets int `json:"-"`
-	// MoreChanges is how many of both a profile left to the Engineer report.
-	MoreChanges int `json:"-"`
 	// CausesSummary counts what became of every known cause, or says why the
 	// analysis does not tell.
 	CausesSummary string `json:"causes_summary,omitempty"`
@@ -1117,6 +1116,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		view.Unexplained = append(view.Unexplained, label(id))
 	}
 	view.Unexplained = rcaCollapseLabels(view.Unexplained)
+	view.Decision = rcaDecision(a, view.Hypotheses, view.Unexplained)
 	ranks := reportHypothesesOf(a.Hypotheses)
 	view.Contributions, view.Errors = reportStepContributions(a.Anomalies, ranks), reportErrorStructure(a.Anomalies, ranks)
 	view.Attributions = reportAttributions(a, anomalies, ranks)
@@ -1178,64 +1178,6 @@ func reportRootCauseFromV1(summary RunRootCauseSummary) ReportRootCause {
 		})
 	}
 	return view
-}
-
-// reportRootCauseHypotheses is what a profile shows of the hypotheses.
-func reportRootCauseHypotheses(view *ReportRootCause, profile RunArchiveReportProfile) []ReportRootCauseHypothesis {
-	if view == nil {
-		return nil
-	}
-	if limit := profile.RootCauseHypothesisLimit; limit > 0 && len(view.Hypotheses) > limit {
-		return view.Hypotheses[:limit]
-	}
-	return view.Hypotheses
-}
-
-// reportProfileChanges bounds the steps and the failures a profile that limits
-// its hypotheses shows.
-const reportProfileChanges = 3
-
-// reportRootCauseForProfile is the root cause a profile shows. One that limits
-// its hypotheses shows the steps and failures behind the changes those
-// explain, or behind the first changes when nothing explains any.
-func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportProfile) *ReportRootCause {
-	if view == nil || profile.RootCauseHypothesisLimit <= 0 {
-		return view
-	}
-	shown := map[int]bool{}
-	for _, h := range reportRootCauseHypotheses(view, profile) {
-		shown[h.Rank] = true
-	}
-	explained := func(ranks []int) bool {
-		return len(shown) == 0 || slices.ContainsFunc(ranks, func(rank int) bool { return shown[rank] })
-	}
-	out := *view
-	// The summary counts the causes.
-	out.Contributions, out.Attributions, out.Errors, out.Causes = nil, nil, nil, nil
-	for _, a := range view.Attributions {
-		if explained(a.Hypotheses) && len(out.Attributions) < reportProfileChanges {
-			out.Attributions = append(out.Attributions, a)
-		}
-	}
-	for _, c := range view.Contributions {
-		if explained(c.Hypotheses) && len(out.Contributions) < reportProfileChanges {
-			out.Contributions = append(out.Contributions, c)
-		}
-	}
-	for _, e := range view.Errors {
-		if explained(e.Hypotheses) && len(out.Errors) < reportProfileChanges {
-			out.Errors = append(out.Errors, e)
-		}
-	}
-	out.Faults = view.Faults[:min(len(view.Faults), reportProfileChanges)]
-	out.Unexplained = view.Unexplained[:min(len(view.Unexplained), reportProfileChanges)]
-	out.LoadResponse = view.LoadResponse[:min(len(view.LoadResponse), reportProfileChanges)]
-	out.Changes = view.Changes[:min(len(view.Changes), reportProfileChanges)]
-	if len(view.Targets) > reportProfileChanges {
-		out.Targets, out.MoreTargets = view.Targets[:reportProfileChanges], len(view.Targets)-reportProfileChanges
-	}
-	out.MoreChanges = len(view.Contributions) + len(view.Attributions) + len(view.Errors) - len(out.Contributions) - len(out.Attributions) - len(out.Errors)
-	return &out
 }
 
 // rcaConfidenceSymptom is the symptom a hypothesis's confidence is for. An

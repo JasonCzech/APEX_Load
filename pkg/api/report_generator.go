@@ -353,6 +353,7 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 		v1 := reportRootCauseFromV1(buildRunRootCauseSummary(testID, report))
 		rootCause = &v1
 	}
+	rootCause = reportRootCauseForProfile(rootCause, profile)
 
 	return runArchiveHTMLReportData{
 		GeneratedAt:                       reportGeneratedAt(),
@@ -365,7 +366,7 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 		Verdict:                           verdict,
 		EvidenceGaps:                      reportPresentationEvidenceGaps(report, profile.ID, annotations, verdict),
 		Findings:                          findings,
-		RootCause:                         reportRootCauseForProfile(rootCause, profile),
+		RootCause:                         rootCause,
 		RootCauseHypotheses:               reportRootCauseHypotheses(rootCause, profile),
 		SLARows:                           buildSLAComplianceRows(report),
 		TransactionResponseTimeSLAResults: append([]TransactionResponseTimeSLAResult(nil), report.TransactionResponseTimeSLAResults...),

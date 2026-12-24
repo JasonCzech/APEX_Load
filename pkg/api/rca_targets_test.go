@@ -305,9 +305,6 @@ func TestRCATargetsInReportsAndTrim(t *testing.T) {
 	if len(view.Targets) != 8 || view.Targets[0].Target != "T7: tps ≥ 5/s" || view.Targets[0].Status != rca.TargetFail {
 		t.Fatalf("%+v", view.Targets)
 	}
-	if brief := reportRootCauseForProfile(&view, RunArchiveReportProfile{RootCauseHypothesisLimit: 1}); len(brief.Targets) != reportProfileChanges || brief.MoreTargets != 5 {
-		t.Errorf("%+v", brief)
-	}
 	a.Anomalies = []rca.Anomaly{{ID: "x", Targets: make([]rca.Target, 4)}}
 	stored := a.Anomalies
 	trimRCAAssessment(a, func() bool { return len(a.StateSymptoms) <= rcaTrimKeptTargets && len(a.Anomalies[0].Targets) <= 1 })

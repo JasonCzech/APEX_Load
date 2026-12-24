@@ -22553,6 +22553,8 @@ paths:
                               type: string
                           label:
                             type: string
+                          root_cause_detail:
+                            type: string
                           root_cause_hypothesis_limit:
                             type: integer
                             format: int64
@@ -22948,6 +22950,8 @@ paths:
                                 type: string
                               title:
                                 type: string
+                        decision:
+                          type: string
                         engine:
                           type: string
                         errors:
@@ -207707,6 +207711,8 @@ paths:
                           items:
                             type: string
                         label:
+                          type: string
+                        root_cause_detail:
                           type: string
                         root_cause_hypothesis_limit:
                           type: integer
@@ -586919,6 +586925,8 @@ paths:
                             type: string
                         label:
                           type: string
+                        root_cause_detail:
+                          type: string
                         root_cause_hypothesis_limit:
                           type: integer
                           format: int64
@@ -587397,6 +587405,8 @@ paths:
                             - suggestions
                             - text
                             - title
+                      decision:
+                        type: string
                       engine:
                         type: string
                       errors:
@@ -593004,6 +593014,8 @@ paths:
                             - suggestions
                             - text
                             - title
+                      decision:
+                        type: string
                       engine:
                         type: string
                       errors:
@@ -598146,6 +598158,8 @@ paths:
                             - suggestions
                             - text
                             - title
+                      decision:
+                        type: string
                       engine:
                         type: string
                       errors:
@@ -598742,6 +598756,259 @@ paths:
       tags:
         - Tests
       x-handler: handleCreateRCACritique
+  /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff:
+    get:
+      summary: Get RCA Handoff
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleGetRCAHandoff
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  acceptance:
+                    type: string
+                  analysis_id:
+                    type: string
+                  confidence:
+                    type: string
+                  contradicting:
+                    type: array
+                    items:
+                      type: string
+                  disproof:
+                    type: string
+                  evidence:
+                    type: array
+                    items:
+                      type: string
+                  exemplar_note:
+                    type: string
+                  exemplars:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        at:
+                          type: string
+                          format: date-time
+                        duration_ms:
+                          type: number
+                          format: double
+                        error_class:
+                          type: string
+                        group:
+                          type: string
+                        links:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              text:
+                                type: string
+                              url:
+                                type: string
+                            required:
+                              - text
+                              - url
+                        name:
+                          type: string
+                        status_code:
+                          type: integer
+                          format: int64
+                        success:
+                          type: boolean
+                        trace_id:
+                          type: string
+                      required:
+                        - at
+                        - duration_ms
+                        - name
+                        - success
+                  falsification:
+                    type: string
+                  hypothesis_id:
+                    type: string
+                  impact:
+                    type: array
+                    items:
+                      type: string
+                  links:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        text:
+                          type: string
+                        url:
+                          type: string
+                      required:
+                        - text
+                        - url
+                  next_steps:
+                    type: array
+                    items:
+                      type: string
+                  notes:
+                    type: array
+                    items:
+                      type: string
+                  owner:
+                    type: string
+                  rank:
+                    type: integer
+                    format: int64
+                  report_path:
+                    type: string
+                  report_url:
+                    type: string
+                  revision:
+                    type: integer
+                    format: int64
+                  schema:
+                    type: string
+                  severity:
+                    type: string
+                  test_id:
+                    type: string
+                  test_name:
+                    type: string
+                  title:
+                    type: string
+                  validity:
+                    type: string
+                  what:
+                    type: array
+                    items:
+                      type: string
+                  when:
+                    type: object
+                    properties:
+                      end:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      onset:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      onset_uncertainty_ms:
+                        type: integer
+                        format: int64
+                  where:
+                    type: object
+                    properties:
+                      app_build:
+                        type: string
+                      components:
+                        type: array
+                        items:
+                          type: string
+                      device_evidence:
+                        type: array
+                        items:
+                          type: string
+                      devices:
+                        type: array
+                        items:
+                          type: string
+                      path:
+                        type: array
+                        items:
+                          type: string
+                      transactions:
+                        type: array
+                        items:
+                          type: string
+                required:
+                  - acceptance
+                  - analysis_id
+                  - confidence
+                  - evidence
+                  - exemplars
+                  - hypothesis_id
+                  - impact
+                  - links
+                  - next_steps
+                  - rank
+                  - report_path
+                  - revision
+                  - schema
+                  - test_id
+                  - title
+                  - validity
+                  - what
+                  - when
+                  - where
+            text/markdown:
+              schema:
+                type: string
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: analysis_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: hypothesis
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleGetRCAHandoff
   /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check:
     post:
       summary: Check RCA Narration
@@ -601718,6 +601985,8 @@ paths:
                             - suggestions
                             - text
                             - title
+                      decision:
+                        type: string
                       engine:
                         type: string
                       errors:

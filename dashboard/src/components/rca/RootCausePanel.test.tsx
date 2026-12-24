@@ -13,7 +13,7 @@ import { rcaTestCharts, rcaTestImpact, rcaTestMappingCandidates, rcaTestReportVi
 import type { RcaHypothesisActions } from './RootCausePanel'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
 
-const mocks = vi.hoisted(() => ({ mappings: { candidates: vi.fn(), list: vi.fn(async () => []), create: vi.fn(), analyzeAgain: vi.fn() }, api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn(), getRootCauseCharts: vi.fn() } }))
+const mocks = vi.hoisted(() => ({ mappings: { candidates: vi.fn(), list: vi.fn(async () => []), create: vi.fn(), analyzeAgain: vi.fn() }, api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn(), getRootCauseCharts: vi.fn(), getRootCauseHandoff: vi.fn() } }))
 vi.mock('../../hooks/api/rcaMappingsApi', () => ({ rcaMappingsApi: mocks.mappings }))
 vi.mock('../../hooks/useApi', () => ({ useApi: () => mocks.api }))
 
@@ -69,6 +69,25 @@ describe('RootCausePanel', () => {
     })
   }
   const button = (name: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent === name)
+
+  it('copies a hypothesis as a ticket, for a viewer too', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    try {
+      mocks.api.getRootCauseHandoff.mockReset().mockResolvedValueOnce('# Resource pressure').mockRejectedValueOnce(new Error('hypothesis not found'))
+      await render(model(rcaTestResponse({ view: rcaTestReportView() })), {}, false)
+      expect(container.textContent).toContain(`Decision needed: ${rcaTestReportView().decision}`)
+      expect(button('Record as finding')).toBeUndefined()
+      await act(async () => button('Copy as ticket')!.click())
+      expect(mocks.api.getRootCauseHandoff).toHaveBeenCalledWith('run-1', 'rca-1', 'hypothesis-cpu')
+      expect(writeText).toHaveBeenCalledWith('# Resource pressure')
+      expect(container.querySelector('.rca-hypothesis-actions [role="status"]')?.textContent).toBe('Copied as a ticket, in Markdown.')
+      await act(async () => button('Copy as ticket')!.click())
+      expect(container.querySelector('.rca-hypothesis-actions [role="alert"]')?.textContent).toBe('hypothesis not found')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('draws the cause against the symptom of the hypothesis in focus', async () => {
     const charts = rcaTestCharts()
@@ -559,7 +578,7 @@ describe('RootCausePanel', () => {
     expect(button('Copy analysis link')).toBeDefined()
     // Viewers get none of them.
     await render(model(rcaTestResponse()))
-    expect(container.querySelector('.rca-hypothesis-actions')).toBeNull()
+    expect(Array.from(container.querySelectorAll('.rca-hypothesis-actions button')).every(b => b.textContent === 'Copy as ticket')).toBe(true)
   })
 
   it('opens the hypothesis span in the run\'s trace providers', async () => {

@@ -97,6 +97,7 @@ describe('root cause block', () => {
       ['Resource pressure', 'Supported', 'Hypothesis #1 (medium confidence)', ''],
       ['Database wait', 'Not measured', 'Nothing measured database waits', ''],
     ])
+    expect(snapshot.notes).toContain(`Decision needed: ${rcaTestReportView().decision}`)
     expect(snapshot.notes).toContain(`Causes considered: ${rcaTestReportView().causes_summary}`)
   })
 
