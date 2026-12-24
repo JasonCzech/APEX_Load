@@ -26,20 +26,20 @@ const (
 )
 
 // relateAppBuilds compares two records by the first of these that both hold:
-// the app, the file, then the version and build. A device cloud's reference
-// names one upload, so the same one is the same build, and another may be too.
+// the file, the app, then the version and build. A device cloud's reference
+// names one upload, so the same one is the same build, and another may be too:
+// a version alone does not say that two uploads are one build, for nightly
+// builds keep theirs.
 func relateAppBuilds(a, b RunArchiveDeviceApp) appBuildRelation {
+	uploads := a.Ref != b.Ref && (deviceprovider.IsProviderAppRef(a.Ref) || deviceprovider.IsProviderAppRef(b.Ref))
 	switch {
-	case a.AppID != "" && b.AppID != "" && a.AppID != b.AppID:
-		return appBuildDiffers
-	case a.SHA256 != "" && b.SHA256 != "":
-		if a.SHA256 == b.SHA256 {
-			return appBuildSame
-		}
+	case a.SHA256 != "" && a.SHA256 == b.SHA256:
+		return appBuildSame
+	case a.AppID != "" && b.AppID != "" && a.AppID != b.AppID, a.SHA256 != "" && b.SHA256 != "":
 		return appBuildDiffers
 	case differentAppBuild(a, b):
 		return appBuildDiffers
-	case a.Version != "" && a.Version == b.Version, a.Build != "" && a.Build == b.Build,
+	case a.Build != "" && a.Build == b.Build, a.Version != "" && a.Version == b.Version && !uploads,
 		a.Ref == b.Ref && deviceprovider.IsProviderAppRef(a.Ref):
 		return appBuildSame
 	}
@@ -173,7 +173,8 @@ type appPair struct {
 
 // joinAppsByID pairs the apps of two runs of a group by id. Those only one of
 // them opened are one pair, for one took the other's place; and where a record
-// has no id, all are.
+// has no id, all are. Records of one file are of one app, whatever package was in
+// front as its session opened: the ID most sessions gave names it.
 func joinAppsByID(before, after []RunArchiveDeviceApp) []appPair {
 	has := func(apps []RunArchiveDeviceApp, id string) bool {
 		return slices.ContainsFunc(apps, func(app RunArchiveDeviceApp) bool { return app.AppID == id })
@@ -181,6 +182,7 @@ func joinAppsByID(before, after []RunArchiveDeviceApp) []appPair {
 	if has(before, "") || has(after, "") {
 		return []appPair{{before: before, after: after}}
 	}
+	before, after = oneAppPerFile(before, after)
 	byID, rest := map[string]*appPair{}, appPair{}
 	for i, apps := range [][]RunArchiveDeviceApp{before, after} {
 		for _, app := range apps {
@@ -206,6 +208,33 @@ func joinAppsByID(before, after []RunArchiveDeviceApp) []appPair {
 		out = append(out, rest)
 	}
 	return out
+}
+
+// oneAppPerFile gives the records of one file one app ID.
+func oneAppPerFile(before, after []RunArchiveDeviceApp) (_, _ []RunArchiveDeviceApp) {
+	sessions := map[string]map[string]int{}
+	for _, app := range slices.Concat(before, after) {
+		if app.SHA256 == "" {
+			continue
+		}
+		if sessions[app.SHA256] == nil {
+			sessions[app.SHA256] = map[string]int{}
+		}
+		sessions[app.SHA256][app.AppID] += app.Sessions
+	}
+	rename := func(apps []RunArchiveDeviceApp) []RunArchiveDeviceApp {
+		apps = slices.Clone(apps)
+		for i := range apps {
+			ids := sessions[apps[i].SHA256]
+			for _, id := range slices.Sorted(maps.Keys(ids)) {
+				if have := apps[i].AppID; ids[id] > ids[have] || ids[id] == ids[have] && id < have {
+					apps[i].AppID = id
+				}
+			}
+		}
+		return apps
+	}
+	return rename(before), rename(after)
 }
 
 // openedAppText names the builds of apps, or says they are not known.
@@ -262,51 +291,112 @@ func namedApps(apps []RunArchiveDeviceApp, name func(RunArchiveDeviceApp) string
 	return namedSome(slices.Compact(names))
 }
 
-// deviceKinds is which kind each device a run drove is, by label, and the
-// labels each group drove. A device whose model, platform or version is not
-// known has the kind "".
+// deviceKinds is which kind of device each session of a run drove. What a session
+// first said of its device and what a device cloud said later are of one device: a
+// known model stands for the time it was not, under each label it had.
 type deviceKinds struct {
-	cohorts map[string]string
-	groups  map[string]map[string]bool
+	sessions map[kindSession]*deviceKind
+	tags     map[string]bool
+}
+
+// kindSession names a session by its server's own ID, or where a record has none
+// by its device's label.
+type kindSession struct {
+	group string
+	vuser int
+	of    string
+}
+
+// deviceKind is a session's device. Its cohort is "" when its model, platform or
+// version is not known.
+type deviceKind struct {
+	cohort string
+	labels []string
 }
 
 func newDeviceKinds(summaries []IntervalSummaryRecord) *deviceKinds {
-	k := &deviceKinds{cohorts: map[string]string{}, groups: map[string]map[string]bool{}}
+	k := &deviceKinds{sessions: map[kindSession]*deviceKind{}, tags: map[string]bool{}}
 	for _, summary := range summaries {
 		if summary.Device == nil {
 			continue
 		}
 		for _, session := range summary.Device.Sessions {
-			k.add(session.Group, deviceRecordFields(session.Record))
+			k.add(session.Group, session.VUserID, deviceRecordFields(session.Record))
 		}
 	}
 	return k
 }
 
 // add reads the session record a row or a summary carried.
-func (k *deviceKinds) add(group string, evidence any) {
+func (k *deviceKinds) add(group string, vuser int, evidence any) {
 	record, ok := deviceprovider.RecordFromEvidence(evidence)
 	if !ok {
 		return
 	}
 	label := protocol.DeviceSummaryLabel(record.DeviceLabel)
-	if _, seen := k.cohorts[label]; !seen && len(k.cohorts) >= maxDeviceSessionAttempts {
-		return
+	key := kindSession{group, vuser, record.ProviderRef}
+	if record.ProviderRef == "" {
+		key.of = "label:" + label
 	}
-	k.cohorts[label] = firstNonEmpty(rca.DeviceCohort(record.Platform, record.PlatformVersion, record.Model), k.cohorts[label])
-	if k.groups[group] == nil {
-		k.groups[group] = map[string]bool{}
+	kind := k.sessions[key]
+	if kind == nil {
+		if len(k.sessions) >= maxDeviceSessionAttempts {
+			return
+		}
+		kind = &deviceKind{}
+		k.sessions[key] = kind
 	}
-	k.groups[group][label] = true
+	kind.cohort = firstNonEmpty(rca.DeviceCohort(record.Platform, record.PlatformVersion, record.Model), kind.cohort)
+	if !slices.Contains(kind.labels, label) {
+		kind.labels = append(kind.labels, label)
+	}
+	if record.DeviceTag != "" {
+		k.tags[label] = true
+	}
+}
+
+// tagged reports whether a label holds what tells one device from another of its
+// kind.
+func (k *deviceKinds) tagged(label string) bool { return k.tags[label] }
+
+// byLabel is what each device label is compared by. A label of sessions on
+// several kinds of device is of none.
+func (k *deviceKinds) byLabel() map[string]rca.DeviceKind {
+	cohorts, groups := map[string]map[string]bool{}, map[string]map[string]bool{}
+	for key, kind := range k.sessions {
+		for _, label := range kind.labels {
+			if groups[label] == nil {
+				groups[label], cohorts[label] = map[string]bool{}, map[string]bool{}
+			}
+			groups[label][key.group] = true
+			if kind.cohort != "" {
+				cohorts[label][kind.cohort] = true
+			}
+		}
+	}
+	out := make(map[string]rca.DeviceKind, len(groups))
+	for label, of := range groups {
+		kind := rca.DeviceKind{Groups: strings.Join(slices.Sorted(maps.Keys(of)), "\n")}
+		if len(cohorts[label]) == 1 {
+			for cohort := range cohorts[label] {
+				kind.Cohort = cohort
+			}
+		}
+		out[label] = kind
+	}
+	return out
 }
 
 // ofGroup lists the kinds of device a group drove, and those of no known kind by
 // their label; known is false when there are any.
 func (k *deviceKinds) ofGroup(group string) (kinds []string, known bool) {
 	known = true
-	for label := range k.groups[group] {
-		known = known && k.cohorts[label] != ""
-		kinds = append(kinds, firstNonEmpty(k.cohorts[label], label))
+	for key, kind := range k.sessions {
+		if key.group != group {
+			continue
+		}
+		known = known && kind.cohort != ""
+		kinds = append(kinds, firstNonEmpty(kind.cohort, kind.labels[len(kind.labels)-1]))
 	}
 	slices.Sort(kinds)
 	return slices.Compact(kinds), known
@@ -347,13 +437,13 @@ func deviceMixChanges(current, baseline *deviceKinds, groups []string) []rca.Run
 // that cannot be.
 func matchDeviceBaseline(input *rca.AnalysisInput, ran, had *deviceKinds) []rca.Limitation {
 	base := input.Detection.Baseline
-	added, matched, unmatched := rca.MatchDeviceCohorts(input.Detection.Series, ran.cohorts, base.Series, had.cohorts)
-	base.Series = append(base.Series, added...)
+	var matched, unmatched []string
+	base.Series, matched, unmatched = rca.MatchDeviceCohorts(input.Detection.Series, ran.byLabel(), base.Series, had.byLabel())
 	if i := slices.IndexFunc(input.Coverage, func(c rca.Coverage) bool { return c.Evidence == "baseline" }); i >= 0 && len(matched) > 0 {
-		input.Coverage[i].Detail += fmt.Sprintf("; the launch and screen times of %d devices it did not drive were compared with its devices of the same model and major system version", len(matched))
+		input.Coverage[i].Detail += fmt.Sprintf("; the launch or screen times of %d devices that it did not drive, or not for the same groups, were compared with its devices of the same model and major system version, by more than such devices differ among themselves", len(matched))
 	}
 	if len(unmatched) == 0 {
 		return nil
 	}
-	return []rca.Limitation{{Code: rca.LimitationDeviceCohortUnmatched, Detail: fmt.Sprintf("the launch and screen times of %d devices were not compared with the baseline run, which drove none known to be of the same model and major system version (%s)", len(unmatched), namedSome(unmatched))}}
+	return []rca.Limitation{{Code: rca.LimitationDeviceCohortUnmatched, Detail: fmt.Sprintf("the launch or screen times of %d devices were not compared with the baseline run: it measured none known to be of the same model and major system version, driven for the same groups, often enough (%s)", len(unmatched), namedSome(unmatched))}}
 }

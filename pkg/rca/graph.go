@@ -245,10 +245,13 @@ type GraphInput struct {
 	// rows of a device could not be placed on one.
 	Runs              []GraphRun
 	DevicesIncomplete bool
-	Sources           []GraphSource
-	Entities          []GraphEntity
-	Relations         []GraphRelation
-	Observations      []GraphObservation
+	// SharedDevices are the labels that several sessions reported and nothing
+	// tells apart: what is measured of one may be of several devices.
+	SharedDevices []string
+	Sources       []GraphSource
+	Entities      []GraphEntity
+	Relations     []GraphRelation
+	Observations  []GraphObservation
 	// SharedNames are the infrastructure nodes whose name monitor points gave
 	// in more than one cluster or environment: several things, one node.
 	SharedNames []string

@@ -12,6 +12,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // maxDeviceMetricsNamed bounds the metrics or labels a device limitation names.
@@ -56,6 +57,15 @@ type deviceCollector struct {
 
 	rows  rcaRowWindows
 	cells map[deviceMeasured][]deviceCell
+	// screens are the times the steps of each device took to show their screen,
+	// and peer the collector of the run it is compared with; baseline says that
+	// this one is the earlier of the two.
+	screens  map[deviceScreen]*deviceScreenTimes
+	peer     *deviceCollector
+	baseline bool
+	// hubTimes says, by "action/<name>" and "transaction/<name>", whether the
+	// round trip to a hub is part of their time.
+	hubTimes map[string]*hubTimes
 	// hubs are the dependency nodes of the hubs measured.
 	hubs map[string]string
 	// size is how many cells are held, those of VUsers whose device is not
@@ -81,14 +91,14 @@ type deviceVUser struct {
 	pending map[rca.GraphRun]bool
 	// screens are the UI times of the steps before the first that named the
 	// device.
-	screens []deviceCell
+	screens map[deviceScreen]*deviceScreenTimes
 	// targets are how those steps did against their targets.
 	targets map[deviceTarget]rca.TargetDevice
 }
 
 func newDeviceCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *deviceCollector {
 	return &deviceCollector{runs: map[rca.GraphRun]bool{}, vusers: map[timeAnatomyIdentity]*deviceVUser{}, labels: newMetricSLADeviceSessions(nil),
-		rows: newRCARowWindows(manifest, summaries), cells: map[deviceMeasured][]deviceCell{}, hubs: map[string]string{}, kinds: newDeviceKinds(summaries),
+		rows: newRCARowWindows(manifest, summaries), cells: map[deviceMeasured][]deviceCell{}, screens: map[deviceScreen]*deviceScreenTimes{}, hubTimes: map[string]*hubTimes{}, hubs: map[string]string{}, kinds: newDeviceKinds(summaries),
 		judges: transactionSLAJudgesFromManifest(manifest), targets: map[deviceTarget]rca.TargetDevice{}}
 }
 
@@ -114,18 +124,15 @@ func (c *deviceCollector) note(cells []deviceCell, bucket int, ms float64) []dev
 func (c *deviceCollector) timed(tx *TransactionEvent, vuser *deviceVUser) {
 	timing, _ := tx.ProtocolEvidence[deviceStepEvidenceKey].(map[string]any)
 	window := c.rows.index(tx)
-	if timing == nil || window < 0 {
+	if timing == nil && tx.PropertyDimensions[protocol.DeviceTransitionDimension] == "" {
+		return
+	}
+	c.hubTime(tx, timing)
+	if window < 0 {
 		return
 	}
 	bucket := int(c.rows.windows[window].start.Sub(c.rows.windows[0].start) / rca.DeviceMetrics[deviceUITime].Pool.Buckets[0])
-	if ms := deviceEvidenceNumber(timing, rca.DeviceUITime); ms != nil && *ms >= 0 && vuser != nil && tx.PropertyDimensions[protocol.DeviceTransitionDimension] == protocol.DeviceTransitionSingle {
-		if vuser.label == "" {
-			vuser.screens = c.note(vuser.screens, bucket, *ms)
-		} else {
-			key := deviceMeasured{vuser.label, deviceUITime}
-			c.cells[key] = c.note(c.cells[key], bucket, *ms)
-		}
-	}
+	c.screen(tx, timing, bucket, vuser)
 	hub := strings.TrimSpace(tx.DependencyTarget)
 	if _, launch := tx.ProtocolEvidence[deviceLaunchEvidenceKey]; launch || hub == "" {
 		return
@@ -216,34 +223,19 @@ func (c *deviceCollector) name(vuser *deviceVUser, label string) {
 		c.count(c.targets, key, judged)
 	}
 	vuser.targets = nil
-	if len(vuser.screens) == 0 {
-		return
-	}
-	key := deviceMeasured{label, deviceUITime}
-	cells := c.cells[key]
-	for _, cell := range vuser.screens {
-		at, found := findDeviceCell(cells, cell.bucket)
-		if !found {
-			cells = slices.Insert(cells, at, deviceCell{bucket: cell.bucket})
-		} else {
-			c.size--
-		}
-		cells[at].count += cell.count
-		cells[at].sum += cell.sum
-	}
-	c.cells[key], vuser.screens = cells, nil
+	c.screensOf(vuser)
 }
 
 func (c *deviceCollector) add(tx *TransactionEvent) {
 	if deviceSessionFailure(tx) {
-		c.refused.add(tx, c.rows.index(tx))
+		c.refused.add(tx, c.failedIn(tx))
 		return
 	}
 	if tx.ActionName == metricSLADeviceSessionAction {
 		c.refused.named++
 	}
 	if record, opened := tx.ProtocolEvidence[deviceprovider.EvidenceKey]; opened {
-		c.kinds.add(tx.Group, record)
+		c.kinds.add(tx.Group, tx.VUserID, record)
 	}
 	device := deviceMetricsOf(tx)
 	observed := device != nil || strings.EqualFold(strings.TrimSpace(tx.DependencyType), "appium")
@@ -320,6 +312,19 @@ func (c *deviceCollector) list() ([]rca.GraphRun, bool) {
 // session, so that its memory is one app's.
 func (c *deviceCollector) oneSession(label string) bool {
 	return c != nil && !c.anonymous && len(c.labels.users[label]) == 1 && !c.labels.shared(label)
+}
+
+// sharedLabels lists the labels that several VUsers' sessions reported and that
+// name a kind of device, not one: a server that returns no serial gives none.
+func (c *deviceCollector) sharedLabels() []string {
+	var out []string
+	for label := range c.labels.users {
+		if c.labels.shared(label) && !c.kinds.tagged(label) {
+			out = append(out, label)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // deviceCell is a device metric's samples in one of the narrowest buckets.
@@ -428,9 +433,14 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 	if manifest != nil && manifest.TransactionsFile != "" {
 		rowsFile = manifest.TransactionsFile
 	}
+	// elsewhere are the devices that ran no step the other run did.
+	var elsewhere map[string]bool
 	if devices != nil {
 		var cut int
-		cells, cut = devices.withTimes(cells)
+		var screens map[deviceMeasured][]deviceCell
+		screens, elsewhere, cut = devices.screenCells()
+		maps.Copy(cells, devices.cells)
+		maps.Copy(cells, screens)
 		if cut > 0 {
 			out = append(out, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the time until their screens showed was judged for the %d devices that ran the most steps, and not for %d more", rca.MaxDeviceTimeLabels, cut)})
 		}
@@ -442,12 +452,22 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 		out = append(out, devices.refused.addSeries(reader, devices.rows.windows, devices.rows.base, rowsFile)...)
 	}
 	var sparse, launches, shared, unmeasured []string
+	ambiguous := map[string]bool{}
+	if devices != nil {
+		for _, label := range devices.sharedLabels() {
+			ambiguous[label] = true
+		}
+	}
+	mixed := map[string]bool{}
 	trips := map[string]bool{}
 	for _, key := range slices.SortedFunc(maps.Keys(cells), func(a, b deviceMeasured) int {
 		return cmp.Or(cmp.Compare(a.of, b.of), cmp.Compare(a.metric, b.metric))
 	}) {
 		m := rca.DeviceMetrics[key.metric]
-		if m.FromStart && !devices.oneSession(key.of) {
+		if m.Sampled() && ambiguous[key.of] {
+			mixed[key.of] = true
+		}
+		if m.Kind == signatures.KindDeviceMemory && !devices.oneSession(key.of) {
 			shared = append(shared, key.of)
 			continue
 		}
@@ -479,6 +499,11 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 			template.MissingShare = share
 		}
 		if key.metric == deviceUITime {
+			if elsewhere[key.of] && devices.baseline {
+				continue
+			} else if elsewhere[key.of] {
+				template.Contract = deviceContractOwnScreens
+			}
 			template.Evidence = rca.EvidenceRef{Kind: "archive_row", Locator: rowsFile + "#device=" + key.of}
 		}
 		if m.Harness {
@@ -515,6 +540,9 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 	if len(shared) > 0 {
 		out = append(out, rca.Limitation{Code: rca.LimitationDeviceLabelShared, Detail: fmt.Sprintf("%d device labels were not checked for memory growth: several VUsers reported each, or the rows do not say how many did, so its samples may be of several apps (%s)", len(shared), namedSome(shared))})
 	}
+	if len(mixed) > 0 {
+		out = append(out, rca.Limitation{Code: rca.LimitationDeviceLabelShared, Detail: fmt.Sprintf("%d device labels were each reported by several VUsers' sessions and name no single device, so their CPU, frames and temperature are averages that may be of several, and explain a symptom with medium confidence at most (%s)", len(mixed), namedSome(slices.Sorted(maps.Keys(mixed))))})
+	}
 	if len(folded) > 0 {
 		out = append(out, rca.Limitation{Code: rca.LimitationDeviceLabelsFolded, Detail: fmt.Sprintf("samples of devices without a label, or past the %d labels an interval keeps, were not judged: they are of no single device", protocol.MaxDeviceSummaryLabels)})
 	}
@@ -542,31 +570,6 @@ func deviceSamplesMissing(summaries []IntervalSummaryRecord) map[string]float64 
 		out[label] = rca.MissingShare(kept[label], n)
 	}
 	return out
-}
-
-// withTimes adds the times read from the steps' rows to cells, those of the
-// screens for the devices that ran the most steps, and says of how many more
-// they were left out.
-func (c *deviceCollector) withTimes(cells map[deviceMeasured][]deviceCell) (map[deviceMeasured][]deviceCell, int) {
-	steps := map[string]int64{}
-	for key, of := range c.cells {
-		if key.metric != deviceUITime {
-			cells[key] = of
-			continue
-		}
-		for _, cell := range of {
-			steps[key.of] += cell.count
-		}
-	}
-	busiest := slices.SortedFunc(maps.Keys(steps), func(a, b string) int {
-		return cmp.Or(cmp.Compare(steps[b], steps[a]), cmp.Compare(a, b))
-	})
-	kept := min(len(busiest), rca.MaxDeviceTimeLabels)
-	for _, label := range busiest[:kept] {
-		key := deviceMeasured{label, deviceUITime}
-		cells[key] = c.cells[key]
-	}
-	return cells, len(busiest) - kept
 }
 
 func namedSome(names []string) string {

@@ -55,7 +55,7 @@ func TestRCADeviceMetricBuckets(t *testing.T) {
 		"too rarely":                   {"Pixel 8", 6, protocol.DeviceMetricCPUPct, 0, rca.LimitationDeviceMetricSparse},
 		"memory of one session":        {"Pixel 8", 1, protocol.DeviceMetricMemPSSMB, 30 * time.Second, ""},
 		"memory of a shared label":     {"Galaxy S24", 1, protocol.DeviceMetricMemPSSMB, 0, rca.LimitationDeviceLabelShared},
-		"frames of a shared label":     {"Galaxy S24", 1, protocol.DeviceMetricJankyFramesPct, 30 * time.Second, ""},
+		"frames of a shared label":     {"Galaxy S24", 1, protocol.DeviceMetricJankyFramesPct, 30 * time.Second, rca.LimitationDeviceLabelShared},
 		"memory no row names":          {"iPad 10", 1, protocol.DeviceMetricMemPSSMB, 0, rca.LimitationDeviceLabelShared},
 		"a device without a label":     {"", 1, protocol.DeviceMetricCPUPct, 0, rca.LimitationDeviceLabelsFolded},
 		"devices past the bound":       {protocol.DeviceSummaryOtherLabel, 1, protocol.DeviceMetricCPUPct, 0, rca.LimitationDeviceLabelsFolded},

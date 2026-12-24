@@ -583,7 +583,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		}
 		reached := walk.reach()
 		apart := walk.apart(reached)
-		devices := reachedDevices(reached)
+		devices := walker.reachedDevices(reached)
 		ctx := signatures.Context{
 			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle)},
 			Available: map[string]signatures.Availability{},
@@ -633,12 +633,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged) || s.MissingShare > 0
 			return state
 		}
-		// screens is how the devices' own times moved, which the time to reach
-		// them is told apart by.
-		var screens signatures.Availability
+		way := wayThere{kind: kind, apart: byID[symptom.Series].HubTimeApart || DeviceSeries(symptom.Series)}
 		for _, s := range series {
-			if s.role() == RoleSymptom && DeviceSeries(s.ID) && walker.connected(seriesNodes(s), reached) {
-				addMovement(&screens, movementOf(s))
+			if timesScreens(s) && walker.connected(seriesNodes(s), reached) {
+				addMovement(&way.screens, movementOf(s))
 			}
 		}
 		for _, s := range series {
@@ -814,7 +812,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				a, fits[a.ID] = dated, fit
 			}
 			if strained {
-				fit, dated := deviceFit(a, symptom, s, kind, devices, screens, windowStart, tuned)
+				fit, dated := deviceFit(a, symptom, s, devices, way, windowStart, tuned)
 				if fit.slight {
 					if available := ctx.Available[evidence]; len(available.Slight) < maxSlightGenerators {
 						available.Slight = append(available.Slight, fit.reason)
@@ -827,8 +825,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if hubEvents(s) {
 				fits[a.ID] = fits[a.ID].capped(refusedSessions(s))
 			}
-			if evidence == signatures.KindAppCrash && devices > 1 {
-				fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, deviceUnknown(devices))
+			if evidence == signatures.KindAppCrash && devices.several() {
+				fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, devices.unknown())
 			}
 			if ceiling := fits[a.ID].ceiling; connected && (ceiling == "" || ceiling == ConfidenceHigh) {
 				if reason, loosely := walker.looselyConnected(s, evidence, reached, apart); loosely {

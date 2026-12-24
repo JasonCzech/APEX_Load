@@ -242,6 +242,11 @@ func newDependencyCollector(manifest *RunArchiveManifest, summaries []IntervalSu
 }
 
 func (c *dependencyCollector) add(tx *TransactionEvent) {
+	if deviceObserverRow(tx) {
+		// A device step is made through the hub, not of it: what failed or took
+		// long is the app's screen. The way there is device_harness/<hub>/.
+		return
+	}
 	// The engine marks failures the target did not cause: a stopping VUser, or
 	// the generator's own limits.
 	if tx.DependencyTarget == "" || tx.Interrupted || eventPopulation(tx.Population, tx.BusinessTransaction, tx.DependencyType) != "action" {

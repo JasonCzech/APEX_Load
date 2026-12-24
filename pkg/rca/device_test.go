@@ -145,6 +145,67 @@ func TestDeviceMetricsExplainASlowStep(t *testing.T) {
 	}
 }
 
+// The bar of every device metric is one rule: a level that matters in itself,
+// and that is news, clearly above what the metric usually was just before. Each
+// of these devices was over its level all along, or warmed up to its usual one.
+func TestDeviceBarIsNews(t *testing.T) {
+	const cpu, memory, p90 = "cpu_pct", "mem_pss_mb", "frame_p90_ms"
+	const earlier = deviceSlowAt - 5
+	warm := func(steady, after float64, at int) Series {
+		s := deviceSamples("Pixel 8", memory, steady, after, at)
+		for i := range 4 {
+			s.Points[i].Value = 150 + (steady-150)*float64(i)/4
+		}
+		return s
+	}
+	leak := deviceSamples("Pixel 8", memory, 300, 300, 0)
+	for i := 10; i < deviceBuckets; i++ {
+		leak.Points[i].Value = 300 + 12*float64(i-10)
+	}
+	for name, tc := range map[string]struct {
+		signature  string
+		series     Series
+		confidence string
+	}{
+		"a warm app, 30 MiB more":           {"device_memory_growth", warm(400, 430, earlier), ""},
+		"a warm app, 50 MiB more":           {"device_memory_growth", warm(400, 450, 30), ""},
+		"a warm app that then grew":         {"device_memory_growth", warm(400, 900, earlier), ConfidenceHigh},
+		"a leak that passed it long before": {"device_memory_growth", leak, ConfidenceLow},
+		"a busy app, a little busier":       {"device_resource_pressure", deviceSamples("Pixel 8", cpu, 72, 80, earlier), ""},
+		"one that just passed the level":    {"device_resource_pressure", deviceSamples("Pixel 8", cpu, 66, 73, earlier), ""},
+		"a very busy app":                   {"device_resource_pressure", deviceSamples("Pixel 8", cpu, 80, 90, earlier), ""},
+		"a busy app that got much busier":   {"device_resource_pressure", deviceSamples("Pixel 8", cpu, 60, 90, earlier), ConfidenceHigh},
+		"a 30 fps app, a little later":      {"device_ui_jank", deviceSamples("Pixel 8", p90, 33.4, 41, earlier), ""},
+		"a 30 fps app that dropped frames":  {"device_ui_jank", deviceSamples("Pixel 8", p90, 33.4, 90, earlier), ConfidenceHigh},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hypotheses, verdicts := explainDevices(t, deviceGraph(false, onPixel("Open search")), slowStep(deviceSlowAt), tc.series)
+			h := hypothesisFor(hypotheses, tc.signature)
+			if (h != nil) != (tc.confidence != "") || h != nil && h.Confidence != tc.confidence {
+				t.Fatalf("%+v (%+v)", h, deviceVerdict(verdicts, tc.signature))
+			}
+			if v := deviceVerdict(verdicts, tc.signature); h == nil && v.Verdict != signatures.Contradicted {
+				t.Fatalf("%+v", v)
+			}
+		})
+	}
+}
+
+// Sessions that reported one label may be of several devices, so what is
+// measured of it explains no more than that of several labels does.
+func TestADeviceLabelOfSeveralSessionsIsAmbiguous(t *testing.T) {
+	graph, _ := BuildGraph(GraphInput{Calls: []GraphCall{{Transaction: "Search", Action: "Open search", DependencyType: "appium", Target: "devices.lab.local"}},
+		Runs: []GraphRun{onPixel("Open search")}, SharedDevices: []string{"Pixel 8"}}, nil)
+	for _, metric := range []Series{deviceSamples("Pixel 8", "cpu_pct", 30, 85, deviceSlowAt-5), deviceSamples("Pixel 8", "janky_frames_pct", 2, 30, deviceSlowAt-5)} {
+		for _, symptom := range []Series{slowStep(deviceSlowAt), deviceSamples("Pixel 8", DeviceUITime, 400, 900, deviceSlowAt)} {
+			hypotheses, _ := explainDevices(t, graph, symptom, metric)
+			if len(hypotheses) != 1 || hypotheses[0].Confidence != ConfidenceMedium || !strings.Contains(strings.Join(hypotheses[0].ConfidenceReasons, "; "), "several sessions reported the device Pixel 8") {
+				t.Fatalf("%s of %s: %+v", metric.ID, symptom.ID, hypotheses)
+			}
+		}
+	}
+}
+
 // A slow climb counts from when it passed its level, not from when it left
 // its baseline.
 func TestADeviceClimbCountsFromItsLevel(t *testing.T) {
@@ -191,7 +252,7 @@ func TestDeviceEvidenceIsOfWhatTheDeviceRan(t *testing.T) {
 	// The same name in another transaction is another step.
 	graph := deviceGraph(false, GraphRun{Transaction: "Pay", Action: "Open search", Device: "Pixel 8"})
 	walk := newGraphWalker(graph).from([]string{TransactionNodeID("Search")})
-	if reachedDevices(walk.reach()) != 0 {
+	if walk.reachedDevices(walk.reach()).labels != 0 {
 		t.Fatal("a transaction reached the device of another's step")
 	}
 	walk = newGraphWalker(graph).from([]string{ActionNodeID("Open search")})
@@ -290,6 +351,71 @@ func TestDeviceHubLatency(t *testing.T) {
 	}
 }
 
+// The rule for a slower way to the devices: it can only be the cause of a time
+// that holds the way there, surely only where the round trip was measured and the
+// screens did not slow, and weakly wherever that is not told.
+func TestWayThereRule(t *testing.T) {
+	flat, up, unjudged := signatures.Availability{Any: true}, signatures.Availability{Any: true, Up: true}, signatures.Availability{Any: true, Unjudged: true}
+	none := signatures.Availability{}
+	const latency, errors, throughput = signatures.KindLatency, signatures.KindErrors, signatures.KindThroughput
+	for _, tc := range []struct {
+		way                wayThere
+		roundTrip, command string
+	}{
+		{wayThere{latency, false, flat}, ConfidenceHigh, ConfidenceMedium},
+		{wayThere{latency, false, unjudged}, ConfidenceMedium, ConfidenceLow},
+		{wayThere{latency, false, none}, ConfidenceMedium, ConfidenceLow},
+		{wayThere{latency, false, up}, ConfidenceLow, ConfidenceLow},
+		{wayThere{latency, true, flat}, ConfidenceLow, ConfidenceMedium},
+		{wayThere{latency, true, up}, ConfidenceLow, ConfidenceLow},
+		{wayThere{errors, false, flat}, ConfidenceLow, ConfidenceLow},
+		{wayThere{throughput, false, flat}, ConfidenceLow, ConfidenceLow},
+	} {
+		trip, _ := tc.way.ceiling(true)
+		command, _ := tc.way.ceiling(false)
+		if trip != tc.roundTrip || command != tc.command {
+			t.Errorf("%+v: %s by the round trip, %s by the commands", tc.way, trip, command)
+		}
+	}
+}
+
+// The hub is not blamed for what its round trip cannot have done.
+func TestTheHubIsNotBlamedForTheApp(t *testing.T) {
+	const earlier = deviceSlowAt - 5
+	trip := func(after float64) Series {
+		return deviceSamples("devices.lab.local", DeviceHubRTT, 20, after, earlier)
+	}
+	screens := func(after float64) Series { return deviceSamples("Pixel 8", DeviceUITime, 1000, after, deviceSlowAt) }
+	settled := slowStep(deviceSlowAt)
+	settled.HubTimeApart = true
+	failing := deviceSamples("Pixel 8", "cpu_pct", 0, 40, deviceSlowAt)
+	failing.ID, failing.Kind, failing.Measures, failing.Role, failing.Unit = "action/Open search/error_rate", SeriesErrorRate, "", "", "%"
+	fewer := deviceSamples("Pixel 8", DeviceUITime, 200, 80, deviceSlowAt)
+	fewer.ID, fewer.Kind, fewer.Role, fewer.Unit = "action/Open search/throughput", SeriesThroughput, "", ""
+	// One of a transaction's settled steps slowed; the device's mean hides it.
+	transaction := slowStep(deviceSlowAt)
+	transaction.ID = "transaction/Search/p95_ms"
+	launch := deviceSamples("Pixel 8", "launch_cold_ms", 900, 900, 0)
+	for name, tc := range map[string]struct {
+		series []Series
+		says   string
+	}{
+		"a settled step, the mean hardly moved":       {[]Series{settled, trip(120), screens(1030)}, "not part of that time"},
+		"a settled step inside a transaction":         {[]Series{transaction, settled, trip(300), screens(1030)}, "not part of that time"},
+		"steps that fail":                             {[]Series{failing, trip(75), screens(1000)}, "nothing shows that it made them fail"},
+		"fewer steps":                                 {[]Series{fewer, trip(75), screens(1000)}, "nothing shows that it made them fail"},
+		"commands, with only a launch that was timed": {[]Series{slowStep(deviceSlowAt), deviceSamples("devices.lab.local", DeviceCommandTime, 120, 400, earlier), launch}, "may be the app's"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hypotheses, _ := explainAll(t, deviceGraph(false, onPixel("Open search")), tc.series...)
+			h := hypothesisFor(hypotheses, "device_harness_latency")
+			if h == nil || h.Confidence != ConfidenceLow || !strings.Contains(strings.Join(h.ConfidenceReasons, "; "), tc.says) {
+				t.Fatalf("%+v", h)
+			}
+		})
+	}
+}
+
 // A round trip that rose by a small part of what the step did explains little.
 func TestASmallHubDelayIsWeak(t *testing.T) {
 	slow := slowStep(deviceSlowAt)
@@ -314,7 +440,7 @@ func TestASlowLaunchIsADevicesOwnSymptom(t *testing.T) {
 		t.Fatalf("%+v", hypotheses)
 	}
 	walk := newGraphWalker(graph).from([]string{DeviceNodeID("Pixel 8")})
-	if path := walk.path([]string{DependencyNodeID("appium:devices.lab.local")}); !slices.Equal(path, []string{"device:Pixel 8", "action:Open search", "dependency:appium:devices.lab.local"}) || reachedDevices(walk.reach()) != 1 {
+	if path := walk.path([]string{DependencyNodeID("appium:devices.lab.local")}); !slices.Equal(path, []string{"device:Pixel 8", "action:Open search", "dependency:appium:devices.lab.local"}) || walk.reachedDevices(walk.reach()).labels != 1 {
 		t.Fatalf("%q of %v", path, walk.reach())
 	}
 	// The round trip was taken out of a launch's time, so it does not explain it.

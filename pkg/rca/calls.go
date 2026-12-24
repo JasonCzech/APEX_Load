@@ -51,11 +51,16 @@ type callMembership struct {
 	runs              map[string][]GraphRun
 	devices           map[string]bool
 	devicesIncomplete bool
+	// sharedDevices are the labels of GraphInput.SharedDevices.
+	sharedDevices map[string]bool
 }
 
 func newCallMembership(input GraphInput) *callMembership {
 	m := &callMembership{calls: map[string][]recordedCall{}, nested: map[string][]string{}, actions: map[string][]string{}, callers: map[string][]string{}, incomplete: input.CallsIncomplete,
-		runs: map[string][]GraphRun{}, devices: map[string]bool{}, devicesIncomplete: input.DevicesIncomplete}
+		runs: map[string][]GraphRun{}, devices: map[string]bool{}, devicesIncomplete: input.DevicesIncomplete, sharedDevices: map[string]bool{}}
+	for _, label := range input.SharedDevices {
+		m.sharedDevices[label] = true
+	}
 	for _, r := range input.Runs {
 		if r.Action != "" && r.Device != "" {
 			m.runs[r.Action] = append(m.runs[r.Action], r)
@@ -287,11 +292,11 @@ const (
 )
 
 // unmeasured names the symptom's dependencies without a judged series of an
-// evidence kind.
+// evidence kind. The hub of a run's devices is the run's own, and measured apart.
 func (w symptomWalk) unmeasured(judged map[string]bool) []string {
 	var out []string
 	for _, id := range w.dependencies {
-		if !judged[id] {
+		if !judged[id] && !strings.HasPrefix(id, DependencyNodeID("appium:")) {
 			out = append(out, strings.TrimPrefix(id, NodeDependency+":"))
 		}
 	}

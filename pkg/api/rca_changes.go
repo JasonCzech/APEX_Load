@@ -428,6 +428,8 @@ func changedRuntimeSettings(a, b *RuntimeSettingsOverride) []string {
 	}
 	applied := func(row *RuntimeSettingsOverride) map[string]string {
 		out := map[string]string{}
+		// The app is compared by its build.
+		row = runtimeSettingsWithoutDeviceApp(row)
 		for _, path := range resolveEffectiveOverrideFields(row) {
 			if top := overrideFieldTopSection(path); top == "pacing" || top == "think_time" {
 				continue

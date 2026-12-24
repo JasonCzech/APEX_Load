@@ -76,6 +76,7 @@ func (c *rcaRowCollectors) compareWith(baseline *rcaRowCollectors) {
 	c.percentiles.peer, baseline.percentiles.peer = baseline.percentiles, c.percentiles
 	c.protocols.peer, baseline.protocols.peer = baseline.protocols, c.protocols
 	c.instances.peer, baseline.instances.peer = baseline.instances, c.instances
+	c.devices.peer, baseline.devices.peer, baseline.devices.baseline = baseline.devices, c.devices, true
 }
 
 type stepKey struct{ transaction, action string }

@@ -64,6 +64,10 @@ func TestRCADeviceAppChanges(t *testing.T) {
 	upload := func(ref string) RunArchiveDeviceApp {
 		return RunArchiveDeviceApp{Groups: []string{"phones"}, Ref: ref, Source: unsaid, Sessions: 1}
 	}
+	at := func(ref, build string) RunArchiveDeviceApp {
+		return with(shopApp("4.2.0", build, deviceprovider.AppSourceProvider), func(a *RunArchiveDeviceApp) { a.Ref = ref })
+	}
+	dialog := with(shopApp("24.1", "9", device), func(a *RunArchiveDeviceApp) { a.AppID = "com.example.services" })
 	partial := appBuildManifest("bs://b", shopApp("4.3.0", "131", device))
 	partial.Provenance.DeviceAppsIncomplete = true
 	of := func(apps ...RunArchiveDeviceApp) *RunArchiveManifest { return appBuildManifest("app", apps...) }
@@ -92,6 +96,11 @@ func TestRCADeviceAppChanges(t *testing.T) {
 		"another app":                     {of(old), of(other), "app_build phones  com.example.shop 4.2.0 (120)>com.example.till 1.0 (7)", ""},
 		"one more app":                    {of(old), of(old, other), "app_build phones  none>1.0 (7)", ""},
 		"no app in either":                {of(), of(), "", ""},
+		"nightly uploads of one version":  {of(at("bs://a", "")), of(at("bs://b", "")), "app_build phones com.example.shop unrecorded>unrecorded", unknown},
+		"uploads of one build":            {of(at("bs://a", "120")), of(at("bs://b", "120")), "", ""},
+		"one upload of one version":       {of(at("bs://a", "")), of(at("bs://a", "")), "", ""},
+		"one file, a dialog in front":     {of(file(old, "aa")), of(file(dialog, "aa"), file(old, "aa")), "", ""},
+		"one file, only a dialog seen":    {of(file(old, "aa")), of(file(dialog, "aa")), "", ""},
 	} {
 		if got := changeLines(rcaRunChanges(tc.after, tc.before)); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
@@ -145,7 +154,7 @@ func TestRCADeviceMixChanges(t *testing.T) {
 	kinds := func(sessions ...map[string]any) *deviceKinds {
 		k := newDeviceKinds(nil)
 		for _, s := range sessions {
-			k.add("phones", s)
+			k.add("phones", 1, s)
 		}
 		return k
 	}
@@ -164,6 +173,19 @@ func TestRCADeviceMixChanges(t *testing.T) {
 	} {
 		if got := changeLines(deviceMixChanges(tc.after, tc.before, []string{"phones"})); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	// A model the device cloud gave late is of the session's one device, whatever
+	// order its records came in, and names it under the label it had before.
+	early, late := sessionEvidence("", "Android", "14", "aaaaaa"), sessionEvidence("Pixel 8", "Android", "14", "aaaaaa")
+	early["provider_ref"], late["provider_ref"] = "s-1", "s-1"
+	for _, k := range []*deviceKinds{kinds(early, late), kinds(late, early)} {
+		if got := changeLines(deviceMixChanges(k, kinds(pixel), []string{"phones"})); got != "" {
+			t.Errorf("%q", got)
+		}
+		of := k.byLabel()
+		if want := (rca.DeviceKind{Cohort: "Pixel 8 · Android 14", Groups: "phones"}); len(of) != 2 || of["Android 14 · aaaaaa"] != want {
+			t.Errorf("%+v", of)
 		}
 	}
 	// A record flushed at a session's end is in no row.
@@ -231,5 +253,31 @@ func TestRCAAppBuildFromTheArchive(t *testing.T) {
 				t.Fatalf("%+v", h)
 			}
 		})
+	}
+}
+
+// The app a group's settings name is compared as its build, whatever else of the
+// settings changed beside it.
+func TestRCADeviceAppIsNoRuntimeSetting(t *testing.T) {
+	row := func(app, level string) *RuntimeSettingsOverride {
+		out := &RuntimeSettingsOverride{OverrideFields: []string{"log.level"}, Log: &dsl.LogConfig{Level: level}}
+		if app != "" {
+			out.OverrideFields = append(out.OverrideFields, "appium.app.ref")
+			out.Appium = &dsl.AppiumConfig{App: dsl.AppiumAppConfig{Ref: app}}
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		before, after *RuntimeSettingsOverride
+		want          string
+	}{
+		"only one names the app, and another setting changed": {row("", "info"), row("b", "debug"), "log.level"},
+		"only one names the app":                              {row("", "info"), row("b", "info"), ""},
+		"both do, and another setting changed":                {row("a", "info"), row("b", "debug"), "log.level"},
+		"one names nothing else":                              {nil, appBuildManifest("b").Provenance.Groups[0].RuntimeSettings, ""},
+	} {
+		if got := strings.Join(changedRuntimeSettings(tc.before, tc.after), ","); got != tc.want {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }

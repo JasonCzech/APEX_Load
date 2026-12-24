@@ -194,6 +194,16 @@ type Series struct {
 	// under a transaction for want of a per-key one (the interval-summary
 	// LLM fallback): it does not describe that transaction.
 	RunLevel bool
+	// HubTimeApart says the round trip to the devices' hub is not part of the
+	// series' times: a transaction or action whose device steps are timed to
+	// their settled screen, less that trip.
+	HubTimeApart bool
+	// Between is how far one device's usual value lies from another's of its
+	// kind (one standard deviation), for a baseline series that stands for a
+	// device the baseline did not drive; 0 for every other. A device's place
+	// among its kind is one draw, however often it is measured, so
+	// againstBaseline counts only what lies beyond it.
+	Between float64
 	// Thin marks a percentile most of whose buckets, and wider ones too, hold
 	// too few results for it: what explains it is at most medium.
 	Thin bool
@@ -1043,6 +1053,9 @@ type reference struct {
 	// estimated from.
 	spread  float64
 	buckets int
+	// apart is how far from the median a value may lie and say nothing: a
+	// device's place among its kind (Series.Between).
+	apart float64
 }
 
 func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
@@ -1171,7 +1184,11 @@ func (o *detectOutput) score(ref reference, point SeriesPoint) float64 {
 	if ref.noise > 0 && point.Count > 0 {
 		scale = math.Max(scale, o.params.SamplingErrors*ref.noise/math.Sqrt(float64(point.Count)))
 	}
-	return (point.Value - ref.median) / scale
+	away := point.Value - ref.median
+	if ref.apart > 0 {
+		away = math.Copysign(math.Max(math.Abs(away)-ref.apart, 0), away)
+	}
+	return away / scale
 }
 
 func medianSorted(sorted []float64) float64 {
@@ -1543,6 +1560,10 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 		}
 		refs := []reference{o.reference(used, s)}
 		for _, run := range history {
+			if b.Between > 0 {
+				// They hold other devices of its name, or none.
+				break
+			}
 			if r, ok := run.at(s, level, p.LevelTolerance); ok {
 				refs = append(refs, r)
 			}
@@ -1554,6 +1575,7 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 		d.baselineBuckets = len(used)
 		d.line(used)
 		d.ref = usual
+		d.ref.apart = DeviceApartSDs * b.Between
 		if runs > 0 {
 			d.newest = &refs[0].median
 		}

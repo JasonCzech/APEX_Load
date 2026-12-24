@@ -1573,6 +1573,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	input.Graph.Runs, input.Graph.DevicesIncomplete = rows.devices.list()
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
 	if events != nil {
+	input.Graph.SharedDevices = rows.devices.sharedLabels()
 		input.Coverage = append(input.Coverage, events.coverage(eventLimitations))
 	}
 	if evidence.Enrichment != nil {

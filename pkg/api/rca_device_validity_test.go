@@ -29,6 +29,10 @@ func TestRCADeviceSessionFailureRows(t *testing.T) {
 		"another action of init": {func(tx *TransactionEvent) { tx.ActionName = "Log in" }, false},
 		"another protocol's":     {func(tx *TransactionEvent) { tx.DependencyType = "http" }, false},
 		"a success":              {func(tx *TransactionEvent) { tx.Success = true }, false},
+		"an init step so called": {func(tx *TransactionEvent) { tx.DurationMs = 5000 }, false},
+		"one that did not send": {func(tx *TransactionEvent) {
+			tx.ProtocolEvidence = map[string]any{deviceStepEvidenceKey: map[string]any{"settle": "none"}}
+		}, false},
 	} {
 		row := refusedSession(1, exemplarFixtureStart)
 		if tc.change(row); deviceSessionFailure(row) != tc.want {
@@ -55,6 +59,11 @@ func TestRCADeviceEvidence(t *testing.T) {
 	ended := func(tx *TransactionEvent) {
 		tx.Success, tx.ClientMetrics, tx.ErrorMessage = false, nil, protocol.SessionLostPrefix+" the appium session ended"
 	}
+	life := func(n uint64) func(*TransactionEvent) { return func(tx *TransactionEvent) { tx.VUserLifetime = n } }
+	in := func(n int64) func(*TransactionEvent) { return func(tx *TransactionEvent) { tx.Iteration = n } }
+	on := func(label string) func(*TransactionEvent) {
+		return func(tx *TransactionEvent) { tx.ClientMetrics.Device.DeviceLabel = label }
+	}
 	stopped := func(tx *TransactionEvent) { tx.Interrupted = true }
 	manifest := &RunArchiveManifest{Provenance: RunArchiveProvenance{Groups: []TestGroup{{Name: "app", Protocol: "appium"}, {Name: "shop", Protocol: "http"}}}}
 	for name, tc := range map[string]struct {
@@ -65,11 +74,16 @@ func TestRCADeviceEvidence(t *testing.T) {
 	}{
 		"devices that finished":              {[]*TransactionEvent{step(1, 0), step(2, 5), step(1, 10, failed)}, 2, 0, ""},
 		"a load group's rows":                {[]*TransactionEvent{{Timestamp: at(0), Group: "shop", VUserID: 7, ActionName: "GET /", Population: "action"}}, 0, 0, ""},
-		"never opened":                       {[]*TransactionEvent{step(1, 0), refusedSession(2, at(3))}, 2, 1, "app VUser 2 3-3"},
-		"opened at a second attempt":         {[]*TransactionEvent{refusedSession(1, at(0)), step(1, 40)}, 1, 0, "app VUser 1 0-40 back"},
+		"never opened":                       {[]*TransactionEvent{step(1, 0), refusedSession(2, at(3))}, 2, 1, "app VUser 2 33-33"},
+		"opened at a second attempt":         {[]*TransactionEvent{refusedSession(1, at(0)), step(1, 40)}, 2, 1, "app VUser 1 30-30"},
 		"no answer, then one":                {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, silent), step(1, 30), step(2, 0)}, 2, 0, "Pixel 1 10-30 back"},
 		"a session that ended":               {[]*TransactionEvent{step(1, 0), step(1, 10, ended), step(1, 12, ended)}, 1, 0, "Pixel 1 10-13"},
 		"lost twice":                         {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20), step(1, 30, ended)}, 1, 0, "Pixel 1 10-20 back,Pixel 1 30-31"},
+		"one ID, used again":                 {[]*TransactionEvent{step(1, 0, life(7)), refusedSession(1, at(5)), step(1, 40, life(8)), step(1, 60, life(9))}, 4, 1, "app VUser 1 35-35"},
+		"steps that never reached a device":  {[]*TransactionEvent{step(1, 0), step(2, 0, failed, func(tx *TransactionEvent) { tx.ProtocolEvidence = nil })}, 2, 1, ""},
+		"one branch's device of two":         {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 1, in(1), on("B")), step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 30, in(1), on("B"))}, 2, 0, "app VUser 1 10-31"},
+		"and the next iteration":             {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 1, in(1), on("B")), step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 30, in(2), on("A"))}, 2, 0, "app VUser 1 10-30 back"},
+		"a renewal on another phone":         {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 10, ended, in(1)), step(1, 20, in(2), on("B"))}, 1, 0, "A 10-20 back"},
 		"a step cut short by the run's stop": {[]*TransactionEvent{step(1, 0), step(1, 10, silent, stopped)}, 1, 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

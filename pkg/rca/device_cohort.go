@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"math"
 	"slices"
 	"strings"
 )
@@ -12,8 +13,8 @@ const (
 	LimitationAppBuildUnknown = "app_build_unknown"
 	// LimitationDeviceAppsIncomplete: a run's list of app builds may miss one.
 	LimitationDeviceAppsIncomplete = "device_apps_incomplete"
-	// LimitationDeviceCohortUnmatched: the baseline drove no device like one
-	// of the run's.
+	// LimitationDeviceCohortUnmatched: the baseline measured no device like one
+	// of the run's, doing the same.
 	LimitationDeviceCohortUnmatched = "device_cohort_unmatched"
 )
 
@@ -29,56 +30,100 @@ func DeviceCohort(platform, version, model string) string {
 	return model + " · " + platform + " " + major
 }
 
-// MatchDeviceCohorts gives a baseline a series for each symptom of a run's
-// device that the baseline did not drive: the values of all its devices of that
-// device's cohort, so how they differ among themselves is part of the spread.
-// A device both runs drove is compared with itself. ran and had are the cohorts
-// of the runs' devices by label. It returns the series to add to the baseline's,
-// the labels they are of, and those of the devices the baseline drove none like.
-func MatchDeviceCohorts(run []Series, ran map[string]string, base []Series, had map[string]string) (added []Series, matched, unmatched []string) {
-	type measured struct{ of, metric string }
-	drove, cohorts := map[string]bool{}, map[string]bool{}
-	for label, cohort := range had {
-		drove[label] = true
-		cohorts[cohort] = cohort != ""
+// How far apart devices of a kind are taken to be: at least DeviceMinSpread of
+// their usual value, as one standard deviation, for few devices show little of
+// it; and a device's value counts beyond DeviceApartSDs of them.
+const (
+	DeviceMinSpread = 0.1
+	DeviceApartSDs  = 3.0
+)
+
+// DeviceKind is what makes a run's device comparable with a baseline's: its
+// cohort, "" when it is not known, and the groups that drove it, whose scripts
+// say which screens it showed.
+type DeviceKind struct{ Cohort, Groups string }
+
+// MatchDeviceCohorts readies a baseline's series to be compared with those of a
+// run's devices, by metric. A device that both runs drove for the same groups is
+// compared with itself. Any other is compared with the baseline's devices of its
+// kind, and never with a device of its name that did something else. ran and had
+// are the kinds of the runs' devices by label. It returns the baseline's series
+// to compare with, the labels a series was added for, and those of the devices a
+// symptom of which is compared with nothing.
+func MatchDeviceCohorts(run []Series, ran map[string]DeviceKind, base []Series, had map[string]DeviceKind) (out []Series, matched, unmatched []string) {
+	type measured struct {
+		of     DeviceKind
+		metric string
 	}
 	pools := map[measured][]Series{}
+	own := map[string]bool{}
 	for _, s := range base {
 		label, m, ok := deviceMetricOf(s.ID)
-		if !ok || m.Harness {
+		if !ok || m.Harness || s.role() != RoleSymptom {
+			out = append(out, s)
 			continue
 		}
-		drove[label] = true
-		if cohort := had[label]; cohort != "" && s.role() == RoleSymptom {
-			pools[measured{cohort, m.Name}] = append(pools[measured{cohort, m.Name}], s)
+		now, known := ran[label]
+		then, listed := had[label]
+		if !known || !listed || now.Groups == then.Groups {
+			own[s.ID] = true
+			out = append(out, s)
+		}
+		if then.Cohort != "" {
+			pools[measured{then, m.Name}] = append(pools[measured{then, m.Name}], s)
 		}
 	}
 	for _, s := range run {
 		label, m, ok := deviceMetricOf(s.ID)
-		if !ok || m.Harness || s.role() != RoleSymptom || drove[label] {
-			continue
-		}
-		if !cohorts[ran[label]] {
-			unmatched = append(unmatched, label)
+		if !ok || m.Harness || s.role() != RoleSymptom || own[s.ID] {
 			continue
 		}
 		if pool := pools[measured{ran[label], m.Name}]; len(pool) > 0 {
-			added, matched = append(added, pooledSeries(s.ID, pool)), append(matched, label)
+			out, matched = append(out, cohortSeries(s.ID, pool)), append(matched, label)
+			continue
 		}
+		unmatched = append(unmatched, label)
 	}
-	return added, uniqueSorted(matched), uniqueSorted(unmatched)
+	return out, uniqueSorted(matched), uniqueSorted(unmatched)
 }
 
-// pooledSeries holds the values of several devices side by side, each still of
-// one device.
-func pooledSeries(id string, pool []Series) Series {
-	out := pool[0]
-	out.ID, out.Points = id, nil
-	for _, s := range pool {
-		out.Bucket = max(out.Bucket, s.Bucket)
-		out.Dispersion, out.Noise = max(out.Dispersion, s.Dispersion), max(out.Noise, s.Noise)
-		out.Points = append(out.Points, s.Points...)
+// cohortSeries stands for a device the baseline did not drive, from those of its
+// kind that it did: the values of the one nearest their middle, moved to it, so
+// that they vary as one device's do, and in Between how far a device usually lies
+// from there. The values of several devices are never mixed: neither their
+// buckets nor an average of them would say how one device varies.
+func cohortSeries(id string, pool []Series) Series {
+	most := 0
+	usual := make([]float64, len(pool))
+	for i, s := range pool {
+		usual[i] = medianOf(pointValues(slices.DeleteFunc(slices.Clone(s.Points), func(p SeriesPoint) bool { return !usableForSeries(s, p) })))
+		most = max(most, len(s.Points))
 	}
-	slices.SortStableFunc(out.Points, func(a, b SeriesPoint) int { return a.At.Compare(b.At) })
+	n, middle, variance := float64(len(pool)), 0.0, 0.0
+	for _, v := range usual {
+		middle += v / n
+	}
+	for _, v := range usual {
+		variance += (v - middle) * (v - middle)
+	}
+	spread := DeviceMinSpread * math.Abs(middle)
+	if n > 1 {
+		spread = math.Max(spread, math.Sqrt(variance/(n-1)))
+	}
+	best := -1
+	for i, s := range pool {
+		if 2*len(s.Points) >= most && (best < 0 || math.Abs(usual[i]-middle) < math.Abs(usual[best]-middle)) {
+			best = i
+		}
+	}
+	out := pool[best]
+	out.ID, out.Points = id, slices.Clone(out.Points)
+	// The middle of few devices is itself one draw.
+	out.Between = spread * math.Sqrt(1+1/n)
+	if usual[best] > 0 {
+		for i := range out.Points {
+			out.Points[i].Value *= middle / usual[best]
+		}
+	}
 	return out
 }

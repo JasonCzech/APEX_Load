@@ -10,8 +10,8 @@ import (
 // Device validity rules. All of them are about what the load was run with, the
 // devices and the way to them, and not about the system under test.
 const (
-	// RuleDeviceSessionUnopened: VUsers never got a device, so their load was
-	// never sent.
+	// RuleDeviceSessionUnopened: device sessions never opened, so their VUsers'
+	// load was never sent.
 	RuleDeviceSessionUnopened = "device_session_unopened"
 	// RuleDeviceLost: the server that drives a device stopped answering for it.
 	RuleDeviceLost = "device_lost"
@@ -41,7 +41,10 @@ type DeviceFault struct {
 	// Session names the VUser, and Device the device it had, "" when that is
 	// not known. Host is the server that drives the device.
 	Session, Device, Host string
-	Start, End            time.Time
+	// Lifetime tells apart the VUsers that had one name after another, 0 when
+	// that is not known.
+	Lifetime   uint64
+	Start, End time.Time
 	// Returned says the device, or another in its place, answered at End.
 	// Otherwise End is when the VUser last did anything.
 	Returned bool
@@ -56,11 +59,11 @@ func (f DeviceFault) name() string {
 
 // DeviceEvidence is what a run recorded of its VUsers' device sessions.
 type DeviceEvidence struct {
-	// Sessions is how many VUsers were to drive a device, and Unopened how
-	// many of them never got one.
+	// Sessions is how many device sessions the run's VUsers were to open, and
+	// Unopened how many never did.
 	Sessions, Unopened int
-	// Refused are when those failed to open theirs, and Lost when the others
-	// were without the device they had, each VUser's in time order.
+	// Refused are when those failed to open, and Lost when the others were
+	// without the device they had, each VUser's in time order.
 	Refused, Lost []DeviceFault
 	// Samples is how many sample rounds were kept, and MissingSamples how many
 	// more were due.
@@ -103,7 +106,11 @@ func (d *DeviceEvidence) judge(intervals []ValidityInterval, rules ValidityRules
 		out[RuleDeviceLost] = ValiditySuspect
 		during, gone := make([][]DeviceFault, len(intervals)), make([]int, len(intervals)+1)
 		// A device lost twice within an interval is one device.
-		counted := map[string]int{}
+		type vuser struct {
+			name     string
+			lifetime uint64
+		}
+		counted := map[vuser]int{}
 		for _, f := range d.Lost {
 			first, last := f.span(intervals)
 			if first < 0 {
@@ -115,10 +122,11 @@ func (d *DeviceEvidence) judge(intervals []ValidityInterval, rules ValidityRules
 			if !f.Returned {
 				last = len(intervals) - 1
 			}
-			if first = max(first, counted[f.Session]); first <= last {
+			of := vuser{f.Session, f.Lifetime}
+			if first = max(first, counted[of]); first <= last {
 				gone[first]++
 				gone[last+1]--
-				counted[f.Session] = last + 1
+				counted[of] = last + 1
 			}
 		}
 		without, opened := 0, max(d.Sessions-d.Unopened, 1)

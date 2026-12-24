@@ -5,10 +5,13 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
@@ -24,36 +27,81 @@ const maxDeviceFaults = 64
 const maxRefusingHubs = 20
 
 // deviceSessionFailure reports whether a row is the engine's own for a device
-// session that did not open (engine.recordDeviceSessionInitFailure). A script
-// may name an action the same, so the name alone does not say.
+// session that did not open (engine.recordDeviceSessionInitFailure). A script may
+// name an action the same, in its init block too, so the name alone does not say:
+// the engine's row has no time and nothing of a step.
 func deviceSessionFailure(tx *TransactionEvent) bool {
-	return !tx.Success && tx.Phase == "init" && tx.ActionName == metricSLADeviceSessionAction && deviceObserverRow(tx)
+	return !tx.Success && tx.Phase == "init" && tx.ActionName == metricSLADeviceSessionAction && deviceObserverRow(tx) &&
+		tx.DurationMs == 0 && tx.ProtocolEvidence[deviceStepEvidenceKey] == nil
+}
+
+// deviceOpenTook is how the engine ends the message of a session that did not open.
+var deviceOpenTook = regexp.MustCompile(`\(after (\d{1,9}) (ms|s)\)$`)
+
+// deviceSessionFailedAt is when a session failed to open. Its row starts when it was
+// asked for, which a device cloud's queue may put minutes earlier.
+func deviceSessionFailedAt(tx *TransactionEvent) time.Time {
+	took := deviceOpenTook.FindStringSubmatch(strings.TrimSpace(tx.ErrorMessage))
+	if took == nil {
+		return tx.Timestamp
+	}
+	n, _ := strconv.ParseInt(took[1], 10, 64)
+	unit := time.Millisecond
+	if took[2] == "s" {
+		unit = time.Second
+	}
+	return tx.Timestamp.Add(time.Duration(n) * unit)
+}
+
+// failedIn is the window a session failed to open in; one that failed after the
+// last counts in that it was asked for in.
+func (c *deviceCollector) failedIn(tx *TransactionEvent) int {
+	row := *tx
+	row.Timestamp = deviceSessionFailedAt(tx)
+	if window := c.rows.index(&row); window >= 0 {
+		return window
+	}
+	return c.rows.index(tx)
 }
 
 func deviceObserverRow(tx *TransactionEvent) bool {
 	return strings.EqualFold(strings.TrimSpace(tx.DependencyType), "appium")
 }
 
-// deviceValidityCollector reads, from a run's rows, which of its VUsers never
-// got a device and which were for a time without theirs, as the run report and
-// the device SLAs tell those.
+// deviceValidityCollector reads, from a run's rows, which device sessions never
+// opened and which VUsers were for a time without their device. It counts sessions,
+// not VUser IDs: an ID is used again as soon as its VUser ends, or got no device.
 type deviceValidityCollector struct {
 	sessions *archiveDeviceSessionAccumulator
-	trails   map[deviceSessionKey]*deviceTrail
-	samples  protocol.DeviceSummary
+	trails   map[timeAnatomyIdentity]*deviceTrail
+	// refused are the sessions that did not open, and refusals how many.
+	refused  []rca.DeviceFault
+	refusals int
+	// more are the sessions opened by VUsers past the bound on trails.
+	more    int
+	samples protocol.DeviceSummary
 }
 
-// deviceTrail is what a VUser's rows showed of its device so far.
+// deviceTrail is what one VUser's rows showed of its device so far.
 type deviceTrail struct {
 	label, host string
+	opened      bool
 	last        time.Time
 	faults      []rca.DeviceFault
-	// lost says the last of faults is still open.
-	lost bool
+	// lost says the last of faults is still open, since the iteration lostIn.
+	lost   bool
+	lostIn int64
+	// devices are those the VUser drove in iteration, each parallel branch its
+	// own, and together the most in any: a session is renewed only between
+	// iterations, so two in one were driven side by side. answered are those that
+	// did since the loss.
+	iteration         int64
+	devices, answered map[string]bool
+	together          int
 }
 
 func newDeviceValidityCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *deviceValidityCollector {
-	c := &deviceValidityCollector{sessions: newArchiveDeviceSessionAccumulator(), trails: map[deviceSessionKey]*deviceTrail{}}
+	c := &deviceValidityCollector{sessions: newArchiveDeviceSessionAccumulator(), trails: map[timeAnatomyIdentity]*deviceTrail{}}
 	if manifest != nil {
 		c.sessions.watchAppiumGroups(manifest.Provenance.Groups)
 	}
@@ -76,19 +124,34 @@ func (c *deviceValidityCollector) add(tx *TransactionEvent) {
 	if _, appium := c.sessions.appiumGroups[tx.Group]; !appium || tx.BusinessTransaction || tx.Population == "transaction" {
 		return
 	}
-	c.sessions.merge(*tx)
-	if tx.Interrupted {
-		// The run stopped it, not the device.
+	session := fmt.Sprintf("%s VUser %d", tx.Group, tx.VUserID)
+	if deviceSessionFailure(tx) {
+		c.refusals++
+		if len(c.refused) < maxDeviceSessionAttempts {
+			at := deviceSessionFailedAt(tx)
+			c.refused = append(c.refused, rca.DeviceFault{Session: session, Host: strings.TrimSpace(tx.DependencyTarget), Start: at, End: at})
+		}
 		return
 	}
-	key := deviceSessionKey{group: tx.Group, vuser: tx.VUserID}
+	c.sessions.merge(*tx)
+	record, named := deviceprovider.RecordFromEvidence(tx.ProtocolEvidence[deviceprovider.EvidenceKey])
+	key := timeAnatomyIdentity{group: tx.Group, vuserID: tx.VUserID, lifetime: tx.VUserLifetime}
 	trail := c.trails[key]
 	if trail == nil {
 		if len(c.trails) >= maxDeviceSessionAttempts {
+			if named {
+				c.more++
+			}
 			return
 		}
-		trail = &deviceTrail{}
+		trail = &deviceTrail{devices: map[string]bool{}}
 		c.trails[key] = trail
+	}
+	_, step := tx.ProtocolEvidence[deviceStepEvidenceKey].(map[string]any)
+	trail.opened = trail.opened || tx.Success || step || named
+	if tx.Interrupted {
+		// The run stopped it, not the device.
+		return
 	}
 	at := tx.Timestamp
 	if end := at.Add(time.Duration(max(tx.DurationMs, 0) * float64(time.Millisecond))); end.After(trail.last) {
@@ -97,24 +160,46 @@ func (c *deviceValidityCollector) add(tx *TransactionEvent) {
 	if deviceObserverRow(tx) {
 		trail.host = cmp.Or(strings.TrimSpace(tx.DependencyTarget), trail.host)
 	}
-	timing, step := tx.ProtocolEvidence[deviceStepEvidenceKey].(map[string]any)
-	noAnswer, _ := timing[protocol.DeviceStepNoAnswerKey].(bool)
-	lost := !tx.Success && (noAnswer || strings.Contains(tx.ErrorMessage, protocol.SessionLostPrefix) || deviceSessionFailure(tx))
-	device := deviceMetricsOf(tx)
+	device, label := deviceMetricsOf(tx), ""
+	switch {
+	case device != nil && strings.TrimSpace(device.DeviceLabel) != "":
+		label = protocol.DeviceSummaryLabel(device.DeviceLabel)
+	case named:
+		label = protocol.DeviceSummaryLabel(record.DeviceLabel)
+	}
+	lost := deviceRowLost(tx)
+	if tx.Iteration != trail.iteration {
+		trail.iteration = tx.Iteration
+		clear(trail.devices)
+	}
+	if label != "" && !lost {
+		trail.devices[label] = true
+		trail.together = max(trail.together, len(trail.devices))
+	}
 	switch {
 	case lost && !trail.lost:
-		trail.lost = true
+		trail.lost, trail.lostIn, trail.answered = true, tx.Iteration, map[string]bool{}
 		if n := len(trail.faults); n < maxDeviceFaults {
-			trail.faults = append(trail.faults, rca.DeviceFault{Session: fmt.Sprintf("%s VUser %d", tx.Group, tx.VUserID), Device: trail.label, Host: trail.host, Start: at})
+			of := trail.label
+			if trail.together > 1 {
+				// The row does not say which of them it was.
+				of = label
+			}
+			trail.faults = append(trail.faults, rca.DeviceFault{Session: session, Lifetime: tx.VUserLifetime, Device: of, Host: trail.host, Start: at})
 		}
 	case !lost && trail.lost && (step || device != nil):
+		if label != "" {
+			trail.answered[label] = true
+		}
+		if trail.together > 1 && tx.Iteration == trail.lostIn && len(trail.answered) < trail.together {
+			// It may be another branch's device that answers.
+			break
+		}
 		trail.lost = false
 		fault := &trail.faults[len(trail.faults)-1]
 		fault.End, fault.Returned = at, true
 	}
-	if device != nil && strings.TrimSpace(device.DeviceLabel) != "" {
-		trail.label = protocol.DeviceSummaryLabel(device.DeviceLabel)
-	}
+	trail.label = cmp.Or(label, trail.label)
 }
 
 // evidence is what validity judges the run's devices by, or nil when it drove
@@ -123,36 +208,33 @@ func (c *deviceValidityCollector) evidence() *rca.DeviceEvidence {
 	if c == nil || !c.drives() {
 		return nil
 	}
-	out := &rca.DeviceEvidence{Sessions: len(c.sessions.attempts) + len(c.sessions.attemptsDropped), Samples: c.samples.SampleCount, MissingSamples: c.samples.SkippedTicks + c.samples.DroppedSamples}
-	unopened, omitted := c.sessions.unopened()
-	out.Unopened = len(unopened) + omitted
-	for _, key := range slices.SortedFunc(maps.Keys(c.trails), func(a, b deviceSessionKey) int {
-		return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.vuser, b.vuser))
+	out := &rca.DeviceEvidence{Sessions: c.refusals + c.more, Unopened: c.refusals, Refused: slices.Clone(c.refused),
+		Samples: c.samples.SampleCount, MissingSamples: c.samples.SkippedTicks + c.samples.DroppedSamples}
+	for _, key := range slices.SortedFunc(maps.Keys(c.trails), func(a, b timeAnatomyIdentity) int {
+		return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.vuserID, b.vuserID), cmp.Compare(a.lifetime, b.lifetime))
 	}) {
 		trail := c.trails[key]
-		if len(trail.faults) == 0 {
-			continue
-		}
+		out.Sessions += max(trail.together, 1)
 		if trail.lost {
 			last := &trail.faults[len(trail.faults)-1]
 			last.End, last.Returned = trail.last, false
 		}
-		if c.neverOpened(key) {
-			out.Refused = append(out.Refused, trail.faults...)
-		} else {
+		if trail.opened || c.recorded(key) {
 			out.Lost = append(out.Lost, trail.faults...)
+			continue
 		}
+		out.Unopened++
+		out.Refused = append(out.Refused, trail.faults...)
 	}
 	return out
 }
 
-// neverOpened reports whether a VUser is one of those unopened counts, the ones
-// past its list included.
-func (c *deviceValidityCollector) neverOpened(key deviceSessionKey) bool {
-	attempt := c.sessions.attempts[key]
-	_, recorded := c.sessions.rows[key]
-	_, omitted := c.sessions.omitted[key]
-	return attempt != nil && !attempt.opened && !recorded && !omitted
+// recorded reports whether a session record of a VUser came with no row of its own.
+func (c *deviceValidityCollector) recorded(key timeAnatomyIdentity) bool {
+	of := deviceSessionKey{group: key.group, vuser: key.vuserID}
+	_, recorded := c.sessions.rows[of]
+	_, omitted := c.sessions.omitted[of]
+	return recorded || omitted
 }
 
 // readDeviceEvidence reads an archive's rows for what validity judges its

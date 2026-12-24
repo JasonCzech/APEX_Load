@@ -36,8 +36,9 @@ func DeviceNodeID(label string) string { return NodeDevice + ":" + label }
 const (
 	// LimitationDeviceMetricSparse: a metric had too few samples for a series.
 	LimitationDeviceMetricSparse = "device_metric_sparse"
-	// LimitationDeviceLabelShared: several sessions reported one label, so its
-	// memory may be of several apps and no growth is claimed.
+	// LimitationDeviceLabelShared: several sessions reported one label, so what
+	// it measured may be of several devices: no memory growth is claimed, and
+	// the rest is at most medium.
 	LimitationDeviceLabelShared = "device_label_shared"
 	// LimitationDeviceLabelsFolded: samples no single device is named for.
 	LimitationDeviceLabelsFolded = "device_labels_folded"
@@ -49,12 +50,14 @@ const (
 	// Why a device's log is not shown around a symptom's onset, or not all of
 	// it: its times cannot be placed on the run's, or not closely enough; it is
 	// past its retention, or could not be read; or lines near the onset were
-	// not kept, so that none are there does not say that none were written.
+	// not kept, so that none are there does not say that none were written; or
+	// it was asked for and never archived.
 	LimitationDeviceClockUnknown    = "device_clock_unknown"
 	LimitationDeviceClockErrorLarge = "device_clock_error_large"
 	LimitationDeviceLogExpired      = "device_log_expired"
 	LimitationDeviceLogUnreadable   = "device_log_unreadable"
 	LimitationDeviceLogTruncated    = "device_log_truncated"
+	LimitationDeviceLogOmitted      = "device_log_omitted"
 )
 
 // MaxDeviceTimeLabels bounds the devices whose screen times are judged: those
@@ -92,11 +95,9 @@ type DeviceMetric struct {
 	Harness bool
 	// Level is an absolute value, 0 for none.
 	Level float64
-	// Rise is in the metric's unit, and Share a part of what it was before.
-	// FromStart says that is the run's first bucket, not the time just before
-	// the change.
+	// Rise is in the metric's unit, and Share a part of what it usually was
+	// just before the change.
 	Rise, Share float64
-	FromStart   bool
 }
 
 // DeviceMetrics are those metrics with their starting values. cpu_pct is the
@@ -104,11 +105,11 @@ type DeviceMetric struct {
 // launches are measured apart, and ui_ms is of the steps that led to one screen.
 // Where hub_rtt_ms is known it was taken out of these times already.
 var DeviceMetrics = []DeviceMetric{
-	{Name: "cpu_pct", Unit: "%", Kind: signatures.KindDeviceCPU, Pool: deviceSamplePool, Level: 70},
-	{Name: "mem_pss_mb", Unit: "MiB", Kind: signatures.KindDeviceMemory, Pool: deviceSamplePool, Rise: 100, Share: 0.2, FromStart: true},
+	{Name: "cpu_pct", Unit: "%", Kind: signatures.KindDeviceCPU, Pool: deviceSamplePool, Level: 70, Rise: 15},
+	{Name: "mem_pss_mb", Unit: "MiB", Kind: signatures.KindDeviceMemory, Pool: deviceSamplePool, Rise: 100, Share: 0.2},
 	{Name: "battery_temp_c", Unit: "°C", Kind: signatures.KindDeviceTemperature, Pool: deviceSamplePool, Level: 40, Rise: 3},
 	{Name: "janky_frames_pct", Unit: "%", Kind: signatures.KindDeviceJank, Pool: deviceSamplePool, Rise: 10},
-	{Name: "frame_p90_ms", Unit: "ms", Kind: signatures.KindDeviceJank, Pool: deviceSamplePool, Level: 32},
+	{Name: "frame_p90_ms", Unit: "ms", Kind: signatures.KindDeviceJank, Pool: deviceSamplePool, Level: 32, Rise: 16},
 	{Name: "launch_cold_ms", Unit: "ms", Pool: deviceLaunchPool},
 	{Name: "launch_warm_ms", Unit: "ms", Pool: deviceLaunchPool},
 	{Name: DeviceUITime, Unit: "ms", Pool: deviceSamplePool},
@@ -149,18 +150,12 @@ func DeviceSeries(id string) bool {
 	return ok
 }
 
-// bar is the level a change of the metric must hold to be a cause.
-func (m DeviceMetric) bar(s Series, a Anomaly) float64 {
-	if m.Rise == 0 {
-		return m.Level
-	}
-	before := a.from
-	if m.FromStart {
-		if i := slices.IndexFunc(s.Points, func(p SeriesPoint) bool { return usableForSeries(s, p) }); i >= 0 {
-			before = s.Points[i].Value
-		}
-	}
-	return max(m.Level, before+max(m.Rise, m.Share*before))
+// bar is the level a change of the metric must hold to be a cause: one that
+// matters in itself, and that is news, being clearly above what the metric
+// usually was just before. An app that was over a level all along, or warmed up
+// to its usual one, is then no cause for a small move on top of it.
+func (m DeviceMetric) bar(a Anomaly) float64 {
+	return max(m.Level, a.from+max(m.Rise, m.Share*a.from))
 }
 
 func (m DeviceMetric) amount(value float64) string {
@@ -176,9 +171,9 @@ func (m DeviceMetric) amount(value float64) string {
 // passed only after the symptom began follows it. A rise that never held the
 // bar in the symptom's time, or was over before the symptom, is slight. One
 // that already held it before windowStart was no news when the symptom began.
-// devices are how many ran what the symptom, of a kind, is about, and screens
-// how their own times moved.
-func deviceFit(a, symptom Anomaly, s Series, kind string, devices int, screens signatures.Availability, windowStart time.Time, params Params) (dependencyFit, Anomaly) {
+// devices are those that ran what the symptom is about, and way what tells the
+// time to reach them apart from their own.
+func deviceFit(a, symptom Anomaly, s Series, devices ranDevices, way wayThere, windowStart time.Time, params Params) (dependencyFit, Anomaly) {
 	label, m, ok := deviceMetricOf(s.ID)
 	if !ok {
 		return dependencyFit{ceiling: ConfidenceLow, reason: s.ID + " has no level to compare it with"}, a
@@ -187,7 +182,7 @@ func deviceFit(a, symptom Anomaly, s Series, kind string, devices int, screens s
 	if a.End.Before(symptom.Onset.Add(-a.OnsetUncertainty - symptom.OnsetUncertainty)) {
 		return dependencyFit{slight: true, reason: fmt.Sprintf("%s was back to normal %s before the symptom began", name, symptom.Onset.Sub(a.End).Round(time.Second))}, a
 	}
-	bar := m.bar(s, a)
+	bar := m.bar(a)
 	passed, highest, held := heldFrom(s, bar, a.Onset, symptom.End, params.Detect.ConfirmBuckets)
 	if !held {
 		if reached := a.from + a.Effect; math.IsInf(highest, -1) && reached >= bar {
@@ -207,14 +202,14 @@ func deviceFit(a, symptom Anomaly, s Series, kind string, devices int, screens s
 	case m.Kind == signatures.KindDeviceJank && onsetOrder(a, symptom) == signatures.Unordered:
 		fit = fit.capped(ConfidenceLow, name+" rose at the same time as the symptom, so it may be its effect")
 	case m.Harness:
-		if ceiling, reason := harnessCeiling(m.Name == DeviceHubRTT, screens); ceiling != ConfidenceHigh {
+		if ceiling, reason := way.ceiling(m.Name == DeviceHubRTT); ceiling != ConfidenceHigh {
 			fit = fit.capped(ceiling, reason)
 		}
-		if kind == signatures.KindLatency && a.Effect*DependencyAssumedCalls < symptom.Effect*DependencyMaterialShare {
+		if way.kind == signatures.KindLatency && a.Effect*DependencyAssumedCalls < symptom.Effect*DependencyMaterialShare {
 			fit = fit.capped(ConfidenceLow, fmt.Sprintf("%s rose by %s against the symptom's %s, too little to explain it unless it was waited for many times", name, millis(a.Effect), millis(symptom.Effect)))
 		}
-	case devices > 1:
-		fit = fit.capped(ConfidenceMedium, deviceUnknown(devices))
+	case devices.several():
+		fit = fit.capped(ConfidenceMedium, devices.unknown())
 	case s.MissingShare > 0:
 		fit = fit.capped(ConfidenceMedium, fmt.Sprintf("%.0f%% of the samples of %s are missing", s.MissingShare*100, label))
 	}
@@ -232,17 +227,33 @@ func hubEvents(s Series) bool {
 	return s.Kind == SeriesEvent && measures(s) == signatures.KindDeviceHarness
 }
 
-// harnessCeiling is how sure a slower way to the devices may be the cause, by
-// whether the round trip itself was measured or only the commands' time, which
-// holds the device's work too, and by how the time the devices took to show
-// their screens moved. Steps that were timed no further than their command say
-// nothing of that.
-func harnessCeiling(roundTrip bool, screens signatures.Availability) (ceiling, reason string) {
-	flat := screens.Any && !screens.Up && !screens.Unjudged
+// wayThere is what tells the time to reach the devices apart from the time they
+// took themselves, for one symptom.
+type wayThere struct {
+	// kind is the symptom's, and apart says that its time does not hold the
+	// round trip to the devices' hub (Series.HubTimeApart).
+	kind  string
+	apart bool
+	// screens is how the time the devices took to show their screens moved,
+	// and that of the symptom's own steps whose time is only that.
+	screens signatures.Availability
+}
+
+// ceiling is how sure a slower way to the devices may be the cause. One rule:
+// it can only be one of a time that holds the way there, it is sure only where
+// the round trip itself was measured and the screens are known not to have
+// slowed, and whatever leaves the two apart untold makes it weak. The commands'
+// time is no round trip: it holds the device's work too.
+func (w wayThere) ceiling(roundTrip bool) (ceiling, reason string) {
+	flat := w.screens.Any && !w.screens.Up && !w.screens.Unjudged
 	switch {
-	case screens.Up && roundTrip:
+	case w.kind != signatures.KindLatency:
+		return ConfidenceLow, "a slower way to the devices makes their steps wait, and nothing shows that it made them fail or stop"
+	case w.apart && roundTrip:
+		return ConfidenceLow, "the round trip to the devices' hub is not part of that time, which is what the devices took to show their screens"
+	case w.screens.Up && roundTrip:
 		return ConfidenceLow, "the devices took longer to show their screens too, and the round trip to their hub is not part of that time"
-	case screens.Up:
+	case w.screens.Up:
 		return ConfidenceLow, "the devices took longer to show their screens too, and no round trip to their hub was measured to tell the two apart"
 	case flat && roundTrip:
 		return ConfidenceHigh, ""
@@ -254,8 +265,31 @@ func harnessCeiling(roundTrip bool, screens signatures.Availability) (ceiling, r
 	return ConfidenceLow, "neither the round trip to the devices' hub nor the time their screens took was measured, and the time of the commands may be the app's"
 }
 
-func deviceUnknown(devices int) string {
-	return fmt.Sprintf("%d devices ran what the symptom is about, and its results do not say which of them it came from", devices)
+// timesScreens reports whether a series is of the time screens took to show: a
+// device's own, or a step's whose time is no more than that. A launch says
+// nothing of the screens of other steps.
+func timesScreens(s Series) bool {
+	if s.role() != RoleSymptom || s.Kind != SeriesLatency {
+		return false
+	}
+	_, m, ok := deviceMetricOf(s.ID)
+	return ok && m.Name == DeviceUITime || s.HubTimeApart && strings.HasPrefix(s.ID, NodeAction+"/")
+}
+
+// ranDevices are the devices that ran what a symptom is about: how many labels,
+// and one that several sessions reported and nothing tells their devices apart.
+type ranDevices struct {
+	labels int
+	shared string
+}
+
+func (d ranDevices) several() bool { return d.labels > 1 || d.shared != "" }
+
+func (d ranDevices) unknown() string {
+	if d.labels > 1 {
+		return fmt.Sprintf("%d devices ran what the symptom is about, and its results do not say which of them it came from", d.labels)
+	}
+	return fmt.Sprintf("several sessions reported the device %s and nothing says whether they were one, so this may be of another device than the symptom", d.shared)
 }
 
 // heldFrom is when a series first held a level between two times: the first
@@ -338,15 +372,20 @@ func (w symptomWalk) excludesDevice(s Series, connected bool) bool {
 	return slices.ContainsFunc(seriesNodes(s), func(id string) bool { return m.devices[id] })
 }
 
-// reachedDevices counts the devices among a symptom's nodes.
-func reachedDevices(reached map[string]bool) int {
-	n := 0
+// reachedDevices are the devices among a symptom's nodes.
+func (w graphWalker) reachedDevices(reached map[string]bool) ranDevices {
+	var out ranDevices
 	for id := range reached {
-		if strings.HasPrefix(id, NodeDevice+":") {
-			n++
+		label, ok := strings.CutPrefix(id, NodeDevice+":")
+		if !ok {
+			continue
+		}
+		out.labels++
+		if w.graph.calls != nil && w.graph.calls.sharedDevices[label] {
+			out.shared = max(out.shared, label)
 		}
 	}
-	return n
+	return out
 }
 
 // deviceBeside is how a device's CPU and frames moved around the symptom,
