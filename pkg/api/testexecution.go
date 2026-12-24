@@ -1023,8 +1023,8 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 			return errStartAdmissionEvidenceStale
 		}
 	}
-	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
 	test.grantStateSeq = tr.grantStateSeq.Add(1)
+	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
 	tr.broadcastEvent("test_pending", cloneManagedTestLifecycleEvent(test))
 	return nil
 }
