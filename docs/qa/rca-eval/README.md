@@ -67,12 +67,16 @@ Each trial records:
   other measure, minimum or bar.
 - `evidence_digest`: the digest of the archive evidence the trial's analysis read
   (its `inputs.archive`), and `baseline_evidence_digest` that of its baseline. A
-  replay of anything else fails. A controlled trial without them is a corpus gap.
+  replay of anything else fails, and so does scoring an assessment that read anything
+  else, or a baseline where the trial has none. A controlled trial without them is a
+  corpus gap.
+- `replayed_digests`, written by a replay: what the replaying engine takes a pinned
+  digest to be, by the pin, where an earlier engine took it to be something else.
 - `faults`, optional: the fault journal's entries the labels were taken from, each
   with its `id`, `kind`, `target`, `parameters`, `applied_at`, `cleared_at`,
   `verified` and `clear_verified`. A control has one too, of the kind `healthy`.
 - `lab`, optional: the lab's `run_id` and the plan's `plan_sha256`.
-- `assessment`: the trial's assessment file, inside this directory.
+- `assessment`: the trial's assessment file, inside this directory, and no other trial's.
 - `split`, optional. When recorded, it must equal the seed's split.
 
 ## Split
@@ -108,7 +112,10 @@ error is given as the share of top-1 recoveries whose earliest cause began
 within one minute of the fault, plus its median and 90th percentile. Every
 share of trials carries a Wilson 95% interval. A wrong conclusion is any high-confidence
 hypothesis on a control, or one whose signature a fault trial expects neither as a
-root nor as a consequence. False attribution is a control whose outcome is `supported`.
+root nor as a consequence. An assessment that lost hypotheses to a size limit
+(`hypotheses_cut`) may have lost a wrong one: unless it lists one, its trial is left
+out of that rate, the bar is not met and the corpus is not ready. `multi_fault` and
+`reliability`'s `listed` leave it out too. Save the whole analysis, not a bundle. False attribution is a control whose outcome is `supported`.
 
 ## What the scores say
 
@@ -134,13 +141,16 @@ which is about the minimums above and about one engine version.
 | `false_onsets` | Changes found where nothing had been injected, per series-hour judged: at any time in a healthy control, and before the fault in a fault trial. Given for `all`, for the series that are a `symptom` or a possible `cause`, and for `healthy_controls` and `before_fault` |
 | `missed_onsets` | The share of fault trials in which no labelled target changed between the fault's start and one minute after it, for `symptom` and `cause` targets apart. One of a trial's targets is enough. An onset's uncertainty is allowed on both sides |
 
-- The judged time is the assessment's `detection.judged_series_seconds`. A series
+- The judged time is the assessment's `detection.judged_series_seconds`, that of
+  provider events from five minutes before the first load level on. Every onset is
+  counted against the time it was found in. A series
   judged against the run itself and against a baseline counts twice, as it may be
   wrong twice. A fault that began inside one of its slices takes an even share of
   that slice.
 - Changes set aside as chance (`fdr_rejected`) are neither false onsets nor
   detections. What bends with the load (scope `level`) is not tested over time
-  and is no false onset, and neither are detail and context series.
+  and is neither a false onset nor a detection. Detail and context series are not
+  counted.
 - Changes after the fault's start, its recovery included, are never false.
 - Series change together, so no interval is given for `false_onsets`.
 - An assessment that was cut to fit a size (`assessment_trimmed`, or a cut
@@ -226,9 +236,9 @@ conclusion in 70 trials still allows a true rate of about 5%.
 
 The held-out trials are a fair test only while nobody tunes by them, so an engine
 version is judged by them once. `--split held_out` and `--split all` write the
-engine version, time, digests of the held-out labels and of their scores, and the
+engine version, time, digests of the held-out labels and of their assessments, and the
 bars to `ledger.json` before they show anything. The same result again changes
-nothing. Another result of an engine version that is listed is refused, whether the
+nothing, and neither does a change of how assessments are scored. Another result of an engine version that is listed is refused, whether the
 assessments or the held-out trials changed: it needs a new version, which any change
 of the engine or its parameters makes. Collect the whole corpus before the first
 evaluation. Commit the ledger with the assessments. Calibration trials may be scored
@@ -252,7 +262,9 @@ It scores the committed held-out assessments and changes nothing. It fails when:
 - the corpus is not ready or a bar is not met;
 - the assessments are of another engine version than the build's, archive adapter
   included: replay them on the lab host after each change of the engine;
-- the evaluation is not in `ledger.json`, or is there with another result.
+- an assessment did not read the evidence its trial pins, or lost hypotheses to a size
+  limit;
+- the evaluation is not in `ledger.json`, or is there with other assessments.
 
 It replays nothing, because the run archives are on the lab host only.
 
@@ -271,7 +283,9 @@ go test ./pkg/api -run '^TestRCACalibration$' -count=1 -timeout 24h -v
 ```
 
 It fails with `no corpus` when the manifest has no calibration trials, and refuses to
-read a held-out one. It works on a copy of the database and only reads the archives,
+read a held-out one, also as the baseline of a calibration trial or one of the runs of
+its rolling baseline. A manifest in which a calibration trial names a held-out trial's
+run as its baseline is not valid. It works on a copy of the database and only reads the archives,
 which must be whole and hold the evidence the trials pin. Set
 `APEXLOAD_RCA_CALIBRATION_WORKDIR` to the directory the controller ran in when its
 archive directory was a relative path. All calibration evidence is held in memory.
@@ -294,7 +308,10 @@ the defaults do, and leaves no more trials unscorable. Between equals, fewer wro
 high-confidence conclusions decide, then less false attribution, then better validity
 agreement, top-1 and top-3; else nothing changes. Lead margin, validity, knee ratio
 and weights do not change what detection finds, so only those later measures tell
-their candidates apart. The trials need `symptom` and `cause` targets, or
+their candidates apart. How long before the first load level events are read, and how
+long a stretch of habit is, is a constant of its own (`EventLead`, five minutes): a
+candidate lead margin of 10 minutes sees no event earlier than that, and neither would
+the engine that adopts it. The trials need `symptom` and `cause` targets, or
 the test fails: missed onsets could not be judged.
 
 An alarm threshold needs a table of what chance gives at it

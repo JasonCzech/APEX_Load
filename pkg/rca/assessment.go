@@ -91,7 +91,7 @@ func (p Params) ScoringFingerprint() string {
 	}{
 		DefaultBudget, p.Detect, p.Validity,
 		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
-			eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
+			EventLead, eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
 			generatorMetrics(p.Validity), GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{p.KneeSlopeRatio, MinKneeLevels, KneeMinImprovement, KneeLevelError, KneeMinRise, KneeStrongLevels, MaxLoadResponses, MaxCapacityResources, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
@@ -147,6 +147,9 @@ type Assessment struct {
 	// between phases and calls, in the order of the anomalies.
 	Attributions []Attribution `json:"attributions,omitempty"`
 	Hypotheses   []Hypothesis  `json:"hypotheses"`
+	// HypothesesCut is how many of the lowest ranked were left out to fit the
+	// stored assessment, or a bundle of it, to its size.
+	HypothesesCut int `json:"hypotheses_cut,omitempty"`
 	// Faults are the hypotheses by what each follows from, the best ranked
 	// first. UnexplainedSymptoms are the anomalies, and the targets of the
 	// StateSymptoms, that no hypothesis explains.

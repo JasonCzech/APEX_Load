@@ -501,13 +501,18 @@ func addRCATrial(ctx context.Context, client *ApiClient, corpus string, plan *rc
 	return added, trial, err
 }
 
-// appendRCATrial adds a trial to the manifest, which a reader sees whole: as it
-// was, or with the trial.
+// appendRCATrial adds a trial to the manifest.
 func appendRCATrial(corpus string, trial rca.EvalTrial) (bool, error) {
+	return changeRCAManifest(corpus, func(manifest rca.EvalManifest) (rca.EvalManifest, bool, error) { return withRCATrial(manifest, trial) })
+}
+
+// changeRCAManifest rewrites the manifest if change says it did change it. A
+// reader sees it whole, as it was or as it is.
+func changeRCAManifest(corpus string, change func(rca.EvalManifest) (rca.EvalManifest, bool, error)) (bool, error) {
 	path := filepath.Join(corpus, "manifest.json")
 	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
-		return false, fmt.Errorf("another command is adding to the manifest; if none is, remove %s", path+".lock")
+		return false, fmt.Errorf("another command is changing the manifest; if none is, remove %s", path+".lock")
 	}
 	if err != nil {
 		return false, err
@@ -518,8 +523,8 @@ func appendRCATrial(corpus string, trial rca.EvalTrial) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	manifest, added, err := withRCATrial(manifest, trial)
-	if err != nil || !added {
+	manifest, changed, err := change(manifest)
+	if err != nil || !changed {
 		return false, err
 	}
 	body, err := json.MarshalIndent(manifest, "", "  ")
@@ -561,9 +566,13 @@ func rcaTrialPause(ctx context.Context) error {
 // finishedRCARun waits for a run to end and says when it ran. One that did not
 // complete is no trial.
 func finishedRCARun(ctx context.Context, client *ApiClient, runID string) (started, ended time.Time, err error) {
+	last := ""
 	for {
 		data, err := client.workflowRequest(ctx, http.MethodGet, "/api/v1/tests/"+url.PathEscape(runID), nil, "")
 		if err != nil {
+			if ctx.Err() != nil && last != "" {
+				err = fmt.Errorf("run %s is still %s: %w", runID, last, err)
+			}
 			return started, ended, err
 		}
 		var run struct {
@@ -583,6 +592,7 @@ func finishedRCARun(ctx context.Context, client *ApiClient, runID string) (start
 			}
 			return *run.StartedAt, *run.EndedAt, nil
 		}
+		last = run.Status
 		if err := rcaTrialPause(ctx); err != nil {
 			return started, ended, fmt.Errorf("run %s is still %s: %w", runID, run.Status, err)
 		}
@@ -648,6 +658,7 @@ func rcaArchiveFinalizing(err error) bool {
 // settledRCAAnalysis waits for a run's final archive and returns an analysis of
 // it. Evidence that comes late changes the archive, and it is analyzed again.
 func settledRCAAnalysis(ctx context.Context, client *ApiClient, runID, baselineRunID string) (rcaTrialAnalysis, error) {
+	unsettled := false
 	for {
 		analysis, err := analyzeRCARun(ctx, client, runID, baselineRunID)
 		if err == nil {
@@ -660,8 +671,12 @@ func settledRCAAnalysis(ctx context.Context, client *ApiClient, runID, baselineR
 			}
 			err = errors.New("the archive changed after it was analyzed")
 		} else if !rcaArchiveFinalizing(err) {
+			if unsettled && ctx.Err() != nil {
+				err = fmt.Errorf("the archive did not settle in time: %w", err)
+			}
 			return analysis, err
 		}
+		unsettled = true
 		if stopped := rcaTrialPause(ctx); stopped != nil {
 			return analysis, fmt.Errorf("the archive did not settle in time: %w", err)
 		}

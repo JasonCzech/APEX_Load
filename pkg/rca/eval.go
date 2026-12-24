@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -151,6 +152,9 @@ type EvalTrial struct {
 	// BaselineEvidenceDigest its baseline's: a replay of any other fails.
 	EvidenceDigest         string `json:"evidence_digest,omitempty"`
 	BaselineEvidenceDigest string `json:"baseline_evidence_digest,omitempty"`
+	// ReplayedDigests are, by the pin, what the engine of the last replay takes a
+	// pinned digest to be, where that is not what the pinning one did.
+	ReplayedDigests map[string]string `json:"replayed_digests,omitempty"`
 	// Faults are the journal's entries the labels were taken from.
 	Faults []EvalFault `json:"faults,omitempty"`
 	Lab    *EvalLab    `json:"lab,omitempty"`
@@ -260,6 +264,17 @@ func (t EvalTrial) checkEvidence(schema string) error {
 	if schema == EvalManifestSchemaV1 && (t.EvidenceDigest != "" || t.BaselineEvidenceDigest != "" || len(t.Faults) > 0 || t.Lab != nil) {
 		return fmt.Errorf("evidence digests, faults and lab need %s", EvalManifestSchema)
 	}
+	if schema == EvalManifestSchemaV1 && len(t.ReplayedDigests) > 0 {
+		return fmt.Errorf("replayed_digests need %s", EvalManifestSchema)
+	}
+	for pin, now := range t.ReplayedDigests {
+		if pin == "" || pin != t.EvidenceDigest && pin != t.BaselineEvidenceDigest {
+			return fmt.Errorf("replayed_digests has %q, which the trial does not pin", pin)
+		}
+		if raw, err := hex.DecodeString(now); err != nil || len(raw) != sha256.Size || now != strings.ToLower(now) {
+			return errors.New("replayed_digests has a value that is not a SHA-256")
+		}
+	}
 	for _, digest := range []struct{ name, value, run string }{{"evidence_digest", t.EvidenceDigest, t.RunID}, {"baseline_evidence_digest", t.BaselineEvidenceDigest, t.BaselineRunID}} {
 		if digest.value == "" {
 			continue
@@ -284,6 +299,34 @@ func (t EvalTrial) checkEvidence(schema string) error {
 	return nil
 }
 
+// CheckAssessment fails unless an assessment is the trial's: it read exactly the
+// evidence the trial pins, and no baseline where the trial has none. What is not
+// pinned cannot be told, and is a gap of the corpus.
+func (t EvalTrial) CheckAssessment(a Assessment) error {
+	if t.EvidenceDigest == "" {
+		return nil
+	}
+	for _, of := range []struct{ name, read, pinned string }{{"evidence", a.Inputs.Archive, t.EvidenceDigest}, {"baseline evidence", a.Inputs.Baseline, t.BaselineEvidenceDigest}} {
+		switch {
+		case of.pinned == "" && t.BaselineRunID != "", of.read == of.pinned, of.read != "" && of.read == t.ReplayedDigests[of.pinned]:
+		default:
+			return fmt.Errorf("evidence digest mismatch: the assessment read %s %s, and the trial pins %s", of.name, cmp.Or(of.read, "none"), cmp.Or(of.pinned, "none"))
+		}
+	}
+	return nil
+}
+
+// HeldOutRuns are the runs of the held-out trials, with whose each is.
+func (m EvalManifest) HeldOutRuns() map[string]string {
+	runs := map[string]string{}
+	for _, t := range m.TrialsIn(SplitHeldOut) {
+		if t.RunID != "" {
+			runs[t.RunID] = t.ID
+		}
+	}
+	return runs
+}
+
 // EvalSplit is the split a seed fixes: the first eight bytes of its SHA-256,
 // modulo 100, below CalibrationPercent calibrate.
 func EvalSplit(seed string) string {
@@ -294,8 +337,9 @@ func EvalSplit(seed string) string {
 	return SplitHeldOut
 }
 
-// Validate checks a manifest: unique trial IDs and seeds, a recorded split
-// that matches its seed, and labels a fault trial needs.
+// Validate checks a manifest: unique trial IDs, seeds, runs and assessments, a
+// recorded split that matches its seed, labels a fault trial needs, and that no
+// calibration trial is compared with a held-out one's run.
 func (m EvalManifest) Validate() error {
 	if m.Schema != EvalManifestSchema && m.Schema != EvalManifestSchemaV1 {
 		return fmt.Errorf("manifest schema must be %s or %s", EvalManifestSchema, EvalManifestSchemaV1)
@@ -304,7 +348,8 @@ func (m EvalManifest) Validate() error {
 	for _, s := range signatures.All() {
 		known[s.Name] = true
 	}
-	ids, seeds, runs := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	ids, seeds, runs, files := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]string{}
+	heldOut := m.HeldOutRuns()
 	for _, t := range m.Trials {
 		signaturesExpected := t.ExpectedSignature != "" || len(t.ExpectedSignatures) > 0
 		if err := t.checkExpected(m.Schema, known); err != nil {
@@ -324,6 +369,10 @@ func (m EvalManifest) Validate() error {
 			return fmt.Errorf("trial %s: recorded split %s differs from its seed's %s", t.ID, t.Split, EvalSplit(t.Seed))
 		case t.Class == "" || t.Assessment == "":
 			return fmt.Errorf("trial %s: class and assessment are required", t.ID)
+		case files[path.Clean(t.Assessment)] != "":
+			return fmt.Errorf("trial %s: assessment %s is trial %s's", t.ID, t.Assessment, files[path.Clean(t.Assessment)])
+		case EvalSplit(t.Seed) == SplitCalibration && heldOut[t.BaselineRunID] != "":
+			return fmt.Errorf("trial %s calibrates, and its baseline %s is the run of held-out trial %s", t.ID, t.BaselineRunID, heldOut[t.BaselineRunID])
 		case t.Class == HealthyClass && signaturesExpected:
 			return fmt.Errorf("trial %s: a healthy control expects no signature", t.ID)
 		case t.Case != "" && !evalCases[t.Case]:
@@ -335,7 +384,7 @@ func (m EvalManifest) Validate() error {
 		case t.Class != HealthyClass && (t.FaultStart == nil || !signaturesExpected && t.ExpectedOutcome == "" && t.ExpectedValidity == ""):
 			return fmt.Errorf("trial %s: a fault trial needs a fault start and an expected signature, outcome or validity", t.ID)
 		}
-		ids[t.ID], seeds[t.Seed], runs[t.RunID] = true, true, true
+		ids[t.ID], seeds[t.Seed], runs[t.RunID], files[path.Clean(t.Assessment)] = true, true, true, t.ID
 	}
 	return nil
 }
@@ -425,7 +474,8 @@ type EvalMeasures struct {
 	Precision *Rate `json:"precision,omitempty"`
 	// UnsupportedHighConfidence counts trials with a high-confidence
 	// hypothesis that is wrong: any on a healthy control, or on a fault trial a
-	// signature it does not expect, as a root or a consequence.
+	// signature it does not expect, as a root or a consequence. A trial that lists
+	// none but lost hypotheses to a size limit is left out: it may have had one.
 	UnsupportedHighConfidence *Rate `json:"unsupported_high_confidence,omitempty"`
 	// FalseAttribution counts healthy controls with any supported hypothesis.
 	FalseAttribution *Rate `json:"false_attribution,omitempty"`
@@ -446,6 +496,9 @@ type EvalMeasures struct {
 	FalseOnsets         FalseOnsets  `json:"false_onsets"`
 	MissedOnsets        MissedOnsets `json:"missed_onsets"`
 	DetectionUnscorable int          `json:"detection_unscorable"`
+	// HypothesesCut are the trials whose assessment lost hypotheses to a size
+	// limit. What it does not list cannot be told from what was never concluded.
+	HypothesesCut int `json:"hypotheses_cut"`
 }
 
 // GroupScore is what is measured of the trials of one class, provider or origin.
@@ -455,7 +508,7 @@ type GroupScore struct {
 }
 
 // MultiFault is how well the faults of trials that expect several signatures at
-// once, not any of them, are told apart.
+// once, not any of them, are told apart. Those with hypotheses cut are left out.
 type MultiFault struct {
 	Trials int `json:"trials"`
 	// FaultRecall is the share of their n roots found within the first n+2.
@@ -501,7 +554,7 @@ type evalTally struct {
 	EvalMeasures
 	signatureTrials, top1, top3, wrongHigh, attributed, abstained, onsetOK int
 	outcomeTrials, outcomeAgreed, validityTrials, validityAgreed           int
-	supported, right                                                       int
+	supported, right, highUnknown                                          int
 	onsetErrors                                                            []float64
 	detection                                                              detectionTally
 }
@@ -510,7 +563,7 @@ func (c *evalTally) measures() EvalMeasures {
 	m := c.EvalMeasures
 	m.Top1, m.Top3 = optionalRate(c.top1, c.signatureTrials), optionalRate(c.top3, c.signatureTrials)
 	m.Precision = optionalRate(c.right, c.supported)
-	m.UnsupportedHighConfidence = optionalRate(c.wrongHigh, m.Trials)
+	m.UnsupportedHighConfidence = optionalRate(c.wrongHigh, m.Trials-c.highUnknown)
 	m.FalseAttribution = optionalRate(c.attributed, m.HealthyControls)
 	m.Abstention = optionalRate(c.abstained, c.signatureTrials)
 	m.OutcomeAgreement, m.ValidityAgreement = optionalRate(c.outcomeAgreed, c.outcomeTrials), optionalRate(c.validityAgreed, c.validityTrials)
@@ -567,8 +620,14 @@ func (j judgedTrial) correct() bool {
 func (c *evalTally) add(j judgedTrial) {
 	c.Trials++
 	c.detection.add(j.EvalTrial, j.a)
-	if slices.ContainsFunc(j.ranked, func(h Hypothesis) bool { return h.Confidence == ConfidenceHigh && !j.expects(h) }) {
+	if j.a.HypothesesCut > 0 {
+		c.HypothesesCut++
+	}
+	switch {
+	case slices.ContainsFunc(j.ranked, func(h Hypothesis) bool { return h.Confidence == ConfidenceHigh && !j.expects(h) }):
 		c.wrongHigh++
+	case j.a.HypothesesCut > 0:
+		c.highUnknown++
 	}
 	if j.a.Outcome == OutcomeSupported && j.saysWhatIsRight() {
 		c.supported++
@@ -625,7 +684,7 @@ type multiFaultTally struct {
 }
 
 func (m *multiFaultTally) add(j judgedTrial) {
-	if len(j.labels) < 2 || j.ExpectedMatch == EvalMatchAny {
+	if len(j.labels) < 2 || j.ExpectedMatch == EvalMatchAny || j.a.HypothesesCut > 0 {
 		return
 	}
 	m.trials++
@@ -710,7 +769,9 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 		case len(j.ranked) == 0:
 		case t.saysWhatIsRight():
 			for _, h := range j.ranked {
-				listed = append(listed, believed{h, j.expects(h)})
+				if a.HypothesesCut == 0 {
+					listed = append(listed, believed{h, j.expects(h)})
+				}
 			}
 			firsts = append(firsts, believed{j.ranked[0], j.expects(j.ranked[0])})
 		default:
@@ -741,11 +802,14 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 	scores.Bars = []BarResult{
 		bar("top1_recovery", ">= 0.80", scores.Top1, func(v float64) bool { return v >= BarTop1 }),
 		bar("top3_recovery", ">= 0.90", scores.Top3, func(v float64) bool { return v >= BarTop3 }),
-		{Name: "unsupported_high_confidence", Bar: "0", Value: &wrongHigh, Rate: scores.UnsupportedHighConfidence, Met: scores.UnsupportedHighConfidence != nil && all.wrongHigh == 0},
+		{Name: "unsupported_high_confidence", Bar: "0", Value: &wrongHigh, Rate: scores.UnsupportedHighConfidence, Met: scores.UnsupportedHighConfidence != nil && all.wrongHigh == 0 && all.highUnknown == 0},
 		bar("false_attribution", "<= 0.05", scores.FalseAttribution, func(v float64) bool { return v <= BarFalseAttribution }),
 	}
 	if len(scores.Engines) > 1 {
 		scores.Gaps = append(scores.Gaps, "assessments came from more than one engine version")
+	}
+	if all.HypothesesCut > 0 {
+		scores.Gaps = append(scores.Gaps, fmt.Sprintf("the assessments of %d of %d trials lost hypotheses to a size limit, and a wrong one may be among them: save the whole analysis, not a bundle", all.HypothesesCut, scores.Trials))
 	}
 	scores.CorpusReady = len(scores.Gaps) == 0
 	scores.Gaps = append(scores.Gaps, scores.unmeasured()...)

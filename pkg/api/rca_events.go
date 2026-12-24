@@ -132,7 +132,7 @@ func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummary
 	if len(levels) == 0 {
 		return e
 	}
-	e.from, e.to = levels[0].Start.Add(-rca.LeadMargin), levels[len(levels)-1].End
+	e.from, e.to = levels[0].Start.Add(-rca.EventLead), levels[len(levels)-1].End
 	if windows := archiveIntervalWindows(summaries); len(windows) > 0 {
 		e.bucket = max(e.bucket, windows[0].end.Sub(windows[0].start))
 	}
@@ -720,7 +720,7 @@ func nameSources(names []string) string {
 func (e *providerEvents) coverage(limitations []rca.Limitation) rca.Coverage {
 	c := rca.Coverage{Evidence: "provider_events", Status: rca.CoverageComplete, Detail: fmt.Sprintf("%d diagnostics archived, %d events used", e.read, e.used)}
 	if e.outside > 0 {
-		c.Detail += fmt.Sprintf(", %d outside the run's steady load and the %s before it", e.outside, rca.LeadMargin)
+		c.Detail += fmt.Sprintf(", %d outside the run's steady load and the %s before it", e.outside, rca.EventLead)
 	}
 	switch {
 	case len(e.levels) == 0:

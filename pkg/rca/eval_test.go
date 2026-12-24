@@ -114,20 +114,36 @@ func TestScoreEvaluation(t *testing.T) {
 func TestEvalManifestValidation(t *testing.T) {
 	manifest, _ := evalCorpus()
 	for name, mutate := range map[string]func(*EvalManifest){
-		"duplicate id":        func(m *EvalManifest) { m.Trials[1].ID = m.Trials[0].ID },
-		"duplicate seed":      func(m *EvalManifest) { m.Trials[1].Seed = m.Trials[0].Seed },
-		"wrong split":         func(m *EvalManifest) { m.Trials[0].Split = otherSplit(EvalSplit(m.Trials[0].Seed)) },
-		"unknown signature":   func(m *EvalManifest) { m.Trials[0].ExpectedSignature = "astrology" },
-		"no fault start":      func(m *EvalManifest) { m.Trials[0].FaultStart = nil },
-		"control expectation": func(m *EvalManifest) { m.Trials[4].ExpectedSignature = "retries" },
-		"unknown case":        func(m *EvalManifest) { m.Trials[0].Case = "misleading_corelation" },
-		"nothing expected":    func(m *EvalManifest) { m.Trials[0].ExpectedSignature = "" },
-		"unknown outcome":     func(m *EvalManifest) { m.Trials[0].ExpectedOutcome = "maybe" },
-		"unknown validity":    func(m *EvalManifest) { m.Trials[0].ExpectedValidity = "fine" },
-		"schema":              func(m *EvalManifest) { m.Schema = "other" },
-		"one run twice":       func(m *EvalManifest) { m.Trials[1].RunID = m.Trials[0].RunID },
-		"no digest":           func(m *EvalManifest) { m.Trials[0].EvidenceDigest = "abc" },
-		"digest of no run":    func(m *EvalManifest) { m.Trials[0].BaselineEvidenceDigest = strings.Repeat("ab", 32) },
+		"duplicate id":         func(m *EvalManifest) { m.Trials[1].ID = m.Trials[0].ID },
+		"duplicate seed":       func(m *EvalManifest) { m.Trials[1].Seed = m.Trials[0].Seed },
+		"wrong split":          func(m *EvalManifest) { m.Trials[0].Split = otherSplit(EvalSplit(m.Trials[0].Seed)) },
+		"unknown signature":    func(m *EvalManifest) { m.Trials[0].ExpectedSignature = "astrology" },
+		"no fault start":       func(m *EvalManifest) { m.Trials[0].FaultStart = nil },
+		"control expectation":  func(m *EvalManifest) { m.Trials[4].ExpectedSignature = "retries" },
+		"unknown case":         func(m *EvalManifest) { m.Trials[0].Case = "misleading_corelation" },
+		"nothing expected":     func(m *EvalManifest) { m.Trials[0].ExpectedSignature = "" },
+		"unknown outcome":      func(m *EvalManifest) { m.Trials[0].ExpectedOutcome = "maybe" },
+		"unknown validity":     func(m *EvalManifest) { m.Trials[0].ExpectedValidity = "fine" },
+		"schema":               func(m *EvalManifest) { m.Schema = "other" },
+		"one run twice":        func(m *EvalManifest) { m.Trials[1].RunID = m.Trials[0].RunID },
+		"no digest":            func(m *EvalManifest) { m.Trials[0].EvidenceDigest = "abc" },
+		"digest of no run":     func(m *EvalManifest) { m.Trials[0].BaselineEvidenceDigest = strings.Repeat("ab", 32) },
+		"one assessment twice": func(m *EvalManifest) { m.Trials[1].Assessment = "./" + m.Trials[0].Assessment },
+		"a note on no pin": func(m *EvalManifest) {
+			m.Trials[0].ReplayedDigests = map[string]string{strings.Repeat("ab", 32): strings.Repeat("cd", 32)}
+		},
+		"a note that is no digest": func(m *EvalManifest) {
+			m.Trials[0].EvidenceDigest, m.Trials[0].ReplayedDigests = strings.Repeat("ab", 32), map[string]string{strings.Repeat("ab", 32): "x"}
+		},
+		"calibration against a held-out run": func(m *EvalManifest) {
+			at := func(split string) int {
+				return slices.IndexFunc(m.Trials, func(t EvalTrial) bool { return EvalSplit(t.Seed) == split })
+			}
+			for EvalSplit(m.Trials[0].Seed) != SplitCalibration {
+				m.Trials[0].Seed += "+"
+			}
+			m.Trials[at(SplitCalibration)].BaselineRunID = m.Trials[at(SplitHeldOut)].RunID
+		},
 		"digest in v1": func(m *EvalManifest) {
 			m.Schema, m.Trials[0].EvidenceDigest = EvalManifestSchemaV1, strings.Repeat("ab", 32)
 		},

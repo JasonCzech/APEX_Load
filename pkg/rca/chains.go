@@ -445,8 +445,10 @@ func keepHypotheses(hypotheses []Hypothesis, n int) []Hypothesis {
 }
 
 // KeepHypotheses keeps the n best ranked hypotheses and what the faults say of
-// them. A fault whose root is gone starts at its best ranked member.
+// them, and counts the others as cut. A fault whose root is gone starts at its
+// best ranked member.
 func (a *Assessment) KeepHypotheses(n int) {
+	a.HypothesesCut += max(0, len(a.Hypotheses)-n)
 	a.Hypotheses = keepHypotheses(a.Hypotheses, n)
 	symptoms := make(map[string][]string, len(a.Hypotheses))
 	for _, h := range a.Hypotheses {

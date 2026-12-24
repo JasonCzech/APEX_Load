@@ -28,14 +28,16 @@ type HeldOutEvaluation struct {
 	EvaluatedAt time.Time `json:"evaluated_at"`
 	Trials      int       `json:"trials"`
 	// TrialsSHA256 identifies the held-out trials and their labels, and
-	// ScoresSHA256 what they scored.
-	TrialsSHA256 string      `json:"trials_sha256"`
-	ScoresSHA256 string      `json:"scores_sha256"`
-	Bars         []BarResult `json:"bars"`
+	// AssessmentsSHA256 what the engine concluded about them. Bars are how that
+	// was scored then: scoring it otherwise later is no other result.
+	TrialsSHA256      string      `json:"trials_sha256"`
+	AssessmentsSHA256 string      `json:"assessments_sha256"`
+	Bars              []BarResult `json:"bars"`
 }
 
-// NewHeldOutEvaluation is the ledger's entry for the held-out trials' scores.
-func NewHeldOutEvaluation(manifest EvalManifest, scores EvalScores, at time.Time) (HeldOutEvaluation, error) {
+// NewHeldOutEvaluation is the ledger's entry for the held-out trials'
+// assessments and their scores.
+func NewHeldOutEvaluation(manifest EvalManifest, assessments map[string]Assessment, scores EvalScores, at time.Time) (HeldOutEvaluation, error) {
 	trials := manifest.TrialsIn(SplitHeldOut)
 	switch {
 	case scores.Split != SplitHeldOut:
@@ -45,14 +47,22 @@ func NewHeldOutEvaluation(manifest EvalManifest, scores EvalScores, at time.Time
 	case len(scores.Engines) != 1 || scores.Engines[0] == "":
 		return HeldOutEvaluation{}, fmt.Errorf("the held-out assessments must come from one engine version, not %d: %s", len(scores.Engines), strings.Join(scores.Engines, ", "))
 	}
-	// These are of the whole corpus: calibration trials may still be added.
-	scores.CorpusReady, scores.Gaps = false, nil
+	concluded := make(map[string]Assessment, len(trials))
+	for _, t := range trials {
+		a, ok := assessments[t.ID]
+		if !ok {
+			return HeldOutEvaluation{}, fmt.Errorf("trial %s has no assessment", t.ID)
+		}
+		// Another analysis of the same evidence differs in its name only.
+		a.AnalysisID, a.Revision, a.Inputs = "", 0, InputDigests{Engine: a.Inputs.Engine}
+		concluded[t.ID] = a
+	}
 	e := HeldOutEvaluation{Engine: scores.Engines[0], EvaluatedAt: at.UTC().Truncate(time.Second), Trials: len(trials), Bars: scores.Bars}
 	var err error
 	if e.TrialsSHA256, err = jsonDigest(trials); err != nil {
 		return HeldOutEvaluation{}, err
 	}
-	e.ScoresSHA256, err = jsonDigest(scores)
+	e.AssessmentsSHA256, err = jsonDigest(concluded)
 	return e, err
 }
 
@@ -77,10 +87,10 @@ func (l EvalLedger) Find(engine string) *HeldOutEvaluation {
 // adds nothing, and another one of the same engine version is an error.
 func (l *EvalLedger) Record(e HeldOutEvaluation) (bool, error) {
 	if prior := l.Find(e.Engine); prior != nil {
-		if prior.TrialsSHA256 == e.TrialsSHA256 && prior.ScoresSHA256 == e.ScoresSHA256 {
+		if prior.TrialsSHA256 == e.TrialsSHA256 && prior.AssessmentsSHA256 == e.AssessmentsSHA256 {
 			return false, nil
 		}
-		return false, fmt.Errorf("engine %s was judged on the held-out trials on %s, with another result or other trials; an engine version is judged by them once", e.Engine, prior.EvaluatedAt.Format(time.DateOnly))
+		return false, fmt.Errorf("engine %s was judged on the held-out trials on %s, with other assessments or other trials; an engine version is judged by them once", e.Engine, prior.EvaluatedAt.Format(time.DateOnly))
 	}
 	l.Schema = EvalLedgerSchema
 	l.Evaluations = append(l.Evaluations, e)
@@ -101,7 +111,7 @@ func (l EvalLedger) Validate() error {
 		if e.EvaluatedAt.IsZero() || e.Trials < 1 || len(e.Bars) == 0 {
 			return fmt.Errorf("evaluation of %s: its time, trials and bars are required", e.Engine)
 		}
-		for _, digest := range []string{e.TrialsSHA256, e.ScoresSHA256} {
+		for _, digest := range []string{e.TrialsSHA256, e.AssessmentsSHA256} {
 			if raw, err := hex.DecodeString(digest); err != nil || len(raw) != sha256.Size {
 				return fmt.Errorf("evaluation of %s: %q is not a SHA-256", e.Engine, digest)
 			}

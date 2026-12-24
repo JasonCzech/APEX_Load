@@ -555,6 +555,8 @@ export interface RcaAssessment {
   // unexplained_symptoms are what none explains; engines before v13 have none.
   faults?: { root: string; members: string[]; symptoms: string[] }[]
   unexplained_symptoms?: string[]
+  // hypotheses_cut is how many of the lowest ranked were left out to fit a size.
+  hypotheses_cut?: number
   outcome: RcaOutcome
   // What the probabilities come from; absent when confidence comes from rules
   // alone.

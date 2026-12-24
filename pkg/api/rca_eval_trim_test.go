@@ -1,6 +1,8 @@
 package api
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/rca"
@@ -26,5 +28,31 @@ func TestRCATrimCutsWhatEvaluationReadsFirst(t *testing.T) {
 	}
 	if len(stored.Anomalies[0].Nodes) != 1 || stored.Detection.JudgedSeriesSeconds == nil {
 		t.Fatalf("the stored assessment changed: %+v", stored)
+	}
+}
+
+// How many hypotheses a cut dropped stays with the assessment: a wrong one may be
+// among them. Cutting a bundle again adds to it, and the stored one keeps its own.
+func TestRCATrimCountsTheHypothesesItCuts(t *testing.T) {
+	stored := rca.Assessment{}
+	for i := range 12 {
+		h := rca.Hypothesis{ID: fmt.Sprintf("h%02d", i), Rank: i + 1}
+		for n := range 20 {
+			h.Supporting = append(h.Supporting, rca.EvidenceRef{ID: fmt.Sprintf("%s-%d", h.ID, n), Locator: strings.Repeat("x", 200)})
+		}
+		stored.Hypotheses = append(stored.Hypotheses, h)
+	}
+	whole := boundRCABundle(RCABundle{Assessment: stored})
+	if whole.Truncated || whole.Assessment.HypothesesCut != 0 || len(whole.Assessment.Hypotheses) != 12 {
+		t.Fatalf("%v %d", whole.Truncated, whole.Assessment.HypothesesCut)
+	}
+	for bundle, limit := whole, 48<<10; limit > 1<<10; limit /= 2 {
+		bundle = boundRCABundleTo(bundle, limit)
+		if kept := len(bundle.Assessment.Hypotheses); !bundle.Truncated || kept == 12 || bundle.Assessment.HypothesesCut != 12-kept {
+			t.Errorf("%d bytes: %d kept, %d cut", limit, kept, bundle.Assessment.HypothesesCut)
+		}
+	}
+	if stored.HypothesesCut != 0 || len(stored.Hypotheses) != 12 {
+		t.Fatal("the stored assessment changed")
 	}
 }

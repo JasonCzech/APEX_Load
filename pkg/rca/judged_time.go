@@ -17,7 +17,8 @@ const (
 // JudgedSeconds is how long detection judged the symptoms or the causes of one
 // kind in one scope, summed over the series: what the anomalies it found are
 // counted against when detection is evaluated. A series judged in both scopes
-// counts in each, as it may be wrong in each. Ramps, gaps and the buckets a
+// counts in each, as it may be wrong in each. Events are judged from EventLead
+// before the first load level, so theirs begins there. Ramps, gaps and the buckets a
 // baseline was built from are not judged.
 type JudgedSeconds struct {
 	Kind  string `json:"kind"`
@@ -61,8 +62,21 @@ func judgedSeconds(series []Series, judged JudgedSeries, levels []LoadLevel) []J
 	for _, l := range levels {
 		from, to = earliest(from, l.Start), latest(to, l.End)
 	}
-	width := max(minJudgedSlice, time.Duration(math.Ceil(to.Sub(from).Seconds()/maxJudgedSlices))*time.Second)
 	type key struct{ kind, role, scope string }
+	// Every onset is counted against the time it was found in, so a kind that is
+	// judged earlier than the load levels has a row that begins earlier.
+	begins := map[key]time.Time{}
+	for _, s := range series {
+		for _, scope := range []string{ScopeTime, ScopeLoad} {
+			k := key{s.Kind, s.role(), scope}
+			for _, span := range judged.spans[scope][s.ID] {
+				if begins[k].IsZero() {
+					begins[k] = from
+				}
+				begins[k] = earliest(begins[k], span.from)
+			}
+		}
+	}
 	rows := map[key]*JudgedSeconds{}
 	for _, s := range series {
 		role := s.role()
@@ -75,7 +89,8 @@ func judgedSeconds(series []Series, judged JudgedSeries, levels []LoadLevel) []J
 				continue
 			}
 			k := key{s.Kind, role, scope}
-			row := rows[k]
+			row, from := rows[k], begins[k]
+			width := max(minJudgedSlice, time.Duration(math.Ceil(to.Sub(from).Seconds()/maxJudgedSlices))*time.Second)
 			if row == nil {
 				row = &JudgedSeconds{Kind: s.Kind, Role: role, Scope: scope, From: from.UTC(), SliceSeconds: width.Seconds(), Slices: make([]float64, maxJudgedSlices)}
 				rows[k] = row

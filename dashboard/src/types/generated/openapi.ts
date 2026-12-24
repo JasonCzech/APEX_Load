@@ -36766,6 +36766,7 @@ export interface operations {
                 "symptoms": Array<string>;
                 "variants"?: Array<Record<string, unknown>>;
               }>;
+              "hypotheses_cut"?: number;
               "inputs": {
                 "archive": string;
                 "baseline"?: string;
@@ -95315,6 +95316,7 @@ export interface operations {
                 "symptoms": Array<string>;
                 "variants"?: Array<Record<string, unknown>>;
               }>;
+              "hypotheses_cut"?: number;
               "inputs": {
                 "archive": string;
                 "baseline"?: string;
@@ -96039,6 +96041,7 @@ export interface operations {
                 "symptoms": Array<string>;
                 "variants"?: Array<Record<string, unknown>>;
               }>;
+              "hypotheses_cut"?: number;
               "inputs": {
                 "archive": string;
                 "baseline"?: string;
@@ -96775,6 +96778,7 @@ export interface operations {
                 "symptoms": Array<string>;
                 "variants"?: Array<Record<string, unknown>>;
               }>;
+              "hypotheses_cut"?: number;
               "inputs": {
                 "archive": string;
                 "baseline"?: string;

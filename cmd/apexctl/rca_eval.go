@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +35,7 @@ const (
 // With --replay it first re-analyzes each trial's frozen run archive with
 // the controller's current engine and saves the assessments in the corpus. A
 // run that is gone, or whose evidence is not what the trial pins, fails it.
+// Replayed or not, only an assessment of the evidence its trial pins is scored.
 // The default split is calibration; held-out labels are scored only when
 // asked for, and each time is logged in the corpus's ledger.json before the
 // scores are shown: once for each engine version.
@@ -89,12 +92,20 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 				return fmt.Errorf("trial %s: %w", t.ID, err)
 			}
 		}
+		// It may say now what this engine takes the pinned digests to be.
+		if manifest, err = readRCAEvalManifest(*corpus); err != nil {
+			return err
+		}
+		trials = manifest.TrialsIn(*split)
 	}
 	assessments := make(map[string]rca.Assessment, len(trials))
 	for _, t := range trials {
 		a, err := readRCAEvalAssessment(*corpus, t.Assessment)
 		if err != nil {
 			return fmt.Errorf("trial %s: %w", t.ID, err)
+		}
+		if err := t.CheckAssessment(a); err != nil {
+			return fmt.Errorf("trial %s: %s: %w", t.ID, t.Assessment, err)
 		}
 		assessments[t.ID] = a
 	}
@@ -153,7 +164,7 @@ func checkRCALedger(corpus string, manifest rca.EvalManifest, assessments map[st
 	if err != nil {
 		return err
 	}
-	evaluation, err := rca.NewHeldOutEvaluation(manifest, scores, time.Now())
+	evaluation, err := rca.NewHeldOutEvaluation(manifest, assessments, scores, time.Now())
 	if err != nil {
 		return err
 	}
@@ -275,9 +286,39 @@ func replayRCATrial(ctx context.Context, client *ApiClient, corpus string, t rca
 	if err != nil {
 		return err
 	}
-	// It may have been rewritten in between.
-	if archive != "" && analysis.Inputs.Archive != archive || baseline != "" && analysis.Inputs.Baseline != baseline {
-		return fmt.Errorf("evidence digest mismatch: analysis %s read other evidence than the trial pins", analysis.AnalysisID)
+	t.ReplayedDigests = nil
+	for pin, now := range map[string]string{t.EvidenceDigest: archive, t.BaselineEvidenceDigest: baseline} {
+		if pin != now {
+			if t.ReplayedDigests == nil {
+				t.ReplayedDigests = map[string]string{}
+			}
+			t.ReplayedDigests[pin] = now
+		}
 	}
-	return replaceFile(path, analysis.body)
+	// It may have been rewritten in between, or compared with a baseline the
+	// trial does not have.
+	if err := t.CheckAssessment(rca.Assessment{Inputs: analysis.Inputs}); err != nil {
+		return fmt.Errorf("analysis %s read other evidence than the trial pins: %w", analysis.AnalysisID, err)
+	}
+	if err := replaceFile(path, analysis.body); err != nil {
+		return err
+	}
+	return noteReplayedDigests(corpus, t)
+}
+
+// noteReplayedDigests records in the manifest what the replaying engine takes a
+// trial's pinned digests to be, so that the assessment is known as the trial's.
+func noteReplayedDigests(corpus string, t rca.EvalTrial) error {
+	_, err := changeRCAManifest(corpus, func(manifest rca.EvalManifest) (rca.EvalManifest, bool, error) {
+		at := slices.IndexFunc(manifest.Trials, func(known rca.EvalTrial) bool { return known.ID == t.ID })
+		if at < 0 || manifest.Trials[at].EvidenceDigest != t.EvidenceDigest || manifest.Trials[at].BaselineEvidenceDigest != t.BaselineEvidenceDigest {
+			return manifest, false, errors.New("the manifest changed during the replay")
+		}
+		if maps.Equal(manifest.Trials[at].ReplayedDigests, t.ReplayedDigests) {
+			return manifest, false, nil
+		}
+		manifest.Trials[at].ReplayedDigests = t.ReplayedDigests
+		return manifest, true, manifest.Validate()
+	})
+	return err
 }

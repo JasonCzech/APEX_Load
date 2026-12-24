@@ -586947,6 +586947,9 @@ paths:
                             - signature
                             - supporting
                             - symptoms
+                      hypotheses_cut:
+                        type: integer
+                        format: int64
                       inputs:
                         type: object
                         properties:
@@ -589285,6 +589288,9 @@ paths:
                             - signature
                             - supporting
                             - symptoms
+                      hypotheses_cut:
+                        type: integer
+                        format: int64
                       inputs:
                         type: object
                         properties:
@@ -591151,6 +591157,9 @@ paths:
                             - signature
                             - supporting
                             - symptoms
+                      hypotheses_cut:
+                        type: integer
+                        format: int64
                       inputs:
                         type: object
                         properties:
@@ -593899,6 +593908,9 @@ paths:
                             - signature
                             - supporting
                             - symptoms
+                      hypotheses_cut:
+                        type: integer
+                        format: int64
                       inputs:
                         type: object
                         properties:

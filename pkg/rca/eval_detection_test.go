@@ -43,6 +43,8 @@ func TestFalseAndMissedOnsets(t *testing.T) {
 	rejected.FDRRejected = true
 	bend := onsetAt("monitor/b", RoleCause, 0)
 	bend.Scope = ScopeLevel
+	step := onsetAt("monitor/db", RoleCause, 10*time.Minute, db)
+	step.Scope = ScopeLevel
 	control := EvalTrial{ID: "ok", Seed: "ok", Class: HealthyClass, Assessment: "ok.json"}
 	manifest := EvalManifest{Schema: EvalManifestSchema, Trials: []EvalTrial{control, detectionTrial("found"), detectionTrial("late"), detectionTrial("cut"), detectionTrial("old")}}
 	cut := detected(judged)
@@ -56,9 +58,10 @@ func TestFalseAndMissedOnsets(t *testing.T) {
 		// within its own. The one in the recovery is neither false nor missed.
 		"found": detected(judged, onsetAt("monitor/a", RoleCause, 5*time.Minute), onsetAt("monitor/db", RoleCause, 10*time.Minute-5*time.Second, db),
 			onsetAt("transaction/checkout/p95_ms", RoleSymptom, 11*time.Minute+5*time.Second), onsetAt("monitor/a", RoleCause, 14*time.Minute)),
-		// Another 1 h, no onset: the database changed too late, and another
-		// transaction than the one labelled.
-		"late": detected(judged, onsetAt("monitor/db", RoleCause, 12*time.Minute, db), onsetAt("transaction/browse/p95_ms", RoleSymptom, 10*time.Minute)),
+		// Another 1 h, no onset: the database changed too late, but for a bend at
+		// a load level that began with the fault, and another transaction than the
+		// one labelled.
+		"late": detected(judged, step, onsetAt("monitor/db", RoleCause, 12*time.Minute, db), onsetAt("transaction/browse/p95_ms", RoleSymptom, 10*time.Minute)),
 		"cut":  cut,
 		"old":  detected(nil),
 	}
@@ -298,5 +301,93 @@ func TestAnalyzeRecordsWhatEvaluationNeeds(t *testing.T) {
 	// One that judged nothing says so, unlike an older one.
 	if raw, _ := json.Marshal(Analyze(AnalysisInput{}, nil).Detection); !strings.Contains(string(raw), `"judged_series_seconds":[]`) {
 		t.Fatalf("%s", raw)
+	}
+}
+
+// Every onset has the time it was found in under it: events are judged from
+// before the first load level, and count there as they do later.
+func TestEventsBeforeTheFirstLevelAreJudgedTime(t *testing.T) {
+	const early = 5
+	control := EvalTrial{ID: "ok", Seed: "ok", Class: HealthyClass, Assessment: "ok.json"}
+	score := func(lead time.Duration, minutes ...int) (Assessment, OnsetRate) {
+		t.Helper()
+		// One bucket a minute, from five minutes before a ten-minute level on.
+		alerts := Series{ID: "event/prometheus/alert", Kind: SeriesEvent, Events: EventsRare, Unit: SeriesUnitEvents, Bucket: time.Minute}
+		for i := range early + 10 {
+			value := 0.0
+			if slices.Contains(minutes, i-early) {
+				value = 1
+			}
+			alerts.Points = append(alerts.Points, SeriesPoint{At: detectStart.Add(time.Duration(i-early) * time.Minute), Value: value, Valid: true})
+		}
+		level := []LoadLevel{{Start: detectStart, End: detectStart.Add(10 * time.Minute)}}
+		params := DefaultParams
+		params.LeadMargin = lead
+		a := AnalyzeWith(AnalysisInput{Detection: DetectionInput{Levels: level, Series: []Series{alerts}}}, params, nil)
+		scores, err := ScoreEvaluation(EvalManifest{Schema: EvalManifestSchema, Trials: []EvalTrial{control}}, map[string]Assessment{"ok": a}, SplitAll)
+		if err != nil || scores.FalseOnsets.All == nil {
+			t.Fatalf("%v %+v", err, scores.FalseOnsets)
+		}
+		return a, *scores.FalseOnsets.All
+	}
+	for name, tc := range map[string]struct {
+		minutes []int
+		onsets  int
+	}{
+		"none":                          {nil, 0},
+		"one before the level":          {[]int{-3}, 1},
+		"one in it":                     {[]int{4}, 1},
+		"one before and one in it":      {[]int{-4, 5}, 2},
+		"a habit begun before it":       {[]int{-4, 1, 6}, 2},
+		"the first minute that is read": {[]int{-5}, 1},
+	} {
+		for _, lead := range []time.Duration{2 * time.Minute, LeadMargin, 10 * time.Minute} {
+			a, got := score(lead, tc.minutes...)
+			// The lead margin decides what is a cause, and nothing here.
+			if got.Onsets != tc.onsets || got.SeriesHours != 0.25 {
+				t.Errorf("%s, lead %s: %+v, want %d onsets in 0.25 h", name, lead, got, tc.onsets)
+			}
+			if j := a.Detection.JudgedSeriesSeconds; len(j) != 1 || !j[0].From.Equal(detectStart.Add(-early*time.Minute)) || j[0].before(detectStart) != 300 {
+				t.Errorf("%s: %+v", name, j)
+			}
+		}
+	}
+}
+
+// What was cut away is not known to be right: it is left out where only what is
+// listed would count, and the corpus is not ready.
+func TestCutHypothesesAreNotTakenForNone(t *testing.T) {
+	start := detectStart
+	two := []EvalSignature{{Signature: "database_wait", Role: EvalRoleRoot}, {Signature: "retries", Role: EvalRoleConsequence}}
+	for name, tc := range map[string]struct {
+		cut        int
+		listed     []string
+		confidence string
+		high       *Rate
+		met        bool
+	}{
+		"whole and right":         {0, []string{"database_wait"}, ConfidenceHigh, optionalRate(0, 2), true},
+		"whole and wrong":         {0, []string{"database_wait", "rebalance"}, ConfidenceHigh, optionalRate(1, 2), false},
+		"cut, nothing wrong seen": {3, []string{"database_wait"}, ConfidenceHigh, optionalRate(0, 1), false},
+		"cut, and one is wrong":   {3, []string{"rebalance"}, ConfidenceHigh, optionalRate(1, 2), false},
+		"cut to nothing":          {1, nil, "", optionalRate(0, 1), false},
+	} {
+		manifest := EvalManifest{Schema: EvalManifestSchema, Trials: []EvalTrial{
+			{ID: "t", Seed: "t", Class: "lock", FaultStart: &start, Assessment: "t.json", ExpectedSignatures: two},
+			{ID: "ok", Seed: "ok", Class: HealthyClass, Assessment: "ok.json"}}}
+		a := evalAssessment(start, tc.confidence, tc.listed...)
+		a.HypothesesCut = tc.cut
+		scores, err := ScoreEvaluation(manifest, map[string]Assessment{"t": a, "ok": evalAssessment(start, "")}, SplitAll)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cut := min(tc.cut, 1)
+		bar := scores.Bars[2]
+		if *scores.UnsupportedHighConfidence != *tc.high || bar.Name != "unsupported_high_confidence" || bar.Met != tc.met || scores.HypothesesCut != cut || scores.MultiFault.Trials != 1-cut {
+			t.Errorf("%s: %+v %+v %+v", name, scores.UnsupportedHighConfidence, bar, scores.MultiFault)
+		}
+		if said := slices.ContainsFunc(scores.Gaps, func(gap string) bool { return strings.Contains(gap, "1 of 2 trials lost hypotheses") }); said != (cut == 1) {
+			t.Errorf("%s: %q", name, scores.Gaps)
+		}
 	}
 }

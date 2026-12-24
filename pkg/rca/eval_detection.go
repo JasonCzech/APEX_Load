@@ -177,10 +177,12 @@ func (t EvalTrial) targetsOf(role string) []EvalSignature {
 
 // changed reports whether something of a target may have begun to change within
 // OnsetTolerance of the fault's start, given how surely its onset is known.
+// A bend against the load begins where a load level does, whatever the fault did,
+// so it is no more a detection than it is a false onset.
 func changed(a Assessment, role string, target EvalSignature) bool {
 	from, to := *target.FaultStart, target.FaultStart.Add(OnsetTolerance)
 	return slices.ContainsFunc(a.Anomalies, func(x Anomaly) bool {
-		if x.Role != role || x.FDRRejected || x.Onset.Add(x.OnsetUncertainty).Before(from) || x.Onset.Add(-x.OnsetUncertainty).After(to) {
+		if x.Role != role || x.FDRRejected || x.Scope == ScopeLevel || x.Onset.Add(x.OnsetUncertainty).Before(from) || x.Onset.Add(-x.OnsetUncertainty).After(to) {
 			return false
 		}
 		return slices.ContainsFunc(seriesNodes(Series{ID: x.Series, Nodes: x.Nodes}), func(node string) bool {

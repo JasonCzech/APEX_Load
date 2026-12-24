@@ -39,9 +39,14 @@ const (
 	// EventPollUncertainty is how much later than it began a state that is
 	// only polled may first have been seen.
 	EventPollUncertainty = time.Minute
+	// EventLead is how long before the first load level events are read, and the
+	// length of a stretch of habit. It is no parameter: how long before a symptom
+	// a cause may begin (Params.LeadMargin) does not change which events are
+	// onsets.
+	EventLead = 5 * time.Minute
 	// A rare event is news only while its series was mostly quiet: with
 	// events in eventHabitMin of the eventHabitStretches stretches of
-	// LeadMargin before it, more of them is how the series usually is.
+	// EventLead before it, more of them is how the series usually is.
 	eventHabitStretches = 3
 	eventHabitMin       = 2
 	// eventHabitSize is how much of a burst of noisy events, in all and at its
@@ -76,16 +81,16 @@ func (s Series) eventRule() string {
 
 // eventLevels are the levels an event series is read over. An alert raised
 // while the load ramps leads what follows as much as one raised after, so the
-// time before each level belongs to it, up to lead before the first. A
+// time before each level belongs to it, up to EventLead before the first. A
 // device's crashes are read inside the levels only.
-func (s Series) eventLevels(levels []LoadLevel, lead time.Duration) []LoadLevel {
+func (s Series) eventLevels(levels []LoadLevel) []LoadLevel {
 	if s.Kind != SeriesEvent {
 		return levels
 	}
 	out := slices.Clone(levels)
 	for i := range out {
 		if i == 0 {
-			out[i].Start = out[i].Start.Add(-lead)
+			out[i].Start = out[i].Start.Add(-EventLead)
 		} else if end := levels[i-1].End; end.Before(out[i].Start) {
 			out[i].Start = end
 		}
@@ -136,7 +141,7 @@ func (o *detectOutput) events(s Series, levels []LoadLevel) {
 			}
 		}
 	}
-	for index, span := range segments(s, s.eventLevels(levels, o.lead)) {
+	for index, span := range segments(s, s.eventLevels(levels)) {
 		label := levels[index].Label()
 		var burst []SeriesPoint
 		emit := func(recovered bool) {
@@ -148,7 +153,7 @@ func (o *detectOutput) events(s Series, levels []LoadLevel) {
 				total += p.Value
 				peak = math.Max(peak, p.Value)
 			}
-			if !habitual(had, burst[0].At, o.lead) {
+			if !habitual(had, burst[0].At) {
 				o.eventAnomaly(s, burst, label, recovered, total, peak/floor)
 			}
 			burst = burst[:0]
@@ -174,11 +179,11 @@ func (o *detectOutput) events(s Series, levels []LoadLevel) {
 
 // habitual reports whether events (their buckets, in time order) had been
 // happening most of the time before one of them.
-func habitual(had []time.Time, at time.Time, lead time.Duration) bool {
+func habitual(had []time.Time, at time.Time) bool {
 	stretches := 0
 	for i := range eventHabitStretches {
-		to := at.Add(-time.Duration(i) * lead)
-		from := to.Add(-lead)
+		to := at.Add(-time.Duration(i) * EventLead)
+		from := to.Add(-EventLead)
 		first := sort.Search(len(had), func(j int) bool { return !had[j].Before(from) })
 		if first < len(had) && had[first].Before(to) {
 			stretches++
@@ -203,7 +208,7 @@ type noisyBurst struct {
 // those before it in time order: two in the time the habit stretches cover, or
 // on a schedule of any period. The last two evenly apart from it are one; with
 // others between, it takes three, for two of many are evenly apart by chance.
-func recurs(before []noisyBurst, b noisyBurst, bucket, lead time.Duration) bool {
+func recurs(before []noisyBurst, b noisyBurst, bucket time.Duration) bool {
 	var alike []time.Time // latest first
 	for i := len(before) - 1; i >= 0 && len(alike) < eventScheduleBursts; i-- {
 		if earlier := before[i]; earlier.excess >= b.excess*eventHabitSize && earlier.peak >= b.peak*eventHabitSize {
@@ -213,7 +218,7 @@ func recurs(before []noisyBurst, b noisyBurst, bucket, lead time.Duration) bool 
 	if len(alike) < eventHabitMin {
 		return false
 	}
-	if !alike[eventHabitMin-1].Before(b.at.Add(-eventHabitStretches * lead)) {
+	if !alike[eventHabitMin-1].Before(b.at.Add(-eventHabitStretches * EventLead)) {
 		return true
 	}
 	within := eventScheduleBuckets * bucket
@@ -333,7 +338,7 @@ func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 	for i, b := range had {
 		if len(b.points) > 0 {
 			o.eventAnomaly(s, b.points, b.label, b.recovered, math.Round(b.excess), b.z)
-			o.anomalies[len(o.anomalies)-1].Recurring = recurs(had[:i], b, s.Bucket, o.lead)
+			o.anomalies[len(o.anomalies)-1].Recurring = recurs(had[:i], b, s.Bucket)
 		}
 	}
 	if short {

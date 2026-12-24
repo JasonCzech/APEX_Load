@@ -236,11 +236,35 @@ func rcaCalibrationTrials(manifest rca.EvalManifest) ([]rca.EvalTrial, error) {
 	return trials, nil
 }
 
-func refuseHeldOut(t rca.EvalTrial) error {
+func refuseHeldOut(t rca.EvalTrial, heldOut map[string]string) error {
 	if split := rca.EvalSplit(t.Seed); split != rca.SplitCalibration {
 		return fmt.Errorf("trial %s is %s: calibration may not read it", t.ID, split)
 	}
+	return refuseHeldOutRuns(heldOut, t.RunID, t.BaselineRunID)
+}
+
+// refuseHeldOutRuns fails when one of the runs is a held-out trial's
+// (EvalManifest.HeldOutRuns): its evidence is as held out as its label, whatever
+// it would be read as.
+func refuseHeldOutRuns(heldOut map[string]string, runs ...string) error {
+	for _, run := range runs {
+		if trial := heldOut[run]; trial != "" {
+			return fmt.Errorf("run %s is held-out trial %s's: calibration may not read it", run, trial)
+		}
+	}
 	return nil
+}
+
+// rcaPayloadRuns are the other runs a queued analysis reads: its baseline and
+// those of the rolling one.
+func rcaPayloadRuns(payload rcaAnalysisPayload) []string {
+	runs := []string{payload.Request.BaselineTestID}
+	if payload.BaselineSelection != nil {
+		for _, run := range payload.BaselineSelection.Rolling {
+			runs = append(runs, run.TestID)
+		}
+	}
+	return runs
 }
 
 // rcaCalibrationArchives looks archives up in the store alone. There is no test
@@ -329,9 +353,9 @@ func checkRCAPinned(ctx context.Context, s *Server, run, pinned string) error {
 }
 
 // readRCACalibrationTrial freezes and reads a calibration trial's evidence once,
-// for every candidate to be tried on.
-func readRCACalibrationTrial(ctx context.Context, s *Server, t rca.EvalTrial) (*rcaAnalysisEvidence, error) {
-	if err := refuseHeldOut(t); err != nil {
+// for every candidate to be tried on. heldOut are the runs it may not read.
+func readRCACalibrationTrial(ctx context.Context, s *Server, t rca.EvalTrial, heldOut map[string]string) (*rcaAnalysisEvidence, error) {
+	if err := refuseHeldOut(t, heldOut); err != nil {
 		return nil, err
 	}
 	if err := checkRCAPinned(ctx, s, t.RunID, t.EvidenceDigest); err != nil {
@@ -357,6 +381,10 @@ func readRCACalibrationTrial(ctx context.Context, s *Server, t rca.EvalTrial) (*
 		return nil, err
 	}
 	payload := rcaAnalysisPayloadOf(analysis)
+	// The controller may have chosen a baseline, and more runs beside it.
+	if err := refuseHeldOutRuns(heldOut, rcaPayloadRuns(payload)...); err != nil {
+		return nil, err
+	}
 	evidence, err := s.readRCAAnalysisEvidence(ctx, analysis, payload)
 	if err != nil {
 		return nil, err
@@ -456,7 +484,7 @@ func TestRCACalibration(t *testing.T) {
 	t.Setenv(envRCAV2Projects, strings.Join(projects, ","))
 	evidence := map[string]*rcaAnalysisEvidence{}
 	for _, trial := range trials {
-		if evidence[trial.ID], err = readRCACalibrationTrial(context.Background(), server, trial); err != nil {
+		if evidence[trial.ID], err = readRCACalibrationTrial(context.Background(), server, trial, manifest.HeldOutRuns()); err != nil {
 			t.Fatalf("trial %s: %v", trial.ID, err)
 		}
 	}
@@ -495,14 +523,37 @@ func TestRCACalibrationRefusesHeldOutTrials(t *testing.T) {
 	}
 	heldOut := manifest.TrialsIn(rca.SplitHeldOut)
 	for _, trial := range trials {
-		if slices.ContainsFunc(heldOut, func(h rca.EvalTrial) bool { return h.ID == trial.ID }) || refuseHeldOut(trial) != nil {
+		if slices.ContainsFunc(heldOut, func(h rca.EvalTrial) bool { return h.ID == trial.ID }) || refuseHeldOut(trial, manifest.HeldOutRuns()) != nil {
 			t.Fatalf("%s is held out", trial.ID)
 		}
 	}
 	// One handed to the loader directly is refused before anything of its run is
 	// looked up.
-	if _, err := readRCACalibrationTrial(context.Background(), nil, heldOut[0]); err == nil || !strings.Contains(err.Error(), "may not read it") {
+	if _, err := readRCACalibrationTrial(context.Background(), nil, heldOut[0], manifest.HeldOutRuns()); err == nil || !strings.Contains(err.Error(), "may not read it") {
 		t.Fatalf("%v", err)
+	}
+	// Nor may one's run come in as another trial's baseline: named in the
+	// manifest, or chosen by the controller, alone or in a rolling baseline.
+	compared := trials[0]
+	compared.BaselineRunID = heldOut[0].RunID
+	if _, err := readRCACalibrationTrial(context.Background(), nil, compared, manifest.HeldOutRuns()); err == nil || !strings.Contains(err.Error(), "held-out trial "+heldOut[0].ID) {
+		t.Fatalf("a held-out baseline: %v", err)
+	}
+	named := manifest
+	named.Trials = append([]rca.EvalTrial{compared}, heldOut...)
+	if _, err := rcaCalibrationTrials(named); err == nil || !strings.Contains(err.Error(), "held-out trial "+heldOut[0].ID) {
+		t.Fatalf("a manifest with a held-out baseline: %v", err)
+	}
+	for name, payload := range map[string]rcaAnalysisPayload{
+		"chosen":  {Request: rcaAnalysisRequest{BaselineTestID: heldOut[0].RunID}},
+		"rolling": {Request: rcaAnalysisRequest{BaselineTestID: "other"}, BaselineSelection: &rca.RunBaselineSelection{Rolling: []rca.BaselineRun{{TestID: "other"}, {TestID: heldOut[0].RunID}}}},
+	} {
+		if refuseHeldOutRuns(manifest.HeldOutRuns(), rcaPayloadRuns(payload)...) == nil {
+			t.Errorf("a %s held-out baseline was read", name)
+		}
+	}
+	if err := refuseHeldOutRuns(manifest.HeldOutRuns(), rcaPayloadRuns(rcaAnalysisPayload{Request: rcaAnalysisRequest{BaselineTestID: trials[1].RunID}})...); err != nil {
+		t.Error(err)
 	}
 	manifest.Trials = heldOut
 	if _, err := rcaCalibrationTrials(manifest); err == nil || !strings.Contains(err.Error(), "no corpus") {
@@ -631,7 +682,7 @@ func TestRCACalibrationReadsAnArchiveAsTheControllerDoes(t *testing.T) {
 	}
 	defer copiedStore.Close()
 	ctx := context.Background()
-	evidence, err := readRCACalibrationTrial(ctx, copied, trial)
+	evidence, err := readRCACalibrationTrial(ctx, copied, trial, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,14 +722,14 @@ func TestRCACalibrationReadsAnArchiveAsTheControllerDoes(t *testing.T) {
 	} {
 		other := trial
 		change(&other)
-		if _, err := readRCACalibrationTrial(ctx, copied, other); err == nil || !strings.Contains(err.Error(), name) {
+		if _, err := readRCACalibrationTrial(ctx, copied, other, nil); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if err := os.WriteFile(filepath.Join(record.ArchivePath, "transactions.jsonl"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRCACalibrationTrial(ctx, copied, trial); err == nil || !strings.Contains(err.Error(), "tampered") {
+	if _, err := readRCACalibrationTrial(ctx, copied, trial, nil); err == nil || !strings.Contains(err.Error(), "tampered") {
 		t.Errorf("a changed archive: %v", err)
 	}
 }

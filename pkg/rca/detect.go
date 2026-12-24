@@ -336,8 +336,8 @@ type DetectionInput struct {
 	// and the limits whose breach is never set aside as chance.
 	percentiles, baselinePercentiles *PercentileEvidence
 	targets                          []Target
-	// lead is Params.LeadMargin and null the null table; unset they are the
-	// defaults.
+	// lead is Params.LeadMargin, which only decides the event bursts kept when
+	// there are too many, and null the null table; unset they are the defaults.
 	lead time.Duration
 	null *nullTable
 }

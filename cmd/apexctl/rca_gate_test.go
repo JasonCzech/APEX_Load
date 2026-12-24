@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,12 +30,13 @@ func rcaGateCorpus(t *testing.T, engine string, missed int) string {
 	}
 	add := func(trial rca.EvalTrial, a rca.Assessment) {
 		trial.Seed, trial.RunID, trial.Assessment = "seed-"+trial.ID, "run-"+trial.ID, "assessments/"+trial.ID+".json"
-		trial.EvidenceDigest = strings.Repeat("ab", 32)
+		sum := sha256.Sum256([]byte(trial.ID))
+		trial.EvidenceDigest = hex.EncodeToString(sum[:])
 		if trial.Class != rca.HealthyClass {
 			trial.FaultStart = &start
 		}
 		manifest.Trials = append(manifest.Trials, trial)
-		a.SchemaVersion, a.Inputs.Engine = rca.AssessmentSchemaVersion, engine
+		a.SchemaVersion, a.Inputs.Engine, a.Inputs.Archive = rca.AssessmentSchemaVersion, engine, trial.EvidenceDigest
 		writeJSONFile(t, filepath.Join(dir, trial.Assessment), a)
 	}
 	quiet := rca.Assessment{Outcome: rca.OutcomeNoSupportedHypothesis}
@@ -185,4 +188,114 @@ func TestRCAGateFailsClosed(t *testing.T) {
 	if _, err := rcaEval(old, "--split", "calibration"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// editRCACorpus changes a corpus's manifest.
+func editRCACorpus(t *testing.T, corpus string, edit func(*rca.EvalManifest)) {
+	t.Helper()
+	path := filepath.Join(corpus, "manifest.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest rca.EvalManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	edit(&manifest)
+	writeJSONFile(t, path, manifest)
+}
+
+// An assessment is scored for the trial whose pinned evidence it read, and for no
+// other, by the gate and without it.
+func TestRCAEvalScoresOnlyTheTrialsOwnAssessment(t *testing.T) {
+	other := strings.Repeat("cd", 32)
+	assess := func(corpus string, trial rca.EvalTrial, change func(*rca.Assessment)) {
+		a, err := readRCAEvalAssessment(corpus, trial.Assessment)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(&a)
+		writeJSONFile(t, filepath.Join(corpus, trial.Assessment), map[string]any{"state": "completed", "assessment": a})
+	}
+	for name, tc := range map[string]struct {
+		trial func(corpus string, held []*rca.EvalTrial)
+		want  string
+	}{
+		"its own":              {func(string, []*rca.EvalTrial) {}, ""},
+		"another trial's file": {func(_ string, held []*rca.EvalTrial) { held[1].Assessment = held[0].Assessment }, "is trial"},
+		"the same file, spelled otherwise": {func(_ string, held []*rca.EvalTrial) {
+			held[1].Assessment = "assessments/./x/../" + strings.TrimPrefix(held[0].Assessment, "assessments/")
+		}, "is trial"},
+		"a copy of another trial's": {func(corpus string, held []*rca.EvalTrial) {
+			a, _ := readRCAEvalAssessment(corpus, held[0].Assessment)
+			assess(corpus, *held[1], func(mine *rca.Assessment) { *mine = a })
+		}, "evidence digest mismatch"},
+		"a trial pinned again": {func(_ string, held []*rca.EvalTrial) { held[0].EvidenceDigest = other }, "evidence digest mismatch"},
+		"one that names no evidence": {func(corpus string, held []*rca.EvalTrial) {
+			assess(corpus, *held[0], func(a *rca.Assessment) { a.Inputs.Archive = "" })
+		}, "evidence digest mismatch"},
+		"a baseline it does not have": {func(corpus string, held []*rca.EvalTrial) {
+			assess(corpus, *held[0], func(a *rca.Assessment) { a.Inputs.Baseline = other })
+		}, "baseline evidence"},
+		"another baseline": {func(corpus string, held []*rca.EvalTrial) {
+			held[0].BaselineRunID, held[0].BaselineEvidenceDigest = "base", strings.Repeat("ef", 32)
+			assess(corpus, *held[0], func(a *rca.Assessment) { a.Inputs.Baseline = other })
+		}, "baseline evidence"},
+		"a pin an earlier engine made": {func(_ string, held []*rca.EvalTrial) {
+			held[0].EvidenceDigest, held[0].ReplayedDigests = other, map[string]string{other: held[0].EvidenceDigest}
+		}, ""},
+		"what was noted of another pin": {func(_ string, held []*rca.EvalTrial) {
+			held[0].EvidenceDigest, held[0].ReplayedDigests = other, map[string]string{strings.Repeat("ef", 32): held[0].EvidenceDigest}
+		}, "does not pin"},
+	} {
+		corpus := rcaGateCorpus(t, rcaBuildEngine(), 0)
+		editRCACorpus(t, corpus, func(m *rca.EvalManifest) {
+			var held []*rca.EvalTrial
+			for i := range m.Trials {
+				if rca.EvalSplit(m.Trials[i].Seed) == rca.SplitHeldOut {
+					held = append(held, &m.Trials[i])
+				}
+			}
+			tc.trial(corpus, held)
+		})
+		_, err := rcaEval(corpus, "--split", "held_out")
+		_, gate := rcaEval(corpus, "--gate")
+		if tc.want == "" {
+			if err != nil || gate != nil {
+				t.Errorf("%s: %v, %v", name, err, gate)
+			}
+			continue
+		}
+		for _, err := range []error{err, gate} {
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(corpus, "ledger.json")); !os.IsNotExist(err) {
+			t.Errorf("%s was logged", name)
+		}
+	}
+}
+
+// A bundle that lost hypotheses may have lost a wrong one, so no gate passes on it.
+func TestRCAGateNeedsEveryHypothesis(t *testing.T) {
+	corpus := rcaGateCorpus(t, rcaBuildEngine(), 0)
+	manifest, err := readRCAEvalManifest(corpus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trial := manifest.TrialsIn(rca.SplitHeldOut)[0]
+	a, err := readRCAEvalAssessment(corpus, trial.Assessment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.HypothesesCut = 9
+	writeJSONFile(t, filepath.Join(corpus, trial.Assessment), map[string]any{"truncated": true, "assessment": a})
+	out, err := rcaEval(corpus, "--split", "held_out")
+	if err != nil || !strings.Contains(out, "lost hypotheses to a size limit") {
+		t.Fatalf("%v %s", err, out)
+	}
+	_, err = rcaEval(corpus, "--gate")
+	wantRCAVerdict(t, err, "unsupported_high_confidence")
 }

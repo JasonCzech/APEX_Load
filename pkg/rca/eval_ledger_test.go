@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ func TestHeldOutLedgerTakesAnEngineOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e, err := NewHeldOutEvaluation(manifest, scores, at)
+		e, err := NewHeldOutEvaluation(manifest, assessments, scores, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,6 +36,16 @@ func TestHeldOutLedgerTakesAnEngineOnce(t *testing.T) {
 		t.Fatal(added, err)
 	}
 	held := manifest.TrialsIn(SplitHeldOut)[0].ID
+	// So is another analysis of the same evidence, and what a later scorer makes
+	// of the same assessments.
+	again := assessments[held]
+	again.AnalysisID, again.Revision, again.Inputs.EvidenceRevision = "another", 7, 9
+	assessments[held] = again
+	rescored := evaluate(detectStart)
+	rescored.Bars = append(slices.Clone(rescored.Bars), BarResult{Name: "a later bar"})
+	if added, err := ledger.Record(rescored); added || err != nil {
+		t.Fatal(added, err)
+	}
 	changed := assessments[held]
 	changed.Hypotheses = nil
 	assessments[held] = changed
@@ -54,7 +65,7 @@ func TestHeldOutLedgerTakesAnEngineOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewHeldOutEvaluation(manifest, scores, detectStart); err == nil {
+	if _, err := NewHeldOutEvaluation(manifest, assessments, scores, detectStart); err == nil {
 		t.Fatal("two engines passed for one")
 	}
 	ledger.Evaluations[1].Engine = ledger.Evaluations[0].Engine
@@ -74,7 +85,7 @@ func TestNoBarIsMetWithoutTrials(t *testing.T) {
 			t.Errorf("%s is met by no trials", bar.Name)
 		}
 	}
-	if _, err := NewHeldOutEvaluation(EvalManifest{}, scores, detectStart); err == nil || !strings.Contains(err.Error(), "no corpus") {
+	if _, err := NewHeldOutEvaluation(EvalManifest{}, nil, scores, detectStart); err == nil || !strings.Contains(err.Error(), "no corpus") {
 		t.Fatal(err)
 	}
 }

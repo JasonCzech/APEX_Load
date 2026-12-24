@@ -78,9 +78,9 @@ func (c *rcaTrialController) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			digest = c.late
 		}
 		// The engine names a wrong cause with confidence: no label may follow it.
-		write(map[string]any{"analysis_id": "a1", "state": "completed", "request": map[string]any{"baseline_test_id": c.baseline},
-			"inputs": rca.InputDigests{Archive: digest, Baseline: c.evidence[c.baseline], Engine: "e1"},
-			"assessment": rca.Assessment{SchemaVersion: rca.AssessmentSchemaVersion, Outcome: rca.OutcomeSupported, Inputs: rca.InputDigests{Engine: "e1"},
+		inputs := rca.InputDigests{Archive: digest, Baseline: c.evidence[c.baseline], Engine: "e1"}
+		write(map[string]any{"analysis_id": "a1", "state": "completed", "request": map[string]any{"baseline_test_id": c.baseline}, "inputs": inputs,
+			"assessment": rca.Assessment{SchemaVersion: rca.AssessmentSchemaVersion, Outcome: rca.OutcomeSupported, Inputs: inputs,
 				Hypotheses: []rca.Hypothesis{{ID: "h", Signature: "garbage_collection", Rank: 1, Confidence: rca.ConfidenceHigh}}}})
 	}
 }
@@ -361,6 +361,13 @@ func TestRCAEvalReplayIsHeldToThePinnedEvidence(t *testing.T) {
 		if tc.want == "" {
 			if err != nil || bytes.Equal(before, after) || f.controller.requested[requests] != "run-1 vs run-base" {
 				t.Errorf("%s: %v %v", name, err, f.controller.requested)
+			}
+			// What was saved is still known as the trial's, without a replay.
+			if _, err := rcaEval(f.corpus, "--split", "all"); err != nil {
+				t.Errorf("%s: the replayed assessment is not scored: %v", name, err)
+			}
+			if got := f.trials(t)[0].ReplayedDigests[hexDigest("a")]; got != strings.TrimSuffix(f.controller.evidence["run-1"], hexDigest("a")) {
+				t.Errorf("%s: noted %q", name, got)
 			}
 			continue
 		}

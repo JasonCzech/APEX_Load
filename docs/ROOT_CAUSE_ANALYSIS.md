@@ -575,8 +575,8 @@ evidence.
   Two rules judge event series (`detect.v6`), neither against a baseline run.
   *Rare* events (all but `error_log`; device crashes too): any count is an
   onset, as for device crashes above. A provider's rare events are also read in the ramp before each
-  level, and from five minutes before the first, since what happened then leads
-  the level. A series that already had events in two of the three five-minute
+  level, and from five minutes before the first (`rca.EventLead`, whatever the lead
+  margin), since what happened then leads the level. A series that already had events in two of the three five-minute
   stretches before one is not news, and that event is no onset. *Noisy* events
   (`error_log`): a bucket exceeds its level's usual count, the larger of the
   median and mean of the first buckets, by more than 3 times the square root of
@@ -1769,14 +1769,17 @@ were told from what follows from them, and all of it by class, provider and
 origin. A measure without anything to take it of is left out and listed in
 `gaps`. Detection is scored from the assessment's
 `detection.judged_series_seconds`: how long the symptoms and the causes of each
-series kind were judged, by scope, in at most 48 slices of the run. That, and the
+series kind were judged, by scope, in at most 48 slices of the run, provider events
+from before its first load level on. That, and the
 graph `nodes` of a changed cause, are what engine v14 added; no conclusion
 changed. It also checks the release bars (top-1
 ≥ 80%, top-3 ≥ 90%, no unsupported high-confidence conclusion, false
 attribution ≤ 5%) and the corpus minimums (8 fault classes × 20 trials, 100
 controls). `--replay` first re-analyzes each trial's frozen archive with the
 controller's current engine, and fails when a run is gone, its archive no longer
-matches its own hashes, or its evidence digest is not the one the trial pins; `--require-bars`, held-out split only, fails
+matches its own hashes, or its evidence digest is not the one the trial pins. With or
+without it, an assessment that read other evidence than its trial pins is not scored,
+and one that lost hypotheses to a size limit leaves the corpus not ready; `--require-bars`, held-out split only, fails
 unless the corpus is ready and every bar is met. Without held-out trials it fails
 with `no corpus`. Each bar states its count and Wilson 95% interval. Every scoring of held-out trials is
 logged in the corpus's `ledger.json`, once for each engine version: a second,
@@ -1796,7 +1799,7 @@ rules, signature weights, lead margin and knee ratio. `rca.Analyze` takes
 `rca.DefaultParams`, and the engine version's fingerprint covers them all.
 `rca.AnalyzeWith` takes others, for the opt-in `TestRCACalibration` in `pkg/api`,
 which compares candidates over the calibration trials' archives, refuses held-out
-trials, and only reports. How evidence is pooled into series and load levels before
+trials and their runs as a baseline, and only reports. How evidence is pooled into series and load levels before
 the analysis always follows the defaults. `TestAssessmentsOfAnEngineVersionStay`
 fails when the assessments of fixed inputs change and the engine version does not.
 No corpus has been collected yet, so nothing has been calibrated: the detection,
@@ -1853,7 +1856,8 @@ returning v1.
   change and the first of each change, the other uncited anomalies, then the
   lowest-ranked hypotheses and their place in the faults, and last what breached targets are left without a
   change. A kept hypothesis's anomalies, state evidence and nodes stay. The cut is
-  listed as `assessment_trimmed`. The 256 KiB bundle is cut the same way
+  listed as `assessment_trimmed`, and `hypotheses_cut` says how many hypotheses went.
+  The 256 KiB bundle is cut the same way
   before its evidence and SLA details.
 - **Frozen inputs.** An analysis's `input_digest` hashes the archive's
   manifest digest, the evidence revision, the baseline archive's digest, the
