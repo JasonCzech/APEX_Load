@@ -32,6 +32,8 @@ const (
 	// bucket. Detection judges it as events (detectOutput.events), not
 	// with the robust CUSUM.
 	SeriesDevice = "device"
+	// SeriesDeviceMetric (device.go) is what a device's observer sampled,
+	// judged as any other measure is.
 	// SeriesClient is what the run's own requests observed of a dependency
 	// besides latency, errors and throughput: retries, throttling, response
 	// sizes, connections. Its unit says what it counts.
@@ -249,7 +251,7 @@ func (s Series) role() string {
 			return RoleSymptom
 		}
 	}
-	if s.External() || s.Kind == SeriesBroker || s.eventRule() != "" || strings.HasPrefix(s.ID, NodeDependency+"/") || measures(s) == signatures.KindRateLimit {
+	if s.External() || s.Kind == SeriesBroker || s.Kind == SeriesDeviceMetric || s.eventRule() != "" || strings.HasPrefix(s.ID, NodeDependency+"/") || measures(s) == signatures.KindRateLimit {
 		return RoleCause
 	}
 	return RoleContext
@@ -758,7 +760,7 @@ func seriesRank(s Series) int {
 		return 4
 	case strings.HasPrefix(s.ID, SeriesJointPrefix):
 		return 3
-	case s.External(), s.Kind == SeriesEvent, strings.HasPrefix(s.ID, SeriesBroker+"/"), strings.HasPrefix(s.ID, SeriesGenerator+"/"):
+	case s.External(), s.Kind == SeriesEvent, s.Kind == SeriesDeviceMetric, strings.HasPrefix(s.ID, SeriesBroker+"/"), strings.HasPrefix(s.ID, SeriesGenerator+"/"):
 		return 2
 	case strings.HasPrefix(s.ID, NodeDependency+"/"), s.Kind == SeriesDevice:
 		return 1
@@ -859,7 +861,7 @@ func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly)
 			detail = append(detail, anomaly)
 		case strings.HasPrefix(anomaly.Series, SeriesJointPrefix):
 			joint = append(joint, anomaly)
-		case strings.HasPrefix(anomaly.Series, SeriesDevice+"/"), strings.HasPrefix(anomaly.Series, SeriesEvent+"/"):
+		case deviceEvents(anomaly.Series), strings.HasPrefix(anomaly.Series, SeriesEvent+"/"):
 			device = append(device, anomaly)
 		default:
 			primary = append(primary, anomaly)

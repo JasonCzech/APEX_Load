@@ -147,6 +147,8 @@ func seriesNodes(s Series) []string {
 		return []string{ActionNodeID(name)}
 	case NodeDependency:
 		return []string{DependencyNodeID(name)}
+	case SeriesDevice:
+		return []string{DeviceNodeID(name)}
 	}
 	return nil
 }
@@ -168,7 +170,7 @@ func symptomKind(a Anomaly, s Series) string {
 	return ""
 }
 
-// graphWalker walks the graph's used edges: calls and maps_to forward;
+// graphWalker walks the graph's used edges: calls, runs_on and maps_to forward;
 // contains forward, and back between provider nodes so an entity reaches its
 // instances and parents; shares_infrastructure both ways so co-located
 // entities meet, except back from a cluster node to the pods whose labels
@@ -204,7 +206,7 @@ func newGraphWalker(g Graph) graphWalker {
 			continue
 		}
 		switch e.Kind {
-		case EdgeCalls, EdgeMapsTo, EdgeMeasuredBy:
+		case EdgeCalls, EdgeRunsOn, EdgeMapsTo, EdgeMeasuredBy:
 			next[e.From] = append(next[e.From], e.To)
 		case EdgeContains:
 			next[e.From] = append(next[e.From], e.To)
@@ -581,6 +583,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		}
 		reached := walk.reach()
 		apart := walk.apart(reached)
+		devices := reachedDevices(reached)
 		ctx := signatures.Context{
 			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle)},
 			Available: map[string]signatures.Availability{},
@@ -628,7 +631,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
-			if walk.excludes(s.ID, evidence, connected) || providerEvent(s, evidence) && !connected {
+			if walk.excludes(s.ID, evidence, connected) || walk.excludesDevice(s, connected) || providerEvent(s, evidence) && !connected {
 				continue
 			}
 			available := ctx.Available[evidence]
@@ -728,7 +731,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			pressure := evidence == signatures.KindGeneratorPressure && a.Direction == DirectionIncrease
-			if a.Onset.Before(windowStart) && (!pressure || s.Kind == SeriesEvent || !a.End.After(symptom.Onset)) || a.Onset.After(symptom.End) {
+			strained := s.Kind == SeriesDeviceMetric && a.Direction == DirectionIncrease
+			if a.Onset.Before(windowStart) && (!pressure && !strained || s.Kind == SeriesEvent || !a.End.After(symptom.Onset)) || a.Onset.After(symptom.End) {
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
@@ -739,7 +743,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				continue
 			}
-			if walk.excludes(s.ID, evidence, connected) {
+			if walk.excludes(s.ID, evidence, connected) || walk.excludesDevice(s, connected) {
 				continue
 			}
 			if reason := drained(a, symptom, evidence); reason != "" {
@@ -793,6 +797,20 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				a, fits[a.ID] = dated, fit
 			}
+			if strained {
+				fit, dated := deviceFit(a, symptom, s, devices, windowStart, tuned)
+				if fit.slight {
+					if available := ctx.Available[evidence]; len(available.Slight) < maxSlightGenerators {
+						available.Slight = append(available.Slight, fit.reason)
+						ctx.Available[evidence] = available
+					}
+					continue
+				}
+				a, fits[a.ID] = dated, fit
+			}
+			if evidence == signatures.KindAppCrash && devices > 1 {
+				fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, deviceUnknown(devices))
+			}
 			if ceiling := fits[a.ID].ceiling; connected && (ceiling == "" || ceiling == ConfidenceHigh) {
 				if reason, loosely := walker.looselyConnected(s, evidence, reached, apart); loosely {
 					fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, reason)
@@ -820,6 +838,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				o.Beside = beside(s, signatures.KindDBWait, series, moved, graph)
 			case evidence == signatures.KindCPUThrottle:
 				o.Beside = beside(s, signatures.KindCPU, series, moved, graph)
+			case evidence == signatures.KindDeviceTemperature:
+				o.Beside = deviceBeside(s, series, moved)
 			}
 		}
 		temporal, left, stopped := states.temporal.grade(symptom, ctx.Observations, causes)
@@ -1183,6 +1203,8 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence is connected to the symptom through the run's graph")
 		} else if !slices.ContainsFunc(r.Supporting, func(o signatures.Observation) bool { return !callEvidence(o.Series, o.Kind) }) {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, walk.unconnectedReason())
+		} else if signatures.AboutDevice(sig.Name) {
+			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonDeviceUnplaced)
 		} else {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonNoGraphPath)
 		}

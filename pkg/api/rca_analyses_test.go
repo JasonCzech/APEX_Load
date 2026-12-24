@@ -568,7 +568,7 @@ func TestRCAWorkerRunsQueuedAnalyses(t *testing.T) {
 func TestRCABrowserQualificationVersionPreservesHistoricalAssessment(t *testing.T) {
 	server, store := rcaTestServer(t)
 	currentVersion := rcaEngineVersion
-	historicalVersion := strings.Replace(currentVersion, "apexload.rca.engine.v14+", "apexload.rca.engine.v13+", 1)
+	historicalVersion := strings.Replace(currentVersion, "apexload.rca.engine.v15+", "apexload.rca.engine.v14+", 1)
 	if currentVersion == historicalVersion {
 		t.Fatal("qualification change did not advance engine identity")
 	}

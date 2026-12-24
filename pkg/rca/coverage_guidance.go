@@ -72,7 +72,8 @@ func RunMeasuredKind(kind string) bool {
 	switch kind {
 	case signatures.KindDownstreamLatency, signatures.KindDownstreamErrors, signatures.KindPayloadSize,
 		signatures.KindDNS, signatures.KindConnect, signatures.KindTLS,
-		signatures.KindGeneratorPressure, signatures.KindValidityAnomaly, signatures.KindAppCrash:
+		signatures.KindGeneratorPressure, signatures.KindValidityAnomaly, signatures.KindAppCrash,
+		signatures.KindDeviceCPU, signatures.KindDeviceMemory, signatures.KindDeviceTemperature, signatures.KindDeviceJank:
 		return true
 	}
 	return false
@@ -92,7 +93,7 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 	inference, messaging, devices := false, false, false
 	for _, s := range series {
 		evidence := measures(s)
-		devices = devices || s.Kind == SeriesDevice
+		devices = devices || s.Kind == SeriesDevice || s.Kind == SeriesDeviceMetric
 		messaging = messaging || s.Kind == SeriesBroker || strings.HasPrefix(s.ID, NodeDependency+"/") && strings.Contains(s.ID, "/messaging/")
 		inference = inference || inferenceEvidence(evidence)
 		if evidence == "" || s.role() != RoleCause || !deviceEvidence(s, evidence) {
@@ -128,7 +129,7 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 	for _, sig := range all {
 		// What can run out is asked for by the signature of each such kind.
 		if lacking[sig.Name] == 0 || judged[sig.Name] || sig.Name == signatures.CapacityLimit.Name ||
-			signatures.AboutInference(sig.Name) && !inference || sig.Name == signatures.DeviceAppCrash.Name && !devices {
+			signatures.AboutInference(sig.Name) && !inference || signatures.AboutDevice(sig.Name) && !devices {
 			continue
 		}
 		var missing []string

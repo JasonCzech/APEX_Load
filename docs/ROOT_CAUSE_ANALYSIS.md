@@ -550,8 +550,22 @@ evidence.
   not "not measured". The device summary and the report hold only these
   per-interval counts; running totals (for MP7.2's crash SLA) are derived
   from them.
-  Device series rank with dependencies under the anomaly cap, ahead of
+  Device crash series rank with dependencies under the anomaly cap, ahead of
   joint slices; ones the budget leaves out are `detection_evidence_cut`.
+- **Device metric series.** What a device's observer sampled becomes a
+  `device_metric` series, `device/<label>/<metric>`, judged like any other
+  measure and never a symptom: `cpu_pct` (the app's share of the whole
+  device's CPU, not how busy the device was), `mem_pss_mb`, `battery_temp_c`,
+  `janky_frames_pct` and `frame_p90_ms`. Each value is the average of a
+  bucket's samples, weighted by how many each interval held, on the narrowest
+  of 30, 60 and 120 s whose median bucket holds three samples; a bucket
+  without any is a gap. A metric sampled more rarely gives no series
+  (`device_metric_sparse`). Samples are archived with the step that follows
+  them, so a value can be late by one step but not early. Memory is left out
+  for a label that several VUsers reported, or where the rows do not say how
+  many did (`device_label_shared`): its samples may be of several apps.
+  Samples of devices without a label, or past the 64 labels an interval
+  keeps, are of no single device and are left out (`device_labels_folded`).
 - **Provider event series.** What the monitoring providers recorded as
   happening (`monitor_diagnostics.v1.jsonl`, now part of the evidence digest)
   becomes `event/<source>/<entity>/<kind>` series (`pkg/api/rca_events.go`,
@@ -883,7 +897,7 @@ store that cannot read it fails the analysis, which can be retried.
 ## Root-cause graph
 
 Each assessment carries the run's typed graph (`graph`, schema
-`apexload.rca_graph.v2`, built by `pkg/rca/graph.go`) from frozen evidence:
+`apexload.rca_graph.v3`, built by `pkg/rca/graph.go`) from frozen evidence:
 the archived rows, the monitor jobs' archived topology, the archived monitor
 points, the dependencies its monitor sources were bound to and the mapping
 decisions frozen into the evidence revision.
@@ -893,6 +907,7 @@ decisions frozen into the evidence revision.
 | `transaction`, `action` | Archived rows; IDs match the detection series (`transaction:<name>`, `action:<name>`) |
 | `dependency` | The dependency type and target an action reached, with the target's host |
 | `generator` | The load generators as a whole, and each of them |
+| `device` | Each mobile device label that archived rows name (`device:<label>`) |
 | `monitor_source` | Each monitor job bound to the run |
 | `provider_entity` | Dynatrace entities (classic and Smartscape) and retained historical AppDynamics tiers, nodes and business transactions in older archives |
 | `infrastructure` | Hosts, processes, containers, pods, nodes and queues, from provider entities; and what monitor points' labels name: `workload:<namespace>/<name>`, `pod:<namespace>/<pod>`, `node:<name>`, `service:<name>`, `infrastructure:host:<name>` and `infrastructure:queue:<name>` |
@@ -903,10 +918,19 @@ decisions frozen into the evidence revision.
 | `contains` | A transaction encloses an action or another transaction; a tier its nodes; an entity its instances; a workload its pods | explicit or provider |
 | `shares_infrastructure` | An entity runs on an infrastructure node; entities on the same node share it; a pod runs on a cluster node | provider |
 | `driven_by` | The load generators that ran a transaction (an action, when none was recorded): one `generators` node, which contains each | explicit |
+| `runs_on` | A device ran an action | explicit |
 | `monitors` | A monitor source measured an entity or infrastructure node | provider |
 | `measured_by` | A dependency is what a monitor source bound to it measures | explicit |
 | `maps_to` | A dependency is a provider entity, or a workload, service, cluster node or host that points' labels name | explicit (approved) or inferred |
 
+- **Devices.** A step's row names its device only when samples or crash counts
+  came with it, so a VUser's rows are taken to be of the device it last named,
+  and those before it named one of the first. A symptom reaches the devices
+  that ran its own actions; what another device, known to have run none of
+  them, did is no evidence for it. Where a device's rows could not all be
+  placed, the evidence stays, unconnected and `low`. When several devices ran
+  the symptom's actions, its results do not say which it came from, and any
+  one's evidence is `medium` at most.
 - **Source bindings.** A monitor source's `service` (**Dependency identity** in
   the monitoring form) says which dependency it measures, so a run whose only
   monitoring is Prometheus can reach medium or high confidence. The binding is
@@ -1032,7 +1056,7 @@ decisions frozen into the evidence revision.
 
 ## Root-cause hypotheses and capacity
 
-Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v8` in
+Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v9` in
 `pkg/rca/signatures/`, one file each) explain symptoms: rising latency (including LLM `ttft` and `tpot`), rising
 errors, or falling throughput, on a transaction or action series.
 
@@ -1236,7 +1260,7 @@ errors, or falling throughput, on a transaction or action series.
   instead, see Load response), the anomalies of the same scope that
   began within five minutes before its onset and before its end are
   candidates. The graph is walked from the symptom's transaction or action
-  through used `calls`, `contains`, `maps_to`, `measured_by` and `shares_infrastructure`
+  through used `calls`, `runs_on`, `contains`, `maps_to`, `measured_by` and `shares_infrastructure`
   edges (eight hops at most), and from every symptom to the load generators; evidence on a reached node, or on one of its
   aliases, is connected. The walk uses the whole graph, before its size
   limits. Once the run recorded which dependencies the
@@ -1265,7 +1289,7 @@ errors, or falling throughput, on a transaction or action series.
   others'; then the rest, with messaging signatures last in a run that used no
   broker, as are those only the run's own requests or generators can feed. At
   most 8 are listed (`coverage_guidance_truncated`). Inference signatures are
-  left out unless something measured inference, and `device_app_crash` unless
+  left out unless something measured inference, and the device signatures unless
   the run drove devices. A kind some series measured is not missing, even when
   the series was too short to judge. Each entry has its `missing_kinds` (any one
   is enough, except for `autoscaling_lag`), a `text`, and up to 3
@@ -1460,6 +1484,27 @@ errors, or falling throughput, on a transaction or action series.
   `mysql_statement_time_ms`, `mysql_row_lock_time` (the waits that tell a
   MySQL `slow_query` apart), `mysql_row_lock_waits` (their count), `postgres_replication_lag_seconds`,
   `mysql_replication_lag_seconds` and `circuit_breaker_open_percent`.
+- **Mobile devices** (signatures.v9). Each explains latency, errors and
+  throughput of what the device ran. The levels are starting values: no
+  measurements of physical devices have confirmed them, and every hypothesis
+  that rests on one says so.
+
+  | Signature | Evidence | Level it must hold |
+  | --- | --- | --- |
+  | `device_resource_pressure` | `cpu_pct` rose | 70% of the whole device |
+  | `device_memory_growth` | `mem_pss_mb` rose | 100 MiB, and a fifth, above the run's first bucket |
+  | `device_thermal` | `battery_temp_c` rose | 40 °C, and 3 °C above what it was |
+  | `device_ui_jank` | `janky_frames_pct` or `frame_p90_ms` rose | 10 points above what it was, or 32 ms |
+
+  One rule serves them all. A rise counts from when it first held its level
+  for three buckets, not from when it left its baseline, so a level passed
+  only after the symptom began speaks against the signature. A rise that never
+  held the level, or was over before the symptom, is no support. One that had
+  held it since before the five minutes a cause may lead by is `low`: it does
+  not say why the symptom began when it did. `device_thermal` also needs the
+  app's CPU share or its late frames to have risen on the same device, and is
+  `medium` at most, as nothing measures that a device slowed itself down. Late
+  frames that began with the symptom are `low`: they may be its effect.
 - **Nodes, scaling and deployments.** Each explains latency, errors and
   throughput, and also feeds a symptom already under way: evidence that only
   began after the onset is weak support, as a device's crash is, and `low`.
@@ -1744,8 +1789,9 @@ request, such as connect, has no series and is `not_judged` too.
   says how many the run failed that nothing explains.
 - A target that matches nothing the analysis read keeps its name and has no
   node (`sla_target_unmatched`), as do most metric SLAs and monitor rules that
-  judge route probes, and device SLAs on anything but crashes and
-  not-responding events, whose series are matched by the device label. One that was not evaluated is in neither list and is no
+  judge route probes, and device SLAs on memory growth and battery. Those on
+  crashes, not-responding events, CPU, memory and janky frames are matched
+  with the device's series by its label, where the run has that series. One that was not evaluated is in neither list and is no
   pass. A warning is labelled, and never counts as a failure.
 - Between hypotheses of equal confidence and score, one that explains a
   failed target's change ranks first.
@@ -1895,7 +1941,8 @@ returning v1.
   names, and connects the series of a source bound to a dependency;
   `archive.16` says which metric measures another's limit, chooses the baseline
   of an automatic analysis, compares how the runs were set up and joins each
-  transaction instance with its requests). Changing a value makes a new analysis; a change to
+  transaction instance with its requests; `archive.17` reads what mobile
+  devices sampled and which actions each ran). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

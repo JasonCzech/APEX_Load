@@ -88,6 +88,7 @@ type runEvidence struct{ label, text string }
 const (
 	runEvidenceRequests    = "The run measures this itself, from its requests to a dependency; this one recorded none it could use."
 	runEvidenceConnections = "The run measures this itself, from requests that open a new connection; this one recorded none it could use."
+	runEvidenceDevices     = "The run measures this itself where it drives mobile devices; this one recorded none it could use."
 )
 
 var runEvidenceKinds = map[string]runEvidence{
@@ -100,7 +101,11 @@ var runEvidenceKinds = map[string]runEvidence{
 	signatures.KindConnect:           {"connection time", runEvidenceConnections},
 	signatures.KindTLS:               {"TLS handshake time", runEvidenceConnections},
 	signatures.KindGeneratorPressure: {"the load generators' resources", "The load generators report this with the run's resource samples; this run archived none it could use."},
-	signatures.KindAppCrash:          {"app crashes on the devices", "The run measures this itself where it drives mobile devices; this one recorded none it could use."},
+	signatures.KindAppCrash:          {"app crashes on the devices", runEvidenceDevices},
+	signatures.KindDeviceCPU:         {"the app's CPU share on the devices", runEvidenceDevices},
+	signatures.KindDeviceMemory:      {"the app's memory on the devices", runEvidenceDevices},
+	signatures.KindDeviceTemperature: {"the devices' battery temperature", runEvidenceDevices},
+	signatures.KindDeviceJank:        {"late frames on the devices", runEvidenceDevices},
 }
 
 // guidanceKindLabel names a kind inside a sentence.

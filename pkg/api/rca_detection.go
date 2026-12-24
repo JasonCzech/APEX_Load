@@ -335,15 +335,21 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	if read.cut || monitors.droppedSeries > 0 {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget or analysis budget left out monitor evidence (%d series)", monitors.droppedSeries)})
 	}
-	// The devices' crash counts (a few series per device) come next.
+	// The devices' crash counts and then what they sampled (a few series per
+	// device) come next.
 	deviceLimit := -1
 	if limit >= 0 {
 		deviceLimit = max(0, limit-len(monitors.series))
 	}
 	devices := newRCASeriesReader(deviceLimit, budget.MaxSeriesPoints)
 	addDeviceCrashSeries(devices, manifest, summaries)
+	var ran *deviceCollector
+	if rows != nil {
+		ran = rows.devices
+	}
+	input.Limitations = append(input.Limitations, addDeviceMetricSeries(devices, manifest, summaries, ran)...)
 	if devices.droppedSeries > 0 {
-		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d device crash series", devices.droppedSeries)})
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d device series", devices.droppedSeries)})
 	}
 	// Joint action-dimension slices take what the series budget leaves.
 	jointDropped := joint.droppedSeries

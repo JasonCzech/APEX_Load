@@ -111,6 +111,9 @@ const (
 // device's crash series. Each transaction
 // instance is joined with its requests, for what its time went to, and gives
 // its mean time in each phase as detail.
+// archive.17: what a run's mobile devices sampled of the app's CPU share, memory
+// and frames and of the battery's temperature becomes a series per device, and
+// the rows say which actions each device ran.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1517,6 +1520,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	calls.keepPageHosts(rows.protocols.judgedHosts())
 	input.Graph = archiveGraphInput(enrichedManifest(manifest, evidence.Enrichment), calls, observations, evidence.Mappings, bindings)
 	input.Graph.Generators = generators.names
+	input.Graph.Runs, input.Graph.DevicesIncomplete = rows.devices.list()
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
 	if events != nil {
 		input.Coverage = append(input.Coverage, events.coverage(eventLimitations))
@@ -1609,13 +1613,15 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		intervalStatus = rca.CoverageMissing
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "intervals", Status: intervalStatus, Detail: fmt.Sprintf("%d intervals", len(validity.Intervals))})
-	transactions, dependencies, providers, imported, joint, documents, devices, events, generators, details := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+	transactions, dependencies, providers, imported, joint, documents, devices, sampled, events, generators, details := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	for _, series := range detection.Series {
 		switch {
 		case series.Role == rca.RoleDetail:
 			details++
 		case series.Kind == rca.SeriesDevice:
 			devices++
+		case series.Kind == rca.SeriesDeviceMetric:
+			sampled++
 		case strings.HasPrefix(series.ID, rca.SeriesGenerator+"/"):
 			generators++
 		case series.Kind == rca.SeriesEvent:
@@ -1650,6 +1656,9 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	}
 	if devices > 0 {
 		seriesDetail += fmt.Sprintf(", %d device crash series", devices)
+	}
+	if sampled > 0 {
+		seriesDetail += fmt.Sprintf(", %d device metric series", sampled)
 	}
 	if generators > 0 {
 		seriesDetail += fmt.Sprintf(", %d load generator series", generators)

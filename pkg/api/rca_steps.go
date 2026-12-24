@@ -34,13 +34,14 @@ type rcaRowCollectors struct {
 	protocols    *protocolCollector
 	instances    *instanceCollector
 	names        *targetNames
+	devices      *deviceCollector
 }
 
 // newRCARowCollectors reads a run whose load levels, those detection judges,
 // its arrival model decides.
 func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string) *rcaRowCollectors {
 	c := &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries),
-		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries), percentiles: newPercentileCollector(manifest, summaries), instances: newInstanceCollector(manifest, summaries), names: newTargetNames()}
+		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries), percentiles: newPercentileCollector(manifest, summaries), instances: newInstanceCollector(manifest, summaries), names: newTargetNames(), devices: newDeviceCollector()}
 	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)
 	c.dependencies.rows.levels, c.errors.rows.levels, c.messaging.rows.levels = levels, levels, levels
 	c.percentiles.rows.levels, c.instances.rows.levels = levels, levels
@@ -57,6 +58,7 @@ func (c *rcaRowCollectors) add(tx *TransactionEvent) {
 	c.protocols.add(tx)
 	c.instances.add(tx)
 	c.names.add(tx)
+	c.devices.add(tx)
 }
 
 // compareWith has two runs' collectors count each series on windows as wide.

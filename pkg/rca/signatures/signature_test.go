@@ -27,7 +27,7 @@ func TestEverySignatureHasPositiveContradictedAndMissingCases(t *testing.T) {
 		available := availableFor(s, indicator.Kind)
 
 		positive := s.Judge(Context{Symptom: symptomFor(s), Available: available, Observations: []Observation{
-			{AnomalyID: "cause", Kind: indicator.Kind, Direction: direction, PeakZ: 8, Order: Precedes, Connected: true, Replicas: &ReplicaGap{Short: true}},
+			{AnomalyID: "cause", Kind: indicator.Kind, Direction: direction, PeakZ: 8, Order: Precedes, Connected: true, Replicas: &ReplicaGap{Short: true}, Beside: besideFor(s)},
 		}})
 		if positive.Verdict != Supported || len(positive.Supporting) != 1 || positive.Score <= 0 {
 			t.Errorf("%s positive: %+v", s.Name, positive)
@@ -239,7 +239,7 @@ func TestDeviceAppCrashSignatureFires(t *testing.T) {
 	if r := DeviceAppCrash.Judge(Context{Symptom: errorsSymptom, Available: map[string]Availability{}}); r.Verdict != MissingEvidence {
 		t.Fatalf("no device observer: %+v", r)
 	}
-	if !slices.ContainsFunc(All(), func(s Signature) bool { return s.Name == "device_app_crash" }) || Version != "signatures.v8" {
+	if !slices.ContainsFunc(All(), func(s Signature) bool { return s.Name == "device_app_crash" }) || Version != "signatures.v9" {
 		t.Fatalf("device_app_crash is not in the set %s", Version)
 	}
 }
@@ -270,4 +270,12 @@ func TestUnorderedWeightGrowsWithEachSignOfComingFirst(t *testing.T) {
 			t.Error("a later onset came first")
 		}
 	}
+}
+
+// besideFor is what a signature's evidence needs to have moved beside it.
+func besideFor(s Signature) Availability {
+	if s.Name == DeviceThermal.Name {
+		return Availability{Any: true, Up: true}
+	}
+	return Availability{}
 }

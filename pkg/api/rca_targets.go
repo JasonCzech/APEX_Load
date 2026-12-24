@@ -272,9 +272,10 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 				t.Name += " (" + of + ")"
 			}
 			if sla.Family == analysis.MetricSLAFamilyDevice {
-				// Of what devices report, only their crash counts are series. An SLA
-				// judges the count so far and the series counts each window's own, so
-				// one stands in for the other.
+				// Of what devices report, only some is a series: crash counts, CPU,
+				// memory and janky frames. An SLA judges the count so far, or its own
+				// statistic of the samples, and the series each bucket's, so one stands
+				// in for the other.
 				if id := rca.SeriesDevice + "/" + one.Dimensions[analysis.DeviceMetricSLADimension] + "/" + sla.Metric; hasSeries(id) {
 					t.SeriesID, t.Proxy = id, true
 				}

@@ -1725,7 +1725,10 @@ unanswered, which device SLAs read).
   the run report's Device experience section, and a device metric SLA can
   fail the run on them (**The crash gate**). Root-cause analysis can
   name **App crash on device** as a hypothesis when crashes happened in the
-  failures' window.
+  failures' window, and **App CPU pressure on device**, **App memory growth
+  on device**, **Hot device** or **Late frames on device** when a device's
+  samples rose before its steps slowed or failed. The levels these are judged
+  by are starting values that no physical devices have confirmed yet.
 - **Device logs.** Turn on Protocol behavior & session › **Keep the device
   log** (`config.appium.evidence.device_log`, off by default) to keep each
   device session's whole log, from every process, in the run archive (see

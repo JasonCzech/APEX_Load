@@ -38,12 +38,12 @@ const LimitationAssessmentTrimmed = "assessment_trimmed"
 
 // EngineVersionBase names the engine's generation; EngineVersion appends the
 // versions and a fingerprint of every value that shapes an assessment.
-const EngineVersionBase = "apexload.rca.engine.v14"
+const EngineVersionBase = "apexload.rca.engine.v15"
 
 // ArchiveAdapterVersion names how pkg/api reads an archive into the engine's
 // inputs (rcaArchiveAdapterVersion there says what each version reads). The
 // controller appends it to EngineVersion in what it stores.
-const ArchiveAdapterVersion = "archive.16"
+const ArchiveAdapterVersion = "archive.17"
 
 // EngineVersion identifies everything that decides an assessment from frozen
 // inputs: what decides its scores, and the confidence model when there is one.
@@ -92,7 +92,7 @@ func (p Params) ScoringFingerprint() string {
 		DefaultBudget, p.Detect, p.Validity,
 		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
 			EventLead, eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
-			generatorMetrics(p.Validity), GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare},
+			generatorMetrics(p.Validity), GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare, DeviceMetrics, DeviceBuckets, DeviceBucketSamples},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{p.KneeSlopeRatio, MinKneeLevels, KneeMinImprovement, KneeLevelError, KneeMinRise, KneeStrongLevels, MaxLoadResponses, MaxCapacityResources, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities, MaxCoverageGuidance, MaxCoverageSuggestions},
