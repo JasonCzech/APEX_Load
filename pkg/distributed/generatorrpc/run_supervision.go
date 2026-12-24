@@ -28,7 +28,8 @@ const (
 	// iPadRunSupervisionHardGrace is the hard grace of an execution that
 	// records the screen of an iPad on its own Appium server: the iPad stops
 	// recording only when told, which takes up to appium.HardStopVideoLimit,
-	// and its session is deleted after that.
+	// and its session is deleted after that. The execution waits for both
+	// until appium.HardStopDeleteLimit.
 	iPadRunSupervisionHardGrace = 5 * time.Second
 	// maxAdoptionGrace bounds how long an orphaned run may keep generating load
 	// with no controller. It is the hard ceiling on unsupervised load for a

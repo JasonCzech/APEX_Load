@@ -35,6 +35,8 @@ type fakeXCUITest struct {
 	settingRefused  string
 	// settingsHold is how long the next settings write takes.
 	settingsHold time.Duration
+	// deleteHold, when set, holds the session's delete until it is closed.
+	deleteHold chan struct{}
 	// commandWaits is the waitForIdleTimeout each tap, typing and launch
 	// ran with; commandHold is how long one takes while it is above 0.
 	commandWaits []float64
@@ -91,6 +93,13 @@ func (f *fakeAppium) answerXCUITest(method, path string, body map[string]any, re
 		return true
 	}
 	switch {
+	case x.deleteHold != nil && method == http.MethodDelete:
+		f.deletes++
+		hold := x.deleteHold
+		f.mu.Unlock()
+		<-hold
+		f.mu.Lock()
+		return false
 	case x.waits != nil && path == "/session/s1/appium/settings":
 		f.answerSettings(method, body, reply)
 	case script == "mobile: source":
@@ -488,6 +497,40 @@ func TestHungSettingsWritesEndWithTheIdleWaits(t *testing.T) {
 				// Only a 0 and originals that were both answered leave no doubt.
 				if known := test.hung == 1; !slices.Equal(server.writes, test.want) || device.xcui.known != known {
 					t.Fatalf("writes %v, want %v; known %v, want %v", server.writes, test.want, device.xcui.known, known)
+				}
+			})
+		})
+	}
+}
+
+// After a hard stop no idle wait is put back: the session is deleted next. A
+// write already on its way is not waited for, and the waits count as unknown.
+func TestHardStopDoesNotPutTheIdleWaitsBack(t *testing.T) {
+	for name, during := range map[string]bool{"stopped before the write": false, "stopped during the write": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				server := &hungSettings{}
+				hard, stopHard := context.WithCancel(context.Background())
+				defer stopHard()
+				device := &Appium{
+					driver:      &webdriver{base: &url.URL{Scheme: "http", Host: "appium.test"}, client: &http.Client{Transport: server}},
+					session:     "s1",
+					xcui:        xcuiSession{waits: map[string]any{idleWaitSetting: float64(10)}, known: true},
+					runHardStop: hard,
+				}
+				_, restore := device.suspendXCUIWaits(context.Background())
+				server.hung = 10
+				want := []float64{0}
+				if during {
+					want = []float64{0, 10}
+					time.AfterFunc(time.Second, stopHard)
+				} else {
+					stopHard()
+				}
+				before := time.Now()
+				restore(2)
+				if took := time.Since(before); took > time.Second+10*time.Millisecond || !slices.Equal(server.writes, want) || device.xcui.known {
+					t.Fatalf("writes %v, want %v; %v waited, known %v", server.writes, want, took, device.xcui.known)
 				}
 			})
 		})

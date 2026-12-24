@@ -60,8 +60,19 @@ func (a *Appium) requestSession(ctx context.Context) (string, map[string]any, er
 }
 
 // settleLate runs what gets rid of a session nobody uses in the background;
-// awaitLateSessions waits for it.
-func (a *Appium) settleLate(settle func()) {
+// awaitLateSessions waits for it. The channel closes when it is done.
+func (a *Appium) settleLate(settle func()) <-chan struct{} {
+	a.forgetSettled()
+	done := make(chan struct{})
+	a.lateSessions = append(a.lateSessions, done)
+	go func() {
+		defer close(done)
+		settle()
+	}()
+	return done
+}
+
+func (a *Appium) forgetSettled() {
 	a.lateSessions = slices.DeleteFunc(a.lateSessions, func(done chan struct{}) bool {
 		select {
 		case <-done:
@@ -70,11 +81,22 @@ func (a *Appium) settleLate(settle func()) {
 			return false
 		}
 	})
-	done := make(chan struct{})
-	a.lateSessions = append(a.lateSessions, done)
+}
+
+// afterLateSessions gives back what a session of the virtual user that is not
+// settled yet can still use, once none is left.
+func (a *Appium) afterLateSessions(giveBack func()) {
+	a.forgetSettled()
+	pending := slices.Clone(a.lateSessions)
+	if len(pending) == 0 {
+		giveBack()
+		return
+	}
 	go func() {
-		defer close(done)
-		settle()
+		for _, done := range pending {
+			<-done
+		}
+		giveBack()
 	}()
 }
 

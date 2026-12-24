@@ -40,12 +40,16 @@ const (
 	// HardStopVideoLimit is all the time a run that was stopped hard leaves
 	// an iPad's recorder, counted from the hard stop: the command in flight
 	// and the last try together. What is recorded is then handed off and the
-	// session deleted. A generator that waits for such a run waits longer
-	// (generatorrpc.RunSupervisionHardGrace).
-	HardStopVideoLimit = 4 * time.Second
+	// session deleted.
+	HardStopVideoLimit = 3 * time.Second
 	// HardStopHandOffLimit is how long the session's delete then waits for
 	// the hand-off.
 	HardStopHandOffLimit = 500 * time.Millisecond
+	// HardStopDeleteLimit is until when, counted from the hard stop, the
+	// virtual user waits for that delete, which goes on without it. A
+	// generator waits longer for such a run
+	// (generatorrpc.RunSupervisionHardGrace).
+	HardStopDeleteLimit = 4500 * time.Millisecond
 )
 
 // recorderGrace is how long a recorder command goes on once the run stops,
@@ -56,6 +60,7 @@ var (
 	lastStopTimeout = 5 * time.Second
 	hardStopBudget  = HardStopVideoLimit
 	handOffWait     = HardStopHandOffLimit
+	hardStopDelete  = HardStopDeleteLimit
 )
 
 // What a session record says when an iPad's screen is not recorded. Each
@@ -84,10 +89,13 @@ type iosVideo struct {
 	// why one may have stayed on the iPad.
 	recordings int
 	cleanUp    string
-	// over ends hardStopBudget after the run's hard stop, and unwatch stops
-	// waiting for that stop (watchHardStop); nil without one to watch.
-	over    context.Context
-	unwatch func() bool
+	// over ends hardStopBudget after the run's hard stop, deleteOver
+	// hardStopDelete after it, and unwatch stops waiting for that stop
+	// (watchHardStop); nil without one to watch.
+	over, deleteOver context.Context
+	unwatch          func() bool
+	// stoppedHard wakes the evidence loop when the run is stopped hard.
+	stoppedHard chan struct{}
 }
 
 // heldClip is a clip that is counted once it is known whether its recording
@@ -117,6 +125,9 @@ func (d *webdriver) xctestRecording(ctx context.Context, session string) (bool, 
 // at most limit bytes. The driver answers once the clip is off the iPad
 // (streamAnswered).
 func (d *webdriver) stopXCTestRecording(ctx context.Context, session string, dst io.Writer, limit int64) (int64, error) {
+	if ctx.Err() != nil {
+		return 0, errStopNotSent
+	}
 	body := map[string]any{"script": "mobile: stopXCTestScreenRecording", "args": []any{}}
 	return d.callStreamingBase64(ctx, http.MethodPost, "/session/"+url.PathEscape(session)+"/execute/sync", body, []string{"value", "payload"}, dst, limit)
 }
@@ -137,7 +148,8 @@ func (a *Appium) recorderContext(ctx context.Context) (context.Context, context.
 	}
 }
 
-// watchHardStop starts to count hardStopBudget when the run is stopped hard.
+// watchHardStop starts to count hardStopBudget and hardStopDelete when the run
+// is stopped hard, and wakes the evidence loop then.
 func (a *Appium) watchHardStop() {
 	e := a.evidence
 	if e == nil || e.ios == nil || !e.video {
@@ -145,13 +157,19 @@ func (a *Appium) watchHardStop() {
 	}
 	v := e.ios
 	v.forgetHardStop()
-	v.over = nil
+	v.over, v.deleteOver = nil, nil
 	if a.runHardStop == nil {
 		return
 	}
 	over, end := context.WithCancel(context.Background())
-	budget := hardStopBudget
-	v.over, v.unwatch = over, context.AfterFunc(a.runHardStop, func() { time.AfterFunc(budget, end) })
+	deleteOver, endDelete := context.WithCancel(context.Background())
+	budget, deleteLimit := hardStopBudget, hardStopDelete
+	v.over, v.deleteOver = over, deleteOver
+	v.unwatch = context.AfterFunc(a.runHardStop, func() {
+		time.AfterFunc(budget, end)
+		time.AfterFunc(deleteLimit, endDelete)
+		wakeEvidenceLoop(v.stoppedHard)
+	})
 }
 
 func (v *iosVideo) forgetHardStop() {
@@ -178,6 +196,18 @@ func (a *Appium) untilHardStopIsOver(ctx context.Context) (context.Context, cont
 		stop()
 		cancel()
 	}
+}
+
+// stopAfterHardStop stops an iPad's recording as soon as the run was stopped
+// hard: the teardown steps that follow, or the last look at the app, could use
+// up the time that leaves the recorder. None starts again.
+func (a *Appium) stopAfterHardStop(ctx context.Context) {
+	if a.evidence == nil || a.evidence.ios == nil || !a.stoppedHard() {
+		return
+	}
+	a.noticeWithheld(ctx)
+	a.stopSegment(ctx, false, "")
+	a.lastStop(ctx)
 }
 
 // videoFault is why an iPad cannot record at all in this session, from the
@@ -223,6 +253,8 @@ func stopFault(err error) string {
 		message = strings.ToLower(failure.message)
 	}
 	switch {
+	case errors.Is(err, errStopNotSent):
+		return "no time was left to send the stop"
 	case failure == nil:
 		return "the iPad did not answer the stop in time"
 	case isSessionGone(err):
@@ -246,7 +278,7 @@ func stopFault(err error) string {
 }
 
 // startIPadRecording starts a recording on an iPad whose recorder is
-// settled. A start that got no answer may have started one.
+// settled. A start that got no answer may have started one: tidyRecorder asks.
 func (a *Appium) startIPadRecording(ctx context.Context) error {
 	v := a.evidence.ios
 	command, cancel := a.recorderContext(ctx)
@@ -259,7 +291,6 @@ func (a *Appium) startIPadRecording(ctx context.Context) error {
 	case !recorderAnswered(err):
 		v.settled, v.retryAt = false, time.Time{}
 		v.held = &heldClip{omission: a.newArtifact(protocol.ArtifactDeviceVideo, 0), why: "the iPad did not answer the start of a recording, and may have started one", startOnly: true}
-		a.tidyRecorder(ctx)
 	}
 	return err
 }
@@ -396,9 +427,30 @@ func (a *Appium) releaseHeld(clean bool) {
 	if current {
 		omission.Session = a.record.Evidence()
 	}
-	if omission.OmittedReason != "" {
+	switch {
+	case omission.OmittedReason == "":
+	case current:
+		a.omitClip(omission)
+	default:
 		e.pending = append(e.pending, omission)
 	}
+}
+
+// omitClip counts a clip of the current session. While its starts keep failing
+// without a known reason, the omission waits for one (applyEvidenceRecord), or
+// for a start that works or the session's end: the evidence index keeps the
+// session record that a session's last artifact carried.
+func (a *Appium) omitClip(omission protocol.DeviceArtifact) {
+	e := a.evidence
+	if e.startFailures > 0 && e.videoUnavailable == "" && !e.closing {
+		e.waiting = append(e.waiting, omission)
+		return
+	}
+	e.pending = append(e.pending, omission)
+}
+
+func (e *deviceEvidence) endWaiting() {
+	e.pending, e.waiting = append(e.pending, e.waiting...), nil
 }
 
 // discardIPadRecording stops the recording in progress without keeping it
@@ -423,8 +475,12 @@ func (a *Appium) discardIPadRecording(ctx context.Context, reason string) {
 	}
 }
 
-// errSessionEnded is a session that is gone, for stopFault.
-var errSessionEnded = &webdriverError{code: "invalid session id"}
+// errSessionEnded is a session that is gone, and errStopNotSent a stop that
+// had no time left, for stopFault.
+var (
+	errSessionEnded = &webdriverError{code: "invalid session id"}
+	errStopNotSent  = errors.New("the stop was not sent")
+)
 
 // stopOnAbandoned stops a recording through a lost session the server still
 // holds, before that session is deleted: deleting it stops the recording but
@@ -485,6 +541,30 @@ func (a *Appium) handOffBeforeDelete() (wait func()) {
 		if panicked != nil {
 			panic(panicked)
 		}
+	}
+}
+
+// deleteAtEnd deletes the session at the teardown. After a hard stop an iPad
+// that records is waited for until deleteOver only: the delete also closes the
+// app, and the generator may end itself, with its other runs, while it waits.
+// The delete then goes on within ctx's deadline, and left says so.
+func (a *Appium) deleteAtEnd(ctx context.Context, session string, hardStop bool) (left bool, err error) {
+	e := a.evidence
+	if !hardStop || e == nil || e.ios == nil || e.ios.deleteOver == nil {
+		return false, a.driver.deleteSession(ctx, session)
+	}
+	deadline, _ := ctx.Deadline()
+	own, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	driver, answer := a.driver.apart(), error(nil)
+	deleted := a.settleLate(func() {
+		defer cancel()
+		answer = driver.deleteSession(own, session)
+	})
+	select {
+	case <-deleted:
+		return false, answer
+	case <-e.ios.deleteOver.Done():
+		return true, nil
 	}
 }
 

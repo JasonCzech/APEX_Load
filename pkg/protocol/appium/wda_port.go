@@ -226,15 +226,5 @@ func (a *Appium) freeWDAPort() {
 	if len(held.ports) == 0 {
 		return
 	}
-	pending := a.lateSessions
-	if len(pending) == 0 {
-		openWDAPorts.free(held.host, held.ports)
-		return
-	}
-	go func() {
-		for _, done := range pending {
-			<-done
-		}
-		openWDAPorts.free(held.host, held.ports)
-	}()
+	a.afterLateSessions(func() { openWDAPorts.free(held.host, held.ports) })
 }

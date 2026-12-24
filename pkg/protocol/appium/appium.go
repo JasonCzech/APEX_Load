@@ -1034,7 +1034,7 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	// Only an explicit hard stop or abort of the run counts: a virtual user
 	// shed at a duration end or a scale-down, or a teardown deadline that
 	// ran out, still deletes every session.
-	hardStop := a.evidenceCut || a.runHardStop != nil && a.runHardStop.Err() != nil
+	hardStop := a.evidenceCut || a.stoppedHard()
 	handedOff := func() {}
 	if hardStop {
 		handedOff = a.handOffBeforeDelete()
@@ -1048,8 +1048,10 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	session := a.session
 	a.session = ""
 	var errs []error
+	left := false
 	if session != "" {
-		err := a.driver.deleteSession(deleteCtx, session)
+		var err error
+		left, err = a.deleteAtEnd(deleteCtx, session, hardStop)
 		if err != nil && !errors.Is(err, context.Canceled) && !isUnknownSession(err) {
 			errs = append(errs, fmt.Errorf("close the appium session: %w", err))
 		}
@@ -1063,7 +1065,11 @@ func (a *Appium) Teardown(ctx context.Context) error {
 		}
 	}
 	a.abandoned = nil
-	a.openDevices.Release(a.device.Index)
+	if release := func() { a.openDevices.Release(a.device.Index) }; left {
+		a.afterLateSessions(release)
+	} else {
+		release()
+	}
 	// Only now is the evidence handed off. A device cloud's own video is
 	// ready only some time after the session went: it is left for
 	// CollectDeviceVideos, so waiting holds no teardown.

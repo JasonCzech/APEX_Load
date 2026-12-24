@@ -1889,11 +1889,13 @@ video of each device session in the run archive.
   current XCUITest driver and a root tunnel on its Mac: see **Video of a held iPad** under
   [Held iPads](#held-ipads).
   Without them the steps run as usual, and the session says why it has no video. At the
-  normal end of a run APEX takes up to 15 seconds more to stop the recording, so that the
-  iPad does not go on recording. A run that is stopped hard leaves it 4 seconds in all,
-  counted from that moment, and then closes the session. A load generator stops a run hard
-  when it has not ended 5 seconds after you pressed **Stop**. A last clip that does not
-  arrive in time is lost, and the session says that the iPad needs a clean-up.
+  end of a run APEX stops the recording and fetches the last clip, which usually takes a few
+  seconds. If the iPad does not answer, a run on the controller can take about 45 seconds
+  longer. A load generator stops a run hard when it has not ended 5 seconds after its
+  duration is over or after you pressed **Stop**. A hard stop leaves the recorder 3 seconds
+  in all, counted from that moment, and then APEX closes the session. Teardown steps that
+  run after a hard stop are not recorded. A last clip that does not arrive in time is lost,
+  and the session says that the iPad needs a clean-up.
   A step's place in the video can be off by half the time that the start of the recording
   took, plus one frame. That was about 0.2 seconds on a simulator. The first start on a
   real iPad can take longer. The session list gives the value for each segment. A step is

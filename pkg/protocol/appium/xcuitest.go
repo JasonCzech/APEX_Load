@@ -111,7 +111,9 @@ func (a *Appium) readXCUIWaits(ctx context.Context) {
 
 // suspendXCUIWaits switches the idle waits off. off is true when they are
 // (also when the session has none on); restore puts them back. A failed
-// write that may have been carried out is put back at once.
+// write that may have been carried out is put back at once. After a hard stop
+// nothing is put back, and the waits count as unknown: the session is deleted
+// next, and an iPad's recorder needs the time.
 func (a *Appium) suspendXCUIWaits(ctx context.Context) (off bool, restore func(attempts int)) {
 	if !a.xcui.known {
 		return false, nil
@@ -137,7 +139,8 @@ func (a *Appium) suspendXCUIWaits(ctx context.Context) (off bool, restore func(a
 		return false, nil
 	}
 	return true, func(attempts int) {
-		ctx := context.WithoutCancel(ctx)
+		ctx, cancel := a.pullContext(context.WithoutCancel(ctx))
+		defer cancel()
 		if err := a.writeXCUIWaits(ctx, false); err != nil {
 			a.xcui.known = attempts > 1 && !isSessionGone(err) && a.resetXCUIWaits(ctx)
 		}
@@ -152,7 +155,8 @@ func (a *Appium) suspendXCUIWaits(ctx context.Context) (off bool, restore func(a
 // time. It is tried once, also when the step's own context has ended, and
 // reports whether both writes were answered.
 func (a *Appium) resetXCUIWaits(ctx context.Context) bool {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := a.pullContext(context.WithoutCancel(ctx))
+	defer cancel()
 	off := a.writeXCUIWaits(ctx, true)
 	back := a.writeXCUIWaits(ctx, false)
 	return off == nil && back == nil

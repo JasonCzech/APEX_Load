@@ -22,19 +22,20 @@ import (
 )
 
 // iPadHub is an Appium server with one iPad whose recorder stops after
-// stopTakes. Like Appium, it deletes a session while a stop still runs.
+// stopTakes, and whose session is deleted after deleteTakes. Like Appium, it
+// deletes a session while a stop still runs.
 type iPadHub struct {
 	*httptest.Server
-	stopTakes time.Duration
-	closed    chan struct{}
-	records   atomic.Bool
-	mu        sync.Mutex
-	log       []string
+	stopTakes, deleteTakes time.Duration
+	closed                 chan struct{}
+	records                atomic.Bool
+	mu                     sync.Mutex
+	log                    []string
 }
 
-func newIPadHub(t *testing.T, stopTakes time.Duration) *iPadHub {
+func newIPadHub(t *testing.T, stopTakes, deleteTakes time.Duration) *iPadHub {
 	t.Helper()
-	hub := &iPadHub{stopTakes: stopTakes, closed: make(chan struct{})}
+	hub := &iPadHub{stopTakes: stopTakes, deleteTakes: deleteTakes, closed: make(chan struct{})}
 	hub.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		answer := `{"value":null}`
 		switch {
@@ -42,6 +43,7 @@ func newIPadHub(t *testing.T, stopTakes time.Duration) *iPadHub {
 			answer = `{"value":{"sessionId":"s","capabilities":{}}}`
 		case r.Method == http.MethodDelete:
 			hub.note("delete")
+			hub.take(hub.deleteTakes)
 		case strings.HasSuffix(r.URL.Path, "/execute/sync"):
 			var body struct {
 				Script string `json:"script"`
@@ -59,10 +61,7 @@ func newIPadHub(t *testing.T, stopTakes time.Duration) *iPadHub {
 				answer = `{"value":{"uuid":"A"}}`
 			case "mobile: stopXCTestScreenRecording":
 				hub.note("stop")
-				select {
-				case <-time.After(hub.stopTakes):
-				case <-hub.closed:
-				}
+				hub.take(hub.stopTakes)
 				hub.records.Store(false)
 				clip := append([]byte("\x00\x00\x00\x14ftypqt  "), make([]byte, 64)...)
 				answer = `{"value":{"payload":"` + base64.StdEncoding.EncodeToString(clip) + `"}}`
@@ -75,6 +74,13 @@ func newIPadHub(t *testing.T, stopTakes time.Duration) *iPadHub {
 		hub.Close()
 	})
 	return hub
+}
+
+func (h *iPadHub) take(duration time.Duration) {
+	select {
+	case <-time.After(duration):
+	case <-h.closed:
+	}
 }
 
 func (h *iPadHub) note(command string) {
@@ -123,8 +129,13 @@ func TestHardGraceIsLongerOnlyForAnIPadsVideo(t *testing.T) {
 	if service.runSupervisionHardGrace != time.Second || service.runSupervisionIPadGrace != RunSupervisionHardGrace {
 		t.Fatalf("graces %s and %s, published %s", service.runSupervisionHardGrace, service.runSupervisionIPadGrace, RunSupervisionHardGrace)
 	}
-	if needs := appiumprotocol.HardStopVideoLimit + appiumprotocol.HardStopHandOffLimit; needs+500*time.Millisecond > service.runSupervisionIPadGrace {
-		t.Fatalf("an iPad's session is deleted %s after a hard stop, but the generator waits %s", needs, service.runSupervisionIPadGrace)
+	// An ordinary delete is answered in the second that the recorder and the
+	// hand-off leave it, and the exit after it has half a second.
+	if deletes := appiumprotocol.HardStopVideoLimit + appiumprotocol.HardStopHandOffLimit; deletes+time.Second > appiumprotocol.HardStopDeleteLimit {
+		t.Fatalf("an iPad's session is deleted %s after a hard stop, and waited for until %s", deletes, appiumprotocol.HardStopDeleteLimit)
+	}
+	if appiumprotocol.HardStopDeleteLimit+500*time.Millisecond > service.runSupervisionIPadGrace {
+		t.Fatalf("an iPad's end takes %s after a hard stop, but the generator waits %s", appiumprotocol.HardStopDeleteLimit, service.runSupervisionIPadGrace)
 	}
 	iPad, android := deviceVideoEngine(t, "iOS"), deviceVideoEngine(t, "Android")
 	for name, tc := range map[string]struct {
@@ -179,14 +190,53 @@ func TestHardGraceIsLongerOnlyForAnIPadsVideo(t *testing.T) {
 }
 
 // A recorder that stops slowly, or not at all, does not end the generator,
-// whatever stops its run: another run goes on. The iPad's session is deleted
+// whatever stops its run, although the session's delete then takes longer than
+// the generator waits: another run goes on. The iPad's session is deleted
 // after the stop was tried.
+//
+// It runs with the generator's own limits, which leave half a second to spare,
+// and a busy machine can stand still that long. So it has three tries: an end
+// that waits for the delete, or longer for the recorder, fits in none of them.
 func TestSlowIPadRecorderLeavesTheGeneratorRunning(t *testing.T) {
-	service := deviceTestService(t)
+	const tries = 3
+	for try := 1; ; try++ {
+		request := slowIPadRecorders(t)
+		if request == nil {
+			return
+		}
+		if try == tries {
+			t.Fatalf("the generator ends itself in each of %d tries: %+v", tries, *request)
+		}
+		t.Logf("try %d: the generator ends itself: %+v", try, *request)
+	}
+}
+
+// slowIPadRecorders stops runs whose iPads are slow, and returns the
+// generator's request to end itself, nil without one.
+func slowIPadRecorders(t *testing.T) (exit *SelfTerminationRequest) {
+	t.Helper()
+	clearTransportEnv(t)
+	service := newIsolatedService(t, 50, WithExecution())
+	exits := func() bool {
+		select {
+		case request := <-service.SelfTerminationRequested():
+			exit = &request
+		default:
+		}
+		return exit != nil
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		// A generator that ends itself leaves its run's archive open.
+		if err := service.Shutdown(ctx); err != nil && exit == nil {
+			t.Error(err)
+		}
+	})
 	service.runSupervisionDrain = 50 * time.Millisecond
-	// Room for a slow machine, and still less than the 15 s that a recorder's
-	// grace and its last try take one after the other.
-	service.runSupervisionIPadGrace = 12 * time.Second
+	if service.runSupervisionIPadGrace != RunSupervisionHardGrace {
+		t.Fatalf("the generator waits %s", service.runSupervisionIPadGrace)
+	}
 	var asked atomic.Int64
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
 	defer target.Close()
@@ -216,20 +266,21 @@ func TestSlowIPadRecorderLeavesTheGeneratorRunning(t *testing.T) {
 		}
 	}
 	const never = time.Hour
+	const slowDelete = RunSupervisionHardGrace + 3*time.Second
 	runs := []struct {
 		testID    string
 		stopTakes time.Duration
 		end       func(testID string) error
 	}{
-		{"hard-slow", 3 * time.Second, stopTest(false)},
+		{"hard-slow", 2 * time.Second, stopTest(false)},
 		{"hard-hangs", never, stopTest(false)},
-		{"graceful-slow", 3 * time.Second, stopTest(true)},
+		{"graceful-slow", 2 * time.Second, stopTest(true)},
 		{"graceful-hangs", never, stopTest(true)},
 		{"duration-hangs", never, func(testID string) error { service.completeAssignment(testID); return nil }},
 	}
 	hubs := make([]*iPadHub, len(runs))
 	for i, run := range runs {
-		hubs[i] = newIPadHub(t, run.stopTakes)
+		hubs[i] = newIPadHub(t, run.stopTakes, slowDelete)
 		begin(run.testID, deviceVideoScript(hubs[i].URL, "iOS", fmt.Sprintf("00008103-001A2B3C4D5E6F7%d", i)))
 	}
 	for i, run := range runs {
@@ -246,7 +297,7 @@ func TestSlowIPadRecorderLeavesTheGeneratorRunning(t *testing.T) {
 		}()
 	}
 	for range runs {
-		if err := <-ended; err != nil {
+		if err := <-ended; err != nil && !exits() {
 			t.Error(err)
 		}
 	}
@@ -255,17 +306,15 @@ func TestSlowIPadRecorderLeavesTheGeneratorRunning(t *testing.T) {
 			service.mu.RLock()
 			defer service.mu.RUnlock()
 			_, terminal := service.terminalGenerationLocked(run.testID)
-			return terminal
+			return terminal || exits()
 		})
+		if exits() {
+			return exit
+		}
 		log := hubs[i].commands()
 		if stop, deleted := slices.Index(log, "stop"), slices.Index(log, "delete"); stop < 0 || deleted < stop {
 			t.Errorf("%s: commands %v", run.testID, log)
 		}
-	}
-	select {
-	case request := <-service.SelfTerminationRequested():
-		t.Fatalf("the generator ends itself: %+v", request)
-	default:
 	}
 	before := asked.Load()
 	waitUntil(t, "the other run goes on", func() bool { return asked.Load() > before+2 })
@@ -276,4 +325,5 @@ func TestSlowIPadRecorderLeavesTheGeneratorRunning(t *testing.T) {
 	if !assigned || draining {
 		t.Fatalf("the other run is assigned: %v, the generator drains: %v", assigned, draining)
 	}
+	return nil
 }

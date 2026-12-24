@@ -1114,7 +1114,7 @@ func TestDeviceExperienceVideoNotes(t *testing.T) {
 		for _, fields := range tc.records {
 			sessions = append(sessions, protocol.DeviceEvidenceSession{Record: fields})
 		}
-		if got := deviceExperienceEvidenceFor(sessions, nil, "").VideoNotes; !slices.Equal(got, tc.want) {
+		if got := deviceExperienceEvidenceFor(sessions, "").VideoNotes; !slices.Equal(got, tc.want) {
 			t.Errorf("%s: notes %q, want %q", name, got, tc.want)
 		}
 	}
@@ -1129,35 +1129,6 @@ func TestDeviceExperienceVideoNotes(t *testing.T) {
 	}
 }
 
-// The start fails three times for no known reason. The evidence index holds
-// the record of the first failure, which has no reason yet; the VUser's last
-// record has it.
-func TestDeviceExperienceVideoReasonThatCameLate(t *testing.T) {
-	const reason, lost = "the screen recorder would not start (3 tries in a row)", "video lost, clean-up needed on the iPad: the recording was not found on it"
-	indexed := func(count int, unavailable string) protocol.DeviceEvidenceSession {
-		return protocol.DeviceEvidenceSession{Group: "Mobile", Record: deviceprovider.SessionRecord{Provider: deviceprovider.Local, Platform: "iOS", VideoRecordings: count, VideoUnavailable: unavailable}.Evidence()}
-	}
-	for name, tc := range map[string]struct {
-		index  []protocol.DeviceEvidenceSession
-		latest DeviceSession
-		want   []string
-	}{
-		"no clip":              {[]protocol.DeviceEvidenceSession{indexed(0, "")}, DeviceSession{Platform: "iOS", VideoUnavailable: reason}, []string{"no video: " + reason}},
-		"after clips":          {[]protocol.DeviceEvidenceSession{indexed(2, "")}, DeviceSession{Platform: "ios", VideoRecordings: 2, VideoUnavailable: reason}, []string{"video ended early: " + reason}},
-		"already in the index": {[]protocol.DeviceEvidenceSession{indexed(0, reason)}, DeviceSession{Platform: "iOS", VideoRecordings: 1, VideoUnavailable: reason}, []string{"no video: " + reason}},
-		"another session's":    {[]protocol.DeviceEvidenceSession{indexed(1, "no tunnel"), indexed(0, "")}, DeviceSession{Platform: "iOS", VideoUnavailable: reason}, []string{"video ended early: no tunnel", "no video: " + reason}},
-		"a clean-up":           {[]protocol.DeviceEvidenceSession{indexed(1, "")}, DeviceSession{Platform: "iOS", VideoRecordings: 2, VideoCleanUp: lost}, []string{lost, "2 screen recordings were taken on it"}},
-		"a healthy iPad":       {[]protocol.DeviceEvidenceSession{indexed(3, "")}, DeviceSession{Platform: "iOS", VideoRecordings: 3}, nil},
-		"an Android device":    {[]protocol.DeviceEvidenceSession{{Group: "Mobile"}}, DeviceSession{Platform: "Android", VideoUnavailable: reason}, nil},
-	} {
-		tc.latest.Group, tc.latest.DeviceLabel = "Mobile", "Store iPad"
-		out := newArchiveDeviceExperienceAccumulator([]TestGroup{{Name: "Mobile", Protocol: "appium"}}, nil).result(deviceExperienceInputs{sessions: []DeviceSession{tc.latest}, evidence: tc.index})
-		if got := out.Devices[0].Evidence.VideoNotes; !slices.Equal(got, tc.want) {
-			t.Errorf("%s: notes %q, want %q", name, got, tc.want)
-		}
-	}
-}
-
 // R3-UI-1: a device's evidence file names with " and N more" fit one
 // report builder table cell whole, with real artifact names.
 func TestDeviceExperienceFilesFitACell(t *testing.T) {
@@ -1165,7 +1136,7 @@ func TestDeviceExperienceFilesFitACell(t *testing.T) {
 	for i := range 15 {
 		session.Artifacts = append(session.Artifacts, protocol.DeviceEvidenceArtifactEntry{Name: fmt.Sprintf("device_video_466f8100daff79b14b9f5f79a6354b16_%05d.mp4", i+1), Kind: protocol.ArtifactDeviceVideo})
 	}
-	evidence := deviceExperienceEvidenceFor([]protocol.DeviceEvidenceSession{session}, nil, "")
+	evidence := deviceExperienceEvidenceFor([]protocol.DeviceEvidenceSession{session}, "")
 	text := deviceExperienceFilesText(evidence.Files, evidence.FilesOmitted)
 	if len(text) > maxComposeCellBytes || len(evidence.Files)+evidence.FilesOmitted != 15 || !strings.HasSuffix(text, fmt.Sprintf(" and %d more", evidence.FilesOmitted)) || evidence.Videos != 15 {
 		t.Fatalf("%d bytes, %d named, %d more: %s", len(text), len(evidence.Files), evidence.FilesOmitted, text)

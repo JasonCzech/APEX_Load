@@ -1100,6 +1100,7 @@ func (a *Appium) FlushDeviceSamples() *protocol.DeviceMetrics {
 	}
 	a.busy.Lock()
 	defer a.busy.Unlock()
+	a.stopAfterHardStop(context.Background())
 	a.completeLateRecord()
 	// A crash after the last step is counted, though no step names it.
 	a.flushCrashes()

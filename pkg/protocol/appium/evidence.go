@@ -163,6 +163,8 @@ type deviceEvidence struct {
 	loopNudge chan struct{}
 	// scratchTouched is when dir's time was last refreshed.
 	scratchTouched time.Time
+	// waiting are omissions that wait for a reason (omitClip).
+	waiting []protocol.DeviceArtifact
 	// ios is the recorder of an iPad on its own Appium server (ios_video.go);
 	// nil for every other device.
 	ios *iosVideo
@@ -186,7 +188,7 @@ type activeRecording struct {
 func parseDeviceEvidence(config map[string]any, ownIOS bool) *deviceEvidence {
 	evidence := &deviceEvidence{segment: DefaultVideoSegment}
 	if ownIOS {
-		evidence.segment, evidence.ios = DefaultIOSVideoSegment, &iosVideo{}
+		evidence.segment, evidence.ios = DefaultIOSVideoSegment, &iosVideo{stoppedHard: make(chan struct{}, 1)}
 	}
 	evidence.video, _ = config["appium_evidence_video"].(bool)
 	evidence.keepPixelsAfterSecret, _ = config["appium_evidence_keep_pixels_after_sensitive_input"].(bool)
@@ -215,6 +217,11 @@ func (a *Appium) BindRunHardStop(ctx context.Context) {
 	a.watchHardStop()
 }
 
+// stoppedHard reports that the run was stopped hard.
+func (a *Appium) stoppedHard() bool {
+	return a.runHardStop != nil && a.runHardStop.Err() != nil
+}
+
 // pullContext is the context for evidence work done for a step: it keeps
 // ctx's values and deadline but not its cancellation (a virtual user shed
 // at a duration end or a scale-down still keeps the segment it cut), and
@@ -230,7 +237,7 @@ func (a *Appium) pullContext(ctx context.Context) (context.Context, context.Canc
 	if a.runHardStop == nil {
 		return pull, cancel
 	}
-	if a.runHardStop.Err() != nil {
+	if a.stoppedHard() {
 		cancel()
 		return pull, cancel
 	}
@@ -447,6 +454,7 @@ func (a *Appium) beginEvidenceSession(ctx context.Context) {
 	}
 	a.noteEndedSession()
 	a.publishTentative()
+	e.endWaiting()
 	e.recording = newRecordingName()
 	e.steps, e.videoSeq, e.videoBytes, e.shotSeq, e.shotsKept = 0, 0, 0, 0, 0
 	e.active, e.retryAt, e.sessionFull = nil, time.Time{}, false
@@ -484,6 +492,12 @@ func (a *Appium) applyEvidenceRecord() {
 		a.recordPending = true
 	}
 	e.record = a.record
+	for i := range e.waiting {
+		e.waiting[i].Session = a.record.Evidence()
+	}
+	if e.videoUnavailable != "" {
+		e.endWaiting()
+	}
 }
 
 // providerRecords reports a provider that records the session itself.
@@ -555,9 +569,11 @@ func (a *Appium) startSegment(ctx context.Context) {
 	answered := time.Now()
 	if err != nil {
 		a.startFailed(ctx, err)
+		a.tidyRecorder(ctx)
 		return
 	}
 	e.retryAt, e.startFailures = time.Time{}, 0
+	e.endWaiting()
 	half := answered.Sub(sent) / 2
 	e.active = &activeRecording{started: sent.Add(half), errorMs: (half + time.Millisecond - 1).Milliseconds() + frameMs}
 }
@@ -601,15 +617,18 @@ func (a *Appium) startFailed(ctx context.Context, err error) {
 	}
 	if e.startFailures == 1 {
 		// Counted last: it carries the session record with the reason.
-		if e.ios != nil && e.ios.held != nil {
+		switch {
+		case e.ios == nil:
+			a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedRecordingFailed)
+		case e.ios.held == nil:
+			omission := a.newArtifact(protocol.ArtifactDeviceVideo, 0)
+			omission.OmittedReason = protocol.DeviceEvidenceOmittedRecordingFailed
+			a.omitClip(omission)
+		case e.ios.held.omission.OmittedReason == "":
 			// The held clip is this start's, or a leftover that was in its
 			// way: it is counted once, when it is released.
-			if held := &e.ios.held.omission; held.OmittedReason == "" {
-				held.OmittedReason = protocol.DeviceEvidenceOmittedRecordingFailed
-			}
-			return
+			e.ios.held.omission.OmittedReason = protocol.DeviceEvidenceOmittedRecordingFailed
 		}
-		a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedRecordingFailed)
 	}
 }
 
@@ -924,6 +943,7 @@ func (a *Appium) beforeStep(ctx context.Context, action *protocol.Action) time.D
 	}
 	a.noticeWithheld(ctx)
 	a.noticeVideoStopped(ctx)
+	a.stopAfterHardStop(ctx)
 	if e.share.KeptDespite() == "" && (e.pixelsKept() || e.keepPixelsAfterSecret) && e.secretInAction(action) {
 		a.withholdPixels(ctx, protocol.DevicePixelsWithheldSecret, true)
 	}
@@ -1176,6 +1196,9 @@ func removeScratch(path string) {
 // takePending takes the artifacts waiting for the handoff (under busy).
 func (a *Appium) takePending() ([]protocol.DeviceArtifact, protocol.DeviceArtifactHandoff) {
 	e := a.evidence
+	if e != nil && e.closing {
+		e.endWaiting()
+	}
 	if e == nil || len(e.pending) == 0 {
 		return nil, nil
 	}
@@ -1205,7 +1228,8 @@ func deliver(artifacts []protocol.DeviceArtifact, handoff protocol.DeviceArtifac
 // finished artifacts off as they are ready. It takes the session only when
 // no step holds it, so a cut never overlaps a step; a step that waits for
 // one leaves the wait out of its time (lockSession). A closing session
-// starts none.
+// starts none. A hard stop wakes it to stop an iPad's recording as soon as
+// the step in flight lets go of the session (stopAfterHardStop).
 func (a *Appium) startEvidenceLoop() {
 	e := a.evidence
 	if e == nil || e.handoff == nil || e.closing || e.loopStop != nil {
@@ -1217,6 +1241,10 @@ func (a *Appium) startEvidenceLoop() {
 	e.loopStop = func() { once.Do(func() { close(stop) }) }
 	e.loopAbort, e.loopDone, e.loopNudge = abort, done, nudge
 	tick := evidenceTick
+	var stoppedHard <-chan struct{}
+	if e.ios != nil {
+		stoppedHard = e.ios.stoppedHard
+	}
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(tick)
@@ -1229,6 +1257,16 @@ func (a *Appium) startEvidenceLoop() {
 				// A step just ended with artifacts in the outbox: hand
 				// them off now, between steps, without the session.
 				a.outbox.deliverAll()
+				continue
+			case <-stoppedHard:
+				a.busy.Lock()
+				artifacts, handoff, ok := a.guardedEvidenceRound(roundCtx, e)
+				if !ok {
+					return
+				}
+				// Left to the next tick or the teardown: a slow archive may
+				// not hold the session's delete (handOffBeforeDelete).
+				a.outbox.put(artifacts, handoff)
 				continue
 			case <-ticker.C:
 			}
@@ -1340,13 +1378,13 @@ func (a *Appium) AbandonDeviceArtifacts() {
 	for _, session := range abandoned {
 		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedRunStopped)
 	}
-	a.outbox.put(a.takePending())
-	batches := a.outbox.take()
 	dir := ""
 	if e := a.evidence; e != nil {
 		e.closing = true
 		dir, e.dir, e.dirInfo = e.dir, "", nil
 	}
+	a.outbox.put(a.takePending())
+	batches := a.outbox.take()
 	a.busy.Unlock()
 	for _, batch := range batches {
 		omitted := make([]protocol.DeviceArtifact, 0, len(batch.artifacts))
@@ -1416,7 +1454,7 @@ func (a *Appium) guardedEvidenceRound(ctx context.Context, e *deviceEvidence) (a
 	if e.ios != nil && a.runHardStop != nil {
 		round, cancel := context.WithCancel(ctx)
 		defer cancel()
-		if a.runHardStop.Err() != nil {
+		if a.stoppedHard() {
 			cancel()
 		}
 		stop := context.AfterFunc(a.runHardStop, cancel)
@@ -1426,6 +1464,7 @@ func (a *Appium) guardedEvidenceRound(ctx context.Context, e *deviceEvidence) (a
 	if a.sessionReady() {
 		a.noticeWithheld(ctx)
 		a.noticeVideoStopped(ctx)
+		a.stopAfterHardStop(ctx)
 		if e.segmentDue(time.Now()) {
 			a.stopSegment(ctx, true, "")
 		} else if e.active == nil {

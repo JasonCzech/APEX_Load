@@ -1059,7 +1059,7 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 				device.CrashesUnavailable += " (" + reason + ")"
 			}
 		}
-		device.Evidence = deviceExperienceEvidenceFor(evidence[e.key], s, in.evidenceNote)
+		device.Evidence = deviceExperienceEvidenceFor(evidence[e.key], in.evidenceNote)
 		out.Devices = append(out.Devices, device)
 	}
 
@@ -1640,13 +1640,13 @@ func deviceExperienceEvidenceBySession(sessions []protocol.DeviceEvidenceSession
 	return out
 }
 
-func deviceExperienceEvidenceFor(sessions []protocol.DeviceEvidenceSession, latest *DeviceSession, note string) DeviceExperienceEvidence {
+func deviceExperienceEvidenceFor(sessions []protocol.DeviceEvidenceSession, note string) DeviceExperienceEvidence {
 	if note != "" {
 		return DeviceExperienceEvidence{Unavailable: note}
 	}
 	var evidence DeviceExperienceEvidence
 	omitted := map[[2]string]int64{}
-	evidence.VideoNotes = deviceExperienceVideoNotes(sessions, latest)
+	evidence.VideoNotes = deviceExperienceVideoNotes(sessions)
 	for _, session := range sessions {
 		for _, artifact := range session.Artifacts {
 			switch artifact.Kind {
@@ -1700,44 +1700,30 @@ func deviceExperienceEvidenceFor(sessions []protocol.DeviceEvidenceSession, late
 // VideoNotes, each text once, from its sessions' records: the clean-ups
 // first, then the recordings taken (to compare with what is found on the
 // iPad), then why a session was not recorded, or not to its end. A session's
-// record is the one its last file or omission carried, so a reason that came
-// after that one is taken from latest, the record of the VUser's last step.
-func deviceExperienceVideoNotes(sessions []protocol.DeviceEvidenceSession, latest *DeviceSession) []string {
+// record is the one its last file or omission carried, and an iPad's omission
+// carries the reason, also one that came late.
+func deviceExperienceVideoNotes(sessions []protocol.DeviceEvidenceSession) []string {
 	var recordings int64
 	var cleanUps, reasons []string
-	said := map[string]bool{}
-	note := func(count int, cleanUp, unavailable string) {
-		if cleanUp != "" && !slices.Contains(cleanUps, cleanUp) {
-			cleanUps = append(cleanUps, cleanUp)
-		}
-		if unavailable == "" {
-			return
-		}
-		said[unavailable] = true
-		text := "no video: " + unavailable
-		if count > 0 {
-			text = "video ended early: " + unavailable
-		}
-		if !slices.Contains(reasons, text) {
-			reasons = append(reasons, text)
-		}
-	}
 	for _, session := range sessions {
 		record, ok := deviceprovider.RecordFromEvidence(session.Record)
 		if !ok || !strings.EqualFold(record.Platform, "ios") {
 			continue
 		}
 		recordings += int64(record.VideoRecordings)
-		note(record.VideoRecordings, record.VideoCleanUp, record.VideoUnavailable)
-	}
-	if latest != nil && strings.EqualFold(latest.Platform, "ios") {
-		// Its session is one of those above, so its recordings are not added.
-		recordings = max(recordings, int64(latest.VideoRecordings))
-		unavailable := latest.VideoUnavailable
-		if said[unavailable] {
-			unavailable = ""
+		if text := record.VideoCleanUp; text != "" && !slices.Contains(cleanUps, text) {
+			cleanUps = append(cleanUps, text)
 		}
-		note(latest.VideoRecordings, latest.VideoCleanUp, unavailable)
+		if record.VideoUnavailable == "" {
+			continue
+		}
+		text := "no video: " + record.VideoUnavailable
+		if record.VideoRecordings > 0 {
+			text = "video ended early: " + record.VideoUnavailable
+		}
+		if !slices.Contains(reasons, text) {
+			reasons = append(reasons, text)
+		}
 	}
 	if len(cleanUps) > 0 && recordings > 0 {
 		cleanUps = append(cleanUps, reportCountNoun(recordings, "screen recording was taken on it", "screen recordings were taken on it"))
