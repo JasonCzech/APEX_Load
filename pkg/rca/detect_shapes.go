@@ -366,10 +366,14 @@ func (o *detectOutput) slowerTail(in tailInput) {
 						break
 					}
 				}
-				// It is told of once: by the changes found in it, or in their place.
+				// It is told of once: by the rises found in it, or in their place. A
+				// fall of the p95 tells of something else, and stays beside it.
 				tail, changes := timeSpan{from, end}, []timeSpan(nil)
+				rise := func(a Anomaly) bool {
+					return a.Series == s.ID && a.Scope == scope && a.Direction == DirectionIncrease
+				}
 				for _, a := range o.anomalies {
-					if a.Series == s.ID && a.Scope == scope {
+					if rise(a) {
 						changes = append(changes, timeSpan{a.Onset, a.End})
 					}
 				}
@@ -377,7 +381,7 @@ func (o *detectOutput) slowerTail(in tailInput) {
 					return
 				}
 				o.anomalies = slices.DeleteFunc(o.anomalies, func(a Anomaly) bool {
-					return a.Series == s.ID && a.Scope == scope && tail.shared(timeSpan{a.Onset, a.End}) > 0
+					return rise(a) && tail.shared(timeSpan{a.Onset, a.End}) > 0
 				})
 				a := o.anomaly(s, scope, 1, PatternTail, from, end, recovered)
 				a.OnsetUncertainty, a.Level, a.Baseline = pooled+s.clock(), in.levels[index].Label(), in.baseline
@@ -408,7 +412,7 @@ func (s timeSpan) shared(other timeSpan) time.Duration {
 	return max(0, earliest(s.to, other.to).Sub(latest(s.from, other.from)))
 }
 
-// toldBy reports whether changes that do not overlap one another tell of a
+// toldBy reports whether rises that do not overlap one another tell of a
 // slower tail: together they cover at least half of it, or one of them lies
 // mostly outside it.
 func toldBy(changes []timeSpan, tail timeSpan) bool {

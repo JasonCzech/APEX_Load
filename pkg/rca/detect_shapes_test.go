@@ -108,16 +108,16 @@ func TestPatterns(t *testing.T) {
 // tailRun is a transaction whose slowest share of results take factor as long
 // from bucket 90 of 180 on.
 func tailRun(seed int64, perBucket int, share, factor float64) (Series, *PercentileEvidence) {
-	return tailRunOf(seed, perBucket, factor, func(i int) float64 {
+	return tailRunOf(seed, perBucket, func(i int) (float64, float64) {
 		if i >= 90 {
-			return share
+			return share, factor
 		}
-		return 0
+		return 0, 1
 	})
 }
 
-// tailRunOf is one whose share of slow results varies by bucket.
-func tailRunOf(seed int64, perBucket int, factor float64, share func(int) float64) (Series, *PercentileEvidence) {
+// tailRunOf is one whose share of slow results, and how slow, vary by bucket.
+func tailRunOf(seed int64, perBucket int, slowest func(int) (share, factor float64)) (Series, *PercentileEvidence) {
 	rng := rand.New(rand.NewSource(seed))
 	p95 := detectSeries("transaction/checkout/p95_ms", make([]float64, 180))
 	evidence := &PercentileEvidence{}
@@ -125,7 +125,7 @@ func tailRunOf(seed int64, perBucket int, factor float64, share func(int) float6
 	for i := range windows {
 		windows[i] = distributionOf(perBucket, func() float64 {
 			v := 200 * math.Exp(rng.NormFloat64()*.2)
-			if slow := share(i); slow > 0 && rng.Float64() < slow {
+			if share, factor := slowest(i); share > 0 && rng.Float64() < share {
 				v *= factor
 			}
 			return v
@@ -214,14 +214,14 @@ func TestASlowerTailIsFound(t *testing.T) {
 func TestStepsThatCoverASlowerTailStay(t *testing.T) {
 	two := 0
 	for seed := range int64(8) {
-		series, evidence := tailRunOf(seed, 200, 5, func(i int) float64 {
+		series, evidence := tailRunOf(seed, 200, func(i int) (float64, float64) {
 			switch {
 			case i >= 60 && i < 90, i >= 105 && i < 135:
-				return .12
+				return .12, 5
 			case i >= 90 && i < 105:
-				return .02
+				return .02, 5
 			}
-			return 0
+			return 0, 1
 		})
 		spans := func(evidence *PercentileEvidence) (out []string) {
 			anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(180), Series: []Series{series}, percentiles: evidence})
@@ -240,6 +240,38 @@ func TestStepsThatCoverASlowerTailStay(t *testing.T) {
 	}
 	if two < 3 {
 		t.Fatalf("two steps in only %d runs", two)
+	}
+}
+
+// A p95 that fell tells nothing of a p99 that rose: fewer results are slow, and
+// those far slower. Both are reported.
+func TestAFallOfTheP95HidesNoSlowerTail(t *testing.T) {
+	moderate := func(int) (float64, float64) { return .1, 3 }
+	for seed := range int64(5) {
+		series, evidence := tailRunOf(seed, 200, func(i int) (float64, float64) {
+			if i >= 90 {
+				return .025, 15
+			}
+			return moderate(i)
+		})
+		base, before := tailRunOf(seed+100, 200, moderate)
+		anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(180), Series: []Series{series}, percentiles: evidence, baselinePercentiles: before,
+			Baseline: &DetectionBaseline{TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(180), Series: []Series{base}}})
+		for _, scope := range []string{ScopeTime, ScopeLoad} {
+			fell, slowed := 0, 0
+			for _, a := range anomalies {
+				switch {
+				case a.Scope != scope || a.FDRRejected || bucketOf(a.End) <= 90:
+				case a.Direction == DirectionDecrease && a.Effect < -200:
+					fell++
+				case a.Pattern == PatternTail && a.Direction == DirectionIncrease && a.Effect > 1000:
+					slowed++
+				}
+			}
+			if fell != 1 || slowed != 1 {
+				t.Errorf("seed %d, %s: %d falls and %d slower tails: %+v", seed, scope, fell, slowed, anomalies)
+			}
+		}
 	}
 }
 
