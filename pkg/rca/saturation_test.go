@@ -209,6 +209,57 @@ func TestWaitsOfAnotherDatabaseOnTheHostSayNothing(t *testing.T) {
 	}
 }
 
+// Whatever kind of node two databases have in common, what tells their series
+// apart does so there too. Only a pod and a workload are one thing whatever
+// their exporters are.
+func TestWaitsOfAnotherDatabaseOnACommonNodeSayNothing(t *testing.T) {
+	for node, several := range map[string]bool{
+		InfrastructureNodeID(InfraHost, "db1"):                       true,
+		InfrastructureNodeID(InfraNode, "db1"):                       true,
+		InfrastructureNodeID(InfraService, "databases"):              true,
+		InfrastructureNodeID(InfraQueue, "orders"):                   true,
+		InfrastructureNodeID("rack", "r1"):                           true,
+		EntityNodeID("dynatrace", "HOST-1A2B"):                       true,
+		EntityNodeID("dynatrace", "KUBERNETES_NODE-1A2B"):            true,
+		EntityNodeID("dynatrace", "SERVICE-1A2B"):                    true,
+		EntityNodeID("dynatrace", "PROCESS_GROUP-1A2B"):              true,
+		EntityNodeID("dynatrace", "opaque"):                          true,
+		EntityNodeID("appdynamics", "application_id:12"):             true,
+		DependencyNodeID("http:db1"):                                 true,
+		GeneratorNodeID("db1"):                                       true,
+		InfrastructureNodeID(InfraPod, "shop/db-0"):                  false,
+		InfrastructureNodeID(InfraWorkload, "shop/db"):               false,
+		EntityNodeID("dynatrace", "CLOUD_APPLICATION_INSTANCE-1A2B"): false,
+		EntityNodeID("dynatrace", "CLOUD_APPLICATION-1A2B"):          false,
+		EntityNodeID("dynatrace", "K8S_POD-1A2B"):                    false,
+		EntityNodeID("dynatrace", "K8S_STATEFULSET-1A2B"):            false,
+	} {
+		preset := func(kind, unit string, from, to float64, port string) Series {
+			s := presetSeries(kind, unit, "db1", 0, from, to, 45)
+			s.ID += port
+			s.Nodes = []string{node}
+			s.Measured = &Measured{Source: "prom", Dimensions: map[string]string{"instance": "db1" + port, "node": "db1"}}
+			return s
+		}
+		for port, own := range map[string]bool{":9187": true, ":9104": !several} {
+			statements := preset(signatures.KindDBQueryTime, "ms", 4, 50, ":9187")
+			deadlocks := preset(signatures.KindDBWait, "count", 0, 0, ":9187")
+			locks := preset(signatures.KindDBWait, "seconds/s", 0, 0, port)
+			confidence, reason, waited := ConfidenceMedium, "waits were not measured", signatures.MissingEvidence
+			if own {
+				confidence, reason, waited = ConfidenceHigh, "", signatures.Contradicted
+			}
+			h, v := judgePresets(t, "slow_query", statements, locks)
+			if reasons := strings.Join(v.Reasons, "; "); confidenceOf(h) != confidence || !strings.Contains(reasons, reason) || own && reasons != "" {
+				t.Errorf("%s, waits of %s: %q %q", node, port, confidenceOf(h), reasons)
+			}
+			if _, v := judgePresets(t, "database_wait", deadlocks, locks); v.Verdict != waited {
+				t.Errorf("%s, waits of %s: %+v", node, port, v)
+			}
+		}
+	}
+}
+
 // A pod is one thing whoever measured it, though each exporter is another.
 func TestAPodsCPUIsItsOwnFromAnotherExporter(t *testing.T) {
 	pod := func(kind string, from, to float64, at int, instance string) Series {

@@ -1154,9 +1154,12 @@ errors, or falling throughput, on a transaction or action series.
     nothing measures for it: check it.
   - `slow_query`: a database's mean statement time rose. That time includes
     waiting, so the waits of the same database (a graph node both name, or one
-    source where neither names one) decide. A host may run several databases,
-    so a host or a source shows it only when no label both series have differs
-    (`instance` has the exporter's port). A name that several things have
+    source where neither names one) decide. Several databases may
+    be on or behind one host, cluster node, service, queue or provider entity
+    (a Dynatrace host), or in one source, so each of these shows it only when
+    no label both series have differs (`instance` has the exporter's port). A
+    pod or a workload, by its labels or as a Dynatrace entity, is one thing
+    whatever the other labels say. A name that several things have
     (`localhost`, a pod of two clusters) shows it only within one source
     besides. Otherwise they count as not measured. When they rose too it costs
     0.5.

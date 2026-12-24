@@ -97,9 +97,9 @@ func onlyCounted(waits []Series, graph Graph) bool {
 }
 
 // sameThing reports whether two series measure one thing: a graph node both
-// name or, where neither names one, one metric source. A host may run several
-// things (a host's name has no port), so one shows it only when no label both
-// series have differs, and so does a source. A name that several things have
+// name or, where neither names one, one metric source. Most nodes, and a
+// source, may have several measured things (severalThings), so they show it
+// only when no label both series have differs. A name that several things have
 // (localhost, a pod of two clusters) shows it only within one source besides.
 func sameThing(a, b Series, graph Graph) bool {
 	named := func(s Series) []string {
@@ -121,9 +121,43 @@ func sameThing(a, b Series, graph Graph) bool {
 			return false
 		}
 		shared := graph.walk != nil && graph.walk.shared[n]
-		kind, _, _ := infrastructureNode(n)
-		return (!shared || oneSource) && (!shared && kind != InfraHost || !labelsDiffer(a, b))
+		return (!shared || oneSource) && (!shared && !severalThings(n) || !labelsDiffer(a, b))
 	})
+}
+
+// severalThings reports whether several measured things, such as two
+// databases, may be on or behind one node. Only a pod and a workload are one
+// thing by themselves, named by labels or as a provider's entity:
+//   - a host or a cluster node runs several, and its name has no port;
+//   - a service or a queue is served or read by several;
+//   - any other provider entity (a host, a service, an application, a process
+//     group), or one whose ID does not say its type, may have several;
+//   - a transaction, an action, a dependency and a load generator are the
+//     run's own: its series of them have no labels, so nothing tells them apart.
+//
+// A kind not known here may have several too.
+func severalThings(id string) bool {
+	if entity, ok := strings.CutPrefix(id, entityNodePrefix); ok {
+		_, entity, _ = strings.Cut(entity, ":")
+		return !onePlaceEntity(entity)
+	}
+	kind, _, ok := infrastructureNode(id)
+	return !ok || kind != InfraPod && kind != InfraWorkload
+}
+
+// onePlaceEntity reports whether a provider entity's ID says it is a pod or a
+// workload, as Dynatrace's do (CLOUD_APPLICATION_INSTANCE-1A2B, K8S_POD-1A2B).
+func onePlaceEntity(id string) bool {
+	i := strings.LastIndex(id, "-")
+	if i <= 0 {
+		return false
+	}
+	switch strings.ToUpper(id[:i]) {
+	case "CLOUD_APPLICATION_INSTANCE", "KUBERNETES_POD", "K8S_POD",
+		"CLOUD_APPLICATION", "K8S_DEPLOYMENT", "K8S_STATEFULSET", "K8S_DAEMONSET":
+		return true
+	}
+	return false
 }
 
 // labelsDiffer reports whether a label both series have tells what they
