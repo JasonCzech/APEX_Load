@@ -1165,7 +1165,9 @@ errors, or falling throughput, on a transaction or action series.
     traffic profile and the rate or VUsers its goal drives. A profile is
     compared by its targets over time, not by when or from what it was derived,
     and placement without what is to happen when a generator or controller is
-    lost.
+    lost. A group's placement is the run's unless it has its own; `auto` is its
+    own, so a group set to it under a run pinned to a pool, hosts or regions has
+    moved.
   - A generator that did not answer when the inventory was taken has no size on
     record, so `generators` is then `unrecorded`, not changed.
   - What only one of the runs recorded is `unrecorded`, last in the list, and

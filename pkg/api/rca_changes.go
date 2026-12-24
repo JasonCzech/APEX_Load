@@ -218,7 +218,7 @@ func addLoadPlan(add func(kind, scope, subject, before, after string), before, a
 		}
 		workload(name, "start offset", plainDuration(a.StartOffset), plainDuration(b.StartOffset))
 		workload(name, "initialization", a.Initialization, b.Initialization)
-		named(name, "generator placement", loadPlacement(a.Assignment), loadPlacement(b.Assignment))
+		named(name, "generator placement", groupPlacement(a, before.Assignment), groupPlacement(b, after.Assignment))
 		// Stages say how many VUsers ran and for how long.
 		if len(a.Stages) > 0 || len(b.Stages) > 0 {
 			named(name, "load stages", plainStages(a.Stages), plainStages(b.Stages))
@@ -260,6 +260,21 @@ func loadPlacement(a *GeneratorAssignmentSettings) GeneratorAssignmentSettings {
 	}
 	if out.Mode == generatorAssignmentModeAuto {
 		out.Mode = "" // What none is.
+	}
+	return out
+}
+
+// groupPlacement is where a group's load goes: where its own assignment puts it,
+// or the run's when it has none. An explicit auto is one, and leaves the run's.
+func groupPlacement(group TestGroup, run *GeneratorAssignmentSettings) GeneratorAssignmentSettings {
+	own := group.Assignment
+	if groupInheritsAssignment(group) {
+		own = run
+	}
+	out := loadPlacement(own)
+	out.SharingMode = "" // The run's, whatever the group's assignment.
+	if group.Assignment != nil {
+		out.JavaHost = group.Assignment.JavaHost // The group's, wherever it runs.
 	}
 	return out
 }

@@ -346,6 +346,57 @@ func TestRCARunChanges(t *testing.T) {
 	}
 }
 
+// A group's placement is its own, or the run's when it has none.
+func TestRCARunChangesComparesEffectivePlacement(t *testing.T) {
+	type placement struct{ run, group *GeneratorAssignmentSettings }
+	auto := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeAuto}
+	hosts := func(targets ...string) *GeneratorAssignmentSettings {
+		return &GeneratorAssignmentSettings{Mode: generatorAssignmentModeSpecificHosts, SelectedTargets: targets}
+	}
+	regions := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeRegionWeighted, RegionWeights: map[string]int{"eu": 1}}
+	pool := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeSpecificHosts, PoolID: "eu", SelectedTargets: []string{"g1"}}
+	dedicated := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeAuto, SharingMode: "dedicated"}
+	java := func(profile string) *GeneratorAssignmentSettings {
+		return &GeneratorAssignmentSettings{Mode: generatorAssignmentModeInherit, JavaHost: &JavaHostAssignmentSettings{ProfileID: profile}}
+	}
+	run, shop := []string{"run"}, []string{"shop"}
+	for name, tc := range map[string]struct {
+		before, after placement
+		want          []string
+	}{
+		"auto where the run weighs regions":     {placement{regions, nil}, placement{regions, auto}, shop},
+		"auto where the run names hosts":        {placement{hosts("g1"), nil}, placement{hosts("g1"), auto}, shop},
+		"auto where the run has a pool":         {placement{pool, nil}, placement{pool, auto}, shop},
+		"no longer auto where the run is":       {placement{regions, auto}, placement{regions, nil}, shop},
+		"an empty mode inherits":                {placement{regions, nil}, placement{regions, &GeneratorAssignmentSettings{}}, nil},
+		"auto where the run has none":           {placement{nil, nil}, placement{nil, auto}, nil},
+		"auto where the run is auto":            {placement{auto, nil}, placement{auto, auto}, nil},
+		"auto where the run is dedicated":       {placement{dedicated, nil}, placement{dedicated, auto}, nil},
+		"the run's, which the group inherits":   {placement{nil, nil}, placement{regions, nil}, run},
+		"the run's, which the group overrides":  {placement{hosts("g1"), auto}, placement{regions, auto}, run},
+		"the run's, and the group stays behind": {placement{hosts("g1"), nil}, placement{regions, hosts("g1")}, run},
+		"the run's, and the group leaves both":  {placement{hosts("g1"), nil}, placement{regions, auto}, run}, // One change, of both.
+		"the group's hosts":                     {placement{nil, hosts("g1")}, placement{nil, hosts("g2")}, shop},
+		"the group's Java hosts":                {placement{regions, java("a")}, placement{regions, java("b")}, shop},
+	} {
+		manifest := func(p placement) *RunArchiveManifest {
+			return &RunArchiveManifest{Provenance: RunArchiveProvenance{Assignment: p.run, Groups: []TestGroup{{Name: "shop", Assignment: p.group}},
+				Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{"shop": {ScriptDigest: "v1:a", FlowDigest: "v1:a"}}}}}
+		}
+		var got []string
+		for _, c := range rca.OrderRunChanges(rcaRunChanges(manifest(tc.after), manifest(tc.before))) {
+			if c.Subject != "generator placement" {
+				t.Errorf("%s: %+v", name, c)
+			}
+			got = append(got, c.Scope)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 // A setting is compared as each group applies it, and by itself.
 func TestRCARunChangesComparesEffectiveSettings(t *testing.T) {
 	number := func(n int) *int { return &n }
