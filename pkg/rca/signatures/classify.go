@@ -281,6 +281,11 @@ type Semantics struct {
 	// measures its limit over time, both by their key in one table of
 	// metrics; empty when not declared or no longer the metric's own value.
 	Metric, LimitedBy string
+	// Summed says the value adds up several things' own, so the whole that one
+	// of them is a share of is not its whole. Blended says it stands for several
+	// by an average, or by the best of them: that it has room does not say each
+	// has.
+	Summed, Blended bool
 }
 
 // Describe reads a provider series' semantics from its metric name.

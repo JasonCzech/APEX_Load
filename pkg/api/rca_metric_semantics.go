@@ -159,8 +159,11 @@ func newRCAMetricSemantics(manifest *RunArchiveManifest, decisions []rcaMetricKi
 	return m
 }
 
-// decided is the operator's decision about a metric.
-func (m *rcaMetricSemantics) decided(key sourceMetric, unit string) (signatures.Semantics, string, bool) {
+// decided is the operator's decision about a metric, over what that is declared
+// to be. It says what the metric measures and leaves what it does not speak of:
+// that the metric is the limit of another and, where the two agree on the kind
+// and which way it worsens, the limit it has.
+func (m *rcaMetricSemantics) decided(key sourceMetric, unit string, declared signatures.Semantics) (signatures.Semantics, string, bool) {
 	decision, ok := m.overrides[key]
 	if !ok {
 		return signatures.Semantics{}, "", false
@@ -168,7 +171,15 @@ func (m *rcaMetricSemantics) decided(key sourceMetric, unit string) (signatures.
 	if m.repeated[key] {
 		m.conflicts[key] = true
 	}
-	return decision.semantics(unit), seriesRole(metricsemantics.RoleOf(decision.Kind)), true
+	out := decision.semantics(unit)
+	out.Metric = declared.Metric
+	if out.Kind == declared.Kind && out.Polarity == declared.Polarity {
+		out.Summed, out.Blended = declared.Summed, declared.Blended
+		if decision.Bound == nil {
+			out.Bound, out.LimitedBy = declared.Bound, declared.LimitedBy
+		}
+	}
+	return out, seriesRole(metricsemantics.RoleOf(decision.Kind)), true
 }
 
 // named is what a metric's name alone says, with words added for the
@@ -185,15 +196,29 @@ func (m *rcaMetricSemantics) named(key sourceMetric, words string) (signatures.S
 // one that takes its kind's default.
 func (m *rcaMetricSemantics) provider(point analysis.MetricPoint) (signatures.Semantics, string) {
 	key := sourceMetric{point.Source, point.MetricName}
-	if semantics, role, ok := m.decided(key, point.Unit); ok {
-		return semantics, role
+	semantics, role, words := m.providerDeclares(point)
+	if decision, as, ok := m.decided(key, point.Unit, semantics); ok {
+		return decision, as
 	}
+	if words != "" {
+		return m.named(key, words)
+	}
+	return semantics, role
+}
+
+// providerDeclares is what a monitor point's metric is declared to be, or the
+// words to read it by when it is not.
+func (m *rcaMetricSemantics) providerDeclares(point analysis.MetricPoint) (semantics signatures.Semantics, role, words string) {
 	// The keywords also read the metric a query or selector follows: its own
 	// name may say nothing.
-	words := point.MetricName + " " + point.Provider.MetricID
+	words = point.MetricName + " " + point.Provider.MetricID
 	entry, follows, ok := m.queried(point)
 	if ok {
-		return typedSemantics(entry, point.Unit)
+		semantics, role = typedSemantics(entry, point.Unit)
+		if base := m.read[sourceMetric{point.Source, point.Provider.QueryID}]; base.follows {
+			semantics.Summed, semantics.Blended = base.base.Summed, blends(base.base, semantics.Polarity, point.Dimensions)
+		}
+		return semantics, role, ""
 	}
 	words += " " + follows
 	for _, selector := range []string{point.Provider.CatalogPath, point.Provider.MetricID} {
@@ -202,14 +227,37 @@ func (m *rcaMetricSemantics) provider(point analysis.MetricPoint) (signatures.Se
 			continue
 		}
 		if entry, ok := metricsemantics.Lookup(metricsemantics.DynatraceSelector, name); ok {
-			return typedSemantics(boundThrough(entry, 1, !own || point.Provider.Statistic == "sum"), point.Unit)
+			semantics, role = typedSemantics(boundThrough(entry, 1, !own || point.Provider.Statistic == "sum"), point.Unit)
+			semantics.Summed = point.Provider.Statistic == "sum"
+			return semantics, role, ""
 		}
 		words += " " + name
 	}
 	if entry, ok := metricsemantics.Lookup(metricsemantics.Canonical, point.MetricName); ok {
-		return typedSemantics(entry, point.Unit)
+		semantics, role = typedSemantics(entry, point.Unit)
+		return semantics, role, ""
 	}
-	return m.named(key, words)
+	return signatures.Semantics{}, "", words
+}
+
+// blends reports whether a query's value stands for several things that may each
+// run out, by their average or by the best of them. What names the one pod or
+// host it is of, or the query's choice of it, says it does not: the average over
+// a host's processors is the host's.
+func blends(base prometheus.BaseMetric, polarity string, dimensions map[string]string) bool {
+	best := base.Lowest
+	if polarity == signatures.LowerIsWorse {
+		best = base.Highest
+	}
+	if !base.Averaged && !best {
+		return false
+	}
+	for label, kind := range rca.PlaceDimensions {
+		if (kind == rca.InfraPod || kind == rca.InfraHost || kind == rca.InfraNode) && (dimensions[label] != "" || base.Selects(label)) {
+			return false
+		}
+	}
+	return true
 }
 
 // queried is the entry of the Prometheus query behind a point. The metric the
@@ -277,15 +325,24 @@ func selectedPart(base prometheus.BaseMetric, dimensions map[string]string) metr
 // dataset keeps the name and labels its metric had where it was exported.
 func (m *rcaMetricSemantics) imported(source, metric, unit string, dimensions map[string]string) (signatures.Semantics, string) {
 	key := sourceMetric{source, metric}
-	if semantics, role, ok := m.decided(key, unit); ok {
-		return semantics, role
+	semantics, role, declared := importedDeclares(metric, unit, dimensions)
+	if decision, as, ok := m.decided(key, unit, semantics); ok {
+		return decision, as
 	}
+	if !declared {
+		return m.named(key, partWords(metric, dimensions))
+	}
+	return semantics, role
+}
+
+func importedDeclares(metric, unit string, dimensions map[string]string) (signatures.Semantics, string, bool) {
 	for _, namespace := range []string{metricsemantics.Canonical, metricsemantics.PrometheusMetric, metricsemantics.OTelMetric, metricsemantics.DynatraceSelector, metricsemantics.CloudWatch, metricsemantics.AzureMonitor} {
 		if entry, ok := metricsemantics.Metric(namespace, metric, metricsemantics.Labels(dimensions)); ok {
-			return typedSemantics(entry, unit)
+			semantics, role := typedSemantics(entry, unit)
+			return semantics, role, true
 		}
 	}
-	return m.named(key, partWords(metric, dimensions))
+	return signatures.Semantics{}, "", false
 }
 
 // partWords are the words of a metric's name and of the state its series is

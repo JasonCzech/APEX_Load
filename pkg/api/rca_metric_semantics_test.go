@@ -42,27 +42,35 @@ func TestRCAMetricSemanticsOfQueries(t *testing.T) {
 		"shipped": {query: prometheus.Query{ID: "host_memory_percent", Unit: "%", Expression: `100 * (1 - sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))`},
 			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed}},
 		"shipped ID now returning what is free": {query: prometheus.Query{ID: "host_memory_percent", Unit: "bytes", Expression: `sum(node_memory_MemAvailable_bytes)`},
-			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.LowerIsWorse, Bound: declared(0), Unit: "bytes", Source: typed}},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.LowerIsWorse, Bound: declared(0), Unit: "bytes", Source: typed, Summed: true}},
 		"shipped ID on another metric": {query: prometheus.Query{ID: "http_request_rate", Unit: "bytes", Expression: `avg(jvm_memory_used_bytes)`},
-			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Unit: "bytes", Source: typed, LimitedBy: "prometheus_metric/jvm_memory_max_bytes"}},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Unit: "bytes", Source: typed, LimitedBy: "prometheus_metric/jvm_memory_max_bytes", Blended: true}},
 		"scaled": {query: prometheus.Query{ID: "cache", Expression: `max(vllm:kv_cache_usage_perc) * 100`},
 			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Bound: declared(100), Source: typed}},
 		"summed": {query: prometheus.Query{ID: "cache", Expression: `sum(vllm:kv_cache_usage_perc)`},
-			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Source: typed}},
+			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Source: typed, Summed: true}},
 		"a limit": {query: prometheus.Query{ID: "memory_limit", Expression: `max(container_spec_memory_limit_bytes)`},
 			want: signatures.Semantics{Polarity: signatures.Neutral, Unit: "", Source: typed, Metric: "prometheus_metric/container_spec_memory_limit_bytes"}, role: rca.RoleContext},
 		"a limit in other units": {query: prometheus.Query{ID: "memory_limit", Expression: `max(container_spec_memory_limit_bytes) / 1024`},
 			want: signatures.Semantics{Polarity: signatures.Neutral, Source: typed}, role: rca.RoleContext},
 		"several pools summed": {query: prometheus.Query{ID: "pools", Expression: `sum(hikaricp_connections_active)`},
-			want: signatures.Semantics{Kind: signatures.KindPool, Polarity: signatures.HigherIsWorse, Source: typed}},
+			want: signatures.Semantics{Kind: signatures.KindPool, Polarity: signatures.HigherIsWorse, Source: typed, Summed: true}},
 		"requests": {query: prometheus.Query{ID: "traffic", Expression: `sum(rate(http_requests_total[1m]))`},
-			want: signatures.Semantics{Kind: signatures.KindThroughput, Polarity: signatures.LowerIsWorse, Source: typed}, role: rca.RoleContext},
+			want: signatures.Semantics{Kind: signatures.KindThroughput, Polarity: signatures.LowerIsWorse, Source: typed, Summed: true}, role: rca.RoleContext},
 		"idle by selector": {query: prometheus.Query{ID: "spare", Expression: `avg(rate(node_cpu_seconds_total{mode="idle"}[1m]))`},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.LowerIsWorse, Bound: declared(0), Source: typed, Blended: true}},
+		"a host's idle processors": {query: prometheus.Query{ID: "spare", Expression: `avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[1m]))`}, dimensions: map[string]string{"instance": "a:9100"},
 			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.LowerIsWorse, Bound: declared(0), Source: typed}},
+		"pools averaged": {query: prometheus.Query{ID: "pools", Expression: `avg(hikaricp_connections_active)`},
+			want: signatures.Semantics{Kind: signatures.KindPool, Polarity: signatures.HigherIsWorse, Source: typed, LimitedBy: "prometheus_metric/hikaricp_connections_max", Blended: true}},
+		"the fullest pool": {query: prometheus.Query{ID: "pools", Expression: `max(hikaricp_connections_active)`},
+			want: signatures.Semantics{Kind: signatures.KindPool, Polarity: signatures.HigherIsWorse, Source: typed, LimitedBy: "prometheus_metric/hikaricp_connections_max"}},
+		"one pod's pools averaged": {query: prometheus.Query{ID: "pools", Expression: `avg(hikaricp_connections_active{pod="a"})`},
+			want: signatures.Semantics{Kind: signatures.KindPool, Polarity: signatures.HigherIsWorse, Source: typed, LimitedBy: "prometheus_metric/hikaricp_connections_max"}},
 		"idle by label": {query: prometheus.Query{ID: "cpu_time", Expression: `avg by (mode) (rate(node_cpu_seconds_total[1m]))`}, dimensions: map[string]string{"mode": "idle"},
-			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.LowerIsWorse, Bound: declared(0), Source: typed}},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.LowerIsWorse, Bound: declared(0), Source: typed, Blended: true}},
 		"busy by label": {query: prometheus.Query{ID: "cpu_time", Expression: `avg by (mode) (rate(node_cpu_seconds_total[1m]))`}, dimensions: map[string]string{"mode": "user"},
-			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Source: typed}},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Source: typed, Blended: true}},
 		"inverted falls back to the name": {query: prometheus.Query{ID: "cpu_busy", Expression: `1 - avg(rate(node_cpu_seconds_total{mode="idle"}[1m]))`},
 			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Source: keyword}},
 		"shipped ID now a free ratio": {query: prometheus.Query{ID: "host_memory_percent", Unit: "%", Expression: `100 * sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes)`},
@@ -74,7 +82,7 @@ func TestRCAMetricSemanticsOfQueries(t *testing.T) {
 		"shipped ID that no longer says": {query: prometheus.Query{ID: "host_memory_percent", Unit: "%", Expression: `100 * deriv(node_memory_MemAvailable_bytes[5m])`},
 			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.LowerIsWorse, Source: keyword}},
 		"nodes not ready": {query: prometheus.Query{ID: "bad_nodes", Expression: `sum by (node) (kube_node_status_condition{condition="Ready",status!="true"})`},
-			want: signatures.Semantics{Kind: signatures.KindNodeCondition, Polarity: signatures.HigherIsWorse, Source: typed}},
+			want: signatures.Semantics{Kind: signatures.KindNodeCondition, Polarity: signatures.HigherIsWorse, Source: typed, Summed: true}},
 		"unlisted metric's own name": {query: prometheus.Query{ID: "q7", Expression: `avg(cart_heap_free_bytes)`},
 			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.LowerIsWorse, Source: keyword}},
 		"nothing known": {query: prometheus.Query{ID: "orders", Expression: `avg(orders_open)`}},
@@ -143,6 +151,25 @@ func TestRCAMetricKindDecisionsComeFirst(t *testing.T) {
 	}
 	if got, _, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: signatures.KindCPU, Bound: &bound, Unit: "cores"})); got.Bound.Source != "" {
 		t.Fatalf("a bound in another unit: %+v", got)
+	}
+	// A decision keeps the limit of what it only confirms, and a metric that is
+	// a limit stays one.
+	of := func(metric string, kind rcaMetricKindDefinition) rcaMetricKind {
+		kind.SourceID, kind.Metric = "prom", metric
+		return rcaMetricKind{ID: "a", Revision: 1, rcaMetricKindDefinition: kind}
+	}
+	pool, size := prometheus.Query{ID: "pool", Expression: `hikaricp_connections_active`}, prometheus.Query{ID: "size", Expression: `hikaricp_connections_max`}
+	if got, _, _ := promSemantics(pool, nil, of("pool", rcaMetricKindDefinition{Kind: signatures.KindPool})); got.LimitedBy != "prometheus_metric/hikaricp_connections_max" || got.Source != signatures.SourceOverride {
+		t.Fatalf("confirmed: %+v", got)
+	}
+	if got, _, _ := promSemantics(pool, nil, of("pool", rcaMetricKindDefinition{Kind: signatures.KindPool, Bound: &bound})); got.LimitedBy != "" || got.Bound.Value != bound {
+		t.Fatalf("with a bound of its own: %+v", got)
+	}
+	if got, _, _ := promSemantics(pool, nil, of("pool", rcaMetricKindDefinition{Kind: signatures.KindThreads})); got.LimitedBy != "" {
+		t.Fatalf("called something else: %+v", got)
+	}
+	if got, _, _ := promSemantics(size, nil, of("size", rcaMetricKindDefinition{Kind: metricsemantics.KindNone})); got.Metric != "prometheus_metric/hikaricp_connections_max" || got.Kind != "" {
+		t.Fatalf("a limit called nothing: %+v", got)
 	}
 	// A repeated decision no series was read by says nothing of this run.
 	other := decision("c", rcaMetricKindDefinition{Kind: signatures.KindGC})

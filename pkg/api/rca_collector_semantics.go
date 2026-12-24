@@ -134,9 +134,6 @@ func (m *rcaMetricSemantics) collected(pack string, point analysis.MetricPoint) 
 		return semantics, rca.RoleContext
 	}
 	key := sourceMetric{point.Source, point.MetricName}
-	if semantics, role, ok := m.decided(key, point.Unit); ok {
-		return semantics, role
-	}
 	var entry metricsemantics.Entry
 	var found bool
 	switch namespace := collectorPacks[pack].namespace; namespace {
@@ -150,8 +147,18 @@ func (m *rcaMetricSemantics) collected(pack string, point analysis.MetricPoint) 
 	if !found {
 		entry, found = metricsemantics.Lookup(metricsemantics.Canonical, point.MetricName)
 	}
+	var semantics signatures.Semantics
+	var role string
 	if found {
-		return typedSemantics(boundThrough(entry, 1, point.Kind == analysis.KindCounter || point.Dimensions["statistic"] == "Sum"), point.Unit)
+		summed := point.Dimensions["statistic"] == "Sum"
+		semantics, role = typedSemantics(boundThrough(entry, 1, point.Kind == analysis.KindCounter || summed), point.Unit)
+		semantics.Summed = summed
+	}
+	if decision, as, ok := m.decided(key, point.Unit, semantics); ok {
+		return decision, as
+	}
+	if found {
+		return semantics, role
 	}
 	return m.named(key, partWords(point.MetricName, point.Dimensions))
 }
@@ -224,8 +231,9 @@ func sampledMetricProfile(name string) string {
 
 func (m *rcaMetricSemantics) sampled(name string, entry metricsemantics.Entry) (signatures.Semantics, string) {
 	key := sourceMetric{sampledMetricsSource, name}
-	if semantics, role, ok := m.decided(key, entry.Unit); ok {
-		return semantics, role
+	declared, _ := typedSemantics(entry, entry.Unit)
+	if decision, role, ok := m.decided(key, entry.Unit, declared); ok {
+		return decision, role
 	}
 	if entry.Key != "" {
 		return typedSemantics(entry, entry.Unit)

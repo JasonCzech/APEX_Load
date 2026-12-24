@@ -2,6 +2,7 @@ package rca
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -91,6 +92,7 @@ func TestStateExplainsABreachWithoutAnOnset(t *testing.T) {
 		"room":                 {slow, TargetFail, pool(40), "", signatures.Contradicted, "had 60% headroom"},
 		"near":                 {slow, TargetFail, pool(85), "", signatures.MissingEvidence, "neither at its limit nor clear of it"},
 		"no known limit":       {slow, TargetFail, stateSeries(signatures.KindPool, "connections", 0, always(20)), "", signatures.MissingEvidence, "limit of"},
+		"room on average":      {slow, TargetFail, func() Series { s := pool(33); s.Semantics.Blended = true; return s }(), "", signatures.MissingEvidence, "stands for several"},
 		"a healthy control":    {wobbling(200), TargetPass, pool(40), "", "", ""},
 		"healthy with it full": {wobbling(200), TargetPass, pool(100), "", "", ""},
 		"memory, usual in any": {slow, TargetFail, stateSeries(signatures.KindMemory, "%", 100, always(97)), ConfidenceLow, "", ""},
@@ -218,22 +220,28 @@ func TestJudgeStates(t *testing.T) {
 		use     float64
 		unknown bool
 	}{
-		"percent":                   {series: []Series{stateSeries(signatures.KindCPU, "%", 100, always(90))}, state: StateSaturated, use: 0.9},
-		"ratio":                     {series: []Series{stateSeries(signatures.KindCPU, "ratio", 1, always(0.9))}, state: StateSaturated, use: 0.9},
-		"cpu left":                  {series: []Series{free}, state: StateSaturated, use: 0.95},
-		"a pool needs more":         {series: []Series{stateSeries(signatures.KindPool, "%", 100, always(90))}, state: StateNear, use: 0.9},
-		"at it most of the time":    {series: []Series{stateSeries(signatures.KindPool, "%", 100, spikes(8))}, state: StateSaturated, use: 1},
-		"at it too seldom":          {series: []Series{stateSeries(signatures.KindPool, "%", 100, spikes(7))}, state: StateNear, use: 1},
-		"spikes are not clear":      {series: []Series{stateSeries(signatures.KindPool, "%", 100, spikes(3))}, state: StateNear, use: 0.2},
-		"clear but for a few":       {series: []Series{stateSeries(signatures.KindPool, "%", 100, spikes(2))}, state: StateHeadroom, use: 0.2},
-		"cores without a limit":     {series: []Series{stateSeries(signatures.KindCPU, "cores", 0, always(4))}, unknown: true},
-		"a kind without a limit":    {series: []Series{stateSeries(signatures.KindGC, "%", 100, always(100))}},
-		"too few buckets":           {series: []Series{few}},
-		"a detail":                  {series: []Series{detail}},
-		"a measured limit":          {series: limited(limit("max", "p1", always(20))), state: StateSaturated, use: 0.95},
-		"another pod's limit":       {series: limited(limit("max", "p2", always(20))), unknown: true},
-		"two limits":                {series: limited(limit("max", "p1", always(20)), limit("max2", "p1", always(30))), unknown: true},
-		"a limit that says none":    {series: limited(limit("max", "p1", always(-1))), unknown: true},
+		"percent":                {series: []Series{stateSeries(signatures.KindCPU, "%", 100, always(90))}, state: StateSaturated, use: 0.9},
+		"ratio":                  {series: []Series{stateSeries(signatures.KindCPU, "ratio", 1, always(0.9))}, state: StateSaturated, use: 0.9},
+		"cpu left":               {series: []Series{free}, state: StateSaturated, use: 0.95},
+		"a pool needs more":      {series: []Series{stateSeries(signatures.KindPool, "%", 100, always(90))}, state: StateNear, use: 0.9},
+		"at it most of the time": {series: []Series{stateSeries(signatures.KindPool, "%", 100, spikes(8))}, state: StateSaturated, use: 1},
+		"at it too seldom":       {series: []Series{stateSeries(signatures.KindPool, "%", 100, spikes(7))}, state: StateNear, use: 1},
+		"spikes are not clear":   {series: []Series{stateSeries(signatures.KindPool, "%", 100, spikes(3))}, state: StateNear, use: 0.2},
+		"clear but for a few":    {series: []Series{stateSeries(signatures.KindPool, "%", 100, spikes(2))}, state: StateHeadroom, use: 0.2},
+		"cores without a limit":  {series: []Series{stateSeries(signatures.KindCPU, "cores", 0, always(4))}, unknown: true},
+		"a kind without a limit": {series: []Series{stateSeries(signatures.KindGC, "%", 100, always(100))}},
+		"too few buckets":        {series: []Series{few}},
+		"a detail":               {series: []Series{detail}},
+		"a measured limit":       {series: limited(limit("max", "p1", always(20))), state: StateSaturated, use: 0.95},
+		"another pod's limit":    {series: limited(limit("max", "p2", always(20))), unknown: true},
+		"two limits":             {series: limited(limit("max", "p1", always(20)), limit("max2", "p1", always(30))), unknown: true},
+		"a limit that says none": {series: limited(limit("max", "p1", always(-1))), unknown: true},
+		"a limit without end":    {series: limited(limit("max", "p1", always(math.MaxInt32))), unknown: true},
+		"a sum of shares left": {series: []Series{func() Series {
+			s := free
+			s.Semantics.Summed = true
+			return s
+		}()}, unknown: true},
 		"a limit that grew":         {series: limited(limit("max", "p1", grows)), state: StateNear, use: (19.0/20 + 19.0/40) / 2},
 		"what waits needs no limit": {series: append(limited(limit("max", "p1", always(20))), waiting), state: StateSaturated, use: 0.95},
 	} {
@@ -303,4 +311,85 @@ func judgeHeld(t *testing.T, series ...Series) (*Hypothesis, SignatureVerdict) {
 	hypotheses, verdicts, _, _ := hypothesize(append(anomalies[:1:1], found...), all, allJudged(all), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil, runStates{series: judgeStates(all, oneLevel(200))})
 	i := slices.IndexFunc(verdicts[0].Signatures, func(v SignatureVerdict) bool { return v.Signature == "pool_exhaustion" })
 	return hypothesisFor(hypotheses, "pool_exhaustion"), verdicts[0].Signatures[i]
+}
+
+// A target breached at every load is explained by what was full at every load,
+// also where the load then bent it further. A bend from loads that met it is
+// what breached it.
+func TestABendIsNotTheOnsetOfABreachBeforeIt(t *testing.T) {
+	five := stairs(10, 20, 30, 40, 50)
+	for name, tc := range map[string]struct {
+		latency func(int) float64
+		pool    bool
+		states  int
+	}{
+		"bent further":      {byLevel(900, 905, 910, 1500, 2300), true, 1},
+		"only steady":       {byLevel(900, 905, 910, 915, 920), true, 1},
+		"met before it":     {byLevel(200, 205, 210, 900, 1700), false, 0},
+		"slow at the first": {byLevel(900, 205, 210, 900, 1700), false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := stateRun(tc.latency, TargetFail, five, stateSeries(signatures.KindPool, "%", 100, always(100)))
+			input.Targets[0].Unit = "ms"
+			a := Analyze(input, NewBudgeter(DefaultBudget, nil, nil))
+			h := hypothesisFor(a.Hypotheses, "pool_exhaustion")
+			if len(a.StateSymptoms) != tc.states || (h != nil) != tc.pool || h != nil && h.Confidence != ConfidenceMedium {
+				t.Fatalf("%+v %+v", a.StateSymptoms, a.Hypotheses)
+			}
+		})
+	}
+}
+
+// Little load gives little throughput, so a missed minimum held where more load
+// gave no more, and what ran out there explains it.
+func TestThroughputTooLowIsJudgedWhereItStoppedGrowing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		loads, throughput, pool []float64
+		state, confidence       string
+	}{
+		"capped by a full pool":     {[]float64{10, 20, 30}, []float64{50, 100, 103}, []float64{50, 99, 99}, StateLoadDependent, ConfidenceMedium},
+		"capped, the pool has room": {[]float64{10, 20, 30}, []float64{50, 100, 103}, []float64{20, 40, 41}, StateLoadDependent, ""},
+		"falls past its peak":       {[]float64{10, 20, 30}, []float64{50, 100, 60}, []float64{50, 80, 99}, StateLoadDependent, ConfidenceMedium},
+		"never grew, full":          {[]float64{10, 20, 30}, []float64{50, 50, 50}, []float64{99, 99, 99}, StateNoOnset, ConfidenceMedium},
+		"only too little load":      {[]float64{10, 20, 30}, []float64{50, 100, 150}, []float64{33, 66, 99}, StateNoOnset, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := stateRun(always(200), TargetFail, stairs(tc.loads...), stateSeries(signatures.KindPool, "%", 100, byLevel(tc.pool...)))
+			rate := detectSeries("transaction/checkout/throughput", nil)
+			rate.Kind, rate.Unit = SeriesThroughput, "1/s"
+			for i := range stateBuckets {
+				rate.Points = append(rate.Points, SeriesPoint{At: detectStart.Add(time.Duration(i) * detectBucket), Value: byLevel(tc.throughput...)(i), Valid: true})
+			}
+			input.Detection.Series = append(input.Detection.Series, rate)
+			input.Targets = []Target{targetOf("tps", rate.ID, "gte", TargetFail)}
+			a := Analyze(input, NewBudgeter(DefaultBudget, nil, nil))
+			h := hypothesisFor(a.Hypotheses, "pool_exhaustion")
+			if len(a.StateSymptoms) != 1 || a.StateSymptoms[0].State != tc.state || (h == nil) != (tc.confidence == "") || h != nil && h.Confidence != tc.confidence {
+				t.Fatalf("%+v %+v %+v", a.StateSymptoms, a.Hypotheses, stateVerdict(a, "pool_exhaustion"))
+			}
+		})
+	}
+}
+
+// One state of a processor says nothing of its limit, and does not hide that
+// its idle share does.
+func TestAPartOfAThingIsNotItsLimit(t *testing.T) {
+	part := func(state string, value, bound float64, polarity string) Series {
+		s := stateSeries(signatures.KindCPU, "ratio", 0, always(value))
+		s.ID += state
+		s.Measured.Dimensions = map[string]string{"state": state, "host.name": "a"}
+		s.Semantics.Polarity = polarity
+		if polarity == signatures.LowerIsWorse {
+			s.Semantics.Bound = signatures.Bound{Value: bound, Source: signatures.BoundDeclared}
+		}
+		return s
+	}
+	user, idle := part("user", .62, 0, signatures.HigherIsWorse), part("idle", .02, 0, signatures.LowerIsWorse)
+	if held := judgeStates([]Series{user}, oneLevel(stateBuckets)); !held[user.ID].noLimit {
+		t.Fatalf("%+v", held)
+	}
+	held := judgeStates([]Series{user, idle}, oneLevel(stateBuckets))
+	if _, said := held[user.ID]; said || len(held[idle.ID].levels) != 1 || held[idle.ID].levels[0].State != StateSaturated {
+		t.Fatalf("%+v", held)
+	}
 }

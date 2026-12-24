@@ -17,6 +17,9 @@ type BaseMetric struct {
 	// Reshaped says the value is no longer the metric's own on another scale:
 	// a rate or an increase, or a sum of several series.
 	Reshaped bool
+	// Summed says several series were added up, and Averaged, Lowest and Highest
+	// that one value stands for several by its avg, min or max.
+	Summed, Averaged, Lowest, Highest bool
 
 	matchers []*labels.Matcher
 }
@@ -35,6 +38,13 @@ func (b BaseMetric) Only(label, value string) bool {
 		}
 	}
 	return false
+}
+
+// Selects reports whether the expression selects one value of a label.
+func (b BaseMetric) Selects(label string) bool {
+	return slices.ContainsFunc(b.matchers, func(m *labels.Matcher) bool {
+		return m.Name == label && (m.Type == labels.MatchEqual && m.Value != "" || m.Type == labels.MatchRegexp && len(m.SetMatches()) == 1)
+	})
 }
 
 // Never reports whether the expression leaves one value of a label out.
@@ -92,6 +102,10 @@ func followedMetric(expr parser.Expr) (BaseMetric, bool) {
 		case parser.SUM, parser.AVG, parser.MIN, parser.MAX:
 			base, ok := followedMetric(v.Expr)
 			base.Reshaped = base.Reshaped || v.Op == parser.SUM
+			base.Summed = base.Summed || v.Op == parser.SUM
+			base.Averaged = base.Averaged || v.Op == parser.AVG
+			base.Lowest = base.Lowest || v.Op == parser.MIN
+			base.Highest = base.Highest || v.Op == parser.MAX
 			return base, ok
 		}
 	case *parser.Call:

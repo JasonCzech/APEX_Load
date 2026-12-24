@@ -185,7 +185,7 @@ func TestTargetsBreachedByTheLoad(t *testing.T) {
 	for _, s := range a.StateSymptoms {
 		states = append(states, s.Target.ID+"="+s.State)
 	}
-	if got, want := strings.Join(states, " "), "stepped=load_dependent flat=no_onset either=load_dependent unmeasured part=not_judged proxy=not_judged rate=load_dependent"; got != want || len(a.Anomalies) > 0 {
+	if got, want := strings.Join(states, " "), "stepped=load_dependent flat=no_onset either=load_dependent unmeasured part=not_judged proxy=not_judged rate=no_onset"; got != want || len(a.Anomalies) > 0 {
 		t.Errorf("%s %+v", got, a.Anomalies)
 	}
 	// A change of any of its series that is for the worse breaches it.

@@ -5,6 +5,9 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // Bounds on what an assessment says of the run's targets.
@@ -118,7 +121,8 @@ const (
 	// changed, or drifted there too slowly to detect.
 	StateNoOnset = "no_onset"
 	// StateLoadDependent: as StateNoOnset, but it was much worse at one load
-	// than at another.
+	// than at another; for throughput that was too low, some loads still gave
+	// more of it and others no longer did.
 	StateLoadDependent = "load_dependent"
 	// StateNotJudged: not every series of it was judged, or they only stand in
 	// for its metric, so whether it changed is not known.
@@ -144,7 +148,8 @@ func failuresFirst(a, b Target) int {
 
 // linkTargets names, on each anomaly, the breached targets of its own series
 // that a change its way breaches, and returns the breached ones no anomaly
-// has. It reads no evidence, so it runs whatever is left of the budget: a
+// has. Where a series bends with the load is not the onset of a breach that the
+// loads before it had too. It reads no evidence, so it runs whatever is left of the budget: a
 // breach must not go unsaid.
 func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, series []Series, levels []LoadLevel) ([]StateSymptom, []Limitation) {
 	type link struct {
@@ -169,6 +174,7 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, ser
 		}
 	}
 	matched, cut := map[string]bool{}, 0
+	groups := levelGroups(levels, DefaultDetectParams.LevelTolerance)
 	for i := range anomalies {
 		a := &anomalies[i]
 		for _, l := range bySeries[a.Series] {
@@ -176,6 +182,10 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, ser
 				continue
 			}
 			t := l.target
+			if a.Scope == ScopeLevel && t.breachedBefore(byID[a.Series], a.Onset, levels, groups) {
+				// It was in breach before the load bent it, too.
+				continue
+			}
 			matched[t.ID] = true
 			if len(a.Targets) >= MaxAnomalyTargets {
 				cut++
@@ -223,9 +233,81 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, ser
 	return out, limitations
 }
 
+// past are the loads at which a series was itself past the target's threshold;
+// nil when it does not measure what that is of, or falls short of it as less
+// load asks for less.
+func (t Target) past(s Series, usual map[int]float64) map[int]bool {
+	if t.Proxy || t.SeriesID != s.ID || t.Unit == "" || t.Unit != s.Unit || t.Comparator != "lt" && t.Comparator != "lte" {
+		return nil
+	}
+	out := map[int]bool{}
+	for g, value := range usual {
+		if value > t.Threshold || t.Comparator == "lt" && value == t.Threshold {
+			out[g] = true
+		}
+	}
+	return out
+}
+
+// breachedBefore reports whether every load the run held before a time was past
+// the target's threshold already.
+func (t Target) breachedBefore(s Series, at time.Time, levels []LoadLevel, groups [][]int) bool {
+	usual := usualByLoad(s, levels, groups)
+	maps.DeleteFunc(usual, func(g int, _ float64) bool { return !levels[groups[g][0]].Start.Before(at) })
+	return len(usual) > 0 && len(t.past(s, usual)) == len(usual)
+}
+
+// limitedByLoad reports whether a series is low wherever little load asks for
+// it, so that where it was lowest says nothing: throughput that should have been
+// higher.
+func limitedByLoad(s Series, worsens string) bool {
+	return worsens == DirectionDecrease && measures(s) == signatures.KindThroughput
+}
+
+// heldBack are the loads at which throughput had stopped growing in step with
+// the load, and free those from which more load still gave it: what held it back
+// was not yet felt there. The last load before it stopped is neither. Both are
+// empty when it kept up throughout or no one unit tells the loads apart.
+func heldBack(s Series, levels []LoadLevel, groups [][]int) (at, free map[int]bool) {
+	at, free = map[int]bool{}, map[int]bool{}
+	if len(levels) == 0 {
+		return at, free
+	}
+	axis, ok := axisOf(levels, DefaultDetectParams.LevelTolerance)
+	if !ok {
+		return at, free
+	}
+	usual := usualByLoad(s, levels, groups)
+	before, best, most := -1, 0.0, 0.0
+	for i, g := range axis.groups {
+		value, known := usual[g]
+		if !known {
+			continue
+		}
+		per := value / axis.loads[i]
+		if before >= 0 {
+			from, more := usual[axis.groups[before]], axis.loads[i]/axis.loads[before]-1
+			if inStep := value-from >= from*more/2 && value > most; inStep {
+				free[axis.groups[before]] = true
+			} else if per <= best*(1-TargetLoadChange) {
+				at[g] = true
+			}
+		}
+		before, best, most = i, max(best, per), max(most, value)
+	}
+	if len(at) == 0 {
+		clear(free)
+	}
+	return at, free
+}
+
 // worseAtOneLoad reports whether a series was, over all of one load's levels,
 // much worse than over another's.
 func worseAtOneLoad(s Series, worsens string, levels []LoadLevel) bool {
+	if limitedByLoad(s, worsens) {
+		at, free := heldBack(s, levels, levelGroups(levels, DefaultDetectParams.LevelTolerance))
+		return len(at) > 0 && len(free) > 0
+	}
 	return apartByLoad(s, worsens, usualByLoad(s, levels, levelGroups(levels, DefaultDetectParams.LevelTolerance)))
 }
 

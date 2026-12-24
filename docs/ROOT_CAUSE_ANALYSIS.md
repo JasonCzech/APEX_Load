@@ -1071,7 +1071,12 @@ errors, or falling throughput, on a transaction or action series.
   operator's, or what the metric that measures it read within two buckets (a
   pool's size, a container's or JVM's memory limit), from the same source and
   with no other labels, so one that autoscaling moves is followed. A measure
-  of what is left counts as the rest of the whole.
+  of what is left counts as the rest of the whole. Some measures have no limit
+  of their own: idle pooled connections (a pool may still grow), one busy state
+  of a CPU, a sum of shares, and a limit that only says there is none (zero or
+  less, or the largest number its type holds). The room of a value that stands
+  for several pods or hosts (their average, or the best of them) is not each
+  one's, so it counts for nothing.
   - `saturated`: at least 80% of the buckets are at or above 90% of the limit
     (CPU 85%, pool and KV cache 95%, CPU throttled periods 50%).
     `headroom`: at most 20% of them are above 70% (throttling 10%, a breaker or
@@ -1079,7 +1084,10 @@ errors, or falling throughput, on a transaction or action series.
     every load judged.
   - A breached latency, error or throughput target without a change is
     explained by a cause whose evidence was saturated at every load it held at
-    (for `load_dependent`, the loads nearer its worst), contradicted when all
+    (for `load_dependent`, the loads past the target's threshold where the
+    series measures what that is of, else those nearer its worst; for
+    throughput that was too low, the loads at which it had stopped growing in
+    step with the load), contradicted when all
     of it had headroom, and unjudged otherwise. Its weight is 0.6, halved when
     unconnected, times 1 plus how far it is between the threshold and the
     limit. Nothing shows an order, so confidence is at most medium, and low
@@ -1154,7 +1162,9 @@ errors, or falling throughput, on a transaction or action series.
   bound?, unit?}`. `source_id` is the monitor source, or an imported dataset's
   source, and `metric` its metric's (for Prometheus, its query's) name. `kind`
   is one of the evidence kinds or `none`; `polarity` is `higher_is_worse` or
-  `lower_is_worse` and defaults to the kind's own. Decisions are revisioned
+  `lower_is_worse` and defaults to the kind's own. A decision that confirms the
+  kind and polarity a metric is declared with and gives no bound keeps its
+  declared limit, and none stops a metric from being another's limit. Decisions are revisioned
   and have their own allowance of 1,000 per project. They are frozen into the
   evidence revision with their digest, the analysis's `metric_kinds` input, so
   a changed decision makes a new analysis. Of two that name one metric, the
@@ -1681,7 +1691,10 @@ request, such as connect, has no series and is `not_judged` too.
   one steady load: it was in breach throughout, only while the load changed, or
   drifted there too slowly to detect. `load_dependent` means it did not change
   at any one load, but was at least 20% worse at one than at another, so the
-  load is what breached it.
+  load is what breached it. Throughput is low wherever little load is offered:
+  it is `load_dependent` only when it stopped growing in step with the load.
+  A bend as the load grew is not the change behind a breach that every load
+  before it had too.
   `not_judged` means nothing that measures it was judged over time, or
   detection dropped one of its changes. A change explains none of these; what
   stayed at its limit may (see State evidence under

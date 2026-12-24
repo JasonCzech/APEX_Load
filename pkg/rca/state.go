@@ -88,6 +88,8 @@ type heldLevels struct {
 	levels []StateEvidence
 	// noLimit says its limit is not known.
 	noLimit bool
+	// blended says the values stand for several things (Semantics.Blended).
+	blended bool
 }
 
 // runStates are the levels of a run's resources, by series, and its symptoms
@@ -133,7 +135,7 @@ func judgeStates(series []Series, levels []LoadLevel) map[string]heldLevels {
 			}
 			continue
 		}
-		var held heldLevels
+		held := heldLevels{blended: s.Semantics.Blended}
 		for g, spans := 0, segments(s, levels); g < len(groups); g++ {
 			if e, ok := use.level(s, kind, limit, levels, spans, groups[g]); ok {
 				e.group = g
@@ -161,12 +163,18 @@ func judgeStates(series []Series, levels []LoadLevel) map[string]heldLevels {
 }
 
 // measuredThing names what a series is of, apart from what else is measured
-// of it: its source, kind and labels, or itself when it does not say.
+// of it: its source, kind and labels, but for those of its parts, or itself
+// when it does not say.
 func (s Series) measuredThing() string {
 	if s.Measured == nil {
 		return s.ID
 	}
-	body, _ := json.Marshal([]any{s.Measured.Source, measures(s), s.Measured.Dimensions, s.Nodes})
+	of := maps.Clone(s.Measured.Dimensions)
+	maps.DeleteFunc(of, func(label, _ string) bool { return PartDimensions[label] })
+	if len(of) == 0 {
+		of = nil
+	}
+	body, _ := json.Marshal([]any{s.Measured.Source, measures(s), of, s.Nodes})
 	return string(body)
 }
 
@@ -203,6 +211,9 @@ func (s Series) utilization(limits map[[2]string][]Series) *limitUse {
 	case known && !free && bound.Value > 0:
 		return &limitUse{source: bound.Source, whole: bound.Value}
 	case known && free && shareOf(s.Unit) > bound.Value:
+		if s.Semantics.Summed {
+			return nil
+		}
 		return &limitUse{source: bound.Source, free: true, floor: bound.Value, whole: shareOf(s.Unit)}
 	case s.Measured == nil || s.Semantics.LimitedBy == "" || free && !known:
 		return nil
@@ -221,11 +232,21 @@ func (s Series) utilization(limits map[[2]string][]Series) *limitUse {
 		return nil
 	}
 	limit := inOrder(*found)
-	points := slices.DeleteFunc(slices.Clone(limit.Points), func(p SeriesPoint) bool { return !usable(p) || p.Value <= 0 })
+	points := slices.DeleteFunc(slices.Clone(limit.Points), func(p SeriesPoint) bool { return !usable(p) || !isLimit(p.Value, limit.Unit) })
 	if len(points) == 0 {
 		return nil
 	}
 	return &limitUse{source: BoundMeasured, series: limit.ID, free: free, floor: bound.Value, over: points, age: StateLimitAge * max(limit.Bucket, s.Bucket)}
+}
+
+// isLimit reports whether a measured limit is one. None is written as zero or
+// less, or as the largest number its type holds: an executor that may have
+// 2147483647 threads, a container that may use 2^63 bytes.
+func isLimit(value float64, unit string) bool {
+	if strings.EqualFold(strings.TrimSpace(unit), "bytes") {
+		return value > 0 && value < 1<<60
+	}
+	return value > 0 && value < math.MaxInt32
 }
 
 // shareOf is the whole a unit is a share of, 0 for one that is not a share.
@@ -328,6 +349,12 @@ func (e StateEvidence) text() string {
 	return of
 }
 
+// blendedText says why the room of a value that stands for several is not each
+// one's.
+func (e StateEvidence) blendedText() string {
+	return fmt.Sprintf("%s was at %.0f%% of its limit at %s, but it stands for several, one of which may have run out", e.Series, e.Utilization*100, e.Level)
+}
+
 // kindLevels gathers what a kind's series say of one symptom, apart for those
 // connected to it.
 type kindLevels struct{ connected, others signatures.Levels }
@@ -361,6 +388,10 @@ func (h heldLevels) flat(into *signatures.Levels, group int, connected bool, ent
 	}
 	switch e := h.levels[i]; e.State {
 	case StateHeadroom:
+		if h.blended {
+			into.Unsettled = append(into.Unsettled, e.blendedText())
+			return
+		}
 		into.Clear = append(into.Clear, e.text())
 	case StateSaturated:
 		into.Saturated = append(into.Saturated, e.signature(connected, entity))
@@ -416,7 +447,9 @@ type steadySymptom struct {
 
 // steady reads a breached target without an onset as a symptom to explain:
 // the latency, errors or throughput of a transaction or action. One that
-// depended on the load held where it was nearer its worst than its best.
+// depended on the load held at the loads past its limit or, where the series
+// does not tell those, nearer its worst than its best; throughput that was too
+// low held where more load gave no more of it (heldBack).
 func (s StateSymptom) steady(series map[string]Series, levels []LoadLevel, groups [][]int) (steadySymptom, bool) {
 	of, ok := series[s.Target.SeriesID]
 	if !ok || len(levels) == 0 {
@@ -443,7 +476,21 @@ func (s StateSymptom) steady(series map[string]Series, levels []LoadLevel, group
 	case StateLoadDependent:
 		for _, measured := range s.Target.measuredBy() {
 			of := series[measured.ID]
+			if limitedByLoad(of, measured.Worsens) {
+				at, better := heldBack(of, levels, groups)
+				if len(at) == 0 {
+					continue
+				}
+				out.at, out.better = at, better
+				break
+			}
 			usual := usualByLoad(of, levels, groups)
+			if past := s.Target.past(of, usual); len(past) > 0 {
+				for g := range usual {
+					out.at[g], out.better[g] = past[g], !past[g]
+				}
+				break
+			}
 			if !apartByLoad(of, measured.Worsens, usual) {
 				continue
 			}
@@ -505,6 +552,8 @@ func (h heldLevels) levelsFor(symptom steadySymptom, connected bool, entity stri
 			weak[most.ID] = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", most.Kind)
 		}
 		into.Saturated = append(into.Saturated, most.signature(connected, entity))
+	case len(states) == 1 && states[StateHeadroom] > 0 && h.blended:
+		into.Unsettled = append(into.Unsettled, most.blendedText())
 	case len(states) == 1 && states[StateHeadroom] > 0 && whole:
 		into.Clear = append(into.Clear, most.text())
 	default:

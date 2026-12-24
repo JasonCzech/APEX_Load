@@ -22,6 +22,13 @@ func (e Entry) falling() Entry {
 	return e.of(0)
 }
 
+// left marks a measure of what is left of something that itself varies, so that
+// having none left says nothing: a pool may still grow.
+func (e Entry) left() Entry {
+	e.Polarity = signatures.LowerIsWorse
+	return e
+}
+
 // of sets the bound.
 func (e Entry) of(bound float64) Entry {
 	e.Bound = &bound
@@ -77,6 +84,19 @@ func memoryStates(metric, unit string) []Entry {
 			part("buffered", "", "Host buffers"),
 			part("inactive", "", "Host inactive memory"),
 			part("slab_reclaimable", "", "Host reclaimable kernel memory"))
+	}
+	return out
+}
+
+// processorStates are the parts of an OpenTelemetry CPU metric under each name
+// its attribute has had. A state other than idle is only part of the CPU in
+// use, so it has no limit of its own.
+func processorStates(metric, label string) []Entry {
+	var out []Entry
+	for _, attribute := range []string{"state", "cpu.mode", "system.cpu.state"} {
+		out = append(out,
+			entry(metric+"{"+attribute+"=\"idle\"}", signatures.KindCPU, "ratio", label+" idle").falling(),
+			entry(metric+"{"+attribute+"!=\"idle\"}", signatures.KindCPU, "ratio", label+" in use, by state"))
 	}
 	return out
 }
@@ -257,7 +277,7 @@ var table = slices.Concat(
 		entry("jvm_memory_bytes_max", "", "bytes", "JVM memory limit"),
 		// Pools.
 		entry("hikaricp_connections_active", signatures.KindPool, "connections", "Pooled connections in use").within("hikaricp_connections_max"),
-		entry("hikaricp_connections_idle", signatures.KindPool, "connections", "Pooled connections idle").falling().within("hikaricp_connections_max"),
+		entry("hikaricp_connections_idle", signatures.KindPool, "connections", "Pooled connections idle").left(),
 		entry("hikaricp_connections_pending", signatures.KindPool, "threads", "Threads waiting for a pooled connection"),
 		entry("hikaricp_connections_max", "", "connections", "Pool size limit"),
 		// Threads.
@@ -419,11 +439,10 @@ var table = slices.Concat(
 	// in the units it can normalize: a time arrives in milliseconds.
 	in(OTelMetric, nil, memoryStates("system.memory.usage", "bytes")...),
 	in(OTelMetric, nil, memoryStates("system.memory.utilization", "ratio")...),
+	in(OTelMetric, nil, processorStates("system.cpu.utilization", "Host CPU")...),
+	in(OTelMetric, nil, processorStates("process.cpu.utilization", "Process CPU")...),
 	in(OTelMetric, nil,
 		entry("system.cpu.utilization", signatures.KindCPU, "ratio", "Host CPU in use").of(1),
-		entry(`system.cpu.utilization{state="idle"}`, signatures.KindCPU, "ratio", "Host CPU idle").falling(),
-		entry(`system.cpu.utilization{cpu.mode="idle"}`, signatures.KindCPU, "ratio", "Host CPU idle").falling(),
-		entry(`system.cpu.utilization{system.cpu.state="idle"}`, signatures.KindCPU, "ratio", "Host CPU idle").falling(),
 		entry("system.cpu.time", signatures.KindCPU, "ms", "Host CPU time"),
 		entry(`system.cpu.time{state="idle"}`, signatures.KindCPU, "ms", "Host CPU time idle").falling(),
 		entry(`system.cpu.time{cpu.mode="idle"}`, signatures.KindCPU, "ms", "Host CPU time idle").falling(),

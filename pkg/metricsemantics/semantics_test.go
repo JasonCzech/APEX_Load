@@ -28,7 +28,7 @@ func TestTableIsConsistent(t *testing.T) {
 		if e.Role != RoleOf(e.Kind) && e.Role != RoleDetail {
 			t.Errorf("%s: kind %q has role %q", id, e.Kind, e.Role)
 		}
-		if e.Polarity == signatures.LowerIsWorse && RoleOf(e.Kind) == RoleCause && (e.Bound == nil || *e.Bound != 0) {
+		if e.Polarity == signatures.LowerIsWorse && RoleOf(e.Kind) == RoleCause && e.Key != "hikaricp_connections_idle" && (e.Bound == nil || *e.Bound != 0) {
 			t.Errorf("%s is what is left of something, which is bounded by zero", id)
 		}
 		if limit, ok := Lookup(e.Namespace, e.LimitedBy); e.LimitedBy != "" && (!ok || limit.Kind != "" || limit.Unit != e.Unit || e.Kind == "" || e.Bound != nil && *e.Bound != 0) {
@@ -142,8 +142,31 @@ func TestMetricReadsLaterPartsOfOneMetric(t *testing.T) {
 		"memory buffers":    {OTelMetric, "system.memory.usage", map[string]string{"system.memory.state": "buffers"}, "", signatures.Neutral},
 		"memory used":       {OTelMetric, "system.memory.utilization", map[string]string{"system.memory.state": "used"}, signatures.KindMemory, signatures.HigherIsWorse},
 		"processor idle":    {OTelMetric, "system.cpu.utilization", map[string]string{"system.cpu.state": "idle"}, signatures.KindCPU, signatures.LowerIsWorse},
+		"processor busy":    {OTelMetric, "system.cpu.utilization", map[string]string{"cpu.mode": "user"}, signatures.KindCPU, signatures.HigherIsWorse},
 	} {
 		if e, ok := Metric(tc.namespace, tc.metric, Labels(tc.labels)); !ok || e.Kind != tc.kind || e.Polarity != tc.polarity {
+			t.Errorf("%s: %+v", name, e)
+		}
+	}
+}
+
+// A measure that is not of the whole of something has no limit, so its level
+// is never read as near one or clear of it.
+func TestPartsHaveNoLimitOfTheirOwn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		namespace, metric string
+		labels            map[string]string
+		limited           bool
+	}{
+		"one state of the processor":     {OTelMetric, "system.cpu.utilization", map[string]string{"state": "user"}, false},
+		"one state of a process":         {OTelMetric, "process.cpu.utilization", map[string]string{"cpu.mode": "system"}, false},
+		"the processor idle":             {OTelMetric, "system.cpu.utilization", map[string]string{"state": "idle"}, true},
+		"the processor as a whole":       {OTelMetric, "system.cpu.utilization", nil, true},
+		"connections idle, which regrow": {PrometheusMetric, "hikaricp_connections_idle", nil, false},
+		"connections in use":             {PrometheusMetric, "hikaricp_connections_active", nil, true},
+	} {
+		e, ok := Metric(tc.namespace, tc.metric, Labels(tc.labels))
+		if limited := e.Bound != nil || e.LimitedBy != ""; !ok || limited != tc.limited {
 			t.Errorf("%s: %+v", name, e)
 		}
 	}
