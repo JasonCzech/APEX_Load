@@ -106,6 +106,7 @@ var runEvidenceKinds = map[string]runEvidence{
 	signatures.KindDeviceMemory:      {"the app's memory on the devices", runEvidenceDevices},
 	signatures.KindDeviceTemperature: {"the devices' battery temperature", runEvidenceDevices},
 	signatures.KindDeviceJank:        {"late frames on the devices", runEvidenceDevices},
+	signatures.KindDeviceHarness:     {"the time to reach the devices through their hub", runEvidenceDevices},
 }
 
 // guidanceKindLabel names a kind inside a sentence.

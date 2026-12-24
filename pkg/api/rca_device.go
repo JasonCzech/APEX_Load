@@ -15,8 +15,27 @@ import (
 // maxDeviceMetricsNamed bounds the metrics or labels a device limitation names.
 const maxDeviceMetricsNamed = 5
 
-// deviceCollector reads, in the single row pass, which actions each device ran
-// and which VUsers reported each device label. A step's row names the device
+// maxDeviceCells bounds the bucket sums one archive's device collector holds
+// (24 bytes each). A variable so tests can reach it.
+var maxDeviceCells = 1 << 19
+
+// deviceMeasured is a metric of a device label or a hub.
+type deviceMeasured struct {
+	of     string
+	metric int
+}
+
+// The metrics read from the steps' rows, by their place in rca.DeviceMetrics.
+var deviceUITime, deviceHubRTT, deviceCommandTime = deviceMetricIndex(rca.DeviceUITime), deviceMetricIndex(rca.DeviceHubRTT), deviceMetricIndex(rca.DeviceCommandTime)
+
+func deviceMetricIndex(name string) int {
+	return slices.IndexFunc(rca.DeviceMetrics, func(m rca.DeviceMetric) bool { return m.Name == name })
+}
+
+// deviceCollector reads, in the single row pass, which actions each device ran,
+// which VUsers reported each device label, and what the steps recorded of their
+// time: until the next screen showed, by device, and of the way to the devices,
+// by hub. A step's row names the device
 // only when samples or crash counts came with it, so a VUser's rows are taken
 // to be of the device it last named, and those before it named one of the
 // first.
@@ -32,15 +51,101 @@ type deviceCollector struct {
 	// anonymous that some named no VUser, so a label may have more than are
 	// counted.
 	unplaced, anonymous bool
+
+	rows  rcaRowWindows
+	cells map[deviceMeasured][]deviceCell
+	// hubs are the dependency nodes of the hubs measured.
+	hubs map[string]string
+	// size is how many cells are held, those of VUsers whose device is not
+	// known yet included, and cut how many times were left out for the bound.
+	size, cut int
 }
 
 type deviceVUser struct {
 	label   string
 	pending map[rca.GraphRun]bool
+	// screens are the UI times of the steps before the first that named the
+	// device.
+	screens []deviceCell
 }
 
-func newDeviceCollector() *deviceCollector {
-	return &deviceCollector{runs: map[rca.GraphRun]bool{}, vusers: map[timeAnatomyIdentity]*deviceVUser{}, labels: newMetricSLADeviceSessions(nil)}
+func newDeviceCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *deviceCollector {
+	return &deviceCollector{runs: map[rca.GraphRun]bool{}, vusers: map[timeAnatomyIdentity]*deviceVUser{}, labels: newMetricSLADeviceSessions(nil),
+		rows: newRCARowWindows(manifest, summaries), cells: map[deviceMeasured][]deviceCell{}, hubs: map[string]string{}}
+}
+
+// note adds a step's time to cells, within the bound.
+func (c *deviceCollector) note(cells []deviceCell, bucket int, ms float64) []deviceCell {
+	at, found := findDeviceCell(cells, bucket)
+	if !found && c.size >= maxDeviceCells {
+		c.cut++
+		return cells
+	}
+	if !found {
+		c.size++
+		cells = slices.Insert(cells, at, deviceCell{bucket: bucket})
+	}
+	cells[at].count++
+	cells[at].sum += ms
+	return cells
+}
+
+// timed reads what a step recorded of its time. A launch's command is the app
+// starting, so it says nothing of the way there; a launch's time is in the
+// summaries. A hub whose round trip could not be measured is recorded as 0.
+func (c *deviceCollector) timed(tx *TransactionEvent, vuser *deviceVUser) {
+	timing, _ := tx.ProtocolEvidence[deviceStepEvidenceKey].(map[string]any)
+	window := c.rows.index(tx)
+	if timing == nil || window < 0 {
+		return
+	}
+	bucket := int(c.rows.windows[window].start.Sub(c.rows.windows[0].start) / rca.DeviceMetrics[deviceUITime].Pool.Buckets[0])
+	if ms := deviceEvidenceNumber(timing, rca.DeviceUITime); ms != nil && *ms >= 0 && vuser != nil && tx.PropertyDimensions[protocol.DeviceTransitionDimension] == protocol.DeviceTransitionSingle {
+		if vuser.label == "" {
+			vuser.screens = c.note(vuser.screens, bucket, *ms)
+		} else {
+			key := deviceMeasured{vuser.label, deviceUITime}
+			c.cells[key] = c.note(c.cells[key], bucket, *ms)
+		}
+	}
+	hub := strings.TrimSpace(tx.DependencyTarget)
+	if _, launch := tx.ProtocolEvidence[deviceLaunchEvidenceKey]; launch || hub == "" {
+		return
+	}
+	for _, metric := range []int{deviceHubRTT, deviceCommandTime} {
+		if ms := deviceEvidenceNumber(timing, rca.DeviceMetrics[metric].Name); ms != nil && *ms > 0 {
+			key := deviceMeasured{hub, metric}
+			c.cells[key] = c.note(c.cells[key], bucket, *ms)
+			c.hubs[hub] = rca.DependencyNodeID(rca.DependencyLabel(tx.DependencyType, tx.DependencyTarget))
+		}
+	}
+}
+
+// name gives a VUser its device, and that what came before it was named.
+func (c *deviceCollector) name(vuser *deviceVUser, label string) {
+	vuser.label = label
+	for run := range vuser.pending {
+		run.Device = label
+		c.ran(run)
+	}
+	c.held -= len(vuser.pending)
+	clear(vuser.pending)
+	if len(vuser.screens) == 0 {
+		return
+	}
+	key := deviceMeasured{label, deviceUITime}
+	cells := c.cells[key]
+	for _, cell := range vuser.screens {
+		at, found := findDeviceCell(cells, cell.bucket)
+		if !found {
+			cells = slices.Insert(cells, at, deviceCell{bucket: cell.bucket})
+		} else {
+			c.size--
+		}
+		cells[at].count += cell.count
+		cells[at].sum += cell.sum
+	}
+	c.cells[key], vuser.screens = cells, nil
 }
 
 func (c *deviceCollector) add(tx *TransactionEvent) {
@@ -50,7 +155,11 @@ func (c *deviceCollector) add(tx *TransactionEvent) {
 		return
 	}
 	identity, quality := timeAnatomyIdentityOf(tx.Group, tx.VUserID, tx.VUserLifetime)
+	action := tx.ActionName != "" && eventPopulation(tx.Population, tx.BusinessTransaction, tx.DependencyType) == "action"
 	if quality == timeAnatomyIdentityNone {
+		if action {
+			c.timed(tx, nil)
+		}
 		c.unplaced, c.anonymous = c.unplaced || observed, c.anonymous || observed
 		return
 	}
@@ -60,6 +169,9 @@ func (c *deviceCollector) add(tx *TransactionEvent) {
 			return
 		}
 		if len(c.vusers) >= maxDeviceSessionAttempts {
+			if action {
+				c.timed(tx, nil)
+			}
 			c.unplaced, c.anonymous = true, true
 			return
 		}
@@ -67,18 +179,13 @@ func (c *deviceCollector) add(tx *TransactionEvent) {
 		c.vusers[identity] = vuser
 	}
 	if device != nil && strings.TrimSpace(device.DeviceLabel) != "" {
-		vuser.label = protocol.DeviceSummaryLabel(device.DeviceLabel)
+		c.name(vuser, protocol.DeviceSummaryLabel(device.DeviceLabel))
 		c.labels.noteLabel(vuser.label, deviceSessionKey{group: tx.Group, vuser: tx.VUserID})
-		for run := range vuser.pending {
-			run.Device = vuser.label
-			c.ran(run)
-		}
-		c.held -= len(vuser.pending)
-		clear(vuser.pending)
 	}
-	if tx.ActionName == "" || eventPopulation(tx.Population, tx.BusinessTransaction, tx.DependencyType) != "action" {
+	if !action {
 		return
 	}
+	c.timed(tx, vuser)
 	run := rca.GraphRun{Transaction: tx.SourceTransaction, Action: tx.ActionName, Device: vuser.label}
 	switch {
 	case run.Device != "":
@@ -125,6 +232,11 @@ type deviceCell struct {
 	sum    float64
 }
 
+// findDeviceCell is where a bucket's cell is, or goes.
+func findDeviceCell(cells []deviceCell, bucket int) (at int, found bool) {
+	return slices.BinarySearchFunc(cells, bucket, func(c deviceCell, b int) int { return cmp.Compare(c.bucket, b) })
+}
+
 // deviceCells joins cells of adjacent buckets, every wide of them.
 func deviceCells(cells []deviceCell, wide int) []deviceCell {
 	var out []deviceCell
@@ -157,21 +269,23 @@ func medianDeviceSamples(cells []deviceCell) int64 {
 // addDeviceMetricSeries adds, per device label, what its observer sampled of
 // the app's CPU share, memory and frames and the battery's temperature: the
 // average of each bucket's samples, weighted by how many there were, on the
-// narrowest buckets whose median holds rca.DeviceBucketSamples. Samples are
+// narrowest buckets whose median holds enough (rca.DevicePool). Samples are
 // archived with the step after them, so a value can be late by one step but
 // never early. No growth is claimed of a label several sessions reported, and
 // labels that stand for no single device are left out.
+//
+// The times its launches and steps took are symptoms, and the time to reach the
+// devices through each hub a cause. That is the hub's round trip where steps
+// recorded it. Elsewhere the time of the steps' commands stands in for it, which
+// is detail beside a round trip: what it has over it, the device or the app
+// took.
 func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, devices *deviceCollector) []rca.Limitation {
 	windows := archiveIntervalWindows(summaries)
 	if reader == nil || len(windows) == 0 {
 		return nil
 	}
-	narrowest, origin := rca.DeviceBuckets[0], windows[0].start
-	type measured struct {
-		label  string
-		metric int
-	}
-	cells := map[measured][]deviceCell{}
+	origin := windows[0].start
+	cells := map[deviceMeasured][]deviceCell{}
 	folded := map[string]bool{}
 	widths := make([]time.Duration, 0, len(windows))
 	for _, w := range windows {
@@ -180,7 +294,6 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 		if summary == nil {
 			continue
 		}
-		bucket := int(w.start.Sub(origin) / narrowest)
 		for label, device := range summary.Devices {
 			if device == nil {
 				continue
@@ -194,7 +307,7 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 					folded[label] = true
 					continue
 				}
-				key := measured{label, i}
+				key, bucket := deviceMeasured{label, i}, int(w.start.Sub(origin)/m.Pool.Buckets[0])
 				of := cells[key]
 				if n := len(of); n == 0 || of[n-1].bucket != bucket {
 					of = append(of, deviceCell{bucket: bucket})
@@ -212,32 +325,70 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 	if manifest != nil && manifest.IntervalSummariesFile != "" {
 		file = manifest.IntervalSummariesFile
 	}
-	var sparse, shared []string
-	for _, key := range slices.SortedFunc(maps.Keys(cells), func(a, b measured) int {
-		return cmp.Or(cmp.Compare(a.label, b.label), cmp.Compare(a.metric, b.metric))
+	var out []rca.Limitation
+	rowsFile := "transactions.jsonl"
+	if manifest != nil && manifest.TransactionsFile != "" {
+		rowsFile = manifest.TransactionsFile
+	}
+	if devices != nil {
+		var cut int
+		cells, cut = devices.withTimes(cells)
+		if cut > 0 {
+			out = append(out, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the time until their screens showed was judged for the %d devices that ran the most steps, and not for %d more", rca.MaxDeviceTimeLabels, cut)})
+		}
+		if devices.cut > 0 {
+			out = append(out, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("%d device step times were left out, to stay within the collector's memory bound", devices.cut)})
+		}
+	}
+	var sparse, launches, shared, unmeasured []string
+	trips := map[string]bool{}
+	for _, key := range slices.SortedFunc(maps.Keys(cells), func(a, b deviceMeasured) int {
+		return cmp.Or(cmp.Compare(a.of, b.of), cmp.Compare(a.metric, b.metric))
 	}) {
 		m := rca.DeviceMetrics[key.metric]
-		if m.FromStart && !devices.oneSession(key.label) {
-			shared = append(shared, key.label)
+		if m.FromStart && !devices.oneSession(key.of) {
+			shared = append(shared, key.of)
 			continue
 		}
 		var bucket time.Duration
 		var points []deviceCell
-		for _, candidate := range rca.DeviceBuckets {
+		for _, candidate := range m.Pool.Buckets {
 			if candidate < width {
 				continue
 			}
-			if joined := deviceCells(cells[key], int(candidate/narrowest)); medianDeviceSamples(joined) >= rca.DeviceBucketSamples {
+			if joined := deviceCells(cells[key], int(candidate/m.Pool.Buckets[0])); medianDeviceSamples(joined) >= m.Pool.Samples {
 				bucket, points = candidate, joined
 				break
 			}
 		}
 		if len(points) == 0 {
-			sparse = append(sparse, m.Name+" of "+key.label)
+			if name := m.Name + " of " + key.of; m.Kind == "" && key.metric != deviceUITime {
+				launches = append(launches, name)
+			} else {
+				sparse = append(sparse, name)
+			}
 			continue
 		}
-		template := &rca.Series{ID: rca.SeriesDevice + "/" + key.label + "/" + m.Name, Kind: rca.SeriesDeviceMetric, Role: rca.RoleCause, Measures: m.Kind, Unit: m.Unit,
-			Observation: rca.ObservationInterval, Bucket: bucket, Evidence: rca.EvidenceRef{Kind: "interval", Locator: file + "#device=" + key.label}}
+		template := &rca.Series{ID: m.SeriesID(key.of), Kind: rca.SeriesDeviceMetric, Role: rca.RoleCause, Measures: m.Kind, Unit: m.Unit,
+			Observation: rca.ObservationInterval, Bucket: bucket, Evidence: rca.EvidenceRef{Kind: "interval", Locator: file + "#device=" + key.of}}
+		if m.Kind == "" {
+			template.Kind, template.Role = rca.SeriesLatency, rca.RoleSymptom
+		}
+		if key.metric == deviceUITime {
+			template.Evidence = rca.EvidenceRef{Kind: "archive_row", Locator: rowsFile + "#device=" + key.of}
+		}
+		if m.Harness {
+			template.Nodes = []string{devices.hubs[key.of]}
+			template.Evidence = rca.EvidenceRef{Kind: "archive_row", Locator: rowsFile + "#hub=" + key.of}
+			switch {
+			case key.metric == deviceHubRTT:
+				trips[key.of] = true
+			case trips[key.of]:
+				template.Role = rca.RoleDetail
+			default:
+				unmeasured = append(unmeasured, key.of)
+			}
+		}
 		at := points[0].bucket
 		for _, p := range points {
 			for ; at < p.bucket; at++ {
@@ -247,10 +398,15 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 			at++
 		}
 	}
-	var out []rca.Limitation
-	if len(sparse) > 0 {
-		widest := rca.DeviceBuckets[len(rca.DeviceBuckets)-1]
-		out = append(out, rca.Limitation{Code: rca.LimitationDeviceMetricSparse, Detail: fmt.Sprintf("%d device metrics were not judged: their buckets, even of %s, mostly held fewer than %d samples (%s)", len(sparse), widest, rca.DeviceBucketSamples, namedSome(sparse))})
+	few := func(code, what string, names []string, pool rca.DevicePool, of string) {
+		if len(names) > 0 {
+			out = append(out, rca.Limitation{Code: code, Detail: fmt.Sprintf("%d %s were not judged: their buckets, even of %s, mostly held fewer than %d %s (%s)", len(names), what, pool.Buckets[len(pool.Buckets)-1], pool.Samples, of, namedSome(names))})
+		}
+	}
+	few(rca.LimitationDeviceMetricSparse, "device metrics", sparse, rca.DeviceMetrics[deviceUITime].Pool, "samples")
+	few(rca.LimitationDeviceLaunchSparse, "devices' launch times", launches, rca.DeviceMetrics[deviceMetricIndex(protocol.DeviceMetricLaunchColdMs)].Pool, "launches")
+	if len(unmeasured) > 0 {
+		out = append(out, rca.Limitation{Code: rca.LimitationDeviceHubRTTUnavailable, Detail: fmt.Sprintf("the round trip to %d device hubs was not measured often enough to judge, so the time of the steps' commands, which holds what the devices took too, stands in for it: only steps timed until their screen was ready, with the hub correction on, record it (%s)", len(unmeasured), namedSome(unmeasured))})
 	}
 	if len(shared) > 0 {
 		out = append(out, rca.Limitation{Code: rca.LimitationDeviceLabelShared, Detail: fmt.Sprintf("%d device labels were not checked for memory growth: several VUsers reported each, or the rows do not say how many did, so its samples may be of several apps (%s)", len(shared), namedSome(shared))})
@@ -259,6 +415,31 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 		out = append(out, rca.Limitation{Code: rca.LimitationDeviceLabelsFolded, Detail: fmt.Sprintf("samples of devices without a label, or past the %d labels an interval keeps, were not judged: they are of no single device", protocol.MaxDeviceSummaryLabels)})
 	}
 	return out
+}
+
+// withTimes adds the times read from the steps' rows to cells, those of the
+// screens for the devices that ran the most steps, and says of how many more
+// they were left out.
+func (c *deviceCollector) withTimes(cells map[deviceMeasured][]deviceCell) (map[deviceMeasured][]deviceCell, int) {
+	steps := map[string]int64{}
+	for key, of := range c.cells {
+		if key.metric != deviceUITime {
+			cells[key] = of
+			continue
+		}
+		for _, cell := range of {
+			steps[key.of] += cell.count
+		}
+	}
+	busiest := slices.SortedFunc(maps.Keys(steps), func(a, b string) int {
+		return cmp.Or(cmp.Compare(steps[b], steps[a]), cmp.Compare(a, b))
+	})
+	kept := min(len(busiest), rca.MaxDeviceTimeLabels)
+	for _, label := range busiest[:kept] {
+		key := deviceMeasured{label, deviceUITime}
+		cells[key] = c.cells[key]
+	}
+	return cells, len(busiest) - kept
 }
 
 func namedSome(names []string) string {

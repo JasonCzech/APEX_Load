@@ -11,9 +11,13 @@ import (
 )
 
 // SeriesDeviceMetric is what a mobile device's observer sampled of the app or
-// the device: device/<label>/<metric>. Each value is the average of a bucket's
+// the device, device/<label>/<metric>, or what its steps recorded of the way to
+// it, device_harness/<hub>/<metric>. Each value is the average of a bucket's
 // samples and its Count how many there were.
-const SeriesDeviceMetric = "device_metric"
+const (
+	SeriesDeviceMetric  = "device_metric"
+	SeriesDeviceHarness = "device_harness"
+)
 
 const (
 	// NodeDevice is a device by its label, and EdgeRunsOn links an action to
@@ -37,20 +41,46 @@ const (
 	LimitationDeviceLabelShared = "device_label_shared"
 	// LimitationDeviceLabelsFolded: samples no single device is named for.
 	LimitationDeviceLabelsFolded = "device_labels_folded"
+	// LimitationDeviceHubRTTUnavailable: no step recorded a hub's round trip, so
+	// its commands' time stands in for it.
+	LimitationDeviceHubRTTUnavailable = "device_hub_rtt_unavailable"
+	// LimitationDeviceLaunchSparse: a device launched the app too rarely.
+	LimitationDeviceLaunchSparse = "device_launch_sparse"
 )
 
-// DeviceBuckets are the widths a device metric's buckets may have, and
-// DeviceBucketSamples how many samples the median bucket must hold: the
-// narrowest that does is used.
-var DeviceBuckets = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute}
+// MaxDeviceTimeLabels bounds the devices whose screen times are judged: those
+// that ran the most steps.
+const MaxDeviceTimeLabels = 64
 
-const DeviceBucketSamples = 3
+// DevicePool is how a metric's samples are pooled: into the narrowest of
+// Buckets, multiples of the first of DeviceMetrics', whose median holds
+// Samples.
+type DevicePool struct {
+	Buckets []time.Duration
+	Samples int64
+}
+
+var (
+	deviceSamplePool = DevicePool{[]time.Duration{30 * time.Second, time.Minute, 2 * time.Minute}, 3}
+	// An app is launched far more rarely than it is sampled.
+	deviceLaunchPool = DevicePool{[]time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute}, 5}
+)
+
+// The device metrics that whoever reads the evidence takes from the steps' rows.
+const (
+	DeviceUITime      = "ui_ms"
+	DeviceHubRTT      = "hub_rtt_ms"
+	DeviceCommandTime = "command_ms"
+)
 
 // DeviceMetric is a metric that may be a cause, and how high it must be held
 // for that: at least Level, and at least Rise, and Share of it, above what it
-// was before.
+// was before. One without a Kind is a time the device's user waited, a symptom.
 type DeviceMetric struct {
 	Name, Unit, Kind string
+	Pool             DevicePool
+	// Harness says it is of the way to the devices, by hub, and not of one.
+	Harness bool
 	// Level is an absolute value, 0 for none.
 	Level float64
 	// Rise is in the metric's unit, and Share a part of what it was before.
@@ -61,28 +91,49 @@ type DeviceMetric struct {
 }
 
 // DeviceMetrics are those metrics with their starting values. cpu_pct is the
-// app's share of the whole device, not how busy the device was.
+// app's share of the whole device, not how busy the device was. Cold and warm
+// launches are measured apart, and ui_ms is of the steps that led to one screen.
+// Where hub_rtt_ms is known it was taken out of these times already.
 var DeviceMetrics = []DeviceMetric{
-	{Name: "cpu_pct", Unit: "%", Kind: signatures.KindDeviceCPU, Level: 70},
-	{Name: "mem_pss_mb", Unit: "MiB", Kind: signatures.KindDeviceMemory, Rise: 100, Share: 0.2, FromStart: true},
-	{Name: "battery_temp_c", Unit: "°C", Kind: signatures.KindDeviceTemperature, Level: 40, Rise: 3},
-	{Name: "janky_frames_pct", Unit: "%", Kind: signatures.KindDeviceJank, Rise: 10},
-	{Name: "frame_p90_ms", Unit: "ms", Kind: signatures.KindDeviceJank, Level: 32},
+	{Name: "cpu_pct", Unit: "%", Kind: signatures.KindDeviceCPU, Pool: deviceSamplePool, Level: 70},
+	{Name: "mem_pss_mb", Unit: "MiB", Kind: signatures.KindDeviceMemory, Pool: deviceSamplePool, Rise: 100, Share: 0.2, FromStart: true},
+	{Name: "battery_temp_c", Unit: "°C", Kind: signatures.KindDeviceTemperature, Pool: deviceSamplePool, Level: 40, Rise: 3},
+	{Name: "janky_frames_pct", Unit: "%", Kind: signatures.KindDeviceJank, Pool: deviceSamplePool, Rise: 10},
+	{Name: "frame_p90_ms", Unit: "ms", Kind: signatures.KindDeviceJank, Pool: deviceSamplePool, Level: 32},
+	{Name: "launch_cold_ms", Unit: "ms", Pool: deviceLaunchPool},
+	{Name: "launch_warm_ms", Unit: "ms", Pool: deviceLaunchPool},
+	{Name: DeviceUITime, Unit: "ms", Pool: deviceSamplePool},
+	{Name: DeviceHubRTT, Unit: "ms", Kind: signatures.KindDeviceHarness, Pool: deviceSamplePool, Harness: true, Rise: 50, Share: 0.2},
+	{Name: DeviceCommandTime, Unit: "ms", Kind: signatures.KindDeviceHarness, Pool: deviceSamplePool, Harness: true, Rise: 50, Share: 0.2},
+}
+
+// SeriesID is the metric's series of a device, or of a hub.
+func (m DeviceMetric) SeriesID(of string) string {
+	if m.Harness {
+		return SeriesDeviceHarness + "/" + of + "/" + m.Name
+	}
+	return SeriesDevice + "/" + of + "/" + m.Name
 }
 
 // deviceMetricOf splits a device metric series' ID; ok is false for any other
 // series, a device's crash counts included.
-func deviceMetricOf(id string) (label string, metric DeviceMetric, ok bool) {
-	name, ok := strings.CutPrefix(id, SeriesDevice+"/")
-	at := strings.LastIndex(name, "/")
-	if !ok || at < 0 {
+func deviceMetricOf(id string) (of string, metric DeviceMetric, ok bool) {
+	first, last := strings.Index(id, "/"), strings.LastIndex(id, "/")
+	if first < 0 || first == last {
 		return "", DeviceMetric{}, false
 	}
-	i := slices.IndexFunc(DeviceMetrics, func(m DeviceMetric) bool { return m.Name == name[at+1:] })
+	of = id[first+1 : last]
+	i := slices.IndexFunc(DeviceMetrics, func(m DeviceMetric) bool { return m.SeriesID(of) == id })
 	if i < 0 {
 		return "", DeviceMetric{}, false
 	}
-	return name[:at], DeviceMetrics[i], true
+	return of, DeviceMetrics[i], true
+}
+
+// DeviceSeries reports whether a series is of a device metric.
+func DeviceSeries(id string) bool {
+	_, _, ok := deviceMetricOf(id)
+	return ok
 }
 
 // bar is the level a change of the metric must hold to be a cause.
@@ -112,8 +163,9 @@ func (m DeviceMetric) amount(value float64) string {
 // passed only after the symptom began follows it. A rise that never held the
 // bar in the symptom's time, or was over before the symptom, is slight. One
 // that already held it before windowStart was no news when the symptom began.
-// devices are how many ran what the symptom is about.
-func deviceFit(a, symptom Anomaly, s Series, devices int, windowStart time.Time, params Params) (dependencyFit, Anomaly) {
+// devices are how many ran what the symptom, of a kind, is about, and screens
+// how their own times moved.
+func deviceFit(a, symptom Anomaly, s Series, kind string, devices int, screens signatures.Availability, windowStart time.Time, params Params) (dependencyFit, Anomaly) {
 	label, m, ok := deviceMetricOf(s.ID)
 	if !ok {
 		return dependencyFit{ceiling: ConfidenceLow, reason: s.ID + " has no level to compare it with"}, a
@@ -141,10 +193,39 @@ func deviceFit(a, symptom Anomaly, s Series, devices int, windowStart time.Time,
 		fit = fit.capped(ConfidenceLow, fmt.Sprintf("%s had held that level for %s before the symptom began, so it does not say why it began then", name, symptom.Onset.Sub(a.Onset).Round(time.Second)))
 	case m.Kind == signatures.KindDeviceJank && onsetOrder(a, symptom) == signatures.Unordered:
 		fit = fit.capped(ConfidenceLow, name+" rose at the same time as the symptom, so it may be its effect")
+	case m.Harness:
+		if ceiling, reason := harnessCeiling(m.Name == DeviceHubRTT, screens); ceiling != ConfidenceHigh {
+			fit = fit.capped(ceiling, reason)
+		}
+		if kind == signatures.KindLatency && a.Effect*DependencyAssumedCalls < symptom.Effect*DependencyMaterialShare {
+			fit = fit.capped(ConfidenceLow, fmt.Sprintf("%s rose by %s against the symptom's %s, too little to explain it unless it was waited for many times", name, millis(a.Effect), millis(symptom.Effect)))
+		}
 	case devices > 1:
 		fit = fit.capped(ConfidenceMedium, deviceUnknown(devices))
 	}
 	return fit, a
+}
+
+// harnessCeiling is how sure a slower way to the devices may be the cause, by
+// whether the round trip itself was measured or only the commands' time, which
+// holds the device's work too, and by how the time the devices took to show
+// their screens moved. Steps that were timed no further than their command say
+// nothing of that.
+func harnessCeiling(roundTrip bool, screens signatures.Availability) (ceiling, reason string) {
+	flat := screens.Any && !screens.Up && !screens.Unjudged
+	switch {
+	case screens.Up && roundTrip:
+		return ConfidenceLow, "the devices took longer to show their screens too, and the round trip to their hub is not part of that time"
+	case screens.Up:
+		return ConfidenceLow, "the devices took longer to show their screens too, and no round trip to their hub was measured to tell the two apart"
+	case flat && roundTrip:
+		return ConfidenceHigh, ""
+	case flat:
+		return ConfidenceMedium, "the time of the commands holds what the devices took to carry them out, and no round trip to their hub was measured"
+	case roundTrip:
+		return ConfidenceMedium, "nothing shows whether the devices took longer to show their screens as well"
+	}
+	return ConfidenceLow, "neither the round trip to the devices' hub nor the time their screens took was measured, and the time of the commands may be the app's"
 }
 
 func deviceUnknown(devices int) string {
@@ -196,10 +277,17 @@ func (m *callMembership) devicesOf(transaction, action string) []string {
 }
 
 // excludesDevice reports whether evidence is of a device known to have run
-// none of what the symptom is about: every device row was placed, and this
-// device's were of something else.
+// none of what the symptom is about: the symptom is another device's, or every
+// device row was placed, and this device's were of something else. The same
+// holds of a hub that no call of the symptom went to.
 func (w symptomWalk) excludesDevice(s Series, connected bool) bool {
 	m := w.graph.calls
+	if !connected && strings.HasPrefix(s.ID, SeriesDeviceHarness+"/") {
+		return len(w.dependencies) > 0 && !w.placementUnknown()
+	}
+	if !connected && strings.HasPrefix(s.ID, SeriesDevice+"/") && slices.ContainsFunc(w.start, func(id string) bool { return strings.HasPrefix(id, NodeDevice+":") }) {
+		return true
+	}
 	if connected || m == nil || m.devicesIncomplete || !strings.HasPrefix(s.ID, SeriesDevice+"/") {
 		return false
 	}
@@ -234,6 +322,5 @@ func deviceBeside(s Series, series []Series, moved map[string]signatures.Availab
 
 // deviceEvents reports whether a series is of a device's crashes.
 func deviceEvents(id string) bool {
-	_, _, sampled := deviceMetricOf(id)
-	return strings.HasPrefix(id, SeriesDevice+"/") && !sampled
+	return strings.HasPrefix(id, SeriesDevice+"/") && !DeviceSeries(id)
 }

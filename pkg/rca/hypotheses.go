@@ -625,6 +625,22 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				bursts[a.Series] = a
 			}
 		}
+		movementOf := func(s Series) signatures.Availability {
+			state := movement(bySeries[s.ID], s, symptom, windowStart, loadGroup)
+			// A movement dropped anywhere in the look-back leaves "stayed
+			// flat" unproven, as does a window not judged through.
+			state.Unjudged = judged.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) ||
+				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged)
+			return state
+		}
+		// screens is how the devices' own times moved, which the time to reach
+		// them is told apart by.
+		var screens signatures.Availability
+		for _, s := range series {
+			if s.role() == RoleSymptom && DeviceSeries(s.ID) && walker.connected(seriesNodes(s), reached) {
+				addMovement(&screens, movementOf(s))
+			}
+		}
 		for _, s := range series {
 			evidence := measures(s)
 			if evidence == "" || !deviceEvidence(s, evidence) || s.role() != RoleCause || !judged.Judged(symptom.Scope, s.ID) {
@@ -667,11 +683,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				level.flat(held[evidence].of(connected), symptomGroup, connected, named.of(s), unknown)
 			}
-			state := movement(bySeries[s.ID], s, symptom, windowStart, loadGroup)
-			// A movement dropped anywhere in the look-back leaves "stayed
-			// flat" unproven, as does a window not judged through.
-			state.Unjudged = judged.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) ||
-				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged)
+			state := movementOf(s)
 			state.Any, state.Counted = true, evidence == signatures.KindDBWait && !timed(s)
 			moved[s.ID] = state
 			addMovement(&group[1], state)
@@ -798,7 +810,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				a, fits[a.ID] = dated, fit
 			}
 			if strained {
-				fit, dated := deviceFit(a, symptom, s, devices, windowStart, tuned)
+				fit, dated := deviceFit(a, symptom, s, kind, devices, screens, windowStart, tuned)
 				if fit.slight {
 					if available := ctx.Available[evidence]; len(available.Slight) < maxSlightGenerators {
 						available.Slight = append(available.Slight, fit.reason)
@@ -1202,6 +1214,8 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		if connected {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence is connected to the symptom through the run's graph")
 		} else if !slices.ContainsFunc(r.Supporting, func(o signatures.Observation) bool { return !callEvidence(o.Series, o.Kind) }) {
+			h.ConfidenceReasons = append(h.ConfidenceReasons, walk.unconnectedReason())
+		} else if sig.Name == signatures.DeviceHarnessLatency.Name {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, walk.unconnectedReason())
 		} else if signatures.AboutDevice(sig.Name) {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonDeviceUnplaced)

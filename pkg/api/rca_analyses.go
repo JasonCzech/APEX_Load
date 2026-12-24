@@ -113,7 +113,9 @@ const (
 // its mean time in each phase as detail.
 // archive.17: what a run's mobile devices sampled of the app's CPU share, memory
 // and frames and of the battery's temperature becomes a series per device, and
-// the rows say which actions each device ran.
+// the rows say which actions each device ran. How long its launches took and its
+// steps until their screen showed are symptoms, and the time to reach the
+// devices through their hub a cause.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1620,7 +1622,7 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 			details++
 		case series.Kind == rca.SeriesDevice:
 			devices++
-		case series.Kind == rca.SeriesDeviceMetric:
+		case rca.DeviceSeries(series.ID):
 			sampled++
 		case strings.HasPrefix(series.ID, rca.SeriesGenerator+"/"):
 			generators++

@@ -1727,7 +1727,11 @@ unanswered, which device SLAs read).
   name **App crash on device** as a hypothesis when crashes happened in the
   failures' window, and **App CPU pressure on device**, **App memory growth
   on device**, **Hot device** or **Late frames on device** when a device's
-  samples rose before its steps slowed or failed. The levels these are judged
+  samples rose before its steps slowed or failed. It also treats slower app
+  launches and screens as symptoms of their own, and names **Slow device hub**
+  when the time to reach the devices grew and the app's screens did not. Keep
+  the hub correction on for that: without it the hub's round trip is not
+  recorded and the analysis is less sure. The levels these are judged
   by are starting values that no physical devices have confirmed yet.
 - **Device logs.** Turn on Protocol behavior & session › **Keep the device
   log** (`config.appium.evidence.device_log`, off by default) to keep each

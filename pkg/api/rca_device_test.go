@@ -37,7 +37,7 @@ func deviceRow(vuser int, transaction, action, label string) *TransactionEvent {
 }
 
 func TestRCADeviceMetricBuckets(t *testing.T) {
-	devices := newDeviceCollector()
+	devices := newDeviceCollector(&RunArchiveManifest{}, nil)
 	devices.add(deviceRow(1, "", "Open search", "Pixel 8"))
 	devices.add(deviceRow(2, "", "Open search", "Galaxy S24"))
 	devices.add(deviceRow(3, "", "Open search", "Galaxy S24"))
@@ -94,7 +94,7 @@ func TestRCADeviceMetricBuckets(t *testing.T) {
 }
 
 func TestRCADeviceRuns(t *testing.T) {
-	c := newDeviceCollector()
+	c := newDeviceCollector(&RunArchiveManifest{}, nil)
 	// An HTTP run's rows are not looked at.
 	c.add(&TransactionEvent{Group: "shop", VUserID: 9, ActionName: "GET /cart", Population: "action", DependencyType: "http"})
 	if len(c.vusers) != 0 {
@@ -174,5 +174,185 @@ func TestRCADevicePressureFromTheArchive(t *testing.T) {
 	}
 	if !slices.ContainsFunc(assessment.Coverage, func(c rca.Coverage) bool { return strings.Contains(c.Detail, "3 device metric series") }) {
 		t.Fatalf("%+v", assessment.Coverage)
+	}
+}
+
+// stepTimed is a device step's row with what it recorded of its time; a
+// negative time was not recorded.
+func stepTimed(tx *TransactionEvent, ui, trip, command float64) *TransactionEvent {
+	timing := map[string]any{"settle": "none", rca.DeviceCommandTime: command}
+	if ui >= 0 {
+		timing["settle"], timing[rca.DeviceUITime] = "stable", ui
+		tx.PropertyDimensions = map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}
+	}
+	if trip >= 0 {
+		timing[rca.DeviceHubRTT] = trip
+	}
+	tx.DependencyTarget, tx.ProtocolEvidence = "hub.lab.local:4444", map[string]any{deviceStepEvidenceKey: timing}
+	return tx
+}
+
+func TestRCADeviceStepTimes(t *testing.T) {
+	summaries := deviceTestSummaries(120, func(int, *protocol.DeviceSummary) {})
+	at := func(i int, row *TransactionEvent) *TransactionEvent {
+		row.Timestamp = exemplarFixtureStart.Add(time.Duration(i)*10*time.Second + time.Second)
+		return row
+	}
+	c := newDeviceCollector(&RunArchiveManifest{}, summaries)
+	for i := range 120 {
+		// The device is named only once the run is half over.
+		label := ""
+		if i > 60 {
+			label = "Pixel 8"
+		}
+		c.add(at(i, stepTimed(deviceRow(1, "", "Open search", label), 400, 20, 100)))
+		// A step that was timed no further than its command, one of several
+		// transitions, a launch, and a hub that did not answer.
+		c.add(at(i, stepTimed(deviceRow(1, "", "Type", label), -1, -1, 100)))
+		several := stepTimed(deviceRow(1, "", "Both", label), 9000, 20, 100)
+		several.PropertyDimensions[protocol.DeviceTransitionDimension] = protocol.DeviceTransitionMultiple
+		c.add(at(i, several))
+		launch := stepTimed(deviceRow(1, "", "Launch", label), 9000, 900, 9000)
+		launch.PropertyDimensions, launch.ProtocolEvidence[deviceLaunchEvidenceKey] = nil, map[string]any{"mode": "cold"}
+		c.add(at(i, launch))
+		unanswered := stepTimed(deviceRow(1, "", "Tap", label), -1, 0, 100)
+		unanswered.DependencyTarget = "other.lab.local"
+		c.add(at(i, unanswered))
+	}
+	reader := newRCASeriesReader(-1, 0)
+	limitations := addDeviceMetricSeries(reader, nil, summaries, c)
+	got := map[string]rca.Series{}
+	for _, s := range reader.list() {
+		got[s.ID] = s
+	}
+	for id, want := range map[string]struct {
+		role, node string
+		value      float64
+	}{
+		"device/Pixel 8/ui_ms":                         {rca.RoleSymptom, "", 400},
+		"device_harness/hub.lab.local:4444/hub_rtt_ms": {rca.RoleCause, "dependency:appium:hub.lab.local:4444", 20},
+		"device_harness/hub.lab.local:4444/command_ms": {rca.RoleDetail, "dependency:appium:hub.lab.local:4444", 100},
+		"device_harness/other.lab.local/command_ms":    {rca.RoleCause, "dependency:appium:other.lab.local", 100},
+	} {
+		s, ok := got[id]
+		if !ok || s.Role != want.role || strings.Join(s.Nodes, ",") != want.node || len(s.Points) != 40 || s.Points[0].Value != want.value || s.Points[39].Value != want.value {
+			t.Fatalf("%s: %+v", id, s)
+		}
+		delete(got, id)
+	}
+	if len(got) != 0 || len(limitations) != 1 || limitations[0].Code != rca.LimitationDeviceHubRTTUnavailable || !strings.Contains(limitations[0].Detail, "(other.lab.local)") {
+		t.Fatalf("%+v, %+v", got, limitations)
+	}
+	// Past the bound, times are left out and counted.
+	defer func(n int) { maxDeviceCells = n }(maxDeviceCells)
+	maxDeviceCells = 2
+	c = newDeviceCollector(&RunArchiveManifest{}, summaries)
+	for i := range 12 {
+		c.add(at(i, stepTimed(deviceRow(1, "", "Type", "Pixel 8"), -1, -1, 100)))
+	}
+	if c.size != 2 || c.cut != 6 {
+		t.Fatalf("%d cells, %d cut", c.size, c.cut)
+	}
+}
+
+func TestRCADeviceLaunches(t *testing.T) {
+	for name, tc := range map[string]struct {
+		every   int
+		bucket  time.Duration
+		because string
+	}{
+		"often enough for 2 minutes": {2, 2 * time.Minute, ""},
+		"for 8 minutes":              {8, 8 * time.Minute, ""},
+		"too rarely":                 {15, 0, rca.LimitationDeviceLaunchSparse},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader := newRCASeriesReader(-1, 0)
+			limitations := addDeviceMetricSeries(reader, nil, deviceTestSummaries(240, func(i int, device *protocol.DeviceSummary) {
+				if i%tc.every == 0 {
+					// Cold and warm launches are never in one series.
+					device.AddMeasures("Pixel 8", "", []protocol.DeviceSample{{At: exemplarFixtureStart, Values: map[string]float64{protocol.DeviceMetricLaunchColdMs: 1500}}, {At: exemplarFixtureStart, Values: map[string]float64{protocol.DeviceMetricLaunchWarmMs: 300}}})
+				}
+			}), nil)
+			if codes := limitationCodes(limitations); !strings.Contains(codes, tc.because) || tc.because == "" && codes != "" {
+				t.Fatalf("%q", codes)
+			}
+			series := reader.list()
+			if tc.bucket == 0 {
+				if len(series) != 0 {
+					t.Fatalf("%+v", series)
+				}
+				return
+			}
+			if len(series) != 2 || series[0].ID != "device/Pixel 8/launch_cold_ms" || series[0].Points[0].Value != 1500 || series[1].Points[0].Value != 300 || series[0].Bucket != tc.bucket || series[0].Role != rca.RoleSymptom || series[0].Kind != rca.SeriesLatency {
+				t.Fatalf("%+v", series)
+			}
+		})
+	}
+}
+
+// A run on one device: "Type" is timed as its command, and "Open search" until
+// its screen showed. A slower hub names the hub, and never the app; a slower
+// backend, with the hub as quick as before, never names it.
+func TestRCADeviceHubFromTheArchive(t *testing.T) {
+	for name, tc := range map[string]struct {
+		slowHub, corrected bool
+		// confidence is "" for no hypothesis.
+		confidence string
+	}{
+		"slow hub":                              {true, true, rca.ConfidenceMedium},
+		"slow hub, its round trip not measured": {true, false, rca.ConfidenceLow},
+		"slow backend":                          {false, true, ""},
+		"slow backend, no round trip measured":  {false, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, store := baselineTestServer(t)
+			id := "rca-device-hub"
+			record := exemplarArchiveFixture(t, server, store, id, func(i int, tx *TransactionEvent) {
+				at := time.Duration(i) * 5 * time.Second
+				ui, trip, command := 400+float64(i%7), 20+float64(i%3), 120+float64(i%5)
+				if at >= 20*time.Minute && !tc.slowHub {
+					ui += 900
+				} else if at >= 20*time.Minute {
+					trip, command = trip+600, command+600
+				}
+				row := stepTimed(deviceRow(1, "", "Type", "Pixel 8"), -1, -1, command)
+				ms := command
+				if i%2 == 0 {
+					measured := trip
+					if ms = ui; !tc.corrected {
+						// The time until the screen showed then holds the trip.
+						measured, ms = -1, ui+trip
+					}
+					row = stepTimed(deviceRow(1, "", "Open search", "Pixel 8"), ms, measured, command)
+				}
+				tx.Timestamp, tx.DurationMs, tx.StatusCode = exemplarFixtureStart.Add(at+500*time.Millisecond), ms, 0
+				tx.Group, tx.VUserID, tx.ActionName, tx.DependencyType, tx.DependencyTarget = row.Group, row.VUserID, row.ActionName, row.DependencyType, row.DependencyTarget
+				tx.ClientMetrics, tx.ProtocolEvidence, tx.PropertyDimensions = row.ClientMetrics, row.ProtocolEvidence, row.PropertyDimensions
+			})
+			summaries := deviceTestSummaries(180, func(i int, device *protocol.DeviceSummary) {
+				sampleDevice(device, "Pixel 8", i, 2, map[string]float64{protocol.DeviceMetricCPUPct: 30 + float64(i%3)})
+			})
+			writeArchiveSidecar(t, record, "interval_summaries.jsonl", summaries, func(m *RunArchiveManifest) {
+				m.IntervalSummaryCount, m.CompletedAt = int64(len(summaries)), exemplarFixtureStart.Add(30*time.Minute)
+			})
+			t.Setenv("APEXLOAD_RCA_V2_PROJECTS", storage.DefaultProjectID)
+			assessment := completedRCAAssessment(t, server, id, map[string]any{})
+			h := rcaHypothesis(assessment, "device_harness_latency")
+			if (h != nil) != (tc.confidence != "") || h != nil && (h.Rank != 1 || h.Confidence != tc.confidence || !slices.Equal(h.Nodes, []string{"dependency:appium:hub.lab.local:4444"})) {
+				t.Fatalf("%+v of %+v", h, assessment.Anomalies)
+			}
+			for _, other := range assessment.Hypotheses {
+				if other.Signature != "device_harness_latency" {
+					t.Fatalf("%+v", other)
+				}
+			}
+			slowScreens := slices.ContainsFunc(assessment.Anomalies, func(a rca.Anomaly) bool { return a.Series == "device/Pixel 8/ui_ms" && a.Role == rca.RoleSymptom })
+			if slowScreens != (!tc.slowHub || !tc.corrected) {
+				t.Fatalf("%+v", assessment.Anomalies)
+			}
+			if strings.Contains(limitationCodes(assessment.Limitations), rca.LimitationDeviceHubRTTUnavailable) == tc.corrected {
+				t.Fatalf("%+v", assessment.Limitations)
+			}
+		})
 	}
 }

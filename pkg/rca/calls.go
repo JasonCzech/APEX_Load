@@ -2,6 +2,7 @@ package rca
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -133,6 +134,21 @@ func (m *callMembership) around(transaction string) []string {
 	return out
 }
 
+// reachedBy lists the dependencies an action reached in a transaction, "" for
+// any.
+func (m *callMembership) reachedBy(transaction, action string) []string {
+	if transaction == "" {
+		return m.actions[action]
+	}
+	var out []string
+	for _, call := range m.calls[transaction] {
+		if call.action == action {
+			out = append(out, call.dependency)
+		}
+	}
+	return out
+}
+
 // symptomWalk walks the graph from one symptom: through the calls its own
 // transaction or action recorded, then the graph's edges.
 type symptomWalk struct {
@@ -189,6 +205,23 @@ func (w graphWalker) from(start []string) symptomWalk {
 				out.action = name
 				out.own[id] = slices.Clone(m.actions[name])
 				out.ran[id] = m.devicesOf("", name)
+			} else if m.devices[id] {
+				// What a device's own times are about is what it ran, on it alone.
+				for _, action := range slices.Sorted(maps.Keys(m.runs)) {
+					for _, r := range m.runs[action] {
+						if DeviceNodeID(r.Device) != id {
+							continue
+						}
+						node := ActionNodeID(action)
+						link(id, node)
+						if _, seen := out.own[node]; !seen {
+							out.own[node] = nil
+						}
+						for _, dependency := range m.reachedBy(r.Transaction, action) {
+							link(node, dependency)
+						}
+					}
+				}
 			}
 		}
 	}

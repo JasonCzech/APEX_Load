@@ -63,11 +63,23 @@ var DeviceUIJank = Signature{
 	Falsification: "This is wrong if the step is as slow where the app's frames were on time.",
 }
 
-// AboutDevice reports whether a signature is about a mobile device or the app
-// on it.
+// DeviceHarnessLatency: the way to the devices got slower (their hub, device
+// farm or the network to it), so steps took longer that the app did not slow.
+// It names what the load was run with, not the system under test.
+var DeviceHarnessLatency = Signature{
+	Name:          "device_harness_latency",
+	Required:      []string{KindDeviceHarness},
+	Indicators:    []Indicator{{KindDeviceHarness, Increase}},
+	Symptoms:      symptomsOfService,
+	Competing:     []string{"load_generator", "downstream_slowdown", "device_resource_pressure"},
+	Falsification: "This is wrong if the same steps are as slow on a device attached to the load generator itself.",
+}
+
+// AboutDevice reports whether a signature is about a mobile device, the app on
+// it or the way to it.
 func AboutDevice(name string) bool {
 	switch name {
-	case DeviceAppCrash.Name, DeviceResourcePressure.Name, DeviceMemoryGrowth.Name, DeviceThermal.Name, DeviceUIJank.Name:
+	case DeviceAppCrash.Name, DeviceResourcePressure.Name, DeviceMemoryGrowth.Name, DeviceThermal.Name, DeviceUIJank.Name, DeviceHarnessLatency.Name:
 		return true
 	}
 	return false

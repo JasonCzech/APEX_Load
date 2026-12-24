@@ -39,7 +39,7 @@ import (
 // each other sign that it came first. A signature declares those it leads to.
 // signatures.v9 adds device_resource_pressure, device_memory_growth,
 // device_thermal and device_ui_jank, judged on what a run's mobile devices
-// sampled.
+// sampled, and device_harness_latency, on the way to them.
 const Version = "signatures.v9"
 
 // Evidence kinds: what a series measures.
@@ -115,6 +115,9 @@ const (
 	KindDeviceMemory      = "device_memory"
 	KindDeviceTemperature = "device_temperature"
 	KindDeviceJank        = "device_jank"
+	// KindDeviceHarness is how long the way to the devices took: the round trip
+	// to their hub, or its commands where that was not measured.
+	KindDeviceHarness = "device_harness"
 	// KindDownstreamLatency and KindDownstreamErrors are a dependency's
 	// server time and error rate as the run's requests to it measured them:
 	// causes, apart from the latency and errors a symptom is made of.
@@ -562,7 +565,7 @@ func (r Result) decisive() []Observation {
 func separateCauses(kind string) bool {
 	switch kind {
 	case KindDownstreamLatency, KindDownstreamErrors, KindPayloadSize, KindProviderEvent, KindGeneratorPressure,
-		KindDeviceCPU, KindDeviceMemory, KindDeviceTemperature, KindDeviceJank:
+		KindDeviceCPU, KindDeviceMemory, KindDeviceTemperature, KindDeviceJank, KindDeviceHarness:
 		return true
 	}
 	return false
@@ -667,7 +670,7 @@ func All() []Signature {
 		CacheMissStorm, SlowQuery, ReplicationLag, CircuitBreaker,
 		NodePressure, AutoscalingLag, DeploymentChange, CapacityLimit,
 		ChangeIntroduced,
-		DeviceResourcePressure, DeviceMemoryGrowth, DeviceThermal, DeviceUIJank,
+		DeviceResourcePressure, DeviceMemoryGrowth, DeviceThermal, DeviceUIJank, DeviceHarnessLatency,
 	}
 }
 

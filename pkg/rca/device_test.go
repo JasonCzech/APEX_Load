@@ -19,8 +19,15 @@ const (
 // then after, each with a little noise.
 func deviceSamples(label, metric string, before, after float64, at int) Series {
 	i := slices.IndexFunc(DeviceMetrics, func(m DeviceMetric) bool { return m.Name == metric })
-	s := Series{ID: "device/" + label + "/" + metric, Kind: SeriesDeviceMetric, Measures: DeviceMetrics[i].Kind, Unit: DeviceMetrics[i].Unit, Observation: ObservationInterval,
+	m := DeviceMetrics[i]
+	s := Series{ID: m.SeriesID(label), Kind: SeriesDeviceMetric, Measures: m.Kind, Unit: m.Unit, Observation: ObservationInterval,
 		Bucket: deviceBucket, Evidence: EvidenceRef{Kind: "interval", Locator: "interval_summaries.jsonl#device=" + label}}
+	if m.Kind == "" {
+		s.Kind, s.Role = SeriesLatency, RoleSymptom
+	}
+	if m.Harness {
+		s.Nodes = []string{DependencyNodeID("appium:" + label)}
+	}
 	for i := range deviceBuckets {
 		value := before
 		if i >= at {
@@ -54,14 +61,20 @@ func onPixel(action string) GraphRun {
 
 func explainDevices(t *testing.T, graph Graph, series ...Series) ([]Hypothesis, SymptomVerdicts) {
 	t.Helper()
+	hypotheses, verdicts := explainAll(t, graph, series...)
+	if len(verdicts) != 1 {
+		t.Fatalf("%d symptoms", len(verdicts))
+	}
+	return hypotheses, verdicts[0]
+}
+
+func explainAll(t *testing.T, graph Graph, series ...Series) ([]Hypothesis, []SymptomVerdicts) {
+	t.Helper()
 	levels := oneLevel(deviceBuckets * 3)
 	budgeter := NewBudgeter(DefaultBudget, nil, nil)
 	anomalies, _, _ := Detect(DetectionInput{Levels: levels, Series: series}, DefaultDetectParams, budgeter)
 	hypotheses, verdicts, _, _ := hypothesize(anomalies, series, allJudged(series), graph, levels, DefaultParams, nil, nil, nil, runStates{})
-	if len(verdicts) != 1 {
-		t.Fatalf("%d symptoms of %+v", len(verdicts), anomalies)
-	}
-	return hypotheses, verdicts[0]
+	return hypotheses, verdicts
 }
 
 func deviceVerdict(verdicts SymptomVerdicts, signature string) SignatureVerdict {
@@ -208,12 +221,115 @@ func TestABackendCauseOutranksLaterDevicePressure(t *testing.T) {
 	}
 }
 
+// The time to reach the devices is told from what they took themselves by the
+// screens they showed: where those took no longer, the way there is the cause,
+// where they did too both causes stay, and where the round trip was measured the
+// commands' time says nothing of it.
+func TestDeviceHubLatency(t *testing.T) {
+	const hub, earlier = "devices.lab.local", deviceSlowAt - 5
+	trip := func(after float64) Series { return deviceSamples(hub, DeviceHubRTT, 20, after, earlier) }
+	command := func(after float64) Series { return deviceSamples(hub, DeviceCommandTime, 120, after, earlier) }
+	detail := func(s Series) Series {
+		s.Role = RoleDetail
+		return s
+	}
+	screens := func(after float64) Series { return deviceSamples("Pixel 8", DeviceUITime, 400, after, deviceSlowAt) }
+	cpu := deviceSamples("Pixel 8", "cpu_pct", 30, 85, earlier)
+	for name, tc := range map[string]struct {
+		series              []Series
+		verdict, confidence string
+		says                string
+		// first is the signature that ranks first, "" for no hypothesis.
+		first string
+	}{
+		"the hub alone":                         {[]Series{trip(250), detail(command(350)), screens(400), deviceSamples("Pixel 8", "cpu_pct", 30, 30, 0)}, signatures.Supported, ConfidenceHigh, "starting value", "device_harness_latency"},
+		"the hub and the screens":               {[]Series{trip(250), screens(900)}, signatures.Supported, ConfidenceLow, "not part of that time", "device_harness_latency"},
+		"the hub, the screens and the CPU":      {[]Series{trip(250), screens(900), cpu}, signatures.Supported, ConfidenceLow, "", "device_resource_pressure"},
+		"the hub, with no screen timed":         {[]Series{trip(250)}, signatures.Supported, ConfidenceMedium, "nothing shows whether", "device_harness_latency"},
+		"the hub, by too little for a cause":    {[]Series{trip(60), screens(400)}, signatures.Contradicted, "", "below the 70 ms", ""},
+		"a slow backend, the hub flat":          {[]Series{trip(20), detail(command(120)), screens(900)}, signatures.Contradicted, "", "stayed within", ""},
+		"slow commands, the hub flat":           {[]Series{trip(20), detail(command(600)), screens(900)}, signatures.Contradicted, "", "stayed within", ""},
+		"commands alone, the screens flat":      {[]Series{command(400), screens(400)}, signatures.Supported, ConfidenceMedium, "no round trip", "device_harness_latency"},
+		"commands and the screens":              {[]Series{command(400), screens(900)}, signatures.Supported, ConfidenceLow, "tell the two apart", "device_harness_latency"},
+		"commands alone, with no screen timed":  {[]Series{command(400)}, signatures.Supported, ConfidenceLow, "may be the app's", "device_harness_latency"},
+		"a slow backend, with no round trip":    {[]Series{command(120), screens(900)}, signatures.Contradicted, "", "stayed within", ""},
+		"commands, by 50 ms but not by a fifth": {[]Series{deviceSamples(hub, DeviceCommandTime, 500, 580, earlier), screens(400)}, signatures.Contradicted, "", "below the 600 ms", ""},
+		"a hub nothing here called":             {[]Series{deviceSamples("other.lab.local", DeviceHubRTT, 20, 250, earlier), screens(400)}, signatures.MissingEvidence, "", "", ""},
+		"nothing of the way there":              {[]Series{screens(400)}, signatures.MissingEvidence, "", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hypotheses, all := explainAll(t, deviceGraph(false, onPixel("Open search")), append([]Series{slowStep(deviceSlowAt)}, tc.series...)...)
+			var verdicts SymptomVerdicts
+			for _, v := range all {
+				if v.Series == "action/Open search/p95_ms" {
+					verdicts = v
+				}
+			}
+			v, h := deviceVerdict(verdicts, "device_harness_latency"), hypothesisFor(hypotheses, "device_harness_latency")
+			if v.Verdict != tc.verdict || (h != nil) != (tc.verdict == signatures.Supported) {
+				t.Fatalf("verdict %+v, hypothesis %+v", v, h)
+			}
+			said := strings.Join(v.Reasons, "; ")
+			if h != nil {
+				said = strings.Join(h.ConfidenceReasons, "; ")
+				if h.Confidence != tc.confidence || !slices.Equal(h.Nodes, []string{"dependency:appium:" + hub}) || !slices.Contains(h.Path, "dependency:appium:"+hub) {
+					t.Fatalf("%+v", h)
+				}
+			}
+			if !strings.Contains(said, tc.says) {
+				t.Fatalf("%q does not say %q", said, tc.says)
+			}
+			if first := ""; len(hypotheses) > 0 {
+				if first = hypotheses[0].Signature; first != tc.first {
+					t.Fatalf("%s ranks first", first)
+				}
+			} else if tc.first != "" {
+				t.Fatal("no hypothesis")
+			}
+		})
+	}
+}
+
+// A round trip that rose by a small part of what the step did explains little.
+func TestASmallHubDelayIsWeak(t *testing.T) {
+	slow := slowStep(deviceSlowAt)
+	for i := range slow.Points {
+		if slow.Points[i].Value > 400 {
+			slow.Points[i].Value += 5000
+		}
+	}
+	hypotheses, _ := explainAll(t, deviceGraph(false, onPixel("Open search")), slow, deviceSamples("devices.lab.local", DeviceHubRTT, 20, 100, deviceSlowAt-5), deviceSamples("Pixel 8", DeviceUITime, 400, 400, 0))
+	if h := hypothesisFor(hypotheses, "device_harness_latency"); h == nil || h.Confidence != ConfidenceLow || !strings.Contains(strings.Join(h.ConfidenceReasons, "; "), "too little to explain it") {
+		t.Fatalf("%+v", h)
+	}
+}
+
+// A device's slow launches are explained by that device and by what its steps
+// called, not by another device that ran the same steps.
+func TestASlowLaunchIsADevicesOwnSymptom(t *testing.T) {
+	launches := deviceSamples("Pixel 8", "launch_cold_ms", 900, 2400, deviceSlowAt)
+	graph := deviceGraph(true, onPixel("Open search"), GraphRun{Transaction: "Search", Action: "Open search", Device: "Galaxy S24"})
+	hypotheses, _ := explainAll(t, graph, launches, deviceSamples("Pixel 8", "cpu_pct", 30, 85, deviceSlowAt-5), deviceSamples("Galaxy S24", "mem_pss_mb", 300, 900, deviceSlowAt-5))
+	if len(hypotheses) != 1 || hypotheses[0].Signature != "device_resource_pressure" || hypotheses[0].Confidence != ConfidenceHigh {
+		t.Fatalf("%+v", hypotheses)
+	}
+	walk := newGraphWalker(graph).from([]string{DeviceNodeID("Pixel 8")})
+	if path := walk.path([]string{DependencyNodeID("appium:devices.lab.local")}); !slices.Equal(path, []string{"device:Pixel 8", "action:Open search", "dependency:appium:devices.lab.local"}) || reachedDevices(walk.reach()) != 1 {
+		t.Fatalf("%q of %v", path, walk.reach())
+	}
+	// The round trip was taken out of a launch's time, so it does not explain it.
+	hypotheses, _ = explainAll(t, graph, launches, deviceSamples("devices.lab.local", DeviceHubRTT, 20, 400, deviceSlowAt-5))
+	if h := hypothesisFor(hypotheses, "device_harness_latency"); h == nil || h.Confidence != ConfidenceLow {
+		t.Fatalf("%+v", h)
+	}
+}
+
 // A device's samples are no events: a crash flood gives way before them.
 func TestDeviceMetricsAreNoEvents(t *testing.T) {
 	if s := deviceSamples("Lab/Pixel 8", "cpu_pct", 1, 1, 0); s.eventRule() != "" || deviceEvents(s.ID) || !slices.Equal(seriesNodes(s), []string{"device:Lab/Pixel 8"}) || s.role() != RoleCause {
 		t.Fatalf("%+v", seriesNodes(s))
 	}
-	if !deviceEvents("device/Pixel 8/app_crashes") || deviceEvents("transaction/device/cpu_pct") {
+	if !deviceEvents("device/Pixel 8/app_crashes") || deviceEvents("device/Pixel 8/launch_cold_ms") || DeviceSeries("device/Pixel 8/hub_rtt_ms") || deviceEvents("transaction/device/cpu_pct") {
 		t.Fatal("a crash series is one of events")
 	}
 }

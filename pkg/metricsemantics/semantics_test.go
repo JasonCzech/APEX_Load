@@ -109,7 +109,7 @@ func TestSymptomKindsAreNeverCauses(t *testing.T) {
 		}
 	}
 	for _, own := range []string{signatures.KindDownstreamLatency, signatures.KindAppCrash, signatures.KindGeneratorPressure, signatures.KindProviderEvent,
-		signatures.KindDeviceCPU, signatures.KindDeviceMemory, signatures.KindDeviceTemperature, signatures.KindDeviceJank} {
+		signatures.KindDeviceCPU, signatures.KindDeviceMemory, signatures.KindDeviceTemperature, signatures.KindDeviceJank, signatures.KindDeviceHarness} {
 		if _, ok := KindNamed(own); ok {
 			t.Errorf("an operator cannot call a metric %s", own)
 		}

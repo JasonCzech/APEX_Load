@@ -73,7 +73,7 @@ func RunMeasuredKind(kind string) bool {
 	case signatures.KindDownstreamLatency, signatures.KindDownstreamErrors, signatures.KindPayloadSize,
 		signatures.KindDNS, signatures.KindConnect, signatures.KindTLS,
 		signatures.KindGeneratorPressure, signatures.KindValidityAnomaly, signatures.KindAppCrash,
-		signatures.KindDeviceCPU, signatures.KindDeviceMemory, signatures.KindDeviceTemperature, signatures.KindDeviceJank:
+		signatures.KindDeviceCPU, signatures.KindDeviceMemory, signatures.KindDeviceTemperature, signatures.KindDeviceJank, signatures.KindDeviceHarness:
 		return true
 	}
 	return false
@@ -93,7 +93,7 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 	inference, messaging, devices := false, false, false
 	for _, s := range series {
 		evidence := measures(s)
-		devices = devices || s.Kind == SeriesDevice || s.Kind == SeriesDeviceMetric
+		devices = devices || s.Kind == SeriesDevice || DeviceSeries(s.ID)
 		messaging = messaging || s.Kind == SeriesBroker || strings.HasPrefix(s.ID, NodeDependency+"/") && strings.Contains(s.ID, "/messaging/")
 		inference = inference || inferenceEvidence(evidence)
 		if evidence == "" || s.role() != RoleCause || !deviceEvidence(s, evidence) {

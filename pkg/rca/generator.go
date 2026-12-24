@@ -274,10 +274,15 @@ func amount(value float64, unit string) string {
 }
 
 // aboutSystem reports whether a signature names something in the system under
-// test that was measured: a run whose only evidence is of its generators, or a
-// provider's events, has not been shown what its system did.
+// test that was measured: a run whose only evidence is of its generators, of
+// the way to its devices, or a provider's events, has not been shown what its
+// system did.
 func aboutSystem(signature string) bool {
-	return signature != signatures.ProviderEvent.Name && signature != signatures.LoadGenerator.Name
+	switch signature {
+	case signatures.ProviderEvent.Name, signatures.LoadGenerator.Name, signatures.DeviceHarnessLatency.Name:
+		return false
+	}
+	return true
 }
 
 // ConfidenceCap says why a hypothesis is less certain than its evidence

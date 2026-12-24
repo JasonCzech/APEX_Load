@@ -566,6 +566,28 @@ evidence.
   many did (`device_label_shared`): its samples may be of several apps.
   Samples of devices without a label, or past the 64 labels an interval
   keeps, are of no single device and are left out (`device_labels_folded`).
+- **Device launches and screen times.** These are symptoms of the device, beside
+  the latency of its transactions and actions: `device/<label>/launch_cold_ms`
+  and `launch_warm_ms`, never mixed, and `ui_ms`, the mean time until the
+  screen showed of the steps that made one transition. Launches come from the
+  interval summaries, on the narrowest of 2, 4 and 8 minutes whose median bucket
+  holds five (`device_launch_sparse` otherwise). `ui_ms` comes from the steps'
+  rows, for the 64 devices that ran the most, on the buckets of the other device
+  metrics. With the hub correction on, the hub's round trip is already out of
+  all three, so it is not subtracted again. The launch time the operating system
+  reports covers another stretch and is not read. A step that was timed no
+  further than its command has no `ui_ms`, so its duration cannot be divided
+  between the app and the way to the device.
+- **Device hub series.** `device_harness/<hub>/hub_rtt_ms` and `command_ms`, a
+  `device_metric` series each, are the round trip to the server that drives the
+  devices and the time it took to answer the steps' commands, launches left out
+  (their command is the app starting). They are measured on the dependency
+  `appium:<hub>` and belong to the run's own equipment, not to the system under
+  test. Only the round trip is a cause where it was measured, and the commands'
+  time is then detail: what it has over the round trip, the device or the app
+  took. Where no step recorded one often enough, the commands' time stands in
+  for it (`device_hub_rtt_unavailable`). Only steps timed until their screen was
+  ready, with the hub correction on, record it.
 - **Provider event series.** What the monitoring providers recorded as
   happening (`monitor_diagnostics.v1.jsonl`, now part of the evidence digest)
   becomes `event/<source>/<entity>/<kind>` series (`pkg/api/rca_events.go`,
@@ -930,7 +952,9 @@ decisions frozen into the evidence revision.
   them, did is no evidence for it. Where a device's rows could not all be
   placed, the evidence stays, unconnected and `low`. When several devices ran
   the symptom's actions, its results do not say which it came from, and any
-  one's evidence is `medium` at most.
+  one's evidence is `medium` at most. A symptom of a device itself, its
+  launches or screen times, starts at that device and reaches what its steps
+  called, and never another device.
 - **Source bindings.** A monitor source's `service` (**Dependency identity** in
   the monitoring form) says which dependency it measures, so a run whose only
   monitoring is Prometheus can reach medium or high confidence. The binding is
@@ -1058,7 +1082,8 @@ decisions frozen into the evidence revision.
 
 Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v9` in
 `pkg/rca/signatures/`, one file each) explain symptoms: rising latency (including LLM `ttft` and `tpot`), rising
-errors, or falling throughput, on a transaction or action series.
+errors, or falling throughput, on a transaction or action series, and a mobile
+device's launch and screen times.
 
 - **Metric semantics.** What a monitored or imported metric measures (kind,
   the way it worsens, bound, unit, role) is resolved when the run is analyzed,
@@ -1495,6 +1520,7 @@ errors, or falling throughput, on a transaction or action series.
   | `device_memory_growth` | `mem_pss_mb` rose | 100 MiB, and a fifth, above the run's first bucket |
   | `device_thermal` | `battery_temp_c` rose | 40 °C, and 3 °C above what it was |
   | `device_ui_jank` | `janky_frames_pct` or `frame_p90_ms` rose | 10 points above what it was, or 32 ms |
+  | `device_harness_latency` | `hub_rtt_ms` rose, or `command_ms` where that was not measured | 50 ms, and a fifth, above what it was |
 
   One rule serves them all. A rise counts from when it first held its level
   for three buckets, not from when it left its baseline, so a level passed
@@ -1505,6 +1531,22 @@ errors, or falling throughput, on a transaction or action series.
   app's CPU share or its late frames to have risen on the same device, and is
   `medium` at most, as nothing measures that a device slowed itself down. Late
   frames that began with the symptom are `low`: they may be its effect.
+
+  `device_harness_latency` blames the way to the devices, not the app, so it
+  counts as little as `load_generator` does for what was measured of the system.
+  How sure it is follows from how the devices' screen and launch times moved:
+
+  | Screen and launch times | Round trip measured | Commands' time only |
+  | --- | --- | --- |
+  | stayed in their band | `high` | `medium` |
+  | rose too | `low` | `low` |
+  | not timed, or not judged | `medium` | `low` |
+
+  Where they rose too, what else explains them stays beside it. A round trip
+  whose rise is small against a latency symptom's is `low`. A backend that
+  slowed while the hub did not never names the hub; nor does a device farm that
+  carries out commands slowly behind a hub that itself answers quickly, which
+  the round trip does not show.
 - **Nodes, scaling and deployments.** Each explains latency, errors and
   throughput, and also feeds a symptom already under way: evidence that only
   began after the onset is weak support, as a device's crash is, and `low`.
@@ -1942,7 +1984,8 @@ returning v1.
   `archive.16` says which metric measures another's limit, chooses the baseline
   of an automatic analysis, compares how the runs were set up and joins each
   transaction instance with its requests; `archive.17` reads what mobile
-  devices sampled and which actions each ran). Changing a value makes a new analysis; a change to
+  devices sampled, which actions each ran, how long launches and screens took
+  and the time to reach the devices). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;
