@@ -818,6 +818,14 @@ export function rcaTargetText(t: RcaTarget): string {
   return `${t.name}: ${measure} ${COMPARATOR_TEXT[t.comparator] || t.comparator} ${limit}${unit}${t.observed === undefined ? '' : `, observed ${observed}${unit}`}`
 }
 
+// rcaTargetDevicesText names the devices that missed a target most (Go
+// rcaTargetDevicesText).
+function rcaTargetDevicesText(t: RcaTarget): string {
+  if (!t.devices?.length) return ''
+  const elsewhere = t.missed_elsewhere ? `; ${t.missed_elsewhere} more misses on other devices, or on ones not known` : ''
+  return `Missed most on ${t.devices.map(d => `${d.label} (${d.missed} of ${d.judged})`).join(', ')}${elsewhere}`
+}
+
 // rcaAgainst says what a change is measured against (Go rcaChangeText).
 export function rcaAgainst(a: Pick<RcaAnomaly, 'scope'>): string {
   if (a.scope === 'load') return 'the baseline run'
@@ -873,14 +881,15 @@ export interface RcaBreachedTarget {
 }
 
 // rcaBreachedTargets gathers a run's breached targets, failures first, each
-// with the changes that breached it or that there was none (Go
+// with the devices that missed it most and the changes that breached it, or that
+// there was none (Go
 // reportBreachedTargets).
 export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' | 'state_symptoms'>, formatTime: (iso: string) => string): RcaBreachedTarget[] {
   const found = new Map<string, RcaBreachedTarget>()
   const add = (t: RcaTarget, finding: string) => {
     const known = found.get(t.id)
     if (known) known.findings.push(finding)
-    else found.set(t.id, { id: t.id, text: rcaTargetText(t), status: t.status, findings: [finding] })
+    else found.set(t.id, { id: t.id, text: rcaTargetText(t), status: t.status, findings: [rcaTargetDevicesText(t), finding].filter(Boolean) })
   }
   for (const a of assessment.anomalies || []) {
     for (const t of a.targets || []) {

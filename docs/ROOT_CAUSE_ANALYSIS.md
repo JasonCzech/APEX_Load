@@ -1912,12 +1912,30 @@ request, such as connect, has no series and is `not_judged` too.
   says how many the run failed that nothing explains.
 - A target that matches nothing the analysis read keeps its name and has no
   node (`sla_target_unmatched`), as do most metric SLAs and monitor rules that
-  judge route probes, and device SLAs on memory growth and battery. Those on
-  crashes, not-responding events, CPU, memory and janky frames are matched
-  with the device's series by its label, where the run has that series. One that was not evaluated is in neither list and is no
+  judge route probes. One that was not evaluated is in neither list and is no
   pass. A warning is labelled, and never counts as a failure.
+- **Device SLAs** name their device in `device_label` and are matched with its
+  series: crashes, not-responding events, CPU, memory and janky frames with
+  their own, and memory growth with the memory. The SLA judges the run so far
+  and the series each bucket, so a quiet series does not say that the target
+  held (`not_judged`). One on the battery has no series, for nothing is caused
+  by it. A breached one of any other metric whose device has no series of it,
+  as when it was sampled too rarely, is counted in `device_sla_unjoined`. One of
+  the devices that share a label past the cap, or have none, is unmatched.
+- **Who set a response-time target.** `threshold_ms` is the time it allows each
+  sample. `threshold_source` and `required_met_pct_source` say, from what the
+  run stored, whether someone set that time and the required share (`authored`)
+  or the product's own value held (`builtin`); neither is given when the run did
+  not store it. Only the target of an Appium run's screen transitions has a
+  built-in time. It reads "Built-in 2 s target for screen transitions (not set by
+  the script)", with the time the run was judged by, and is `transitions_only`:
+  steps that did not lead to one new screen are not judged. The share met is the
+  one the run report shows.
+- **Which devices missed it.** In a mobile run, `devices` lists the at most five
+  whose samples missed a response-time target most, of how many judged.
+  `missed_elsewhere` counts the misses of any other, or of a device not known.
 - Between hypotheses of equal confidence and score, one that explains a
-  failed target's change ranks first.
+  failed target's change ranks first. A breach never adds to a score.
 
 ## Root-cause evaluation
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
 )
 
@@ -131,7 +132,7 @@ func targetStatus(status string) string {
 
 // archiveTargets reads the limits a run was judged by from its manifest and
 // matches each with the series that measures it.
-func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []rca.Series) ([]rca.Target, []rca.Limitation) {
+func archiveTargets(manifest *RunArchiveManifest, names *targetNames, devices *deviceCollector, series []rca.Series) ([]rca.Target, []rca.Limitation) {
 	byID := make(map[string]int, len(series))
 	bySource := map[[2]string][]int{}
 	for i, s := range series {
@@ -189,6 +190,7 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 		}
 	}
 	var out []rca.Target
+	policies := effectiveTransactionResponseTimeSLAPolicies(manifest)
 	for i, r := range manifest.TransactionResponseTimeSLAResults {
 		t := rca.Target{ID: fmt.Sprintf("%s:%d", rca.TargetTransactionSLA, i+1), Source: rca.TargetTransactionSLA,
 			Name:   fmt.Sprintf("%s within %s ms", targetName(r.Group, r.Transaction), rcaTargetAmounts(r.ThresholdMs)[0]),
@@ -197,6 +199,8 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 			met := r.MetPct
 			t.Observed = &met
 		}
+		describeTransactionSLA(&t, r, policies)
+		t.Devices, t.MissedElsewhere = devices.missed(r)
 		if r.Transaction != "" {
 			spelled := folded[foldedTransaction(r.Transaction)]
 			name := r.Transaction
@@ -253,6 +257,29 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 			}
 		}
 	}
+	var unjoined []string
+	// device finds the series of the device a device SLA judged. An SLA judges
+	// the count so far, the growth so far or its own statistic of the samples,
+	// and the series each bucket's, so one stands in for the other.
+	device := func(t *rca.Target, metric, label string) {
+		if label == "" || label == protocol.DeviceSummaryOtherLabel || label == protocol.DeviceSummaryUnknownLabel {
+			// Of no single device.
+			return
+		}
+		t.DeviceLabel, t.Node, t.Proxy = label, rca.DeviceNodeID(label), true
+		if metric == analysis.DeviceSLAMetricBatteryDrop {
+			// Nothing is caused by it, so it has no series.
+			return
+		}
+		if metric == analysis.DeviceSLAMetricMemPSSGrowth {
+			metric = protocol.DeviceMetricMemPSSMB
+		}
+		if id := rca.SeriesDevice + "/" + label + "/" + metric; hasSeries(id) {
+			t.SeriesID = id
+		} else if t.Status == rca.TargetFail || t.Status == rca.TargetWarning {
+			unjoined = append(unjoined, t.Name)
+		}
+	}
 	unlisted := 0
 	for i, r := range manifest.MetricSLAResults {
 		sla := r.SLA
@@ -272,13 +299,7 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 				t.Name += " (" + of + ")"
 			}
 			if sla.Family == analysis.MetricSLAFamilyDevice {
-				// Of what devices report, only some is a series: crash counts, CPU,
-				// memory and janky frames. An SLA judges the count so far, or its own
-				// statistic of the samples, and the series each bucket's, so one stands
-				// in for the other.
-				if id := rca.SeriesDevice + "/" + one.Dimensions[analysis.DeviceMetricSLADimension] + "/" + sla.Metric; hasSeries(id) {
-					t.SeriesID, t.Proxy = id, true
-				}
+				device(&t, sla.Metric, one.Dimensions[analysis.DeviceMetricSLADimension])
 				out = append(out, t)
 				continue
 			}
@@ -287,6 +308,9 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 		}
 		unlisted += max(0, r.SeriesBreached-breached)
 		if breached == 0 {
+			if sla.Family == analysis.MetricSLAFamilyDevice {
+				device(&base, sla.Metric, sla.Dimensions[analysis.DeviceMetricSLADimension])
+			}
 			out = append(out, base)
 		}
 	}
@@ -306,7 +330,43 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 	if unlisted > 0 {
 		limitations = append(limitations, rca.Limitation{Code: rca.LimitationStateSymptomsCut, Detail: fmt.Sprintf("the archive lists only some of the series that breached a metric SLA; %d more are not named", unlisted)})
 	}
+	if len(unjoined) > 0 {
+		slices.Sort(unjoined)
+		limitations = append(limitations, rca.Limitation{Code: rca.LimitationDeviceSLAUnjoined, Detail: fmt.Sprintf("%d breached device SLAs are of a device without a series of what they judge, so when they began to be breached is not known (%s)", len(unjoined), namedSome(unjoined))})
+	}
 	return out, limitations
+}
+
+// targetOrigin says who set a part of a target, "" when the run did not store
+// it.
+func targetOrigin(source string) string {
+	switch source {
+	case "", dsl.TransactionSLASourceBuiltin:
+		return source
+	}
+	return rca.TargetAuthored
+}
+
+// describeTransactionSLA says who set a response-time target, as the run stored
+// it, in its result or else in its policy. Only the target of an Appium run's
+// screen transitions is ever built in, and it is named as such: nobody asked for
+// it.
+func describeTransactionSLA(t *rca.Target, r TransactionResponseTimeSLAResult, policies map[string]dsl.ResolvedTransactionSLAPolicy) {
+	threshold, share := r.ThresholdSource, r.RequiredMetPctSource
+	if threshold == "" {
+		if ms, _, thresholdSource, shareSource, ok := policies[strings.TrimSpace(r.Group)].Lookup(r.Transaction); ok && ms == r.ThresholdMs {
+			threshold, share = thresholdSource, firstNonEmpty(share, shareSource)
+		}
+	}
+	t.ThresholdMs, t.ThresholdSource, t.RequiredMetPctSource = r.ThresholdMs, targetOrigin(threshold), targetOrigin(share)
+	if t.TransitionsOnly = t.ThresholdSource == rca.TargetBuiltin; !t.TransitionsOnly {
+		return
+	}
+	set := "not set by the script"
+	if t.RequiredMetPctSource == rca.TargetAuthored {
+		set += "; the required share was set"
+	}
+	t.Name = fmt.Sprintf("%s: Built-in %s s target for screen transitions (%s)", targetName(r.Group, r.Transaction), rcaTargetAmounts(r.ThresholdMs / 1000)[0], set)
 }
 
 func foldedTransaction(name string) string {

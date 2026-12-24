@@ -57,6 +57,16 @@ describe('rcaModel', () => {
     expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
   })
 
+  it('names the devices that missed a target most', () => {
+    const a = rcaTestAssessment()
+    a.state_symptoms = [{ state: 'no_onset', target: { id: 's', source: 'transaction_sla', name: 'app / Open search: Built-in 2 s target for screen transitions (not set by the script)', metric: 'met_pct', comparator: 'gte', threshold: 95, observed: 75, unit: '%', status: 'fail',
+      threshold_ms: 2000, threshold_source: 'builtin', transitions_only: true, devices: [{ label: 'Pixel 8', judged: 90, missed: 45 }, { label: 'Pixel 7', judged: 90, missed: 2 }], missed_elsewhere: 9 } }]
+    const [found] = rcaBreachedTargets(a, iso => iso)
+    expect(found.text).toBe('app / Open search: Built-in 2 s target for screen transitions (not set by the script): met by ≥ 95%, observed 75%')
+    expect(found.findings[0]).toBe('Missed most on Pixel 8 (45 of 90), Pixel 7 (2 of 90); 9 more misses on other devices, or on ones not known')
+    expect(found.findings).toHaveLength(2)
+  })
+
   it('names a breach without a change, and what stayed at its limit', () => {
     const a = normalizeRcaAssessment(rcaTestAssessment())
     const target = { id: 'transaction_rule:1', source: 'transaction_rule', name: 'Checkout', series: 'transaction/Checkout/p95_ms', metric: 'p95_duration_ms', comparator: 'lte', threshold: 100, unit: 'ms', status: 'fail' }

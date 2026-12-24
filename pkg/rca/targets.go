@@ -14,6 +14,8 @@ import (
 const (
 	// MaxAnomalyTargets are the breached targets one anomaly lists.
 	MaxAnomalyTargets = 10
+	// MaxTargetDevices are the devices named that missed one target most.
+	MaxTargetDevices = 5
 	// MaxStateSymptoms are the breached targets listed apart, without an
 	// anomaly.
 	MaxStateSymptoms = 100
@@ -34,6 +36,9 @@ const (
 	// LimitationAnomalyTargetsCut: a change breached more targets than it
 	// lists.
 	LimitationAnomalyTargetsCut = "anomaly_targets_cut"
+	// LimitationDeviceSLAUnjoined: breached device SLAs name a device that has
+	// no series of what they judge.
+	LimitationDeviceSLAUnjoined = "device_sla_unjoined"
 )
 
 // Target sources.
@@ -51,6 +56,13 @@ const (
 	TargetFail         = "fail"
 	TargetWarning      = "warning"
 	TargetNotEvaluated = "not_evaluated"
+)
+
+// Who set a part of a target: someone, at whatever layer, or nobody, so that the
+// product's own value held.
+const (
+	TargetAuthored = "authored"
+	TargetBuiltin  = "builtin"
 )
 
 // Target is one limit the run was judged by, and how it did.
@@ -72,6 +84,21 @@ type Target struct {
 	Unit     string   `json:"unit,omitempty"`
 	Status   string   `json:"status"`
 	Severity string   `json:"severity,omitempty"`
+	// ThresholdMs is the time a transaction_sla allows each sample, of which
+	// Threshold is the share required to keep it, and the sources say who set
+	// each, as the run stored it; empty when it did not.
+	ThresholdMs          float64 `json:"threshold_ms,omitempty"`
+	ThresholdSource      string  `json:"threshold_source,omitempty"`
+	RequiredMetPctSource string  `json:"required_met_pct_source,omitempty"`
+	// TransitionsOnly says only steps that led to one new screen were judged.
+	TransitionsOnly bool `json:"transitions_only,omitempty"`
+	// DeviceLabel is the mobile device a device SLA judged.
+	DeviceLabel string `json:"device_label,omitempty"`
+	// Devices are the mobile devices whose samples missed a transaction_sla
+	// most, and MissedElsewhere the misses of any other, those no device is
+	// known of included.
+	Devices         []TargetDevice `json:"devices,omitempty"`
+	MissedElsewhere int64          `json:"missed_elsewhere,omitempty"`
 	// Ambiguous says the target is of one group while the series counts every
 	// group that ran a transaction of that name, so its changes may be
 	// another group's.
@@ -81,6 +108,14 @@ type Target struct {
 	// Proxy says its series only stand in for the metric: their changes breach
 	// the target, but it can be breached without one.
 	Proxy bool `json:"-"`
+}
+
+// TargetDevice is how many of a target's judged samples a device gave, and how
+// many of them missed it.
+type TargetDevice struct {
+	Label  string `json:"label"`
+	Judged int64  `json:"judged"`
+	Missed int64  `json:"missed"`
 }
 
 // TargetSeries is a series that measures part of what a target is about, and

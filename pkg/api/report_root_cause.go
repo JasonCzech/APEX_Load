@@ -123,6 +123,9 @@ func reportBreachedTargets(a *rca.Assessment) []ReportBreachedTarget {
 			i = len(out)
 			at[t.ID] = i
 			out = append(out, ReportBreachedTarget{Target: rcaTargetText(t), Status: t.Status})
+			if text := rcaTargetDevicesText(t); text != "" {
+				out[i].Findings = append(out[i].Findings, text)
+			}
 		}
 		out[i].Findings = append(out[i].Findings, finding)
 	}
@@ -185,6 +188,23 @@ func rcaTargetText(t rca.Target) string {
 	text := name + firstNonEmpty(rcaComparatorTexts[t.Comparator], t.Comparator) + " " + amounts[0] + unit
 	if t.Observed != nil {
 		text += ", observed " + amounts[1] + unit
+	}
+	return text
+}
+
+// rcaTargetDevicesText names the devices that missed a target most, as the
+// dashboard's rcaTargetDevicesText does.
+func rcaTargetDevicesText(t rca.Target) string {
+	if len(t.Devices) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, d := range t.Devices {
+		parts = append(parts, fmt.Sprintf("%s (%d of %d)", d.Label, d.Missed, d.Judged))
+	}
+	text := "Missed most on " + strings.Join(parts, ", ")
+	if t.MissedElsewhere > 0 {
+		text += fmt.Sprintf("; %d more misses on other devices, or on ones not known", t.MissedElsewhere)
 	}
 	return text
 }

@@ -105,6 +105,19 @@ export interface RcaTarget {
   severity?: string
   // ambiguous: the target is of one group, the series of every group.
   ambiguous?: boolean
+  // threshold_ms is the time a transaction_sla allows each sample (threshold is
+  // the share that must keep it); the sources say who set each.
+  threshold_ms?: number
+  threshold_source?: 'authored' | 'builtin' | string
+  required_met_pct_source?: 'authored' | 'builtin' | string
+  // transitions_only: only steps that led to one new screen were judged.
+  transitions_only?: boolean
+  // device_label is the mobile device a device SLA judged.
+  device_label?: string
+  // devices missed a transaction_sla most; missed_elsewhere counts the misses
+  // of any other, or of no known device.
+  devices?: { label: string; judged: number; missed: number }[]
+  missed_elsewhere?: number
 }
 
 // A breached target no change explains.

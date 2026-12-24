@@ -591480,10 +591480,21 @@ paths:
                                   type: boolean
                                 comparator:
                                   type: string
+                                device_label:
+                                  type: string
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: TargetDevice'
+                                    additionalProperties: true
                                 id:
                                   type: string
                                 metric:
                                   type: string
+                                missed_elsewhere:
+                                  type: integer
+                                  format: int64
                                 name:
                                   type: string
                                 node:
@@ -591492,6 +591503,8 @@ paths:
                                   type: number
                                   format: double
                                   nullable: true
+                                required_met_pct_source:
+                                  type: string
                                 series:
                                   type: string
                                 severity:
@@ -591505,6 +591518,13 @@ paths:
                                 threshold:
                                   type: number
                                   format: double
+                                threshold_ms:
+                                  type: number
+                                  format: double
+                                threshold_source:
+                                  type: string
+                                transitions_only:
+                                  type: boolean
                                 unit:
                                   type: string
                               required:
@@ -593959,10 +593979,21 @@ paths:
                                   type: boolean
                                 comparator:
                                   type: string
+                                device_label:
+                                  type: string
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: TargetDevice'
+                                    additionalProperties: true
                                 id:
                                   type: string
                                 metric:
                                   type: string
+                                missed_elsewhere:
+                                  type: integer
+                                  format: int64
                                 name:
                                   type: string
                                 node:
@@ -593971,6 +594002,8 @@ paths:
                                   type: number
                                   format: double
                                   nullable: true
+                                required_met_pct_source:
+                                  type: string
                                 series:
                                   type: string
                                 severity:
@@ -593984,6 +594017,13 @@ paths:
                                 threshold:
                                   type: number
                                   format: double
+                                threshold_ms:
+                                  type: number
+                                  format: double
+                                threshold_source:
+                                  type: string
+                                transitions_only:
+                                  type: boolean
                                 unit:
                                   type: string
                               required:
@@ -595960,10 +596000,21 @@ paths:
                                   type: boolean
                                 comparator:
                                   type: string
+                                device_label:
+                                  type: string
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: TargetDevice'
+                                    additionalProperties: true
                                 id:
                                   type: string
                                 metric:
                                   type: string
+                                missed_elsewhere:
+                                  type: integer
+                                  format: int64
                                 name:
                                   type: string
                                 node:
@@ -595972,6 +596023,8 @@ paths:
                                   type: number
                                   format: double
                                   nullable: true
+                                required_met_pct_source:
+                                  type: string
                                 series:
                                   type: string
                                 severity:
@@ -595985,6 +596038,13 @@ paths:
                                 threshold:
                                   type: number
                                   format: double
+                                threshold_ms:
+                                  type: number
+                                  format: double
+                                threshold_source:
+                                  type: string
+                                transitions_only:
+                                  type: boolean
                                 unit:
                                   type: string
                               required:
@@ -598849,10 +598909,21 @@ paths:
                                   type: boolean
                                 comparator:
                                   type: string
+                                device_label:
+                                  type: string
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: TargetDevice'
+                                    additionalProperties: true
                                 id:
                                   type: string
                                 metric:
                                   type: string
+                                missed_elsewhere:
+                                  type: integer
+                                  format: int64
                                 name:
                                   type: string
                                 node:
@@ -598861,6 +598932,8 @@ paths:
                                   type: number
                                   format: double
                                   nullable: true
+                                required_met_pct_source:
+                                  type: string
                                 series:
                                   type: string
                                 severity:
@@ -598874,6 +598947,13 @@ paths:
                                 threshold:
                                   type: number
                                   format: double
+                                threshold_ms:
+                                  type: number
+                                  format: double
+                                threshold_source:
+                                  type: string
+                                transitions_only:
+                                  type: boolean
                                 unit:
                                   type: string
                               required:

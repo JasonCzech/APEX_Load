@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
 )
@@ -64,7 +65,16 @@ type deviceCollector struct {
 	refused refusedSessions
 	// kinds are the models of the devices driven.
 	kinds *deviceKinds
+
+	// judges are the groups' response-time targets, and targets how the steps
+	// of each device did against them.
+	judges  map[string]*dsl.TransactionSLAJudge
+	targets map[deviceTarget]rca.TargetDevice
 }
+
+// deviceTarget is a transaction's response-time target, and a device judged by
+// it.
+type deviceTarget struct{ group, transaction, device string }
 
 type deviceVUser struct {
 	label   string
@@ -72,11 +82,14 @@ type deviceVUser struct {
 	// screens are the UI times of the steps before the first that named the
 	// device.
 	screens []deviceCell
+	// targets are how those steps did against their targets.
+	targets map[deviceTarget]rca.TargetDevice
 }
 
 func newDeviceCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *deviceCollector {
 	return &deviceCollector{runs: map[rca.GraphRun]bool{}, vusers: map[timeAnatomyIdentity]*deviceVUser{}, labels: newMetricSLADeviceSessions(nil),
-		rows: newRCARowWindows(manifest, summaries), cells: map[deviceMeasured][]deviceCell{}, hubs: map[string]string{}, kinds: newDeviceKinds(summaries)}
+		rows: newRCARowWindows(manifest, summaries), cells: map[deviceMeasured][]deviceCell{}, hubs: map[string]string{}, kinds: newDeviceKinds(summaries),
+		judges: transactionSLAJudgesFromManifest(manifest), targets: map[deviceTarget]rca.TargetDevice{}}
 }
 
 // note adds a step's time to cells, within the bound.
@@ -126,6 +139,69 @@ func (c *deviceCollector) timed(tx *TransactionEvent, vuser *deviceVUser) {
 	}
 }
 
+// judge counts how a transaction of a VUser did against its response-time
+// target, as the run's own judgement does. What is past the bound, or of a VUser
+// that never names its device, is of no device missed lists.
+func (c *deviceCollector) judge(tx *TransactionEvent, vuser *deviceVUser) {
+	group := strings.TrimSpace(tx.Group)
+	of := c.judges[group]
+	if of == nil {
+		return
+	}
+	decision := of.JudgeSample(tx.BusinessTransaction, tx.ActionName, tx.Success, tx.DurationMs, tx.PropertyDimensions)
+	judged := rca.TargetDevice{Judged: 1}
+	switch decision.Judgement {
+	case dsl.TransactionSLAMet:
+	case dsl.TransactionSLAMissed:
+		judged.Missed = 1
+	default:
+		return
+	}
+	key := deviceTarget{group, foldedTransaction(decision.Transaction), vuser.label}
+	if vuser.label != "" {
+		c.count(c.targets, key, judged)
+		return
+	}
+	if vuser.targets == nil {
+		vuser.targets = map[deviceTarget]rca.TargetDevice{}
+	}
+	c.count(vuser.targets, key, judged)
+}
+
+func (c *deviceCollector) count(in map[deviceTarget]rca.TargetDevice, key deviceTarget, more rca.TargetDevice) {
+	sum, held := in[key]
+	if !held && len(in) >= maxGraphCalls {
+		return
+	}
+	in[key] = rca.TargetDevice{Label: key.device, Judged: sum.Judged + more.Judged, Missed: sum.Missed + more.Missed}
+}
+
+// missed lists the devices that missed a response-time target most, and counts
+// the misses that are of none of them.
+func (c *deviceCollector) missed(r TransactionResponseTimeSLAResult) ([]rca.TargetDevice, int64) {
+	if c == nil || r.MissedCount == 0 {
+		return nil, 0
+	}
+	var out []rca.TargetDevice
+	for key, device := range c.targets {
+		if key.group == strings.TrimSpace(r.Group) && key.transaction == foldedTransaction(r.Transaction) && device.Missed > 0 {
+			out = append(out, device)
+		}
+	}
+	if len(out) == 0 {
+		return nil, 0
+	}
+	slices.SortFunc(out, func(a, b rca.TargetDevice) int {
+		return cmp.Or(cmp.Compare(b.Missed, a.Missed), cmp.Compare(a.Judged, b.Judged), cmp.Compare(a.Label, b.Label))
+	})
+	out = out[:min(len(out), rca.MaxTargetDevices)]
+	elsewhere := r.MissedCount
+	for _, device := range out {
+		elsewhere -= device.Missed
+	}
+	return out, max(0, elsewhere)
+}
+
 // name gives a VUser its device, and that what came before it was named.
 func (c *deviceCollector) name(vuser *deviceVUser, label string) {
 	vuser.label = label
@@ -135,6 +211,11 @@ func (c *deviceCollector) name(vuser *deviceVUser, label string) {
 	}
 	c.held -= len(vuser.pending)
 	clear(vuser.pending)
+	for key, judged := range vuser.targets {
+		key.device = label
+		c.count(c.targets, key, judged)
+	}
+	vuser.targets = nil
 	if len(vuser.screens) == 0 {
 		return
 	}
@@ -197,6 +278,7 @@ func (c *deviceCollector) add(tx *TransactionEvent) {
 		c.name(vuser, protocol.DeviceSummaryLabel(device.DeviceLabel))
 		c.labels.noteLabel(vuser.label, deviceSessionKey{group: tx.Group, vuser: tx.VUserID})
 	}
+	c.judge(tx, vuser)
 	if !action {
 		return
 	}

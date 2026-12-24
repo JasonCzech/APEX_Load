@@ -107,8 +107,7 @@ const (
 // container's memory limit), so its level is judged against that. An
 // automatic analysis chooses its baseline and the runs of a rolling one, and
 // how the run was set up, the mobile app builds its devices ran included, is
-// compared with the baseline's. A device SLA on crashes is matched with the
-// device's crash series. Each transaction
+// compared with the baseline's. Each transaction
 // instance is joined with its requests, for what its time went to, and gives
 // its mean time in each phase as detail.
 // archive.17: what a run's mobile devices sampled of the app's CPU share, memory
@@ -122,7 +121,8 @@ const (
 // open are events of the hub, not symptoms, and validity reads which VUsers had
 // no device and how many samples are missing. What the devices logged, filmed and
 // photographed around the symptoms is kept beside the assessment, which does not
-// rest on it.
+// rest on it. A device SLA is matched with the device's series, and a
+// response-time target says who set it and which devices missed it most.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1598,7 +1598,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		input.BaselinePercentiles = baselineArchive.rows.percentiles.evidence()
 	}
 	var targetLimitations []rca.Limitation
-	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, input.Detection.Series)
+	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, rows.devices, input.Detection.Series)
 	attachBoundSources(input.Detection.Series, bindings)
 	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
 		var limitations []rca.Limitation

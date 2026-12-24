@@ -1568,6 +1568,9 @@ first judged transition. For a CI run with **require SLA**, the built-in counts 
   single slow screen can drop a step below 95%. Set a lower required share for such runs
   (`config.transaction_sla.default_required_met_pct`, or `required_met_pct` on one
   transaction); that keeps the built-in target.
+- **In root-cause analysis** a missed built-in target reads "Built-in 2 s target for
+  screen transitions (not set by the script)", with the share the run report shows and
+  the devices that missed it most.
 
 **Device metrics.** While the session runs, APEX samples the app and the device:
 CPU (`cpu_pct`, the app's share of the whole device in percent: 100 means every core
