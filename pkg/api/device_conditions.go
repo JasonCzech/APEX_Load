@@ -445,9 +445,33 @@ func iosDevicesByGroup(current, baseline []baselineDeviceEntry) []iosGroupDevice
 			continue
 		}
 		group.pairs, group.currentOnly, group.baselineOnly = matchIOSDevices(group.current, group.baseline)
+		group.pairReplaced()
 		groups = append(groups, group)
 	}
 	return groups
+}
+
+// pairReplaced pairs the devices left over with one that is like it: one device
+// was replaced, and the list's order changed, so their VUsers differ. A device
+// that the group had in both runs is not a replacement.
+func (g *iosGroupDevices) pairReplaced() {
+	inOneRun := func(entry baselineDeviceEntry, others []baselineDeviceEntry) bool {
+		return entry.device.DeviceTag != "" && !slices.ContainsFunc(others, func(other baselineDeviceEntry) bool { return other.device.DeviceTag == entry.device.DeviceTag })
+	}
+	g.currentOnly = slices.DeleteFunc(g.currentOnly, func(entry baselineDeviceEntry) bool {
+		if !inOneRun(entry, g.baseline) {
+			return false
+		}
+		for i, other := range g.baselineOnly {
+			pair := iosDevicePair{current: entry, baseline: other, another: true}
+			if inOneRun(other, g.current) && len(pair.limiting()) == 0 {
+				g.pairs = append(g.pairs, pair)
+				g.baselineOnly = slices.Delete(g.baselineOnly, i, i+1)
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // iosDeviceInOneRun is a device that its group had in one run only, and what

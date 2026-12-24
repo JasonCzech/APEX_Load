@@ -52,16 +52,20 @@ func (tr *TestRunner) iosWDAPortLaunchWarnings(test *ManagedTest) []LaunchConfli
 		if len(byHost[host]) == 0 {
 			hosts = append(hosts, host)
 		}
-		byHost[host] = append(byHost[host], wdaPortGroup{group: group, written: deviceprovider.CapabilityWritten(group.script.Config.Appium.Capabilities, deviceprovider.WDALocalPort)})
+		capabilities := group.script.Config.Appium.Capabilities
+		item := wdaPortGroup{group: group, own: deviceprovider.WebDriverAgentURLs(capabilities)}
+		item.written = len(item.own) == 0 && deviceprovider.CapabilityWritten(capabilities, deviceprovider.WDALocalPort)
+		byHost[host] = append(byHost[host], item)
 	}
 	var warnings []LaunchConflict
 	for _, host := range hosts {
-		groups := withWDAPorts(byHost[host])
+		groups := withWDAPorts(host, byHost[host])
 		// Ports APEX gives out clash only between generators, one that a
-		// script writes on a single generator too.
+		// script writes on a single generator too. A session that finds a
+		// script's own WebDriverAgent on its port moves by itself.
 		written := clashingGroups(groups, func(a, b wdaPortGroup) bool { return a.written || b.written })
 		given := clashingGroups(groups, func(a, b wdaPortGroup) bool {
-			return !a.written && !b.written && tr.mayRunOnSeveralGenerators(test, []TestGroup{a.group, b.group})
+			return !a.written && !b.written && len(a.own)+len(b.own) == 0 && tr.mayRunOnSeveralGenerators(test, []TestGroup{a.group, b.group})
 		})
 		for index, clash := range append(written, given...) {
 			condition := ""
@@ -100,16 +104,18 @@ func wdaPortWarning(groups []TestGroup, condition string) LaunchConflict {
 }
 
 // wdaPortGroup is an iOS group with the WebDriverAgent ports its sessions can
-// use, and whether its script writes them.
+// use, and whether its script writes them. own are the addresses of a
+// WebDriverAgent that the script runs itself.
 type wdaPortGroup struct {
 	group   TestGroup
 	written bool
+	own     []string
 	ports   map[int]bool
 }
 
 // withWDAPorts works out the ports of the groups of one Appium host. A group
 // whose port a reference hides is left out: it cannot be compared.
-func withWDAPorts(groups []wdaPortGroup) []wdaPortGroup {
+func withWDAPorts(host string, groups []wdaPortGroup) []wdaPortGroup {
 	var known []wdaPortGroup
 	// defaults counts the sessions that may ask for WebDriverAgent's own port:
 	// all but the first get one of the range.
@@ -118,6 +124,13 @@ func withWDAPorts(groups []wdaPortGroup) []wdaPortGroup {
 		config := item.group.script.Config.Appium
 		item.ports = map[int]bool{}
 		switch {
+		case len(item.own) > 0:
+			for _, port := range appium.OwnWDAPorts(host, item.own) {
+				item.ports[port] = true
+			}
+			if item.ports[appium.DefaultWDAPort] {
+				defaults++
+			}
 		case item.written:
 			ports, ok := deviceprovider.PlannedWDAPorts(config.Capabilities, max(len(config.Devices), 1))
 			if !ok {
@@ -136,7 +149,7 @@ func withWDAPorts(groups []wdaPortGroup) []wdaPortGroup {
 		known = append(known, item)
 	}
 	for _, item := range known {
-		if !item.written && (!item.ports[appium.DefaultWDAPort] || defaults > 1) {
+		if !item.written && len(item.own) == 0 && (!item.ports[appium.DefaultWDAPort] || defaults > 1) {
 			for port := appium.FirstWDAPort; port <= appium.LastWDAPort; port++ {
 				item.ports[port] = true
 			}
@@ -193,8 +206,7 @@ func ownIOSHost(group TestGroup) string {
 		return ""
 	}
 	config := group.script.Config.Appium
-	if deviceprovider.IsCloud(config.Provider.Name) || !deviceprovider.AsksForIOS(config.Capabilities) ||
-		deviceprovider.CapabilityWritten(config.Capabilities, "webDriverAgentUrl") {
+	if deviceprovider.IsCloud(config.Provider.Name) || !deviceprovider.AsksForIOS(config.Capabilities) {
 		return ""
 	}
 	host, _, err := net.SplitHostPort(appiumServerKey(config.ServerURL))

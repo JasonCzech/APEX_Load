@@ -741,6 +741,18 @@ func TestGroupTimesFollowTheGroupsOwnIPads(t *testing.T) {
 			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("A", 2, y, mini)},
 			nil, nil,
 		},
+		"one replaced, list in another order": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, y, mini), iPadOf("A", 2, z, pro)},
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("A", 2, y, mini)},
+			nil,
+			[]string{"Run baseline: group A ran on another iPad in the baseline: " + label(z) + " instead of " + label(x) + "."},
+		},
+		"one replaced by another model, list in another order": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, y, mini), iPadOf("A", 2, z, "iPad15,3")},
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("A", 2, y, mini)},
+			map[string]string{"A": "Device conditions differ: " + label(z) + " in the current run only: model iPad15,3 in the current run, iPad16,3 in the baseline; and 1 more device of the group"},
+			[]string{"Run baseline: group A did not have the same devices in both runs: " + label(z) + " in the current run only; " + label(x) + " in the baseline only."},
+		},
 		"one more, alike": {
 			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("A", 2, z, pro)},
 			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro)},
@@ -892,7 +904,9 @@ func TestDashboardKnowsTheDeviceFindingTitles(t *testing.T) {
 func TestDeviceConditionIsNotRepeated(t *testing.T) {
 	report := deviceRunReport(t, map[string]any{"provider": "local", "platform": "iOS", "platform_version": "27.3", "device_tag": "0a1b2c", "device_label": "iOS 27.3 · 0a1b2c", "model": "iPad", "device_kind": "simulator"})
 	const statement = "Simulator, not iPad performance: iOS 27.3 · 0a1b2c."
-	if risks := defaultRiskComment(report); strings.Contains(risks, "imulator") || risks == "" {
+	timing := *report
+	timing.Completeness.Findings = append(slices.Clone(report.Completeness.Findings), RunArchiveCompletenessFinding{Dimension: completenessDimensionDeviceTiming, Severity: "warning", Message: "Idle wait included."})
+	if risks := defaultRiskComment(&timing); strings.Contains(risks, "imulator") || !strings.Contains(risks, "Idle wait included.") {
 		t.Errorf("risks %q", risks)
 	}
 	render := func(profile RunArchiveReportProfile) map[string]string {
@@ -957,7 +971,17 @@ func TestConfluencePageStatesTheVerdictNote(t *testing.T) {
 		t.Errorf("page %s", page)
 	}
 	report.Verdict.Note = ""
-	if page := confluencePageBody(report, ""); strings.Contains(page, "Note:") {
+	if page := confluencePageBody(report, ""); strings.Contains(page, "Note:") || strings.Contains(page, "Device conditions:") {
+		t.Errorf("page %s", page)
+	}
+	// An analyst's verdict comes without the note; a computed one has it.
+	const statement = "Simulator, not iPad performance: A &amp; B."
+	report.Completeness.Findings = []RunArchiveCompletenessFinding{{Dimension: completenessDimensionDeviceSimulator, Severity: "warning", Message: "Simulator, not iPad performance: A & B."}}
+	if page := confluencePageBody(report, ""); strings.Count(page, statement) != 1 || !strings.Contains(page, "<strong>Device conditions:</strong> "+statement) {
+		t.Errorf("page %s", page)
+	}
+	report.Verdict.Note = "Simulator, not iPad performance: A & B."
+	if page := confluencePageBody(report, ""); strings.Count(page, statement) != 1 {
 		t.Errorf("page %s", page)
 	}
 }

@@ -144,12 +144,19 @@ func TestPreflightWarnsAboutASharedWDAPort(t *testing.T) {
 			port(a, 8101.0)
 			port(b, 8101.0)
 		}, "If they run on the same computer, their"},
-		"the default written":        {one, func(_ *ManagedTest, _, b *TestGroup) { port(b, 8100.0) }, always},
-		"a given port written":       {one, func(_ *ManagedTest, a, b *TestGroup) { list(a, "a1"); port(b, 8110.0) }, always},
-		"a port one iPad never gets": {two, func(_ *ManagedTest, _, b *TestGroup) { port(b, 8110.0) }, ""},
-		"a port by secret":           {two, func(_ *ManagedTest, _, b *TestGroup) { port(b, "{{secret.PORT}}") }, ""},
+		"the default written":             {one, func(_ *ManagedTest, _, b *TestGroup) { port(b, 8100.0) }, always},
+		"a given port written":            {one, func(_ *ManagedTest, a, b *TestGroup) { list(a, "a1"); port(b, 8110.0) }, always},
+		"a port outside its first choice": {two, func(_ *ManagedTest, _, b *TestGroup) { port(b, 8110.0) }, ""},
+		"a port by secret":                {two, func(_ *ManagedTest, _, b *TestGroup) { port(b, "{{secret.PORT}}") }, ""},
 		"a WebDriverAgent of its own": {[]string{"gen-a:9090", "gen-b:9090"}, func(_ *ManagedTest, a, _ *TestGroup) {
 			capability(a.script, "appium:webDriverAgentUrl", "http://10.0.0.7:8100")
+		}, ""},
+		"a WebDriverAgent of its own, and its port written": {one, func(_ *ManagedTest, a, b *TestGroup) {
+			capability(a.script, "appium:webDriverAgentUrl", "http://127.0.0.1:8100")
+			port(b, 8100.0)
+		}, always},
+		"a WebDriverAgent of its own, and one iPad": {two, func(_ *ManagedTest, a, _ *TestGroup) {
+			capability(a.script, "appium:webDriverAgentUrl", "http://127.0.0.1:8100")
 		}, ""},
 		"Android": {[]string{"gen-a:9090", "gen-b:9090"}, func(_ *ManagedTest, _, b *TestGroup) { capability(b.script, "platformName", "Android") }, ""},
 		"a cloud": {[]string{"gen-a:9090", "gen-b:9090"}, func(_ *ManagedTest, _, b *TestGroup) { b.script.Config.Appium.Provider.Name = "kobiton" }, ""},
@@ -181,6 +188,18 @@ func TestPreflightWarnsAboutASharedWDAPort(t *testing.T) {
 				t.Fatalf("warnings = %+v, want one with %q", warnings, tc.want)
 			}
 		})
+	}
+
+	// A script's own WebDriverAgent on 8100 sends the next iPad to the range,
+	// where a list on another generator begins.
+	moved := NewTestRunner(10, NewHub(), nil)
+	moved.setExecutionBackend(newDistributedExecutionBackend(two, time.Second, nil))
+	own, single, several := heldIPadScript("own", mac), heldIPadScript("single", mac), TestGroup{Name: "List", Protocol: "appium", script: heldIPadScript("list", mac)}
+	capability(own, "appium:webDriverAgentUrl", "http://127.0.0.1:8100")
+	list(&several, "l1", "l2")
+	clash := moved.iosWDAPortLaunchWarnings(&ManagedTest{Groups: []TestGroup{{Name: "Own", Protocol: "appium", VUsers: 1, script: own}, {Name: "Single", Protocol: "appium", VUsers: 1, script: single}, several}})
+	if len(clash) != 1 || !strings.HasPrefix(clash[0].Message, `Groups "Single" and "List" open iOS devices`) {
+		t.Errorf("warnings = %+v", clash)
 	}
 
 	// Only the groups that share a port are named.

@@ -693,8 +693,8 @@ func defaultRiskComment(report *RunArchiveReport) string {
 	}
 	var risks []string
 	for _, finding := range report.Completeness.Findings {
-		if deviceFindingTitles[finding.Dimension] != "" {
-			continue // the verdict note or its own finding says it
+		if isDeviceCondition(finding) {
+			continue // the verdict note says it
 		}
 		if finding.Severity == "critical" || finding.Severity == "high" || finding.Severity == "warning" {
 			risks = append(risks, finding.Message)

@@ -136,7 +136,7 @@ func (a *Appium) takeWDAPort() error {
 	}
 	host := appiumHost(a.driver.base)
 	if urls := deviceprovider.WebDriverAgentURLs(a.capabilities); len(urls) > 0 {
-		if ports := ownWDAPorts(host, urls); len(ports) > 0 {
+		if ports := OwnWDAPorts(host, urls); len(ports) > 0 {
 			a.wdaPort = wdaPort{host: host, ports: ports}
 			openWDAPorts.use(host, ports)
 		}
@@ -159,10 +159,10 @@ func (a *Appium) takeWDAPort() error {
 	return nil
 }
 
-// ownWDAPorts are the ports of the Appium host on which a WebDriverAgent that
+// OwnWDAPorts are the ports of the Appium host on which a WebDriverAgent that
 // the script runs itself answers: a loopback address there is the Appium
 // host's own. An iPad's address on the network takes none.
-func ownWDAPorts(host string, urls []string) []int {
+func OwnWDAPorts(host string, urls []string) []int {
 	var ports []int
 	for _, text := range urls {
 		address, err := url.Parse(text)
