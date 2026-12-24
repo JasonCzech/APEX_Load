@@ -259,6 +259,19 @@ describe('device events', () => {
     expect(deviceEventMarks(steps)[0].label).toBe('Cold launch 812 ms')
   })
 
+  it('tells a freeze from a crash by the error when the response left the excerpt out', () => {
+    const bare = placeSteps([
+      row('anr', 0, { success: false, has_crash: true, error: 'app_not_responding: com.example.shop stopped responding' }),
+      row('crash', 1000, { success: false, has_crash: true, error: 'app_crash: com.example.shop crashed' }),
+      row('behind', 2000, { background_crash: 'app_not_responding' }),
+    ])
+    expect(deviceEventMarks(bare).map(mark => [mark.kind, mark.label])).toEqual([
+      ['not_responding', 'App not responding · Step anr'],
+      ['crash', 'App crash · Step crash'],
+      ['not_responding', 'App not responding (background app) · Step behind'],
+    ])
+  })
+
   it('turns them into device_event overlays that point back at the step, crashes kept first under the cap', () => {
     const overlays = deviceEventOverlays([{ lane: { id: 'lane', label: 'Pixel 8' }, marks: deviceEventMarks(steps) }])
     expect(overlays.map(item => [item.kind, item.tone, item.ref])).toEqual([

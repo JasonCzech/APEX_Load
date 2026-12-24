@@ -38,7 +38,7 @@ const (
 	// WebDriverAgent stopped.
 	wdaRecheck = time.Second
 	// closingApp is how long an app the script closed may still answer that
-	// it runs.
+	// it runs, and a frozen one it left that it is in front.
 	closingApp = 2 * time.Second
 	// maxAppStateAsks bounds one check that needs a second answer.
 	maxAppStateAsks = 4
@@ -92,6 +92,10 @@ type iosApp struct {
 	// process, and the pid never leaves the memory.
 	pid                 int
 	frozenAt, givenUpAt time.Time
+	// leftAt is when the script put something else in front of it while it was
+	// frozen: an answered look is none at it until it is seen in front again
+	// (zero then).
+	leftAt time.Time
 }
 
 // opened notes that a command sent at sent opened the app.
@@ -102,7 +106,7 @@ func (s *iosApp) opened(sent time.Time) {
 // closed notes that the script closed the app or tried to. A frozen one may
 // still run, so what is known of its process stays.
 func (s *iosApp) closed() {
-	*s = iosApp{name: s.name, state: appStateNotRunning, frontAt: s.frontAt, closedAt: time.Now(), pid: s.pid, frozenAt: s.frozenAt, givenUpAt: s.givenUpAt}
+	*s = iosApp{name: s.name, state: appStateNotRunning, frontAt: s.frontAt, closedAt: time.Now(), pid: s.pid, frozenAt: s.frozenAt, givenUpAt: s.givenUpAt, leftAt: s.leftAt}
 }
 
 // checksAppState reports a session whose app's state is asked.
@@ -113,12 +117,16 @@ func (a *Appium) checksAppState() bool {
 // expectedApp is what the checks know of the app expected in front now.
 func (a *Appium) expectedApp() *iosApp {
 	if a.ios.name != a.crash.app {
-		if a.frozen() {
-			a.freeze.behind = a.ios
-		} else if a.freeze.behind.name == a.crash.app {
+		next := iosApp{name: a.crash.app, state: appStateUnknown}
+		if left := a.freeze.behind; left.name == next.name {
+			// It is as frozen as it was left: the looks since were at others.
+			next.pid, next.frozenAt, next.leftAt = left.pid, left.frozenAt, left.frozenAt
 			a.freeze.behind = iosApp{}
 		}
-		a.ios = iosApp{name: a.crash.app, state: appStateUnknown}
+		if a.frozen() {
+			a.freeze.behind = a.ios
+		}
+		a.ios = next
 	}
 	return &a.ios
 }
@@ -190,6 +198,11 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 	if s.name == "" {
 		return false, nil
 	}
+	if state == appStateForeground && !s.leftAt.IsZero() && now.Sub(s.leftAt) >= closingApp {
+		// It is back, and the looks from here on are at it. Right after it
+		// left, the answer may be late.
+		s.leftAt, s.frozenAt = time.Time{}, now
+	}
 	if state >= appStateSuspended && !s.closedAt.IsZero() && a.frozen() {
 		// Still the process that the script tried to close: its end, whenever
 		// that comes, is no crash.
@@ -220,7 +233,7 @@ func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 	case running:
 		if s.state == appStateNotRunning {
 			// Something else started it again: a new process.
-			s.pid, s.frozenAt = 0, time.Time{}
+			s.pid, s.frozenAt, s.leftAt = 0, time.Time{}, time.Time{}
 		}
 		s.state, s.closedAt, s.ended = state, time.Time{}, false
 		if state == appStateForeground {
@@ -243,7 +256,7 @@ func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 	}
 	s.goneAt = time.Time{}
 	front := s.state == appStateForeground
-	s.state, s.pid, s.frozenAt = appStateNotRunning, 0, time.Time{}
+	s.state, s.pid, s.frozenAt, s.leftAt = appStateNotRunning, 0, time.Time{}, time.Time{}
 	if !front {
 		// iPadOS ends apps in the background as it needs their memory.
 		s.ended = true
@@ -371,9 +384,18 @@ func (a *Appium) followAppControl(action *protocol.Action, commandErr error, lau
 	switch {
 	case s.name == "":
 	case brought == s.name:
+		pid, frozen := s.pid, a.frozen()
 		s.opened(sent)
+		if frozen {
+			// Opening an app does not wake it. Only a look from here on that
+			// it answers shows that it is well.
+			s.pid, s.frozenAt = pid, time.Now()
+		}
 		a.forgetRefusedLooks()
 	case brought != "" || hidesApp(action):
+		if a.frozen() {
+			s.leftAt = time.Now()
+		}
 		if s.state == appStateForeground {
 			s.state = appStateBackground
 		}

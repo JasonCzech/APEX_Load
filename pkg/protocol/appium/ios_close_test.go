@@ -3,6 +3,7 @@ package appium
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -145,8 +146,8 @@ func TestFrozenAppIsClosedWithoutAKill(t *testing.T) {
 // survives the kill.
 func TestKillThatTakesAMomentIsWaitedFor(t *testing.T) {
 	t.Parallel()
-	fake, device := frozenShop(t, fakeFreeze{realDevice: true, killLag: closeTook, givenUp: true, closeHold: closeTook})
-	device.freeze.closeTimes.givenUp, device.launchStateLimit = closeTook/2, 20*time.Second
+	fake, device := frozenShop(t, fakeFreeze{realDevice: true, killLag: closeTook, givenUp: true, closeHold: 10 * time.Second})
+	device.freeze.closeTimes.givenUp, device.launchStateLimit = 5*time.Second, 20*time.Second
 	launchedCold(t, run(t, device, launchAction(LaunchCold)))
 	wantControls(t, fake, killed, closed, opened)
 
@@ -203,13 +204,162 @@ func TestFrozenAppBehindAnotherIsKilled(t *testing.T) {
 	wantControls(t, fake, killed, simctl, closed)
 	logged(fake, 0, boardExit(shopApp, closedExit))
 	fake.onFreeze(func(z *fakeFreeze) { z.until = time.Time{} })
+	device.freeze.closeTimes.givenUp = 10 * time.Minute
 	launchedCold(t, run(t, device, launchAction(LaunchCold)))
-	// Once the script opened it again, it is any app.
+	// Opened again, it is any app once it answered a look.
 	fake, device = leave(t, fakeFreeze{})
+	run(t, device, activateShop)
+	if result := run(t, device, wait("Search", 20*time.Second)); !result.Success || device.frozen() {
+		t.Fatalf("%q", result.ErrorMessage)
+	}
+	launchedCold(t, run(t, device, launchAction(LaunchCold)))
+	wantControls(t, fake, opened, closed, opened)
+	// While it stays frozen, opening it changes nothing.
+	fake, device = leave(t, fakeFreeze{onActivate: time.Hour})
+	run(t, device, activateShop)
+	killedOnce(t, fake, device, opened)
+}
+
+// killedOnce is a frozen app that a cold launch kills, after the commands in
+// before. The app is then well, so the next cold launch closes it as always.
+func killedOnce(t *testing.T, fake *fakeAppium, device *Appium, before ...string) {
+	t.Helper()
+	for _, want := range [][]string{append(before, killed, simctl, closed, opened), {closed, opened}} {
+		launchedCold(t, run(t, device, launchAction(LaunchCold)))
+		wantControls(t, fake, want...)
+	}
+	if device.crash.crashes != 0 || device.crash.notResponding != 1 || device.freeze.behind.pid != 0 || device.frozen() {
+		t.Fatalf("%d crashes, %d freezes, %+v", device.crash.crashes, device.crash.notResponding, device.freeze.behind)
+	}
+}
+
+// A frozen app that the script opens again without closing it stays frozen, so
+// the next cold launch kills it. One that answered a look before is not frozen
+// any more, however often it is opened.
+func TestOpeningAFrozenAppEndsNoFreeze(t *testing.T) {
+	t.Parallel()
+	fake, device := frozenShop(t, fakeFreeze{onActivate: time.Hour})
+	run(t, device, activateShop)
+	killedOnce(t, fake, device, opened)
+
+	fake, device = frozenShop(t, fakeFreeze{})
 	fake.onFreeze(func(z *fakeFreeze) { z.until = time.Time{} })
+	if result := run(t, device, wait("Search", 20*time.Second)); !result.Success {
+		t.Fatalf("%q", result.ErrorMessage)
+	}
 	run(t, device, activateShop)
 	launchedCold(t, run(t, device, launchAction(LaunchCold)))
 	wantControls(t, fake, opened, closed, opened)
+}
+
+// What the Home screen answers says nothing of the frozen app behind it, which
+// is killed when a step closes it. Back in front, its own answer counts.
+func TestFrozenAppBehindTheHomeScreenIsKilled(t *testing.T) {
+	t.Parallel()
+	show := func(fake *fakeAppium, front string, state int) {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		fake.xcui.freeze.other, fake.launch.state = front, state
+	}
+	answered := func(t *testing.T, device *Appium, action protocol.Action) {
+		t.Helper()
+		if result := run(t, device, action); !result.Success {
+			t.Fatalf("%s: %q", action.Type, result.ErrorMessage)
+		}
+	}
+	back := func(t *testing.T, fake *fakeAppium, device *Appium) {
+		t.Helper()
+		show(fake, "", appStateForeground)
+		if !device.ios.leftAt.IsZero() {
+			device.ios.leftAt = time.Now().Add(-closingApp)
+		}
+		answered(t, device, snap())
+	}
+	// leave presses Home and has it answer a look. With late the app still
+	// says that it is in front right after the press.
+	leave := func(t *testing.T, late bool) (*fakeAppium, *Appium) {
+		t.Helper()
+		fake, device := frozenShop(t, fakeFreeze{})
+		if !late {
+			show(fake, iosHomeScreen, appStateBackground)
+		}
+		answered(t, device, mobile("mobile: pressButton", map[string]any{"name": "home"}))
+		show(fake, iosHomeScreen, appStateBackground)
+		answered(t, device, wait("Search", 20*time.Second))
+		if !device.driver.looks.now().goodAt.After(device.ios.frozenAt) || !device.frozen() {
+			t.Fatalf("%+v", device.ios)
+		}
+		controls(fake)
+		return fake, device
+	}
+	for _, late := range []bool{false, true} {
+		fake, device := leave(t, late)
+		killedOnce(t, fake, device)
+	}
+	// Without a look at the Home screen.
+	fake, device := frozenShop(t, fakeFreeze{})
+	show(fake, iosHomeScreen, appStateBackground)
+	answered(t, device, mobile("mobile: pressButton", map[string]any{"name": "home"}))
+	controls(fake)
+	killedOnce(t, fake, device)
+	// Its icon brings it back, still frozen.
+	fake, device = leave(t, false)
+	back(t, fake, device)
+	killedOnce(t, fake, device)
+	// Its icon brings it back, and it is well.
+	fake, device = leave(t, false)
+	fake.onFreeze(func(z *fakeFreeze) { z.until = time.Time{} })
+	back(t, fake, device)
+	answered(t, device, wait("Search", 20*time.Second))
+	launchedCold(t, run(t, device, launchAction(LaunchCold)))
+	wantControls(t, fake, closed, opened)
+	// Closed there, and opened by its icon.
+	fake, device = leave(t, false)
+	answered(t, device, terminateShop)
+	wantControls(t, fake, killed, simctl, closed)
+	device.ios.closedAt = time.Now().Add(-closingApp)
+	back(t, fake, device)
+	launchedCold(t, run(t, device, launchAction(LaunchCold)))
+	wantControls(t, fake, closed, opened)
+	// iPadOS ended it there, and its icon starts a new process.
+	fake, device = leave(t, false)
+	fake.onFreeze(func(z *fakeFreeze) { z.until = time.Time{} })
+	show(fake, iosHomeScreen, appStateNotRunning)
+	answered(t, device, snap())
+	back(t, fake, device)
+	launchedCold(t, run(t, device, launchAction(LaunchCold)))
+	wantControls(t, fake, closed, opened)
+}
+
+// A new session starts the app anew, so it knows of no frozen one.
+func TestNewSessionForgetsTheFrozenApp(t *testing.T) {
+	t.Parallel()
+	for name, leave := range map[string]protocol.Action{
+		"in front":          snap(),
+		"behind another":    {Type: "appium_activate_app", Params: map[string]any{"bundle_id": mapsApp}},
+		"behind the screen": mobile("mobile: pressButton", map[string]any{"name": "home"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, device := frozenShop(t, fakeFreeze{})
+			// The step does not wait for the app.
+			device.freeze.gaveUpAt = time.Now()
+			run(t, device, leave)
+			if !device.frozen() && device.freeze.behind.frozenAt.IsZero() {
+				t.Fatalf("%+v", device.ios)
+			}
+			fake.onFreeze(func(z *fakeFreeze) { z.until, z.other = time.Time{}, "" })
+			device.markSessionLost(errors.New("gone"))
+			if err := device.RenewSession(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			controls(fake)
+			launchedCold(t, run(t, device, launchAction(LaunchCold)))
+			if sent := controls(fake); slices.Contains(sent, killed) || device.frozen() || device.freeze.behind.pid != 0 {
+				t.Fatalf("commands %v, %+v", sent, device.freeze.behind)
+			}
+		})
+	}
 }
 
 // A close that took too long, or was cut off, fails the step and nothing opens

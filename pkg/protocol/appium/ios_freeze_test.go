@@ -1067,15 +1067,15 @@ func TestAnotherProcessIsNotTheApp(t *testing.T) {
 func TestAnAppStartedAgainIsANewProcess(t *testing.T) {
 	now := time.Now()
 	for state, kept := range map[int]bool{appStateNotRunning: false, appStateBackground: true} {
-		app := &iosApp{name: shopApp, state: state, answered: true, pid: 1, frozenAt: now}
-		if _, err := app.note(appStateForeground, now, now); err != nil || app.pid != 0 != kept || app.frozenAt.IsZero() == kept {
+		app := &iosApp{name: shopApp, state: state, answered: true, pid: 1, frozenAt: now, leftAt: now}
+		if _, err := app.note(appStateForeground, now, now); err != nil || app.pid != 0 != kept || app.frozenAt.IsZero() == kept || app.leftAt.IsZero() == kept {
 			t.Errorf("after state %d: pid %d, frozen %v, %v", state, app.pid, app.frozenAt, err)
 		}
 	}
 	// Both are over with a stop, in front or behind.
 	for _, state := range []int{appStateForeground, appStateBackground} {
-		app := &iosApp{name: shopApp, state: state, pid: 1, frozenAt: now, goneAt: now.Add(-appStateRecheck)}
-		if _, _ = app.note(appStateNotRunning, now, now); app.pid != 0 || !app.frozenAt.IsZero() || app.stopped == nil && !app.ended {
+		app := &iosApp{name: shopApp, state: state, pid: 1, frozenAt: now, leftAt: now, goneAt: now.Add(-appStateRecheck)}
+		if _, _ = app.note(appStateNotRunning, now, now); app.pid != 0 || !app.frozenAt.IsZero() || !app.leftAt.IsZero() || app.stopped == nil && !app.ended {
 			t.Errorf("stopped after state %d: pid %d, frozen %v", state, app.pid, app.frozenAt)
 		}
 	}
@@ -1408,9 +1408,6 @@ func TestTimeOfALookInAWait(t *testing.T) {
 		device := startFreezeShop(t, fake, nil)
 		device.driver.looks.limit = time.Minute
 		checked(t, device)
-		if test.hidden {
-			device.driver.looks.change(func(s *lookState) { s.hiddenAt = time.Now() })
-		}
 		var limit time.Duration
 		client := device.driver.client
 		device.driver.client = &http.Client{Transport: roundTrip(func(request *http.Request) (*http.Response, error) {
@@ -1422,6 +1419,10 @@ func TestTimeOfALookInAWait(t *testing.T) {
 		var err error
 		// A busy machine takes time away from the look: one try has to do.
 		for range 10 {
+			if test.hidden {
+				// The look of the try before was answered, which ended it.
+				device.driver.looks.change(func(s *lookState) { s.hiddenAt = time.Now() })
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), test.left)
 			limit = 0
 			err = device.lookDuringWait(ctx)

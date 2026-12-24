@@ -176,13 +176,19 @@ export function stepOutcome(row: DeviceStepRow): StepOutcome {
 }
 
 /**
- * The outcome in words. A frozen app is drawn as a crashed one, but it did not
- * crash; without the excerpt the step's error says which it was.
+ * The kind of the step's crash or not-responding event, or undefined when it
+ * has none. Without the excerpt the step's error says which it was.
  */
+export function stepCrashKind(row: DeviceStepRow): string | undefined {
+  if (row.crash?.kind) return row.crash.kind
+  if (row.has_crash) return row.error?.startsWith('app_not_responding:') ? 'app_not_responding' : 'app_crash'
+  return row.background_crash
+}
+
+/** The outcome in words. A frozen app is drawn as a crashed one, but it did not crash. */
 export function outcomeText(step: Pick<PlacedStep, 'row' | 'outcome'>): string {
   const { row, outcome } = step
-  const notResponding = row.crash ? row.crash.kind === 'app_not_responding' : row.error?.startsWith('app_not_responding:')
-  return outcome === 'crashed' && notResponding ? 'not responding' : outcome
+  return outcome === 'crashed' && stepCrashKind(row) === 'app_not_responding' ? 'not responding' : outcome
 }
 
 /** A step's start time in ms, or undefined when it has none (absent, unparseable or the zero time). */
@@ -351,7 +357,7 @@ export function deviceEventMarks(steps: readonly PlacedStep[]): DeviceEventMark[
   const marks: DeviceEventMark[] = []
   for (const step of steps) {
     if (step.row.launch) marks.push({ id: `${step.row.event_id}:launch`, at: step.start, kind: 'launch', label: launchText(step), step })
-    const kind = step.row.crash?.kind || (step.row.has_crash ? 'app_crash' : step.row.background_crash)
+    const kind = stepCrashKind(step.row)
     if (kind) {
       const notResponding = kind === 'app_not_responding'
       marks.push({ id: `${step.row.event_id}:crash`, at: step.end, kind: notResponding ? 'not_responding' : 'crash', label: `${notResponding ? 'App not responding' : 'App crash'}${step.row.background_crash && !step.row.has_crash ? ' (background app)' : ''} · ${step.row.name}`, step })

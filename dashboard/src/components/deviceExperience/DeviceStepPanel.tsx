@@ -1,6 +1,6 @@
 import type { DeviceStepRow } from '../../types'
 import { reportTime } from '../runReport/metricVocabulary'
-import { outcomeText, stepStartedAt, type PlacedStep, type VideoSeek } from './deviceLaneModel'
+import { outcomeText, stepCrashKind, stepStartedAt, type PlacedStep, type VideoSeek } from './deviceLaneModel'
 import { useDeviceArtifactSource } from './useDeviceArtifactSource'
 
 interface Props {
@@ -136,7 +136,7 @@ export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock
       )}
       {(crash || row.has_crash || row.background_crash) && (
         <section className="device-step-section" aria-label="Crash excerpt">
-          <h4>{CRASH_KIND_TEXT[crash?.kind ?? row.background_crash ?? 'app_crash'] ?? 'App crash'}{row.background_crash && !row.has_crash ? ' in a background app' : ''}</h4>
+          <h4>{CRASH_KIND_TEXT[stepCrashKind(row) ?? 'app_crash'] ?? 'App crash'}{row.background_crash && !row.has_crash ? ' in a background app' : ''}</h4>
           {crash ? (
             <>
               <dl className="device-step-timings">

@@ -256,8 +256,9 @@ type freezeCheck struct {
 	closedPID  int
 	closeTimes closeTimes
 	// behind is what was known of a frozen app as the script brought another
-	// one to the front. It counts as frozen until it is opened or closed, as
-	// the looks after that are at the other app.
+	// one to the front. It counts as frozen until it is closed, or back in
+	// front and answers a look (expectedApp), as the looks until then are at
+	// the other app.
 	behind iosApp
 	// wait, when set, replaces thawWait (tests).
 	wait time.Duration
@@ -521,12 +522,13 @@ func (a *Appium) appFroze(ctx context.Context, action *protocol.Action, err erro
 	return []crashEvent{event}
 }
 
-// frozen reports a freeze counted for the app that is not over: no look was
-// answered since, and the app was not started again. While a close of it is in
-// doubt an answered look shows nothing.
+// frozen reports a freeze counted for the app that is not over: the app
+// answered no look since, and its process did not end. Opening it again ends
+// no freeze. After the script left it, or while a close of it is in doubt, an
+// answered look shows nothing.
 func (a *Appium) frozen() bool {
 	at := a.ios.frozenAt
-	return a.ios.closeInDoubt() || !at.IsZero() && a.driver != nil && !a.driver.looks.now().goodAt.After(at)
+	return a.ios.closeInDoubt() || !at.IsZero() && a.driver != nil && (!a.ios.leftAt.IsZero() || !a.driver.looks.now().goodAt.After(at))
 }
 
 // closesFrozenApp is the app that a step closes while it is frozen, which

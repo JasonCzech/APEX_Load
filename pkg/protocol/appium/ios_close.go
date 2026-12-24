@@ -68,7 +68,7 @@ func (a *Appium) closeFrozenApp(ctx context.Context, s *iosApp) error {
 			return errNotClosed
 		}
 	}
-	s.pid, s.frozenAt, s.givenUpAt = 0, time.Time{}, time.Time{}
+	s.pid, s.frozenAt, s.givenUpAt, s.leftAt = 0, time.Time{}, time.Time{}, time.Time{}
 	return nil
 }
 

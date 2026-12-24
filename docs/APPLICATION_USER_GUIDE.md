@@ -1877,7 +1877,8 @@ nor the reading of the log is part of the step's time.
   less than a second on a simulator. On a real iPad this has not been tried yet.
   Closing the app is not part of the launch time and does not count as a crash. An
   **appium_terminate_app** step, or **appium_execute** with `mobile: terminateApp`, closes a
-  frozen app in the same way, also when the script opened another app since.
+  frozen app in the same way, also when the script opened another app or the Home screen
+  since.
 - **If a frozen app cannot be closed.** The step fails after about two minutes with "the frozen
   app could not be closed". APEX does not open the app then, because that would block the
   Appium session for minutes. The session goes on, and the next cold launch tries again. It
@@ -3401,7 +3402,7 @@ The report is arranged as questions, one section each:
   run's VUsers, response time and errors come first, then one lane per device in
   device-label order on the same time axis, with one cursor across them all. A lane
   draws a bar per step, as long as its UI time, coloured by outcome (passed, failed,
-  crashed); a bar timed from its command starts when the command was sent, after the
+  crashed or not responding); a bar timed from its command starts when the command was sent, after the
   element lookup or a launch's preparation (older archives: at the step's start).
   Markers show launches, crashes and not-responding events (also drawn on the graphs
   above); CPU and memory sparklines (battery or frames from **Lane metrics**) follow,

@@ -63,11 +63,16 @@ describe('DeviceStepPanel timing notes', () => {
       await text({ success: false, has_crash: true, ...extra })
       return container.querySelector('.device-step-outcome')?.textContent
     }
+    const heading = () => container.querySelector('[aria-label="Crash excerpt"] h4')?.textContent
     const error = 'app_not_responding: com.example.shop stopped responding'
     expect(await outcome({ error, crash: { kind: 'app_not_responding', source: 'app_state' } })).toBe(`Not responding: ${error}`)
     // The response left the excerpt out.
     expect(await outcome({ error })).toBe(`Not responding: ${error}`)
+    expect(heading()).toBe('App not responding')
     expect(await outcome({ error: 'app_crash: com.example.shop crashed', crash: { kind: 'app_crash' } })).toBe('Crashed: app_crash: com.example.shop crashed')
+    expect(heading()).toBe('App crash')
+    await outcome({ error: 'app_crash: com.example.shop crashed' })
+    expect(heading()).toBe('App crash')
     expect(await outcome({ has_crash: false, error: 'timeout' })).toBe('Failed: timeout')
   })
 
