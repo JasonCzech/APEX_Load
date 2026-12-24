@@ -51,6 +51,22 @@ type archiveManifest struct {
 	BrowserHARArtifacts  []archiveEvidenceArtifact `json:"browser_har_artifacts,omitempty"`
 	BrowserHARIncomplete bool                      `json:"browser_har_incomplete,omitempty"`
 	BrowserHAROmitted    map[string]int64          `json:"browser_har_omitted,omitempty"`
+	// DeviceArtifacts are device sessions' screen recording segments and
+	// screenshots moved into the run archive. The sessions themselves (each
+	// with its artifacts, step indexes and omissions) are in the
+	// DeviceEvidenceArtifact sidecar (protocol.DeviceEvidenceSessionsFile),
+	// declared at Finalize; the manifest keeps their count.
+	// DeviceEvidenceOmitted counts the omissions by reason.
+	// DevicePixelsKeptAfterSecret records that
+	// config.appium.evidence.keep_pixels_after_sensitive_input was used: a
+	// secret reached a session's device and its pixels were kept because
+	// of it. Setting the opt-in alone does not set it.
+	DeviceArtifacts             []archiveEvidenceArtifact `json:"device_artifacts,omitempty"`
+	DeviceEvidenceSessionCount  int                       `json:"device_evidence_session_count,omitempty"`
+	DeviceEvidenceArtifact      *archiveEvidenceArtifact  `json:"device_evidence_artifact,omitempty"`
+	DeviceEvidenceIncomplete    bool                      `json:"device_evidence_incomplete,omitempty"`
+	DeviceEvidenceOmitted       map[string]int64          `json:"device_evidence_omitted,omitempty"`
+	DevicePixelsKeptAfterSecret bool                      `json:"device_pixels_opt_in_used,omitempty"`
 	// Interaction evidence (E3): the sidecar's record count and, once
 	// finalized, its transferable artifact.
 	BrowserInteractionRecordCount int64                        `json:"browser_interaction_record_count,omitempty"`
@@ -273,7 +289,10 @@ type archiveIntervalSummary struct {
 	ByRegion            map[string]*archiveIntervalTransactionMetrics `json:"by_region,omitempty"`
 	Browser             *archiveBrowserLiveMetrics                    `json:"browser,omitempty"`
 	BrowserByDevice     map[string]*archiveBrowserDeviceMetric        `json:"browser_by_device,omitempty"`
-	Telemetry           *archiveTelemetryHealth                       `json:"telemetry,omitempty"`
+	// Device is the window's device observer summary, with the JSON key of
+	// api.IntervalSummaryRecord so distributed finalization merges it.
+	Device    *protocol.DeviceSummary `json:"device,omitempty"`
+	Telemetry *archiveTelemetryHealth `json:"telemetry,omitempty"`
 	// The generator's network-phase breakdown over the same attempts, with the
 	// JSON keys of api.IntervalSummaryRecord, so distributed finalization can
 	// merge it into the fleet interval. Absent when the batch has none.
@@ -546,7 +565,11 @@ type archiveRecorder struct {
 	harBytes int64
 	// harSources are the HAR directory copies of the archived HARs, retired
 	// once the archive is finalized.
-	harSources         []archivedHARSource
+	harSources []archivedHARSource
+	// deviceLedger and deviceBytes track the device evidence moved into
+	// the archive (archive_device_evidence.go), under mu.
+	deviceLedger       protocol.DeviceEvidenceLedger
+	deviceBytes        int64
 	interactionsFile   *os.File
 	interactionBytes   int64
 	interactionsBroken bool
@@ -958,6 +981,7 @@ type parquetIntervalSummary struct {
 	BrowserDeviceJSON     string  `parquet:"name=browser_by_device_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	TelemetryJSON         string  `parquet:"name=telemetry_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	NetworkPhasesJSON     string  `parquet:"name=network_phases_json, type=BYTE_ARRAY, convertedtype=UTF8"`
+	DeviceJSON            string  `parquet:"name=device_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 }
 
 func newArchiveRecorder(generatorID string, testID string, testName string) (*archiveRecorder, error) {
@@ -1434,6 +1458,7 @@ func cloneArchiveClientMetrics(metrics *protocol.ClientMetrics) *protocol.Client
 		return nil
 	}
 	cloned := *metrics
+	cloned.Device = metrics.Device.Clone()
 	cloned.DeviceProfile = truncateSnapshotField(cloned.DeviceProfile, 512)
 	cloned.DevicePlatform = truncateSnapshotField(cloned.DevicePlatform, 512)
 	cloned.DeviceTier = truncateSnapshotField(cloned.DeviceTier, 512)
@@ -1557,6 +1582,7 @@ func (w *archiveRecorder) RecordIntervalSummary(summary archiveIntervalSummary) 
 	}
 	summary.JavaHTTP = summary.JavaHTTP.Retained()
 	summary.BrowserDocuments = summary.BrowserDocuments.Clone()
+	summary.Device = summary.Device.Clone()
 	summary.MessagingProgress = summary.MessagingProgress.Clone()
 	summary.TestID = w.manifest.TestID
 	summary.TestName = w.manifest.TestName
@@ -1621,6 +1647,9 @@ func (w *archiveRecorder) Finalize(status string, completedAt time.Time, errStr 
 		return nil, fmt.Errorf("archive run root is unavailable")
 	}
 	if err := w.finalizeBrowserInteractionsLocked(); err != nil {
+		return nil, err
+	}
+	if err := w.finalizeDeviceEvidenceLocked(); err != nil {
 		return nil, err
 	}
 	if err := writeArchiveParquetFilesAtWithBudget(w.runRoot, &w.manifest, w.byteBudget); err != nil {
@@ -1737,6 +1766,12 @@ func archiveArtifactNames(manifest *archiveManifest) []string {
 	}
 	for _, har := range manifest.BrowserHARArtifacts {
 		names = append(names, har.Name)
+	}
+	for _, artifact := range manifest.DeviceArtifacts {
+		names = append(names, artifact.Name)
+	}
+	if manifest.DeviceEvidenceArtifact != nil {
+		names = append(names, manifest.DeviceEvidenceArtifact.Name)
 	}
 	if manifest.BrowserInteractionsArtifact != nil {
 		names = append(names, manifest.BrowserInteractionsArtifact.Name)
@@ -2090,6 +2125,7 @@ func toParquetSummaries(items []archiveIntervalSummary) []parquetIntervalSummary
 			BrowserDeviceJSON:     mustJSON(item.BrowserByDevice),
 			TelemetryJSON:         mustJSON(item.Telemetry),
 			NetworkPhasesJSON:     parquetGeneratorNetworkPhasesJSON(item),
+			DeviceJSON:            mustJSON(item.Device),
 		})
 	}
 	return rows

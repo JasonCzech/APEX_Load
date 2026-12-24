@@ -265,6 +265,18 @@ func (w *runArchiveWriter) SetScriptSourcedRedactionDropped(groups []string) {
 	w.manifest.ScriptSourcedRedactionDroppedGroups = sortedUniqueStrings(append(append([]string(nil), w.manifest.ScriptSourcedRedactionDroppedGroups...), groups...))
 }
 
+// SetUnopenedDevices records the device groups that opened no session, and
+// what else the run lacks of its devices.
+func (w *runArchiveWriter) SetUnopenedDevices(groups, warnings []string) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.manifest.UnopenedDeviceGroups = append([]string(nil), groups...)
+	w.manifest.DeviceWarnings = append([]string(nil), warnings...)
+}
+
 // SetTerminationReason records the execution driver's explicit completion signal.
 func (w *runArchiveWriter) SetTerminationReason(reason string) {
 	w.mu.Lock()
@@ -639,6 +651,7 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		Browser:                  cloneBrowserLiveMetrics(live.Browser),
 		BrowserDocuments:         live.BrowserDocuments.Clone(),
 		BrowserByDevice:          cloneBrowserByDeviceMetrics(live.BrowserByDevice),
+		Device:                   live.Device.Clone(),
 		Telemetry:                archivedTelemetryHealth(live.Telemetry),
 		TelemetryStatus:          cloneTelemetryRunHealth(live.TelemetryStatus),
 		ELK:                      cloneELKCaptureStatus(live.ELK),
@@ -827,6 +840,7 @@ func (w *runArchiveWriter) Finalize(status string, completedAt time.Time, errStr
 	if err := errors.Join(w.flushBuffersLocked(), w.syncAndCloseDataFilesLocked(), w.closeBrowserInteractionsLocked()); err != nil {
 		return nil, err
 	}
+	w.writeDeviceEvidenceSessionsLocked()
 	if err := applyTransactionSLARules(w.rootDir, &w.manifest); err != nil {
 		return nil, err
 	}
@@ -1132,8 +1146,14 @@ func updateRunArchiveArtifactIntegrity(root string, manifest *RunArchiveManifest
 	for _, har := range manifest.BrowserHARArtifacts {
 		descriptors = append(descriptors, RunArchiveArtifact{Name: har.Name, Kind: "evidence", Format: "har", RecordType: runArchiveHARRecordType})
 	}
+	for _, device := range manifest.DeviceArtifacts {
+		descriptors = append(descriptors, RunArchiveArtifact{Name: device.Name, Kind: "evidence", Format: strings.TrimPrefix(filepath.Ext(device.Name), "."), RecordType: runArchiveDeviceRecordType})
+	}
 	if manifest.BrowserInteractionsFile != "" {
 		descriptors = append(descriptors, RunArchiveArtifact{Name: manifest.BrowserInteractionsFile, Kind: "evidence", Format: "jsonl", RecordType: browserInteractionsRecordType, Count: manifest.BrowserInteractionRecordCount})
+	}
+	if manifest.DeviceEvidenceFile != "" {
+		descriptors = append(descriptors, RunArchiveArtifact{Name: manifest.DeviceEvidenceFile, Kind: "evidence", Format: "jsonl", RecordType: runArchiveDeviceSessionsRecordType, Count: int64(manifest.DeviceEvidenceSessionCount)})
 	}
 	for _, export := range manifest.CSVExports {
 		if export.Status == "complete" {
@@ -1171,6 +1191,9 @@ func updateRunArchiveArtifactIntegrity(root string, manifest *RunArchiveManifest
 		artifact.SHA256 = sum
 		if artifact.RecordType == runArchiveHARRecordType && !runArchiveHARMatches(manifest, artifact) {
 			return fmt.Errorf("archive HAR %s differs from its receipt", artifact.Name)
+		}
+		if artifact.RecordType == runArchiveDeviceRecordType && !runArchiveDeviceMatches(manifest, artifact) {
+			return fmt.Errorf("archive device artifact %s differs from its receipt", artifact.Name)
 		}
 		if artifact.Name == manifest.BrowserReceiptsFile {
 			manifest.BrowserReceiptsSHA256 = sum

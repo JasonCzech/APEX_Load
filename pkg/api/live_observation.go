@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
@@ -54,6 +55,11 @@ func distributedObservationValidUntilLocked(test *ManagedTest, batches map[strin
 	}
 	deadline := now.Add(liveObservationFreshness)
 	for _, batch := range batches {
+		if strings.EqualFold(strings.TrimSpace(batch.LifecycleState), generatorrpc.MetricsLifecycleFinalizing) || isTerminalRemoteLifecycle(batch.LifecycleState) {
+			// Its load ended, so it has nothing newer to say: it is not a
+			// silent shard.
+			continue
+		}
 		if batch.TimestampUnixMs <= 0 {
 			return unknown
 		}

@@ -41,12 +41,24 @@ func newGroupScriptRuntime(script *dsl.Script) *groupScriptRuntime {
 	// The controller replaces the HAR directory with its own managed path at
 	// compile; neither the script's path nor the controller's is a setting.
 	config.Browser.HARArtifactDir = ""
+	// A script read shows the udids the script names; a run's record does not.
+	maskAppiumDevices(&config.Appium)
 	snapshot := &groupScriptRuntime{Config: &config, Version: strings.TrimSpace(script.Version)}
 	if !script.UpdatedAt.IsZero() {
 		savedAt := script.UpdatedAt.UTC()
 		snapshot.SavedAt = &savedAt
 	}
 	return snapshot
+}
+
+// maskDeviceList masks the recorded device list again, from the script it was
+// captured from, for the provider the group runs on: overrides may choose
+// another one than the script, and a cloud's device names stay readable
+// (scriptLayerProvider). An empty provider leaves the list as it is.
+func (snapshot *groupScriptRuntime) maskDeviceList(script *dsl.Script, provider string) {
+	if snapshot != nil && snapshot.Config != nil && provider != "" {
+		snapshot.Config.Appium.Devices = maskedDevices(script.Config.Appium.Devices, scriptLayerProvider(script.Config.Appium.Provider.Name, provider))
+	}
 }
 
 func cloneGroupScriptRuntime(snapshot *groupScriptRuntime) *groupScriptRuntime {
@@ -77,8 +89,9 @@ func cloneScriptConfigValue(config *dsl.ScriptConfig) *dsl.ScriptConfig {
 
 // maskGroupScriptRuntimeConfig re-applies the script read mask to a recorded
 // config on its way out, so a manifest persisted under an older mask still
-// leaves with today's. A config that cannot be masked is dropped.
-func maskGroupScriptRuntimeConfig(protocol string, config *dsl.ScriptConfig) *dsl.ScriptConfig {
+// leaves with today's. provider is the one the group's device list runs on, if
+// any. A config that cannot be masked is dropped.
+func maskGroupScriptRuntimeConfig(protocol, provider string, config *dsl.ScriptConfig) *dsl.ScriptConfig {
 	if config == nil {
 		return nil
 	}
@@ -88,5 +101,6 @@ func maskGroupScriptRuntimeConfig(protocol string, config *dsl.ScriptConfig) *ds
 	}
 	out := masked.Config
 	out.Browser.HARArtifactDir = ""
+	out.Appium.Devices = maskedDevices(out.Appium.Devices, scriptLayerProvider(out.Appium.Provider.Name, provider))
 	return &out
 }

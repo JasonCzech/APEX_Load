@@ -100,6 +100,13 @@ type Assignment struct {
 	MessageDetailMaxItemBytes    int64
 	MessageDetailMaxTotalBytes   int64
 	TransactionResponseTimeSLAMs float64
+	// DeviceTransitionSLABuiltin: the group's stored SLA policy has the
+	// Appium device-transition built-in, which the generator then derives.
+	DeviceTransitionSLABuiltin bool
+	// DeviceBaseOffset is the ParameterOffset of the group's first shard, for
+	// a group with a device list only (nil otherwise). A shard's own offset
+	// never replaces it.
+	DeviceBaseOffset *uint32
 }
 
 type AssignmentResult struct {
@@ -195,6 +202,9 @@ type PauseResult struct {
 }
 
 type MetricsBatch struct {
+	// Device is the window's device observer summary; nil from an older
+	// generator, or when the window had none.
+	Device                    *protocol.DeviceSummary
 	CollectionWindows         []MetricsCollectionWindow
 	CollectionWindowsComplete bool
 	BrowserDocuments          *protocol.BrowserDocumentSummary
@@ -410,6 +420,10 @@ type GroupMetric struct {
 	// Completed is true when this group finished execution on this generator
 	// while other groups on the same generator remain active.
 	Completed bool
+	// DevicesOpened is how many device sessions a group with a device list has
+	// opened so far in the run; nil for any other group and from a generator
+	// that predates it.
+	DevicesOpened *int32
 }
 
 type MetricAggregate struct {
@@ -768,6 +782,12 @@ const FeatureControlParallelV1 = "control_parallel_v1"
 const FeatureMessageDetailControlParallelV1 = "message_detail_control_parallel_v1"
 
 type GeneratorStats struct {
+	// DevicesOpened is how many device sessions the group has opened so far;
+	// reported only for a group with a device list. Per group only: not sent
+	// in the batch's stats.
+	DevicesOpened         int32
+	DevicesOpenedReported bool
+
 	CompletedIterations int64
 	// ThroughputCapWaiting is the mean number of the group's VUsers that
 	// waited on its throughput cap over the window; reported only for a
@@ -2143,6 +2163,7 @@ func metricsBatchFromProto(batch *pb.MetricsBatch) MetricsBatch {
 		RegionMetrics:               metricAggregatesFromProto(batch.GetRegionMetrics()),
 		Browser:                     browserMetricsFromProto(batch.GetBrowserMetrics()),
 		BrowserByDevice:             browserDeviceMetricsFromProto(batch.GetBrowserDeviceMetrics()),
+		Device:                      protocol.DecodeDeviceSummary(batch.GetDeviceSummaryJson(), batch.GetDeviceSummaryVersion()),
 		Groups:                      groups,
 		LifecycleState:              batch.GetLifecycleState(),
 		LifecycleError:              batch.GetLifecycleError(),
@@ -2333,6 +2354,7 @@ func toProtoAssignment(assignment Assignment) *pb.WorkAssignment {
 		VuserIdOffset:                     assignment.VUserIDOffset,
 		ParameterPopulation:               assignment.ParameterPopulation,
 		ParameterOffset:                   assignment.ParameterOffset,
+		DeviceBaseOffset:                  assignment.DeviceBaseOffset,
 		StartPaused:                       assignment.StartPaused,
 		Environment:                       environment,
 		DataFiles:                         dataFiles,
@@ -2349,6 +2371,7 @@ func toProtoAssignment(assignment Assignment) *pb.WorkAssignment {
 		MessageDetailMaxItemBytes:    assignment.MessageDetailMaxItemBytes,
 		MessageDetailMaxTotalBytes:   partitionAssignmentInt64(assignment.MessageDetailMaxTotalBytes, assignment.ShardCount, assignment.ShardOrdinal),
 		TransactionResponseTimeSlaMs: assignment.TransactionResponseTimeSLAMs,
+		DeviceTransitionSlaBuiltin:   assignment.DeviceTransitionSLABuiltin,
 	}
 }
 
@@ -3139,6 +3162,10 @@ func groupMetricsFromProto(in []*pb.GroupMetric) []GroupMetric {
 			if waiting := group.GetThroughputCapWaiting(); waiting >= 0 && !math.IsInf(waiting, 0) && !math.IsNaN(waiting) {
 				groups[len(groups)-1].ThroughputCapWaiting = &waiting
 			}
+		}
+		if group.DevicesOpened != nil {
+			opened := max(group.GetDevicesOpened(), 0)
+			groups[len(groups)-1].DevicesOpened = &opened
 		}
 	}
 	return groups

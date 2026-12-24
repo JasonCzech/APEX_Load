@@ -1,0 +1,22 @@
+[
+ {
+  "timestamp": 1797780398365,
+  "level": "ALL",
+  "message": "12-20 10:26:38.514   672   800 W InputDispatcher: Window f7e06ef com.google.android.contacts/com.android.contacts.activities.PeopleActivity is unresponsive: f7e06ef com.google.android.contacts/com.android.contacts.activities.PeopleActivity is not responding. Waited 5007ms for MotionEvent(deviceId=-1, eventTime=26007044000000, source=TOUCHSCREEN, displayId=0, action=DOWN, actionButton=0x00000000, flags=0x00000000, metaState=0x00000000, buttonState=0x00000000, classification=NONE, edgeFlags=0x00000000, xPrecision=1.0, yPrecision=1.0, xCursorPosition=nan, yCursorPosition=nan, pointers=[0: (540.0, 1200.0)]), policyFlags=0x6b000000"
+ },
+ {
+  "timestamp": 1797780398369,
+  "level": "ALL",
+  "message": "12-20 10:26:38.518   672   800 I WindowManager: ANR in Window{f7e06ef u0 com.google.android.contacts/com.android.contacts.activities.PeopleActivity}. Reason:Input dispatching timed out (f7e06ef com.google.android.contacts/com.android.contacts.activities.PeopleActivity is not responding. Waited 5007ms for MotionEvent(deviceId=-1, eventTime=26007044000000, source=TOUCHSCREEN, displayId=0, action=DOWN, actionButton=0x00000000, flags=0x00000000, metaState=0x00000000, buttonState=0x00000000, classification=NONE, edgeFlags=0x00000000, xPrecision=1.0, yPrecision=1.0, xCursorPosition=nan, yCursorPosition=nan, pointers=[0: (540.0, 1200.0)]), policyFlags=0x6b000000)."
+ },
+ {
+  "timestamp": 1797780411474,
+  "level": "ALL",
+  "message": "12-20 10:26:51.623   672 29744 E ActivityManager: ANR in com.google.android.contacts (com.google.android.contacts/com.android.contacts.activities.PeopleActivity)"
+ },
+ {
+  "timestamp": 1797780411474,
+  "level": "ALL",
+  "message": "12-20 10:26:51.623   672 29744 E ActivityManager: Reason: Input dispatching timed out (f7e06ef com.google.android.contacts/com.android.contacts.activities.PeopleActivity is not responding. Waited 5007ms for MotionEvent(deviceId=-1, eventTime=26007044000000, source=TOUCHSCREEN, displayId=0, action=DOWN, actionButton=0x00000000, flags=0x00000000, metaState=0x00000000, buttonState=0x00000000, classification=NONE, edgeFlags=0x00000000, xPrecision=1.0, yPrecision=1.0, xCursorPosition=nan, yCursorPosition=nan, pointers=[0: (540.0, 1200.0)]), policyFlags=0x6b000000)."
+ }
+]

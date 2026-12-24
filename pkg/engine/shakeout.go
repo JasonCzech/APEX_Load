@@ -76,8 +76,13 @@ func runScriptShakeout(ctx context.Context, groupName string, script *dsl.Script
 		return fmt.Errorf("protocol init: %s", scrubSensitiveTextWithConfig(err.Error(), redactionConfig))
 	}
 
+	// A shakeout runs on the first device of a device list.
+	protoConfig, err := withDeviceConfig(buildProtoConfigForRunModeWithSecretResolver(script, "replay", secretResolver), script, 0)
+	if err != nil {
+		return fmt.Errorf("device list: %s", scrubSensitiveTextWithConfig(err.Error(), redactionConfig))
+	}
 	bindProtocolRuntimeRedaction(proto, func() *RedactionConfig { return redactionConfig })
-	if err := callProtocolInit(ctx, proto, buildProtoConfigForRunModeWithSecretResolver(script, "replay", secretResolver), redactionConfig); err != nil {
+	if err := callProtocolInit(ctx, proto, protoConfig, redactionConfig); err != nil {
 		runProtocolTeardown(proto, func() *RedactionConfig { return redactionConfig })
 		return fmt.Errorf("protocol init: %s", err)
 	}

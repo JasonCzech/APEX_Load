@@ -1,6 +1,7 @@
 // Metric SLA contract types (pkg/analysis/metric_sla.go).
 //
-// Pass/fail limits on route latency and monitored metrics, judged once when a
+// Pass/fail limits on route latency, monitored metrics and device observer
+// series (family `device`, judged per device label), judged once when a
 // run ends. The result shapes alias the generated run archive report contract
 // and only narrow its string enumerations; the authoring shapes (overrides and
 // the scenario layer) have no typed generated schema yet.
@@ -11,7 +12,7 @@ type GeneratedMetricSLAResult = NonNullable<ArchiveReportBody['metric_sla_result
 type GeneratedMetricSLASeriesResult = NonNullable<GeneratedMetricSLAResult['series']>[number]
 type GeneratedResolvedMetricSLA = GeneratedMetricSLAResult['sla']
 
-export type MetricSLAFamily = 'network_latency' | 'monitor'
+export type MetricSLAFamily = 'network_latency' | 'monitor' | 'device'
 /** Provider-pinned (legacy) rules may also carry provider operations such as `sum` or `value`. */
 export type MetricSLAStatistic = 'avg' | 'min' | 'max'
 export type MetricSLAComparator = 'lt' | 'lte' | 'gt' | 'gte' | 'eq' | 'neq'

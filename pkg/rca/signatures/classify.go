@@ -34,6 +34,8 @@ var classifiers = []struct {
 	{KindRateLimit, []string{"ratelimit", "throttled", "429"}, []string{"rate_limit", "ptu_utilization", "provisioned_managed_utilization"}},
 	{KindGC, []string{"gc", "garbage"}, []string{"suspension_time", "collection_time"}},
 	{KindScaling, []string{"replica", "replicas", "restart", "restarts", "oom", "coldstart", "scaling"}, []string{"cold_start", "oom_kill"}},
+	// After scaling, so a pod's restarts and OOM kills stay scaling.
+	{KindAppCrash, []string{"crash", "crashes", "crashed", "anr", "anrs"}, []string{"app_crash", "app_crashes", "app_not_responding", "not_responding"}},
 	{KindResidenceTime, []string{"residence", "sojourn"}, []string{"time_in_queue", "message_age", "queue_time"}},
 	{KindArrivalRate, []string{"enqueue", "enqueued", "arrival", "arrivals", "incoming"}, []string{"publish_rate", "produce_rate"}},
 	{KindQueueDepth, []string{"depth", "backlog", "queued"}, []string{"queue_size", "messages_ready", "queue_length"}},
@@ -125,10 +127,11 @@ func Fingerprint() string {
 		Indicators          []Indicator
 		Symptoms            []string
 		Phases              []PhaseIndicator
+		InWindow            bool
 	}
 	var set []described
 	for _, s := range All() {
-		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.Indicators, s.Symptoms, s.Phases})
+		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.Indicators, s.Symptoms, s.Phases, s.InWindow})
 	}
 	// The classifier table's fields are unexported, which JSON would skip.
 	type keywords struct {
@@ -139,7 +142,7 @@ func Fingerprint() string {
 	for _, c := range classifiers {
 		table = append(table, keywords{c.kind, c.tokens, c.phrases})
 	}
-	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, bonusLoadStep, bonusPhase, penaltyPhase}
+	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow}
 	body, _ := json.Marshal(struct {
 		Version     string
 		Signatures  []described

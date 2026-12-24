@@ -36,6 +36,18 @@ export interface MetricSlaMonitorLine {
 
 export const MAX_METRIC_SLA_CHART_LINES = 3
 
+/** One device SLA limit on a live device chart (Device CPU or Device memory). */
+export interface MetricSlaDeviceChartLine {
+  key: string
+  /** The stored device series the limit judges: `cpu_pct` or `mem_pss_mb`. */
+  metric: 'cpu_pct' | 'mem_pss_mb'
+  /** Set when the SLA is pinned to one device label: the line belongs beside that device's series. */
+  deviceLabel?: string
+  y: number
+  label: string
+  fail?: boolean
+}
+
 /** The fields of a metric SLA a chart limit is drawn from. */
 export interface MetricSlaLineSource {
   id?: string
@@ -215,4 +227,49 @@ export function metricSlaMonitorLines(
     if (lines.length >= MAX_METRIC_SLA_CHART_LINES) break
   }
   return lines
+}
+
+/**
+ * Device SLA limits the live device charts can draw (MP7.2): CPU on Device
+ * CPU, memory (PSS) on Device memory, judged by average or maximum, either
+ * over every device or pinned to one device label. Crash, growth, battery
+ * drop and janky-frame limits judge series these charts do not plot.
+ */
+export function metricSlaDeviceLines(slas: readonly MetricSlaLineSource[] | null | undefined): MetricSlaDeviceChartLine[] {
+  const lines: MetricSlaDeviceChartLine[] = []
+  const seen = new Map<string, number>()
+  for (const sla of slas ?? []) {
+    if (sla.family !== 'device' || !usableLimit(sla)) continue
+    if (sla.metric !== 'cpu_pct' && sla.metric !== 'mem_pss_mb') continue
+    if (sla.statistic !== 'avg' && sla.statistic !== 'max') continue
+    const dimensions = sla.dimensions ?? {}
+    if (Object.keys(dimensions).some(key => key !== 'device_label')) continue
+    const deviceLabel = dimensions.device_label?.trim() || undefined
+    const label = `${metricSlaLineLabel(sla)}${deviceLabel ? ` · ${pinLabel(deviceLabel)}` : ''}`
+    const key = [sla.metric, sla.comparator, sla.threshold, deviceLabel ?? ''].join('\u0000')
+    const fail = sla.severity !== 'warning'
+    const kept = seen.get(key)
+    if (kept !== undefined) {
+      // As on the Route Latency chart: a duplicate limit merges, and a fail severity on either keeps it ranked as a fail.
+      if (fail && !lines[kept].fail) lines[kept] = { ...lines[kept], fail: true }
+      continue
+    }
+    seen.set(key, lines.length)
+    lines.push({ key, metric: sla.metric, y: sla.threshold as number, label, ...(deviceLabel ? { deviceLabel } : {}), ...(fail ? { fail: true } : {}) })
+  }
+  return lines
+}
+
+/** The device lines one device chart draws, at most three: limits on every device first, fails before warnings. */
+export function visibleMetricSlaDeviceLines(
+  lines: readonly MetricSlaDeviceChartLine[] | null | undefined,
+  metric: 'cpu_pct' | 'mem_pss_mb',
+  deviceShown: (label: string) => boolean,
+): MetricSlaDeviceChartLine[] {
+  return (lines ?? [])
+    .filter(line => line.metric === metric && (!line.deviceLabel || deviceShown(line.deviceLabel)))
+    .map((line, index) => ({ line, index, rank: (line.deviceLabel ? 2 : 0) + (line.fail ? 0 : 1) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .slice(0, MAX_METRIC_SLA_CHART_LINES)
+    .map(entry => entry.line)
 }

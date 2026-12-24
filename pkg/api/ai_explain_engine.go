@@ -52,7 +52,7 @@ func (s *Server) buildAIExplainResponse(req AIExplainRequest, provider string, p
 			}
 			response.TargetID = scenario.ID
 			response.ProjectID = firstNonEmpty(response.ProjectID, scenario.ProjectID)
-			response.Summary, response.Sections, response.Citations, response.NextActions = explainStoredScenario(scenario)
+			response.Summary, response.Sections, response.Citations, response.NextActions = explainStoredScenario(s.runner.scenarioAsRun(scenario))
 		}
 	case "runtime_settings":
 		response.Summary, response.Sections, response.Citations, response.NextActions = explainRuntimeSettings()

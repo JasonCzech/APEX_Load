@@ -1377,6 +1377,7 @@ func isLongForwardedSyncRoute(path string) bool {
 		"/api/v1/scripts/{id}/github/push",
 		"/api/v1/scripts/import/{id}/assets/upload",
 		"/api/v1/scripts/import/{id}/java-classpath/upload",
+		"/api/v1/scripts/import/{id}/device-app/upload",
 		"/api/v1/scripts/import/{id}/java-compile",
 		"/api/v1/scripts/browser-replay/sessions",
 		"/api/v1/scripts/debug/concurrency/preflight",
@@ -1412,6 +1413,7 @@ func isLongForwardedSyncRoute(path string) bool {
 		routePathTemplateMatches("/api/v1/scripts/{id}/github/push", path) ||
 		routePathTemplateMatches("/api/v1/scripts/import/{id}/assets/upload", path) ||
 		routePathTemplateMatches("/api/v1/scripts/import/{id}/java-classpath/upload", path) ||
+		routePathTemplateMatches("/api/v1/scripts/import/{id}/device-app/upload", path) ||
 		routePathTemplateMatches("/api/v1/scripts/import/{id}/java-compile", path) {
 		return true
 	}

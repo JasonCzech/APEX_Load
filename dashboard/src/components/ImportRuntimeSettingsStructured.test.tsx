@@ -102,6 +102,21 @@ describe('import review map, list and object settings', () => {
   expect(lastPost()?.changes).toEqual([{ path: 'config.appium.capabilities', value: { platformName: 'Android', 'appium:deviceName': 'Pixel' } }])
  })
 
+ it('edits an Appium device list with the device list editor, never as JSON', async () => {
+  await render(draft('appium', { appium: { server_url: 'http://127.0.0.1:4723', provider: { name: 'kobiton' }, devices: [{ udid: '[REDACTED:a1b2c3]' }, { udid: 'R5CT20ABCDE' }] } }))
+  await showGroup('Target & identity')
+  expect(rowFor('config.appium.devices')?.textContent).toContain('1. device a1b2c3 (kept); 2. udid set')
+  expect(container.innerHTML).not.toMatch(/REDACTED|R5CT20ABCDE/)
+  await click('Edit Target & identity')
+  expect(rowFor('config.appium.devices')!.querySelector('textarea')).toBeNull()
+  expect(container.querySelector<HTMLInputElement>('[aria-label="Device 1 UDID"]')?.value).toBe('device a1b2c3 (kept)')
+  // The provider's fields: only Kobiton has device groups.
+  expect(container.querySelector('[aria-label="Device 2 Device group"]')).not.toBeNull()
+  await type(container.querySelector<HTMLInputElement>('[aria-label="Device 1 OS version"]')!, '17')
+  await click('Apply Target & identity')
+  expect(lastPost()?.changes).toEqual([{ path: 'config.appium.devices', value: [{ udid: '[REDACTED:a1b2c3]', platform_version: '17' }, { udid: 'R5CT20ABCDE' }] }])
+ })
+
  it('lists JMS connection properties and offers raw Kafka properties for removal only', async () => {
   const jms = runtimeSettingRows(draft('jms-solace', { jms: { properties: { recorded_username: 'svc-orders' } } }))['Additional APEX settings']
   expect(jms.find(row => row.path === 'config.jms.properties')?.field).toMatchObject({ type: 'key_value_map', category: 'JMS' })

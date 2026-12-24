@@ -1550,6 +1550,7 @@ func cloneLiveMetrics(metrics *LiveMetrics) *LiveMetrics {
 	cloned.GroupMetrics = cloneGroupLiveMetricsMap(metrics.GroupMetrics)
 	cloned.Browser = cloneBrowserLiveMetrics(metrics.Browser)
 	cloned.BrowserByDevice = cloneBrowserByDeviceMetrics(metrics.BrowserByDevice)
+	cloned.Device = metrics.Device.Clone()
 	cloned.GoalStatus = cloneGoalStatus(metrics.GoalStatus)
 	cloned.CapacityStatus = cloneLiveCapacityStatus(metrics.CapacityStatus)
 	cloned.TelemetryPolicy = cloneTelemetryPolicyEvidence(metrics.TelemetryPolicy)

@@ -98,6 +98,12 @@ type RunArchiveManifest struct {
 	// exceeded the redaction matcher limit, so those values were not redacted
 	// from the run's evidence. Secret-store values stay redacted regardless.
 	ScriptSourcedRedactionDroppedGroups []string `json:"script_sourced_redaction_dropped_groups,omitempty"`
+	// UnopenedDeviceGroups names the groups with a device list none of whose
+	// device sessions could be opened.
+	UnopenedDeviceGroups []string `json:"unopened_device_groups,omitempty"`
+	// DeviceWarnings say how many devices of a group never opened, and which
+	// iterations of a fixed count were not run for that.
+	DeviceWarnings []string `json:"device_warnings,omitempty"`
 	// Continuity records the HA controller failovers the run survived
 	// (docs/HA_RUN_CONTINUITY_PLAN.md); absent when the run never failed over.
 	Continuity                        *RunContinuityStatus `json:"continuity,omitempty"`
@@ -114,6 +120,23 @@ type RunArchiveManifest struct {
 	BrowserHARArtifacts  []RunArchiveEvidenceArtifact `json:"browser_har_artifacts,omitempty"`
 	BrowserHARIncomplete bool                         `json:"browser_har_incomplete,omitempty"`
 	BrowserHAROmitted    map[string]int64             `json:"browser_har_omitted,omitempty"`
+	// DeviceArtifacts are device sessions' screen recording segments and
+	// screenshots (archive_device_evidence.go). The sessions (each with its
+	// artifacts, step index and omissions) are in the DeviceEvidenceFile
+	// sidecar (protocol.DeviceEvidenceSessionsFile); the manifest keeps only
+	// their count. DeviceEvidenceArtifact declares a generator's sidecar for
+	// transfer. DeviceEvidenceOmitted counts omissions by reason.
+	// DevicePixelsKeptAfterSecret is the run's provenance of
+	// config.appium.evidence.keep_pixels_after_sensitive_input: set when the
+	// opt-in was used (a secret reached a device and its pixels were kept
+	// because of it), not merely set.
+	DeviceArtifacts             []RunArchiveEvidenceArtifact `json:"device_artifacts,omitempty"`
+	DeviceEvidenceFile          string                       `json:"device_evidence_file,omitempty"`
+	DeviceEvidenceSessionCount  int                          `json:"device_evidence_session_count,omitempty"`
+	DeviceEvidenceArtifact      *RunArchiveEvidenceArtifact  `json:"device_evidence_artifact,omitempty"`
+	DeviceEvidenceIncomplete    bool                         `json:"device_evidence_incomplete,omitempty"`
+	DeviceEvidenceOmitted       map[string]int64             `json:"device_evidence_omitted,omitempty"`
+	DevicePixelsKeptAfterSecret bool                         `json:"device_pixels_opt_in_used,omitempty"`
 	// BrowserInteractionsFile is the run's interaction evidence sidecar;
 	// BrowserInteractionsArtifact describes a generator's sidecar for transfer.
 	BrowserInteractionsFile        string                       `json:"browser_interactions_file,omitempty"`
@@ -351,6 +374,15 @@ type RunArchiveProvenance struct {
 	// AuraHTTPRequests are the HTTP groups' Aura requests, frozen at Start
 	// for the Aura parity report when the run also has browser observers.
 	AuraHTTPRequests []RunArchiveAuraHTTPRequest `json:"aura_http_requests,omitempty"`
+
+	// DeviceApps are the app builds the run's device sessions opened: the
+	// scripts' own references and declared versions at Start, and what the
+	// sessions reported once the archive is finalized (MP1.2).
+	DeviceApps []RunArchiveDeviceApp `json:"device_apps,omitempty"`
+	// DeviceAppsIncomplete is set when DeviceApps may miss a build: the run
+	// had more device sessions or builds than are followed, or their records
+	// could not be read.
+	DeviceAppsIncomplete bool `json:"device_apps_incomplete,omitempty"`
 
 	// ExecutionGeneration is the HA execution lease generation of the term that
 	// ran the run when this provenance was captured (0 without a durable
@@ -646,10 +678,12 @@ type IntervalSummaryRecord struct {
 	ByRegion          map[string]*IntervalTransactionMetrics `json:"by_region,omitempty"`
 	Browser           *BrowserLiveMetrics                    `json:"browser,omitempty"`
 	BrowserByDevice   map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
-	Telemetry         *TelemetryHealth                       `json:"telemetry,omitempty"`
-	TelemetryStatus   *TelemetryRunHealth                    `json:"telemetry_status,omitempty"`
-	ELK               *ELKCaptureStatus                      `json:"elk,omitempty"`
-	Dynatrace         *DynatraceCaptureStatus                `json:"dynatrace,omitempty"`
+	// Device is the interval's device observer summary (LiveMetrics.Device).
+	Device          *protocol.DeviceSummary `json:"device,omitempty"`
+	Telemetry       *TelemetryHealth        `json:"telemetry,omitempty"`
+	TelemetryStatus *TelemetryRunHealth     `json:"telemetry_status,omitempty"`
+	ELK             *ELKCaptureStatus       `json:"elk,omitempty"`
+	Dynatrace       *DynatraceCaptureStatus `json:"dynatrace,omitempty"`
 	// Latency is the interval's network latency probe (DNS, connect, TLS,
 	// first byte per target), as the database row's latency_json: it feeds
 	// the route-latency chart after interval-row retention. Archives written
@@ -816,31 +850,50 @@ type RunArchiveReport struct {
 	BreachWindows *RunArchiveBreachWindows `json:"breach_windows,omitempty"`
 	// Targets are the hosts and ports the run's requests called, by request
 	// count: at most 20, then one "other" row.
-	Targets                 []RunArchiveTarget                     `json:"targets,omitempty"`
-	ByAction                map[string]RunArchiveActionStats       `json:"by_action"`
-	ByGroup                 map[string]RunArchiveActionStats       `json:"by_group,omitempty"`
-	BySOAPOperation         map[string]RunArchiveActionStats       `json:"by_soap_operation,omitempty"`
-	ByProperty              map[string]RunArchiveActionStats       `json:"by_property,omitempty"`
-	ByNetworkProfile        map[string]RunArchiveActionStats       `json:"by_network_profile,omitempty"`
-	ByRegion                map[string]RunArchiveActionStats       `json:"by_region,omitempty"`
-	BySOAPFaultCode         map[string]int64                       `json:"by_soap_fault_code,omitempty"`
-	BySOAPFaultCategory     map[string]int64                       `json:"by_soap_fault_category,omitempty"`
-	SOAPFaultTimeline       []RunArchiveSOAPFaultTimelineBucket    `json:"soap_fault_timeline,omitempty"`
-	SOAPPayloadTimeline     []RunArchiveSOAPPayloadTimelineBucket  `json:"soap_payload_timeline,omitempty"`
-	BrowserByEngine         map[string]*BrowserEngineLiveMetrics   `json:"browser_by_engine,omitempty"`
-	BrowserByPlatform       map[string]*BrowserPlatformLiveMetrics `json:"browser_by_platform,omitempty"`
-	BrowserByDevice         map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
-	BrowserResources        []BrowserResourceTiming                `json:"browser_resources,omitempty"`
-	AuraActions             []AuraActionRollup                     `json:"aura_actions,omitempty"`
-	BrowserVersionSkews     []BrowserVersionSkew                   `json:"browser_version_skews,omitempty"`
-	BrowserEvidenceWithheld []BrowserEvidenceWithheld              `json:"browser_evidence_withheld,omitempty"`
-	BrowserIterations       []BrowserIterationTransaction          `json:"browser_iterations,omitempty"`
-	SalesforceEPT           []SalesforceEPTCalibration             `json:"salesforce_ept,omitempty"`
-	AuraParity              []AuraParityTransaction                `json:"aura_parity,omitempty"`
-	Web2Migration           *RunArchiveWeb2MigrationEvidence       `json:"web2_migration,omitempty"`
-	OracleDB                *RunArchiveOracleDBEvidence            `json:"oracle_db,omitempty"`
-	LLM                     *RunArchiveLLMSummary                  `json:"llm,omitempty"`
-	ResourcePeaks           RunArchiveResourcePeaks                `json:"resource_peaks"`
+	Targets               []RunArchiveTarget                     `json:"targets,omitempty"`
+	ByAction              map[string]RunArchiveActionStats       `json:"by_action"`
+	ByGroup               map[string]RunArchiveActionStats       `json:"by_group,omitempty"`
+	BySOAPOperation       map[string]RunArchiveActionStats       `json:"by_soap_operation,omitempty"`
+	ByProperty            map[string]RunArchiveActionStats       `json:"by_property,omitempty"`
+	ByNetworkProfile      map[string]RunArchiveActionStats       `json:"by_network_profile,omitempty"`
+	ByRegion              map[string]RunArchiveActionStats       `json:"by_region,omitempty"`
+	BySOAPFaultCode       map[string]int64                       `json:"by_soap_fault_code,omitempty"`
+	BySOAPFaultCategory   map[string]int64                       `json:"by_soap_fault_category,omitempty"`
+	SOAPFaultTimeline     []RunArchiveSOAPFaultTimelineBucket    `json:"soap_fault_timeline,omitempty"`
+	SOAPPayloadTimeline   []RunArchiveSOAPPayloadTimelineBucket  `json:"soap_payload_timeline,omitempty"`
+	BrowserByEngine       map[string]*BrowserEngineLiveMetrics   `json:"browser_by_engine,omitempty"`
+	BrowserByPlatform     map[string]*BrowserPlatformLiveMetrics `json:"browser_by_platform,omitempty"`
+	BrowserByDevice       map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
+	BrowserResources      []BrowserResourceTiming                `json:"browser_resources,omitempty"`
+	AuraActions           []AuraActionRollup                     `json:"aura_actions,omitempty"`
+	BrowserVersionSkews   []BrowserVersionSkew                   `json:"browser_version_skews,omitempty"`
+	DeviceSessions        []DeviceSession                        `json:"device_sessions,omitempty"`
+	DeviceSessionsOmitted int                                    `json:"device_sessions_omitted,omitempty"` // VUsers past the 256 listed, plus DeviceSessionsStale
+	DeviceSessionsStale   int                                    `json:"device_sessions_stale,omitempty"`   // session records flushed at a VUser's end (newer than its last step's) left out of the archived device summaries (protocol.DeviceSummary.SessionsDropped): past a window's 32 or shed for size on a generator, or past 32 when the controller merged the generators' windows of one interval; those VUsers' listed sessions may be older
+	// DeviceSessionsUnopened lists the Appium groups' VUsers that wrote rows
+	// but have no device session record, no successful row and no row that
+	// reached the device (usually their session did not open), with their
+	// first error; DeviceSessionsUnopenedOmitted counts those past 256.
+	DeviceSessionsUnopened        []DeviceSessionUnopened `json:"device_sessions_unopened,omitempty"`
+	DeviceSessionsUnopenedOmitted int                     `json:"device_sessions_unopened_omitted,omitempty"`
+	// DeviceMetrics is the run's device observer samples per device label,
+	// over the archived intervals in scope: each metric's average, maximum,
+	// latest value and sample count, and each device's sample, skipped-tick
+	// and dropped-round counts (the interval summaries merged).
+	DeviceMetrics *protocol.DeviceSummary `json:"device_metrics,omitempty"`
+	// DeviceExperience is the "Device experience" section's rows (MP7.1):
+	// per device its steps, crashes and evidence, per device and step its
+	// UI times, per device label its resources, and per device its UI time
+	// over the run; whole-run figures. Absent with no device session.
+	DeviceExperience        *RunArchiveDeviceExperience      `json:"device_experience,omitempty"`
+	BrowserEvidenceWithheld []BrowserEvidenceWithheld        `json:"browser_evidence_withheld,omitempty"`
+	BrowserIterations       []BrowserIterationTransaction    `json:"browser_iterations,omitempty"`
+	SalesforceEPT           []SalesforceEPTCalibration       `json:"salesforce_ept,omitempty"`
+	AuraParity              []AuraParityTransaction          `json:"aura_parity,omitempty"`
+	Web2Migration           *RunArchiveWeb2MigrationEvidence `json:"web2_migration,omitempty"`
+	OracleDB                *RunArchiveOracleDBEvidence      `json:"oracle_db,omitempty"`
+	LLM                     *RunArchiveLLMSummary            `json:"llm,omitempty"`
+	ResourcePeaks           RunArchiveResourcePeaks          `json:"resource_peaks"`
 	// ReleaseTrend is the compact release-over-release trend for this run (this run
 	// vs the immediately prior run in the same release). It is nil by default:
 	// buildRunArchiveReport is a pure function of a single archive record, so the
@@ -887,6 +940,11 @@ type RunArchiveReport struct {
 	// TimeLocation is the zone an export states times in (EX5.4): the
 	// viewer's for a composed export, nil (UTC) for every server-only render.
 	TimeLocation *time.Location `json:"-"`
+	// DeviceArtifactLinks is the device artifact route's prefix
+	// (…/archive/device/artifacts/) a composed export links the device
+	// evidence files to, set only for a requester who may download them
+	// while they are kept; empty, the exports name the files.
+	DeviceArtifactLinks string `json:"-"`
 	// RootCauseApplies says whether the rca section renders: the project's
 	// root-cause gate is on or the run has a saved analysis. Nil when the
 	// export could not tell (no store), which keeps the section.
@@ -1492,6 +1550,10 @@ type runArchiveWriter struct {
 	// harMu serializes HAR moves with Finalize; it is taken before mu.
 	harMu    sync.Mutex
 	harBytes int64
+	// deviceLedger and deviceBytes track device evidence moved into the
+	// archive (archive_device_evidence.go), under mu.
+	deviceLedger protocol.DeviceEvidenceLedger
+	deviceBytes  int64
 	// harSources are the HAR-directory copies of archived HARs, retired once
 	// the archive is finalized.
 	harSources         []runArchiveHARSource
@@ -1511,6 +1573,7 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 	for i := range cloned {
 		cloned[i].BrowserDocumentCaptureRequested = groupRequestsBrowserDocumentCapture(groups[i])
 		cloned[i].browserHARCaptureRequested = groupRequestsBrowserHARCapture(groups[i])
+		cloned[i].NoDeviceTransitionTransactions = groupCannotEmitDeviceTransitionTransaction(groups[i])
 		cloned[i].EffectiveEndAt = cloneTimePtr(groups[i].EffectiveEndAt)
 		cloned[i].EndedAt = cloneTimePtr(groups[i].EndedAt)
 		cloned[i].Stages = cloneLoadStages(groups[i].Stages)
@@ -1526,6 +1589,11 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 		cloned[i].ReplacedScriptSources = append([]string(nil), groups[i].ReplacedScriptSources...)
 		cloned[i].ReplacedScriptSourceTypes = maps.Clone(groups[i].ReplacedScriptSourceTypes)
 		cloned[i].LinkedDataPools = cloneLinkedDataPoolUses(groups[i].LinkedDataPools)
+		if upload := groups[i].DeviceApp; upload != nil {
+			copied := *upload
+			cloned[i].DeviceApp = &copied
+		}
+		cloned[i].DeviceAvailability = cloneGroupDeviceAvailability(groups[i].DeviceAvailability)
 		cloned[i].DeclaredLiveTables = append([]DeclaredLiveTableUse(nil), groups[i].DeclaredLiveTables...)
 		cloned[i].runtimeSecretValues = nil
 	}

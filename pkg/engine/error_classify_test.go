@@ -42,3 +42,29 @@ func TestClassifyError(t *testing.T) {
 		})
 	}
 }
+
+// A device step that saw the app crash or stop responding is classed by the
+// prefix the observer gives it, before any status code, and an ordinary
+// message that only mentions a crash is not.
+func TestCrashStepClassifiedAsAppCrash(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		message    string
+		want       string
+	}{
+		{name: "crash from the device log", message: "app_crash: com.example.app crashed: android.app.RemoteServiceException$CrashedByAdbException: shell-induced crash", want: ErrorClassAppCrash},
+		{name: "crash found before the step", message: "app_crash: com.example.app crashed: java.lang.IllegalStateException: boom (detected before the step began)", want: ErrorClassAppCrash},
+		{name: "crash from the app state", message: `app_crash: com.example.app was not running after the step failed (app state 1); the device log is unavailable; the step's own error: timeout: no element matched accessibility id "Checkout" within 15s`, want: ErrorClassAppCrash},
+		{name: "crash wins over a status", statusCode: 500, message: "app_crash: com.example.app crashed", want: ErrorClassAppCrash},
+		{name: "not responding", message: "app_not_responding: com.example.app stopped responding: Input dispatching timed out", want: ErrorClassAppNotResponding},
+		{name: "a crash mentioned later is not one", message: "assertion failed: expected app_crash: none", want: ErrorClassAssertion},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ClassifyError(tc.statusCode, tc.message, false); got != tc.want {
+				t.Fatalf("ClassifyError(%d, %q) = %q, want %q", tc.statusCode, tc.message, got, tc.want)
+			}
+		})
+	}
+}

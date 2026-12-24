@@ -61,6 +61,9 @@ func main() {
 
 func runController() (runErr error) {
 	loadLocalDotEnv()
+	// A controller executes local runs: reclaim the device evidence scratch
+	// one that stopped mid-session left.
+	api.ReclaimStaleDeviceEvidenceScratch()
 	if err := validatePaaSControllerConfig(os.Getenv); err != nil {
 		return err
 	}

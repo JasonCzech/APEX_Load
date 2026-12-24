@@ -141,8 +141,11 @@ func (r runtimeCredentialRule) freeTextKey(name string) bool {
 
 // capabilityKey reports an Appium capability credential name.
 func (r runtimeCredentialRule) capabilityKey(name string) bool {
-	if r == runtimeCredentialRuleStored && credentialCapabilityTail(name) == "unlockkey" {
-		return false
+	if r == runtimeCredentialRuleStored {
+		switch credentialCapabilityTail(name) {
+		case "unlockkey", "passcodekey", "llmapikey":
+			return false
+		}
 	}
 	return credentialCapabilityKey(name)
 }
@@ -305,6 +308,9 @@ func maskRuntimeSettingsWithRule(o *RuntimeSettingsOverride, showReferences bool
 	maskBrowserSecrets(clone.BrowserConfig, showReferences, rule)
 	maskJavaVuserRuntimeSecrets(clone.JavaVuser)
 	maskRuntimeProtocolSecrets(clone, showReferences, rule)
+	if !showReferences {
+		maskAppiumDevices(clone.Appium)
+	}
 	return clone
 }
 
@@ -638,6 +644,13 @@ var maskedURLUserinfoPattern = regexp.MustCompile(`(?i)\[redacted\](:\[redacted\
 // request write refuses them rather than storing an empty credential.
 type runtimeReconcileReport struct {
 	unresolved []string
+	// inheritedDevices are the device lists the row may take over from the
+	// layers below it (inheritedDeviceLists): an editor may send one of them
+	// back masked. unknownDevices
+	// names the masked entries that match no saved one; they are kept apart
+	// from unresolved, since a device list is never dropped for one.
+	inheritedDevices [][]dsl.AppiumDevice
+	unknownDevices   []string
 }
 
 func (r *runtimeReconcileReport) unmatched(path string) {
@@ -650,7 +663,13 @@ func (r *runtimeReconcileReport) unmatched(path string) {
 // err names the unresolved masked credentials of owner ("scenario", or
 // `group "name"`), or returns nil when every sentinel was restored.
 func (r *runtimeReconcileReport) err(owner string) error {
-	if r == nil || len(r.unresolved) == 0 {
+	if r == nil {
+		return nil
+	}
+	if len(r.unresolved) == 0 {
+		if len(r.unknownDevices) > 0 {
+			return unknownDevicesError(owner, r.unknownDevices)
+		}
 		return nil
 	}
 	return fmt.Errorf("%s runtime override %s: the masked credential has no saved value to keep (the group, its script or the key changed, or the row was copied); re-enter or clear the credential", owner, strings.Join(r.unresolved, ", "))
@@ -910,7 +929,7 @@ func maskManagedTestWithOptions(test *ManagedTest, opts managedTestMaskOptions) 
 	} else {
 		masked.Sparkline = nil
 	}
-	masked.RuntimeSettings = maskRuntimeSettings(test.RuntimeSettings)
+	masked.RuntimeSettings = maskRuntimeSettingsOn(test.RuntimeSettings, runDeviceProvider(test.Groups))
 	masked.Archive = maskRunArchiveRecord(test.Archive)
 	masked.ImportedFrom = cloneRunArchiveImportProvenance(test.ImportedFrom)
 	if masked.GoalAttainment == nil && test.Archive != nil {
@@ -922,7 +941,8 @@ func maskManagedTestWithOptions(test *ManagedTest, opts managedTestMaskOptions) 
 		groups := make([]TestGroup, len(test.Groups))
 		copy(groups, test.Groups)
 		for i := range groups {
-			groups[i].RuntimeSettings = maskRuntimeSettings(groups[i].RuntimeSettings)
+			groups[i].RuntimeSettings = maskRuntimeSettingsOn(groups[i].RuntimeSettings, groups[i].DeviceProvider)
+			groups[i].DeviceApp = deviceAppForReaders(groups[i].DeviceApp)
 		}
 		masked.Groups = groups
 	}
@@ -947,7 +967,8 @@ func maskManagedTests(tests []*ManagedTest) []*ManagedTest {
 func maskTestGroupsRuntimeSettings(groups []TestGroup) []TestGroup {
 	masked := cloneArchiveTestGroups(groups)
 	for i := range masked {
-		masked[i].RuntimeSettings = maskRuntimeSettings(masked[i].RuntimeSettings)
+		masked[i].RuntimeSettings = maskRuntimeSettingsOn(masked[i].RuntimeSettings, masked[i].DeviceProvider)
+		masked[i].DeviceApp = deviceAppForReaders(masked[i].DeviceApp)
 	}
 	return masked
 }
@@ -965,12 +986,13 @@ func maskRunArchiveProvenance(provenance RunArchiveProvenance) RunArchiveProvena
 	provenance.MetricSLAs = analysis.CloneRunMetricSLAFreeze(provenance.MetricSLAs)
 	provenance.ExecutionSettings.Thresholds = cloneThresholdSettings(provenance.ExecutionSettings.Thresholds)
 	provenance.TrafficProfile = cloneTrafficProfile(provenance.TrafficProfile)
-	provenance.RuntimeSettings = maskRuntimeSettings(provenance.RuntimeSettings)
+	provenance.RuntimeSettings = maskRuntimeSettingsOn(provenance.RuntimeSettings, runDeviceProvider(provenance.Groups))
 	provenance.ELKCapture = cloneELKCaptureConfig(provenance.ELKCapture)
 	provenance.DynatraceCapture = cloneDynatraceCaptureConfig(provenance.DynatraceCapture)
 	provenance.Groups = maskTestGroupsRuntimeSettings(provenance.Groups)
 	provenance.Inputs = maskRunInputsSnapshot(provenance.Inputs)
 	provenance.ImportedFrom = cloneRunArchiveImportProvenance(provenance.ImportedFrom)
+	provenance.DeviceApps = cloneRunDeviceApps(provenance.DeviceApps)
 	return provenance
 }
 
@@ -1102,6 +1124,9 @@ func reconcileGroupRuntimeSecretsReporting(incoming, prior *RuntimeSettingsOverr
 		}
 	}
 	reconcileRuntimeProtocolSecretsReporting(result, prior, report)
+	if result.Appium != nil {
+		restoreAppiumDevices(result.Appium.Devices, prior, report)
+	}
 	priorBaseURL := ""
 	if prior != nil {
 		priorBaseURL = prior.BaseURL

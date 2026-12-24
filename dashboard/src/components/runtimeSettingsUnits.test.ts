@@ -20,8 +20,9 @@ const sources = import.meta.glob<string>(
   { query: '?raw', import: 'default', eager: true },
 )
 
-// Labels of fields the DSL stores in seconds (soap.ws_security.timestamp.ttl_seconds).
-const SECONDS_FIELD_LABELS = ['Timestamp TTL (seconds)']
+// Labels of fields the DSL stores in seconds (soap.ws_security.timestamp.ttl_seconds,
+// config.appium.evidence.video_segment_seconds).
+const SECONDS_FIELD_LABELS = ['Timestamp TTL (seconds)', 'Video segment length (s)']
 
 describe('runtime settings duration units', () => {
   it('labels no millisecond field in seconds on any editing surface', () => {
