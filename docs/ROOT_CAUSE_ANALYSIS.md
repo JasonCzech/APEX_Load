@@ -1760,7 +1760,18 @@ conclusion), unsupported high-confidence conclusions, false
 attribution on controls, abstention, per-class recall and onset error, each
 rate with a Wilson 95% interval. `reliability` is how often a trial's first
 hypothesis was right, by confidence word and in five equal-count bins, with a
-Brier score and calibration error once hypotheses state a probability. It also checks the release bars (top-1
+Brier score and calibration error once hypotheses state a probability. To tell
+an error of detection from one of ranking, the scores
+(`apexload.rca_eval_scores.v2`) also give the precision of supported outcomes,
+false onsets per series-hour judged (in controls and before the fault), the
+fault trials in which no labelled target changed in time, how well several faults
+were told from what follows from them, and all of it by class, provider and
+origin. A measure without anything to take it of is left out and listed in
+`gaps`. Detection is scored from the assessment's
+`detection.judged_series_seconds`: how long the symptoms and the causes of each
+series kind were judged, by scope, in at most 48 slices of the run. That, and the
+graph `nodes` of a changed cause, are what engine v14 added; no conclusion
+changed. It also checks the release bars (top-1
 ≥ 80%, top-3 ≥ 90%, no unsupported high-confidence conclusion, false
 attribution ≤ 5%) and the corpus minimums (8 fault classes × 20 trials, 100
 controls). `--replay` first re-analyzes each trial's frozen archive with the
@@ -1809,7 +1820,8 @@ returning v1.
 | `PUT /api/v1/projects/{id}/analysis-settings` | Project admin | Body `{expected_revision, root_cause, business_keys}`; 409 when the settings changed since that revision |
 
 - **Stored size.** An assessment larger than the 2 MiB stored limit is cut,
-  not failed. The least load-bearing parts go first: the runs refused as an
+  not failed. The least load-bearing parts go first: how long detection judged
+  (then null) and the changed causes' `nodes`, the runs refused as an
   automatic baseline (never the selected one), the coverage rows'
   source lists, validity windows,
   spikes, the state evidence and the changes since the baseline no hypothesis rests on, load responses and capacity results, browser baseline results, the components and then the smallest of the attributions, mapping opportunities

@@ -32,9 +32,13 @@ const (
 // LimitationStageSkipped: the analysis budget ran out before a stage began.
 const LimitationStageSkipped = "stage_skipped"
 
+// LimitationAssessmentTrimmed: the stored assessment was cut to fit its size
+// limit, so it may not list every change that was found.
+const LimitationAssessmentTrimmed = "assessment_trimmed"
+
 // EngineVersionBase names the engine's generation; EngineVersion appends the
 // versions and a fingerprint of every value that shapes an assessment.
-const EngineVersionBase = "apexload.rca.engine.v13"
+const EngineVersionBase = "apexload.rca.engine.v14"
 
 // EngineVersion identifies everything that decides an assessment from frozen
 // inputs: what decides its scores, and the confidence model when there is one.
@@ -213,7 +217,10 @@ type Anomaly struct {
 	// Role is what the series is to the analysis: a symptom to explain, a
 	// possible cause, or detail or context no conclusion rests on. Older
 	// assessments have none.
-	Role  string    `json:"role,omitempty"`
+	Role string `json:"role,omitempty"`
+	// Nodes are the graph nodes a possible cause's series measures, where its ID
+	// does not say.
+	Nodes []string  `json:"nodes,omitempty"`
 	Onset time.Time `json:"onset"`
 	// End is where in-band buckets resumed when Recovered, otherwise the end
 	// of the level span the anomaly was found in.
@@ -473,7 +480,7 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 	var changes map[string]*stepChange
 	var chance []Anomaly
 	if budgeter.Exhausted() {
-		out.Detection = Detection{Status: DetectionSkipped, ParamsVersion: DetectParamsVersion, Params: DefaultDetectParams, Levels: []LoadLevel{}, Spikes: []Spike{}}
+		out.Detection = Detection{Status: DetectionSkipped, ParamsVersion: DetectParamsVersion, Params: DefaultDetectParams, Levels: []LoadLevel{}, Spikes: []Spike{}, JudgedSeriesSeconds: []JudgedSeconds{}}
 		out.Limitations = append(out.Limitations, input.Detection.Limitations...)
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "detection: the analysis budget ran out first"})
 	} else {
@@ -588,6 +595,7 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 		out.Anomalies = append(out.Anomalies, chance...)
 		sortByOnset(out.Anomalies)
 	}
+	nameNodes(out.Anomalies, input.Detection.Series)
 	var limitations []Limitation
 	out.StateEvidence, limitations = boundStates(states.series, out.Hypotheses)
 	out.Limitations = append(out.Limitations, limitations...)

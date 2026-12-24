@@ -14,7 +14,7 @@ import (
 
 // limitationAssessmentTrimmed: the stored assessment was cut to fit the
 // stored payload limit.
-const limitationAssessmentTrimmed = "assessment_trimmed"
+const limitationAssessmentTrimmed = rca.LimitationAssessmentTrimmed
 
 // rcaTrimHeadroom leaves room for the trimming limitation itself.
 const rcaTrimHeadroom = 1 << 10
@@ -24,7 +24,7 @@ const rcaTrimHeadroom = 1 << 10
 const rcaTrimKeptTargets = 5
 
 // trimRCAAssessment cuts an assessment until fits reports true, the least
-// load-bearing parts first: the runs refused as a baseline, coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on and no load response names stayed, the changes since the baseline no hypothesis rests on, signature verdicts,
+// load-bearing parts first: how long detection judged and what the changed causes measure, which only its evaluation reads, the runs refused as a baseline, coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on and no load response names stayed, the changes since the baseline no hypothesis rests on, signature verdicts,
 // what the load did to each series, capacity results,
 // browser baseline results, what each change's added time was spent on, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
 // the symptoms no hypothesis explains, the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
@@ -40,6 +40,18 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 		}
 	}
 	halve := func(n int, apply func(int)) { halveTo(0, n, apply) }
+	// First, so that an assessment that says how long it judged lists every
+	// change it found. The anomalies are copied, as a bundle shares the stored
+	// ones.
+	if a.Detection.JudgedSeriesSeconds != nil && !fits() {
+		a.Detection.JudgedSeriesSeconds, cut = nil, true
+	}
+	if !fits() && slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool { return len(x.Nodes) > 0 }) {
+		a.Anomalies, cut = slices.Clone(a.Anomalies), true
+		for i := range a.Anomalies {
+			a.Anomalies[i].Nodes = nil
+		}
+	}
 	// Never the selected run, nor those of the rolling baseline. The section
 	// is copied first: the payload keeps the receipt its digest is of.
 	if selection := a.BaselineSelection; selection != nil && len(selection.Rejected) > 0 && !fits() {

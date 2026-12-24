@@ -152,7 +152,7 @@ func TestReliability(t *testing.T) {
 	// Ten trials each at 0.1, 0.3, 0.5, 0.7 and 0.9, of which 1, 3, 5, 7 and 4
 	// were right: only the last is off, by half.
 	trials := slices.Concat(trialsAt(0.9, ConfidenceHigh, 4, 10), trialsAt(0.1, ConfidenceLow, 1, 10), trialsAt(0.3, ConfidenceLow, 3, 10), trialsAt(0.5, ConfidenceMedium, 5, 9), trialsAt(0.5, ConfidenceLow, 0, 1), trialsAt(0.7, ConfidenceLow, 7, 10))
-	r := reliabilityOf(trials, 2)
+	r := reliabilityOf(trials, nil, 2)
 	// The Brier score is the mean of p(1-p) where p holds (.09, .21, .25, .21)
 	// and .4*.01+.6*.81 = .49 in the last.
 	if r.Trials != 50 || r.Unlabelled != 2 || r.Basis != ReliabilityByProbability || r.BrierScore == nil || math.Abs(*r.BrierScore-0.25) > 1e-9 || math.Abs(*r.CalibrationError-0.1) > 1e-9 {
@@ -168,7 +168,7 @@ func TestReliability(t *testing.T) {
 
 	// A score is no probability: the bins stay, what is measured of one goes.
 	trials[7].hypothesis.Probability = nil
-	r = reliabilityOf(trials, 0)
+	r = reliabilityOf(trials, nil, 0)
 	if r.Basis != ReliabilityByScore || r.BrierScore != nil || r.CalibrationError != nil || len(r.Bins) != ReliabilityBins || r.Bins[4].Mean != 1.8 {
 		t.Fatalf("%+v", r)
 	}
@@ -184,7 +184,7 @@ func TestReliability(t *testing.T) {
 		{slices.Concat(trialsAt(0.2, ConfidenceLow, 0, 7), trialsAt(0.4, ConfidenceLow, 1, 1), trialsAt(0.6, ConfidenceLow, 1, 1), trialsAt(0.8, ConfidenceLow, 1, 1)), []int{7, 1, 2}},
 	} {
 		sizes := []int{}
-		for _, b := range reliabilityOf(tc.trials, 0).Bins {
+		for _, b := range reliabilityOf(tc.trials, nil, 0).Bins {
 			sizes = append(sizes, b.Correct.Total)
 		}
 		if !slices.Equal(sizes, tc.sizes) {

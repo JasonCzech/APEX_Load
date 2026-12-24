@@ -66,6 +66,9 @@ export interface RcaAnomaly {
   // role says what the series is evidence of; analyses before engine v11 have
   // none (rcaAnomalyRole infers it).
   role?: 'symptom' | 'cause' | 'context' | 'detail' | string
+  // nodes are the graph nodes a possible cause's series measures, where its ID
+  // does not say; engines before v14 have none.
+  nodes?: string[]
   // contributions divide a transaction's change between its steps, the
   // largest first and the remainder last.
   contributions?: RcaContribution[]
@@ -429,6 +432,10 @@ export interface RcaDetection {
   // tests count, for symptoms and for causes, the series tested for changes
   // that chance explains, those that could not be, and the changes set aside.
   tests?: { family: 'symptom' | 'cause' | string; tested: number; untested: number; rejected: number; level: number }[]
+  // judged_series_seconds is how long symptoms and causes were judged, for
+  // evaluating detection; null once the assessment was cut to a size, absent
+  // before engine v14.
+  judged_series_seconds?: { kind: string; role: string; scope: string; series: number; seconds: number; from: string; slice_s: number; slices: number[] }[] | null
 }
 
 export interface RcaGraphNode {

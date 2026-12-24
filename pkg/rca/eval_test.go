@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -85,10 +87,10 @@ func TestScoreEvaluation(t *testing.T) {
 		t.Fatalf("%+v", scores)
 	}
 	// Of the two top-1 recoveries, one cause began within a minute.
-	if scores.OnsetWithinTolerance.Successes != 1 || scores.OnsetWithinTolerance.Total != 2 || scores.OnsetErrorMedianSeconds != 20 || scores.OnsetErrorP90Seconds != 180 {
-		t.Fatalf("onset %+v %.0f %.0f", scores.OnsetWithinTolerance, scores.OnsetErrorMedianSeconds, scores.OnsetErrorP90Seconds)
+	if scores.OnsetWithinTolerance.Successes != 1 || scores.OnsetWithinTolerance.Total != 2 || *scores.OnsetErrorMedianSeconds != 20 || *scores.OnsetErrorP90Seconds != 180 {
+		t.Fatalf("onset %+v", scores.EvalMeasures)
 	}
-	if len(scores.PerClass) != 2 || scores.PerClass[0].Class != "cpu_stress" || scores.PerClass[0].Top1.Successes != 1 || scores.PerClass[0].Top3.Successes != 2 {
+	if len(scores.PerClass) != 3 || scores.PerClass[2].Name != HealthyClass || scores.PerClass[0].Name != "cpu_stress" || scores.PerClass[0].Top1.Successes != 1 || scores.PerClass[0].Top3.Successes != 2 {
 		t.Fatalf("%+v", scores.PerClass)
 	}
 	// A small corpus is not ready, and these scores miss the bars.
@@ -186,7 +188,10 @@ func TestCorpusReadinessCountsTheWholeCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !scores.CorpusReady || len(scores.Gaps) != 0 || scores.Trials >= len(manifest.Trials) {
+	// What the corpus has no labels for is listed, and leaves it ready.
+	if !scores.CorpusReady || slices.ContainsFunc(scores.Gaps, func(gap string) bool {
+		return !strings.HasPrefix(gap, "not measured: ") && !strings.HasPrefix(gap, "detection was not scored")
+	}) || scores.Trials >= len(manifest.Trials) {
 		t.Fatalf("ready %v gaps %v, %d of %d trials", scores.CorpusReady, scores.Gaps, scores.Trials, len(manifest.Trials))
 	}
 	all, _ := ScoreEvaluation(manifest, assessments, SplitAll)
@@ -246,7 +251,7 @@ func TestSeveralExpectedSignatures(t *testing.T) {
 	delayed.FaultStart = &late
 	manifest := EvalManifest{Schema: EvalManifestSchema, Trials: []EvalTrial{{ID: "t", Seed: "s", Class: "two", FaultStart: &start, Assessment: "t.json", ExpectedSignatures: []EvalSignature{wait, delayed}}}}
 	scores, err := ScoreEvaluation(manifest, map[string]Assessment{"t": evalAssessment(late, ConfidenceHigh, "garbage_collection", "database_wait")}, SplitAll)
-	if err != nil || scores.OnsetWithinTolerance.Successes != 1 || scores.OnsetErrorMedianSeconds != 0 {
+	if err != nil || scores.OnsetWithinTolerance.Successes != 1 || *scores.OnsetErrorMedianSeconds != 0 {
 		t.Fatalf("%v %+v", err, scores)
 	}
 }

@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -19,7 +20,7 @@ const (
 	EvalManifestSchema = "apexload.rca_eval_manifest.v2"
 	// EvalManifestSchemaV1 is still read: its trials expect one signature.
 	EvalManifestSchemaV1 = "apexload.rca_eval_manifest.v1"
-	EvalScoresSchema     = "apexload.rca_eval_scores.v1"
+	EvalScoresSchema     = "apexload.rca_eval_scores.v2"
 )
 
 // Evaluation splits. A trial's split is fixed by its seed before any
@@ -71,6 +72,16 @@ const (
 	EvalMatchAny = "any"
 )
 
+// Where a trial came from. Only controlled faults and controls count toward the
+// corpus's minimums, the release bars and every measure but PerOrigin.
+const (
+	// OriginControlled is a fault injected on purpose, or a control beside
+	// them; a trial without an origin is one.
+	OriginControlled = "controlled"
+	// OriginField is a run whose cause was established after the fact.
+	OriginField = "field"
+)
+
 // EvalSignature is one signature a trial expects.
 type EvalSignature struct {
 	Signature string `json:"signature"`
@@ -107,6 +118,13 @@ type EvalTrial struct {
 	ExpectedMatch      string          `json:"expected_match,omitempty"`
 	ExpectedOutcome    string          `json:"expected_outcome,omitempty"`
 	ExpectedValidity   string          `json:"expected_validity,omitempty"`
+	// Targets are what the fault is known to change, for detection to be judged
+	// by; what a root is about is one already.
+	Targets []EvalTarget `json:"targets,omitempty"`
+	// Providers are those whose evidence the run has.
+	Providers []string `json:"providers,omitempty"`
+	// Origin is controlled (the default) or field.
+	Origin string `json:"origin,omitempty"`
 	// BaselineRunID is the run a replay compares the trial's levels with.
 	BaselineRunID string `json:"baseline_run_id,omitempty"`
 	// Assessment is the trial's assessment file, relative to the corpus.
@@ -175,6 +193,41 @@ func (t EvalTrial) checkExpected(schema string, known map[string]bool) error {
 	return nil
 }
 
+// origin is where a trial came from.
+func (t EvalTrial) origin() string { return cmp.Or(t.Origin, OriginControlled) }
+
+// checkContext checks what a trial says of its targets, providers and origin.
+func (t EvalTrial) checkContext(schema string) error {
+	if schema == EvalManifestSchemaV1 && (len(t.Targets) > 0 || len(t.Providers) > 0 || t.Origin != "") {
+		return fmt.Errorf("targets, providers and origin need %s", EvalManifestSchema)
+	}
+	if o := t.origin(); o != OriginControlled && o != OriginField {
+		return fmt.Errorf("unknown origin %q", t.Origin)
+	}
+	if t.Class == HealthyClass && len(t.Targets) > 0 {
+		return errors.New("a healthy control has no targets")
+	}
+	for i, target := range t.Targets {
+		switch {
+		case target.Entity == "":
+			return errors.New("a target needs an entity")
+		case target.Role != RoleSymptom && target.Role != RoleCause:
+			return fmt.Errorf("target %s: role must be %s or %s", target.Entity, RoleSymptom, RoleCause)
+		case slices.Contains(t.Targets[:i], target):
+			return fmt.Errorf("target %s is listed twice", target.Entity)
+		}
+	}
+	for i, name := range t.Providers {
+		switch {
+		case name == "" || name != strings.ToLower(strings.TrimSpace(name)):
+			return fmt.Errorf("provider %q must be a lower-case name", name)
+		case slices.Contains(t.Providers[:i], name):
+			return fmt.Errorf("provider %s is listed twice", name)
+		}
+	}
+	return nil
+}
+
 // EvalSplit is the split a seed fixes: the first eight bytes of its SHA-256,
 // modulo 100, below CalibrationPercent calibrate.
 func EvalSplit(seed string) string {
@@ -199,6 +252,9 @@ func (m EvalManifest) Validate() error {
 	for _, t := range m.Trials {
 		signaturesExpected := t.ExpectedSignature != "" || len(t.ExpectedSignatures) > 0
 		if err := t.checkExpected(m.Schema, known); err != nil {
+			return fmt.Errorf("trial %s: %w", t.ID, err)
+		}
+		if err := t.checkContext(m.Schema); err != nil {
 			return fmt.Errorf("trial %s: %w", t.ID, err)
 		}
 		switch {
@@ -263,6 +319,15 @@ func NewRate(successes, total int) Rate {
 	return r
 }
 
+// optionalRate is NewRate, or nil without anything to take a share of.
+func optionalRate(successes, total int) *Rate {
+	if total == 0 {
+		return nil
+	}
+	r := NewRate(successes, total)
+	return &r
+}
+
 func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 
 // CaseScore is how often the trials of one special case got the right
@@ -272,62 +337,279 @@ type CaseScore struct {
 	Correct Rate   `json:"correct"`
 }
 
-// ClassScore is one fault class's recall.
-type ClassScore struct {
-	Class string `json:"class"`
-	Top1  Rate   `json:"top1"`
-	Top3  Rate   `json:"top3"`
+// BarResult is one release bar against its measured value, absent when there was
+// nothing to measure.
+type BarResult struct {
+	Name  string   `json:"name"`
+	Bar   string   `json:"bar"`
+	Value *float64 `json:"value,omitempty"`
+	Met   bool     `json:"met"`
 }
 
-// BarResult is one release bar against its measured value.
-type BarResult struct {
-	Name  string  `json:"name"`
-	Bar   string  `json:"bar"`
-	Value float64 `json:"value"`
-	Met   bool    `json:"met"`
+// EvalMeasures are what is measured of a set of trials. A rate is absent when
+// there was nothing to take it of.
+type EvalMeasures struct {
+	Trials          int `json:"trials"`
+	FaultTrials     int `json:"fault_trials"`
+	HealthyControls int `json:"healthy_controls"`
+	// Top1 counts fault trials whose first hypothesis is an expected root, and
+	// Top3 those with one within the first three. Where all of n roots must be
+	// found, Top3 needs every one within the first n+2.
+	Top1 *Rate `json:"top1,omitempty"`
+	Top3 *Rate `json:"top3,omitempty"`
+	// Precision is how often a supported outcome's first hypothesis is an
+	// expected root, controls and trials that expect no hypothesis included.
+	// Trials whose label does not say what is right (Reliability.Unlabelled)
+	// are left out.
+	Precision *Rate `json:"precision,omitempty"`
+	// UnsupportedHighConfidence counts trials with a high-confidence
+	// hypothesis that is wrong: any on a healthy control, or on a fault trial a
+	// signature it does not expect, as a root or a consequence.
+	UnsupportedHighConfidence *Rate `json:"unsupported_high_confidence,omitempty"`
+	// FalseAttribution counts healthy controls with any supported hypothesis.
+	FalseAttribution *Rate `json:"false_attribution,omitempty"`
+	// Abstention counts fault trials expecting a signature that got no
+	// supported hypothesis.
+	Abstention *Rate `json:"abstention,omitempty"`
+	// OutcomeAgreement and ValidityAgreement count trials whose assessment
+	// reached the outcome or validity verdict they expected.
+	OutcomeAgreement  *Rate `json:"outcome_agreement,omitempty"`
+	ValidityAgreement *Rate `json:"validity_agreement,omitempty"`
+	// OnsetWithinTolerance counts top-1 recoveries whose earliest cause
+	// began within OnsetTolerance of the fault.
+	OnsetWithinTolerance    *Rate    `json:"onset_within_tolerance,omitempty"`
+	OnsetErrorMedianSeconds *float64 `json:"onset_error_median_s,omitempty"`
+	OnsetErrorP90Seconds    *float64 `json:"onset_error_p90_s,omitempty"`
+	// FalseOnsets and MissedOnsets judge detection alone, whatever was made of
+	// what it found. DetectionUnscorable are the trials left out of them.
+	FalseOnsets         FalseOnsets  `json:"false_onsets"`
+	MissedOnsets        MissedOnsets `json:"missed_onsets"`
+	DetectionUnscorable int          `json:"detection_unscorable"`
+}
+
+// GroupScore is what is measured of the trials of one class, provider or origin.
+type GroupScore struct {
+	Name string `json:"name"`
+	EvalMeasures
+}
+
+// MultiFault is how well the faults of trials that expect several signatures at
+// once, not any of them, are told apart.
+type MultiFault struct {
+	Trials int `json:"trials"`
+	// FaultRecall is the share of their n roots found within the first n+2.
+	FaultRecall *Rate `json:"fault_recall,omitempty"`
+	// RootPrecision is the share of the hypotheses that follow from no other
+	// that are an expected root.
+	RootPrecision *Rate `json:"root_precision,omitempty"`
+	// SecondaryAccuracy is, of the hypotheses said to follow from another or
+	// expected to, the share that are both: an expected consequence that leads
+	// back to an expected root.
+	SecondaryAccuracy *Rate `json:"secondary_accuracy,omitempty"`
 }
 
 // EvalScores is a harness run's result. Identical manifests and
 // assessments always give identical scores.
 type EvalScores struct {
-	Schema          string   `json:"schema"`
-	Split           string   `json:"split"`
-	Engines         []string `json:"engines"`
-	Trials          int      `json:"trials"`
-	FaultTrials     int      `json:"fault_trials"`
-	HealthyControls int      `json:"healthy_controls"`
-	// Top1 counts fault trials whose first hypothesis is an expected root, and
-	// Top3 those with one within the first three. Where all of n roots must be
-	// found, Top3 needs every one within the first n+2.
-	Top1 Rate `json:"top1"`
-	Top3 Rate `json:"top3"`
-	// UnsupportedHighConfidence counts trials with a high-confidence
-	// hypothesis that is wrong: any on a healthy control, or on a fault trial a
-	// signature it does not expect, as a root or a consequence.
-	UnsupportedHighConfidence Rate `json:"unsupported_high_confidence"`
-	// FalseAttribution counts healthy controls with any supported hypothesis.
-	FalseAttribution Rate `json:"false_attribution"`
-	// Abstention counts fault trials expecting a signature that got no
-	// supported hypothesis.
-	Abstention Rate `json:"abstention"`
-	// OutcomeAgreement and ValidityAgreement count trials whose assessment
-	// reached the outcome or validity verdict they expected.
-	OutcomeAgreement  Rate `json:"outcome_agreement"`
-	ValidityAgreement Rate `json:"validity_agreement"`
-	// OnsetWithinTolerance counts top-1 recoveries whose earliest cause
-	// began within OnsetTolerance of the fault.
-	OnsetWithinTolerance    Rate         `json:"onset_within_tolerance"`
-	OnsetErrorMedianSeconds float64      `json:"onset_error_median_s"`
-	OnsetErrorP90Seconds    float64      `json:"onset_error_p90_s"`
-	PerClass                []ClassScore `json:"per_class"`
-	PerCase                 []CaseScore  `json:"per_case"`
+	Schema  string   `json:"schema"`
+	Split   string   `json:"split"`
+	Engines []string `json:"engines"`
+	// The measures, and all that follows but PerOrigin, are of the controlled
+	// trials.
+	EvalMeasures
+	MultiFault MultiFault `json:"multi_fault"`
+	// PerClass has the healthy controls as a class. A trial with several
+	// providers counts in each of theirs, so those rows do not add up.
+	PerClass    []GroupScore `json:"per_class"`
+	PerProvider []GroupScore `json:"per_provider"`
+	PerOrigin   []GroupScore `json:"per_origin"`
+	PerCase     []CaseScore  `json:"per_case"`
 	// Reliability is how far a trial's first hypothesis can be believed.
 	Reliability Reliability `json:"reliability"`
 	Bars        []BarResult `json:"bars"`
 	// CorpusReady says whether the whole corpus, not only the scored split,
-	// meets the plan's minimums; Gaps say what is short.
+	// meets the plan's minimums. Gaps say what is short of them, and then what
+	// the scored split had nothing to measure by, which does not count against
+	// it.
 	CorpusReady bool     `json:"corpus_ready"`
 	Gaps        []string `json:"gaps"`
+}
+
+// evalTally adds up EvalMeasures.
+type evalTally struct {
+	EvalMeasures
+	signatureTrials, top1, top3, wrongHigh, attributed, abstained, onsetOK int
+	outcomeTrials, outcomeAgreed, validityTrials, validityAgreed           int
+	supported, right                                                       int
+	onsetErrors                                                            []float64
+	detection                                                              detectionTally
+}
+
+func (c *evalTally) measures() EvalMeasures {
+	m := c.EvalMeasures
+	m.Top1, m.Top3 = optionalRate(c.top1, c.signatureTrials), optionalRate(c.top3, c.signatureTrials)
+	m.Precision = optionalRate(c.right, c.supported)
+	m.UnsupportedHighConfidence = optionalRate(c.wrongHigh, m.Trials)
+	m.FalseAttribution = optionalRate(c.attributed, m.HealthyControls)
+	m.Abstention = optionalRate(c.abstained, c.signatureTrials)
+	m.OutcomeAgreement, m.ValidityAgreement = optionalRate(c.outcomeAgreed, c.outcomeTrials), optionalRate(c.validityAgreed, c.validityTrials)
+	m.OnsetWithinTolerance = optionalRate(c.onsetOK, c.top1)
+	if len(c.onsetErrors) > 0 {
+		median, p90 := quantile(c.onsetErrors, 0.5), quantile(c.onsetErrors, 0.9)
+		m.OnsetErrorMedianSeconds, m.OnsetErrorP90Seconds = &median, &p90
+	}
+	m.FalseOnsets, m.MissedOnsets, m.DetectionUnscorable = c.detection.falseOnsets(), c.detection.missedOnsets(), c.detection.unscorable
+	return m
+}
+
+// judgedTrial is a trial with its assessment's hypotheses against its label.
+type judgedTrial struct {
+	EvalTrial
+	a      Assessment
+	ranked []Hypothesis
+	roots  []EvalSignature
+	labels []EvalSignature
+	// found is how many of the roots came early enough, and first the one the
+	// first hypothesis names, or nil.
+	found int
+	first *EvalSignature
+}
+
+func judgeTrial(t EvalTrial, a Assessment) judgedTrial {
+	j := judgedTrial{EvalTrial: t, a: a, ranked: slices.Clone(a.Hypotheses), roots: t.expected(EvalRoleRoot)}
+	sort.SliceStable(j.ranked, func(x, y int) bool { return j.ranked[x].Rank < j.ranked[y].Rank })
+	j.labels = slices.Concat(j.roots, t.expected(EvalRoleConsequence))
+	j.found, j.first = rootsWithin(j.ranked, j.roots, t.ExpectedMatch)
+	return j
+}
+
+// expects reports whether the trial expects a hypothesis, as a root or a
+// consequence.
+func (j judgedTrial) expects(h Hypothesis) bool { return recoversAny(j.labels, h) }
+
+// within reports whether as many roots as must be were found.
+func (j judgedTrial) within() bool {
+	if j.ExpectedMatch == EvalMatchAny {
+		return j.found > 0
+	}
+	return j.found == len(j.roots)
+}
+
+// correct reports whether the trial got its right answer: the expected root
+// first, outcome and validity verdict.
+func (j judgedTrial) correct() bool {
+	return (len(j.roots) == 0 || j.first != nil) &&
+		(j.ExpectedOutcome == "" || j.a.Outcome == j.ExpectedOutcome) &&
+		(j.ExpectedValidity == "" || j.a.Validity.Verdict == j.ExpectedValidity)
+}
+
+func (c *evalTally) add(j judgedTrial) {
+	c.Trials++
+	c.detection.add(j.EvalTrial, j.a)
+	if slices.ContainsFunc(j.ranked, func(h Hypothesis) bool { return h.Confidence == ConfidenceHigh && !j.expects(h) }) {
+		c.wrongHigh++
+	}
+	if j.a.Outcome == OutcomeSupported && j.saysWhatIsRight() {
+		c.supported++
+		if j.first != nil {
+			c.right++
+		}
+	}
+	if j.ExpectedOutcome != "" {
+		c.outcomeTrials++
+		if j.a.Outcome == j.ExpectedOutcome {
+			c.outcomeAgreed++
+		}
+	}
+	if j.ExpectedValidity != "" {
+		c.validityTrials++
+		if j.a.Validity.Verdict == j.ExpectedValidity {
+			c.validityAgreed++
+		}
+	}
+	if j.Class == HealthyClass {
+		c.HealthyControls++
+		if j.a.Outcome == OutcomeSupported {
+			c.attributed++
+		}
+		return
+	}
+	c.FaultTrials++
+	if len(j.roots) == 0 {
+		return
+	}
+	c.signatureTrials++
+	if j.a.Outcome != OutcomeSupported {
+		c.abstained++
+	}
+	if j.within() {
+		c.top3++
+	}
+	if j.first == nil {
+		return
+	}
+	c.top1++
+	if onset, ok := earliestCause(j.a, j.ranked[0]); ok {
+		err := math.Abs(onset.Sub(*j.first.FaultStart).Seconds())
+		c.onsetErrors = append(c.onsetErrors, err)
+		if err <= OnsetTolerance.Seconds() {
+			c.onsetOK++
+		}
+	}
+}
+
+// multiFaultTally adds up a MultiFault.
+type multiFaultTally struct {
+	trials, roots, found, listedRoots, rightRoots, secondary, rightSecondary int
+}
+
+func (m *multiFaultTally) add(j judgedTrial) {
+	if len(j.labels) < 2 || j.ExpectedMatch == EvalMatchAny {
+		return
+	}
+	m.trials++
+	m.roots, m.found = m.roots+len(j.roots), m.found+j.found
+	byID := map[string]Hypothesis{}
+	for _, h := range j.ranked {
+		byID[h.ID] = h
+	}
+	for _, h := range j.ranked {
+		root := recoversAny(j.roots, h)
+		if h.SecondaryTo == "" {
+			m.listedRoots++
+			if root {
+				m.rightRoots++
+			}
+		}
+		consequence := recoversAny(j.expected(EvalRoleConsequence), h)
+		if h.SecondaryTo == "" && (root || !consequence) {
+			continue
+		}
+		m.secondary++
+		if consequence && leadsBack(h, byID, j.roots) {
+			m.rightSecondary++
+		}
+	}
+}
+
+// leadsBack reports whether one of the hypotheses that one follows from, however
+// far back, is an expected root.
+func leadsBack(h Hypothesis, byID map[string]Hypothesis, roots []EvalSignature) bool {
+	for range byID {
+		up, ok := byID[h.SecondaryTo]
+		if !ok {
+			return false
+		}
+		if recoversAny(roots, up) {
+			return true
+		}
+		h = up
+	}
+	return false
+}
+
+func (m multiFaultTally) measures() MultiFault {
+	return MultiFault{Trials: m.trials, FaultRecall: optionalRate(m.found, m.roots), RootPrecision: optionalRate(m.rightRoots, m.listedRoots), SecondaryAccuracy: optionalRate(m.rightSecondary, m.secondary)}
 }
 
 // ScoreEvaluation scores a split's assessments against their labels.
@@ -338,140 +620,127 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 	if err := manifest.Validate(); err != nil {
 		return EvalScores{}, err
 	}
-	trials := manifest.TrialsIn(split)
-	scores := EvalScores{Schema: EvalScoresSchema, Split: split, Trials: len(trials), Engines: []string{}, PerClass: []ClassScore{}, PerCase: []CaseScore{}, Gaps: corpusGaps(manifest)}
-	type tally struct{ top1, top3, total int }
-	classes := map[string]*tally{}
-	cases := map[string]*tally{}
-	var signatureTrials, top1, top3, wrongHigh, attributed, abstained, onsetOK, recovered int
-	var outcomeTrials, outcomeAgreed, validityTrials, validityAgreed int
-	var onsetErrors []float64
-	var firsts []believed
+	scores := EvalScores{Schema: EvalScoresSchema, Split: split, PerCase: []CaseScore{}, Gaps: corpusGaps(manifest)}
+	classes, providers, origins := map[string]*evalTally{}, map[string]*evalTally{}, map[string]*evalTally{}
+	cases := map[string]*struct{ correct, total int }{}
+	var all evalTally
+	var several multiFaultTally
+	var firsts, listed []believed
 	unlabelled := 0
 	engines := map[string]bool{}
-	for _, t := range trials {
+	for _, t := range manifest.TrialsIn(split) {
 		a, ok := assessments[t.ID]
 		if !ok {
 			return EvalScores{}, fmt.Errorf("trial %s has no assessment", t.ID)
 		}
 		engines[a.Inputs.Engine] = true
-		ranked := slices.Clone(a.Hypotheses)
-		sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Rank < ranked[j].Rank })
-		roots := t.expected(EvalRoleRoot)
-		labels := slices.Concat(roots, t.expected(EvalRoleConsequence))
-		expects := func(h Hypothesis) bool {
-			return slices.ContainsFunc(labels, func(s EvalSignature) bool { return recovers(s, h) })
+		j := judgeTrial(t, a)
+		tallyOf(origins, t.origin()).add(j)
+		if t.origin() != OriginControlled {
+			continue
 		}
-		highWrong := false
-		for _, h := range ranked {
-			if h.Confidence == ConfidenceHigh && !expects(h) {
-				highWrong = true
-			}
+		all.add(j)
+		several.add(j)
+		tallyOf(classes, t.Class).add(j)
+		for _, name := range t.Providers {
+			tallyOf(providers, name).add(j)
 		}
 		switch {
-		case len(ranked) == 0:
+		case len(j.ranked) == 0:
 		case t.saysWhatIsRight():
-			firsts = append(firsts, believed{ranked[0], expects(ranked[0])})
+			for _, h := range j.ranked {
+				listed = append(listed, believed{h, j.expects(h)})
+			}
+			firsts = append(firsts, believed{j.ranked[0], j.expects(j.ranked[0])})
 		default:
 			unlabelled++
 		}
-		if highWrong {
-			wrongHigh++
-		}
-		correct := true
-		if t.ExpectedOutcome != "" {
-			outcomeTrials++
-			if a.Outcome == t.ExpectedOutcome {
-				outcomeAgreed++
-			} else {
-				correct = false
-			}
-		}
-		if t.ExpectedValidity != "" {
-			validityTrials++
-			if a.Validity.Verdict == t.ExpectedValidity {
-				validityAgreed++
-			} else {
-				correct = false
-			}
-		}
-		if t.Class == HealthyClass {
-			scores.HealthyControls++
-			if a.Outcome == OutcomeSupported {
-				attributed++
-			}
-			continue
-		}
-		scores.FaultTrials++
-		if len(roots) > 0 {
-			signatureTrials++
-			c := classes[t.Class]
-			if c == nil {
-				c = &tally{}
-				classes[t.Class] = c
-			}
+		if t.Case != "" && t.Class != HealthyClass {
+			c := tallyOf(cases, t.Case)
 			c.total++
-			if a.Outcome != OutcomeSupported {
-				abstained++
-			}
-			within, first := rootsWithin(ranked, roots, t.ExpectedMatch)
-			if within {
-				top3++
-				c.top3++
-			}
-			if first != nil {
-				top1++
-				c.top1++
-				recovered++
-				if onset, ok := earliestCause(a, ranked[0]); ok {
-					err := math.Abs(onset.Sub(*first.FaultStart).Seconds())
-					onsetErrors = append(onsetErrors, err)
-					if err <= OnsetTolerance.Seconds() {
-						onsetOK++
-					}
-				}
-			}
-			correct = correct && first != nil
-		}
-		if t.Case != "" {
-			c := cases[t.Case]
-			if c == nil {
-				c = &tally{}
-				cases[t.Case] = c
-			}
-			c.total++
-			if correct {
-				c.top1++
+			if j.correct() {
+				c.correct++
 			}
 		}
 	}
-	scores.Top1, scores.Top3 = NewRate(top1, signatureTrials), NewRate(top3, signatureTrials)
-	scores.UnsupportedHighConfidence = NewRate(wrongHigh, scores.Trials)
-	scores.FalseAttribution = NewRate(attributed, scores.HealthyControls)
-	scores.Abstention = NewRate(abstained, signatureTrials)
-	scores.OutcomeAgreement, scores.ValidityAgreement = NewRate(outcomeAgreed, outcomeTrials), NewRate(validityAgreed, validityTrials)
-	scores.OnsetWithinTolerance = NewRate(onsetOK, recovered)
-	scores.OnsetErrorMedianSeconds, scores.OnsetErrorP90Seconds = quantile(onsetErrors, 0.5), quantile(onsetErrors, 0.9)
-	for _, name := range sortedKeys(classes) {
-		c := classes[name]
-		scores.PerClass = append(scores.PerClass, ClassScore{Class: name, Top1: NewRate(c.top1, c.total), Top3: NewRate(c.top3, c.total)})
-	}
+	scores.EvalMeasures, scores.MultiFault = all.measures(), several.measures()
+	scores.PerClass, scores.PerProvider, scores.PerOrigin = groupScores(classes), groupScores(providers), groupScores(origins)
 	for _, name := range sortedKeys(cases) {
-		scores.PerCase = append(scores.PerCase, CaseScore{Case: name, Correct: NewRate(cases[name].top1, cases[name].total)})
+		scores.PerCase = append(scores.PerCase, CaseScore{Case: name, Correct: NewRate(cases[name].correct, cases[name].total)})
 	}
-	scores.Reliability = reliabilityOf(firsts, unlabelled)
+	scores.Reliability = reliabilityOf(firsts, listed, unlabelled)
 	scores.Engines = sortedKeys(engines)
+	bar := func(name, bar string, rate *Rate, met func(float64) bool) BarResult {
+		if rate == nil {
+			return BarResult{Name: name, Bar: bar}
+		}
+		return BarResult{Name: name, Bar: bar, Value: &rate.Value, Met: met(rate.Value)}
+	}
+	wrongHigh := float64(all.wrongHigh)
 	scores.Bars = []BarResult{
-		{Name: "top1_recovery", Bar: ">= 0.80", Value: scores.Top1.Value, Met: signatureTrials > 0 && scores.Top1.Value >= BarTop1},
-		{Name: "top3_recovery", Bar: ">= 0.90", Value: scores.Top3.Value, Met: signatureTrials > 0 && scores.Top3.Value >= BarTop3},
-		{Name: "unsupported_high_confidence", Bar: "0", Value: float64(wrongHigh), Met: wrongHigh == 0},
-		{Name: "false_attribution", Bar: "<= 0.05", Value: scores.FalseAttribution.Value, Met: scores.HealthyControls > 0 && scores.FalseAttribution.Value <= BarFalseAttribution},
+		bar("top1_recovery", ">= 0.80", scores.Top1, func(v float64) bool { return v >= BarTop1 }),
+		bar("top3_recovery", ">= 0.90", scores.Top3, func(v float64) bool { return v >= BarTop3 }),
+		{Name: "unsupported_high_confidence", Bar: "0", Value: &wrongHigh, Met: all.wrongHigh == 0},
+		bar("false_attribution", "<= 0.05", scores.FalseAttribution, func(v float64) bool { return v <= BarFalseAttribution }),
 	}
 	if len(scores.Engines) > 1 {
 		scores.Gaps = append(scores.Gaps, "assessments came from more than one engine version")
 	}
 	scores.CorpusReady = len(scores.Gaps) == 0
+	scores.Gaps = append(scores.Gaps, scores.unmeasured()...)
 	return scores, nil
+}
+
+// tallyOf is the tally of a name, begun when it is new.
+func tallyOf[T any](of map[string]*T, name string) *T {
+	if of[name] == nil {
+		of[name] = new(T)
+	}
+	return of[name]
+}
+
+func groupScores(of map[string]*evalTally) []GroupScore {
+	out := []GroupScore{}
+	for _, name := range sortedKeys(of) {
+		out = append(out, GroupScore{Name: name, EvalMeasures: of[name].measures()})
+	}
+	return out
+}
+
+// unmeasured says which measures had nothing to be taken of.
+func (s EvalScores) unmeasured() []string {
+	var out []string
+	for _, m := range []struct {
+		name    string
+		missing bool
+		lacks   string
+	}{
+		{"top1, top3 and abstention", s.Top1 == nil, "no trial expects a signature"},
+		{"precision", s.Precision == nil, "no outcome was supported"},
+		{"unsupported_high_confidence", s.UnsupportedHighConfidence == nil, "no trials"},
+		{"false_attribution", s.FalseAttribution == nil, "no healthy controls"},
+		{"outcome_agreement", s.OutcomeAgreement == nil, "no trial expects an outcome"},
+		{"validity_agreement", s.ValidityAgreement == nil, "no trial expects a validity verdict"},
+		{"onset_within_tolerance", s.OnsetWithinTolerance == nil, "no root was ranked first"},
+		{"false_onsets on symptoms", s.FalseOnsets.Symptom == nil, "no time without a fault was judged"},
+		{"false_onsets on causes", s.FalseOnsets.Cause == nil, "no time without a fault was judged"},
+		{"false_onsets on healthy_controls", s.FalseOnsets.HealthyControls == nil, "no time was judged"},
+		{"false_onsets before_fault", s.FalseOnsets.BeforeFault == nil, "no time was judged"},
+		{"missed_onsets of symptoms", s.MissedOnsets.Symptom == nil, "no scorable trial names a target"},
+		{"missed_onsets of causes", s.MissedOnsets.Cause == nil, "no scorable trial names a target"},
+		{"multi_fault fault_recall", s.MultiFault.FaultRecall == nil, "no trial expects several signatures at once"},
+		{"multi_fault root_precision", s.MultiFault.RootPrecision == nil, "no such trial got a hypothesis"},
+		{"multi_fault secondary_accuracy", s.MultiFault.SecondaryAccuracy == nil, "no hypothesis followed from another or should have"},
+		{"per_provider", len(s.PerProvider) == 0, "no trial names a provider"},
+	} {
+		if m.missing {
+			out = append(out, "not measured: "+m.name+" ("+m.lacks+")")
+		}
+	}
+	if s.DetectionUnscorable > 0 {
+		out = append(out, fmt.Sprintf("detection was not scored on %d of %d trials, whose assessments were cut or do not say how long they judged", s.DetectionUnscorable, s.Trials))
+	}
+	return out
 }
 
 // corpusGaps compares the whole corpus, both splits, with the plan's
@@ -482,6 +751,9 @@ func corpusGaps(manifest EvalManifest) []string {
 	controls := 0
 	cases := map[string]bool{}
 	for _, t := range manifest.Trials {
+		if t.origin() != OriginControlled {
+			continue
+		}
 		switch {
 		case t.Class == HealthyClass:
 			controls++
@@ -511,15 +783,14 @@ func corpusGaps(manifest EvalManifest) []string {
 	return gaps
 }
 
-// rootsWithin reports whether the ranked hypotheses find the roots early enough:
-// any of them within the first three, or each of n within the first n+2. first
-// is the root the first hypothesis names, or nil.
-func rootsWithin(ranked []Hypothesis, roots []EvalSignature, match string) (within bool, first *EvalSignature) {
-	needed, depth := len(roots), len(roots)+2
+// rootsWithin counts the roots the ranked hypotheses find early enough: within
+// the first three where any will do, else within the first n+2 for n. first is
+// the root the first hypothesis names, or nil.
+func rootsWithin(ranked []Hypothesis, roots []EvalSignature, match string) (found int, first *EvalSignature) {
+	depth := len(roots) + 2
 	if match == EvalMatchAny {
-		needed, depth = 1, 3
+		depth = 3
 	}
-	found := 0
 	for i := range roots {
 		at := slices.IndexFunc(ranked, func(h Hypothesis) bool { return recovers(roots[i], h) })
 		if at >= 0 && at < depth {
@@ -529,7 +800,11 @@ func rootsWithin(ranked []Hypothesis, roots []EvalSignature, match string) (with
 			first = &roots[i]
 		}
 	}
-	return found >= needed, first
+	return found, first
+}
+
+func recoversAny(expected []EvalSignature, h Hypothesis) bool {
+	return slices.ContainsFunc(expected, func(s EvalSignature) bool { return recovers(s, h) })
 }
 
 // recovers reports whether a hypothesis names an expected signature, about the
@@ -539,15 +814,7 @@ func recovers(s EvalSignature, h Hypothesis) bool {
 	if h.Signature != s.Signature {
 		return false
 	}
-	if s.TargetEntity == "" {
-		return true
-	}
-	for _, node := range h.Nodes {
-		if node == s.TargetEntity || strings.HasSuffix(node, ":"+s.TargetEntity) {
-			return true
-		}
-	}
-	return false
+	return s.TargetEntity == "" || slices.ContainsFunc(h.Nodes, func(node string) bool { return isEntity(node, s.TargetEntity) })
 }
 
 // earliestCause is the earliest onset among the anomalies a hypothesis's

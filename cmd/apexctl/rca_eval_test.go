@@ -172,3 +172,45 @@ func TestRCAEvalReplaysTrialsThroughTheController(t *testing.T) {
 		t.Fatalf("baselines %v", baselines)
 	}
 }
+
+// Targets, providers and origin are read from the manifest, and a bundle that was
+// cut is not scored on what detection found.
+func TestRCAEvalScoresDetection(t *testing.T) {
+	corpus := writeRCACorpus(t)
+	path := filepath.Join(corpus, "manifest.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelled := strings.Replace(string(raw), `"expected_signature":"resource_pressure"`, `"expected_signature":"resource_pressure","targets":[{"entity":"checkout","role":"symptom"}],"providers":["prometheus"],"origin":"controlled"`, 1)
+	if err := os.WriteFile(path, []byte(labelled), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	assessment := rca.Assessment{SchemaVersion: rca.AssessmentSchemaVersion, Outcome: rca.OutcomeNoSupportedHypothesis, Inputs: rca.InputDigests{Engine: "e1"},
+		Anomalies: []rca.Anomaly{{ID: "s", Series: "transaction/checkout/p95_ms", Role: rca.RoleSymptom, Scope: rca.ScopeTime, Onset: start.Add(20 * time.Second)}},
+		Detection: rca.Detection{JudgedSeriesSeconds: []rca.JudgedSeconds{{Kind: rca.SeriesLatency, Role: rca.RoleSymptom, Scope: rca.ScopeTime, Series: 1, Seconds: 1200, From: start.Add(-10 * time.Minute), SliceSeconds: 600, Slices: []float64{600, 600}}}}}
+	score := func(bundle map[string]any) rca.EvalScores {
+		t.Helper()
+		data, _ := json.Marshal(bundle)
+		if err := os.WriteFile(filepath.Join(corpus, "assessments", "cpu-1.json"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		var scores rca.EvalScores
+		if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all"}, &out); err != nil || json.Unmarshal(out.Bytes(), &scores) != nil {
+			t.Fatalf("%v %s", err, out.String())
+		}
+		return scores
+	}
+	// The control's assessment is of an older engine.
+	scores := score(map[string]any{"assessment": assessment})
+	if scores.Schema != rca.EvalScoresSchema || scores.MissedOnsets.Symptom == nil || scores.MissedOnsets.Symptom.Successes != 0 || scores.FalseOnsets.BeforeFault == nil ||
+		scores.FalseOnsets.BeforeFault.Onsets != 0 || scores.DetectionUnscorable != 1 || len(scores.PerProvider) != 1 || scores.PerProvider[0].Name != "prometheus" {
+		t.Fatalf("%+v", scores)
+	}
+	assessment.Detection.JudgedSeriesSeconds = nil
+	if scores = score(map[string]any{"truncated": true, "assessment": assessment}); scores.MissedOnsets.Symptom != nil || scores.DetectionUnscorable != 2 {
+		t.Fatalf("%+v", scores)
+	}
+}

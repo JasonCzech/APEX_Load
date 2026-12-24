@@ -14,7 +14,7 @@ and fault injection described in [Collecting trials](#collecting-trials).
 | --- | --- |
 | `manifest.json` | `apexload.rca_eval_manifest.v2`: one entry per trial |
 | `assessments/<trial>.json` | The trial's assessment: bare, or an analysis or bundle response |
-| `scores/<date>-<split>.json` | `apexload.rca_eval_scores.v1` results worth keeping |
+| `scores/<date>-<split>.json` | `apexload.rca_eval_scores.v2` results worth keeping |
 
 Run archives stay in the archive store as frozen evidence revisions; the
 corpus refers to them by run ID.
@@ -48,8 +48,19 @@ Each trial records:
 
   Controls expect no signature.
 
-  A `apexload.rca_eval_manifest.v1` manifest, which has only
-  `expected_signature`, is still read.
+  An `apexload.rca_eval_manifest.v1` manifest, which has only
+  `expected_signature` and no `targets`, `providers` or `origin`, is still read.
+- `targets`, optional: what the fault is known to change, each with an `entity`
+  (matched as `target_entity` is, for instance a transaction's name) and a
+  `role`: `symptom` for what the run's users saw of it, `cause` for what the
+  fault acted on. What a root is about is a cause target already. Only
+  [detection](#detection) is judged by them.
+- `providers`, optional: whose evidence the run has, by their lower-case names
+  (`prometheus`, `dynatrace`).
+- `origin`, optional: `controlled` (the default) for a fault injected on purpose
+  or a control beside one, `field` for a run whose cause was established after
+  the fact. Field trials have their own row in `per_origin` and count toward no
+  other measure, minimum or bar.
 - `assessment`: the trial's assessment file, inside this directory.
 - `split`, optional. When recorded, it must equal the seed's split.
 
@@ -84,9 +95,58 @@ with expected outcomes and validity verdicts, how often each special case
 got its right answer, and onset error. Onset
 error is given as the share of top-1 recoveries whose earliest cause began
 within one minute of the fault, plus its median and 90th percentile. Every
-rate carries a Wilson 95% interval. A wrong conclusion is any high-confidence
+share of trials carries a Wilson 95% interval. A wrong conclusion is any high-confidence
 hypothesis on a control, or one whose signature a fault trial expects neither as a
 root nor as a consequence. False attribution is a control whose outcome is `supported`.
+
+## What the scores say
+
+Top-1 alone does not say whether an error came from detection, ranking or
+confidence. These do:
+
+| Measure | Meaning |
+| --- | --- |
+| `precision` | Of the outcomes that are `supported`, controls and trials that expect no hypothesis included, the share whose first hypothesis is an expected root. Trials whose label does not say what is right are left out |
+| `false_onsets`, `missed_onsets` | [Detection](#detection), whatever was made of what it found |
+| `multi_fault` | [Several faults](#several-faults) and what follows from them |
+| `reliability` | [How far a stated confidence can be believed](#reliability) |
+| `per_class`, `per_provider`, `per_origin` | The same measures for the trials of one class (the controls are the class `healthy`), provider or origin, each with its counts. A trial with several providers counts in each of their rows, so the rows do not add up |
+
+A measure with nothing to take it of is left out, never given as 0, and listed in
+`gaps` as `not measured: …`. Such a gap does not count against `corpus_ready`,
+which is about the minimums above and about one engine version.
+
+### Detection
+
+| Measure | Meaning |
+| --- | --- |
+| `false_onsets` | Changes found where nothing had been injected, per series-hour judged: at any time in a healthy control, and before the fault in a fault trial. Given for `all`, for the series that are a `symptom` or a possible `cause`, and for `healthy_controls` and `before_fault` |
+| `missed_onsets` | The share of fault trials in which no labelled target changed between the fault's start and one minute after it, for `symptom` and `cause` targets apart. One of a trial's targets is enough. An onset's uncertainty is allowed on both sides |
+
+- The judged time is the assessment's `detection.judged_series_seconds`. A series
+  judged against the run itself and against a baseline counts twice, as it may be
+  wrong twice. A fault that began inside one of its slices takes an even share of
+  that slice.
+- Changes set aside as chance (`fdr_rejected`) are neither false onsets nor
+  detections. What bends with the load (scope `level`) is not tested over time
+  and is no false onset, and neither are detail and context series.
+- Changes after the fault's start, its recovery included, are never false.
+- Series change together, so no interval is given for `false_onsets`.
+- An assessment that was cut to fit a size (`assessment_trimmed`, or a cut
+  bundle) or a count (`anomalies_truncated`) may have lost changes, and one of an
+  engine before v14 does not say how long it judged. Those trials are left out
+  and counted in `detection_unscorable`.
+
+### Several faults
+
+Measured over the trials that expect several signatures at once
+(`expected_signatures` with two or more entries, not `any`):
+
+| Measure | Meaning |
+| --- | --- |
+| `fault_recall` | The share of the roots found, each within the first `n` + 2 where the trial has `n` |
+| `root_precision` | Of the hypotheses that follow from no other (no `secondary_to`), the share that are an expected root |
+| `secondary_accuracy` | Of the hypotheses that name a `secondary_to` or are an expected consequence, the share that are both, and whose `secondary_to` leads back to an expected root |
 
 ## Reliability
 
@@ -100,6 +160,9 @@ which hypothesis is right and are counted as `unlabelled`.
 | Measure | Meaning |
 | --- | --- |
 | `words` | For `high`, `medium` and `low`: trials, how many were right, and the precision with its Wilson 95% interval. Below 10 trials the status is `not_measured` and no precision is given |
+| `words[].target`, `target_met` | What the precision should be to begin with: 0.90 for `high`, 0.60 for `medium`. No release bar |
+| `words[].listed`, `matching`, `matching_share` | Every hypothesis with the word, whatever its rank, and those that match any label. Those of one trial are not independent, so no interval is given |
+| `words_ordered` | Whether no word was right more often than a stronger one, of those measured |
 | `bins` | The trials in five bins of about equal count, by `basis`: the share right in each. Equal values are never divided, so bins can differ in size or be fewer |
 | `brier_score` | Mean squared distance between the stated probability and what was true |
 | `calibration_error` | Mean distance between each bin's stated probability and its share right, weighted by its trials |

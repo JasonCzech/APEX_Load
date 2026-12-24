@@ -113,6 +113,10 @@ func TestRCADetectsALatencyStepInTheArchive(t *testing.T) {
 		!rcaLimitation(assessment, limitationIntervalDistributionsReconstructed) || !rcaLimitation(assessment, limitationActionsJudged) {
 		t.Fatalf("detection %+v limitations %+v", d, assessment.Limitations)
 	}
+	// How long it judged them survives the stored assessment.
+	if len(d.JudgedSeriesSeconds) == 0 || d.JudgedSeriesSeconds[0].Role != rca.RoleSymptom || d.JudgedSeriesSeconds[0].Seconds <= 0 {
+		t.Fatalf("judged %+v", d.JudgedSeriesSeconds)
+	}
 }
 
 func TestRCADetectsADifferenceFromTheBaselineRun(t *testing.T) {

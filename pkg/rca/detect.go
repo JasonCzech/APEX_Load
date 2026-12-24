@@ -477,6 +477,10 @@ type Detection struct {
 	// Tests say, for the symptoms and for the causes, how many series were
 	// tested and how many changes were set aside as chance.
 	Tests []DetectionTests `json:"tests,omitempty"`
+	// JudgedSeriesSeconds is how long the symptoms and causes were judged, by
+	// kind, for detection's own accuracy to be measured. It is null once the
+	// assessment was cut to fit a size, as changes may then be missing.
+	JudgedSeriesSeconds []JudgedSeconds `json:"judged_series_seconds"`
 	// Judged is what detection compared with a baseline; it is not part of
 	// the assessment.
 	Judged JudgedSeries `json:"-"`
@@ -508,7 +512,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	if budgeter == nil {
 		budgeter = NewBudgeter(DefaultBudget, nil, nil)
 	}
-	detection := Detection{Status: DetectionComplete, ParamsVersion: params.Version, Params: params, Levels: sortedLevels(input.Levels), Spikes: []Spike{}}
+	detection := Detection{Status: DetectionComplete, ParamsVersion: params.Version, Params: params, Levels: sortedLevels(input.Levels), Spikes: []Spike{}, JudgedSeriesSeconds: []JudgedSeconds{}}
 	limitations := append([]Limitation{}, input.Limitations...)
 	anomalies := []Anomaly{}
 	if len(detection.Levels) == 0 {
@@ -700,6 +704,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		return spikes[i].Series+spikes[i].Scope < spikes[j].Series+spikes[j].Scope
 	})
 	detection.Spikes, detection.Judged, detection.references = spikes, out.judged, out.references
+	detection.JudgedSeriesSeconds = judgedSeconds(series, out.judged, detection.Levels)
 	if anomalies == nil {
 		anomalies = []Anomaly{}
 	}

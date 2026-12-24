@@ -585791,6 +585791,10 @@ paths:
                               type: string
                             level:
                               type: string
+                            nodes:
+                              type: array
+                              items:
+                                type: string
                             onset:
                               type: string
                               format: date-time
@@ -586400,6 +586404,43 @@ paths:
                       detection:
                         type: object
                         properties:
+                          judged_series_seconds:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                from:
+                                  type: string
+                                  format: date-time
+                                kind:
+                                  type: string
+                                role:
+                                  type: string
+                                scope:
+                                  type: string
+                                seconds:
+                                  type: number
+                                  format: double
+                                series:
+                                  type: integer
+                                  format: int64
+                                slice_s:
+                                  type: number
+                                  format: double
+                                slices:
+                                  type: array
+                                  items:
+                                    type: number
+                                    format: double
+                              required:
+                                - from
+                                - kind
+                                - role
+                                - scope
+                                - seconds
+                                - series
+                                - slice_s
+                                - slices
                           levels:
                             type: array
                             items:
@@ -586668,6 +586709,7 @@ paths:
                                 - tested
                                 - untested
                         required:
+                          - judged_series_seconds
                           - levels
                           - params
                           - params_version
@@ -588087,6 +588129,10 @@ paths:
                               type: string
                             level:
                               type: string
+                            nodes:
+                              type: array
+                              items:
+                                type: string
                             onset:
                               type: string
                               format: date-time
@@ -588696,6 +588742,43 @@ paths:
                       detection:
                         type: object
                         properties:
+                          judged_series_seconds:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                from:
+                                  type: string
+                                  format: date-time
+                                kind:
+                                  type: string
+                                role:
+                                  type: string
+                                scope:
+                                  type: string
+                                seconds:
+                                  type: number
+                                  format: double
+                                series:
+                                  type: integer
+                                  format: int64
+                                slice_s:
+                                  type: number
+                                  format: double
+                                slices:
+                                  type: array
+                                  items:
+                                    type: number
+                                    format: double
+                              required:
+                                - from
+                                - kind
+                                - role
+                                - scope
+                                - seconds
+                                - series
+                                - slice_s
+                                - slices
                           levels:
                             type: array
                             items:
@@ -588964,6 +589047,7 @@ paths:
                                 - tested
                                 - untested
                         required:
+                          - judged_series_seconds
                           - levels
                           - params
                           - params_version
@@ -589911,6 +589995,10 @@ paths:
                               type: string
                             level:
                               type: string
+                            nodes:
+                              type: array
+                              items:
+                                type: string
                             onset:
                               type: string
                               format: date-time
@@ -590520,6 +590608,43 @@ paths:
                       detection:
                         type: object
                         properties:
+                          judged_series_seconds:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                from:
+                                  type: string
+                                  format: date-time
+                                kind:
+                                  type: string
+                                role:
+                                  type: string
+                                scope:
+                                  type: string
+                                seconds:
+                                  type: number
+                                  format: double
+                                series:
+                                  type: integer
+                                  format: int64
+                                slice_s:
+                                  type: number
+                                  format: double
+                                slices:
+                                  type: array
+                                  items:
+                                    type: number
+                                    format: double
+                              required:
+                                - from
+                                - kind
+                                - role
+                                - scope
+                                - seconds
+                                - series
+                                - slice_s
+                                - slices
                           levels:
                             type: array
                             items:
@@ -590788,6 +590913,7 @@ paths:
                                 - tested
                                 - untested
                         required:
+                          - judged_series_seconds
                           - levels
                           - params
                           - params_version
@@ -592617,6 +592743,10 @@ paths:
                               type: string
                             level:
                               type: string
+                            nodes:
+                              type: array
+                              items:
+                                type: string
                             onset:
                               type: string
                               format: date-time
@@ -593226,6 +593356,43 @@ paths:
                       detection:
                         type: object
                         properties:
+                          judged_series_seconds:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                from:
+                                  type: string
+                                  format: date-time
+                                kind:
+                                  type: string
+                                role:
+                                  type: string
+                                scope:
+                                  type: string
+                                seconds:
+                                  type: number
+                                  format: double
+                                series:
+                                  type: integer
+                                  format: int64
+                                slice_s:
+                                  type: number
+                                  format: double
+                                slices:
+                                  type: array
+                                  items:
+                                    type: number
+                                    format: double
+                              required:
+                                - from
+                                - kind
+                                - role
+                                - scope
+                                - seconds
+                                - series
+                                - slice_s
+                                - slices
                           levels:
                             type: array
                             items:
@@ -593494,6 +593661,7 @@ paths:
                                 - tested
                                 - untested
                         required:
+                          - judged_series_seconds
                           - levels
                           - params
                           - params_version

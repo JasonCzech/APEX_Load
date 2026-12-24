@@ -43,7 +43,16 @@ type Reliability struct {
 	Bins             []ReliabilityBin `json:"bins"`
 	// Words are the precision of high, medium and low, in that order.
 	Words []WordPrecision `json:"words"`
+	// WordsOrdered says whether no word was right more often than a stronger
+	// one, of those measured; absent with fewer than two.
+	WordsOrdered *bool `json:"words_ordered,omitempty"`
 }
+
+// How often a word should be right, to begin with.
+const (
+	TargetHighPrecision   = 0.90
+	TargetMediumPrecision = 0.60
+)
 
 // ReliabilityBin is a run of trials next to each other by Basis, about as many
 // as in every other bin: equal values are never divided.
@@ -62,9 +71,20 @@ type WordPrecision struct {
 	Correct   int    `json:"correct"`
 	Status    string `json:"status"`
 	Precision *Rate  `json:"precision,omitempty"`
+	// Target is the least Precision should be, absent for low, and TargetMet
+	// whether it is, absent when it was not measured.
+	Target    float64 `json:"target,omitempty"`
+	TargetMet *bool   `json:"target_met,omitempty"`
+	// Listed counts every hypothesis with the word, whatever its rank, and
+	// Matching those that match any label. Those of one trial are not
+	// independent, so MatchingShare has no interval; it is absent when Listed
+	// is 0.
+	Listed        int      `json:"listed"`
+	Matching      int      `json:"matching"`
+	MatchingShare *float64 `json:"matching_share,omitempty"`
 }
 
-// believed is one trial's first hypothesis and whether it was right.
+// believed is a trial's hypothesis and whether it was right.
 type believed struct {
 	hypothesis Hypothesis
 	correct    bool
@@ -77,8 +97,11 @@ func (t EvalTrial) saysWhatIsRight() bool {
 		t.ExpectedOutcome == OutcomeInsufficientEvidence || t.ExpectedOutcome == OutcomeNoSupportedHypothesis
 }
 
-func reliabilityOf(trials []believed, unlabelled int) Reliability {
+// reliabilityOf measures the first hypotheses of trials, and counts all of those
+// listed.
+func reliabilityOf(trials, listed []believed, unlabelled int) Reliability {
 	r := Reliability{Trials: len(trials), Unlabelled: unlabelled, Basis: ReliabilityByScore, Bins: []ReliabilityBin{}, Words: []WordPrecision{}}
+	var stronger *Rate
 	for _, word := range []string{ConfidenceHigh, ConfidenceMedium, ConfidenceLow} {
 		p := WordPrecision{Word: word, Status: PrecisionNotMeasured}
 		for _, t := range trials {
@@ -89,9 +112,31 @@ func reliabilityOf(trials []believed, unlabelled int) Reliability {
 				}
 			}
 		}
+		for _, t := range listed {
+			if t.hypothesis.Confidence == word {
+				p.Listed++
+				if t.correct {
+					p.Matching++
+				}
+			}
+		}
+		if p.Listed > 0 {
+			share := round6(float64(p.Matching) / float64(p.Listed))
+			p.MatchingShare = &share
+		}
+		p.Target = map[string]float64{ConfidenceHigh: TargetHighPrecision, ConfidenceMedium: TargetMediumPrecision}[word]
 		if p.Trials >= MinWordTrials {
 			rate := NewRate(p.Correct, p.Trials)
 			p.Status, p.Precision = PrecisionMeasured, &rate
+			if p.Target > 0 {
+				met := rate.Value >= p.Target
+				p.TargetMet = &met
+			}
+			if stronger != nil {
+				ordered := (r.WordsOrdered == nil || *r.WordsOrdered) && stronger.Value >= rate.Value
+				r.WordsOrdered = &ordered
+			}
+			stronger = p.Precision
 		}
 		r.Words = append(r.Words, p)
 	}

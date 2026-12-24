@@ -36433,6 +36433,7 @@ export interface operations {
                 }) | null;
                 "id": string;
                 "level": string;
+                "nodes"?: Array<string>;
                 "onset": string;
                 "onset_uncertainty_ns": number;
                 "pattern"?: string;
@@ -36618,6 +36619,16 @@ export interface operations {
                 "text"?: string;
               }>;
               "detection": {
+                "judged_series_seconds": Array<{
+                  "from": string;
+                  "kind": string;
+                  "role": string;
+                  "scope": string;
+                  "seconds": number;
+                  "series": number;
+                  "slice_s": number;
+                  "slices": Array<number>;
+                }>;
                 "levels": Array<{
                   "end": string;
                   "rate"?: number;
@@ -94971,6 +94982,7 @@ export interface operations {
                 }) | null;
                 "id": string;
                 "level": string;
+                "nodes"?: Array<string>;
                 "onset": string;
                 "onset_uncertainty_ns": number;
                 "pattern"?: string;
@@ -95156,6 +95168,16 @@ export interface operations {
                 "text"?: string;
               }>;
               "detection": {
+                "judged_series_seconds": Array<{
+                  "from": string;
+                  "kind": string;
+                  "role": string;
+                  "scope": string;
+                  "seconds": number;
+                  "series": number;
+                  "slice_s": number;
+                  "slices": Array<number>;
+                }>;
                 "levels": Array<{
                   "end": string;
                   "rate"?: number;
@@ -95684,6 +95706,7 @@ export interface operations {
                 }) | null;
                 "id": string;
                 "level": string;
+                "nodes"?: Array<string>;
                 "onset": string;
                 "onset_uncertainty_ns": number;
                 "pattern"?: string;
@@ -95869,6 +95892,16 @@ export interface operations {
                 "text"?: string;
               }>;
               "detection": {
+                "judged_series_seconds": Array<{
+                  "from": string;
+                  "kind": string;
+                  "role": string;
+                  "scope": string;
+                  "seconds": number;
+                  "series": number;
+                  "slice_s": number;
+                  "slices": Array<number>;
+                }>;
                 "levels": Array<{
                   "end": string;
                   "rate"?: number;
@@ -96409,6 +96442,7 @@ export interface operations {
                 }) | null;
                 "id": string;
                 "level": string;
+                "nodes"?: Array<string>;
                 "onset": string;
                 "onset_uncertainty_ns": number;
                 "pattern"?: string;
@@ -96594,6 +96628,16 @@ export interface operations {
                 "text"?: string;
               }>;
               "detection": {
+                "judged_series_seconds": Array<{
+                  "from": string;
+                  "kind": string;
+                  "role": string;
+                  "scope": string;
+                  "seconds": number;
+                  "series": number;
+                  "slice_s": number;
+                  "slices": Array<number>;
+                }>;
                 "levels": Array<{
                   "end": string;
                   "rate"?: number;
