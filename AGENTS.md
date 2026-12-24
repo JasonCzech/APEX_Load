@@ -31,6 +31,7 @@ cmd/
   apexload-java-host-supervisor/ — Experimental dedicated Java execution-pod PID 1 supervisor (not enabled by default)
   apexload-java-host-broker/ — Experimental mTLS broker for dedicated Java pods and externally attested cleanup (not enabled by default)
   apexfault-target/ — Authenticated independent HTTP traffic counter for disposable fault trials
+  apexrca-sut/   — System under test of the root-cause lab (`scripts/rca-lab`): gateway, service, Kafka consumer and exporter with faults set on a loopback-only port; not part of the product
   apexllm-target/ — Configurable mock LLM streaming and continuous-batching target for local trials
   apexbench/     — Controlled local performance-evidence harness (`make performance-smoke`)
   datamodeldoc/  — Code generator for docs/DATA_MODEL.md

@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Put faults into the root-cause lab, prove they took hold, and take them out.
+
+    rcafaults.py list
+    rcafaults.py apply KIND [--set name=value ...] [--with-others]
+    rcafaults.py clear [KIND]
+    rcafaults.py cycle [KIND ...] [--times 3]
+
+Whether a fault holds is read from outside the product: the kernel's counters in the
+lab's node, PostgreSQL's and Kafka's own tools, the processes' own counters, and what a
+client of the gateway sees. The probe measures before the fault, after it was put in and
+after it was cleared, and the journal keeps all three. The analysis engine, its evidence
+and Prometheus have no part in it.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import dataclasses
+import re
+import time
+from typing import Callable
+
+from rcalab import Lab, LabError, utc
+
+SETTLE = 3        # seconds between two looks
+HOLD_WAIT = 60    # seconds a fault may take to show
+CLEAR_WAIT = 150  # seconds its effect may take to go, a cold service's warm-up included
+CPU_WINDOW = 5
+NETEM = ("tc", "qdisc", "show", "dev", "eth0")
+
+
+# --- what the probes read ---------------------------------------------------------------
+
+def _during(lab: Lab, load: tuple, look: Callable[[], object]) -> tuple[dict, list]:
+    """Look, again and again, for as long as a burst of requests lasts, and once at least."""
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        burst = pool.submit(lab.burst, *load)
+        seen = [look()]
+        while not burst.done():
+            seen.append(look())
+        return burst.result(), seen
+
+
+def _samples(text: str, name: str) -> float:
+    """The sum of a metric's series in a process's own exposition."""
+    values = re.findall(rf"^{name}(?:{{[^\n]*}})? ([^ \n]+)", text, re.MULTILINE)
+    if not values:
+        raise LabError(f"{name} was not exposed")
+    return sum(map(float, values))
+
+
+def cpu(lab: Lab, _params: dict) -> dict:
+    root = f"/proc/{lab.pid('service')}/root/sys/fs/cgroup/"
+
+    def read() -> tuple[float, dict]:
+        lines = lab.node("cat", root + "cpu.stat").split("\n")
+        return time.monotonic(), {key: int(value) for key, value in (line.split() for line in lines if line)}
+    quota, period = lab.node("cat", root + "cpu.max").split()
+    if quota == "max":
+        raise LabError("the service has no CPU limit")
+    began, first = read()
+    time.sleep(CPU_WINDOW)
+    ended, last = read()
+    limit = int(quota) / int(period)
+    return {"cpu_of_limit": round((last["usage_usec"] - first["usage_usec"]) / 1e6 / (ended - began) / limit, 3),
+            "throttled_periods": last["nr_throttled"] - first["nr_throttled"]}
+
+
+def collector(lab: Lab, _params: dict) -> dict:
+    name = "go_cpu_classes_gc_total_cpu_seconds_total"
+    began, first = time.monotonic(), _samples(lab.scrape("service"), name)
+    time.sleep(CPU_WINDOW)
+    last = _samples(lab.scrape("service"), name)
+    return {"gc_cpu_cores": round((last - first) / (time.monotonic() - began), 4)}
+
+
+def pool(lab: Lab, _params: dict) -> dict:
+    burst = lab.burst("GET", "/catalog", 40, 20)
+    sessions = lab.psql("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'apexrca-service'")
+    return {**burst, "database_sessions": int(sessions)}
+
+
+def lock(lab: Lab, _params: dict) -> dict:
+    waiting = ("SELECT count(*) FROM pg_stat_activity w WHERE w.application_name = 'apexrca-service' AND EXISTS "
+               "(SELECT 1 FROM pg_stat_activity h WHERE h.pid = ANY(pg_blocking_pids(w.pid)) AND h.application_name = 'apexrca-lock')")
+    burst, seen = _during(lab, ("POST", "/orders", 20, 10), lambda: int(lab.psql(waiting)))
+    return {**burst, "blocked_sessions": max(seen)}
+
+
+def pod_and_client(lab: Lab, _params: dict) -> dict:
+    return {**lab.burst("GET", "/catalog", 10, 2), "pod_uid": lab.pod("service")["metadata"]["uid"]}
+
+
+def lag(lab: Lab, _params: dict) -> dict:
+    def behind() -> int:
+        text = lab.kubectl("exec", "kafka-0", "--", "/opt/kafka/bin/kafka-consumer-groups.sh", "--bootstrap-server", "localhost:9092",
+                           "--describe", "--group", "fulfilment", timeout=30)
+        rows = [line.split() for line in text.splitlines() if line.strip()]
+        header = next((row for row in rows if "LAG" in row), None)
+        lags = [row[header.index("LAG")] for row in rows if header and row is not header and "fulfilments" in row]
+        if not lags:
+            raise LabError("Kafka does not describe the consumer's group")
+        return sum(int(value) for value in lags if value.isdigit())
+    burst, seen = _during(lab, ("POST", "/fulfil", 20, 10), behind)
+    return {**burst, "messages_behind": max(seen)}
+
+
+def client(lab: Lab, _params: dict) -> dict:
+    return lab.burst("GET", "/catalog", 20, 2)
+
+
+def refused(lab: Lab, _params: dict) -> dict:
+    burst = lab.burst("GET", "/catalog", 100, 20)
+    return {**burst, "refused_share": round(burst["statuses"].get("429", 0) / 100, 3)}
+
+
+def amplification(lab: Lab, _params: dict) -> dict:
+    def answered() -> list[float]:
+        return [_samples(lab.scrape(app), "http_requests_total") for app in ("gateway", "service")]
+    lab.burst("GET", "/catalog", 5, 5)  # so that both have a count to read
+    first = answered()
+    burst = lab.burst("GET", "/catalog", 100, 10)
+    gateway, service = (after - before for before, after in zip(first, answered()))
+    return {**burst, "calls_per_request": round(service / gateway, 2)}
+
+
+def network(lab: Lab, _params: dict) -> dict:
+    burst = client(lab, _params)
+    text = lab.node("nsenter", "-t", str(lab.pid("service")), "-n", "tc", "-s", *NETEM[1:])
+    # Each discipline's lines run up to the next one's.
+    delayed = next((part for part in text.split("qdisc ") if part.startswith("netem ")), "")
+    counted = re.search(r"Sent \d+ bytes (\d+) pkt \(dropped (\d+)", delayed)
+    return {**burst, "delayed_packets": int(counted[1]) if counted else 0, "dropped_packets": int(counted[2]) if counted else 0}
+
+
+def quiet(lab: Lab, _params: dict) -> dict:
+    settings = {f"{app}.{name}": value for app in ("gateway", "service", "consumer", "exporter")
+                for name, value in lab.admin(app, "get").items() if value}
+    return {**network(lab, _params), "settings": settings}
+
+
+def slower(before: dict, now: dict, ms: float) -> bool:
+    """Whether a client waits that much longer, by the median of what succeeded."""
+    return before["median_ms"] is not None and now["median_ms"] is not None and now["median_ms"] >= before["median_ms"] + ms
+
+
+# --- the faults ---------------------------------------------------------------------------
+
+@dataclasses.dataclass(frozen=True)
+class Fault:
+    about: str
+    target: str
+    params: dict
+    # What a sound analysis may name: any of them is right.
+    expected: tuple
+    measure: Callable[[Lab, dict], dict]
+    # Whether a measurement shows the fault, given the one from before it.
+    holds: Callable[[dict, dict, dict], bool]
+    # The apps whose settings the parameters are; none for a fault put in another way.
+    settings: dict = dataclasses.field(default_factory=dict)
+
+
+FAULTS = {
+    "cpu": Fault("busy loops in the service, up to its CPU limit", "service", {"cpu_workers": 4},
+                 ("resource_pressure", "cpu_throttling"), cpu,
+                 lambda _b, n, _p: n["cpu_of_limit"] >= 0.9 and n["throttled_periods"] > 0, {"service": ("cpu_workers",)}),
+    "gc": Fault("allocation churn under a low heap limit", "service", {"gc_live_mib": 64, "gc_churn_mib": 100},
+                ("garbage_collection",), collector,
+                lambda _b, n, _p: n["gc_cpu_cores"] >= 0.1, {"service": ("gc_live_mib", "gc_churn_mib")}),
+    "pool": Fault("a small database pool whose connections are held", "service", {"pool_max": 2, "pool_hold_ms": 200},
+                  ("pool_exhaustion",), pool,
+                  lambda b, n, p: n["database_sessions"] <= p["pool_max"] and slower(b, n, p["pool_hold_ms"]), {"service": ("pool_max", "pool_hold_ms")}),
+    "lock": Fault("transactions that hold every stock row", "postgres", {"lock_hold_ms": 2000},
+                  ("database_wait",), lock,
+                  lambda b, n, p: n["blocked_sessions"] > 0 and slower(b, n, p["lock_hold_ms"] / 10), {"exporter": ("lock_hold_ms",)}),
+    "restart": Fault("the service's pod is deleted, and the new one warms up slowly", "service", {},
+                     ("cold_start",), pod_and_client,
+                     lambda b, n, _p: n["pod_uid"] != b["pod_uid"] and slower(b, n, 100)),
+    "consumer_lag": Fault("the consumer takes longer over each message", "consumer", {"consumer_delay_ms": 500},
+                          ("consumer_lag",), lag,
+                          lambda b, n, p: n["messages_behind"] >= 3 and slower(b, n, p["consumer_delay_ms"]), {"consumer": ("consumer_delay_ms",)}),
+    "rate_limit": Fault("the gateway refuses what is over a quota", "gateway", {"quota_rps": 20},
+                        ("rate_limited",), refused,
+                        lambda _b, n, _p: n["refused_share"] >= 0.3, {"gateway": ("quota_rps",)}),
+    "retry_storm": Fault("the service fails a share of calls and the gateway keeps trying", "service", {"fail_percent": 60, "retry_attempts": 5},
+                         ("retries",), amplification,
+                         lambda _b, n, _p: n["calls_per_request"] >= 1.5, {"service": ("fail_percent",), "gateway": ("retry_attempts",)}),
+    "network_db": Fault("delay and loss from the service to the database", "service", {"netem_delay_ms": 50, "netem_loss_percent": 5},
+                        ("network_loss",), network,
+                        lambda b, n, p: n["delayed_packets"] > 0 and slower(b, n, 0.8 * p["netem_delay_ms"])),
+    "downstream": Fault("the service takes longer over each answer", "service", {"delay_ms": 300},
+                        ("downstream_slowdown",), client,
+                        lambda b, n, p: slower(b, n, 0.8 * p["delay_ms"]), {"service": ("delay_ms",)}),
+    "payload": Fault("larger catalog answers", "service", {"payload_kib": 512},
+                     ("payload_growth",), client,
+                     lambda _b, n, p: (n["mean_bytes"] or 0) >= 0.9 * 1024 * p["payload_kib"], {"service": ("payload_kib",)}),
+    # A control is a stretch of time in which nothing was wrong.
+    "healthy": Fault("nothing: a control", "none", {}, (), quiet,
+                     lambda _b, n, _p: not n["settings"] and not n["delayed_packets"] and n["statuses"] == {"200": 20}),
+}
+
+
+def netem(lab: Lab, delay_ms: int, loss_percent: int) -> None:
+    """Delay and drop what the service sends to PostgreSQL's port, and nothing else it sends."""
+    tc = ["nsenter", "-t", str(lab.pid("service")), "-n", "tc"]
+    lab.node(*tc, "qdisc", "add", "dev", "eth0", "root", "handle", "1:", "prio", "bands", "4")
+    lab.node(*tc, "qdisc", "add", "dev", "eth0", "parent", "1:4", "handle", "40:", "netem", "delay", f"{delay_ms}ms", "loss", f"{loss_percent}%")
+    lab.node(*tc, "filter", "add", "dev", "eth0", "parent", "1:0", "protocol", "ip", "prio", "1", "u32",
+             "match", "ip", "protocol", "6", "0xff", "match", "ip", "dport", "5432", "0xffff", "flowid", "1:4")
+
+
+def put_in(lab: Lab, kind: str, params: dict) -> None:
+    fault = FAULTS[kind]
+    for app, names in fault.settings.items():
+        lab.admin(app, "set", *(f"{name}={params[name]}" for name in names))
+    if kind == "restart":
+        lab.kubectl("delete", "pod", lab.pod("service")["metadata"]["name"], "--wait=false")
+    elif kind == "network_db":
+        netem(lab, params["netem_delay_ms"], params["netem_loss_percent"])
+
+
+def take_out(lab: Lab, kind: str) -> None:
+    fault = FAULTS[kind]
+    for app, names in fault.settings.items():
+        lab.admin(app, "set", *(name + "=0" for name in names))
+    if kind == "network_db":
+        tc = ["nsenter", "-t", str(lab.pid("service")), "-n"]
+        # A pod that was replaced has a network of its own, with nothing to remove.
+        if "qdisc prio 1:" in lab.node(*tc, *NETEM):
+            lab.node(*tc, "tc", "qdisc", "del", "dev", "eth0", "root")
+
+
+def look_until(lab: Lab, kind: str, params: dict, before: dict, wanted: bool, wait: float) -> tuple[bool, dict]:
+    """Measure until the fault shows, or no longer does. A look that fails says neither."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            seen = FAULTS[kind].measure(lab, params)
+            if FAULTS[kind].holds(before, seen, params) == wanted and (wanted or kind == "healthy" or answering(seen)):
+                return True, seen
+        except LabError as err:
+            seen = {"error": str(err)}
+        if time.monotonic() > deadline:
+            return False, seen
+        time.sleep(SETTLE)
+
+
+def answering(seen: dict) -> bool:
+    """A system that answers nothing does not show a fault, and is not well either."""
+    return "statuses" not in seen or seen["statuses"].keys() == {"200"}
+
+
+def parameters(kind: str, changes: list[str]) -> dict:
+    params = dict(FAULTS[kind].params)
+    for change in changes:
+        name, _, value = change.partition("=")
+        if name not in params or not re.fullmatch(r"[1-9][0-9]{0,5}", value):
+            raise LabError(f"{change!r}: {kind} takes {', '.join(params) or 'no parameters'}, each a whole number over 0")
+        params[name] = int(value)
+    return params
+
+
+def open_faults(lab: Lab) -> list[dict]:
+    return [f for f in lab.journal() if f["cleared_at"] is None]
+
+
+def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False) -> dict:
+    fault, params, others = FAULTS[kind], parameters(kind, changes), open_faults(lab)
+    if others and (not with_others or kind == "healthy" or any(o["kind"] in (kind, "healthy") for o in others)):
+        raise LabError("already in force: " + ", ".join(o["kind"] for o in others))
+    if kind == "restart" and any(o["target"] == "service" for o in others):
+        raise LabError("a restart would undo the faults the service already has")
+    before = fault.measure(lab, params)
+    if kind != "healthy" and (fault.holds(before, before, params) or not others and not answering(before)):
+        raise LabError(f"the system is not well before the fault: {before}")
+    number = len(lab.journal()) + 1
+    entry = {"id": f"{lab.owned['run_id']}-{number:04d}", "kind": kind, "target": fault.target, "parameters": params,
+             "expected_signatures": list(fault.expected), "applied_at": utc(), "cleared_at": None, "verified": False,
+             "clear_verified": False, "evidence": {"before": before}}
+    # Recorded first: a fault that is in force is always in the journal.
+    lab.save_fault(entry)
+    try:
+        put_in(lab, kind, params)
+        entry["verified"], entry["evidence"]["during"] = look_until(lab, kind, params, before, True, HOLD_WAIT)
+        lab.save_fault(entry)
+    except BaseException as err:
+        entry["error"] = str(err) or type(err).__name__
+        lab.save_fault(entry)
+        clear(lab, entry)
+        raise
+    if not entry["verified"]:
+        entry["error"] = "the fault did not show"
+        clear(lab, entry)
+        raise LabError(f"{kind} did not show and was cleared: {entry['evidence']['during']}")
+    return entry
+
+
+def clear(lab: Lab, entry: dict) -> dict:
+    """Take a fault out. One that cannot be taken out stays open in the journal."""
+    take_out(lab, entry["kind"])
+    # Nothing ends a restart but the warm-up, so it is over once that is seen to be.
+    if entry["kind"] != "restart":
+        entry["cleared_at"] = utc()
+        lab.save_fault(entry)
+    entry["clear_verified"], entry["evidence"]["after"] = look_until(
+        lab, entry["kind"], entry["parameters"], entry["evidence"]["before"], entry["kind"] == "healthy", CLEAR_WAIT)
+    entry["clear_verified_at"] = utc()
+    entry["cleared_at"] = entry["cleared_at"] or entry["clear_verified_at"]
+    lab.save_fault(entry)
+    return entry
+
+
+def cycle(lab: Lab, kinds: list[str], times: int, say=print) -> list[str]:
+    """Put every fault in and take it out, so many times; the kinds that failed once."""
+    failed = []
+    for turn in range(1, times + 1):
+        for kind in kinds:
+            try:
+                ok = clear(lab, apply(lab, kind, []))["clear_verified"]
+                say(f"{turn}/{times} {kind}: " + ("showed and cleared" if ok else "showed, and did NOT clear"))
+            except LabError as err:
+                ok = False
+                say(f"{turn}/{times} {kind}: FAILED: {err}")
+            if not ok and kind not in failed:
+                failed.append(kind)
+    return failed
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("list", help="the faults, their parameters and the signatures expected of them")
+    one = commands.add_parser("apply", help="put a fault in and verify it")
+    one.add_argument("kind", choices=FAULTS)
+    one.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
+    one.add_argument("--with-others", action="store_true", help="while another fault is in force")
+    out = commands.add_parser("clear", help="take out a fault, or all of them, and verify that it is gone")
+    out.add_argument("kind", nargs="?", choices=FAULTS)
+    each = commands.add_parser("cycle", help="put in and take out every fault, several times")
+    each.add_argument("kinds", nargs="*", metavar="KIND")
+    each.add_argument("--times", type=int, default=3)
+    args = parser.parse_args()
+    if args.command == "list":
+        for kind, fault in FAULTS.items():
+            settings = " ".join(f"{name}={value}" for name, value in fault.params.items())
+            print(f"{kind:13} {fault.target:9} {fault.about} [{settings}] -> {' or '.join(fault.expected) or 'no signature'}")
+        return
+    lab = Lab()
+    try:
+        with lab.lock():
+            if not lab.nodes() or not lab.owned["ready"]:
+                raise LabError("the lab is not running: rcalab.py up")
+            if args.command == "apply":
+                entry = apply(lab, args.kind, args.set, args.with_others)
+                print(f"{entry['applied_at']} {entry['kind']} verified: {entry['evidence']['during']}")
+            elif args.command == "clear":
+                chosen = [f for f in open_faults(lab) if args.kind in (None, f["kind"])]
+                if not chosen:
+                    raise LabError("nothing to clear")
+                late = [f["kind"] for f in chosen if not clear(lab, f)["clear_verified"]]
+                if late:
+                    raise LabError("taken out, but the effect had not gone: " + ", ".join(late))
+                print("cleared " + ", ".join(f["kind"] for f in chosen))
+            else:
+                unknown = [kind for kind in args.kinds if kind not in FAULTS]
+                if unknown or args.times < 1:
+                    raise LabError("unknown kind: " + ", ".join(unknown) if unknown else "--times must be 1 or more")
+                failed = cycle(lab, args.kinds or list(FAULTS), args.times)
+                if failed:
+                    raise LabError("not every time: " + ", ".join(failed))
+    except LabError as err:
+        raise SystemExit(f"rcafaults: {err}") from None
+
+
+if __name__ == "__main__":
+    main()

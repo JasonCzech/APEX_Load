@@ -1,0 +1,157 @@
+[
+  {
+    "name": "pod_cpu_cores",
+    "expression": "sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[30s]))",
+    "unit": "cores",
+    "semantics": "rate",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "kind": "cpu"
+  },
+  {
+    "name": "pod_cpu_throttled_percent",
+    "expression": "100 * sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[30s])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[30s]))",
+    "unit": "percent",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "kind": "cpu_throttle"
+  },
+  {
+    "name": "pod_memory_bytes",
+    "expression": "sum by (namespace, pod) (container_memory_working_set_bytes{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"})",
+    "unit": "bytes",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "kind": "memory"
+  },
+  {
+    "name": "go_gc_cpu_cores",
+    "expression": "sum by (namespace, pod) (rate(go_cpu_classes_gc_total_cpu_seconds_total{namespace=\"rca-lab\"}[30s]))",
+    "unit": "cores",
+    "semantics": "rate",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "kind": "gc"
+  },
+  {
+    "name": "db_pool_wait_seconds_rate",
+    "expression": "sum by (namespace, pod) (rate(db_pool_wait_seconds_total{namespace=\"rca-lab\"}[30s]))",
+    "unit": "seconds/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "kind": "pool"
+  },
+  {
+    "name": "db_pool_connections_in_use",
+    "expression": "max by (namespace, pod) (db_pool_connections_in_use{namespace=\"rca-lab\"})",
+    "unit": "connections",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "kind": "pool"
+  },
+  {
+    "name": "postgres_lock_wait_sessions",
+    "expression": "max by (namespace) (pg_lock_wait_sessions{namespace=\"rca-lab\"})",
+    "unit": "sessions",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace"
+    ],
+    "min_series": 1,
+    "kind": "db_wait"
+  },
+  {
+    "name": "kafka_consumer_lag",
+    "expression": "sum by (consumergroup, topic) (kafka_consumergroup_lag)",
+    "unit": "messages",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "consumergroup",
+      "topic"
+    ],
+    "min_series": 1,
+    "kind": "consumer_lag"
+  },
+  {
+    "name": "http_client_retries_rate",
+    "expression": "sum by (namespace, pod) (rate(http_client_retries_total{namespace=\"rca-lab\"}[30s]))",
+    "unit": "calls/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "kind": "retries"
+  },
+  {
+    "name": "gateway_rate_limit_rejections_rate",
+    "expression": "sum by (namespace, pod) (rate(gateway_rate_limit_rejections_total{namespace=\"rca-lab\"}[30s]))",
+    "unit": "requests/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "kind": "rate_limit"
+  },
+  {
+    "name": "tcp_retransmits_rate",
+    "expression": "sum by (namespace, pod) (rate(tcp_retransmits_total{namespace=\"rca-lab\"}[30s]))",
+    "unit": "segments/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "kind": "net_loss"
+  },
+  {
+    "name": "deployment_replicas_desired",
+    "expression": "sum by (namespace, deployment) (kube_deployment_spec_replicas{namespace=\"rca-lab\"})",
+    "unit": "replicas",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "deployment"
+    ],
+    "min_series": 1,
+    "kind": "replicas_desired"
+  },
+  {
+    "name": "deployment_replicas_available",
+    "expression": "sum by (namespace, deployment) (kube_deployment_status_replicas_available{namespace=\"rca-lab\"})",
+    "unit": "replicas",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "deployment"
+    ],
+    "min_series": 1,
+    "kind": "replicas_ready"
+  }
+]

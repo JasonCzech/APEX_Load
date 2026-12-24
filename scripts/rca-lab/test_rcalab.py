@@ -1,0 +1,291 @@
+"""Unit tests of the lab's ownership, preflight and objects. Docker, kind and kubectl are fakes."""
+import json
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import rcalab
+import rcamanifests
+from rcalab import GIB, Lab, LabError
+
+NODE, OTHER = "a" * 64, "b" * 64
+PINS = {name: f"example/{name}@sha256:{'0' * 64}" for name in ("node", *rcamanifests.THIRD_PARTY)}
+
+
+class Host:
+    """A host with one Docker engine. Every command run is kept."""
+
+    def __init__(self):
+        self.commands, self.containers, self.images = [], {}, dict.fromkeys(PINS.values(), "sha256:pulled")
+        self.images["postgres:16"] = "sha256:someone-elses"
+        self.info = {"ID": "engine-1", "NCPU": 8, "MemTotal": 16 * GIB, "OSType": "linux", "Architecture": "aarch64"}
+        self.fail = None
+
+    def __call__(self, argv, *, timeout=60, check=True, text=None, env=None, cwd=None):
+        self.commands.append(argv)
+        code, out, err = 0, "", ""
+        if self.fail and self.fail(argv):
+            code, err = 1, "it failed"
+        elif argv[:2] == ["docker", "info"]:
+            out = json.dumps(self.info)
+        elif argv[:2] == ["docker", "ps"]:
+            cluster = next(a for a in argv if a.startswith("label=")).split("=")[-1]
+            out = "\n".join(c for c, owner in self.containers.items() if owner == cluster)
+        elif argv[:3] == ["docker", "image", "inspect"]:
+            if argv[-1] in self.images:
+                out = self.images[argv[-1]]
+            else:
+                code, err = 1, "Error: No such image: " + argv[-1]
+        elif argv[:3] == ["docker", "image", "tag"]:
+            self.images[argv[4]] = self.images[argv[3]]
+        elif argv[:3] == ["docker", "image", "rm"]:
+            del self.images[argv[3]]
+        elif argv[:2] == ["docker", "build"]:
+            self.images[argv[argv.index("--tag") + 1]] = "sha256:built"
+        elif argv[:3] == ["kind", "create", "cluster"]:
+            self.containers[NODE] = argv[argv.index("--name") + 1]
+            Path(argv[argv.index("--kubeconfig") + 1]).write_text("private")
+        elif argv[:3] == ["kind", "delete", "cluster"]:
+            self.containers = {c: n for c, n in self.containers.items() if n != argv[argv.index("--name") + 1]}
+        if check and code:
+            raise LabError(err)
+        return subprocess.CompletedProcess(argv, code, out, err)
+
+    def ran(self, *start):
+        return [c for c in self.commands if c[:len(start)] == list(start)]
+
+
+class LabCase(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.state = Path(directory.name) / "state"
+        self.host = Host()
+        self.imported = []
+        for target, value in (("read_images", lambda *_: dict(PINS)), ("stream_import", lambda tag, *_: self.imported.append(tag))):
+            patch = mock.patch.object(rcalab, target, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        for target, value in (("shutil.which", lambda tool: "/bin/" + tool), ("shutil.disk_usage", lambda _: mock.Mock(free=100 * GIB))):
+            patch = mock.patch("rcalab." + target, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def lab(self):
+        lab = Lab(self.state, self.host)
+        lab.wait_until_answering = lambda: None
+        return lab
+
+    def up(self):
+        # Port 0 is always free.
+        self.lab().up({"gateway": 0, "prometheus": 0}, say=lambda _: None)
+
+    def down(self):
+        self.lab().down(say=lambda _: None)
+
+    def record(self):
+        return json.loads((self.state / "ownership.json").read_text())
+
+
+class OwnershipTest(LabCase):
+    def test_up_records_what_it_makes_and_down_removes_only_that(self):
+        self.host.containers[OTHER] = "someone-elses-cluster"
+        before = dict(self.host.images)
+        self.up()
+        record = self.record()
+        self.assertTrue(record["ready"])
+        self.assertEqual(record["node_id"], NODE)
+        self.assertEqual(sorted(record["images"]), sorted(self.imported))
+        self.assertTrue(all(record["images"].values()))
+        create = self.host.ran("kind", "create", "cluster")[0]
+        self.assertIn(str(self.state / "kubeconfig"), create)
+        for command in self.host.ran("kubectl"):
+            self.assertEqual(command[1:5], ["--kubeconfig", str(self.state / "kubeconfig"), "--context", "kind-" + record["cluster"]])
+        self.assertFalse(any("pull" in c for c in self.host.commands))
+
+        self.host.commands.clear()
+        self.down()
+        self.assertEqual(self.host.containers, {OTHER: "someone-elses-cluster"})
+        self.assertEqual(self.host.images, before)
+        self.assertEqual(self.host.ran("kind"), [["kind", "delete", "cluster", "--name", record["cluster"], "--kubeconfig", str(self.state / "kubeconfig")]])
+        self.assertFalse(any("prune" in c or "--force" in c or "-f" in c for c in self.host.commands))
+        self.assertFalse((self.state / "ownership.json").exists())
+
+    def test_a_second_up_is_refused(self):
+        self.up()
+        self.host.commands.clear()
+        with self.assertRaisesRegex(LabError, "run down first"):
+            self.up()
+        self.assertEqual(self.host.commands, [])
+
+    def test_down_cleans_up_after_an_up_that_failed_anywhere(self):
+        before = dict(self.host.images)
+        steps = (["go", "build"], ["docker", "build"], ["docker", "image", "tag"], ["kind", "create"], ["kubectl"])
+        for step in steps:
+            with self.subTest(step=step):
+                self.host.fail = lambda argv, step=step: argv[:len(step)] == step
+                with self.assertRaises(LabError):
+                    self.up()
+                self.assertFalse(self.record()["ready"])
+                self.host.fail = None
+                self.down()
+                self.assertEqual((self.host.containers, self.host.images), ({}, before))
+
+    def test_down_touches_nothing_it_cannot_be_sure_of(self):
+        self.up()
+        good = self.record()
+        def record(**changes):
+            (self.state / "ownership.json").write_text(json.dumps({**good, **changes}))
+        def refused(message):
+            self.host.commands.clear()
+            with self.assertRaisesRegex(LabError, message):
+                self.down()
+            self.assertEqual(self.host.ran("kind") + self.host.ran("docker", "image"), [])
+        for changes in ({"cluster": "someone-elses-cluster"}, {"run_id": "x"}, {"run_id": "0" * 12}, {"images": {"postgres:16": None}},
+                        {"node_id": "someone-elses"}, {"engine_id": ""}, {"schema": "other"}):
+            with self.subTest(changes=changes):
+                record(**changes)
+                refused("does not describe one lab")
+        (self.state / "ownership.json").write_text("{")
+        refused("cannot be read")
+        record()
+        self.host.info["ID"] = "engine-2"
+        refused("not the Docker engine")
+        self.host.info["ID"] = "engine-1"
+        self.host.containers[OTHER] = good["cluster"]
+        refused("does not name")
+
+    def test_down_leaves_a_tag_that_was_given_to_another_image(self):
+        self.up()
+        tag = next(t for t in self.record()["images"] if "/sut:" in t)
+        self.host.images[tag] = "sha256:another"
+        with self.assertRaisesRegex(LabError, "now another image"):
+            self.down()
+        self.assertIn(tag, self.host.images)
+        self.assertTrue((self.state / "ownership.json").exists())
+
+    def test_down_without_a_lab(self):
+        with self.assertRaisesRegex(LabError, "no lab"):
+            self.down()
+        self.assertEqual(self.host.commands, [])
+
+    def test_down_closes_the_journal_and_keeps_it(self):
+        self.up()
+        lab = self.lab()
+        lab.save_fault({"id": "1", "kind": "cpu", "cleared_at": None})
+        self.down()
+        journal = json.loads(lab.journal_file.read_text())
+        self.assertEqual(journal["schema"], rcalab.JOURNAL_SCHEMA)
+        self.assertIsNotNone(journal["faults"][0]["cleared_at"])
+
+    def test_one_command_at_a_time(self):
+        with self.lab().lock(), self.assertRaisesRegex(LabError, "another command"):
+            self.up()
+
+
+class PreflightTest(LabCase):
+    def test_refuses_when_the_host_is_short(self):
+        cases = (("CPUs", {"NCPU": 5}), ("memory", {"MemTotal": 10 * GIB - 1}), ("arm64 or amd64", {"Architecture": "riscv64"}))
+        for message, info in cases:
+            with self.subTest(message=message), mock.patch.dict(self.host.info, info), self.assertRaisesRegex(LabError, message):
+                self.up()
+        with mock.patch("rcalab.shutil.disk_usage", lambda _: mock.Mock(free=20 * GIB - 1)), self.assertRaisesRegex(LabError, "free disk"):
+            self.up()
+        with mock.patch("rcalab.shutil.which", lambda tool: tool != "kind"), self.assertRaisesRegex(LabError, "kind is not installed"):
+            self.up()
+        self.assertFalse((self.state / "ownership.json").exists())
+        self.assertEqual(self.host.ran("docker", "build") + self.host.ran("kind") + self.host.ran("go"), [])
+
+    def test_names_the_images_to_fetch_and_fetches_none(self):
+        del self.host.images[PINS["kafka"]]
+        with mock.patch.object(rcalab, "read_images", lambda: {**PINS, "otel-collector": None}):
+            _, problems = self.lab().preflight({}, rcalab.read_images())
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(any("docker pull " + PINS["kafka"] in p for p in problems))
+        self.assertTrue(any(p.startswith("otel-collector has no pinned image") for p in problems))
+        self.assertFalse(any("pull" in c for c in self.host.commands))
+
+    def test_a_port_in_use(self):
+        with rcalab.socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            _, problems = self.lab().preflight({"gateway": taken.getsockname()[1]}, {})
+        self.assertRegex(problems[0], "in use")
+
+
+class PinsTest(unittest.TestCase):
+    def test_images_are_pinned_and_the_broker_is_the_fixtures(self):
+        images = rcalab.read_images()
+        fixture = (rcalab.REPO / "scripts/kafka-management-fixture.py").read_text()
+        self.assertEqual(images["kafka"], "apache/kafka@" + re.search(r"^INDEX = '(sha256:[a-f0-9]{64})'", fixture, re.M)[1])
+
+    def test_a_tag_is_no_pin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "images.json"
+            path.write_text(json.dumps({**PINS, "kafka": "apache/kafka:3.9.2"}))
+            with self.assertRaisesRegex(LabError, "pinned"):
+                rcalab.read_images(path)
+
+
+class ObjectsTest(unittest.TestCase):
+    def setUp(self):
+        self.tags = {name: f"apexrca-lab/{name}:0123" for name in ("sut", *rcamanifests.THIRD_PARTY)}
+        self.objects = rcamanifests.objects(self.tags, "the-password")
+        self.workloads = {o["metadata"]["name"]: o for o in self.objects if o["kind"] in ("Deployment", "StatefulSet")}
+
+    def named(self, kind):
+        return {o["metadata"]["name"]: o for o in self.objects if o["kind"] == kind}
+
+    def test_the_admin_port_is_nowhere(self):
+        self.assertNotIn("9180", json.dumps(self.objects) + json.dumps(rcamanifests.kind_config(rcalab.DEFAULT_PORTS)))
+        self.assertNotIn("APEXRCA_ADMIN", json.dumps(self.objects))
+
+    def test_the_host_publishes_on_loopback_only(self):
+        mappings = rcamanifests.kind_config({"gateway": 1, "prometheus": 2})["nodes"][0]["extraPortMappings"]
+        self.assertEqual({m["listenAddress"] for m in mappings}, {"127.0.0.1"})
+        published = {p["nodePort"] for s in self.named("Service").values() for p in s["spec"]["ports"] if "nodePort" in p}
+        self.assertEqual(published, {m["containerPort"] for m in mappings})
+
+    def test_objects_fit_together(self):
+        self.assertEqual(set(self.workloads), {*rcamanifests.ROLES, *rcamanifests.THIRD_PARTY})
+        self.assertEqual(len({(o["kind"], o["metadata"]["name"]) for o in self.objects}), len(self.objects))
+        for name, workload in self.workloads.items():
+            spec = workload["spec"]
+            pod = spec["template"]["spec"]
+            container = pod["containers"][0]
+            with self.subTest(name=name):
+                self.assertEqual(spec["selector"]["matchLabels"], spec["template"]["metadata"]["labels"])
+                self.assertIn(container["image"], self.tags.values())
+                self.assertEqual(container["imagePullPolicy"], "Never")
+                self.assertEqual({m["name"] for m in container["volumeMounts"]}, {v["name"] for v in pod["volumes"]})
+                self.assertTrue({"cpu", "memory"} <= container["resources"]["limits"].keys())
+                self.assertFalse(pod["enableServiceLinks"])
+                self.assertEqual(pod["automountServiceAccountToken"], "serviceAccountName" in pod)
+                if "serviceAccountName" in pod:
+                    self.assertIn(pod["serviceAccountName"], self.named("ServiceAccount"))
+                for volume in pod["volumes"]:
+                    if "configMap" in volume:
+                        self.assertIn(volume["configMap"]["name"], self.named("ConfigMap"))
+        for name, service in self.named("Service").items():
+            ports = {p["containerPort"] for p in self.workloads[name]["spec"]["template"]["spec"]["containers"][0]["ports"]}
+            self.assertTrue({p["targetPort"] for p in service["spec"]["ports"]} <= ports, name)
+
+    def test_the_password_is_only_in_the_secret(self):
+        holders = [o["kind"] for o in self.objects if "the-password" in json.dumps(o)]
+        self.assertEqual(holders, ["Secret"])
+
+    def test_the_whole_lab_fits_what_preflight_asks_for(self):
+        cpu = memory = 0
+        for workload in self.workloads.values():
+            limits = workload["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]
+            cpu += int(limits["cpu"][:-1]) if limits["cpu"].endswith("m") else 1000 * int(limits["cpu"])
+            memory += int(limits["memory"][:-2]) * (1024 if limits["memory"].endswith("Gi") else 1)
+        self.assertLess(cpu, rcalab.MIN_CPUS * 1000)
+        self.assertLess(memory, 0.7 * rcalab.MIN_MEMORY / 1024 ** 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

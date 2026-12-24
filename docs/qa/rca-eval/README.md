@@ -203,11 +203,13 @@ version they came from; a mix of versions is a corpus gap.
 
 ## Collecting trials
 
-Collecting trials needs a non-production reference system: a gateway, a
-service, a database and Kafka, with Dynatrace or OpenTelemetry agents and
-Elasticsearch logs. Faults are injected with network latency and drops, CPU
-stress, a capped connection pool, a paused consumer, heap pressure and DNS
-delay. Fault trials and healthy controls are interleaved on the shared
+Collecting trials needs a non-production reference system.
+[`scripts/rca-lab`](../../../scripts/rca-lab/README.md) is one: a gateway, a
+service, PostgreSQL and Kafka on a kind cluster, with Prometheus and an
+OpenTelemetry Collector, and eleven faults that a probe independent of the
+engine verifies. It writes the fault journal that a trial's labels come from.
+It has not been run live yet, and it has no Dynatrace agent or Elasticsearch
+logs. Fault trials and healthy controls are interleaved on the shared
 environment. The set also includes misleading-correlation, missing-evidence
 and generator-bottleneck cases. Every provider the corpus uses needs a
 qualification record in [`../qualification`](../qualification).
