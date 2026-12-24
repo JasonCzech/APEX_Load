@@ -18,6 +18,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -54,6 +55,9 @@ type ReportRootCause struct {
 	CoverageGuidance []ReportCoverageGuidance `json:"coverage_guidance,omitempty"`
 	// Contributions say which steps account for each transaction's change.
 	Contributions []ReportStepContributions `json:"contributions,omitempty"`
+	// Attributions say which phases and calls the time added to each
+	// transaction was spent in.
+	Attributions []ReportAttribution `json:"attributions,omitempty"`
 	// Errors say what failed behind each change.
 	Errors []ReportErrorStructure `json:"errors,omitempty"`
 	// Targets are the limits the run breached, failures first, each with the
@@ -320,6 +324,106 @@ func reportStepContributions(anomalies []rca.Anomaly, ranks map[string][]int) []
 		out = append(out, item)
 	}
 	return out
+}
+
+// ReportAttribution divides the time added to one transaction: how much it is,
+// then each phase, each call and what is left.
+type ReportAttribution struct {
+	Change string   `json:"change"`
+	Lines  []string `json:"lines"`
+	// Hypotheses are the ranks of the hypotheses that explain the change.
+	Hypotheses []int `json:"hypotheses,omitempty"`
+}
+
+func reportAttributions(a *rca.Assessment, anomalies map[string]rca.Anomaly, ranks map[string][]int) []ReportAttribution {
+	var out []ReportAttribution
+	for _, x := range a.Attributions {
+		change := x.Transaction
+		if anomaly, ok := anomalies[x.Symptom]; ok {
+			change = rcaChangeText(anomaly)
+		}
+		out = append(out, ReportAttribution{Change: change, Lines: rcaAttributionLines(x), Hypotheses: ranks[x.Symptom]})
+	}
+	return out
+}
+
+var rcaPhaseTitles = map[string]string{
+	signatures.PhaseDNS:      "DNS time",
+	signatures.PhaseConnect:  "Connect time",
+	signatures.PhaseTLS:      "TLS time",
+	signatures.PhaseServer:   "Server time",
+	signatures.PhaseDownload: "Download time",
+	rca.PhaseUnsplit:         "Request time of no known phase",
+	rca.PhaseNonRequest:      "Time outside requests",
+	rca.PhaseOverlap:         "Overlap between parallel requests",
+}
+
+// rcaAttributionLines states an attribution, as the dashboard's
+// rcaAttributionLines does. Parts under half a percent are left out.
+func rcaAttributionLines(x rca.Attribution) []string {
+	effect := func(ms float64) string { return rcaEffectText(rca.Anomaly{Effect: ms, Unit: "ms"}) }
+	of := "The mean"
+	if x.Basis == rca.AttributionTailMean {
+		of = "The mean of the slowest 5%"
+	}
+	lines := []string{fmt.Sprintf("%s changed by %s over %d instances against %d", of, effect(x.ChangeMs), x.Instances, x.ReferenceInstances)}
+	add := func(name string, ms float64, more string) {
+		if share := ms / x.ChangeMs * 100; math.Abs(share) >= .5 {
+			lines = append(lines, fmt.Sprintf("%s: %s, %.0f%% of the added time%s", name, effect(ms), share, more))
+		}
+	}
+	for _, p := range x.Phases {
+		since := ""
+		if p.Onset != nil {
+			since = ", rising from " + p.Onset.UTC().Format("2006-01-02 15:04:05 UTC")
+		}
+		add(firstNonEmpty(rcaPhaseTitles[p.Phase], rcaHumanize(p.Phase)), p.DeltaMs, since)
+	}
+	for _, c := range x.Components {
+		name, calls := c.Action, ""
+		if c.Dependency != "" {
+			name += " (" + c.Dependency + ")"
+		}
+		if math.Abs(c.CountMs) >= .005*math.Abs(x.ChangeMs) {
+			calls = fmt.Sprintf("; %s of it from %.1f calls each instead of %.1f", effect(c.CountMs), c.Calls, c.ReferenceCalls)
+		}
+		add(name, c.DeltaMs, calls)
+	}
+	add("Other calls, time outside requests and overlap", x.ResidualMs, "")
+	return lines
+}
+
+// rcaAddedTimeText says how much of the time added to a hypothesis's symptom
+// was spent where it says the cause is, or is empty when that is not known. It
+// is where the time went, never that the cause is proven. The dashboard's
+// rcaAddedTimeText does the same.
+func rcaAddedTimeText(h rca.Hypothesis) string {
+	if h.ExplainsPct == nil {
+		return ""
+	}
+	share := fmt.Sprintf("%.0f%%", *h.ExplainsPct)
+	switch {
+	case *h.ExplainsPct >= 99.5:
+		// Beside time that fell it can be more than all.
+		share = "All"
+	case *h.ExplainsPct < .5:
+		share = "None"
+	}
+	added := "the added mean time"
+	if h.ExplainsBasis == rca.AttributionTailMean {
+		added = "the time added to the slowest 5%"
+	}
+	var phases []string
+	for _, phase := range h.ExplainsPhases {
+		if phase != rca.PhaseUnsplit {
+			phases = append(phases, signatures.PhaseLabel(phase))
+		}
+	}
+	in := "calls to "
+	if len(phases) > 0 {
+		in = "the " + strings.Join(phases, ", ") + " time of calls to "
+	}
+	return fmt.Sprintf("%s of %s was spent in %s%s", share, added, in, strings.Join(h.ExplainsWhere, ", "))
 }
 
 // rcaChangeText names an anomaly's change and what it is measured against.
@@ -662,7 +766,10 @@ type ReportRootCauseHypothesis struct {
 	Severity   string   `json:"severity,omitempty"`
 	Detail     string   `json:"detail,omitempty"`
 	Explains   []string `json:"explains,omitempty"`
-	Reasons    []string `json:"reasons,omitempty"`
+	// AddedTime says how much of the time added to what it explains was spent
+	// where the cause is said to be.
+	AddedTime string   `json:"added_time,omitempty"`
+	Reasons   []string `json:"reasons,omitempty"`
 	// Path names the graph nodes from a symptom to its evidence, in order:
 	// the transaction, its action, the dependency and what lies behind it.
 	Path []string `json:"path,omitempty"`
@@ -804,7 +911,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	for _, h := range a.Hypotheses {
 		out := ReportRootCauseHypothesis{
 			ID: h.ID, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence,
-			Falsification: h.Falsification,
+			Falsification: h.Falsification, AddedTime: rcaAddedTimeText(h),
 		}
 		for _, reason := range h.ConfidenceReasons {
 			out.Reasons = append(out.Reasons, rcaReasonText(reason))
@@ -843,6 +950,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	}
 	ranks := reportHypothesesOf(a.Hypotheses)
 	view.Contributions, view.Errors = reportStepContributions(a.Anomalies, ranks), reportErrorStructure(a.Anomalies, ranks)
+	view.Attributions = reportAttributions(a, anomalies, ranks)
 	view.Targets = reportBreachedTargets(a)
 	for _, r := range a.LoadResponse {
 		if text := rcaLoadResponseText(r); text != "" {
@@ -930,7 +1038,12 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 		return len(shown) == 0 || slices.ContainsFunc(ranks, func(rank int) bool { return shown[rank] })
 	}
 	out := *view
-	out.Contributions, out.Errors = nil, nil
+	out.Contributions, out.Attributions, out.Errors = nil, nil, nil
+	for _, a := range view.Attributions {
+		if explained(a.Hypotheses) && len(out.Attributions) < reportProfileChanges {
+			out.Attributions = append(out.Attributions, a)
+		}
+	}
 	for _, c := range view.Contributions {
 		if explained(c.Hypotheses) && len(out.Contributions) < reportProfileChanges {
 			out.Contributions = append(out.Contributions, c)
@@ -946,7 +1059,7 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 	if len(view.Targets) > reportProfileChanges {
 		out.Targets, out.MoreTargets = view.Targets[:reportProfileChanges], len(view.Targets)-reportProfileChanges
 	}
-	out.MoreChanges = len(view.Contributions) + len(view.Errors) - len(out.Contributions) - len(out.Errors)
+	out.MoreChanges = len(view.Contributions) + len(view.Attributions) + len(view.Errors) - len(out.Contributions) - len(out.Attributions) - len(out.Errors)
 	return &out
 }
 
@@ -1032,6 +1145,14 @@ var rcaMetricTitles = map[string]string{
 	"p50_ms":                    "median latency",
 	"p95_ms":                    "p95 latency",
 	"p99_ms":                    "p99 latency",
+	"phase_dns_ms":              "mean DNS time",
+	"phase_connect_ms":          "mean connect time",
+	"phase_tls_ms":              "mean TLS time",
+	"phase_server_ms":           "mean server time",
+	"phase_download_ms":         "mean download time",
+	"phase_unsplit_ms":          "mean request time of no known phase",
+	"phase_non_request_ms":      "mean time outside requests",
+	"phase_overlap_ms":          "mean overlap between requests",
 	"error_rate":                "error rate",
 	"throughput":                "throughput",
 	"dns_ms":                    "DNS time",

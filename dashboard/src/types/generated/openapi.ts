@@ -8102,6 +8102,7 @@ export interface operations {
               "revision"?: number;
               "state"?: string;
               "top_hypothesis"?: ({
+                "added_time"?: string;
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
                 "confidence"?: string;
@@ -8124,6 +8125,11 @@ export interface operations {
             "root_cause_view"?: ({
               "acceptance"?: string;
               "analysis_id"?: string;
+              "attributions"?: Array<{
+                "change"?: string;
+                "hypotheses"?: Array<number>;
+                "lines"?: Array<string>;
+              }>;
               "baseline_selection"?: string;
               "browser_baseline"?: ({
                 "anomalies"?: number;
@@ -8179,6 +8185,7 @@ export interface operations {
                 "hypotheses"?: Array<number>;
               }>;
               "hypotheses"?: Array<{
+                "added_time"?: string;
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
                 "confidence"?: string;
@@ -36438,6 +36445,20 @@ export interface operations {
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
+              "attributions"?: Array<{
+                "against": string;
+                "basis": string;
+                "change_ms": number;
+                "components": Array<Record<string, unknown>>;
+                "error_ms": number;
+                "instances": number;
+                "phases": Array<Record<string, unknown>>;
+                "reference_instances": number;
+                "reference_ms": number;
+                "residual_ms": number;
+                "symptom": string;
+                "transaction": string;
+              }>;
               "baseline_selection"?: ({
                 "acceptance"?: string;
                 "inspected": number;
@@ -36662,6 +36683,11 @@ export interface operations {
                 }) | null;
                 "confidence_reasons": Array<string>;
                 "contradicting": Array<Record<string, unknown>>;
+                "explains_basis"?: string;
+                "explains_pct"?: (number) | null;
+                "explains_phases"?: Array<string>;
+                "explains_symptom"?: string;
+                "explains_where"?: Array<string>;
                 "falsification": string;
                 "id": string;
                 "limitations": Array<string>;
@@ -94910,6 +94936,20 @@ export interface operations {
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
+              "attributions"?: Array<{
+                "against": string;
+                "basis": string;
+                "change_ms": number;
+                "components": Array<Record<string, unknown>>;
+                "error_ms": number;
+                "instances": number;
+                "phases": Array<Record<string, unknown>>;
+                "reference_instances": number;
+                "reference_ms": number;
+                "residual_ms": number;
+                "symptom": string;
+                "transaction": string;
+              }>;
               "baseline_selection"?: ({
                 "acceptance"?: string;
                 "inspected": number;
@@ -95134,6 +95174,11 @@ export interface operations {
                 }) | null;
                 "confidence_reasons": Array<string>;
                 "contradicting": Array<Record<string, unknown>>;
+                "explains_basis"?: string;
+                "explains_pct"?: (number) | null;
+                "explains_phases"?: Array<string>;
+                "explains_symptom"?: string;
+                "explains_where"?: Array<string>;
                 "falsification": string;
                 "id": string;
                 "limitations": Array<string>;
@@ -95557,6 +95602,20 @@ export interface operations {
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
+              "attributions"?: Array<{
+                "against": string;
+                "basis": string;
+                "change_ms": number;
+                "components": Array<Record<string, unknown>>;
+                "error_ms": number;
+                "instances": number;
+                "phases": Array<Record<string, unknown>>;
+                "reference_instances": number;
+                "reference_ms": number;
+                "residual_ms": number;
+                "symptom": string;
+                "transaction": string;
+              }>;
               "baseline_selection"?: ({
                 "acceptance"?: string;
                 "inspected": number;
@@ -95781,6 +95840,11 @@ export interface operations {
                 }) | null;
                 "confidence_reasons": Array<string>;
                 "contradicting": Array<Record<string, unknown>>;
+                "explains_basis"?: string;
+                "explains_pct"?: (number) | null;
+                "explains_phases"?: Array<string>;
+                "explains_symptom"?: string;
+                "explains_where"?: Array<string>;
                 "falsification": string;
                 "id": string;
                 "limitations": Array<string>;
@@ -96216,6 +96280,20 @@ export interface operations {
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
+              "attributions"?: Array<{
+                "against": string;
+                "basis": string;
+                "change_ms": number;
+                "components": Array<Record<string, unknown>>;
+                "error_ms": number;
+                "instances": number;
+                "phases": Array<Record<string, unknown>>;
+                "reference_instances": number;
+                "reference_ms": number;
+                "residual_ms": number;
+                "symptom": string;
+                "transaction": string;
+              }>;
               "baseline_selection"?: ({
                 "acceptance"?: string;
                 "inspected": number;
@@ -96440,6 +96518,11 @@ export interface operations {
                 }) | null;
                 "confidence_reasons": Array<string>;
                 "contradicting": Array<Record<string, unknown>>;
+                "explains_basis"?: string;
+                "explains_pct"?: (number) | null;
+                "explains_phases"?: Array<string>;
+                "explains_symptom"?: string;
+                "explains_where"?: Array<string>;
                 "falsification": string;
                 "id": string;
                 "limitations": Array<string>;
@@ -113022,6 +113105,7 @@ export interface operations {
               "revision"?: number;
               "state": string;
               "top_hypothesis"?: ({
+                "added_time"?: string;
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
                 "confidence"?: string;
@@ -113044,6 +113128,11 @@ export interface operations {
             "root_cause_view"?: ({
               "acceptance"?: string;
               "analysis_id"?: string;
+              "attributions"?: Array<{
+                "change": string;
+                "hypotheses"?: Array<number>;
+                "lines": Array<string>;
+              }>;
               "baseline_selection"?: string;
               "browser_baseline"?: ({
                 "anomalies": number;
@@ -113103,6 +113192,7 @@ export interface operations {
                 "hypotheses"?: Array<number>;
               }>;
               "hypotheses": Array<{
+                "added_time"?: string;
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
                 "confidence"?: string;

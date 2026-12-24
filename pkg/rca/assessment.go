@@ -61,6 +61,7 @@ func EngineVersion() string {
 		Shape      []any
 		Baselines  []any
 		Temporal   []any
+		Attributed []any
 		Browser    BrowserBaselineParams
 		Metrics    string
 	}{
@@ -81,6 +82,7 @@ func EngineVersion() string {
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
 		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, RollingRuns, RollingMinRuns, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
 		[]any{LagMinPairs, LagMinCorrelation, LagMinSigmas, LagPeakWidth, LagMaxShifts, LagMinCoverage, CoRecoveryBuckets, MaxTemporalCauses, MaxTemporalPairs},
+		[]any{AttributionTailShare, AttributionMinTail, AttributionMinErrors, MaxAttributions, MaxAttributionComponents, MaxAttributedTransactions, MaxAttributedCalls},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
 	})
@@ -115,9 +117,12 @@ type Assessment struct {
 	// StateEvidence is how near their limits the run's resources stayed at each
 	// load, those a hypothesis rests on first, then the nearest.
 	StateEvidence []StateEvidence `json:"state_evidence,omitempty"`
-	Hypotheses    []Hypothesis    `json:"hypotheses"`
-	Outcome       string          `json:"outcome"`
-	Coverage      []Coverage      `json:"coverage"`
+	// Attributions divide the time added to the transactions whose p95 rose
+	// between phases and calls, in the order of the anomalies.
+	Attributions []Attribution `json:"attributions,omitempty"`
+	Hypotheses   []Hypothesis  `json:"hypotheses"`
+	Outcome      string        `json:"outcome"`
+	Coverage     []Coverage    `json:"coverage"`
 	// Verdicts are every signature's verdict for the largest symptoms.
 	Verdicts []SymptomVerdicts `json:"verdicts,omitempty"`
 	// CoverageGuidance is what to connect for the signatures no symptom could
@@ -277,6 +282,18 @@ type Hypothesis struct {
 	// ConfidenceCap is set when the run's validity, not the evidence, limits
 	// Confidence.
 	ConfidenceCap *ConfidenceCap `json:"confidence_cap,omitempty"`
+	// ExplainsPct is how much of the time added to ExplainsSymptom, the one of
+	// Symptoms that rose most, was spent in ExplainsWhere: the dependencies the
+	// evidence is about, in ExplainsPhases or at any time. ExplainsBasis is
+	// Attribution.Basis. It says where the time went, not why, passes 100 beside
+	// time that fell, and is absent when the evidence has no one place.
+	ExplainsPct     *float64 `json:"explains_pct,omitempty"`
+	ExplainsBasis   string   `json:"explains_basis,omitempty"`
+	ExplainsSymptom string   `json:"explains_symptom,omitempty"`
+	ExplainsWhere   []string `json:"explains_where,omitempty"`
+	ExplainsPhases  []string `json:"explains_phases,omitempty"`
+	// explained is the added time that is a share of, in ms.
+	explained float64
 
 	// earned is Confidence before that, and doubted says the load generators
 	// were in trouble during every symptom.
@@ -351,6 +368,9 @@ type AnalysisInput struct {
 	// Steps are the run's authored transactions and their requests, and
 	// BaselineSteps the baseline run's; nil when there are none.
 	Steps, BaselineSteps *StepEvidence
+	// Instances are what the run's transactions spent their time on, and
+	// BaselineInstances the baseline run's.
+	Instances, BaselineInstances *InstanceEvidence
 	// Errors are the kinds of failure of the run's transactions (its actions
 	// when it authored none), and BaselineErrors the baseline run's.
 	Errors, BaselineErrors *ErrorEvidence
@@ -410,6 +430,9 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		// Which steps account for each transaction's change.
 		changes, limitations = contribute(out.Anomalies, out.Detection.references, input.Steps, input.BaselineSteps, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
+		// Which phases and calls the added time was spent in.
+		out.Attributions, limitations = attribute(out.Anomalies, out.Detection.references, input.Instances, input.BaselineInstances, budgeter)
+		out.Limitations = append(out.Limitations, limitations...)
 		// What kind of failures rose, and whether successes slowed too.
 		out.Limitations = append(out.Limitations, describeErrors(out.Anomalies, out.Detection.references, input.Errors, input.BaselineErrors, budgeter)...)
 		// Whether everyone slowed, or only the slowest.
@@ -448,7 +471,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Graph, limitations = BuildGraph(input.Graph, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 	}
-	states.symptoms = out.StateSymptoms
+	states.symptoms, states.attributions = out.StateSymptoms, attributionsBySymptom(out.Attributions)
 	switch {
 	case out.Detection.Status == DetectionUnavailable || out.Detection.Status == DetectionSkipped:
 		// Without detection there is no saying whether anything changed.

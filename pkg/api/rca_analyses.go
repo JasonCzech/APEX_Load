@@ -106,7 +106,9 @@ const (
 // archive.16: a metric names the one that measures its limit (a pool's size, a
 // container's memory limit), so its level is judged against that. An
 // automatic analysis chooses its baseline and the runs of a rolling one, and
-// how the run was set up is compared with the baseline's.
+// how the run was set up is compared with the baseline's. Each transaction
+// instance is joined with its requests, for what its time went to, and gives
+// its mean time in each phase as detail.
 const rcaArchiveAdapterVersion = "archive.16"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1317,6 +1319,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	}); err != nil {
 		return nil, nil, readErr(err)
 	}
+	rows.instances.finish()
 	// So are the provider's problems, alerts and error logs.
 	observations := newGraphObservationCollector()
 	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(manifest.Provenance.Workload))
@@ -1372,6 +1375,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		Validity:    archiveValidityInput(manifest, counter.counted(), summaries, resources),
 		Phases:      phaseAttributions,
 		Steps:       rows.steps.evidence(),
+		Instances:   rows.instances.evidence(),
 		Errors:      rows.errors.evidence(),
 		Percentiles: rows.percentiles.evidence(),
 
@@ -1483,6 +1487,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	}
 	if input.Detection.Baseline != nil && baselineArchive.rowsErr == nil {
 		input.BaselineSteps = baselineArchive.rows.steps.evidence()
+		input.BaselineInstances = baselineArchive.rows.instances.evidence()
 		input.BaselineErrors = baselineArchive.rows.errors.evidence()
 		input.BaselinePercentiles = baselineArchive.rows.percentiles.evidence()
 	}
@@ -1769,6 +1774,7 @@ func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiv
 		b.rows.add(tx)
 		return ctx.Err()
 	})
+	b.rows.instances.finish()
 	return b
 }
 

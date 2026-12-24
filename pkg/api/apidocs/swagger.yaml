@@ -22249,6 +22249,8 @@ paths:
                         top_hypothesis:
                           type: object
                           properties:
+                            added_time:
+                              type: string
                             chain:
                               type: array
                               items:
@@ -22310,6 +22312,22 @@ paths:
                           type: string
                         analysis_id:
                           type: string
+                        attributions:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              change:
+                                type: string
+                              hypotheses:
+                                type: array
+                                items:
+                                  type: integer
+                                  format: int64
+                              lines:
+                                type: array
+                                items:
+                                  type: string
                         baseline_selection:
                           type: string
                         browser_baseline:
@@ -22467,6 +22485,8 @@ paths:
                           items:
                             type: object
                             properties:
+                              added_time:
+                                type: string
                               chain:
                                 type: array
                                 items:
@@ -582634,6 +582654,8 @@ paths:
                       top_hypothesis:
                         type: object
                         properties:
+                          added_time:
+                            type: string
                           chain:
                             type: array
                             items:
@@ -582704,6 +582726,25 @@ paths:
                         type: string
                       analysis_id:
                         type: string
+                      attributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                            lines:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - change
+                            - lines
                       baseline_selection:
                         type: string
                       browser_baseline:
@@ -582898,6 +582939,8 @@ paths:
                         items:
                           type: object
                           properties:
+                            added_time:
+                              type: string
                             chain:
                               type: array
                               items:
@@ -585774,6 +585817,60 @@ paths:
                             - scope
                             - series
                             - unit
+                      attributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            against:
+                              type: string
+                            basis:
+                              type: string
+                            change_ms:
+                              type: number
+                              format: double
+                            components:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            error_ms:
+                              type: number
+                              format: double
+                            instances:
+                              type: integer
+                              format: int64
+                            phases:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            reference_instances:
+                              type: integer
+                              format: int64
+                            reference_ms:
+                              type: number
+                              format: double
+                            residual_ms:
+                              type: number
+                              format: double
+                            symptom:
+                              type: string
+                            transaction:
+                              type: string
+                          required:
+                            - against
+                            - basis
+                            - change_ms
+                            - components
+                            - error_ms
+                            - instances
+                            - phases
+                            - reference_instances
+                            - reference_ms
+                            - residual_ms
+                            - symptom
+                            - transaction
                       baseline_selection:
                         type: object
                         properties:
@@ -586518,6 +586615,22 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            explains_basis:
+                              type: string
+                            explains_pct:
+                              type: number
+                              format: double
+                              nullable: true
+                            explains_phases:
+                              type: array
+                              items:
+                                type: string
+                            explains_symptom:
+                              type: string
+                            explains_where:
+                              type: array
+                              items:
+                                type: string
                             falsification:
                               type: string
                             id:
@@ -587830,6 +587943,60 @@ paths:
                             - scope
                             - series
                             - unit
+                      attributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            against:
+                              type: string
+                            basis:
+                              type: string
+                            change_ms:
+                              type: number
+                              format: double
+                            components:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            error_ms:
+                              type: number
+                              format: double
+                            instances:
+                              type: integer
+                              format: int64
+                            phases:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            reference_instances:
+                              type: integer
+                              format: int64
+                            reference_ms:
+                              type: number
+                              format: double
+                            residual_ms:
+                              type: number
+                              format: double
+                            symptom:
+                              type: string
+                            transaction:
+                              type: string
+                          required:
+                            - against
+                            - basis
+                            - change_ms
+                            - components
+                            - error_ms
+                            - instances
+                            - phases
+                            - reference_instances
+                            - reference_ms
+                            - residual_ms
+                            - symptom
+                            - transaction
                       baseline_selection:
                         type: object
                         properties:
@@ -588574,6 +588741,22 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            explains_basis:
+                              type: string
+                            explains_pct:
+                              type: number
+                              format: double
+                              nullable: true
+                            explains_phases:
+                              type: array
+                              items:
+                                type: string
+                            explains_symptom:
+                              type: string
+                            explains_where:
+                              type: array
+                              items:
+                                type: string
                             falsification:
                               type: string
                             id:
@@ -589414,6 +589597,60 @@ paths:
                             - scope
                             - series
                             - unit
+                      attributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            against:
+                              type: string
+                            basis:
+                              type: string
+                            change_ms:
+                              type: number
+                              format: double
+                            components:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            error_ms:
+                              type: number
+                              format: double
+                            instances:
+                              type: integer
+                              format: int64
+                            phases:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            reference_instances:
+                              type: integer
+                              format: int64
+                            reference_ms:
+                              type: number
+                              format: double
+                            residual_ms:
+                              type: number
+                              format: double
+                            symptom:
+                              type: string
+                            transaction:
+                              type: string
+                          required:
+                            - against
+                            - basis
+                            - change_ms
+                            - components
+                            - error_ms
+                            - instances
+                            - phases
+                            - reference_instances
+                            - reference_ms
+                            - residual_ms
+                            - symptom
+                            - transaction
                       baseline_selection:
                         type: object
                         properties:
@@ -590158,6 +590395,22 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            explains_basis:
+                              type: string
+                            explains_pct:
+                              type: number
+                              format: double
+                              nullable: true
+                            explains_phases:
+                              type: array
+                              items:
+                                type: string
+                            explains_symptom:
+                              type: string
+                            explains_where:
+                              type: array
+                              items:
+                                type: string
                             falsification:
                               type: string
                             id:
@@ -591880,6 +592133,60 @@ paths:
                             - scope
                             - series
                             - unit
+                      attributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            against:
+                              type: string
+                            basis:
+                              type: string
+                            change_ms:
+                              type: number
+                              format: double
+                            components:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            error_ms:
+                              type: number
+                              format: double
+                            instances:
+                              type: integer
+                              format: int64
+                            phases:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            reference_instances:
+                              type: integer
+                              format: int64
+                            reference_ms:
+                              type: number
+                              format: double
+                            residual_ms:
+                              type: number
+                              format: double
+                            symptom:
+                              type: string
+                            transaction:
+                              type: string
+                          required:
+                            - against
+                            - basis
+                            - change_ms
+                            - components
+                            - error_ms
+                            - instances
+                            - phases
+                            - reference_instances
+                            - reference_ms
+                            - residual_ms
+                            - symptom
+                            - transaction
                       baseline_selection:
                         type: object
                         properties:
@@ -592624,6 +592931,22 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            explains_basis:
+                              type: string
+                            explains_pct:
+                              type: number
+                              format: double
+                              nullable: true
+                            explains_phases:
+                              type: array
+                              items:
+                                type: string
+                            explains_symptom:
+                              type: string
+                            explains_where:
+                              type: array
+                              items:
+                                type: string
                             falsification:
                               type: string
                             id:

@@ -32,6 +32,7 @@ type rcaRowCollectors struct {
 	messaging    *messagingCollector
 	percentiles  *percentileCollector
 	protocols    *protocolCollector
+	instances    *instanceCollector
 	names        *targetNames
 }
 
@@ -39,10 +40,10 @@ type rcaRowCollectors struct {
 // its arrival model decides.
 func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string) *rcaRowCollectors {
 	c := &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries),
-		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries), percentiles: newPercentileCollector(manifest, summaries), names: newTargetNames()}
+		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries), percentiles: newPercentileCollector(manifest, summaries), instances: newInstanceCollector(manifest, summaries), names: newTargetNames()}
 	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)
 	c.dependencies.rows.levels, c.errors.rows.levels, c.messaging.rows.levels = levels, levels, levels
-	c.percentiles.rows.levels = levels
+	c.percentiles.rows.levels, c.instances.rows.levels = levels, levels
 	c.protocols = newProtocolCollector(manifest, summaries, levels)
 	return c
 }
@@ -54,6 +55,7 @@ func (c *rcaRowCollectors) add(tx *TransactionEvent) {
 	c.messaging.add(tx)
 	c.percentiles.add(tx)
 	c.protocols.add(tx)
+	c.instances.add(tx)
 	c.names.add(tx)
 }
 
@@ -65,6 +67,7 @@ func (c *rcaRowCollectors) compareWith(baseline *rcaRowCollectors) {
 	c.messaging.peer, baseline.messaging.peer = baseline.messaging, c.messaging
 	c.percentiles.peer, baseline.percentiles.peer = baseline.percentiles, c.percentiles
 	c.protocols.peer, baseline.protocols.peer = baseline.protocols, c.protocols
+	c.instances.peer, baseline.instances.peer = baseline.instances, c.instances
 }
 
 type stepKey struct{ transaction, action string }

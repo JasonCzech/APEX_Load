@@ -99,6 +99,8 @@ type runStates struct {
 	load loadResponses
 	// temporal compares causes with symptoms over the run.
 	temporal *temporalJudge
+	// attributions divide the symptoms' added time, by anomaly.
+	attributions map[string]*Attribution
 }
 
 // judgeStates judges the level of every series that may be a cause and whose

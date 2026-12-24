@@ -52,12 +52,13 @@ describe('root cause block', () => {
     expect(snapshot.facts?.[0].value).toContain('2 supported hypotheses')
     const table = snapshot.tables![0]
     expect(table.caption).toBe('Hypotheses')
-    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Path', 'Would disprove it', 'Contradicting evidence'])
+    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Added time', 'Path', 'Would disprove it', 'Contradicting evidence'])
     expect(table.rows.map(row => row[0])).toEqual(['#1', '#2'])
     expect(table.rows[0][1]).toBe(rcaSignatureLabel('connection_pool_exhaustion'))
     expect(table.rows[0][2]).toBe(rcaConfidenceLabel('high'))
-    expect(table.rows[0][5]).toBe('Pool waits stay flat.')
-    expect(table.rows[1][5]).toBe('No falsification check is defined for this signature.')
+    expect(table.rows[0][4]).toBe('Not known')
+    expect(table.rows[0][6]).toBe('Pool waits stay flat.')
+    expect(table.rows[1][6]).toBe('No falsification check is defined for this signature.')
     // No anomalies: no empty second table.
     expect(snapshot.tables).toHaveLength(1)
     expect(snapshot.notes?.some(note => note.startsWith('Evidence coverage gaps'))).toBe(true)
@@ -72,6 +73,13 @@ describe('root cause block', () => {
     const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ anomalies: [anomaly] })) }))
     const table = snapshot.tables!.find(t => t.caption === 'Steps behind each change')
     expect(table?.rows).toEqual([['Checkout · error rate', 'The baseline run', 'POST /pay: +600 failures, 100% of the change']])
+  })
+
+  it('lists where the added time went', async () => {
+    const attributions = [{ symptom: 'a1', transaction: 'Checkout', basis: 'mean', against: 'earlier_intervals', reference_ms: 150, change_ms: 200, error_ms: 4, phases: [], components: [{ action: 'POST /pay', delta_ms: 150, share_pct: 75, calls: 1, reference_calls: 1, count_ms: 0, time_ms: 150 }], residual_ms: 0, instances: 100, reference_instances: 90 }]
+    const anomalies = [{ id: 'a1', series: 'transaction/Checkout/p95_ms' }] as unknown as RcaAssessment['anomalies']
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ anomalies, attributions })) }))
+    expect(snapshot.tables!.find(t => t.caption === 'Where the added time went')?.rows.map(row => row[2])).toEqual(['The mean changed by +200 ms over 100 instances against 90', 'POST /pay: +150 ms, 75% of the added time'])
   })
 
   it('lists breached targets and does not say nothing was found', async () => {

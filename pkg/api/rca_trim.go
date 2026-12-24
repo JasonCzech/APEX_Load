@@ -26,7 +26,7 @@ const rcaTrimKeptTargets = 5
 // trimRCAAssessment cuts an assessment until fits reports true, the least
 // load-bearing parts first: the runs refused as a baseline, coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on stayed, the changes since the baseline no hypothesis rests on, signature verdicts,
 // what the load did to each series, capacity results,
-// browser baseline results, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
+// browser baseline results, what each change's added time was spent on, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
 // the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
 // whose anomalies and levels go with them, and last what breached targets are left without a change. A kept hypothesis's anomalies and nodes are
 // never cut. It reports whether it cut anything.
@@ -95,6 +95,18 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 		halve(before, func(n int) { trimmed.Results = trimmed.Results[:n] })
 		trimmed.Status = rca.DetectionPartial
 		trimmed.Limitations = append(trimmed.Limitations, rca.Limitation{Code: rca.BrowserBaselineResultsTruncated, Detail: fmt.Sprintf("kept %d of %d browser baseline results to fit the assessment's size limit", len(trimmed.Results), before)})
+	}
+	// Attributions keep their phases longest; the components they lose go to
+	// their remainder. Then the smallest changes go.
+	components := 0
+	for _, x := range a.Attributions {
+		components = max(components, len(x.Components))
+	}
+	halve(components, func(n int) { a.Attributions = rca.KeepAttributionComponents(a.Attributions, n) })
+	if len(a.Attributions) > 0 && !fits() {
+		ranked := slices.Clone(a.Attributions)
+		slices.SortStableFunc(ranked, func(x, y rca.Attribution) int { return cmp.Compare(y.ChangeMs, x.ChangeMs) })
+		halve(len(ranked), func(n int) { a.Attributions = ranked[:n] })
 	}
 	trimMappingOpportunities(a, halve)
 	if !fits() && len(a.Graph.Edges) > 0 {

@@ -228,11 +228,12 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	addSummaryLLMSeries(transactions, archiveIdentityScope(manifest), summaries)
 	judged := transactions.list()
 	jointSeries := joint.list()
-	var percentiles []rca.Series
+	var percentiles, phases []rca.Series
 	if rows != nil {
 		var thin []rca.Limitation
 		percentiles, thin = rows.percentiles.percentileSeries(judged, [][]rca.Series{actionDetail, jointSeries}, input.Levels, budget.MaxSeriesPoints)
-		limitations = append(limitations, thin...)
+		phases = rows.instances.phaseSeries(judged)
+		limitations = slices.Concat(limitations, thin, rows.instances.limitations())
 	}
 	input.Limitations = append(input.Limitations, limitations...)
 	if limit >= 0 {
@@ -343,7 +344,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	}
 	// One record of what the budget cut, across every kind of series.
 	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(own) + ownDropped + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
-	input.Series = slices.Concat(judged, own, monitors.list(), jointSeries, devices.list(), percentiles, detail, failures, actionDetail)
+	input.Series = slices.Concat(judged, own, monitors.list(), jointSeries, devices.list(), percentiles, detail, failures, phases, actionDetail)
 	if budget.MaxSeries > 0 {
 		var dropped []rca.Series
 		input.Series, dropped = trimRCAYieldingSeries(input.Series, budget.MaxSeries)

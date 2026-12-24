@@ -368,6 +368,31 @@ evidence.
   baseline run, names the transaction. The stage
   makes one pass over a transaction's steps per anomaly and is listed as
   `stage_skipped` when the budget ran out.
+- **Attribution of added time.** `attributions` divide the time added to each
+  authored transaction whose p95 rose, once by phase and once by call
+  (`pkg/rca/attribution.go`). Each instance is joined with the requests made
+  inside it, as the report's time anatomy joins them
+  (`pkg/api/rca_instances.go`), so an instance lasts as long as its requests'
+  phases, plus `non_request`, less the `overlap` of requests that ran at once.
+  Instances in the anomaly's window are compared with those in the buckets
+  detection used as its baseline (`against`). `basis` is `mean`; when the mean
+  did not rise measurably it is `tail_band_mean`, the mean of the slowest 5% of
+  each side, because means add up and percentiles do not. A side needs 40
+  instances (10 in a tail band) with the requests of 80% of them known, and the
+  change must be at least 20 ms, 20% and two standard errors; otherwise
+  `attribution_insufficient_samples` says so. Each component is an action and
+  its dependency, with its change split by midpoint weights into `count_ms`
+  (called more often) and `time_ms` (each call took longer). `phases` add up to
+  `change_ms`, and so do `components` and `residual_ms`; shares are not
+  normalized and can pass 100%. Interrupted instances are left out. At most 40
+  changes with 16 components each are stored, and 200 transactions with 256
+  different calls each are measured; over the collector's memory bound the
+  largest transactions keep an even sample of their instances. Each bound that
+  bites is `attribution_truncated`.
+  The mean time in each phase is also the series
+  `transaction/<name>/phase_<phase>_ms` of the 40 busiest judged transactions,
+  as detail: a phase's `onset` is that series' own, and it is never a symptom
+  or a cause.
 - **Error structure.** Every failed row is classified by the engine's error
   taxonomy (`engine.ClassifyError`: timeout, connection, HTTP 4xx and 5xx,
   assertion and so on; `pkg/api/rca_errors.go`). A transaction that failed
@@ -1489,11 +1514,21 @@ errors, or falling throughput, on a transaction or action series.
   `confidence_cap` gives the reason and the window, and
   `validity_caps_confidence` says that some were capped. They are ranked by
   confidence, then those not in doubt for a generator's trouble first, then the
-  confidence their evidence alone earned, then score, then the number of
+  confidence their evidence alone earned, then score, then `explains_pct`,
+  then whether they explain a breached target, then the number of
   symptoms explained. A supported cause that
   lies behind a slow or failing dependency and explains one of the same
   symptoms then ranks just above that dependency's own hypothesis, because it
   says why the dependency slowed. The best 100 are kept.
+- **Share of the added time.** `explains_pct` is how much of the time added to
+  `explains_symptom` ([attribution](#root-cause-onset-detection)) was spent in
+  calls to the dependencies the hypothesis is about (`explains_where`), in the
+  phases its signature slows (`explains_phases`; absent when it is the
+  dependency's whole time). It says where the time went and never that the
+  cause is proven, so it raises no confidence. It is stored as measured and can
+  pass 100 or fall below 0, shown as "all" and "none". A hypothesis has none
+  when its evidence is on no dependency of the symptom, is behind several of
+  them, or is connected only loosely.
 - **Outcome.** `supported` with any hypothesis; `insufficient_evidence` when
   detection could not run (no steady level, or no budget left) or no
   signature's evidence was measured (`signatures_unmeasured`);
@@ -1617,7 +1652,7 @@ returning v1.
   not failed. The least load-bearing parts go first: the runs refused as an
   automatic baseline (never the selected one), the coverage rows'
   source lists, validity windows,
-  spikes, the state evidence and the changes since the baseline no hypothesis rests on, load responses and capacity results, browser baseline results, mapping opportunities
+  spikes, the state evidence and the changes since the baseline no hypothesis rests on, load responses and capacity results, browser baseline results, the components and then the smallest of the attributions, mapping opportunities
   (smallest gain first), the graph's unused and weakest edges and uncited
   nodes, the smallest step contributions (folded into their anomaly's
   remainder), the kinds of failure that rose least, anomalies no hypothesis cites
@@ -1656,7 +1691,8 @@ returning v1.
   `archive.15` reads metrics by their declaration or decision before their
   names, and connects the series of a source bound to a dependency;
   `archive.16` says which metric measures another's limit, chooses the baseline
-  of an automatic analysis and compares how the runs were set up). Changing a value makes a new analysis; a change to
+  of an automatic analysis, compares how the runs were set up and joins each
+  transaction instance with its requests). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

@@ -7,6 +7,8 @@ import {
   normalizeRcaAssessment,
   parseRcaSeries,
   parseRcaWindow,
+  rcaAddedTimeText,
+  rcaAttributionLines,
   rcaBreachedTargets,
   rcaLoadResponseText,
   rcaBaselineSelectionText,
@@ -119,6 +121,29 @@ describe('rcaModel', () => {
     expect(rcaEvidenceLink(ref)).toBe(ref.link)
     expect(rcaEvidenceLink({ ...ref, link: 'javascript:alert(1)' })).toBeUndefined()
     expect(rcaEvidenceLabel({ id: 'x', kind: 'interval', locator: 'interval_summaries.jsonl#x' })).toBe('interval_summaries.jsonl#x')
+  })
+
+  // The Go report states the same lines (TestReportAttributionTexts).
+  it('says where the added time went', () => {
+    const lines = rcaAttributionLines({
+      symptom: 's', transaction: 'Checkout', basis: 'tail_band_mean', against: 'earlier_intervals', reference_ms: 200, change_ms: 200, error_ms: 5,
+      phases: [{ phase: 'server', delta_ms: 210, share_pct: 105, onset: '2026-10-05T12:03:20Z' }, { phase: 'overlap', delta_ms: -10, share_pct: -5 }, { phase: 'dns', delta_ms: 0.2, share_pct: 0.1 }],
+      components: [{ action: 'POST /pay', dependency: 'http:payments', delta_ms: 150, share_pct: 75, calls: 4, reference_calls: 2, count_ms: 150, time_ms: 0 }],
+      residual_ms: 50, instances: 100, reference_instances: 90,
+    }, value => value)
+    expect(lines).toEqual([
+      'The mean of the slowest 5% changed by +200 ms over 100 instances against 90',
+      'Server time: +210 ms, 105% of the added time, rising from 2026-10-05T12:03:20Z',
+      'Overlap between parallel requests: −10 ms, -5% of the added time',
+      'POST /pay (http:payments): +150 ms, 75% of the added time; +150 ms of it from 4.0 calls each instead of 2.0',
+      'Other calls, time outside requests and overlap: +50 ms, 25% of the added time',
+    ])
+    const where = { explains_basis: 'mean', explains_where: ['http:payments'] }
+    expect(rcaAddedTimeText({ ...where, explains_pct: 75 })).toBe('75% of the added mean time was spent in calls to http:payments')
+    expect(rcaAddedTimeText({ ...where, explains_pct: 130, explains_phases: ['dns', 'connect', 'unsplit'] })).toBe('All of the added mean time was spent in the DNS, connect time of calls to http:payments')
+    expect(rcaAddedTimeText({ ...where, explains_pct: -3, explains_basis: 'tail_band_mean' })).toBe('None of the time added to the slowest 5% was spent in calls to http:payments')
+    expect(rcaAddedTimeText({})).toBe('')
+    expect(rcaSeriesLabel('transaction/Checkout/phase_server_ms')).toBe('Checkout · mean server time')
   })
 
   it('formats effects with their units and sign', () => {

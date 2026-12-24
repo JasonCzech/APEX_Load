@@ -860,6 +860,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					h.ConfidenceReasons = append(h.ConfidenceReasons, thinReason(s))
 				}
 				h.capByValidity(validity, symptom)
+				if attribution := states.attributions[symptom.ID]; attribution != nil {
+					h.explain(attribution, walk.located(r.Supporting, byID, reached, apart), slowedPhases(sig), graph.Resolve)
+				}
 				became[sig.Name] = mergeHypothesis(merged, h, r)
 				if slices.Contains(corroborated.absorbed, sig.Name) && became[signatures.ProviderEvent.Name] == "" {
 					became[signatures.ProviderEvent.Name] = became[sig.Name]
@@ -991,6 +994,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			return confidenceOrder(a.earned) < confidenceOrder(b.earned)
 		case a.Score != b.Score:
 			return a.Score > b.Score
+		case a.explainedShare() != b.explainedShare():
+			return a.explainedShare() > b.explainedShare()
 		case explainsBreach(a) != explainsBreach(b):
 			return explainsBreach(a)
 		case len(a.Symptoms) != len(b.Symptoms):
@@ -1372,6 +1377,7 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 		existing.earned = h.earned
 	}
 	existing.doubted = existing.doubted && h.doubted
+	existing.adoptShare(h)
 	return existing.ID
 }
 

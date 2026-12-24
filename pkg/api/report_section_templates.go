@@ -452,6 +452,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <div class="finding-body"><dl>
     {{if .Explains}}<dt>Explains</dt><dd>{{join .Explains}}</dd>{{end}}
     {{if .Detail}}<dt>Detail</dt><dd>{{.Detail}}</dd>{{end}}
+    {{if .AddedTime}}<dt>Added time</dt><dd>{{.AddedTime}}</dd>{{end}}
     {{if .Path}}<dt>Path</dt><dd>{{range $i, $n := .Path}}{{if $i}} &rarr; {{end}}{{$n}}{{end}}</dd>{{end}}
     {{range .Chain}}<dt>Evidence</dt><dd>{{.}}</dd>{{end}}
     {{if .Reasons}}<dt>Confidence</dt><dd><ul>{{range .Reasons}}<li>{{.}}</li>{{end}}</ul></dd>{{end}}
@@ -469,6 +470,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{if .RootCause.Changes}}<h3>Changed since the baseline</h3><ul>{{range .RootCause.Changes}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{if .RootCause.BaselineSelection}}<p class="muted">{{.RootCause.BaselineSelection}}</p>{{end}}
 {{if .RootCause.Contributions}}<h3>Steps behind each change</h3>{{range .RootCause.Contributions}}<div class="step-contributions"><p>{{.Change}}</p><ul>{{range .Steps}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
+{{if .RootCause.Attributions}}<h3>Where the added time went</h3>{{range .RootCause.Attributions}}<div class="step-contributions"><p>{{.Change}}</p><ul>{{range .Lines}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
 {{if .RootCause.Errors}}<h3>Results behind each change</h3>{{range .RootCause.Errors}}<div class="error-structure"><p>{{.Change}}</p><ul>{{range .Details}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
 {{if .RootCause.MoreChanges}}<p class="muted">{{.RootCause.MoreChanges}} more changes have their steps or failures in the Engineer report.</p>{{end}}
 {{with .RootCause.BrowserBaseline}}<div class="browser-baseline"><p>{{.Summary}}</p>{{if .Findings}}<ul>{{range .Findings}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if .Qualification}}<p class="muted">{{range $i, $q := .Qualification}}{{if $i}}; {{end}}{{$q}}{{end}}.</p>{{end}}{{range .Limitations}}<p class="muted">Limitation: {{.}}</p>{{end}}</div>{{end}}

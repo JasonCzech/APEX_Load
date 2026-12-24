@@ -233,6 +233,9 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		if len(h.Explains) > 0 {
 			*lines = append(*lines, "  Explains: "+strings.Join(h.Explains, "; "))
 		}
+		if h.AddedTime != "" {
+			*lines = append(*lines, "  "+h.AddedTime)
+		}
 		if h.Detail != "" {
 			*lines = append(*lines, "  "+h.Detail)
 		}
@@ -275,6 +278,12 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		*lines = append(*lines, "Steps behind "+c.Change)
 		for _, step := range c.Steps {
 			*lines = append(*lines, "  "+step)
+		}
+	}
+	for _, a := range view.Attributions {
+		*lines = append(*lines, "Where the added time went: "+a.Change)
+		for _, line := range a.Lines {
+			*lines = append(*lines, "  "+line)
 		}
 	}
 	for _, e := range view.Errors {
@@ -345,7 +354,7 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		key := fmt.Sprintf("hypothesis_%d", h.Rank)
 		rows = append(rows,
 			[3]string{key, "title", h.Title}, [3]string{key, "confidence", h.Confidence}, [3]string{key, "severity", h.Severity},
-			[3]string{key, "detail", h.Detail}, [3]string{key, "explains", strings.Join(h.Explains, "; ")},
+			[3]string{key, "detail", h.Detail}, [3]string{key, "explains", strings.Join(h.Explains, "; ")}, [3]string{key, "added_time", h.AddedTime},
 			[3]string{key, "path", strings.Join(h.Path, " > ")}, [3]string{key, "chain", strings.Join(h.Chain, "; ")}, [3]string{key, "competing", strings.Join(h.Competing, "; ")},
 			[3]string{key, "falsification", h.Falsification}, [3]string{key, "limitations", strings.Join(h.Limitations, "; ")},
 			[3]string{key, "evidence", strings.Join(h.Evidence, "; ")})
@@ -372,6 +381,10 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	for i, c := range view.Contributions {
 		key := fmt.Sprintf("step_contributions_%d", i+1)
 		rows = append(rows, [3]string{key, "change", c.Change}, [3]string{key, "steps", strings.Join(c.Steps, "; ")})
+	}
+	for i, a := range view.Attributions {
+		key := fmt.Sprintf("added_time_%d", i+1)
+		rows = append(rows, [3]string{key, "change", a.Change}, [3]string{key, "parts", strings.Join(a.Lines, "; ")})
 	}
 	for i, e := range view.Errors {
 		key := fmt.Sprintf("error_structure_%d", i+1)

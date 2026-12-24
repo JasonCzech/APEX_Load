@@ -682,6 +682,7 @@ func aliasDatabaseDriver(run, baseline *rcaRowCollectors) {
 		delete(baseline.protocols.targets, from)
 		baseline.protocols.targets[to] = t
 	}
+	baseline.instances.rename(from, to)
 }
 
 // aliasDatabaseMappings applies the decisions made about a database when

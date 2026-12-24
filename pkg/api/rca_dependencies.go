@@ -832,7 +832,7 @@ func trimRCAYieldingSeries(series []rca.Series, limit int) (kept, dropped []rca.
 
 // rcaYieldedLimitations say which series gave way within the series budget.
 func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
-	joint, dependencies, actions, failures, events, percentiles := 0, 0, 0, 0, 0, 0
+	joint, dependencies, actions, failures, events, percentiles, phases := 0, 0, 0, 0, 0, 0, 0
 	for _, s := range dropped {
 		switch {
 		case strings.HasPrefix(s.ID, rca.SeriesJointPrefix):
@@ -843,6 +843,8 @@ func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
 			dependencies++
 		case strings.HasSuffix(s.ID, "/p50_ms"), strings.HasSuffix(s.ID, "/p99_ms"):
 			percentiles++
+		case strings.HasPrefix(s.ID[strings.LastIndex(s.ID, "/")+1:], "phase_"):
+			phases++
 		case s.Evidence.Kind == "archive_row":
 			failures++
 		case strings.HasPrefix(s.ID, rca.NodeAction+"/"):
@@ -861,6 +863,9 @@ func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
 	}
 	if percentiles > 0 {
 		out = append(out, rca.Limitation{Code: rca.LimitationPercentilesUnavailable, Detail: fmt.Sprintf("%d p50 and p99 series gave way within the series budget", percentiles)})
+	}
+	if phases > 0 {
+		out = append(out, rca.Limitation{Code: rca.LimitationAttributionTruncated, Detail: fmt.Sprintf("%d series of transactions' time in one phase gave way within the series budget, so when those phases grew is not known", phases)})
 	}
 	if failures > 0 {
 		out = append(out, rca.Limitation{Code: limitationErrorClassSeriesCut, Detail: fmt.Sprintf("%d series of kinds of failure and of successful requests gave way within the series budget", failures)})

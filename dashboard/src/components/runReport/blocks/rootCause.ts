@@ -6,6 +6,8 @@ import {
   rcaChangeCount,
   rcaCollapseLabels,
   rcaConfidenceLabel,
+  rcaAddedTimeText,
+  rcaAttributionLines,
   rcaContributionText,
   rcaBreachedTargets,
   rcaErrorDetails,
@@ -72,6 +74,7 @@ function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis): 
     rcaSignatureLabel(hypothesis.signature),
     rcaConfidenceLabel(hypothesis.confidence),
     rcaCollapseLabels(hypothesis.symptoms.map(id => rcaSymptomLabel(assessment, id))).join('; ') || 'No symptom recorded',
+    rcaAddedTimeText(hypothesis) || 'Not known',
     rcaPathText(assessment, hypothesis),
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     hypothesis.contradicting.length ? hypothesis.contradicting.map(ref => ref.locator).join(', ') : 'None found.',
@@ -112,7 +115,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
   const hypotheses = snapshotTable(
-    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Path' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }],
+    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Added time' }, { label: 'Path' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }],
     assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis)),
     { caption: 'Hypotheses' },
   )
@@ -156,6 +159,15 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     ])),
     { caption: 'Steps behind each change' },
   )
+  const attributions = snapshotTable(
+    [{ label: 'Series' }, { label: 'Against' }, { label: 'Part' }],
+    (assessment.attributions || []).flatMap(x => rcaAttributionLines(x, rcaTime).map(line => [
+      rcaSymptomLabel(assessment, x.symptom),
+      x.against === 'baseline_run' ? 'The baseline run' : 'Earlier intervals at the same load',
+      line,
+    ])),
+    { caption: 'Where the added time went' },
+  )
   const failures = snapshotTable(
     [{ label: 'Series' }, { label: 'Against' }, { label: 'Results' }],
     assessment.anomalies.flatMap(a => rcaErrorDetails(a, rcaTime).map(line => [
@@ -168,14 +180,14 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   // Onsets and the completion time are the viewer's clock: the note names the zone.
   const firstTime = assessment.anomalies.find(a => Number.isFinite(Date.parse(a.onset)))?.onset ?? response?.completed_at
   if (firstTime) notes.push(`Times in ${reportTimeZone(firstTime, ctx.timeZone)}.`)
-  const truncated = hypotheses.truncated + targets.truncated + loads.truncated + changes.truncated + contributions.truncated + failures.truncated + anomalies.truncated
+  const truncated = hypotheses.truncated + targets.truncated + loads.truncated + changes.truncated + contributions.truncated + attributions.truncated + failures.truncated + anomalies.truncated
   if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
   const gaps = assessment.coverage.filter(item => item.status !== 'complete' && item.status !== 'not_used')
   if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
   return finishSnapshot({
     scope: `Whole run · ${rcaOriginLabel(response?.origin).toLowerCase()} analysis, revision ${response?.revision ?? assessment.revision}${response?.completed_at ? ` · ${rcaTime(response.completed_at)}` : ''}`,
     facts,
-    tables: [hypotheses.table, targets.table, loads.table, changes.table, contributions.table, failures.table, anomalies.table],
+    tables: [hypotheses.table, targets.table, loads.table, changes.table, contributions.table, attributions.table, failures.table, anomalies.table],
     notes,
   })
 }

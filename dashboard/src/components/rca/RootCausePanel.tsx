@@ -20,6 +20,8 @@ import {
   rcaAnomalyWindow,
   rcaChangeCount,
   rcaCollapseLabels,
+  rcaAddedTimeText,
+  rcaAttributionLines,
   rcaContributionText,
   rcaBreachedTargets,
   rcaErrorDetails,
@@ -191,6 +193,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
           : <button type="button" className="btn btn-sm btn-secondary" onClick={onInvestigate}>Investigate</button>}
       </div>
       <p><strong>Explains:</strong> {rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded'}</p>
+      {hypothesis.explains_pct != null && <p><strong>Added time:</strong> {rcaAddedTimeText(hypothesis)}</p>}
       {path && <p><strong>Path:</strong> {path}</p>}
       {chain.length > 0 && <ul className="rca-chain" aria-label="Evidence chain">{chain.map(line => <li key={line.key}>{line.text}</li>)}</ul>}
       {hypothesis.confidence_cap && <p><strong>Confidence limited:</strong> {rcaReasonText(hypothesis.confidence_cap.reason)}</p>}
@@ -503,6 +506,14 @@ export default function RootCausePanel({ testId, model, report, history, history
           {contributed.map(a => <div key={a.id}>
             <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {rcaAgainst(a)}</p>
             <ul>{a.contributions!.map((c, i) => <li key={i}>{rcaContributionText(a, c)}</li>)}</ul>
+          </div>)}
+        </details>}
+        {(assessment.attributions || []).length > 0 && <details open>
+          <summary>Where the added time went ({assessment.attributions!.length})</summary>
+          <p className="run-report-muted">By phase, and again by call: each adds up to the change. It says where the time went, not why.</p>
+          {assessment.attributions!.map(x => <div key={x.symptom}>
+            <p><strong>{rcaSymptomLabel(assessment, x.symptom)}</strong>, against {x.against === 'baseline_run' ? 'the baseline run' : 'earlier intervals at the same load'}</p>
+            <ul>{rcaAttributionLines(x, formatRcaTime).map((line, i) => <li key={i}>{line}</li>)}</ul>
           </div>)}
         </details>}
         {failed.length > 0 && <details open>

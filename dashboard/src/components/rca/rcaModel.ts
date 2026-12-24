@@ -5,6 +5,7 @@ import type {
   RcaAnomaly,
   RcaAssessment,
   RcaChainStep,
+  RcaAttribution,
   RcaContribution,
   RcaConfidence,
   RcaEvidenceRef,
@@ -223,6 +224,14 @@ const METRIC_LABELS: Record<string, string> = {
   p50_ms: 'median latency',
   p95_ms: 'p95 latency',
   p99_ms: 'p99 latency',
+  phase_dns_ms: 'mean DNS time',
+  phase_connect_ms: 'mean connect time',
+  phase_tls_ms: 'mean TLS time',
+  phase_server_ms: 'mean server time',
+  phase_download_ms: 'mean download time',
+  phase_unsplit_ms: 'mean request time of no known phase',
+  phase_non_request_ms: 'mean time outside requests',
+  phase_overlap_ms: 'mean overlap between requests',
   error_rate: 'error rate',
   throughput: 'throughput',
   dns_ms: 'DNS time',
@@ -602,6 +611,47 @@ export function rcaContributionText(anomaly: Pick<RcaAnomaly, 'series'>, c: RcaC
     ? `${errors < 0 ? '−' : '+'}${Math.abs(errors).toLocaleString()} failures`
     : `${formatRcaEffect({ effect: c.delta_ms ?? 0, unit: 'ms' })} mean`
   return `${name}: ${amount}, ${Math.round(c.share_pct)}% of the change`
+}
+
+const PHASE_LABELS: Record<string, string> = {
+  dns: 'DNS time',
+  connect: 'Connect time',
+  tls: 'TLS time',
+  server: 'Server time',
+  download: 'Download time',
+  unsplit: 'Request time of no known phase',
+  non_request: 'Time outside requests',
+  overlap: 'Overlap between parallel requests',
+}
+
+// rcaAttributionLines states where a transaction's added time went: how much it
+// is, then each phase, each call and what is left (Go rcaAttributionLines).
+export function rcaAttributionLines(x: RcaAttribution, time: (value: string) => string): string[] {
+  const effect = (ms: number) => formatRcaEffect({ effect: ms, unit: 'ms' })
+  const lines = [`The mean${x.basis === 'tail_band_mean' ? ' of the slowest 5%' : ''} changed by ${effect(x.change_ms)} over ${x.instances} instances against ${x.reference_instances}`]
+  const add = (name: string, ms: number, more = '') => {
+    const share = ms / x.change_ms * 100
+    if (Math.abs(share) >= 0.5) lines.push(`${name}: ${effect(ms)}, ${Math.round(share)}% of the added time${more}`)
+  }
+  for (const p of x.phases) add(PHASE_LABELS[p.phase] || p.phase, p.delta_ms, p.onset ? `, rising from ${time(p.onset)}` : '')
+  for (const c of x.components) {
+    const calls = Math.abs(c.count_ms) >= 0.005 * Math.abs(x.change_ms) ? `; ${effect(c.count_ms)} of it from ${c.calls.toFixed(1)} calls each instead of ${c.reference_calls.toFixed(1)}` : ''
+    add(c.dependency ? `${c.action} (${c.dependency})` : c.action, c.delta_ms, calls)
+  }
+  add('Other calls, time outside requests and overlap', x.residual_ms)
+  return lines
+}
+
+// rcaAddedTimeText says how much of the time added to a hypothesis's symptom was
+// spent where it says the cause is, or is empty (Go rcaAddedTimeText).
+export function rcaAddedTimeText(h: Pick<RcaHypothesis, 'explains_pct' | 'explains_basis' | 'explains_where' | 'explains_phases'>): string {
+  if (h.explains_pct == null) return ''
+  // Beside time that fell it can be more than all.
+  const share = h.explains_pct >= 99.5 ? 'All' : h.explains_pct < 0.5 ? 'None' : `${Math.round(h.explains_pct)}%`
+  const added = h.explains_basis === 'tail_band_mean' ? 'the time added to the slowest 5%' : 'the added mean time'
+  const names: Record<string, string> = { dns: 'DNS', tls: 'TLS' }
+  const phases = (h.explains_phases || []).filter(phase => phase !== 'unsplit').map(phase => names[phase] || phase)
+  return `${share} of ${added} was spent in ${phases.length ? `the ${phases.join(', ')} time of ` : ''}calls to ${(h.explains_where || []).join(', ')}`
 }
 
 const SUCCESS_SHIFT_TEXT: Record<string, string> = {

@@ -157,6 +157,34 @@ export interface RcaContribution {
   basis: 'earlier_intervals' | 'baseline_run' | string
 }
 
+// The time added to a transaction, divided once by phase and once by call.
+// The phases add up to change_ms, and so do the components and residual_ms.
+export interface RcaAttribution {
+  symptom: string
+  transaction: string
+  basis: 'mean' | 'tail_band_mean' | string
+  against: 'earlier_intervals' | 'baseline_run' | string
+  reference_ms: number
+  change_ms: number
+  error_ms: number
+  phases: { phase: string; delta_ms: number; share_pct: number; onset?: string }[]
+  components: {
+    action: string
+    dependency?: string
+    node?: string
+    delta_ms: number
+    share_pct: number
+    calls: number
+    reference_calls: number
+    // What the change in how often it was called added, and in how long each took.
+    count_ms: number
+    time_ms: number
+  }[]
+  residual_ms: number
+  instances: number
+  reference_instances: number
+}
+
 export interface RcaChainStep {
   from: string
   to: string
@@ -200,6 +228,14 @@ export interface RcaHypothesis {
   // path is how the graph leads from a symptom to its evidence, as node IDs;
   // absent when nothing connects them, and in older analyses.
   path?: string[]
+  // explains_pct is how much of the time added to explains_symptom was spent in
+  // calls to explains_where, in explains_phases or at any time. It says where
+  // the time went, not why, and can pass 100; absent when that is not known.
+  explains_pct?: number
+  explains_basis?: 'mean' | 'tail_band_mean' | string
+  explains_symptom?: string
+  explains_where?: string[]
+  explains_phases?: string[]
   // mapping_opportunity_ids name the undecided mappings whose approval would
   // connect this hypothesis or raise its confidence.
   mapping_opportunity_ids?: string[]
@@ -469,6 +505,9 @@ export interface RcaAssessment {
   // How near their limits the run's resources stayed, those a hypothesis
   // rests on first; older analyses have none.
   state_evidence?: RcaStateEvidence[]
+  // attributions divide the time added to the transactions whose p95 rose;
+  // engines before v13 have none.
+  attributions?: RcaAttribution[]
   hypotheses: RcaHypothesis[]
   outcome: RcaOutcome
   coverage: RcaCoverage[]
@@ -654,6 +693,8 @@ export interface ReportRootCause {
   targets?: { target: string; status: string; findings: string[] }[]
   // contributions say which steps account for each transaction's change.
   contributions?: { change: string; steps: string[]; hypotheses?: number[] }[]
+  // attributions say which phases and calls the added time was spent in.
+  attributions?: { change: string; lines: string[]; hypotheses?: number[] }[]
   // errors say what failed behind each change.
   errors?: { change: string; details: string[]; hypotheses?: number[] }[]
   limitations?: string[]
