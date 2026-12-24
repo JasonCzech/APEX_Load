@@ -63,6 +63,7 @@ func rcaCatalogTables() []rcaCatalogTable {
 		{"RCA_METRIC_TITLES", "What a series or an engine phrase measures, by metric code.", rcaMetricTitles},
 		{"RCA_ERROR_CLASS_TITLES", "The kinds of failure.", rcaErrorClassTitles},
 		{"RCA_PROVIDER_TITLES", "The monitoring providers.", providers},
+		{"RCA_CLAIM_TITLES", "The question each claim of the narrative answers.", rcaClaimTitles},
 		{"RCA_OUTCOME_TITLES", "What an analysis concluded.", rcaOutcomeTitles},
 		{"RCA_VALIDITY_TITLES", "A run's validity verdict.", rcaValidityTitles},
 		{"RCA_VALIDITY_REASON_TEXTS", "Why a run's validity is in doubt, by rule.", reasons},

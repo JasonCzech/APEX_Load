@@ -56,6 +56,7 @@ func TestCIRootCauseTextMatchesTheCheck(t *testing.T) {
 	}{
 		{nil, ""},
 		{&CIRunRootCause{State: "completed", Outcome: "supported", TopHypothesis: "Pool exhaustion", Confidence: "high"}, "Pool exhaustion (high confidence)"},
+		{&CIRunRootCause{State: "completed", Outcome: "supported", TopHypothesis: "Pool exhaustion", Confidence: "high", Headline: "Checkout slowed, most likely caused by pool exhaustion (high confidence)."}, "Checkout slowed, most likely caused by pool exhaustion (high confidence)."},
 		{&CIRunRootCause{State: "completed", Outcome: "no_supported_hypothesis"}, "no cause supported"},
 		{&CIRunRootCause{State: "completed", Outcome: "insufficient_evidence"}, "insufficient evidence"},
 		{&CIRunRootCause{State: "none"}, "not analyzed"},

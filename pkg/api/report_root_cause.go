@@ -42,7 +42,10 @@ type ReportRootCause struct {
 	Engine        string     `json:"engine,omitempty"`
 	// Outcome is v2's outcome or v1's status.
 	Outcome string `json:"outcome"`
+	// Summary is v1's summary or v2's narrative headline.
 	Summary string `json:"summary"`
+	// Narrative tells a v2 assessment claim by claim; v1 has none.
+	Narrative *RCANarrative `json:"narrative,omitempty"`
 	// Confidence is v1's overall confidence; v2 states it per hypothesis.
 	Confidence      string                      `json:"confidence,omitempty"`
 	Validity        string                      `json:"validity,omitempty"`
@@ -457,14 +460,18 @@ func rcaAddedTimeText(h rca.Hypothesis) string {
 
 // rcaChangeText names an anomaly's change and what it is measured against.
 func rcaChangeText(a rca.Anomaly) string {
-	against := "earlier intervals at the same load"
+	return fmt.Sprintf("%s (%s, against %s)", rcaSeriesTitle(a.Series), rcaEffectText(a), rcaAgainstText(a))
+}
+
+// rcaAgainstText is what an anomaly's change is measured against.
+func rcaAgainstText(a rca.Anomaly) string {
 	switch a.Scope {
 	case rca.ScopeLoad:
-		against = "the baseline run"
+		return "the baseline run"
 	case rca.ScopeLevel:
-		against = "what the lower loads predict"
+		return "what the lower loads predict"
 	}
-	return fmt.Sprintf("%s (%s, against %s)", rcaSeriesTitle(a.Series), rcaEffectText(a), against)
+	return "earlier intervals at the same load"
 }
 
 // ReportErrorStructure is which results are behind one change: whether all or
@@ -829,17 +836,20 @@ func (h ReportRootCauseHypothesis) onsetText(location *time.Location) string {
 	if h.Onset == nil {
 		return ""
 	}
-	text := formatReportDateTimeIn(*h.Onset, location)
-	switch ms := h.OnsetUncertaintyMs; {
+	return formatReportDateTimeIn(*h.Onset, location) + rcaUncertaintyText(h.OnsetUncertaintyMs)
+}
+
+// rcaUncertaintyText is how far off an onset may be, after its time.
+func rcaUncertaintyText(ms int64) string {
+	switch {
 	case ms <= 0:
+		return ""
 	case ms < 1000:
-		text += fmt.Sprintf(" ± %d ms", ms)
+		return fmt.Sprintf(" ± %d ms", ms)
 	case ms < 120_000:
-		text += fmt.Sprintf(" ± %d s", (ms+500)/1000)
-	default:
-		text += fmt.Sprintf(" ± %d min", (ms+30_000)/60_000)
+		return fmt.Sprintf(" ± %d s", (ms+500)/1000)
 	}
-	return text
+	return fmt.Sprintf(" ± %d min", (ms+30_000)/60_000)
 }
 
 // onsetUncertaintyCell is the uncertainty as the tables state it, empty
@@ -955,6 +965,9 @@ func reportRootCauseApplies(d *runArchiveHTMLReportData) bool {
 	return d == nil || d.Report == nil || d.Report.RootCauseApplies == nil || *d.Report.RootCauseApplies
 }
 
+// rcaArchiveChangedNote says a run's archive changed after its analysis read it.
+const rcaArchiveChangedNote = "This analysis judged an earlier revision of the run's archive; evidence archived since is not in it. Re-analyze the run to include it."
+
 // latestRootCauseV2 reads the run's latest completed v2 assessment: nil
 // without an error when none completed.
 func (s *Server) latestRootCauseV2(project, testID string) (*ReportRootCause, error) {
@@ -978,7 +991,7 @@ func (s *Server) latestRootCauseV2(project, testID string) (*ReportRootCause, er
 	}
 	view := reportRootCauseFromV2(payload.Assessment, latest.CompletedAt)
 	if s.rcaArchiveChanged(context.Background(), testID, payload) {
-		view.Notes = append(view.Notes, "This analysis judged an earlier revision of the run's archive; evidence archived since is not in it. Re-analyze the run to include it.")
+		view.Notes = append(view.Notes, rcaArchiveChangedNote)
 	}
 	return &view, nil
 }
@@ -1010,13 +1023,14 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	for _, node := range a.Graph.Nodes {
 		nodes[node.ID] = node.Label
 	}
+	words := newRCASeriesWords(a)
+	narrative := newRCANarrative(a, words)
 	view := ReportRootCause{
 		Source: reportRootCauseV2, SchemaVersion: a.SchemaVersion, AnalysisID: a.AnalysisID, Revision: a.Revision, CompletedAt: completedAt,
-		Engine: a.Inputs.Engine, Outcome: a.Outcome, Summary: rcaAssessmentSummary(a, label),
+		Engine: a.Inputs.Engine, Outcome: a.Outcome, Summary: narrative.Headline, Narrative: narrative,
 		Validity: a.Validity.Verdict, ValidityReasons: append([]string{}, a.Validity.Reasons...), Acceptance: a.Acceptance.Status,
 		Hypotheses: []ReportRootCauseHypothesis{}, Coverage: append([]rca.Coverage{}, a.Coverage...),
 	}
-	words := newRCASeriesWords(a)
 	for _, h := range a.Hypotheses {
 		out := ReportRootCauseHypothesis{
 			ID: h.ID, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence,
@@ -1188,42 +1202,6 @@ func rcaConfidenceSymptom(h rca.Hypothesis) string {
 		return h.Symptoms[0]
 	}
 	return h.ConfidenceSymptom
-}
-
-// rcaAssessmentSummary is the assessment's one-line answer.
-func rcaAssessmentSummary(a *rca.Assessment, label func(string) string) string {
-	if a.Outcome != rca.OutcomeSupported || len(a.Hypotheses) == 0 {
-		text := "Root-cause analysis found no hypothesis the evidence supports."
-		if a.Outcome == rca.OutcomeInsufficientEvidence {
-			text = "Root-cause analysis found too little evidence to judge any hypothesis."
-		}
-		// A run that failed its targets did not go well for want of a change.
-		switch failed := rcaFailedStates(a); {
-		case len(failed) == 1:
-			text += " The run failed one target without a change that explains it: " + rcaTargetText(failed[0]) + "."
-		case len(failed) > 1:
-			text += fmt.Sprintf(" The run failed %d targets without a change that explains them, the first %s.", len(failed), rcaTargetText(failed[0]))
-		case a.Acceptance.Status == rca.AcceptanceBreached:
-			text += " The run did breach its acceptance criteria."
-		}
-		return text
-	}
-	top := a.Hypotheses[0]
-	subject := ""
-	if symptom := rcaConfidenceSymptom(top); symptom != "" {
-		subject = " for " + label(symptom)
-	}
-	text := fmt.Sprintf("%s is the leading hypothesis%s (%s confidence).", rcaSignatureTitle(top.Signature), subject, top.Confidence)
-	var following []string
-	for _, h := range a.Hypotheses {
-		if h.SecondaryTo == top.ID {
-			following = append(following, rcaSignatureTitle(h.Signature))
-		}
-	}
-	if len(following) > 0 {
-		text += " It can account for what follows from it: " + strings.Join(following, ", ") + "."
-	}
-	return text
 }
 
 // rcaHypothesisRelations says what a hypothesis follows from, as the

@@ -173,7 +173,7 @@ outputs:
     description: Run validity verdict (valid, suspect, invalid or unknown); empty when the controller reported none.
     value: ${{ steps.run.outputs.validity }}
   root-cause:
-    description: The run's root cause in one line (the leading hypothesis, "no cause supported", "insufficient evidence" or the analysis state); empty when the project does not present root cause.
+    description: The run's root cause in one line (the completed analysis's headline, as every report states it, or the analysis state); empty when the project does not present root cause.
     value: ${{ steps.run.outputs.root-cause }}
   check-url:
     description: Controller-owned GitHub Check URL.

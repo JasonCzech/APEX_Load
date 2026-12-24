@@ -62,6 +62,14 @@ func reportRootCauseFacts(view *ReportRootCause, brief bool, location *time.Loca
 		add("Outcome", rcaOutcomeTitle(view.Outcome))
 	}
 	add("", view.Summary)
+	if view.Narrative != nil {
+		for _, claim := range view.Narrative.Claims {
+			// The short form leaves out what was not measured, as below.
+			if !brief || claim.Kind != rcaClaimMissing {
+				add(rcaClaimTitle(claim.Kind), claim.textIn(location))
+			}
+		}
+	}
 	if view.Confidence != "" {
 		add("Confidence", rcaHumanize(view.Confidence))
 	}

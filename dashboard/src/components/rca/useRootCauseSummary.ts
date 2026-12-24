@@ -27,6 +27,7 @@ export function rcaSummaryWithResponse(summary: ReportRootCauseSummary, response
       origin: response.origin,
       outcome: a.outcome,
       validity: a.validity.verdict,
+      headline: response.view?.summary,
       top_hypothesis: top ? { id: top.id, rank: top.rank, title: rcaSignatureLabel(top.signature), confidence: top.confidence } : undefined,
       hypothesis_count: a.hypotheses.length,
       anomaly_count: rcaChangeCount(a),

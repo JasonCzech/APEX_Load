@@ -53,7 +53,7 @@ func TestRCAStateFromArchive(t *testing.T) {
 	}
 	view := reportRootCauseFromV2(full, nil)
 	if top := view.Hypotheses[0]; top.Explains[0] != "Checkout: p95 duration ms ≤ 100 ms, observed 160 ms" || len(top.Chain) != 1 || !strings.HasPrefix(top.Chain[0], "pool_used · Prometheus stayed at 100% of its limit at ") ||
-		!strings.HasPrefix(view.Summary, "Pool exhaustion is the leading hypothesis for Checkout: p95") || len(rcaFailedStates(full)) != 0 {
+		!strings.HasPrefix(view.Summary, "The run failed a target (Checkout: p95 duration ms ≤ 100 ms, observed 160 ms), consistent with pool exhaustion") || len(rcaFailedStates(full)) != 0 {
 		t.Fatalf("%q %+v", view.Summary, top)
 	}
 	idle := analyze(t, 8)

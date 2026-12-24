@@ -250,7 +250,10 @@ type RCAAnalysisResponse struct {
 	// SeriesTitles name the series the assessment holds, by ID, for people.
 	// They are made for the response and are not stored.
 	SeriesTitles map[string]string `json:"series_titles,omitempty"`
-	Error        string            `json:"error,omitempty"`
+	// View is the completed assessment as every report presents it, its
+	// narrative included; it is made for the response too.
+	View  *ReportRootCause `json:"view,omitempty"`
+	Error string           `json:"error,omitempty"`
 	// Presented says whether the project presents v2 in Summary,
 	// Diagnostics and reports.
 	Presented bool `json:"presented"`
@@ -573,6 +576,10 @@ func rcaAnalysisResponse(analysis *storage.RCAAnalysis, gates AnalysisGates) RCA
 	out.Inputs, out.Request, out.Error, out.Origin = &payload.Inputs, &payload.Request, payload.Error, analysis.Origin
 	if analysis.State == storage.RCAStateCompleted {
 		out.Assessment, out.SeriesTitles = payload.Assessment, rcaSeriesTitles(payload.Assessment)
+		if payload.Assessment != nil {
+			view := reportRootCauseFromV2(payload.Assessment, analysis.CompletedAt)
+			out.View = &view
+		}
 	}
 	return out
 }
@@ -906,6 +913,9 @@ func (s *Server) currentRCAAnalysisResponse(ctx context.Context, analysis *stora
 	out := rcaAnalysisResponse(analysis, projectAnalysisGates(s.store, analysis.ProjectID))
 	if out.Assessment != nil {
 		out.ArchiveChanged = s.rcaArchiveChanged(ctx, analysis.TestID, rcaAnalysisPayloadOf(analysis))
+		if out.ArchiveChanged {
+			out.View.Notes = append(out.View.Notes, rcaArchiveChangedNote)
+		}
 	}
 	s.attachRCAAnalysisTelemetry(ctx, analysis.TestID, &out)
 	return out

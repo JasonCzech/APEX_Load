@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { RootCauseRouteState } from '../../appRouting'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import { useApi } from '../../hooks/useApi'
-import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCoverageGuidance, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCoverageGuidance, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, RcaNarrative, ReportRootCauseSummary } from '../../types/rca'
 import { formatNumber } from '../runReport/runReportModel'
 import LazyLoadBoundary from '../LazyLoadBoundary'
 import LoadingState from '../ux/LoadingState'
@@ -20,14 +20,14 @@ import {
   parseRcaWindow,
   rcaAnomalyCountText,
   rcaAnomalyWindow,
-  rcaChangeCount,
+  rcaClaimLabel,
+  rcaClaimText,
   rcaCollapseLabels,
   rcaAddedTimeText,
   rcaAttributionLines,
   rcaContributionText,
   rcaBreachedTargets,
   rcaErrorDetails,
-  rcaNothingChanged,
   rcaStateLines,
   rcaSymptomLabel,
   rcaEvidenceLabel,
@@ -366,19 +366,15 @@ function RcaCoverageGuidanceList({ guidance, monitorSourcesHref }: { guidance: R
   </>
 }
 
-// rcaExplanation is the sentence under the outcome that says how to read it.
-function rcaExplanation(assessment: RcaAssessment): string {
-  const changes = rcaChangeCount(assessment)
-  switch (assessment.outcome) {
-    case 'supported':
-      return rcaRankingSentence(assessment.hypotheses.length)
-    case 'no_supported_hypothesis':
-      return changes > 0
-        ? `${changes === 1 ? 'One series' : `${changes.toLocaleString()} series`} changed, but no signature explains the symptoms. The largest changes are below; coverage lists what could not be judged.`
-        : rcaNothingChanged(assessment)
-    default:
-      return 'Too few series were measured to judge a cause. Coverage below lists what is missing.'
-  }
+// RcaNarrativeText is the analysis told in the server's words, the ones every
+// export and notification uses; only its times are written in the page's zone.
+function RcaNarrativeText({ narrative }: { narrative: RcaNarrative }) {
+  return <>
+    <p className="rca-explanation">{narrative.headline}</p>
+    <dl className="rca-narrative" aria-label="What the analysis found">{narrative.claims.map((claim, i) => (
+      <div key={i}><dt>{rcaClaimLabel(claim.kind)}</dt><dd>{rcaClaimText(claim, formatRcaTime)}</dd></div>
+    ))}</dl>
+  </>
 }
 
 // RootCausePanel presents a run's generated root-cause assessment in
@@ -507,11 +503,12 @@ export default function RootCausePanel({ testId, model, report, history, history
           <div><dt>Series judged</dt><dd>{detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'}</dd></div>
           <div><dt>Anomalies</dt><dd>{rcaAnomalyCountText(assessment)}</dd></div>
         </dl>
-        <p className="rca-explanation">{rcaExplanation(assessment)}</p>
+        {response?.view?.narrative && <RcaNarrativeText narrative={response.view.narrative} />}
         {assessment.validity.reasons.length > 0 && <ul className="rca-validity-reasons" aria-label="Validity reasons">{assessment.validity.reasons.map((reason, i) => <li key={i}>{rcaValidityReasonLabel(reason)}</li>)}</ul>}
         {assessment.acceptance.details.length > 0 && <details><summary>Acceptance: {rcaStatusLabel(assessment.acceptance.status)} ({assessment.acceptance.details.length} details)</summary><ul>{assessment.acceptance.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul></details>}
 
         <h3>Hypotheses</h3>
+        {assessment.hypotheses.length > 0 && <p className="run-report-muted rca-ranking">{rcaRankingSentence(assessment.hypotheses.length)}</p>}
         {assessment.hypotheses.length === 0
           ? <p>{assessment.outcome === 'insufficient_evidence' ? 'Too little evidence was measured to judge any cause. See coverage below for what was missing.' : 'No cause the evidence supports was found.'}</p>
           : <ol className="rca-hypotheses">{assessment.hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} selected={h.id === selected?.id} actions={hypothesisActions}

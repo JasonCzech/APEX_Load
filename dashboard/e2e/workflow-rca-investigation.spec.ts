@@ -1,7 +1,7 @@
 import { test, expect, seedScript, json, idOf, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 import { pageClock, pageDateTime } from './support/dates'
-import { rcaTestReportView, rcaTestResponse, rcaTestSummary } from '../src/components/rca/rcaTestFixture'
+import { rcaTestNarrative, rcaTestReportView, rcaTestResponse, rcaTestSummary } from '../src/components/rca/rcaTestFixture'
 
 // The run is real and authorized; its archive and root-cause analyses are
 // served from fixtures. The engine and analysis service are exercised against
@@ -107,6 +107,7 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await page.reload()
   const outcome = page.getByRole('region', { name: 'Run outcome', exact: true })
   await expect(outcome).toContainText('#1 Resource pressure (medium confidence)')
+  await expect(outcome).toContainText(rcaTestNarrative.headline)
   await outcome.getByRole('button', { name: 'Investigate root cause', exact: true }).click()
   await expect(page.getByRole('tab', { name: 'Where time goes', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page).toHaveURL(/section=time/)
@@ -120,6 +121,10 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   const panel = page.getByRole('region', { name: 'Root cause', exact: true })
   await expect(panel.getByText('2 supported hypotheses · #1 has medium confidence', { exact: true })).toBeVisible()
   await expect(panel.getByText('Validity unknown', { exact: true })).toBeVisible()
+  // The analysis is told in the controller's words, its times in the page's zone.
+  await expect(panel.getByText(rcaTestNarrative.headline, { exact: true })).toBeVisible()
+  await expect(panel.getByText(rcaTestNarrative.claims[0].text, { exact: true })).toBeVisible()
+  await expect(panel.locator('.rca-narrative')).toContainText(`began to change at ${await pageDateTime(page, '2026-10-05T12:03:20Z')} ± 10 s`)
   const first = panel.getByRole('listitem', { name: 'Hypothesis 1: Resource pressure' })
   await expect(first).toContainText('Would disprove it: CPU stays below saturation while latency rises')
   await expect(first).toContainText('Contradicting evidence: None found.')

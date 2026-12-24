@@ -1873,8 +1873,8 @@ device's launch and screen times.
   `confidence_symptom` is the symptom a hypothesis's confidence and reasons are
   for, as the evidence may earn less for its others (a thin percentile, or a
   symptom in a suspect window): the most confident one, then one that validity
-  does not cap, then the highest scored. The reports' one-line summary names it,
-  and names no symptom for an older analysis that lacks it and has several.
+  does not cap, then the highest scored. The narrative's headline names it,
+  and only counts the symptoms of an older analysis that lacks it and has several.
 - **What follows from what.** A signature declares those it leads to:
   `database_wait` to `pool_exhaustion` to `retries`, `rebalance` to
   `consumer_lag`, `kv_cache_saturation` and `gpu_compute_saturation` to
@@ -2283,7 +2283,8 @@ returning v1.
   state of the run's newest analysis and the verdict of its newest completed
   one. From it the Summary's Run outcome shows a Root cause cell (validity
   beside the leading hypothesis, "no cause supported" or the analysis
-  state, kept current while an analysis runs, with an action that opens it),
+  state, with the headline below, kept current while an analysis runs, with an
+  action that opens it),
   the Results list and the dashboard's recent runs show validity and the
   leading hypothesis, the dashboard flags invalid and suspect runs and found
   causes for attention and counts invalid and suspect runs in Release
@@ -2294,6 +2295,27 @@ returning v1.
   Comparison and the compare bar analyze the root cause against the chosen
   baseline. Summary validity reasons also appear among the evidence
   limitations to review before acceptance.
+- **Narrative.** `pkg/api/rca_narrative.go` tells an assessment once, in Go, and
+  every surface shows its words: `root_cause_view.narrative` on the report, and
+  the same model as `view` on an analysis's response. It is `RCANarrative`: a
+  `version`, a `template`, a `headline` (also `summary`) and ordered `claims`. A
+  claim's `kind` is the question it answers (`what`, `when`, `magnitude`,
+  `affected`, `certainty`, `ruled_out`, `next_check`, `missing`), with its text,
+  the assessment IDs it rests on (`references`, which only `missing` may lack),
+  the numbers and moments it states (`values`) and its `hypothesis_id`. The
+  templates are `supported`, `no_supported_hypothesis`, `no_symptom` and
+  `insufficient_evidence`; an invalid run's narrative leads with that, whichever
+  it is. The wording follows the confidence: high is "most likely caused by",
+  medium "consistent with", low "coincided with", and none says what the root
+  cause is. Hypotheses of the same confidence and score that do not follow from
+  another are all named, up to three. Devices are named among what is affected:
+  those that missed a target most, and those the cause was measured on. What was
+  trimmed from an assessment is said to be missing, never named by its ID. The
+  narrative is built on each read and is not stored, so it is in no engine
+  version and older analyses have it too; the dataset bundle does not carry it.
+  Its times are in UTC in the API, the CSV and PowerPoint; a value's `text` is how the claim
+  writes its moment, which the dashboard and the documents replace with their
+  own zone's.
 - **Reports.** The report section `rca` renders the generated root cause in
   the dashboard's report preview, HTML, PDF, Word, PowerPoint, CSV, light
   HTML and the analysis ZIP from one model (`root_cause_view` on the report JSON): the latest
@@ -2311,7 +2333,8 @@ returning v1.
   individual sources behind a coverage row (its detail counts them) and what
   the server's summaries already state. Analysis and hypothesis IDs are in
   tables only. The Executive profile shows one hypothesis in every format and
-  its documents omit coverage gaps and storage locators. Light HTML shows at
+  its documents omit coverage gaps, the narrative's `missing` claims and storage
+  locators. Light HTML shows at
   most six hypotheses and twelve lines a list, and says how many more there
   are. Device log lines and screens are never exported: they are for editors
   and expire. It
@@ -2328,16 +2351,16 @@ returning v1.
   are not stored, nor in the bundle.
 - **Notifications.** `rca_analysis_completed` announces a completed analysis
   of a project that presents root cause, once per analysis: its outcome as
-  the status, the reports' one-line summary, the leading hypotheses and the
+  the status, the narrative's headline, the leading hypotheses and the
   report link, which is absolute when `APEXLOAD_PUBLIC_URL` is set.
   `run_validity` announces a suspect or invalid run once per
   run and verdict, from the archive-attached hook. Grafana annotations tag
   `rca:<outcome>` and `validity:<verdict>`; see
   [Notification events](OBSERVABILITY_INTEGRATIONS.md#load-phase-events-and-grafana-annotations).
-- **CI.** A CI run's response carries `root_cause` (state, outcome, leading
+- **CI.** A CI run's response carries `root_cause` (state, headline, outcome, leading
   hypothesis, confidence, report URL) for presenting projects; it never
   changes the outcome. The GitHub Check and the job summary add a Root cause
-  row, and the action outputs `validity` and `root-cause`. An automatic
+  row with the headline, and the action outputs `validity` and `root-cause`. An automatic
   analysis usually completes after the Check does; `apexctl ci run
   --wait-analysis` waits for it (see
   [Root-cause summary](CICD_INTEGRATION.md#root-cause-summary)).

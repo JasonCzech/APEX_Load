@@ -703,6 +703,9 @@ export interface RcaAnalysisResponse {
   // series_titles name the assessment's series for people, by ID; the page
   // reads them from the assessment (normalizeRcaResponse).
   series_titles?: Record<string, string>
+  // view is the completed assessment as every report presents it, made for the
+  // response; the page takes the narrative's words from it.
+  view?: ReportRootCause
   // request is what the analysis was asked, for asking it again.
   request?: { enrich?: boolean; baseline_test_id?: string; browser_symptoms?: boolean }
   error?: string
@@ -776,6 +779,36 @@ export interface RcaCritique {
   narrative: string
 }
 
+// RcaNarrative tells an assessment in order (Go RCANarrative). Every surface
+// shows these words and adds none of its own.
+export interface RcaNarrative {
+  version: string
+  template: 'supported' | 'no_supported_hypothesis' | 'no_symptom' | 'insufficient_evidence'
+  headline: string
+  claims: RcaNarrativeClaim[]
+}
+
+export interface RcaNarrativeClaim {
+  kind: 'what' | 'when' | 'magnitude' | 'affected' | 'certainty' | 'ruled_out' | 'next_check' | 'missing'
+  text: string
+  // references are IDs of the assessment the claim rests on; only a missing
+  // claim may have none.
+  references?: string[]
+  values?: RcaNarrativeValue[]
+  hypothesis_id?: string
+}
+
+// RcaNarrativeValue is one number or moment a claim states. text is how the
+// claim writes a moment (at), in UTC, for the page to write in its own zone.
+export interface RcaNarrativeValue {
+  reference: string
+  field: string
+  value?: number
+  unit?: string
+  at?: string
+  text?: string
+}
+
 // ReportRootCause is the generated root cause as every report format
 // presents it (Go ReportRootCause): from v2 where the project presents it,
 // else from v1. Analyst findings are never part of it.
@@ -787,7 +820,10 @@ export interface ReportRootCause {
   completed_at?: string
   engine?: string
   outcome: string
+  // summary is v1's summary or v2's narrative headline.
   summary: string
+  // narrative tells a v2 assessment claim by claim.
+  narrative?: RcaNarrative
   confidence?: string
   validity?: string
   validity_reasons?: string[]
@@ -958,6 +994,8 @@ export interface ReportRootCauseSummary {
   origin?: RcaOrigin
   outcome?: RcaOutcome
   validity?: RcaValidityVerdict
+  // headline is the completed analysis's narrative headline.
+  headline?: string
   top_hypothesis?: ReportRootCauseHypothesis
   hypothesis_count: number
   anomaly_count: number

@@ -60,7 +60,7 @@ func TestRCATargetsFromArchive(t *testing.T) {
 		t.Fatalf("%+v %+v", slow.Anomalies, slow.StateSymptoms)
 	}
 	view := reportRootCauseFromV2(slow, nil)
-	if want := "failed one target without a change that explains it: Checkout: p95 duration ms ≤ 100 ms, observed 1000 ms."; !strings.HasSuffix(view.Summary, want) || len(view.Targets) != 1 {
+	if want := "The run failed a target (Checkout: p95 duration ms ≤ 100 ms, observed 1000 ms)"; !strings.HasPrefix(view.Summary, want) || len(view.Targets) != 1 {
 		t.Errorf("%q %+v", view.Summary, view.Targets)
 	}
 	healthy := analyze("healthy", 60, rule(5000, "pass"), "pass")

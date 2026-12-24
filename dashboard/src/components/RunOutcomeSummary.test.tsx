@@ -101,13 +101,14 @@ it('states the run validity and root cause, and opens it with the cell action', 
     manifest: { termination_reason: 'duration_reached', completed_at: '2026-09-06T00:05:00Z', provenance: { duration: '5m', started_at: '2026-09-06T00:00:00Z' } },
     overview: { transactions: 506 }, completeness: { score_pct: 100 }, verdict: { status: 'Pass', explanation: '' },
     validity: { rules_version: 'validity.v1', verdict: 'suspect', reasons: ['gen-1 CPU at or above 85% for 3 intervals'], windows: [], limitations: [] },
-    root_cause_summary: { state: 'completed', presented: true, analysis_enabled: true, analysis_id: 'a-1', outcome: 'supported', top_hypothesis: { rank: 1, title: 'Pool exhaustion', confidence: 'high' }, hypothesis_count: 1, anomaly_count: 3 },
+    root_cause_summary: { state: 'completed', presented: true, analysis_enabled: true, analysis_id: 'a-1', outcome: 'supported', headline: 'Checkout slowed, most likely caused by pool exhaustion (high confidence).', top_hypothesis: { rank: 1, title: 'Pool exhaustion', confidence: 'high' }, hypothesis_count: 1, anomaly_count: 3 },
   } as unknown as RunArchiveReport
   const opened: string[] = []
   act(() => root.render(<RunOutcomeSummary report={base} onRootCause={action => opened.push(action)} />))
   const cell = container.querySelector('.run-outcome-root-cause')
   expect(cell?.textContent).toContain('Suspect run')
   expect(cell?.textContent).toContain('#1 Pool exhaustion (high confidence)')
+  expect(cell?.textContent).toContain('Checkout slowed, most likely caused by pool exhaustion (high confidence).')
   act(() => (Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Investigate root cause') as HTMLButtonElement).click())
   expect(opened).toEqual(['investigate'])
   // A newer copy of the summary wins over the report's.

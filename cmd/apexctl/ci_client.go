@@ -211,8 +211,11 @@ func (v *CITelemetryVerdict) clone() *CITelemetryVerdict {
 // newest analysis and, once one completed, its outcome and leading
 // hypothesis. It never changes the outcome.
 type CIRunRootCause struct {
-	State         string `json:"state"`
-	Outcome       string `json:"outcome,omitempty"`
+	State   string `json:"state"`
+	Outcome string `json:"outcome,omitempty"`
+	// Headline is the completed analysis's answer, from a controller that
+	// states one.
+	Headline      string `json:"headline,omitempty"`
 	TopHypothesis string `json:"top_hypothesis,omitempty"`
 	Confidence    string `json:"confidence,omitempty"`
 	AnalysisID    string `json:"analysis_id,omitempty"`
@@ -245,6 +248,8 @@ func (r *CIRunRootCause) text() string {
 		return ""
 	}
 	switch {
+	case r.Headline != "":
+		return r.Headline
 	case r.Outcome == "supported" && r.TopHypothesis != "":
 		if r.Confidence != "" {
 			return r.TopHypothesis + " (" + r.Confidence + " confidence)"

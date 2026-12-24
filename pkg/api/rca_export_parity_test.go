@@ -33,18 +33,31 @@ var (
 // carry it. A field that is not listed fails the test, so a new one needs a
 // decision here.
 var rcaExportFields = map[string]*rcaExportOmission{
-	"source":           nil,
-	"schema_version":   {append([]string{"pptx"}, rcaDocuments...), "the source line names the analysis by revision and engine"},
-	"analysis_id":      {rcaDocuments, "an identifier for joins, which the tables carry"},
-	"revision":         nil,
-	"completed_at":     nil,
-	"engine":           nil,
-	"outcome":          nil,
-	"summary":          nil,
-	"confidence":       nil,
-	"validity":         nil,
-	"validity_reasons": nil,
-	"acceptance":       nil,
+	"source":                            nil,
+	"schema_version":                    {append([]string{"pptx"}, rcaDocuments...), "the source line names the analysis by revision and engine"},
+	"analysis_id":                       {rcaDocuments, "an identifier for joins, which the tables carry"},
+	"revision":                          nil,
+	"completed_at":                      nil,
+	"engine":                            nil,
+	"outcome":                           nil,
+	"summary":                           nil,
+	"narrative.version":                 {rcaExportFormats, "how the narrative is told; the source names the analysis"},
+	"narrative.template":                {rcaExportFormats, "the outcome says it"},
+	"narrative.headline":                {rcaExportFormats, "the summary, which is the same sentence"},
+	"narrative.claims.kind":             nil,
+	"narrative.claims.text":             nil,
+	"narrative.claims.references":       {rcaExportFormats, "identifiers; the API has them"},
+	"narrative.claims.values.reference": {rcaExportFormats, "as narrative.claims.references"},
+	"narrative.claims.values.field":     {rcaExportFormats, "the claim's text states the value"},
+	"narrative.claims.values.value":     {rcaExportFormats, "the claim's text states it"},
+	"narrative.claims.values.unit":      {rcaExportFormats, "the claim's text states it"},
+	"narrative.claims.values.at":        {rcaExportFormats, "the claim's text states it"},
+	"narrative.claims.values.text":      {rcaExportFormats, "part of the claim's text"},
+	"narrative.claims.hypothesis_id":    {rcaExportFormats, "as narrative.claims.references"},
+	"confidence":                        nil,
+	"validity":                          nil,
+	"validity_reasons":                  nil,
+	"acceptance":                        nil,
 
 	"hypotheses.id":                   {[]string{"html", "pdf", "docx", "light", "pptx", "csv"}, "an identifier; these name a hypothesis by its rank"},
 	"hypotheses.rank":                 nil,
@@ -170,6 +183,10 @@ func rcaMarkedView(t *testing.T) (*ReportRootCause, map[string][]string) {
 		case reflect.Int, reflect.Int64:
 			next++
 			value.SetInt(int64(next))
+			marks[path] = []string{fmt.Sprint(next)}
+		case reflect.Float64:
+			next++
+			value.SetFloat(float64(next))
 			marks[path] = []string{fmt.Sprint(next)}
 		case reflect.Bool:
 			value.SetBool(true)

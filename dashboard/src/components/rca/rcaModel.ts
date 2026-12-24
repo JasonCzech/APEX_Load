@@ -2,6 +2,7 @@ import type { MetricsHistoryPoint, RunArchiveActionStats, RunArchiveErrorPattern
 import type { TimelineOverlay } from '../runReport/timelineOverlays'
 import { formatDateTime, formatTimeOfDay } from '../../utils/dateTime'
 import {
+  RCA_CLAIM_TITLES,
   RCA_CODE_TITLES,
   RCA_COMPARATOR_TEXTS,
   RCA_ERROR_CLASS_TITLES,
@@ -33,6 +34,7 @@ import type {
   RcaEvidenceRef,
   RcaHypothesis,
   RcaLoadLevel,
+  RcaNarrativeClaim,
   RcaBaselineSelection,
   RcaLoadResponse,
   RcaRunChange,
@@ -116,6 +118,15 @@ export const rcaValidityLabel = (verdict: string) => RCA_VALIDITY_TITLES[verdict
 
 // rcaValidityReasonLabel says a run-validity reason code in words.
 export const rcaValidityReasonLabel = (reason: string) => RCA_VALIDITY_REASON_TEXTS[reason] || humanize(reason)
+
+// rcaClaimLabel is the question a claim of the narrative answers.
+export const rcaClaimLabel = (kind: string) => RCA_CLAIM_TITLES[kind] || humanize(kind)
+
+// rcaClaimText is a claim in the server's words, its moments written by
+// formatTime (Go RCANarrativeClaim.textIn).
+export function rcaClaimText(claim: Pick<RcaNarrativeClaim, 'text' | 'values'>, formatTime: (iso: string) => string): string {
+  return (claim.values ?? []).reduce((text, { at, text: written }) => (at && written ? text.split(written).join(formatTime(at)) : text), claim.text)
+}
 
 // rcaRankingSentence says how the supported hypotheses are ordered (engine
 // rankDeeperFirst and rankConsequences, after the sort by confidence).
@@ -705,15 +716,6 @@ export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' |
 // change nor a hypothesis explains.
 export function rcaUnexplainedTargetCount(assessment: Pick<RcaAssessment, 'state_symptoms' | 'hypotheses'>): number {
   return (assessment.state_symptoms || []).filter(s => s.target.status === 'fail' && !assessment.hypotheses.some(h => h.symptoms.includes(s.target.id))).length
-}
-
-// rcaNothingChanged is what an analysis without a change or a hypothesis says:
-// a run that failed its targets did not go well for want of one.
-export function rcaNothingChanged(assessment: Pick<RcaAssessment, 'state_symptoms' | 'hypotheses' | 'acceptance'>): string {
-  const failed = rcaUnexplainedTargetCount(assessment)
-  if (failed > 0) return `The run failed ${failed === 1 ? 'a target' : `${failed} targets`}, but nothing changed beyond its own spread: ${failed === 1 ? 'it' : 'they'} held throughout, drifted too slowly to detect, or could not be judged over time.`
-  if (assessment.acceptance?.status === 'breached') return 'The run breached its acceptance criteria, but nothing changed beyond its own spread, so no signature has a symptom to explain.'
-  return 'Nothing changed beyond its own spread, and no signature explains a symptom.'
 }
 
 // rcaHypothesisPath names the nodes from a symptom to a hypothesis's

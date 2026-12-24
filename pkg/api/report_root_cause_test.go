@@ -62,7 +62,7 @@ func TestReportRootCauseFromV2(t *testing.T) {
 	view := reportRootCauseFromV2(reportRootCauseTestAssessment(), nil)
 	top := view.Hypotheses[0]
 	if view.Source != reportRootCauseV2 || view.AnalysisID != "rca-1" || view.Revision != 2 || view.Acceptance != rca.AcceptanceBreached ||
-		view.Summary != "Resource pressure is the leading hypothesis for Checkout · p95 latency (medium confidence)." {
+		view.Summary != "Checkout · p95 latency rose by 300 ms, consistent with resource pressure (medium confidence)." {
 		t.Fatalf("%+v", view)
 	}
 	if top.Title != "Resource pressure" || top.Explains[0] != "Checkout · p95 latency" ||
@@ -470,7 +470,7 @@ func chainedAssessment() *rca.Assessment {
 func TestReportRootCauseTellsWhatFollowsFromWhat(t *testing.T) {
 	view := reportRootCauseFromV2(chainedAssessment(), nil)
 	wait, pool, gc := rcaSignatureTitle("database_wait"), rcaSignatureTitle("pool_exhaustion"), rcaSignatureTitle("garbage_collection")
-	if !strings.HasSuffix(view.Summary, "It can account for what follows from it: "+pool+".") || !slices.Equal(view.Faults, []string{"#1 " + wait + ", with #2 " + pool, "#3 " + gc}) ||
+	if !strings.HasSuffix(view.Narrative.Claims[0].Text, "It can account for what follows from it: "+strings.ToLower(pool)+".") || !slices.Equal(view.Faults, []string{"#1 " + wait + ", with #2 " + pool, "#3 " + gc}) ||
 		len(view.Unexplained) != 1 || !strings.Contains(view.Unexplained[0], "Search") {
 		t.Fatalf("%q %q %q", view.Summary, view.Faults, view.Unexplained)
 	}

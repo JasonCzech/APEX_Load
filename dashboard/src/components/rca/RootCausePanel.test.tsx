@@ -295,7 +295,21 @@ describe('RootCausePanel', () => {
 
   it('says how the hypotheses are ordered, where a deeper cause or a consequence breaks the order by confidence', async () => {
     await render(model(rcaTestResponse()))
-    expect(container.querySelector('.rca-explanation')!.textContent).toBe('2 hypotheses are listed, the highest confidence first, except that a cause comes before the dependency it lies behind, and what follows from a cause directly after it. Each says what would disprove it.')
+    expect(container.querySelector('.rca-ranking')!.textContent).toBe('2 hypotheses are listed, the highest confidence first, except that a cause comes before the dependency it lies behind, and what follows from a cause directly after it. Each says what would disprove it.')
+  })
+
+  it('tells the analysis in the server\'s words, with its times in the page\'s zone', async () => {
+    const response = rcaTestResponse()
+    await render(model(response))
+    const { narrative } = response.view!
+    expect(container.querySelector('.rca-explanation')!.textContent).toBe(narrative!.headline)
+    const claims = Array.from(container.querySelectorAll('.rca-narrative > div')).map(row => [row.querySelector('dt')!.textContent, row.querySelector('dd')!.textContent])
+    expect(claims.map(([label]) => label)).toEqual(['What happened', 'When', 'How much', 'What is missing'])
+    expect(claims[0][1]).toBe(narrative!.claims[0].text)
+    expect(claims[1][1]).toBe(`Checkout · p95 latency began to change at ${formatRcaTime('2026-10-05T12:03:20Z')} ± 10 s and had not recovered when its load level ended at ${formatRcaTime('2026-10-05T12:06:00Z')}.`)
+    // Without the controller's words the panel makes none of its own.
+    await render(model(rcaTestResponse({ view: undefined })))
+    expect(container.querySelector('.rca-explanation')).toBeNull()
   })
 
   it('cancels the pending analysis it shows, for editors only', async () => {
@@ -391,7 +405,7 @@ describe('RootCausePanel', () => {
     expect(onRouteChange).toHaveBeenLastCalledWith({ analysis: 'rca-1', rev: '2', hypothesis: undefined, window: '2026-10-05T12:03:10.000Z~2026-10-05T12:06:00.000Z' })
     // A run whose hypotheses none support still shows what moved.
     await render(model(rcaTestResponse({ assessment: { ...rcaTestResponse().assessment!, outcome: 'no_supported_hypothesis', hypotheses: [] } })))
-    expect(container.textContent).toContain('2 series changed, but no signature explains the symptoms')
+    expect(container.querySelector('.rca-ranking')).toBeNull()
     expect(container.querySelector('[aria-label="Largest changes"]')).not.toBeNull()
     // With a hypothesis open its own drill-down replaces the overview.
     await render(model(rcaTestResponse()), { analysis: 'rca-1', hypothesis: 'hypothesis-cpu' })

@@ -25,7 +25,7 @@ import {
   rcaUnexplainedLabels,
   rcaHypothesisWindow,
   rcaLoadSteps,
-  rcaNothingChanged,
+  rcaClaimText,
   rcaPhaseMarkers,
   rcaSeriesInWords,
   rcaSeriesLabel,
@@ -42,7 +42,7 @@ import {
   rcaValidityConcerns,
 } from './rcaModel'
 import { rcaHypothesisNoteDraft, rcaHypothesisSentence } from './rcaActions'
-import { rcaTestAssessment, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
+import { rcaTestAssessment, rcaTestNarrative, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
 
 describe('rcaModel', () => {
   it('gathers breached targets, failures first, with or without a change', () => {
@@ -54,8 +54,13 @@ describe('rcaModel', () => {
     expect(found.map(t => t.text)).toEqual(['shop / Search within 200 ms: met by ≥ 90%', 'Checkout: p95 duration ms ≤ 500 ms, observed 1234.57 ms'])
     expect(found[0].findings).toEqual(['No change found at any one steady load: it held throughout, was breached only while the load changed, or drifted too slowly to detect'])
     expect(found[1].findings[0]).toBe('Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05T12:03:20Z')
-    expect(rcaNothingChanged(a)).toContain('The run failed a target')
     expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
+  })
+
+  it('writes the moments of a claim in the page\'s zone and changes no other word', () => {
+    const [what, when] = rcaTestNarrative.claims
+    expect(rcaClaimText(what, () => 'never')).toBe(what.text)
+    expect(rcaClaimText(when, iso => `<${iso}>`)).toBe('Checkout · p95 latency began to change at <2026-10-05T12:03:20Z> ± 10 s and had not recovered when its load level ended at <2026-10-05T12:06:00Z>.')
   })
 
   it('names the devices that missed a target most', () => {

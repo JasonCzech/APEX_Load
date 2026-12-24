@@ -261,7 +261,7 @@ func checkOwnSymptoms(a *rca.Assessment, want rcafixture.ExpectedSignature) erro
 				problems = append(problems, fmt.Errorf("%s on %s claims %s with %s confidence", want.Signature, want.TargetEntity, x.Series, h.Confidence))
 			}
 		}
-		if summary := reportRootCauseFromV2(a, nil).Summary; h.Rank == 1 && !strings.Contains(summary, "for "+own+" · ") {
+		if summary := reportRootCauseFromV2(a, nil).Summary; h.Rank == 1 && !strings.HasPrefix(summary, own+" · ") {
 			problems = append(problems, fmt.Errorf("the summary names another symptom: %s", summary))
 		}
 	}

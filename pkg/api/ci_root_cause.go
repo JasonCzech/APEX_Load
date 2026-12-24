@@ -10,8 +10,10 @@ import (
 // hypothesis, with the dashboard route that opens it.
 type ciRunRootCause struct {
 	// State is none, queued, running, completed, failed or cancelled.
-	State         string `json:"state"`
-	Outcome       string `json:"outcome,omitempty"`
+	State   string `json:"state"`
+	Outcome string `json:"outcome,omitempty"`
+	// Headline is the completed analysis's answer, as every report states it.
+	Headline      string `json:"headline,omitempty"`
 	TopHypothesis string `json:"top_hypothesis,omitempty"`
 	Confidence    string `json:"confidence,omitempty"`
 	AnalysisID    string `json:"analysis_id,omitempty"`
@@ -20,6 +22,9 @@ type ciRunRootCause struct {
 	// analysis not yet queued is still expected.
 	AutoAnalyze bool `json:"auto_analyze,omitempty"`
 }
+
+// ciRootCauseHeadlineMaxBytes bounds the headline in a CI response and a Check.
+const ciRootCauseHeadlineMaxBytes = 1024
 
 // ciRunRootCause summarizes a terminal CI run's root cause, or nil when the
 // project does not present root cause.
@@ -31,7 +36,8 @@ func (s *Server) ciRunRootCause(ctx context.Context, test *ManagedTest) *ciRunRo
 	if summary == nil || summary.State == rcaSummaryNotEnabled {
 		return nil
 	}
-	out := &ciRunRootCause{State: summary.State, Outcome: summary.Outcome, AnalysisID: summary.AnalysisID, AutoAnalyze: summary.AutoAnalyze}
+	out := &ciRunRootCause{State: summary.State, Outcome: summary.Outcome, AnalysisID: summary.AnalysisID, AutoAnalyze: summary.AutoAnalyze,
+		Headline: sanitizeCIExternalText(summary.Headline, ciRootCauseHeadlineMaxBytes)}
 	hypothesis := ""
 	if top := summary.TopHypothesis; top != nil {
 		out.TopHypothesis = sanitizeCIExternalText(top.Title, 256)
@@ -51,6 +57,8 @@ func ciRootCauseText(rootCause *ciRunRootCause) string {
 		return ""
 	}
 	switch {
+	case rootCause.Headline != "":
+		return rootCause.Headline
 	case rootCause.Outcome == "supported" && rootCause.TopHypothesis != "":
 		text := rootCause.TopHypothesis
 		if rootCause.Confidence != "" {

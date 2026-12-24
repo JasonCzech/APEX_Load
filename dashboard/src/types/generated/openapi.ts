@@ -8244,6 +8244,7 @@ export interface operations {
               "archive_changed"?: boolean;
               "auto_analyze"?: boolean;
               "completed_at"?: (string) | null;
+              "headline"?: string;
               "hypothesis_count"?: number;
               "latest"?: ({
                 "analysis_id"?: string;
@@ -8371,6 +8372,12 @@ export interface operations {
               }>;
               "limitations"?: Array<string>;
               "load_response"?: Array<string>;
+              "narrative"?: ({
+                "claims"?: Array<Record<string, unknown>>;
+                "headline"?: string;
+                "template"?: string;
+                "version"?: string;
+              }) | null;
               "next_actions"?: Array<string>;
               "notes"?: Array<string>;
               "outcome"?: string;
@@ -12860,6 +12867,7 @@ export interface operations {
               "analysis_id"?: string;
               "auto_analyze"?: boolean;
               "confidence"?: string;
+              "headline"?: string;
               "outcome"?: string;
               "report_url"?: string;
               "state": string;
@@ -37373,6 +37381,126 @@ export interface operations {
               "summary": string;
               "threshold_ms"?: number;
             }>;
+            "view"?: ({
+              "acceptance"?: string;
+              "analysis_id"?: string;
+              "attributions"?: Array<{
+                "change": string;
+                "hypotheses"?: Array<number>;
+                "lines": Array<string>;
+              }>;
+              "baseline_selection"?: string;
+              "browser_baseline"?: ({
+                "anomalies": number;
+                "baseline"?: string;
+                "compared": number;
+                "findings"?: Array<string>;
+                "limitations"?: Array<string>;
+                "qualification"?: Array<string>;
+                "status": string;
+                "summary": string;
+                "unscored": number;
+                "version": string;
+              }) | null;
+              "browser_selection"?: ({
+                "inventory_count": number;
+                "policy"?: string;
+                "reasons"?: Array<string>;
+                "receipt_digest"?: string;
+                "rejected"?: Array<{
+                  "digest"?: string;
+                  "reasons": Array<string>;
+                  "test_id": string;
+                }>;
+                "selected_digest"?: string;
+                "selected_test_id"?: string;
+                "status": string;
+                "summary": string;
+                "version": string;
+              }) | null;
+              "changes"?: Array<string>;
+              "completed_at"?: (string) | null;
+              "confidence"?: string;
+              "considered"?: Array<{
+                "causes": Array<Record<string, unknown>>;
+                "symptom": string;
+              }>;
+              "contributions"?: Array<{
+                "change": string;
+                "hypotheses"?: Array<number>;
+                "steps": Array<string>;
+              }>;
+              "coverage"?: Array<{
+                "detail"?: string;
+                "evidence": string;
+                "sources"?: Array<Record<string, unknown>>;
+                "status": string;
+              }>;
+              "coverage_guidance"?: Array<{
+                "suggestions": Array<string>;
+                "text": string;
+                "title": string;
+              }>;
+              "engine"?: string;
+              "errors"?: Array<{
+                "change": string;
+                "details": Array<string>;
+                "hypotheses"?: Array<number>;
+              }>;
+              "faults"?: Array<string>;
+              "hypotheses": Array<{
+                "added_time"?: string;
+                "chain"?: Array<string>;
+                "competing"?: Array<string>;
+                "confidence"?: string;
+                "consequence"?: boolean;
+                "contradicting"?: Array<string>;
+                "detail"?: string;
+                "evidence"?: Array<string>;
+                "explains"?: Array<string>;
+                "falsification"?: string;
+                "id"?: string;
+                "limitations"?: Array<string>;
+                "onset"?: (string) | null;
+                "onset_uncertainty_ms"?: number;
+                "path"?: Array<string>;
+                "rank": number;
+                "reasons"?: Array<string>;
+                "relation"?: Array<string>;
+                "severity"?: string;
+                "title": string;
+                "window_end"?: (string) | null;
+              }>;
+              "limitations"?: Array<string>;
+              "load_response"?: Array<string>;
+              "narrative"?: ({
+                "claims": Array<{
+                  "hypothesis_id"?: string;
+                  "kind": string;
+                  "references"?: Array<string>;
+                  "text": string;
+                  "values"?: Array<Record<string, unknown>>;
+                }>;
+                "headline": string;
+                "template": string;
+                "version": string;
+              }) | null;
+              "next_actions"?: Array<string>;
+              "notes"?: Array<string>;
+              "outcome": string;
+              "revision"?: number;
+              "schema_version": string;
+              "source": string;
+              "summary": string;
+              "targets"?: Array<{
+                "findings": Array<string>;
+                "status": string;
+                "target": string;
+              }>;
+              "unexplained"?: Array<string>;
+              "validity"?: string;
+              "validity_reasons"?: Array<string>;
+            }) | null;
           };
         };
       };
@@ -45343,6 +45471,7 @@ export interface operations {
               "analysis_id"?: string;
               "auto_analyze"?: boolean;
               "confidence"?: string;
+              "headline"?: string;
               "outcome"?: string;
               "report_url"?: string;
               "state": string;
@@ -87692,6 +87821,7 @@ export interface operations {
               "analysis_id"?: string;
               "auto_analyze"?: boolean;
               "confidence"?: string;
+              "headline"?: string;
               "outcome"?: string;
               "report_url"?: string;
               "state": string;
@@ -97107,6 +97237,126 @@ export interface operations {
               "summary": string;
               "threshold_ms"?: number;
             }>;
+            "view"?: ({
+              "acceptance"?: string;
+              "analysis_id"?: string;
+              "attributions"?: Array<{
+                "change": string;
+                "hypotheses"?: Array<number>;
+                "lines": Array<string>;
+              }>;
+              "baseline_selection"?: string;
+              "browser_baseline"?: ({
+                "anomalies": number;
+                "baseline"?: string;
+                "compared": number;
+                "findings"?: Array<string>;
+                "limitations"?: Array<string>;
+                "qualification"?: Array<string>;
+                "status": string;
+                "summary": string;
+                "unscored": number;
+                "version": string;
+              }) | null;
+              "browser_selection"?: ({
+                "inventory_count": number;
+                "policy"?: string;
+                "reasons"?: Array<string>;
+                "receipt_digest"?: string;
+                "rejected"?: Array<{
+                  "digest"?: string;
+                  "reasons": Array<string>;
+                  "test_id": string;
+                }>;
+                "selected_digest"?: string;
+                "selected_test_id"?: string;
+                "status": string;
+                "summary": string;
+                "version": string;
+              }) | null;
+              "changes"?: Array<string>;
+              "completed_at"?: (string) | null;
+              "confidence"?: string;
+              "considered"?: Array<{
+                "causes": Array<Record<string, unknown>>;
+                "symptom": string;
+              }>;
+              "contributions"?: Array<{
+                "change": string;
+                "hypotheses"?: Array<number>;
+                "steps": Array<string>;
+              }>;
+              "coverage"?: Array<{
+                "detail"?: string;
+                "evidence": string;
+                "sources"?: Array<Record<string, unknown>>;
+                "status": string;
+              }>;
+              "coverage_guidance"?: Array<{
+                "suggestions": Array<string>;
+                "text": string;
+                "title": string;
+              }>;
+              "engine"?: string;
+              "errors"?: Array<{
+                "change": string;
+                "details": Array<string>;
+                "hypotheses"?: Array<number>;
+              }>;
+              "faults"?: Array<string>;
+              "hypotheses": Array<{
+                "added_time"?: string;
+                "chain"?: Array<string>;
+                "competing"?: Array<string>;
+                "confidence"?: string;
+                "consequence"?: boolean;
+                "contradicting"?: Array<string>;
+                "detail"?: string;
+                "evidence"?: Array<string>;
+                "explains"?: Array<string>;
+                "falsification"?: string;
+                "id"?: string;
+                "limitations"?: Array<string>;
+                "onset"?: (string) | null;
+                "onset_uncertainty_ms"?: number;
+                "path"?: Array<string>;
+                "rank": number;
+                "reasons"?: Array<string>;
+                "relation"?: Array<string>;
+                "severity"?: string;
+                "title": string;
+                "window_end"?: (string) | null;
+              }>;
+              "limitations"?: Array<string>;
+              "load_response"?: Array<string>;
+              "narrative"?: ({
+                "claims": Array<{
+                  "hypothesis_id"?: string;
+                  "kind": string;
+                  "references"?: Array<string>;
+                  "text": string;
+                  "values"?: Array<Record<string, unknown>>;
+                }>;
+                "headline": string;
+                "template": string;
+                "version": string;
+              }) | null;
+              "next_actions"?: Array<string>;
+              "notes"?: Array<string>;
+              "outcome": string;
+              "revision"?: number;
+              "schema_version": string;
+              "source": string;
+              "summary": string;
+              "targets"?: Array<{
+                "findings": Array<string>;
+                "status": string;
+                "target": string;
+              }>;
+              "unexplained"?: Array<string>;
+              "validity"?: string;
+              "validity_reasons"?: Array<string>;
+            }) | null;
           };
         };
       };
@@ -97887,6 +98137,126 @@ export interface operations {
               "summary": string;
               "threshold_ms"?: number;
             }>;
+            "view"?: ({
+              "acceptance"?: string;
+              "analysis_id"?: string;
+              "attributions"?: Array<{
+                "change": string;
+                "hypotheses"?: Array<number>;
+                "lines": Array<string>;
+              }>;
+              "baseline_selection"?: string;
+              "browser_baseline"?: ({
+                "anomalies": number;
+                "baseline"?: string;
+                "compared": number;
+                "findings"?: Array<string>;
+                "limitations"?: Array<string>;
+                "qualification"?: Array<string>;
+                "status": string;
+                "summary": string;
+                "unscored": number;
+                "version": string;
+              }) | null;
+              "browser_selection"?: ({
+                "inventory_count": number;
+                "policy"?: string;
+                "reasons"?: Array<string>;
+                "receipt_digest"?: string;
+                "rejected"?: Array<{
+                  "digest"?: string;
+                  "reasons": Array<string>;
+                  "test_id": string;
+                }>;
+                "selected_digest"?: string;
+                "selected_test_id"?: string;
+                "status": string;
+                "summary": string;
+                "version": string;
+              }) | null;
+              "changes"?: Array<string>;
+              "completed_at"?: (string) | null;
+              "confidence"?: string;
+              "considered"?: Array<{
+                "causes": Array<Record<string, unknown>>;
+                "symptom": string;
+              }>;
+              "contributions"?: Array<{
+                "change": string;
+                "hypotheses"?: Array<number>;
+                "steps": Array<string>;
+              }>;
+              "coverage"?: Array<{
+                "detail"?: string;
+                "evidence": string;
+                "sources"?: Array<Record<string, unknown>>;
+                "status": string;
+              }>;
+              "coverage_guidance"?: Array<{
+                "suggestions": Array<string>;
+                "text": string;
+                "title": string;
+              }>;
+              "engine"?: string;
+              "errors"?: Array<{
+                "change": string;
+                "details": Array<string>;
+                "hypotheses"?: Array<number>;
+              }>;
+              "faults"?: Array<string>;
+              "hypotheses": Array<{
+                "added_time"?: string;
+                "chain"?: Array<string>;
+                "competing"?: Array<string>;
+                "confidence"?: string;
+                "consequence"?: boolean;
+                "contradicting"?: Array<string>;
+                "detail"?: string;
+                "evidence"?: Array<string>;
+                "explains"?: Array<string>;
+                "falsification"?: string;
+                "id"?: string;
+                "limitations"?: Array<string>;
+                "onset"?: (string) | null;
+                "onset_uncertainty_ms"?: number;
+                "path"?: Array<string>;
+                "rank": number;
+                "reasons"?: Array<string>;
+                "relation"?: Array<string>;
+                "severity"?: string;
+                "title": string;
+                "window_end"?: (string) | null;
+              }>;
+              "limitations"?: Array<string>;
+              "load_response"?: Array<string>;
+              "narrative"?: ({
+                "claims": Array<{
+                  "hypothesis_id"?: string;
+                  "kind": string;
+                  "references"?: Array<string>;
+                  "text": string;
+                  "values"?: Array<Record<string, unknown>>;
+                }>;
+                "headline": string;
+                "template": string;
+                "version": string;
+              }) | null;
+              "next_actions"?: Array<string>;
+              "notes"?: Array<string>;
+              "outcome": string;
+              "revision"?: number;
+              "schema_version": string;
+              "source": string;
+              "summary": string;
+              "targets"?: Array<{
+                "findings": Array<string>;
+                "status": string;
+                "target": string;
+              }>;
+              "unexplained"?: Array<string>;
+              "validity"?: string;
+              "validity_reasons"?: Array<string>;
+            }) | null;
           };
         };
       };
@@ -115692,6 +116062,7 @@ export interface operations {
               "archive_changed"?: boolean;
               "auto_analyze"?: boolean;
               "completed_at"?: (string) | null;
+              "headline"?: string;
               "hypothesis_count": number;
               "latest"?: ({
                 "analysis_id": string;
@@ -115823,6 +116194,18 @@ export interface operations {
               }>;
               "limitations"?: Array<string>;
               "load_response"?: Array<string>;
+              "narrative"?: ({
+                "claims": Array<{
+                  "hypothesis_id"?: string;
+                  "kind": string;
+                  "references"?: Array<string>;
+                  "text": string;
+                  "values"?: Array<Record<string, unknown>>;
+                }>;
+                "headline": string;
+                "template": string;
+                "version": string;
+              }) | null;
               "next_actions"?: Array<string>;
               "notes"?: Array<string>;
               "outcome": string;

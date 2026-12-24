@@ -2856,7 +2856,7 @@ The details rail on the right holds only the run's reference and ID to copy, the
 Where time goes has one **Events** card whose source switch reads the captured trace exemplars (slowest first, errors first) or all archived events, opening on archived events when the run kept no exemplars; selecting an SLA scoreboard row filters it to that transaction, and the timeline's time window filters both sources.
 
 Where the project presents root cause, the Verdict's root-cause line names the
-leading hypothesis with its confidence; **Investigate root cause** opens it in
+leading hypothesis with its confidence and gives the analysis in one sentence; **Investigate root cause** opens it in
 Where time goes, and **Review changes** opens the run's **Largest changes** when no
 cause is supported. In a baseline comparison, **Analyze root cause against
 this baseline** re-analyzes the run against the one selected baseline.
@@ -2915,7 +2915,12 @@ can also turn these on for a project; the settings page marks those flags.
 **Where you see it.** The run report's Verdict has a **Root cause** cell in Run
 outcome: the run's validity, then the leading hypothesis, "no cause supported"
 with the number of changes, "too little evidence", or the analysis state while
-one is queued or running. Its button opens the leading hypothesis, the run's
+one is queued or running, with the analysis's answer in one sentence below. The
+root-cause panel in **Where time goes** tells the rest in order: what happened, when,
+how much, what is affected, how sure it is, what was ruled out, what to check next
+and what is missing. Exports, notifications and CI checks use the same words.
+"Most likely caused by" is for high confidence only; "consistent with" is medium,
+and "coincided with" is low. The cell's button opens the leading hypothesis, the run's
 largest changes, or the analysis in **Where time goes**. Results rows and the
 dashboard's recent runs show validity and the leading hypothesis; the dashboard
 flags invalid and suspect runs and found causes, and counts invalid and suspect

@@ -115,7 +115,7 @@ All inputs are defined in `action.yml`. In `auth-mode: api-key`, also provide th
 | `report-url` | Human-readable APEX Load report URL. |
 | `telemetry-verdict` | Telemetry acceptance verdict (`pass`, `fail`, or `inconclusive`; empty when no acceptance policy applied). |
 | `validity` | Run validity verdict (`valid`, `suspect`, `invalid`, or `unknown`; empty when unreported). |
-| `root-cause` | Single-line root-cause summary (leading hypothesis, `"no cause supported"`, `"insufficient evidence"`, or analysis state; empty when disabled). |
+| `root-cause` | Single-line root-cause summary (the completed analysis's headline, as every report states it, or the analysis state; empty when disabled). |
 | `check-url` | Controller-owned GitHub Check URL. |
 | `json-path` | Absolute path to the schema-v1 JSON evidence file. |
 | `junit-path` | Absolute path to the JUnit XML evidence file. |

@@ -147,6 +147,18 @@ export const RCA_PROVIDER_TITLES: Readonly<Record<string, string>> = {
   "prometheus": "Prometheus"
 }
 
+/** The question each claim of the narrative answers. */
+export const RCA_CLAIM_TITLES: Readonly<Record<string, string>> = {
+  "affected": "What is affected",
+  "certainty": "How sure",
+  "magnitude": "How much",
+  "missing": "What is missing",
+  "next_check": "What to check next",
+  "ruled_out": "Ruled out",
+  "what": "What happened",
+  "when": "When"
+}
+
 /** What an analysis concluded. */
 export const RCA_OUTCOME_TITLES: Readonly<Record<string, string>> = {
   "insufficient_evidence": "Insufficient evidence",

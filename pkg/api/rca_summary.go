@@ -36,11 +36,13 @@ type ReportRootCauseSummary struct {
 	AutoAnalyze     bool `json:"auto_analyze,omitempty"`
 	// The verdict fields describe the newest completed analysis, which may be
 	// older than a queued, running or failed newest analysis.
-	AnalysisID      string                     `json:"analysis_id,omitempty"`
-	Revision        int64                      `json:"revision,omitempty"`
-	Origin          string                     `json:"origin,omitempty"`
-	Outcome         string                     `json:"outcome,omitempty"`
-	Validity        string                     `json:"validity,omitempty"`
+	AnalysisID string `json:"analysis_id,omitempty"`
+	Revision   int64  `json:"revision,omitempty"`
+	Origin     string `json:"origin,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
+	Validity   string `json:"validity,omitempty"`
+	// Headline is the completed analysis's narrative headline.
+	Headline        string                     `json:"headline,omitempty"`
 	TopHypothesis   *ReportRootCauseHypothesis `json:"top_hypothesis,omitempty"`
 	HypothesisCount int                        `json:"hypothesis_count"`
 	AnomalyCount    int                        `json:"anomaly_count"`
@@ -69,6 +71,7 @@ type ReportRootCauseLatest struct {
 type rcaVerdict struct {
 	Outcome         string
 	Validity        string
+	Headline        string
 	Top             *ReportRootCauseHypothesis
 	HypothesisCount int
 	AnomalyCount    int
@@ -108,7 +111,8 @@ func rcaCompletedVerdict(store storage.RCAStore, analysis *storage.RCAAnalysis) 
 	if payload.Assessment == nil {
 		return nil, false
 	}
-	verdict := &rcaVerdict{Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Top: rcaSummaryTop(payload.Assessment),
+	headline, top := rcaSummaryAnswer(payload.Assessment)
+	verdict := &rcaVerdict{Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Headline: headline, Top: top,
 		HypothesisCount: len(payload.Assessment.Hypotheses), AnomalyCount: rcaChangeCount(payload.Assessment.Anomalies), FailedTargets: len(rcaFailedStates(payload.Assessment))}
 	// Keep only what the archive-changed check reads.
 	verdict.Payload = rcaAnalysisPayload{Inputs: payload.Inputs, ArchiveManifest: payload.ArchiveManifest}
@@ -152,6 +156,7 @@ func (s *Server) rootCauseSummaries(ctx context.Context, project string, testIDs
 			if verdict, ok := rcaCompletedVerdict(store, completed); ok {
 				summary.AnalysisID, summary.Revision, summary.Origin, summary.CompletedAt = completed.ID, completed.Revision, completed.Origin, completed.CompletedAt
 				summary.Outcome, summary.Validity, summary.TopHypothesis = verdict.Outcome, verdict.Validity, verdict.Top
+				summary.Headline = verdict.Headline
 				summary.HypothesisCount, summary.AnomalyCount = verdict.HypothesisCount, verdict.AnomalyCount
 				summary.UnexplainedTargetCount = verdict.FailedTargets
 				summary.ArchiveChanged = s.rcaArchiveChanged(ctx, id, verdict.Payload)
@@ -174,16 +179,13 @@ func (s *Server) attachRootCauseSummary(ctx context.Context, report *RunArchiveR
 	report.RootCauseSummary = s.rootCauseSummaries(ctx, normalizeProjectID(report.Manifest.Provenance.ProjectID), []string{testID})[testID]
 }
 
-// rcaSummaryTop is an assessment's leading hypothesis as the reports name
-// it, or nil when it has none.
-func rcaSummaryTop(a *rca.Assessment) *ReportRootCauseHypothesis {
-	if a == nil {
-		return nil
-	}
+// rcaSummaryAnswer is an assessment's headline and its leading hypothesis as the
+// reports name it, nil when it has none.
+func rcaSummaryAnswer(a *rca.Assessment) (string, *ReportRootCauseHypothesis) {
 	view := reportRootCauseFromV2(a, nil)
 	if len(view.Hypotheses) == 0 {
-		return nil
+		return view.Summary, nil
 	}
 	top := view.Hypotheses[0]
-	return &ReportRootCauseHypothesis{ID: top.ID, Rank: top.Rank, Title: top.Title, Confidence: top.Confidence, Explains: top.Explains}
+	return view.Summary, &ReportRootCauseHypothesis{ID: top.ID, Rank: top.Rank, Title: top.Title, Confidence: top.Confidence, Explains: top.Explains}
 }

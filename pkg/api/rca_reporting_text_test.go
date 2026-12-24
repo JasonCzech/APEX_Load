@@ -362,9 +362,9 @@ func TestRCASummaryNamesTheSymptomItsConfidenceIsFor(t *testing.T) {
 		recorded string
 		want     string
 	}{
-		"recorded":                {[]string{"a", "b"}, "b", " for browse · p95 latency"},
-		"older, with one symptom": {[]string{"a"}, "", " for checkout · p95 latency"},
-		"older, with several":     {[]string{"a", "b"}, "", ""},
+		"recorded":                {[]string{"a", "b"}, "b", "browse · p95 latency changed, "},
+		"older, with one symptom": {[]string{"a"}, "", "checkout · p95 latency changed, "},
+		"older, with several":     {[]string{"a", "b"}, "", "At least one of 2 changes is "},
 	} {
 		a := &rca.Assessment{
 			Outcome:   rca.OutcomeSupported,
@@ -377,7 +377,7 @@ func TestRCASummaryNamesTheSymptomItsConfidenceIsFor(t *testing.T) {
 				{Symptom: "b", Signatures: []rca.SignatureVerdict{{Signature: "resource_pressure", HypothesisID: "h", Score: 1.5}}},
 			},
 		}
-		if got := reportRootCauseFromV2(a, nil).Summary; got != "Resource pressure is the leading hypothesis"+tc.want+" (high confidence)." {
+		if got := reportRootCauseFromV2(a, nil).Summary; got != tc.want+"most likely caused by resource pressure (high confidence)." {
 			t.Errorf("%s: %s", name, got)
 		}
 	}

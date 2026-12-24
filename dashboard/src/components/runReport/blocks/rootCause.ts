@@ -3,7 +3,8 @@ import {
   formatRcaDuration,
   formatRcaEffect,
   rcaAnomalyCountText,
-  rcaChangeCount,
+  rcaClaimLabel,
+  rcaClaimText,
   rcaCollapseLabels,
   rcaConfidenceLabel,
   rcaAddedTimeText,
@@ -14,7 +15,6 @@ import {
   rcaHypothesisRelations,
   rcaUnexplainedLabels,
   rcaErrorDetails,
-  rcaNothingChanged,
   rcaSymptomLabel,
   rcaPathText,
   rcaOriginLabel,
@@ -60,21 +60,6 @@ const SNAPSHOT_TONE: Record<RcaTone, SnapshotFact['tone']> = { success: 'good', 
 export function presentedAssessment(ctx: Pick<BlockContext, 'rootCause'>): RcaAssessment | undefined {
   const response = ctx.rootCause?.response
   return response?.presented ? response.assessment : undefined
-}
-
-/** The panel's line under the outcome: how to read it. */
-function explanation(assessment: RcaAssessment): string {
-  const changes = rcaChangeCount(assessment)
-  switch (assessment.outcome) {
-    case 'supported':
-      return rcaRankingSentence(assessment.hypotheses.length)
-    case 'no_supported_hypothesis':
-      return changes > 0
-        ? `${changes === 1 ? 'One series' : `${changes.toLocaleString('en-US')} series`} changed, but no signature explains the symptoms.`
-        : rcaNothingChanged(assessment)
-    default:
-      return 'Too few series were measured to judge a cause.'
-  }
 }
 
 /** The hypothesis's earliest symptom onset (its earliest cause's when no symptom is left in the assessment), with its uncertainty. A breached target without a change has none (Go setSpan). */
@@ -131,7 +116,14 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     snapshotFact('Series judged', detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'),
     snapshotFact('Anomalies', rcaAnomalyCountText(assessment)),
   ]
-  const notes = [explanation(assessment), ...assessment.validity.reasons.map(rcaValidityReasonLabel)]
+  // The analysis in the server's words, as the panel and the exports have it.
+  const narrative = response?.view?.narrative
+  const told = snapshotTable(
+    [{ label: 'Question' }, { label: 'Answer' }],
+    (narrative?.claims ?? []).map(claim => [rcaClaimLabel(claim.kind), rcaClaimText(claim, rcaTime)]),
+    { caption: 'What the analysis found' },
+  )
+  const notes = [...(narrative ? [narrative.headline] : []), ...(assessment.hypotheses.length ? [rcaRankingSentence(assessment.hypotheses.length)] : []), ...assessment.validity.reasons.map(rcaValidityReasonLabel)]
   const unfiltered = unfilteredNote(ctx, 'the root-cause analysis')
   if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
@@ -209,10 +201,13 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
   const gaps = assessment.coverage.filter(item => item.status !== 'complete' && item.status !== 'not_used')
   if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
+  const tables = [hypotheses.table, told.table, targets.table, loads.table, changes.table, contributions.table, attributions.table, failures.table, anomalies.table].filter(table => table !== undefined)
+  const dropped = tables.slice(REPORT_LIMITS.tablesPerBlock)
+  if (dropped.length) notes.push(`On the page only: ${dropped.map(table => (table.caption || '').toLowerCase()).join('; ')}, left out.`)
   return finishSnapshot({
     scope: `Whole run · ${rcaOriginLabel(response?.origin).toLowerCase()} analysis, revision ${response?.revision ?? assessment.revision}${response?.completed_at ? ` · ${rcaTime(response.completed_at)}` : ''}`,
     facts,
-    tables: [hypotheses.table, targets.table, loads.table, changes.table, contributions.table, attributions.table, failures.table, anomalies.table],
+    tables,
     notes,
   })
 }

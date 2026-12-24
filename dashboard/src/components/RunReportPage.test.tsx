@@ -822,7 +822,7 @@ describe('RunReportPage', () => {
     mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse())
     await act(async () => root.render(<RunReportPage testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     // The Summary states the root cause once, in the outcome cell.
-    expect(container.textContent).not.toContain('Root cause: Resource pressure is the leading hypothesis')
+    expect(container.textContent).not.toContain('Root cause: Checkout · p95 latency rose by 300 ms')
     const outcome = mocks.outcomeProps as { rootCauseSummary?: { top_hypothesis?: { id: string } }; onRootCause?: (action: string) => void }
     expect(outcome.rootCauseSummary?.top_hypothesis?.id).toBe('hypothesis-cpu')
     await act(async () => outcome.onRootCause?.('investigate'))

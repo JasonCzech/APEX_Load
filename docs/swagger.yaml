@@ -22638,6 +22638,8 @@ paths:
                           type: string
                           format: date-time
                           nullable: true
+                        headline:
+                          type: string
                         hypothesis_count:
                           type: integer
                           format: int64
@@ -23002,6 +23004,22 @@ paths:
                           type: array
                           items:
                             type: string
+                        narrative:
+                          type: object
+                          properties:
+                            claims:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: RCANarrativeClaim'
+                                additionalProperties: true
+                            headline:
+                              type: string
+                            template:
+                              type: string
+                            version:
+                              type: string
+                          nullable: true
                         next_actions:
                           type: array
                           items:
@@ -66719,6 +66737,8 @@ paths:
                         type: boolean
                       confidence:
                         type: string
+                      headline:
+                        type: string
                       outcome:
                         type: string
                       report_url:
@@ -67773,6 +67793,8 @@ paths:
                         type: boolean
                       confidence:
                         type: string
+                      headline:
+                        type: string
                       outcome:
                         type: string
                       report_url:
@@ -68797,6 +68819,8 @@ paths:
                       auto_analyze:
                         type: boolean
                       confidence:
+                        type: string
+                      headline:
                         type: string
                       outcome:
                         type: string
@@ -586926,6 +586950,8 @@ paths:
                         type: string
                         format: date-time
                         nullable: true
+                      headline:
+                        type: string
                       hypothesis_count:
                         type: integer
                         format: int64
@@ -587347,6 +587373,45 @@ paths:
                         type: array
                         items:
                           type: string
+                      narrative:
+                        type: object
+                        properties:
+                          claims:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                hypothesis_id:
+                                  type: string
+                                kind:
+                                  type: string
+                                references:
+                                  type: array
+                                  items:
+                                    type: string
+                                text:
+                                  type: string
+                                values:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: RCANarrativeValue'
+                                    additionalProperties: true
+                              required:
+                                - kind
+                                - text
+                          headline:
+                            type: string
+                          template:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - claims
+                          - headline
+                          - template
+                          - version
+                        nullable: true
                       next_actions:
                         type: array
                         items:
@@ -592478,6 +592543,399 @@ paths:
                         - criterion
                         - status
                         - summary
+                  view:
+                    type: object
+                    properties:
+                      acceptance:
+                        type: string
+                      analysis_id:
+                        type: string
+                      attributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                            lines:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - change
+                            - lines
+                      baseline_selection:
+                        type: string
+                      browser_baseline:
+                        type: object
+                        properties:
+                          anomalies:
+                            type: integer
+                            format: int64
+                          baseline:
+                            type: string
+                          compared:
+                            type: integer
+                            format: int64
+                          findings:
+                            type: array
+                            items:
+                              type: string
+                          limitations:
+                            type: array
+                            items:
+                              type: string
+                          qualification:
+                            type: array
+                            items:
+                              type: string
+                          status:
+                            type: string
+                          summary:
+                            type: string
+                          unscored:
+                            type: integer
+                            format: int64
+                          version:
+                            type: string
+                        required:
+                          - anomalies
+                          - compared
+                          - status
+                          - summary
+                          - unscored
+                          - version
+                        nullable: true
+                      browser_selection:
+                        type: object
+                        properties:
+                          inventory_count:
+                            type: integer
+                            format: int64
+                          policy:
+                            type: string
+                          reasons:
+                            type: array
+                            items:
+                              type: string
+                          receipt_digest:
+                            type: string
+                          rejected:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - reasons
+                                - test_id
+                          selected_digest:
+                            type: string
+                          selected_test_id:
+                            type: string
+                          status:
+                            type: string
+                          summary:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - inventory_count
+                          - status
+                          - summary
+                          - version
+                        nullable: true
+                      changes:
+                        type: array
+                        items:
+                          type: string
+                      completed_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      confidence:
+                        type: string
+                      considered:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            causes:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            symptom:
+                              type: string
+                          required:
+                            - causes
+                            - symptom
+                      contributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                            steps:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - change
+                            - steps
+                      coverage:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            detail:
+                              type: string
+                            evidence:
+                              type: string
+                            sources:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            status:
+                              type: string
+                          required:
+                            - evidence
+                            - status
+                      coverage_guidance:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            suggestions:
+                              type: array
+                              items:
+                                type: string
+                            text:
+                              type: string
+                            title:
+                              type: string
+                          required:
+                            - suggestions
+                            - text
+                            - title
+                      engine:
+                        type: string
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            details:
+                              type: array
+                              items:
+                                type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                          required:
+                            - change
+                            - details
+                      faults:
+                        type: array
+                        items:
+                          type: string
+                      hypotheses:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            added_time:
+                              type: string
+                            chain:
+                              type: array
+                              items:
+                                type: string
+                            competing:
+                              type: array
+                              items:
+                                type: string
+                            confidence:
+                              type: string
+                            consequence:
+                              type: boolean
+                            contradicting:
+                              type: array
+                              items:
+                                type: string
+                            detail:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: string
+                            explains:
+                              type: array
+                              items:
+                                type: string
+                            falsification:
+                              type: string
+                            id:
+                              type: string
+                            limitations:
+                              type: array
+                              items:
+                                type: string
+                            onset:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            onset_uncertainty_ms:
+                              type: integer
+                              format: int64
+                            path:
+                              type: array
+                              items:
+                                type: string
+                            rank:
+                              type: integer
+                              format: int64
+                            reasons:
+                              type: array
+                              items:
+                                type: string
+                            relation:
+                              type: array
+                              items:
+                                type: string
+                            severity:
+                              type: string
+                            title:
+                              type: string
+                            window_end:
+                              type: string
+                              format: date-time
+                              nullable: true
+                          required:
+                            - rank
+                            - title
+                      limitations:
+                        type: array
+                        items:
+                          type: string
+                      load_response:
+                        type: array
+                        items:
+                          type: string
+                      narrative:
+                        type: object
+                        properties:
+                          claims:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                hypothesis_id:
+                                  type: string
+                                kind:
+                                  type: string
+                                references:
+                                  type: array
+                                  items:
+                                    type: string
+                                text:
+                                  type: string
+                                values:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: RCANarrativeValue'
+                                    additionalProperties: true
+                              required:
+                                - kind
+                                - text
+                          headline:
+                            type: string
+                          template:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - claims
+                          - headline
+                          - template
+                          - version
+                        nullable: true
+                      next_actions:
+                        type: array
+                        items:
+                          type: string
+                      notes:
+                        type: array
+                        items:
+                          type: string
+                      outcome:
+                        type: string
+                      revision:
+                        type: integer
+                        format: int64
+                      schema_version:
+                        type: string
+                      source:
+                        type: string
+                      summary:
+                        type: string
+                      targets:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            findings:
+                              type: array
+                              items:
+                                type: string
+                            status:
+                              type: string
+                            target:
+                              type: string
+                          required:
+                            - findings
+                            - status
+                            - target
+                      unexplained:
+                        type: array
+                        items:
+                          type: string
+                      validity:
+                        type: string
+                      validity_reasons:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                      - hypotheses
+                      - outcome
+                      - schema_version
+                      - source
+                      - summary
+                    nullable: true
                 required:
                   - analysis_enabled
                   - presented
@@ -597006,6 +597464,399 @@ paths:
                         - criterion
                         - status
                         - summary
+                  view:
+                    type: object
+                    properties:
+                      acceptance:
+                        type: string
+                      analysis_id:
+                        type: string
+                      attributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                            lines:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - change
+                            - lines
+                      baseline_selection:
+                        type: string
+                      browser_baseline:
+                        type: object
+                        properties:
+                          anomalies:
+                            type: integer
+                            format: int64
+                          baseline:
+                            type: string
+                          compared:
+                            type: integer
+                            format: int64
+                          findings:
+                            type: array
+                            items:
+                              type: string
+                          limitations:
+                            type: array
+                            items:
+                              type: string
+                          qualification:
+                            type: array
+                            items:
+                              type: string
+                          status:
+                            type: string
+                          summary:
+                            type: string
+                          unscored:
+                            type: integer
+                            format: int64
+                          version:
+                            type: string
+                        required:
+                          - anomalies
+                          - compared
+                          - status
+                          - summary
+                          - unscored
+                          - version
+                        nullable: true
+                      browser_selection:
+                        type: object
+                        properties:
+                          inventory_count:
+                            type: integer
+                            format: int64
+                          policy:
+                            type: string
+                          reasons:
+                            type: array
+                            items:
+                              type: string
+                          receipt_digest:
+                            type: string
+                          rejected:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - reasons
+                                - test_id
+                          selected_digest:
+                            type: string
+                          selected_test_id:
+                            type: string
+                          status:
+                            type: string
+                          summary:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - inventory_count
+                          - status
+                          - summary
+                          - version
+                        nullable: true
+                      changes:
+                        type: array
+                        items:
+                          type: string
+                      completed_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      confidence:
+                        type: string
+                      considered:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            causes:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            symptom:
+                              type: string
+                          required:
+                            - causes
+                            - symptom
+                      contributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                            steps:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - change
+                            - steps
+                      coverage:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            detail:
+                              type: string
+                            evidence:
+                              type: string
+                            sources:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            status:
+                              type: string
+                          required:
+                            - evidence
+                            - status
+                      coverage_guidance:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            suggestions:
+                              type: array
+                              items:
+                                type: string
+                            text:
+                              type: string
+                            title:
+                              type: string
+                          required:
+                            - suggestions
+                            - text
+                            - title
+                      engine:
+                        type: string
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            details:
+                              type: array
+                              items:
+                                type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                          required:
+                            - change
+                            - details
+                      faults:
+                        type: array
+                        items:
+                          type: string
+                      hypotheses:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            added_time:
+                              type: string
+                            chain:
+                              type: array
+                              items:
+                                type: string
+                            competing:
+                              type: array
+                              items:
+                                type: string
+                            confidence:
+                              type: string
+                            consequence:
+                              type: boolean
+                            contradicting:
+                              type: array
+                              items:
+                                type: string
+                            detail:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: string
+                            explains:
+                              type: array
+                              items:
+                                type: string
+                            falsification:
+                              type: string
+                            id:
+                              type: string
+                            limitations:
+                              type: array
+                              items:
+                                type: string
+                            onset:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            onset_uncertainty_ms:
+                              type: integer
+                              format: int64
+                            path:
+                              type: array
+                              items:
+                                type: string
+                            rank:
+                              type: integer
+                              format: int64
+                            reasons:
+                              type: array
+                              items:
+                                type: string
+                            relation:
+                              type: array
+                              items:
+                                type: string
+                            severity:
+                              type: string
+                            title:
+                              type: string
+                            window_end:
+                              type: string
+                              format: date-time
+                              nullable: true
+                          required:
+                            - rank
+                            - title
+                      limitations:
+                        type: array
+                        items:
+                          type: string
+                      load_response:
+                        type: array
+                        items:
+                          type: string
+                      narrative:
+                        type: object
+                        properties:
+                          claims:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                hypothesis_id:
+                                  type: string
+                                kind:
+                                  type: string
+                                references:
+                                  type: array
+                                  items:
+                                    type: string
+                                text:
+                                  type: string
+                                values:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: RCANarrativeValue'
+                                    additionalProperties: true
+                              required:
+                                - kind
+                                - text
+                          headline:
+                            type: string
+                          template:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - claims
+                          - headline
+                          - template
+                          - version
+                        nullable: true
+                      next_actions:
+                        type: array
+                        items:
+                          type: string
+                      notes:
+                        type: array
+                        items:
+                          type: string
+                      outcome:
+                        type: string
+                      revision:
+                        type: integer
+                        format: int64
+                      schema_version:
+                        type: string
+                      source:
+                        type: string
+                      summary:
+                        type: string
+                      targets:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            findings:
+                              type: array
+                              items:
+                                type: string
+                            status:
+                              type: string
+                            target:
+                              type: string
+                          required:
+                            - findings
+                            - status
+                            - target
+                      unexplained:
+                        type: array
+                        items:
+                          type: string
+                      validity:
+                        type: string
+                      validity_reasons:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                      - hypotheses
+                      - outcome
+                      - schema_version
+                      - source
+                      - summary
+                    nullable: true
                 required:
                   - analysis_enabled
                   - presented
@@ -599921,6 +600772,399 @@ paths:
                         - criterion
                         - status
                         - summary
+                  view:
+                    type: object
+                    properties:
+                      acceptance:
+                        type: string
+                      analysis_id:
+                        type: string
+                      attributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                            lines:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - change
+                            - lines
+                      baseline_selection:
+                        type: string
+                      browser_baseline:
+                        type: object
+                        properties:
+                          anomalies:
+                            type: integer
+                            format: int64
+                          baseline:
+                            type: string
+                          compared:
+                            type: integer
+                            format: int64
+                          findings:
+                            type: array
+                            items:
+                              type: string
+                          limitations:
+                            type: array
+                            items:
+                              type: string
+                          qualification:
+                            type: array
+                            items:
+                              type: string
+                          status:
+                            type: string
+                          summary:
+                            type: string
+                          unscored:
+                            type: integer
+                            format: int64
+                          version:
+                            type: string
+                        required:
+                          - anomalies
+                          - compared
+                          - status
+                          - summary
+                          - unscored
+                          - version
+                        nullable: true
+                      browser_selection:
+                        type: object
+                        properties:
+                          inventory_count:
+                            type: integer
+                            format: int64
+                          policy:
+                            type: string
+                          reasons:
+                            type: array
+                            items:
+                              type: string
+                          receipt_digest:
+                            type: string
+                          rejected:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - reasons
+                                - test_id
+                          selected_digest:
+                            type: string
+                          selected_test_id:
+                            type: string
+                          status:
+                            type: string
+                          summary:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - inventory_count
+                          - status
+                          - summary
+                          - version
+                        nullable: true
+                      changes:
+                        type: array
+                        items:
+                          type: string
+                      completed_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      confidence:
+                        type: string
+                      considered:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            causes:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            symptom:
+                              type: string
+                          required:
+                            - causes
+                            - symptom
+                      contributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                            steps:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - change
+                            - steps
+                      coverage:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            detail:
+                              type: string
+                            evidence:
+                              type: string
+                            sources:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            status:
+                              type: string
+                          required:
+                            - evidence
+                            - status
+                      coverage_guidance:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            suggestions:
+                              type: array
+                              items:
+                                type: string
+                            text:
+                              type: string
+                            title:
+                              type: string
+                          required:
+                            - suggestions
+                            - text
+                            - title
+                      engine:
+                        type: string
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            details:
+                              type: array
+                              items:
+                                type: string
+                            hypotheses:
+                              type: array
+                              items:
+                                type: integer
+                                format: int64
+                          required:
+                            - change
+                            - details
+                      faults:
+                        type: array
+                        items:
+                          type: string
+                      hypotheses:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            added_time:
+                              type: string
+                            chain:
+                              type: array
+                              items:
+                                type: string
+                            competing:
+                              type: array
+                              items:
+                                type: string
+                            confidence:
+                              type: string
+                            consequence:
+                              type: boolean
+                            contradicting:
+                              type: array
+                              items:
+                                type: string
+                            detail:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: string
+                            explains:
+                              type: array
+                              items:
+                                type: string
+                            falsification:
+                              type: string
+                            id:
+                              type: string
+                            limitations:
+                              type: array
+                              items:
+                                type: string
+                            onset:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            onset_uncertainty_ms:
+                              type: integer
+                              format: int64
+                            path:
+                              type: array
+                              items:
+                                type: string
+                            rank:
+                              type: integer
+                              format: int64
+                            reasons:
+                              type: array
+                              items:
+                                type: string
+                            relation:
+                              type: array
+                              items:
+                                type: string
+                            severity:
+                              type: string
+                            title:
+                              type: string
+                            window_end:
+                              type: string
+                              format: date-time
+                              nullable: true
+                          required:
+                            - rank
+                            - title
+                      limitations:
+                        type: array
+                        items:
+                          type: string
+                      load_response:
+                        type: array
+                        items:
+                          type: string
+                      narrative:
+                        type: object
+                        properties:
+                          claims:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                hypothesis_id:
+                                  type: string
+                                kind:
+                                  type: string
+                                references:
+                                  type: array
+                                  items:
+                                    type: string
+                                text:
+                                  type: string
+                                values:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: RCANarrativeValue'
+                                    additionalProperties: true
+                              required:
+                                - kind
+                                - text
+                          headline:
+                            type: string
+                          template:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - claims
+                          - headline
+                          - template
+                          - version
+                        nullable: true
+                      next_actions:
+                        type: array
+                        items:
+                          type: string
+                      notes:
+                        type: array
+                        items:
+                          type: string
+                      outcome:
+                        type: string
+                      revision:
+                        type: integer
+                        format: int64
+                      schema_version:
+                        type: string
+                      source:
+                        type: string
+                      summary:
+                        type: string
+                      targets:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            findings:
+                              type: array
+                              items:
+                                type: string
+                            status:
+                              type: string
+                            target:
+                              type: string
+                          required:
+                            - findings
+                            - status
+                            - target
+                      unexplained:
+                        type: array
+                        items:
+                          type: string
+                      validity:
+                        type: string
+                      validity_reasons:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                      - hypotheses
+                      - outcome
+                      - schema_version
+                      - source
+                      - summary
+                    nullable: true
                 required:
                   - analysis_enabled
                   - presented

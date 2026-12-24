@@ -1,4 +1,4 @@
-import type { RcaAnalysisResponse, RcaAssessment, RcaMappingCandidates, ReportRootCause, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAnalysisResponse, RcaAssessment, RcaMappingCandidates, RcaNarrative, ReportRootCause, ReportRootCauseSummary } from '../../types/rca'
 
 // The titles the server sends for the series the tests use.
 export const rcaTestSeriesTitles: Record<string, string> = {
@@ -85,8 +85,24 @@ export function rcaTestAssessment(): RcaAssessment {
 export function rcaTestResponse(overrides: Partial<RcaAnalysisResponse> = {}): RcaAnalysisResponse {
   return {
     analysis_id: 'rca-1', revision: 2, state: 'completed', created_at: '2026-10-05T12:10:00Z', completed_at: '2026-10-05T12:10:05Z',
-    presented: true, series_titles: rcaTestSeriesTitles, assessment: rcaTestAssessment(), ...overrides,
+    presented: true, series_titles: rcaTestSeriesTitles, assessment: rcaTestAssessment(), view: rcaTestReportView(), ...overrides,
   }
+}
+
+// rcaTestNarrative is the assessment above as the controller's newRCANarrative
+// tells it.
+export const rcaTestNarrative: RcaNarrative = {
+  version: 'rca_narrative.v1', template: 'supported',
+  headline: 'Checkout · p95 latency rose by 300 ms, consistent with resource pressure (medium confidence).',
+  claims: [
+    { kind: 'what', text: 'Resource pressure is the leading hypothesis: builtin:service.cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency.', references: ['hypothesis-cpu', 'anomaly-sym', 'anomaly-cpu'], hypothesis_id: 'hypothesis-cpu' },
+    { kind: 'when', text: 'Checkout · p95 latency began to change at Oct 5, 2026, 12:03:20 PM UTC ± 10 s and had not recovered when its load level ended at Oct 5, 2026, 12:06:00 PM UTC.', references: ['anomaly-sym'], hypothesis_id: 'hypothesis-cpu', values: [
+      { reference: 'anomaly-sym', field: 'onset', at: '2026-10-05T12:03:20Z', text: 'Oct 5, 2026, 12:03:20 PM UTC' },
+      { reference: 'anomaly-sym', field: 'end', at: '2026-10-05T12:06:00Z', text: 'Oct 5, 2026, 12:06:00 PM UTC' },
+    ] },
+    { kind: 'magnitude', text: 'Checkout · p95 latency rose by 300 ms against earlier intervals at the same load.', references: ['anomaly-sym'], hypothesis_id: 'hypothesis-cpu', values: [{ reference: 'anomaly-sym', field: 'effect', value: 300, unit: 'ms' }] },
+    { kind: 'missing', text: 'Causes that could not be judged: database wait.', references: ['anomaly-sym'] },
+  ],
 }
 
 // rcaTestReportView is the report's root-cause model for the assessment
@@ -94,7 +110,7 @@ export function rcaTestResponse(overrides: Partial<RcaAnalysisResponse> = {}): R
 export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): ReportRootCause {
   return {
     source: 'v2', schema_version: 'apexload.root_cause.v2', analysis_id: 'rca-1', revision: 2, engine: 'apexload.rca.engine.v2+test',
-    outcome: 'supported', summary: 'Resource pressure is the leading hypothesis for Checkout · p95 latency (medium confidence).',
+    outcome: 'supported', summary: rcaTestNarrative.headline, narrative: rcaTestNarrative,
     validity: 'unknown', validity_reasons: ['generator_stats_missing'], acceptance: 'breached',
     hypotheses: [
       { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', explains: ['Checkout · p95 latency'],
@@ -112,7 +128,7 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
 // above, as the controller's rootCauseSummaries builds it.
 export function rcaTestSummary(overrides: Partial<ReportRootCauseSummary> = {}): ReportRootCauseSummary {
   return {
-    state: 'completed', presented: true, analysis_enabled: true, analysis_id: 'rca-1', revision: 2, origin: 'automatic', outcome: 'supported', validity: 'unknown',
+    state: 'completed', presented: true, analysis_enabled: true, analysis_id: 'rca-1', revision: 2, origin: 'automatic', outcome: 'supported', validity: 'unknown', headline: rcaTestNarrative.headline,
     top_hypothesis: { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', explains: ['Checkout · p95 latency'] },
     hypothesis_count: 2, anomaly_count: 2, completed_at: '2026-10-05T12:10:05Z', ...overrides,
   }

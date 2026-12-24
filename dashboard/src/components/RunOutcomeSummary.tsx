@@ -71,6 +71,7 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
         {validity && <dd><span className={`rca-badge rca-badge-${rcaTone(validity)}`}>{rcaValidityLabel(validity)}</span></dd>}
         {/* A role on the dd itself would replace its definition semantics. */}
         {rootCause && <dd>{rootCause.pending ? <span role="status">{rootCause.text}</span> : rootCause.text}</dd>}
+        {rootCause && summary?.outcome && summary.headline && <dd>{summary.headline}</dd>}
         {rootCause && onRootCause && rootCause.action !== 'none' && <dd><button type="button" className="btn btn-sm btn-secondary" onClick={() => onRootCause(rootCause.action)}>{rootCause.actionLabel}</button></dd>}
         <dd className="run-report-muted">Generated from archived evidence.</dd>
       </div>}

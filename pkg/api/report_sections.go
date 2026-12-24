@@ -236,6 +236,11 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	for _, note := range view.Notes {
 		rows = append(rows, [3]string{"", "note", note})
 	}
+	if view.Narrative != nil {
+		for _, claim := range view.Narrative.Claims {
+			rows = append(rows, [3]string{"narrative", claim.Kind, claim.Text})
+		}
+	}
 	for _, h := range hypotheses {
 		key := fmt.Sprintf("hypothesis_%d", h.Rank)
 		rows = append(rows,
