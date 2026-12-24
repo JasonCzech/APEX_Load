@@ -97,11 +97,9 @@ type deviceTrail struct {
 	iteration         int64
 	devices, answered map[string]bool
 	together          int
-	// later are the losses that show another device lost only if no device answers
-	// until the iteration is over, and unsure says that one did since the first loss,
-	// or that the run's stop cut a step short.
-	later  []deviceLoss
-	unsure bool
+	// ended are the rows of this iteration that each ended a session, since the
+	// last failed parallel block.
+	ended []deviceLoss
 }
 
 // deviceLoss is a device a VUser is without, and the last row that showed it.
@@ -109,8 +107,8 @@ type deviceLoss struct {
 	fault     rca.DeviceFault
 	iteration int64
 	from, to  time.Time
-	// device is what the rows of that iteration named, and ended says that one
-	// of them ended the device's session.
+	// device is what the last row that named one did, and ended says that this row
+	// ended its session.
 	device string
 	ended  bool
 }
@@ -122,57 +120,55 @@ func (l deviceLoss) overlaps(row deviceLoss) bool {
 	return l.to.Sub(row.from) > time.Millisecond && row.to.Sub(l.from) > time.Millisecond
 }
 
-// differs reports whether two rows of one iteration are of two sessions, by their
-// devices' names or because each ended one. Between iterations sessions are renewed,
-// maybe on another device.
-func (l deviceLoss) differs(row deviceLoss) bool {
-	return l.iteration == row.iteration && (l.device != "" && row.device != "" && l.device != row.device || l.ended && row.ended)
-}
-
 // with is the loss when a row shows it again.
 func (l deviceLoss) with(row deviceLoss) deviceLoss {
 	if l.iteration != row.iteration {
-		l.device, l.ended = "", false
+		l.device = ""
 	}
 	l.iteration, l.from, l.to = row.iteration, row.from, row.to
-	l.device, l.ended = cmp.Or(l.device, row.device), l.ended || row.ended
-	l.fault.Device = cmp.Or(l.fault.Device, row.fault.Device)
+	l.device, l.fault.Device = cmp.Or(row.device, l.device), cmp.Or(row.fault.Device, l.fault.Device)
 	return l
 }
 
 // lose notes a row that failed for want of its device. Rows do not say which of a
-// VUser's sessions they are of, and a parallel block that runs again in an iteration
-// opens new ones. So one rule counts another device as lost: two rows of one
-// iteration are of two sessions, and both were gone at once. Rows that overlap show
-// that by themselves. Rows that only differ show it if no device answered from the
-// first of them to the iteration's end, for a healthy one would have. All else is
-// taken to be one lost device.
+// VUser's sessions they are of, a parallel block that runs again in an iteration
+// opens new ones, and a step that was never run or was cut short leaves no trace of
+// its device. So one rule counts another device as lost: rows that did fail prove
+// that two sessions were gone at once. Either they ran at the same time, or each
+// ended a session within one pass of a parallel block (blockFailed), which opens one
+// for each branch and none again. That rows differ, or that no other device
+// answered, proves nothing: all else is taken to be one lost device.
 func (t *deviceTrail) lose(row deviceLoss) {
-	overlaps := func(l deviceLoss) bool { return l.overlaps(row) }
-	same := func(l deviceLoss) bool { return !l.overlaps(row) && !l.differs(row) }
-	room, together := len(t.open)+len(t.later) < max(t.together, 1), slices.ContainsFunc(t.open, overlaps)
-	of := slices.IndexFunc(t.open, same)
-	if i := slices.IndexFunc(t.later, same); of < 0 && i >= 0 {
-		t.later[i] = t.later[i].with(row)
-		if together {
-			t.begin(t.later[i])
-			t.later = slices.Delete(t.later, i, i+1)
-		}
-		return
+	if row.ended {
+		t.ended = append(t.ended, row)
 	}
-	switch {
-	case of >= 0:
-	case len(t.open) == 0 || room && together:
+	of := slices.IndexFunc(t.open, func(l deviceLoss) bool { return row.device != "" && l.device == row.device && !l.overlaps(row) })
+	if of < 0 {
+		of = slices.IndexFunc(t.open, func(l deviceLoss) bool { return !l.overlaps(row) })
+	}
+	if of < 0 && t.room() {
 		clear(t.answered)
 		t.begin(row)
 		return
-	case room && !t.unsure:
-		t.later = append(t.later, row)
-		return
-	default:
-		of = max(slices.IndexFunc(t.open, func(l deviceLoss) bool { return !l.overlaps(row) }), 0)
 	}
+	of = max(of, 0)
 	t.open[of] = t.open[of].with(row)
+}
+
+// room reports whether the VUser has a device that is not lost.
+func (t *deviceTrail) room() bool { return len(t.open) < max(t.together, 1) }
+
+// blockFailed notes the row of a parallel block, which follows its branches' rows.
+// Blocks do not nest, and a branch's session ends once: as many devices were gone at
+// the end of the block as rows ended a session since its start.
+func (t *deviceTrail) blockFailed(from time.Time) {
+	// A generator sends when a row started in whole milliseconds.
+	ended := slices.DeleteFunc(t.ended, func(l deviceLoss) bool { return from.Sub(l.from) > time.Millisecond })
+	t.ended = nil
+	for len(t.open) < len(ended) && t.room() {
+		clear(t.answered)
+		t.begin(ended[len(t.open)])
+	}
 }
 
 // begin opens a loss in the first place none of the open ones has.
@@ -202,13 +198,6 @@ func (t *deviceTrail) answer(label string, at time.Time) {
 		}
 		t.end(i, at)
 	}
-	if len(t.open) == 0 {
-		// The one that answered may leave another of a different name lost.
-		if i := slices.IndexFunc(t.later, func(l deviceLoss) bool { return l.device != "" && label != "" && l.device != label }); i >= 0 {
-			t.begin(t.later[i])
-		}
-	}
-	t.later, t.unsure = nil, t.unsure || len(t.open) > 0
 }
 
 // end closes a loss when its device answered.
@@ -223,15 +212,24 @@ func (t *deviceTrail) end(i int, at time.Time) {
 	t.faults = append(t.faults, fault)
 }
 
-// next closes the iteration the trail is in, in which no device answered after
-// the losses that are still in later.
+// next begins another iteration, for which sessions are renewed.
 func (t *deviceTrail) next(iteration int64) {
-	for _, l := range t.later {
-		t.begin(l)
-	}
-	t.iteration, t.later, t.unsure = iteration, nil, false
+	t.iteration, t.ended = iteration, nil
 	clear(t.devices)
 	clear(t.answered)
+}
+
+// deviceAnswerText is how the error of a device step begins that failed on what the
+// device answered: what it waited for was not there, or it refused the command.
+var deviceAnswerText = regexp.MustCompile(`(?s)^(timeout: no element matched |timeout: element .* (shows|was not ready for) |(timeout: )?appium [a-z ]+(: | \(HTTP ))`)
+
+// deviceRowAnswered reports whether a device answered a step that was not lost. One
+// that only reads the screen, as a wait or a screenshot, has no device_step evidence
+// (nothing was timed), so its outcome tells. A step that was cut short, or never sent
+// anything, says nothing of its device.
+func deviceRowAnswered(tx *TransactionEvent) bool {
+	_, step := tx.ProtocolEvidence[deviceStepEvidenceKey].(map[string]any)
+	return step || deviceMetricsOf(tx) != nil || deviceObserverRow(tx) && (tx.Success || deviceAnswerText.MatchString(tx.ErrorMessage))
 }
 
 func newDeviceValidityCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *deviceValidityCollector {
@@ -288,7 +286,6 @@ func (c *deviceValidityCollector) add(tx *TransactionEvent) {
 	}
 	if tx.Interrupted {
 		// The run stopped it, not the device.
-		trail.later, trail.unsure = nil, true
 		return
 	}
 	at := tx.Timestamp
@@ -321,7 +318,9 @@ func (c *deviceValidityCollector) add(tx *TransactionEvent) {
 		trail.lose(deviceLoss{iteration: tx.Iteration, from: at, to: end, device: label,
 			ended: strings.Contains(tx.ErrorMessage, protocol.SessionLostPrefix) && !strings.Contains(tx.ErrorMessage, protocol.SessionEndedEarlier),
 			fault: rca.DeviceFault{Session: session, Lifetime: tx.VUserLifetime, Device: of, Host: trail.host, Start: at}})
-	case step || device != nil:
+	case tx.ErrorMessage == protocol.ParallelBranchesFailed && !tx.Success && !deviceObserverRow(tx):
+		trail.blockFailed(at)
+	case deviceRowAnswered(tx):
 		trail.answer(label, at)
 	}
 	trail.label = cmp.Or(label, trail.label)
@@ -340,7 +339,6 @@ func (c *deviceValidityCollector) evidence() *rca.DeviceEvidence {
 	}) {
 		trail := c.trails[key]
 		out.Sessions += max(trail.together, 1)
-		trail.next(trail.iteration)
 		faults := slices.Clone(trail.faults)
 		for _, l := range trail.open {
 			l.fault.End = trail.last

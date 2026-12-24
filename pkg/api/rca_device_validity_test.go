@@ -83,6 +83,15 @@ func TestRCADeviceEvidence(t *testing.T) {
 	notRenewed := func(tx *TransactionEvent) {
 		tx.ActionName, tx.ErrorMessage = "session renewal", protocol.SessionLostPrefix+" could not reopen the appium session (attempt 1): no device"
 	}
+	// block is the row of a parallel block that began at s, after its branches' rows.
+	block := func(s int, change ...func(*TransactionEvent)) *TransactionEvent {
+		return step(1, s, append([]func(*TransactionEvent){blocked, func(tx *TransactionEvent) { tx.ErrorMessage = protocol.ParallelBranchesFailed }}, change...)...)
+	}
+	// read is a step that only reads the screen, for which nothing is timed.
+	read := func(tx *TransactionEvent) { tx.ClientMetrics, tx.ProtocolEvidence = nil, nil }
+	says := func(message string) func(*TransactionEvent) {
+		return func(tx *TransactionEvent) { read(tx); tx.Success, tx.ErrorMessage = false, message }
+	}
 	stopped := func(tx *TransactionEvent) { tx.Interrupted = true }
 	// both drives phones A and B side by side in the first iteration.
 	both := func(rows ...*TransactionEvent) []*TransactionEvent {
@@ -107,30 +116,45 @@ func TestRCADeviceEvidence(t *testing.T) {
 		"one branch's device of two":        {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 1, in(1), on("B")), step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 30, in(1), on("B"))}, 2, 0, "app VUser 1 10-31"},
 		"and the next iteration":            {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 1, in(1), on("B")), step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 30, in(2), on("A"))}, 2, 0, "app VUser 1 10-30 back"},
 		// Which device a failed row is of is not known: one more is lost only where
-		// two rows of an iteration cannot be of one session, and both were gone at once.
-		"both sessions ended":                {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1))), 2, 0, "app VUser 1 10-13,app VUser 1 12-13"},
-		"one after the other had answered":   {both(step(1, 10, ended, in(1)), step(1, 12, in(1), on("B")), step(1, 20, ended, in(1))), 2, 0, "app VUser 1 10-21"},
-		"both silent at once":                {both(step(1, 10, silent, in(1)), step(1, 10, silent, in(1))), 2, 0, "app VUser 1 10-11,app VUser 1 10-11"},
-		"silent in turn, maybe one":          {both(step(1, 10, silent, in(1)), step(1, 12, silent, in(1))), 2, 0, "app VUser 1 10-13"},
-		"one session, and its later step":    {both(step(1, 10, ended, in(1)), step(1, 12, endedEarlier, in(1))), 2, 0, "app VUser 1 10-13"},
-		"an iteration with no answer":        {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 30, silent, in(3))), 2, 0, "app VUser 1 10-31"},
-		"one whose branches never opened":    {both(step(1, 10, silent, in(1)), step(1, 20, blocked, in(2))), 2, 0, "app VUser 1 10-21"},
-		"one the run's stop cut short":       {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 20, silent, stopped, in(2))), 2, 0, "app VUser 1 10-21"},
-		"one with an answer":                 {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 22, in(2), on("B"))), 2, 0, "app VUser 1 10-23"},
-		"both back, in turn":                 {both(step(1, 10, silent, in(1)), step(1, 10, silent, in(1)), step(1, 20, in(1), on("B")), step(1, 30, in(1), on("A"))), 2, 0, "app VUser 1 10-20 back,app VUser 1 10-30 back"},
-		"one phone twice, in a loop":         {both(step(1, 10, ended, in(1)), step(1, 11, in(1), on("B")), step(1, 20, ended, in(1)), step(1, 21, in(1), on("B"))), 2, 0, "app VUser 1 10-22"},
-		"a renewal on another phone":         {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 10, ended, in(1)), step(1, 20, in(2), on("B"))}, 1, 0, "A 10-20 back"},
-		"both ended, and later both answer":  {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), step(1, 20, in(2), on("B")), step(1, 21, in(2), on("A"))), 2, 0, "app VUser 1 10-20 back,app VUser 1 12-20 back"},
-		"both ended, unless a step was cut":  {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), step(1, 13, stopped, in(1))), 2, 0, "app VUser 1 10-13"},
-		"a cut step before the second ended": {both(step(1, 10, ended, in(1)), step(1, 11, stopped, in(1)), step(1, 12, ended, in(1))), 2, 0, "app VUser 1 10-13"},
-		"two steps in turn, in whole ms":     {both(step(1, 10, silent, in(1), func(tx *TransactionEvent) { tx.DurationMs = 1000.8 }), step(1, 11, silent, in(1)), step(1, 13, in(1), on("B"))), 2, 0, "app VUser 1 10-14"},
-		"two names in one iteration":         {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1))), 2, 0, "A 10-13,B 12-13"},
-		"two names, one back":                {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1)), step(1, 14, in(1), on("A"))), 2, 0, "A 10-14 back,B 12-15"},
-		"two names, then both at once":       {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1)), step(1, 14, silent, named("A"), in(1)), step(1, 14, silent, named("B"), in(1)), step(1, 16, in(1), on("A"))), 2, 0, "A 10-16 back,B 12-17"},
+		// rows prove that two sessions were gone at once.
+		"both sessions ended in one block":    {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), block(10, in(1))), 2, 0, "app VUser 1 10-13,app VUser 1 12-13"},
+		"one after the other had answered":    {both(step(1, 10, ended, in(1)), step(1, 12, in(1), on("B")), step(1, 20, ended, in(1))), 2, 0, "app VUser 1 10-21"},
+		"both ended, not known to be at once": {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1))), 2, 0, "app VUser 1 10-13"},
+		"one after the other, in one block":   {both(step(1, 10, ended, in(1)), step(1, 12, in(1), on("B")), step(1, 20, ended, in(1)), block(10, in(1))), 2, 0, "app VUser 1 10-21,app VUser 1 20-21"},
+		"the VUser's own, then a branch's":    {both(step(1, 5, ended, in(1)), step(1, 12, ended, in(1)), block(10, in(1))), 2, 0, "app VUser 1 5-13"},
+		"one phone in each pass of a loop, the other cut short": {both(step(1, 10, ended, in(1)), step(1, 10, says("context canceled"), in(1)), block(10, in(1)),
+			step(1, 20, ended, in(1)), step(1, 20, says("context canceled"), in(1)), block(20, in(1))), 2, 0, "app VUser 1 10-21"},
+		"one phone in each pass, the other never opened": {both(step(1, 10, ended, in(1)), block(10, in(1)), step(1, 20, ended, named("C"), in(1)), block(20, in(1))), 2, 0, "C 10-21"},
+		"one phone in each pass, the other read":         {both(step(1, 10, ended, in(1)), step(1, 11, read, in(1)), block(10, in(1)), step(1, 20, ended, in(1)), step(1, 21, read, in(1)), block(20, in(1))), 2, 0, "app VUser 1 10-22"},
+		// A step that only reads the screen shows that its device answers too.
+		"no answer, then a screenshot":        {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, read)}, 1, 0, "Pixel 1 10-20 back"},
+		"no answer, then an element missing":  {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says(`timeout: no element matched id "x" within 10s`))}, 1, 0, "Pixel 1 10-20 back"},
+		"no answer, then another text":        {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says(`timeout: element "x" shows "a", not "b" within 10s`))}, 1, 0, "Pixel 1 10-20 back"},
+		"no answer, then a refused look":      {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says("appium invalid selector: no such strategy"))}, 1, 0, "Pixel 1 10-20 back"},
+		"no answer, then a step cut short":    {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says("context canceled"))}, 1, 0, "Pixel 1 10-21"},
+		"no answer, then a step that is none": {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says("appium_execute needs params.script"))}, 1, 0, "Pixel 1 10-21"},
+		"no answer, then a slow read":         {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says(`timeout: element "x" could not be read within 5s: context deadline exceeded`))}, 1, 0, "Pixel 1 10-21"},
+		"both silent at once":                 {both(step(1, 10, silent, in(1)), step(1, 10, silent, in(1))), 2, 0, "app VUser 1 10-11,app VUser 1 10-11"},
+		"silent in turn, maybe one":           {both(step(1, 10, silent, in(1)), step(1, 12, silent, in(1))), 2, 0, "app VUser 1 10-13"},
+		"one session, and its later step":     {both(step(1, 10, ended, in(1)), step(1, 12, endedEarlier, in(1))), 2, 0, "app VUser 1 10-13"},
+		"an iteration with no answer":         {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 30, silent, in(3))), 2, 0, "app VUser 1 10-31"},
+		"one whose branches never opened":     {both(step(1, 10, silent, in(1)), step(1, 20, blocked, in(2))), 2, 0, "app VUser 1 10-21"},
+		"one the run's stop cut short":        {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 20, silent, stopped, in(2))), 2, 0, "app VUser 1 10-21"},
+		"one with an answer":                  {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 22, in(2), on("B"))), 2, 0, "app VUser 1 10-23"},
+		"both back, in turn":                  {both(step(1, 10, silent, in(1)), step(1, 10, silent, in(1)), step(1, 20, in(1), on("B")), step(1, 30, in(1), on("A"))), 2, 0, "app VUser 1 10-20 back,app VUser 1 10-30 back"},
+		"one phone twice, in a loop":          {both(step(1, 10, ended, in(1)), step(1, 11, in(1), on("B")), step(1, 20, ended, in(1)), step(1, 21, in(1), on("B"))), 2, 0, "app VUser 1 10-22"},
+		"a renewal on another phone":          {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 10, ended, in(1)), step(1, 20, in(2), on("B"))}, 1, 0, "A 10-20 back"},
+		"both ended, and later both answer":   {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), block(10, in(1)), step(1, 20, in(2), on("B")), step(1, 21, in(2), on("A"))), 2, 0, "app VUser 1 10-20 back,app VUser 1 12-20 back"},
+		"both ended, unless a step was cut":   {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), step(1, 13, stopped, in(1))), 2, 0, "app VUser 1 10-13"},
+		"a cut step before the second ended":  {both(step(1, 10, ended, in(1)), step(1, 11, stopped, in(1)), step(1, 12, ended, in(1))), 2, 0, "app VUser 1 10-13"},
+		"two steps in turn, in whole ms":      {both(step(1, 10, silent, in(1), func(tx *TransactionEvent) { tx.DurationMs = 1000.8 }), step(1, 11, silent, in(1)), step(1, 13, in(1), on("B"))), 2, 0, "app VUser 1 10-14"},
+		"two names in one iteration":          {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1))), 2, 0, "B 10-13"},
+		"two names, one back":                 {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1)), step(1, 14, in(1), on("A"))), 2, 0, "B 10-15"},
+		"two names, then both at once":        {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1)), step(1, 14, silent, named("A"), in(1)), step(1, 14, silent, named("B"), in(1)), step(1, 16, in(1), on("A"))), 2, 0, "A 10-16 back,B 14-17"},
 		// A phone cloud gives a renewed session another phone, with another name.
-		"one session, two phones in turn": {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2)), step(1, 21, in(2), on("B"))), 2, 0, "A 10-22"},
-		"and none answers":                {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2))), 2, 0, "A 10-21"},
-		"and a third, in one iteration":   {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2)), step(1, 22, silent, named("C"), in(2))), 2, 0, "A 10-23"},
+		"one session, two phones in turn": {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2)), step(1, 21, in(2), on("B"))), 2, 0, "C 10-22"},
+		"and none answers":                {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2))), 2, 0, "C 10-21"},
+		"and a third, in one iteration":   {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2)), step(1, 22, silent, named("C"), in(2))), 2, 0, "C 10-23"},
 		// Rows that say nothing of the branches' devices.
 		"teardown after the VUser's own ended": {both(step(1, 5, in(1), on("M")), step(1, 10, in(1), on("A")), step(1, 10, in(1), on("B")), step(1, 20, ended, in(1)), step(1, 22, endedEarlier, in(0))), 3, 0, "app VUser 1 20-23"},
 		"the data ran out":                     {both(step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 20, blocked, in(2))), 2, 0, "app VUser 1 10-21"},

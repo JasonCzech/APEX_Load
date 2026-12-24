@@ -37,6 +37,9 @@ func (*parallelTestProtocol) Execute(_ context.Context, action *protocol.Action)
 	if action.Name == "transport-error" {
 		return nil, errors.New("injected branch failure")
 	}
+	if action.Name == "refused" {
+		return &protocol.Result{ActionName: action.Name, StartTime: time.Now(), Duration: time.Millisecond, ErrorMessage: "injected refusal"}, nil
+	}
 	return &protocol.Result{
 		ActionName:  action.Name,
 		StartTime:   time.Now(),
@@ -202,5 +205,36 @@ func TestParallelSOAPBranchesSendTheirActionsAndFailOnAFault(t *testing.T) {
 	}
 	if report.Success {
 		t.Fatalf("a SOAP Fault in a parallel branch did not fail the replay: %+v", report)
+	}
+}
+
+// Analysis reads from the block's own row which sessions its branches ended, so the
+// row follows theirs, starts before them, and says what it is.
+func TestFailedParallelBlockRowFollowsItsBranches(t *testing.T) {
+	sink := &identitySink{}
+	vu := &VUser{
+		ID: 3, Group: "parallel", Proto: &parallelTestProtocol{}, ResultSink: sink,
+		Variables: map[string]string{}, Metrics: NewMetricsCollector(32),
+		Script: &dsl.Script{Protocol: parallelTestProtocolName, Actions: []dsl.Action{{Name: "unused", Type: "GET", Target: "/"}}},
+	}
+	block := dsl.Action{Name: "both", Type: "control_parallel", Control: &dsl.ControlFlow{Concurrency: 2, Branches: []dsl.ParallelBranch{
+		{Name: "a", Steps: []dsl.Action{{Name: "refused", Type: "GET", Target: "/a"}}},
+		{Name: "b", Steps: []dsl.Action{{Name: "refused", Type: "GET", Target: "/b"}}},
+	}}}
+	if vu.executeParallelBlock(context.Background(), block, "action") {
+		t.Fatal("the block did not fail")
+	}
+	rows := sink.results
+	if len(rows) != 3 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	last := rows[2]
+	if last.ActionName != "both" || last.Success || last.ErrorMessage != protocol.ParallelBranchesFailed || last.DependencyType != "" {
+		t.Fatalf("%+v", last)
+	}
+	for _, row := range rows[:2] {
+		if row.StartTime.Before(last.StartTime) {
+			t.Fatalf("a branch's row starts before its block: %+v", row)
+		}
 	}
 }

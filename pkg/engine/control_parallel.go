@@ -158,7 +158,7 @@ func (vu *VUser) executeParallelBlock(ctx context.Context, action dsl.Action, ph
 		result.PageName = strings.TrimSpace(vu.interpolate(action.Attribution.PageName))
 	}
 	if !success {
-		result.ErrorMessage = "one or more parallel branches failed"
+		result.ErrorMessage = protocol.ParallelBranchesFailed
 	}
 	var debugMeta *debugActionMeta
 	if vu.debugSink != nil {

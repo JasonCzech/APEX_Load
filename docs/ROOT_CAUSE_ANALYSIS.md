@@ -79,14 +79,15 @@ intervals that were not valid and any limitations.
     Devices that one VUser's parallel branches drive are counted one by one, by
     the names seen in one iteration: rows do not say which branch they are of, so
     two with the same name count as one. Nor does a failed row say it, so one rule
-    counts another of a VUser's devices as lost: two failed rows of one iteration
-    are of two sessions, and both were gone at once. Rows that ran at the same time
-    show that. Rows that name two devices, or each ended a session, show it only if
-    no device answered from the first of them to the iteration's end, and the run's
-    stop cut no step short. Anything else counts one lost device and leaves such a
-    run suspect: devices lost in different iterations, an iteration in which none
-    answered, a failed parallel block, and rows of teardown, of the data source or
-    of a session that was not renewed.
+    counts another of a VUser's devices as lost: failed rows prove that two
+    sessions were gone at once. Either the rows ran at the same time, or each ended
+    a session within one pass of one parallel block, which opens one session per
+    branch and none again. Anything else is ambiguous, counts one lost device and
+    leaves such a run suspect: rows that only name two devices, sessions that ended
+    in different passes of a loop or in different iterations, and a sibling that did
+    not answer, for a `fail_fast` block or a stop may have cut it short. A step that
+    only reads the screen, such as `appium_wait` or `appium_screenshot`, shows that
+    its device answers, also when it fails on what the device answered.
   - `device_samples_missing`: skipped sampling ticks and dropped samples, as a
     share of all that were due over the whole run (long steps skip some, so no
     shorter stretch is judged). Never invalid. It lowers only what rests on those
