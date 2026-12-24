@@ -192,6 +192,13 @@ func TestJudgeStates(t *testing.T) {
 		s.ID, s.Semantics.Metric, s.Measured.Dimensions = id, "prometheus_metric/max", map[string]string{"pool": "a", "pod": pod}
 		return s
 	}
+	memory := func(unit string, used, most float64) []Series {
+		out := limited(limit("max", "p1", always(most)))
+		out[0] = stateSeries(signatures.KindMemory, unit, 0, always(used))
+		out[0].Semantics.LimitedBy, out[0].Measured.Dimensions = "prometheus_metric/max", map[string]string{"pool": "a", "pod": "p1"}
+		out[1].Unit = unit
+		return out
+	}
 	grows := func(i int) float64 {
 		if i >= 60 {
 			return 40
@@ -237,6 +244,10 @@ func TestJudgeStates(t *testing.T) {
 		"two limits":             {series: limited(limit("max", "p1", always(20)), limit("max2", "p1", always(30))), unknown: true},
 		"a limit that says none": {series: limited(limit("max", "p1", always(-1))), unknown: true},
 		"a limit without end":    {series: limited(limit("max", "p1", always(math.MaxInt32))), unknown: true},
+		"4 GiB":                  {series: memory("bytes", .98*(4<<30), 4<<30), state: StateSaturated, use: .98},
+		"4 GiB without a unit":   {series: memory("", .98*(4<<30), 4<<30), state: StateSaturated, use: .98},
+		"4 GiB by another name":  {series: memory("By", .98*(4<<30), 4<<30), state: StateSaturated, use: .98},
+		"memory without end":     {series: memory("", 4<<30, 1<<63), unknown: true},
 		"a sum of shares left": {series: []Series{func() Series {
 			s := free
 			s.Semantics.Summed = true

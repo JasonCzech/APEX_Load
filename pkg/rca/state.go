@@ -232,7 +232,7 @@ func (s Series) utilization(limits map[[2]string][]Series) *limitUse {
 		return nil
 	}
 	limit := inOrder(*found)
-	points := slices.DeleteFunc(slices.Clone(limit.Points), func(p SeriesPoint) bool { return !usable(p) || !isLimit(p.Value, limit.Unit) })
+	points := slices.DeleteFunc(slices.Clone(limit.Points), func(p SeriesPoint) bool { return !usable(p) || !isLimit(p.Value, measures(s)) })
 	if len(points) == 0 {
 		return nil
 	}
@@ -241,12 +241,15 @@ func (s Series) utilization(limits map[[2]string][]Series) *limitUse {
 
 // isLimit reports whether a measured limit is one. None is written as zero or
 // less, or as the largest number its type holds: an executor that may have
-// 2147483647 threads, a container that may use 2^63 bytes.
-func isLimit(value float64, unit string) bool {
-	if strings.EqualFold(strings.TrimSpace(unit), "bytes") {
-		return value > 0 && value < 1<<60
+// 2147483647 threads, a container that may use 2^63 bytes. Which of the two
+// follows from the kind it limits: a query's unit is optional, and one unit has
+// several names.
+func isLimit(value float64, kind string) bool {
+	most := float64(math.MaxInt32)
+	if kind == signatures.KindMemory {
+		most = 1 << 60
 	}
-	return value > 0 && value < math.MaxInt32
+	return value > 0 && value < most
 }
 
 // shareOf is the whole a unit is a share of, 0 for one that is not a share.
