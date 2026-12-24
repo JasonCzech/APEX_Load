@@ -37,14 +37,25 @@ const (
 	// maxStopFailures is how many stops in a row may fail before a session
 	// records no more: each may leave a file on the iPad.
 	maxStopFailures = 3
+	// HardStopVideoLimit is all the time a run that was stopped hard leaves
+	// an iPad's recorder, counted from the hard stop: the command in flight
+	// and the last try together. What is recorded is then handed off and the
+	// session deleted. A generator that waits for such a run waits longer
+	// (generatorrpc.RunSupervisionHardGrace).
+	HardStopVideoLimit = 4 * time.Second
+	// HardStopHandOffLimit is how long the session's delete then waits for
+	// the hand-off.
+	HardStopHandOffLimit = 500 * time.Millisecond
 )
 
 // recorderGrace is how long a recorder command goes on once the run stops,
 // and lastStopTimeout bounds the last try to stop a recording that may still
-// run (tests lower them).
+// run. After a hard stop hardStopBudget bounds both (tests change them).
 var (
 	recorderGrace   = 10 * time.Second
 	lastStopTimeout = 5 * time.Second
+	hardStopBudget  = HardStopVideoLimit
+	handOffWait     = HardStopHandOffLimit
 )
 
 // What a session record says when an iPad's screen is not recorded. Each
@@ -52,7 +63,7 @@ var (
 const (
 	videoNeedsTunnel   = "video of a held iPad needs iPadOS 18 or newer, XCUITest driver 11.8.1 or newer and the root tunnel: run sudo appium driver run xcuitest tunnel-creation on its Mac, leave it running, then start a new session"
 	videoNeedsNewerOS  = "this iPad cannot record its screen: that needs iPadOS 18 or newer"
-	videoNeedsDriver   = "the Appium server cannot record an iPad's screen: that needs XCUITest driver 11.8.1 or newer. See it with appium driver list --installed, update it with appium driver update xcuitest"
+	videoNeedsDriver   = "the Appium server cannot record an iPad's screen: that needs XCUITest driver 11.8.1 or newer. See it with appium driver list --installed, update it with appium driver update xcuitest --unsafe (needs Appium 3), then restart Appium"
 	videoStopsFailed   = "the iPad did not stop or hand over its recordings (3 tries in a row)"
 	videoCleanUpPrefix = deviceprovider.VideoCleanUpPrefix
 )
@@ -73,6 +84,10 @@ type iosVideo struct {
 	// why one may have stayed on the iPad.
 	recordings int
 	cleanUp    string
+	// over ends hardStopBudget after the run's hard stop, and unwatch stops
+	// waiting for that stop (watchHardStop); nil without one to watch.
+	over    context.Context
+	unwatch func() bool
 }
 
 // heldClip is a clip that is counted once it is known whether its recording
@@ -107,13 +122,59 @@ func (d *webdriver) stopXCTestRecording(ctx context.Context, session string, dst
 }
 
 // recorderContext bounds a recorder command. It goes on for recorderGrace
-// after ctx ended: a start or stop that is cut off leaves the iPad recording
-// with nobody knowing.
-func recorderContext(ctx context.Context) (context.Context, context.CancelFunc) {
+// after ctx ended, and at most until the time after a hard stop is over: a
+// start or stop that is cut off leaves the iPad recording with nobody
+// knowing.
+func (a *Appium) recorderContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	command, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordingCommandTimeout)
 	grace := recorderGrace
 	stop := context.AfterFunc(ctx, func() { time.AfterFunc(grace, cancel) })
+	command, release := a.untilHardStopIsOver(command)
 	return command, func() {
+		stop()
+		release()
+		cancel()
+	}
+}
+
+// watchHardStop starts to count hardStopBudget when the run is stopped hard.
+func (a *Appium) watchHardStop() {
+	e := a.evidence
+	if e == nil || e.ios == nil || !e.video {
+		return
+	}
+	v := e.ios
+	v.forgetHardStop()
+	v.over = nil
+	if a.runHardStop == nil {
+		return
+	}
+	over, end := context.WithCancel(context.Background())
+	budget := hardStopBudget
+	v.over, v.unwatch = over, context.AfterFunc(a.runHardStop, func() { time.AfterFunc(budget, end) })
+}
+
+func (v *iosVideo) forgetHardStop() {
+	if v.unwatch != nil {
+		v.unwatch()
+		v.unwatch = nil
+	}
+}
+
+// untilHardStopIsOver ends ctx with the time a hard stop leaves an iPad that
+// records; without one it changes nothing.
+func (a *Appium) untilHardStopIsOver(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if a.evidence == nil || a.evidence.ios == nil || a.evidence.ios.over == nil {
+		return ctx, cancel
+	}
+	over := a.evidence.ios.over
+	if over.Err() != nil {
+		cancel()
+		return ctx, cancel
+	}
+	stop := context.AfterFunc(over, cancel)
+	return ctx, func() {
 		stop()
 		cancel()
 	}
@@ -188,7 +249,7 @@ func stopFault(err error) string {
 // settled. A start that got no answer may have started one.
 func (a *Appium) startIPadRecording(ctx context.Context) error {
 	v := a.evidence.ios
-	command, cancel := recorderContext(ctx)
+	command, cancel := a.recorderContext(ctx)
 	defer cancel()
 	err := a.driver.startXCTestRecording(command, a.session)
 	switch {
@@ -258,7 +319,7 @@ func (a *Appium) tidyRecorder(ctx context.Context) {
 	if e == nil || e.ios == nil || e.ios.held == nil || !a.sessionReady() || ctx.Err() != nil || time.Now().Before(e.ios.retryAt) {
 		return
 	}
-	command, cancel := recorderContext(ctx)
+	command, cancel := a.recorderContext(ctx)
 	defer cancel()
 	_ = a.settleRecorder(command)
 }
@@ -272,7 +333,7 @@ func (a *Appium) settleBeforeSecret(ctx context.Context, action *protocol.Action
 	if v == nil || v.settled || v.held == nil && (!e.video || e.handoff == nil || e.videoUnavailable != "") || !a.sessionReady() || ctx.Err() != nil || !e.secretInAction(action) {
 		return
 	}
-	command, cancel := recorderContext(ctx)
+	command, cancel := a.recorderContext(ctx)
 	defer cancel()
 	_ = a.settleRecorder(command)
 }
@@ -349,7 +410,7 @@ func (a *Appium) discardIPadRecording(ctx context.Context, reason string) {
 		a.holdClip(reason, stopFault(errSessionEnded))
 		return
 	}
-	command, cancel := recorderContext(ctx)
+	command, cancel := a.recorderContext(ctx)
 	defer cancel()
 	e.commands++
 	if _, err := a.driver.stopXCTestRecording(command, a.session, io.Discard, 0); !streamAnswered(err) {
@@ -388,7 +449,43 @@ func (a *Appium) lastStop(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastStopTimeout)
 	defer cancel()
-	_ = a.settleRecorder(ctx)
+	ctx, release := a.untilHardStopIsOver(ctx)
+	defer release()
+	if ctx.Err() == nil {
+		_ = a.settleRecorder(ctx)
+	}
+}
+
+// handOffBeforeDelete hands off an iPad's clips and its clean-up note before
+// the session of a run that was stopped hard is deleted: the generator may
+// end during the delete. A slow archive holds the delete up for handOffWait
+// only; the function returned waits for the rest.
+func (a *Appium) handOffBeforeDelete() (wait func()) {
+	e := a.evidence
+	if e == nil || e.ios == nil || !e.video {
+		return func() {}
+	}
+	a.releaseHeld(false)
+	a.outbox.put(a.takePending())
+	done := make(chan struct{})
+	var panicked any
+	go func() {
+		defer close(done)
+		defer func() { panicked = recover() }()
+		a.outbox.deliverAll()
+	}()
+	timer := time.NewTimer(handOffWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+	return func() {
+		<-done
+		if panicked != nil {
+			panic(panicked)
+		}
+	}
 }
 
 // abandonIPadRecording stops an iPad's recording for a session that gets no
@@ -404,4 +501,5 @@ func (a *Appium) abandonIPadRecording() {
 	}
 	a.lastStop(context.Background())
 	a.releaseHeld(false)
+	e.ios.forgetHardStop()
 }

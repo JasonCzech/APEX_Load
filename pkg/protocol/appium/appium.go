@@ -289,6 +289,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
 		a.evidenceShare = protocol.NewDeviceEvidenceShare()
 	}
 	a.evidence.probe, a.evidence.share, a.evidence.handoff = a.secretProbe, a.evidenceShare, a.evidenceHandoff
+	a.watchHardStop()
 	if err := a.openSession(ctx); err != nil {
 		return err
 	}
@@ -1031,8 +1032,12 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	// shed at a duration end or a scale-down, or a teardown deadline that
 	// ran out, still deletes every session.
 	hardStop := a.evidenceCut || a.runHardStop != nil && a.runHardStop.Err() != nil
-	// The session is deleted next, before anything is handed off, so a
-	// slow archive never holds the device. The deletes share one deadline:
+	handedOff := func() {}
+	if hardStop {
+		handedOff = a.handOffBeforeDelete()
+	}
+	// The session is deleted next, before anything (else) is handed off, so
+	// a slow archive never holds the device. The deletes share one deadline:
 	// what is left of the caller's, within minTeardownDelete and
 	// maxTeardownDelete, so a hung hub cannot hold the teardown longer.
 	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), teardownDeleteBudget(ctx))
@@ -1059,6 +1064,7 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	// Only now is the evidence handed off. A device cloud's own video is
 	// ready only some time after the session went: it is left for
 	// CollectDeviceVideos, so waiting holds no teardown.
+	handedOff()
 	a.finishEvidence()
 	// A session that opens too late is deleted without the teardown's help,
 	// so what is left of its time goes to that last.

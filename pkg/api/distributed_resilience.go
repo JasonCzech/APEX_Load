@@ -1137,13 +1137,14 @@ sourceFenced:
 const (
 	// The generator accepts at most a 10-second abandonment drain. After hard
 	// cancellation, replacement must also remain fenced for whichever containment
-	// path is longer: the generator's one-second hard-stop plus two-second process
-	// exit, or an external runner's five-second owner lease plus two-second cleanup
-	// exit. Waiting for this maximum contract (rather than the five-second
-	// deployment default) keeps evacuation safe for every accepted generator and
-	// Java/Bruno sidecar configuration.
+	// path is longer: the generator's hard-stop (five seconds for a run that
+	// records an iPad's screen, one for every other) plus two-second process
+	// exit, or an external runner's five-second owner lease plus two-second
+	// cleanup exit. Waiting for this maximum contract (rather than the
+	// five-second deployment default) keeps evacuation safe for every accepted
+	// generator and Java/Bruno sidecar configuration.
 	maxRunSupervisionAbandonDrainContract = 10 * time.Second
-	runSupervisionHardStopContract        = time.Second
+	runSupervisionHardStopContract        = 5 * time.Second
 	runSupervisionSafetyExitContract      = 2 * time.Second
 	externalRunnerOwnerLeaseContract      = 5 * time.Second
 	externalRunnerCleanupExitContract     = 2 * time.Second

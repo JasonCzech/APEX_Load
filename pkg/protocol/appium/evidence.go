@@ -212,6 +212,7 @@ func (a *Appium) BindRunHardStop(ctx context.Context) {
 	a.busy.Lock()
 	defer a.busy.Unlock()
 	a.runHardStop = ctx
+	a.watchHardStop()
 }
 
 // pullContext is the context for evidence work done for a step: it keeps
@@ -530,7 +531,7 @@ func (a *Appium) startSegment(ctx context.Context) {
 			return
 		}
 		if !e.ios.settled {
-			command, cancel := recorderContext(ctx)
+			command, cancel := a.recorderContext(ctx)
 			err := a.settleRecorder(command)
 			cancel()
 			if err != nil {
@@ -600,6 +601,14 @@ func (a *Appium) startFailed(ctx context.Context, err error) {
 	}
 	if e.startFailures == 1 {
 		// Counted last: it carries the session record with the reason.
+		if e.ios != nil && e.ios.held != nil {
+			// The held clip is this start's, or a leftover that was in its
+			// way: it is counted once, when it is released.
+			if held := &e.ios.held.omission; held.OmittedReason == "" {
+				held.OmittedReason = protocol.DeviceEvidenceOmittedRecordingFailed
+			}
+			return
+		}
 		a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedRecordingFailed)
 	}
 }
@@ -696,7 +705,7 @@ func (a *Appium) stopSegment(ctx context.Context, restart bool, partialReason st
 		return context.WithTimeout(ctx, recordingCommandTimeout)
 	}
 	if e.ios != nil {
-		stop, bound = a.driver.stopXCTestRecording, recorderContext
+		stop, bound = a.driver.stopXCTestRecording, a.recorderContext
 	}
 	stopCtx, cancel := bound(ctx)
 	scratch := &scratchWriter{reserved: reserved}
@@ -1391,7 +1400,7 @@ func wakeEvidenceLoop(nudge chan struct{}) {
 
 // guardedEvidenceRound runs one round of the loop with the session held; a
 // panic stops the loop, never the generator. On an iPad the run's hard stop
-// ends the round's commands after recorderGrace: the engine waits for the
+// ends the round's commands too (recorderContext): the engine waits for the
 // session before it ends the loop.
 func (a *Appium) guardedEvidenceRound(ctx context.Context, e *deviceEvidence) (artifacts []protocol.DeviceArtifact, handoff protocol.DeviceArtifactHandoff, ok bool) {
 	defer a.busy.Unlock()
@@ -1766,6 +1775,7 @@ func (a *Appium) finishEvidence() {
 	if a.evidence.ios != nil {
 		// Nobody can ask the iPad any more.
 		a.releaseHeld(false)
+		a.evidence.ios.forgetHardStop()
 	}
 	deliver(a.takePending())
 	a.removeEvidenceDir()

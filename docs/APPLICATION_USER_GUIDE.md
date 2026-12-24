@@ -1889,13 +1889,16 @@ video of each device session in the run archive.
   current XCUITest driver and a root tunnel on its Mac: see **Video of a held iPad** under
   [Held iPads](#held-ipads).
   Without them the steps run as usual, and the session says why it has no video. At the
-  end of a run, also a run that is stopped hard, APEX takes up to 15 seconds more to stop
-  the recording, so that the iPad does not go on recording. A step's place in the video
-  can be off by half the time that the start of the recording took, plus one frame. That
-  was about 0.2 seconds on a simulator. The first start on a real iPad can take longer.
-  The session list gives the value for each segment. A step is never cut, and the iPad's
-  recorder has no limit of its own. So a step longer than about 3 minutes with a screen
-  that moves all the time can lose its whole clip as too large.
+  normal end of a run APEX takes up to 15 seconds more to stop the recording, so that the
+  iPad does not go on recording. A run that is stopped hard leaves it 4 seconds in all,
+  counted from that moment, and then closes the session. A load generator stops a run hard
+  when it has not ended 5 seconds after you pressed **Stop**. A last clip that does not
+  arrive in time is lost, and the session says that the iPad needs a clean-up.
+  A step's place in the video can be off by half the time that the start of the recording
+  took, plus one frame. That was about 0.2 seconds on a simulator. The first start on a
+  real iPad can take longer. The session list gives the value for each segment. A step is
+  never cut, and the iPad's recorder has no limit of its own. So a step longer than about
+  3 minutes with a screen that moves all the time can lose its whole clip as too large.
 - **Everything on the screen is recorded.** That includes notifications and what you type
   by hand, for example when you sign in. APEX cannot recognize a secret that it did not
   type itself. Use synthetic data and a test account.
@@ -2361,22 +2364,27 @@ a real one. A simulator needs none of the steps below.
 
 1. The iPad needs iPadOS 18 or newer.
 2. The Mac needs Appium's XCUITest driver 11.8.1 or newer (checked with 12.22.8).
-   `appium driver list --installed` shows its version, and `appium driver update xcuitest`
-   updates it.
+   `appium driver list --installed` shows its version. `appium driver update xcuitest`
+   updates within the same major version only. From 10.x or older use
+   `appium driver update xcuitest --unsafe`, which needs Appium 3. Restart Appium
+   afterwards.
 3. The Mac needs a tunnel to the iPad, made with administrator rights. Connect the iPads,
    open a second Terminal window on the Mac and run
    `sudo appium driver run xcuitest tunnel-creation`. Leave it running for the whole run.
    Start it before the run: Appium looks for it once in each session.
-4. Do not start Appium with an option that allows the feature `xctest_screen_record`,
-   although Appium's own message proposes it. With it Appium also records without the
-   tunnel, but then it leaves every recording on the iPad and says so only in its own log.
-   APEX cannot see that.
+4. Do not start Appium with `--relaxed-security`, or with an `--allow-insecure` that lists
+   `xctest_screen_record`, although Appium's own message proposes it. If you need
+   `--relaxed-security` for something else, add
+   `--deny-insecure=xcuitest:xctest_screen_record`. Where the feature is allowed, Appium
+   also records without the tunnel, but then it leaves every recording on the iPad and says
+   so only in its own log. APEX cannot see that.
 5. Use synthetic data and a test account. The video shows everything on the screen, also
    notifications and the sign-in screen while you sign in by hand.
 
-- **It may slow the iPad.** Nobody has compared step times with and without video on a real
-  iPad yet. Do that on yours before you trust times that were measured with video on, and
-  never compare a run with video with one without.
+- **It may slow the iPad.** Nobody has measured by how much on a real iPad yet. Before you
+  rely on step times from runs with video, run the same script once with video and once
+  without, and see how far the times differ. When you compare app versions or loads, use
+  runs that all have video on, or all have it off.
 - **No video.** When the tunnel is missing, or the iPadOS version or the driver is too old,
   APEX asks once in each session and then goes on without video. The iPad's lane in the run
   report's **Device** area says why, after `no video:`. When the video stops during a

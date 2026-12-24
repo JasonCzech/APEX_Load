@@ -108,13 +108,23 @@ func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	if appiumScriptKeepsDeviceEvidence(script) {
 		features = append(features, FeatureDeviceVideoV1)
 	}
-	if video := script.Config.Appium.Evidence.Video; video != nil && *video && deviceprovider.OwnIOS(script.Config.Appium.Provider.Name, script.Config.Appium.Capabilities) {
+	if RecordsOwnIPad(script) {
 		features = append(features, FeatureDeviceVideoIOSV1)
 	}
 	if deviceLog := script.Config.Appium.Evidence.DeviceLog; deviceLog != nil && *deviceLog {
 		features = append(features, FeatureDeviceLogV1)
 	}
 	return features
+}
+
+// RecordsOwnIPad reports a script that records the screen of an iPad on its
+// own Appium server.
+func RecordsOwnIPad(script *Script) bool {
+	if script == nil || !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") {
+		return false
+	}
+	video := script.Config.Appium.Evidence.Video
+	return video != nil && *video && deviceprovider.OwnIOS(script.Config.Appium.Provider.Name, script.Config.Appium.Capabilities)
 }
 
 // appiumScriptKeepsDeviceEvidence reports a script that turns video on, or

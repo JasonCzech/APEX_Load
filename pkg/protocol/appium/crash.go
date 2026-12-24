@@ -1131,6 +1131,9 @@ func (a *Appium) flushCrashes() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), crashLogReadTimeout)
 	defer cancel()
+	// On an iPad that records it comes out of the time a hard stop leaves.
+	ctx, release := a.untilHardStopIsOver(ctx)
+	defer release()
 	w.count(a.readCrashLog(ctx))
 	stopped, _ := a.appStopped(ctx)
 	w.count(stopped)

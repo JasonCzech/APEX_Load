@@ -4399,6 +4399,18 @@ func (mge *MultiGroupEngine) CollectionTicked() <-chan struct{} {
 	return mge.metrics.CollectionTicked()
 }
 
+// RecordsOwnIPad reports an engine with a group that records the screen of an
+// iPad on its own Appium server: after a hard stop such a virtual user still
+// stops the recording.
+func (mge *MultiGroupEngine) RecordsOwnIPad() bool {
+	for i := range mge.groups {
+		if dsl.RecordsOwnIPad(mge.groups[i].Script) {
+			return true
+		}
+	}
+	return false
+}
+
 func (mge *MultiGroupEngine) GroupNames() []string {
 	names := make([]string, len(mge.groups))
 	for i := range mge.groups {
