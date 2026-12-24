@@ -512,16 +512,25 @@ export function transitionScriptProtocol(script: ScriptDefinition, protocol: str
       delete base.config[previousBlock]
     }
     // The per-step transactions a switch to Appium seeded go with it while
-    // the draft is still that switch's untouched seed: once the author has
-    // built steps, the setting may be theirs.
+    // the draft is still that switch's untouched seed, or the seeded step was
+    // deleted: once the author has built steps, the setting may be theirs.
     const seededAutoTransactions = seeded.config.run_logic?.auto_transactions
-    if (seededAutoTransactions && script.protocol === 'appium' && isUntouchedProtocolSeed(script)
+    const hasNoSteps = !script.init?.length && !script.actions.length && !script.teardown?.length
+    if (seededAutoTransactions && script.protocol === 'appium' && (hasNoSteps || isUntouchedProtocolSeed(script))
       && base.config?.run_logic?.auto_transactions === seededAutoTransactions) {
       delete base.config.run_logic.auto_transactions
       if (Object.keys(base.config.run_logic).length === 0) delete base.config.run_logic
     }
   }
   return applyProtocolDefaults(base, protocol)
+}
+
+/**
+ * A runtime setting's value for telling an edit from the saved script. Auto
+ * transactions left out means none, so choosing none again is no edit.
+ */
+export function runtimeComparisonValue(value: unknown): string | undefined {
+  return JSON.stringify(value, (key, entry) => (key === 'auto_transactions' && entry === 'none' ? undefined : entry))
 }
 
 /** The config block a protocol's runtime defaults live in. */

@@ -2,9 +2,20 @@ import { describe, expect, it } from 'vitest'
 
 import { type AuthoringComponent } from '../types'
 import { composeComponentDraft, createApiDraft, createDatabaseDraft, createGrpcDraft, createIbmMqDraft, createJavaHttpDraft, createJmsDraft, createKafkaDraft, createNetworkDraft, createServiceBusJmsDraft, createSoapDraft, createWebDraft, createWebSocketDraft } from './scriptDraftFactories'
+import { transitionScriptProtocol } from './scriptEditorRuntimeSettingsModel'
+import { createScriptEditorState } from './scriptEditorState'
 import { EMPTY_SCRIPT } from './scriptEditorUtils'
 
 describe('scriptDraftFactories', () => {
+  it.each([
+    ['the empty editor', () => createScriptEditorState().documentHistory.script], ['API', createApiDraft], ['browser', createWebDraft], ['SOAP', createSoapDraft],
+    ['Java HTTP', createJavaHttpDraft], ['JMS', createJmsDraft], ['WebSocket', createWebSocketDraft], ['gRPC', createGrpcDraft],
+    ['database', createDatabaseDraft], ['network', createNetworkDraft],
+  ])('turns per-step transactions on when a new draft (%s) becomes an Appium script', (_name, create) => {
+    expect(create().config.run_logic?.auto_transactions).toBeUndefined()
+    expect(transitionScriptProtocol(create(), 'appium').script.config.run_logic?.auto_transactions).toBe('per_action')
+  })
+
   it('creates the default API script draft', () => {
     expect(createApiDraft()).toEqual(expect.objectContaining({
       name: '',

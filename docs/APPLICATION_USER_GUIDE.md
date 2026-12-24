@@ -1505,7 +1505,11 @@ commands are timed as before unless they set `params.settle` or name a ready ele
 (`params.ready`, which times them until it is found); waits,
 screenshots and closing the app always time the whole step. Choosing the Appium
 protocol for a script in the script editor makes each step its own transaction
-(**Auto transactions: per action**), so each step's time is reported on its own. A
+(**Automatic transaction wrapping: Per action**, under Runtime settings › Run logic &
+pacing; scenarios and runs call it **Auto transactions**), so each step's time is reported
+on its own. A new script shows **None** there until you choose a value, and Appium changes that to **Per
+action**; a value that you chose yourself is kept. To go without per-step transactions, set
+**None** after you chose Appium. A
 script created any other way (through the API, an import, AI authoring or `apexctl`)
 does not get this: set `config.run_logic.auto_transactions` to `"per_action"` in it
 yourself; otherwise its only transactions are the iteration and any you mark, so no

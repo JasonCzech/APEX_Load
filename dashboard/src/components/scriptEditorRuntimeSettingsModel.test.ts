@@ -23,6 +23,7 @@ import {
   parseExactLineList,
   parseKeyValueLines,
   rebuildRunBlockChildren,
+  runtimeComparisonValue,
   runtimeOverrideFromScriptConfig,
   runBlockActionsWeightsSurviveParsing,
   runtimeSettingsSectionIsAvailable,
@@ -258,6 +259,13 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(runtimeSettingsSectionIsAvailable('appium', 'http')).toBe(false)
   })
 
+  it('takes auto transactions none and left out as the same value', () => {
+    expect(runtimeComparisonValue({ iterations: 0, auto_transactions: 'none' })).toBe(runtimeComparisonValue({ iterations: 0 }))
+    expect(runtimeComparisonValue({ auto_transactions: 'per_action' })).not.toBe(runtimeComparisonValue({}))
+    expect(runtimeComparisonValue({ mode: 'none' })).not.toBe(runtimeComparisonValue({}))
+    expect(runtimeComparisonValue(undefined)).toBeUndefined()
+  })
+
   it('makes each device step a transaction on a switch to Appium, and takes that back on a switch away', () => {
     const script: ScriptDefinition = {
       name: 'Device draft', version: '1.0.0', protocol: 'http', config: { base_url: '', run_logic: { iterations: 3 } }, actions: [],
@@ -281,6 +289,11 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     }
     const viaAppium = transitionScriptProtocol(transitionScriptProtocol(httpPerAction, 'appium').script, 'http').script
     expect(viaAppium.config.run_logic?.auto_transactions).toBe('per_action')
+    // The seeded step was deleted: the draft has no steps, so the seed goes too.
+    const emptied = transitionScriptProtocol({ ...appium, actions: [] }, 'http').script
+    expect(emptied.config.run_logic).toEqual({ iterations: 3 })
+    const initOnly = transitionScriptProtocol({ ...appium, actions: [], init: [{ name: 'Sign in', type: 'appium_tap', target: 'x' }] }, 'http').script
+    expect(initOnly.config.run_logic?.auto_transactions).toBe('per_action')
     // Nothing else in run_logic: the block goes with the seed.
     const bare = transitionScriptProtocol(transitionScriptProtocol({ ...script, config: { base_url: '' } }, 'appium').script, 'http').script
     expect(bare.config.run_logic).toBeUndefined()

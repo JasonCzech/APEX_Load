@@ -440,6 +440,7 @@
       "Patterns",
       "Supported integration",
       "Copy-ready GitHub Actions gates",
+      "Mobile app builds on other CI systems",
       "Deployment pipelines",
       "Publishing the JUnit report",
       "Feature acceptance evidence"
