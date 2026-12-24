@@ -212,6 +212,20 @@ describe('RootCausePanel', () => {
     expect(onRouteChange).toHaveBeenLastCalledWith({ analysis: 'rca-1', rev: '2', hypothesis: undefined, window: undefined })
   })
 
+  it('shows the level a hypothesis rests on when nothing changed', async () => {
+    const response = rcaTestResponse()
+    const a = response.assessment!
+    a.state_evidence = [{ id: 'held', series: 'monitor/prometheus/prom/pool_used/0123456789ab', kind: 'pool', level: 'vusers=50', start: '', end: '', bound: 20, bound_source: 'measured', polarity: 'higher_is_worse', median: 19.5, utilization: 0.975, headroom: 0.025, saturated_share: 1, buckets: 36, state: 'saturated', throughout: true, evidence: [] }]
+    a.hypotheses[0] = { ...a.hypotheses[0], states: ['held'], chain: [], symptoms: [] }
+    await render(model(response), { analysis: 'rca-1', rev: '2', hypothesis: 'hypothesis-cpu' })
+    const evidence = () => container.querySelector('.rca-investigation section[aria-label="Cause evidence"]')!.textContent
+    expect(evidence()).toContain('pool_used · Prometheus stayed at 98% of its limit at vusers=50')
+    expect(evidence()).not.toContain('absence of competing evidence')
+    a.hypotheses[0] = { ...a.hypotheses[0], states: [] }
+    await render(model(response), { analysis: 'rca-1', rev: '2', hypothesis: 'hypothesis-cpu' })
+    expect(evidence()).toContain('absence of competing evidence')
+  })
+
   it('marks the archived load-phase events on the timeline', async () => {
     let release!: (blob: Blob) => void
     mocks.api.downloadTestArchiveArtifact.mockReturnValue(new Promise<Blob>(resolve => { release = resolve }))

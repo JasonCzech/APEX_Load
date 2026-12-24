@@ -131,19 +131,25 @@ func OrderRunChanges(changes []RunChange) []RunChange {
 	return first
 }
 
+// listChanges keeps what changed since the baseline.
+func (a *Assessment) listChanges(changes []RunChange) {
+	a.allChanges = OrderRunChanges(changes)
+	if total := len(a.allChanges); total > MaxRunChanges {
+		a.Changes = a.allChanges[:MaxRunChanges]
+		a.Limitations = append(a.Limitations, Limitation{Code: LimitationChangesTruncated, Detail: fmt.Sprintf("kept %d of %d changes since the baseline run", MaxRunChanges, total)})
+	} else if total > 0 {
+		a.Changes = a.allChanges
+	}
+}
+
 // introduce names what changed since the baseline as the cause of the
 // differences from it that nothing in the run explains. All of them get one
 // hypothesis, for the same changes are behind them.
-func (a *Assessment) introduce(changes []RunChange, series []Series) {
-	changes = OrderRunChanges(changes)
+func (a *Assessment) introduce(series []Series) {
+	changes := a.allChanges
 	total := len(changes)
 	if total == 0 {
 		return
-	}
-	a.Changes = changes
-	if total > MaxRunChanges {
-		a.Changes = changes[:MaxRunChanges]
-		a.Limitations = append(a.Limitations, Limitation{Code: LimitationChangesTruncated, Detail: fmt.Sprintf("kept %d of %d changes since the baseline run", MaxRunChanges, total)})
 	}
 	symptoms := a.unexplainedShifts(series)
 	known := slices.IndexFunc(changes, RunChange.unrecorded)
@@ -232,8 +238,10 @@ func (a *Assessment) introduce(changes []RunChange, series []Series) {
 }
 
 // unexplainedShifts are the unexplained changes found against the baseline run.
+// One that run already had, though those before it did not, came of nothing that
+// changed since.
 func (a *Assessment) unexplainedShifts(series []Series) []Anomaly {
-	return slices.DeleteFunc(a.unexplainedChanges(series), func(x Anomaly) bool { return x.Scope != ScopeLoad })
+	return slices.DeleteFunc(a.unexplainedChanges(series), func(x Anomaly) bool { return x.Scope != ScopeLoad || x.asBaseline })
 }
 
 // unexplainedChanges are the symptoms that no hypothesis explains, nor the same

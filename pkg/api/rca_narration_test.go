@@ -209,3 +209,16 @@ func TestRCABundleExcerptsNarrationAndCritiques(t *testing.T) {
 		t.Fatal("storing a critique changed the analysis")
 	}
 }
+
+// A change of the run's setup may be cited, though no hypothesis rests on it.
+func TestNarrationMayCiteARunChange(t *testing.T) {
+	const narrative = "The script changed since the baseline [evidence-0123456789abcdef]."
+	bundle := narrationTestBundle()
+	if checkRCANarration(bundle, narrative).OK {
+		t.Fatal("an unknown reference passed")
+	}
+	bundle.Assessment.Changes = []rca.RunChange{{Kind: rca.ChangeScript, Evidence: []rca.EvidenceRef{{ID: "evidence-0123456789abcdef"}}}}
+	if check := checkRCANarration(bundle, narrative); !check.OK {
+		t.Fatalf("%+v", check)
+	}
+}

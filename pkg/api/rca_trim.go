@@ -24,7 +24,7 @@ const rcaTrimHeadroom = 1 << 10
 const rcaTrimKeptTargets = 5
 
 // trimRCAAssessment cuts an assessment until fits reports true, the least
-// load-bearing parts first: the runs refused as a baseline, coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on stayed, the changes since the baseline no hypothesis rests on, signature verdicts,
+// load-bearing parts first: the runs refused as a baseline, coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on and no load response names stayed, the changes since the baseline no hypothesis rests on, signature verdicts,
 // what the load did to each series, capacity results,
 // browser baseline results, what each change's added time was spent on, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
 // the symptoms no hypothesis explains, the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
@@ -69,7 +69,8 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 		})
 	}
 	// Levels are stored nearest their limit first.
-	cited, others := splitCited(a.StateEvidence, citedStates(a), func(e rca.StateEvidence) string { return e.ID })
+	namedStates := citedStates(a)
+	cited, others := splitCited(a.StateEvidence, namedStates, func(e rca.StateEvidence) string { return e.ID })
 	halve(len(others), func(n int) { a.StateEvidence = append(slices.Clone(cited), others[:n]...) })
 	// Changes are stored the likeliest cause first.
 	named := citedEvidence(a)
@@ -83,6 +84,9 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	halve(max(len(a.Capacity), len(a.LittlesLaw), len(a.LoadResponse)), func(n int) {
 		a.Capacity, a.LittlesLaw = a.Capacity[:min(n, len(a.Capacity))], a.LittlesLaw[:min(n, len(a.LittlesLaw))]
 		a.LoadResponse = a.LoadResponse[:min(n, len(a.LoadResponse))]
+		// The levels only the responses cut named go with them.
+		still := citedStates(a)
+		a.StateEvidence = slices.DeleteFunc(slices.Clone(a.StateEvidence), func(e rca.StateEvidence) bool { return namedStates[e.ID] && !still[e.ID] })
 	})
 	// Browser baseline results are advisory and never cited, so they go
 	// before the graph, anomalies and hypotheses (anomalies first are kept).
@@ -290,6 +294,7 @@ func citedAnomalies(a *rca.Assessment) map[string]bool {
 	return cited
 }
 
+// citedStates are the levels a hypothesis rests on or a load response names.
 func citedStates(a *rca.Assessment) map[string]bool {
 	cited := map[string]bool{}
 	for _, h := range a.Hypotheses {
@@ -297,6 +302,10 @@ func citedStates(a *rca.Assessment) map[string]bool {
 			cited[id] = true
 		}
 	}
+	for _, r := range a.LoadResponse {
+		cited[r.State] = true
+	}
+	delete(cited, "")
 	return cited
 }
 

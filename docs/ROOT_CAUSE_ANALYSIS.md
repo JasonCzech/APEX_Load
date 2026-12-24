@@ -1115,7 +1115,9 @@ errors, or falling throughput, on a transaction or action series.
   - One function, `FitLoadResponse`, finds a knee for the engine, the run
     report's scalability curve and the capacity sweep. It compares one line
     with two that join at a load, by squared error weighted by each median's
-    standard error (never less than 3% of the value). There is a knee when the
+    standard error (never less than 3% of the value). The report's throughput
+    is weighted by how many transactions it counted, and the sweep's p95 by its
+    results and how far its p99 is above it. There is a knee when the
     second slope is at least three times the first (for throughput, at most a
     third of it), the highest load is away from what the loads before predict
     by more than the unit's floor and 10%, and the squared error falls by at
@@ -1144,7 +1146,9 @@ errors, or falling throughput, on a transaction or action series.
   `build`, `release`, `environment`, `runtime_setting`, `pacing`, `workload`,
   `data`, `generators`.
   - A runtime setting is named by its path; its values are never stored or
-    printed. Pacing, parameters and the rows of a data pool are named the same
+    printed. What each group applies is compared, the scenario's settings with
+    the group's own over them, so a setting that only moved between the two, or
+    that every group overrides, did not change. Pacing, parameters and the rows of a data pool are named the same
     way. Secrets are masked in archives, so a changed secret is not found.
   - A script's flow (its steps, `flow_digest`) is recorded apart from its
     settings, parameters and data, so changing those is not a script change.
@@ -1154,12 +1158,21 @@ errors, or falling throughput, on a transaction or action series.
     when the run starts, without the repository's name. Reports say the build
     changed and leave the commit to the dashboard. The version of the
     application under test is not recorded.
+  - `workload` is a group added, removed or renamed, and what a comparable
+    workload may still differ in: each group's VUsers, duration, ramps, start
+    offset, initialization, load stages and generator placement, and the run's
+    traffic profile and the rate or VUsers its goal drives.
+  - A generator that did not answer when the inventory was taken has no size on
+    record, so `generators` is then `unrecorded`, not changed.
   - What only one of the runs recorded is `unrecorded`, last in the list, and
     never a cause. That includes every such field of older runs.
   - `change_introduced` explains the symptoms that differ from the baseline
     and that nothing in the run explains. All of them get one hypothesis. It
     is medium when exactly one thing changed and a rolling baseline shows the
-    shift, and low otherwise.
+    shift, and low otherwise. A shift from the rolling baseline that the newest
+    run already had, at least half of it, came before these changes and is not
+    explained by them. When the budget ran out before the hypotheses were
+    judged, the changes are listed and explain nothing.
 - **Metric decisions.** An editor records one as an `rca_metric_kind`
   definition at `/api/v1/analysis/rca-metric-kinds?project_id=…` (GET, POST;
   GET, PUT and DELETE by ID; viewer to read; available where the project
@@ -1918,7 +1931,12 @@ returning v1.
   - `baseline_selection` is the receipt (`baseline_selection.v1`): the runs
     chosen, their digests, and why others were refused. It is frozen with the
     analysis. A later request for the same archive that names no baseline, or
-    that one, keeps it.
+    that one, keeps it. A selection that failed is no choice to keep to: the
+    next request goes by the last one that completed, or makes it again.
+  - When the chosen run is gone or its evidence changed, another is selected.
+    When it only cannot be read just now, a request fails and can be repeated.
+  - A run of the rolling baseline that could not be read whole, or in time, is
+    left out of it (`rolling_baseline_cut`); the analysis goes on.
   - With no qualified run, no saved scenario, or a selection that failed or
     ran out of time, the analysis runs without a baseline and says so
     (`no_qualified_baseline`).

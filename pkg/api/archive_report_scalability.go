@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -69,6 +70,10 @@ type RunArchiveScalabilityPoint struct {
 	// RampDown marks a stage after the peak load; it does not feed the knee
 	// or the SLA crossing.
 	RampDown bool `json:"ramp_down,omitempty"`
+
+	// seconds is how long the stage was observed: what it counted, and so how
+	// sure its throughput is, follows from it.
+	seconds float64
 }
 
 // archiveLoadLevelKey identifies one group's load level the same way
@@ -364,6 +369,7 @@ func buildRunArchiveScalability(levels []RunArchiveLoadLevelSummary, scriptThrou
 				byStage[level.StageIndex] = point
 			}
 			point.VUsers += level.TargetVUsers
+			point.seconds = max(point.seconds, level.ObservedDurationSeconds)
 			if basis == scalabilityBasisScript {
 				point.Throughput = scriptThroughput[level.StageIndex]
 			} else {
@@ -383,7 +389,7 @@ func buildRunArchiveScalability(levels []RunArchiveLoadLevelSummary, scriptThrou
 		// so they are ordered by VUsers.
 		basis = scalabilityBasisTransactions
 		for _, level := range totalLevels {
-			point := RunArchiveScalabilityPoint{StageIndex: level.StageIndex, VUsers: level.TargetVUsers, Throughput: level.Throughput, Partial: archiveLoadLevelPartial(level, spans)}
+			point := RunArchiveScalabilityPoint{StageIndex: level.StageIndex, VUsers: level.TargetVUsers, Throughput: level.Throughput, Partial: archiveLoadLevelPartial(level, spans), seconds: level.ObservedDurationSeconds}
 			if level.PercentileQuality != "" {
 				point.P95Ms = level.P95Ms
 			}
@@ -449,7 +455,9 @@ func applyScalabilityKnee(out *RunArchiveScalability) {
 	stages := scalabilityKneeStages(out.Points)
 	levels := make([]rca.ResponseLevel, len(stages))
 	for i, stage := range stages {
-		levels[i] = rca.ResponseLevel{Load: float64(stage.VUsers), Value: stage.Throughput}
+		// A count of n strays by √n: the rate by itself over √n, written as
+		// the scale of a median.
+		levels[i] = rca.ResponseLevel{Load: float64(stage.VUsers), Value: stage.Throughput, Samples: int(math.Round(stage.Throughput * stage.seconds)), Scale: stage.Throughput / 1.2533}
 	}
 	fit := rca.FitLoadResponse(levels, true, rca.DefaultDetectParams.ThroughputFloor)
 	if fit.LastGoodLoad == nil {

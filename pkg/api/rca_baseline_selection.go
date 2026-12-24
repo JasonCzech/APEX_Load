@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -22,6 +23,10 @@ const (
 	reasonSelectedBaselineChanged = "selected_baseline_changed"
 	reasonCurrentRunUnverified    = "current_run_unverified"
 )
+
+// limitationRollingBaselineCut: some of the runs of the rolling baseline were
+// not read.
+const limitationRollingBaselineCut = "rolling_baseline_cut"
 
 // rcaRunBaselineStore reads the earlier runs of a scenario.
 type rcaRunBaselineStore interface {
@@ -159,8 +164,10 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 
 // chosenRCABaseline is the receipt an earlier analysis of the same archive was
 // given, nil when none was. A request that names no baseline, or that one, is
-// about the same comparison, so it is not left without it.
-func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, requested string) *rca.RunBaselineSelection {
+// about the same comparison, so it is not left without it. A selection that could
+// not complete chose nothing to keep to: tried says there was one, and that it
+// may be made again.
+func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, requested string) (chosen *rca.RunBaselineSelection, tried bool) {
 	var analyses []*storage.RCAAnalysis
 	if latest, err := store.LatestRCAAnalyses(project, []string{testID}); err == nil && latest[testID].Latest != nil {
 		// The list leaves the payloads out.
@@ -179,12 +186,16 @@ func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, r
 		if selection == nil || payload.Inputs.Archive != archiveDigest || selection.Version != rca.BaselineSelectionVersion || validateRCABaselineSelection(payload) != nil {
 			continue
 		}
-		if requested != "" && requested != selection.SelectedTestID {
-			return nil
+		if selection.Status == rca.BaselineSelectionIncomplete {
+			tried = true
+			continue
 		}
-		return selection
+		if requested != "" && requested != selection.SelectedTestID {
+			return nil, tried
+		}
+		return selection, tried
 	}
-	return nil
+	return nil, tried
 }
 
 // freezeRCABaselineSelection records which receipt, and which runs, an
@@ -224,19 +235,24 @@ func (s *Server) readRCABaselineHistory(ctx context.Context, selection *rca.RunB
 		return nil, nil
 	}
 	var out []rca.RunHistory
+	others := 0
 	for _, run := range selection.Rolling {
 		if run.TestID == selection.SelectedTestID {
+			continue
+		}
+		others++
+		if ctx.Err() != nil {
 			continue
 		}
 		if history, ok := s.summarizeRCABaselineRun(ctx, run, budget); ok {
 			out = append(out, history)
 		}
-		if ctx.Err() != nil {
-			break
-		}
 	}
 	if read := len(out) + 1; read < rca.RollingMinRuns {
 		return nil, []rca.Limitation{{Code: rca.LimitationRollingInsufficient, Detail: "too few of the runs selected for the rolling baseline could still be read, so the run was compared with the newest alone"}}
+	}
+	if lost := others - len(out); lost > 0 {
+		return out, []rca.Limitation{{Code: limitationRollingBaselineCut, Detail: fmt.Sprintf("%d of the %d runs selected for the rolling baseline could not be read whole and were left out of it", lost, others+1)}}
 	}
 	return out, nil
 }
@@ -262,8 +278,9 @@ func (s *Server) summarizeRCABaselineRun(ctx context.Context, run rca.BaselineRu
 	if err != nil {
 		return rca.RunHistory{}, false
 	}
-	transactions, _, _, _, err := readTransactionSeries(ctx, record, manifest, rca.NewBudgeter(budget, nil, rca.LiveHeapBytes), budget.MaxSeries, budget.MaxSeriesPoints, nil)
-	if err != nil {
+	transactions, _, _, limitations, err := readTransactionSeries(ctx, record, manifest, rca.NewBudgeter(budget, nil, rca.LiveHeapBytes), budget.MaxSeries, budget.MaxSeriesPoints, nil)
+	// Its first part alone, often the warm-up, is not what the run usually did.
+	if err != nil || ctx.Err() != nil || intervalsCut(limitations) {
 		return rca.RunHistory{}, false
 	}
 	addSummaryLLMSeries(transactions, archiveIdentityScope(manifest), summaries)

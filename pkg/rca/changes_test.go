@@ -50,6 +50,10 @@ func TestChangeIntroduced(t *testing.T) {
 		"identical runs":                     {nil, steady, ""},
 		"no slower than earlier runs varied": {[]RunChange{scriptChange("shop")}, []float64{200, 290, 230, 260}, ""},
 		"no slower than the baseline":        {[]RunChange{scriptChange("shop")}, []float64{260, 261, 259}, ""},
+		// The change before the baseline slowed it; this one did not.
+		"as slow as the baseline already was":  {[]RunChange{scriptChange("shop")}, []float64{260, 200, 201, 199, 202}, ""},
+		"as slow as the last two already were": {[]RunChange{scriptChange("shop")}, []float64{260, 260, 200, 201, 199}, ""},
+		"slower again than a slowed baseline":  {[]RunChange{scriptChange("shop")}, []float64{225, 200, 201, 199, 202}, ConfidenceMedium},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := comparedRun(t, tc.changes, tc.usual...)
@@ -99,10 +103,44 @@ func TestChangeIntroducedOnlyWithoutAnInRunCause(t *testing.T) {
 		if tc.explains != "" {
 			a.Hypotheses = []Hypothesis{{ID: "cpu", Signature: "resource_pressure", Symptoms: []string{tc.explains}, Confidence: ConfidenceLow}}
 		}
-		a.introduce([]RunChange{scriptChange("shop")}, series)
+		a.listChanges([]RunChange{scriptChange("shop")})
+		a.introduce(series)
 		if got := hypothesisFor(a.Hypotheses, signatures.ChangeIntroduced.Name) != nil; got != tc.want || len(a.Changes) != 1 {
 			t.Errorf("%s: %+v", name, a.Hypotheses)
 		}
+	}
+}
+
+// A run nothing was asked of says nothing of what explains it, though what
+// changed is still listed.
+func TestChangeIntroducedOnlyOnceCausesWereJudged(t *testing.T) {
+	rng := rand.New(rand.NewSource(23))
+	latency := func(ms float64) []Series { return []Series{detectSeries(checkoutP95, noisy(rng, 60, ms, 5))} }
+	input := AnalysisInput{Changes: []RunChange{scriptChange("shop")}, Detection: DetectionInput{Levels: oneLevel(60), Series: latency(260),
+		Baseline: &DetectionBaseline{TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(60), Series: latency(200)}}}
+	skipped, judged := false, false
+	for reads := 1; reads < 400; reads++ {
+		// The wall time runs out at each reading of the clock in turn.
+		left, now := reads, detectStart
+		a := Analyze(input, NewBudgeter(Budget{MaxWallTime: time.Hour, MaxSeries: DefaultBudget.MaxSeries, MaxSeriesPoints: DefaultBudget.MaxSeriesPoints}, func() time.Time {
+			if left--; left < 0 {
+				return now.Add(2 * time.Hour)
+			}
+			return now
+		}, nil))
+		h := hypothesisFor(a.Hypotheses, signatures.ChangeIntroduced.Name)
+		if slices.ContainsFunc(a.Limitations, func(l Limitation) bool { return strings.HasPrefix(l.Detail, "hypotheses: ") }) {
+			skipped = skipped || len(a.Anomalies) > 0
+			if h != nil || a.Outcome != OutcomeInsufficientEvidence || len(a.Changes) != 1 {
+				t.Fatalf("after %d readings: %s %+v", reads, a.Outcome, a.Hypotheses)
+			}
+		} else if h != nil {
+			judged = true
+			break
+		}
+	}
+	if !skipped || !judged {
+		t.Fatalf("skipped %v, judged %v", skipped, judged)
 	}
 }
 

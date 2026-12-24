@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -522,31 +523,7 @@ func finalizeCapacitySweepSpans(
 	}
 
 	// Fit knee using rca.FitLoadResponse on TTFT p95 (if LLM data present) or E2E p95.
-	useTTFT := false
-	for _, l := range report.Levels {
-		if l.TTFTP95Ms > 0 {
-			useTTFT = true
-			break
-		}
-	}
-	loads := make([]float64, 0, len(report.Levels))
-	kneeLevels := make([]rca.ResponseLevel, 0, len(report.Levels))
-	metricName := "p95_ms"
-	if useTTFT {
-		metricName = "ttft_p95_ms"
-	}
-	for _, l := range report.Levels {
-		val := l.P95Ms
-		if useTTFT {
-			val = l.TTFTP95Ms
-		}
-		if val <= 0 {
-			continue // Nothing succeeded there, so nothing was timed.
-		}
-		loads = append(loads, l.OfferedLoad)
-		kneeLevels = append(kneeLevels, rca.ResponseLevel{Load: l.OfferedLoad, Value: val})
-	}
-	fit := rca.FitLoadResponse(kneeLevels[:rca.RampUp(loads, 0)], false, rca.DefaultDetectParams.LatencyFloorMs)
+	fit, metricName := fitCapacitySweep(report.Levels)
 	loadUnit := "vusers"
 	if mode == "rate" {
 		loadUnit = "tps"
@@ -833,3 +810,33 @@ func FormatCapacitySweepCSV(report *CapacitySweepReport) string {
 	w.Flush()
 	return sb.String()
 }
+
+// fitCapacitySweep fits the levels' p95, that of the time to first token when
+// it was measured, and names it.
+func fitCapacitySweep(sweep []CapacitySweepLevel) (rca.LoadFit, string) {
+	useTTFT := slices.ContainsFunc(sweep, func(l CapacitySweepLevel) bool { return l.TTFTP95Ms > 0 })
+	loads := make([]float64, 0, len(sweep))
+	levels := make([]rca.ResponseLevel, 0, len(sweep))
+	for _, l := range sweep {
+		p95, p99, timed := l.P95Ms, l.P99Ms, l.Requests-l.Errors
+		if useTTFT {
+			p95, p99 = l.TTFTP95Ms, l.TTFTP99Ms
+		}
+		if p95 <= 0 {
+			continue // Nothing succeeded there, so nothing was timed.
+		}
+		loads = append(loads, l.OfferedLoad)
+		levels = append(levels, rca.ResponseLevel{Load: l.OfferedLoad, Value: p95, Samples: int(max(timed, 0)), Scale: p95ErrorScale * math.Max(p99-p95, 0)})
+	}
+	fit := rca.FitLoadResponse(levels[:rca.RampUp(loads, 0)], false, rca.DefaultDetectParams.LatencyFloorMs)
+	if useTTFT {
+		return fit, "ttft_p95_ms"
+	}
+	return fit, "p95_ms"
+}
+
+// p95ErrorScale makes the distance from the p95 to the p99 the Scale of a p95
+// of n results, whose standard error is then that of a median: 1.2533 Scale/√n.
+// A p95's own is √(0.95·0.05/n)/f, and where the slowest twentieth falls off
+// exponentially its density f is 0.05·ln 5 over that distance.
+const p95ErrorScale = 0.21794 / (0.05 * 1.60944) / 1.2533

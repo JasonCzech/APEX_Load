@@ -630,10 +630,12 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	// automatic one, which stays the run's once an analysis has it.
 	var automatic *rca.RunBaselineSelection
 	named := request.BaselineTestID != ""
+	reselected := false
 	if selection == nil {
-		automatic = chosenRCABaseline(store, project, testID, archiveDigest, request.BaselineTestID)
-		if automatic == nil && request.BaselineTestID == "" && origin == storage.RCAOriginAutomatic {
-			automatic = s.automaticRCABaseline(ctx, project, testID, record, manifest)
+		var tried bool
+		automatic, tried = chosenRCABaseline(store, project, testID, archiveDigest, request.BaselineTestID)
+		if automatic == nil && !named && (tried || origin == storage.RCAOriginAutomatic) {
+			automatic, reselected = s.automaticRCABaseline(ctx, project, testID, record, manifest), true
 		}
 		if automatic != nil {
 			request.BaselineTestID = automatic.SelectedTestID
@@ -646,10 +648,23 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	}
 	if request.BaselineTestID != "" {
 		baseline, status, message := s.rcaBaselineArchive(ctx, testID, project, request.BaselineTestID)
-		if automatic != nil && (status != 0 || baseline.Digest != automatic.SelectedDigest) {
-			if named {
-				automatic = nil // The receipt is of what the run was then.
+		if automatic != nil && !named && !reselected && (status == http.StatusNotFound || status == 0 && baseline.Digest != automatic.SelectedDigest) {
+			// The run chosen before is gone, or is not what it was; others of the
+			// scenario may still do.
+			if automatic = s.automaticRCABaseline(ctx, project, testID, record, manifest); automatic.SelectedTestID != "" {
+				baseline, status, message = s.rcaBaselineArchive(ctx, testID, project, automatic.SelectedTestID)
 			} else {
+				baseline, status = rcaBaselineInput{}, 0
+			}
+		}
+		if automatic != nil && (status != 0 || baseline.Digest != automatic.SelectedDigest) {
+			switch {
+			case named:
+				automatic = nil // The receipt is of what the run was then.
+			case status != 0 && !reselected && origin == storage.RCAOriginRequested:
+				// It cannot be read just now: whoever asked can ask again, and
+				// the latest analysis keeps its comparison.
+			default:
 				// Nobody asked for this baseline, so losing it stops nothing.
 				automatic, baseline, status = unavailableRCABaseline(reasonSelectedBaselineChanged), rcaBaselineInput{}, 0
 			}
@@ -1351,9 +1366,11 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	var history []rca.RunHistory
 	var historyLimitations []rca.Limitation
 	if baselineArchive.comparable() {
+		// Running out of the read time costs only the runs not read yet, which
+		// history says; only the caller's own cancellation stops the analysis.
 		history, historyLimitations = s.readRCABaselineHistory(readCtx, payload.BaselineSelection, rca.DefaultBudget)
-		if err := readCtx.Err(); err != nil {
-			return nil, nil, readErr(err)
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
 		}
 	}
 	// Each transaction's time anatomy, the run's and a comparable

@@ -66,6 +66,20 @@ func rcaRunSeriesIdentity(scope rcaIdentityScope, dimension, key, metric, unit, 
 	return identity.SHA256
 }
 
+// What a transaction's intervals can lack in time.
+const (
+	detailIntervalsTruncated = "the archived interval distributions were truncated"
+	detailIntervalsStopped   = "the analysis budget stopped the interval read before every interval was collected"
+	detailIntervalsBounded   = ", within bounds that cut some intervals"
+)
+
+// intervalsCut reports that readTransactionSeries did not read every interval.
+func intervalsCut(limitations []rca.Limitation) bool {
+	return slices.ContainsFunc(limitations, func(l rca.Limitation) bool {
+		return l.Detail == detailIntervalsTruncated || l.Detail == detailIntervalsStopped || strings.HasSuffix(l.Detail, detailIntervalsBounded)
+	})
+}
+
 // errRCADetectionStopped ends an archive read once the analysis budget is
 // spent; what was read so far is still analyzed.
 var errRCADetectionStopped = errors.New("detection evidence read stopped")
@@ -751,19 +765,19 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 	if manifest.IntervalDistributionsFile != "" {
 		err = forEachArchiveRecordContext(ctx, record, func(m *RunArchiveManifest) string { return m.IntervalDistributionsFile }, func(r *IntervalDistributionRecord) error { return emit(*r) })
 		if manifest.IntervalDistributionsTruncated {
-			limitations = append(limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: "the archived interval distributions were truncated"})
+			limitations = append(limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: detailIntervalsTruncated})
 		}
 	} else {
 		var truncated bool
 		truncated, err = reconstructIntervalDistributions(ctx, record, emit)
 		detail := "the run archived no interval distributions; they were rebuilt from its rows"
 		if truncated {
-			detail += ", within bounds that cut some intervals"
+			detail += detailIntervalsBounded
 		}
 		limitations = append(limitations, rca.Limitation{Code: limitationIntervalDistributionsReconstructed, Detail: detail})
 	}
 	if errors.Is(err, errRCADetectionStopped) {
-		limitations = append(limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: "the analysis budget stopped the interval read before every interval was collected"})
+		limitations = append(limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: detailIntervalsStopped})
 		err = nil
 	}
 	if err != nil {

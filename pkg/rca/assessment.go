@@ -171,6 +171,8 @@ type Assessment struct {
 	// Changes are what differs in how the run and its baseline were set up,
 	// the likeliest to explain a difference first.
 	Changes []RunChange `json:"changes,omitempty"`
+	// allChanges are Changes with those left out over the bound.
+	allChanges []RunChange
 }
 
 // InputDigests identify the frozen inputs an assessment read.
@@ -243,6 +245,9 @@ type Anomaly struct {
 	Unit   string  `json:"unit"`
 	// from is the baseline value Effect is measured from.
 	from float64
+	// asBaseline says that against the baseline run alone, not the usual of
+	// several, it is less than half as large.
+	asBaseline bool
 	// PeakZ is the largest robust z-score in the anomaly, signed.
 	PeakZ    float64       `json:"peak_z"`
 	Baseline BaselineRef   `json:"baseline"`
@@ -568,7 +573,10 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 	}
 	// What else changed is asked only once nothing in the run explains it.
 	if input.Detection.Baseline != nil && out.Detection.Status != DetectionUnavailable && out.Detection.Status != DetectionSkipped {
-		out.introduce(input.Changes, input.Detection.Series)
+		out.listChanges(input.Changes)
+		if hypothesized {
+			out.introduce(input.Detection.Series)
+		}
 	}
 	if limitation, unmeasured := confidence.unmeasuredConfidence(out.Hypotheses); unmeasured {
 		out.Limitations = append(out.Limitations, limitation)

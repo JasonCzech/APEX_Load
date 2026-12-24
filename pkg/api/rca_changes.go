@@ -2,11 +2,15 @@ package api
 
 import (
 	"fmt"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 // RunArchiveCISource is the commit a CI run was started for, and the
@@ -94,13 +98,6 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 	// Settings, pacing and data are found before the scripts, whose digests
 	// hold them too.
 	explained := map[string]bool{}
-	settings := func(scope string, a, b *RuntimeSettingsOverride) {
-		for _, path := range changedRuntimeSettings(a, b) {
-			explained[scope] = true
-			add(rca.ChangeRuntimeSetting, scope, path, "", "")
-		}
-	}
-	settings(run, before.RuntimeSettings, after.RuntimeSettings)
 	was, is := groupsByName(before.Groups), groupsByName(after.Groups)
 	names := make([]string, 0, len(was)+len(is))
 	for _, groups := range []map[string]TestGroup{was, is} {
@@ -110,6 +107,31 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 	}
 	slices.Sort(names)
 	names = slices.Compact(names)
+	// What a group applies is the scenario's settings with its own over them:
+	// one that only moved between the two, or that every group overrides, did
+	// not change.
+	settings, everywhere := map[string][]string{}, map[string]int{}
+	common := 0
+	for _, name := range names {
+		a, had := was[name]
+		b, has := is[name]
+		if !had || !has {
+			continue
+		}
+		common++
+		settings[name] = changedRuntimeSettings(mergeRuntimeSettings(before.RuntimeSettings, a.RuntimeSettings), mergeRuntimeSettings(after.RuntimeSettings, b.RuntimeSettings))
+		for _, path := range settings[name] {
+			everywhere[path]++
+		}
+	}
+	shared := map[string]bool{}
+	for _, path := range changedRuntimeSettings(before.RuntimeSettings, after.RuntimeSettings) {
+		if everywhere[path] == common {
+			shared[path] = true
+			add(rca.ChangeRuntimeSetting, run, path, "", "")
+		}
+	}
+	addLoadPlan(add, before, after, was, is)
 	inputsBefore, inputsAfter := inputsByGroup(before.Inputs), inputsByGroup(after.Inputs)
 	if (before.Inputs == nil) != (after.Inputs == nil) {
 		add(rca.ChangeData, run, "", rca.ChangeUnrecorded, rca.ChangeUnrecorded)
@@ -122,7 +144,12 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 			add(rca.ChangeWorkload, name, "", present[had], present[has])
 			continue
 		}
-		settings(name, a.RuntimeSettings, b.RuntimeSettings)
+		for _, path := range settings[name] {
+			explained[name] = true
+			if !shared[path] {
+				add(rca.ChangeRuntimeSetting, name, path, "", "")
+			}
+		}
 		old, now := beforeKey.Groups[name], afterKey.Groups[name]
 		if old.Pacing != now.Pacing {
 			explained[name] = true
@@ -143,7 +170,7 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 			explained[name] = true
 			add(rca.ChangeData, name, c.Subject, c.Before, c.After)
 		}
-		if script, changed := changedScript(old, now, explained[name] || explained[run]); changed {
+		if script, changed := changedScript(old, now, explained[name]); changed {
 			script.Kind, script.Scope = rca.ChangeScript, name
 			changes = append(changes, script)
 		}
@@ -153,6 +180,88 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 		add(rca.ChangeGenerators, run, "", archiveFirstNonEmpty(a, rca.ChangeUnrecorded), archiveFirstNonEmpty(b, rca.ChangeUnrecorded))
 	}
 	return changes
+}
+
+// addLoadPlan adds what differs in when and how the load was offered: what a
+// comparable workload may still differ in.
+func addLoadPlan(add func(kind, scope, subject, before, after string), before, after RunArchiveProvenance, was, is map[string]TestGroup) {
+	run := rca.ChangeScopeRun
+	workload := func(scope, subject, old, now string) {
+		if old != now {
+			add(rca.ChangeWorkload, scope, subject, archiveFirstNonEmpty(old, noneRecorded), archiveFirstNonEmpty(now, noneRecorded))
+		}
+	}
+	// What is too long to print is only named.
+	named := func(scope, subject string, old, now any) {
+		if comparisonDigest(old) != comparisonDigest(now) {
+			add(rca.ChangeWorkload, scope, subject, "", "")
+		}
+	}
+	if len(was) == 0 || len(is) == 0 {
+		workload(run, "duration", plainDuration(before.Duration), plainDuration(after.Duration))
+	}
+	named(run, "traffic profile", before.TrafficProfile, after.TrafficProfile)
+	// The rest of a goal only says what the run is judged by.
+	goal := func(g *GoalConfig) any {
+		if g == nil {
+			g = &GoalConfig{}
+		}
+		return []any{g.TargetAverageTPS, g.MinVUsers, g.MaxVUsers}
+	}
+	named(run, "goal", goal(before.GoalConfig), goal(after.GoalConfig))
+	placement := func(a *GeneratorAssignmentSettings) any {
+		if a == nil {
+			return GeneratorAssignmentSettings{}
+		}
+		out := *a
+		if out.PoolID != "" {
+			out.SelectedTargets = nil // The pool's members when the run was created.
+		}
+		return out
+	}
+	named(run, "generator placement", placement(before.Assignment), placement(after.Assignment))
+	for _, name := range slices.Sorted(maps.Keys(was)) {
+		a, b := was[name], is[name]
+		if _, both := is[name]; !both {
+			continue
+		}
+		workload(name, "start offset", plainDuration(a.StartOffset), plainDuration(b.StartOffset))
+		workload(name, "initialization", a.Initialization, b.Initialization)
+		named(name, "generator placement", placement(a.Assignment), placement(b.Assignment))
+		// Stages say how many VUsers ran and for how long.
+		if len(a.Stages) > 0 || len(b.Stages) > 0 {
+			named(name, "load stages", plainStages(a.Stages), plainStages(b.Stages))
+			if len(a.Stages) > 0 && len(b.Stages) > 0 {
+				continue
+			}
+		}
+		workload(name, "VUsers", strconv.Itoa(a.VUsers), strconv.Itoa(b.VUsers))
+		workload(name, "duration", plainDuration(archiveFirstNonEmpty(a.TargetDuration, before.Duration)), plainDuration(archiveFirstNonEmpty(b.TargetDuration, after.Duration)))
+		workload(name, "ramp up", plainDuration(a.RampUp), plainDuration(b.RampUp))
+		workload(name, "ramp down", plainDuration(a.RampDown), plainDuration(b.RampDown))
+	}
+}
+
+// plainDuration writes a duration one way: 10m and 600s are alike, and none is
+// nothing.
+func plainDuration(text string) string {
+	text = strings.TrimSpace(text)
+	d, err := time.ParseDuration(text)
+	if err != nil {
+		return text
+	}
+	if d == 0 {
+		return ""
+	}
+	return d.String()
+}
+
+func plainStages(stages []storage.LoadStage) []storage.LoadStage {
+	out := slices.Clone(stages)
+	for i := range out {
+		out[i].Name, out[i].Duration = "", plainDuration(out[i].Duration)
+	}
+	return out
 }
 
 // startProvenance is how a run was set up when it began.
@@ -238,6 +347,7 @@ func changedRuntimeSettings(a, b *RuntimeSettingsOverride) []string {
 			if path != "redaction_rules" {
 				alone.RedactionRules = nil
 			}
+			onlyCompactAlias(&alone, path)
 			out[path] = comparisonDigest(workloadRuntimeProjection(&alone))
 		}
 		return out
@@ -259,6 +369,41 @@ func changedRuntimeSettings(a, b *RuntimeSettingsOverride) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// onlyCompactAlias leaves a row that lists one path the compact fields that
+// belong to it: the others apply whether they are listed or not.
+func onlyCompactAlias(row *RuntimeSettingsOverride, path string) {
+	of := func(section, field string) bool { return path == section || path == section+"."+field }
+	if !of("run_logic", "iterations") {
+		row.Iterations = nil
+	}
+	if !of("run_logic", "auto_transactions") {
+		row.AutoTransactions = ""
+	}
+	if !of("log", "level") {
+		row.LogLevel = ""
+	}
+	if row.Browser == nil {
+		return
+	}
+	browser := *row.Browser
+	row.Browser = &browser
+	if !of("browser", "headless") {
+		browser.Headless = nil
+	}
+	if !of("browser", "device_profile") {
+		browser.DeviceProfile = ""
+	}
+	if !of("browser", "touch_mode") {
+		browser.TouchMode = nil
+	}
+	if !of("browser", "orientation") {
+		browser.Orientation = ""
+	}
+	if browser == (RuntimeBrowserOverride{}) {
+		row.Browser = nil
+	}
 }
 
 // changedData lists the datasets linked to data pools whose pool, or its rows,
@@ -325,7 +470,8 @@ func changedInputs(a, b EffectiveInputsGroup) []rca.RunChange {
 }
 
 // generatorSetup describes the generators that drove a run: how many, their
-// version, pool and size. It is empty when they were not recorded.
+// version, pool and size. It is empty when they were not recorded, or one that
+// was used could not be asked: its size is then missing, not changed.
 func generatorSetup(p RunArchiveProvenance) string {
 	used := map[string]bool{}
 	for _, shard := range p.GeneratorShards {
@@ -333,11 +479,16 @@ func generatorSetup(p RunArchiveProvenance) string {
 			used[target] = true
 		}
 	}
-	kinds := map[string]int{}
+	kinds, found := map[string]int{}, map[string]bool{}
 	for _, g := range p.GeneratorInventory {
-		if len(used) > 0 && !used[strings.TrimSpace(g.Target)] {
+		target := strings.TrimSpace(g.Target)
+		if len(used) > 0 && !used[target] {
 			continue
 		}
+		if g.Status == "unreachable" {
+			return ""
+		}
+		found[target] = true
 		kind := "version " + archiveFirstNonEmpty(g.Version, "unknown")
 		if pool := archiveFirstNonEmpty(g.PoolName, g.FleetPoolID); pool != "" {
 			kind += ", pool " + pool
@@ -346,6 +497,9 @@ func generatorSetup(p RunArchiveProvenance) string {
 			kind += fmt.Sprintf(", %g cores, %g GiB", g.CPULimitCores, float64(g.MemoryLimitBytes>>20)/1024)
 		}
 		kinds[kind]++
+	}
+	if len(used) > len(found) {
+		return ""
 	}
 	out := make([]string, 0, len(kinds))
 	for kind, n := range kinds {

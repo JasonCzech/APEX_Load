@@ -1533,6 +1533,9 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 		d.baselineBuckets = len(used)
 		d.line(used)
 		d.ref = usual
+		if runs > 0 {
+			d.newest = &refs[0].median
+		}
 		for _, point := range spans[index] {
 			if usableForSeries(s, point) {
 				d.observe(point, o.score(d.ref, point))
@@ -1574,6 +1577,9 @@ type detector struct {
 	excursions []excursion
 	// usual is what went before at this load, nil where that is another run's.
 	usual *usualExcursions
+	// newest is the baseline run's own usual value, where ref is that of
+	// several runs.
+	newest *float64
 	levelTest
 }
 
@@ -1801,6 +1807,7 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 	a := d.o.anomaly(s, d.scope, dir.sign, "", onsetAt, endAt, recovered)
 	a.OnsetUncertainty, a.Level, a.Baseline = dir.uncertainty, d.level, d.baseline
 	a.from, a.Effect, a.PeakZ = dir.ref.median, level-dir.ref.median, dir.sign*dir.peak
+	a.asBaseline = d.newest != nil && dir.sign*(level-*d.newest) < dir.sign*a.Effect/2
 	d.o.anomalies = append(d.o.anomalies, a)
 	if dir.against != nil {
 		d.o.references[a.ID], dir.against = dir.against, nil

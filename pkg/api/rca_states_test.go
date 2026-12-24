@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -81,5 +82,25 @@ func TestRCAStateEvidenceIsTrimmed(t *testing.T) {
 	trimRCAAssessment(a, func() bool { return len(a.Hypotheses) == 0 && len(a.StateSymptoms) == 0 })
 	if len(a.StateEvidence) != 0 || len(a.StateSymptoms) != 0 {
 		t.Fatalf("%+v", a)
+	}
+}
+
+// A load response that is kept names a level that is too.
+func TestRCATrimKeepsTheStatesALoadResponseNames(t *testing.T) {
+	a := &rca.Assessment{}
+	for i := range 100 {
+		a.StateEvidence = append(a.StateEvidence, rca.StateEvidence{ID: fmt.Sprintf("state-%d", i)})
+	}
+	a.LoadResponse = []rca.LoadResponse{{State: "state-99"}, {State: "state-98"}}
+	trimRCAAssessment(a, func() bool { return len(a.StateEvidence) <= 50 })
+	listed := func(id string) bool {
+		return slices.ContainsFunc(a.StateEvidence, func(e rca.StateEvidence) bool { return e.ID == id })
+	}
+	if len(a.LoadResponse) != 2 || !listed("state-99") || !listed("state-98") {
+		t.Fatalf("%d, %+v", len(a.StateEvidence), a.LoadResponse)
+	}
+	trimRCAAssessment(a, func() bool { return len(a.StateEvidence) <= 1 })
+	if len(a.LoadResponse) != 1 || len(a.StateEvidence) != 1 || !listed("state-99") {
+		t.Fatalf("%+v, %+v", a.StateEvidence, a.LoadResponse)
 	}
 }

@@ -25,6 +25,7 @@ import {
   rcaSeriesLabel,
   rcaSeriesPopulation,
   rcaSignatureLabel,
+  rcaStateLines,
   rcaValidityConcerns,
   sameRcaWindow,
   type RcaWindow,
@@ -66,6 +67,7 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
     })
   }, [assessment, hypothesis, involved])
   const causes = involved.filter(item => item.role === 'cause')
+  const held = rcaStateLines(hypothesis, assessment)
   const names = populations.map(p => p.name)
   const errors = rcaErrorPatterns(report, names, window)
   const exemplarName = populations[0]?.name || ''
@@ -146,13 +148,13 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
 
         <section aria-label="Cause evidence">
           <h4>Cause evidence</h4>
-          {causes.length === 0 ? <p className="run-report-muted">No cause anomaly is cited; the hypothesis rests on the absence of competing evidence.</p> : (
+          {causes.length + held.length === 0 ? <p className="run-report-muted">No cause anomaly is cited; the hypothesis rests on the absence of competing evidence.</p> : (
             <ul className="rca-evidence-list">{causes.map(({ anomaly }) => (
               <li key={anomaly.id}>
                 <strong>{rcaSeriesLabel(anomaly.series)}</strong> {formatRcaEffect(anomaly)} (peak z {formatNumber(Math.abs(anomaly.peak_z), 1)}), onset {formatRcaTime(anomaly.onset)}{anomaly.onset_uncertainty_ns > 0 && <> ± {formatRcaDuration(anomaly.onset_uncertainty_ns)}</>}, {anomaly.scope === 'load' ? `against the baseline at ${anomaly.level || 'its load level'}` : anomaly.scope === 'level' ? `as the load grew, from ${anomaly.level}` : 'over time'}{anomaly.recovered ? ', recovered' : ', not recovered'}.
                 {anomaly.evidence.map((ref, i) => <code key={i} className="rca-locator">{ref.locator}</code>)}
               </li>
-            ))}</ul>
+            ))}{held.map(text => <li key={text}>{text}.</li>)}</ul>
           )}
           {hypothesis.nodes.length > 0 && <p>Components: {hypothesis.nodes.map(id => rcaGraphNodeLabel(assessment, id)).join(', ')}</p>}
         </section>

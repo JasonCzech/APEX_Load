@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -288,6 +290,32 @@ func TestRCARunChanges(t *testing.T) {
 		}, "workload tiny  absent>present"},
 		"a generator": {func(m *RunArchiveManifest) { m.Provenance.GeneratorInventory[0].Version = "1.1" }, "generators run  1 with version 1.0>1 with version 1.1"},
 		"an idle one": {func(m *RunArchiveManifest) { m.Provenance.GeneratorInventory[1].Version = "1.1" }, ""},
+		"a generator that did not answer": {func(m *RunArchiveManifest) {
+			m.Provenance.GeneratorInventory[0].Status, m.Provenance.GeneratorInventory[0].CPULimitCores = "unreachable", 0
+		}, "generators run  1 with version 1.0>unrecorded"},
+		"a generator that was gone": {func(m *RunArchiveManifest) {
+			m.Provenance.GeneratorShards = append(m.Provenance.GeneratorShards, GeneratorShardSummary{Target: "g2"})
+		}, "generators run  1 with version 1.0>unrecorded"},
+		"how the load came on": {func(m *RunArchiveManifest) {
+			g := &m.Provenance.Groups[0]
+			g.RampUp, g.RampDown, g.TargetDuration, g.StartOffset, g.Initialization = "10s", "1m", "5m", "30s", "gradual"
+		}, "workload shop duration none>5m0s; workload shop initialization none>gradual; workload shop ramp down none>1m0s; workload shop ramp up none>10s; workload shop start offset none>30s"},
+		"a few more VUsers": {func(m *RunArchiveManifest) { m.Provenance.Groups[0].VUsers = 1 }, "workload shop VUsers 0>1"},
+		"stages": {func(m *RunArchiveManifest) {
+			m.Provenance.Groups[0].VUsers, m.Provenance.Groups[0].Stages = 9, []storage.LoadStage{{Type: "ramp", Duration: "1m", TargetVUsers: 9}}
+		}, "workload shop VUsers 0>9; workload shop load stages >"},
+		"the goal's rate": {func(m *RunArchiveManifest) {
+			rate := 5.0
+			m.Provenance.GoalConfig = &GoalConfig{TargetAverageTPS: &rate}
+		}, "workload run goal >"},
+		"the goal's limits": {func(m *RunArchiveManifest) {
+			p95 := 500.0
+			m.Provenance.GoalConfig = &GoalConfig{P95LatencyMs: &p95}
+		}, ""},
+		"the traffic profile": {func(m *RunArchiveManifest) { m.Provenance.TrafficProfile = &TrafficProfile{} }, "workload run traffic profile >"},
+		"where generators run": {func(m *RunArchiveManifest) {
+			m.Provenance.Assignment = &GeneratorAssignmentSettings{PoolID: "eu", SelectedTargets: []string{"g1"}}
+		}, "workload run generator placement >"},
 	} {
 		current := base()
 		tc.edit(current)
@@ -302,6 +330,162 @@ func TestRCARunChanges(t *testing.T) {
 		if text := strings.Join(got, "; "); text != tc.want || strings.Contains(text, secretSetting) {
 			t.Errorf("%s: %q, want %q", name, text, tc.want)
 		}
+	}
+}
+
+// A setting is compared as each group applies it, and by itself.
+func TestRCARunChangesComparesEffectiveSettings(t *testing.T) {
+	number := func(n int) *int { return &n }
+	mode := func(value string) *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{Env: map[string]string{"MODE": value}, OverrideFields: []string{"env.MODE"}}
+	}
+	several := func(iterations int, level string) *RuntimeSettingsOverride {
+		return &RuntimeSettingsOverride{BaseURL: "https://shop.local", Env: map[string]string{"MODE": "a"}, Iterations: number(iterations), LogLevel: level, OverrideFields: []string{"base_url", "env.MODE"}}
+	}
+	type layers struct {
+		run    *RuntimeSettingsOverride
+		groups []*RuntimeSettingsOverride
+	}
+	for name, tc := range map[string]struct {
+		before, after layers
+		want          []string
+	}{
+		"moved from the scenario to its only group": {layers{mode("a"), []*RuntimeSettingsOverride{nil}}, layers{nil, []*RuntimeSettingsOverride{mode("a")}}, nil},
+		"changed where every group overrides it":    {layers{mode("a"), []*RuntimeSettingsOverride{mode("x"), mode("y")}}, layers{mode("b"), []*RuntimeSettingsOverride{mode("x"), mode("y")}}, nil},
+		"changed for the run":                       {layers{mode("a"), []*RuntimeSettingsOverride{nil, nil}}, layers{mode("b"), []*RuntimeSettingsOverride{nil, nil}}, []string{"run env.MODE"}},
+		"changed where one group overrides it":      {layers{mode("a"), []*RuntimeSettingsOverride{nil, mode("x")}}, layers{mode("b"), []*RuntimeSettingsOverride{nil, mode("x")}}, []string{"g0 env.MODE"}},
+		"changed for a group":                       {layers{nil, []*RuntimeSettingsOverride{mode("a"), nil}}, layers{nil, []*RuntimeSettingsOverride{mode("b"), nil}}, []string{"g0 env.MODE"}},
+		"only its iterations":                       {layers{several(10, "info"), []*RuntimeSettingsOverride{nil}}, layers{several(5, "info"), []*RuntimeSettingsOverride{nil}}, []string{"run run_logic.iterations"}},
+		"only its log level":                        {layers{several(10, "info"), []*RuntimeSettingsOverride{nil}}, layers{several(10, "debug"), []*RuntimeSettingsOverride{nil}}, []string{"run log.level"}},
+	} {
+		manifest := func(l layers) *RunArchiveManifest {
+			m := &RunArchiveManifest{Provenance: RunArchiveProvenance{RuntimeSettings: l.run, Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{}}}}
+			for i, row := range l.groups {
+				id := fmt.Sprintf("g%d", i)
+				m.Provenance.Groups = append(m.Provenance.Groups, TestGroup{Name: id, RuntimeSettings: row})
+				m.Provenance.Workload.Groups[id] = rca.WorkloadGroup{ScriptDigest: "v1:a", FlowDigest: "v1:a"}
+			}
+			return m
+		}
+		var got []string
+		for _, c := range rca.OrderRunChanges(rcaRunChanges(manifest(tc.after), manifest(tc.before))) {
+			got = append(got, c.Scope+" "+c.Subject)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// A baseline that cannot be read now costs one analysis its comparison, not
+// every later one.
+func TestRCAAFailedSelectionIsMadeAgain(t *testing.T) {
+	setup := func(t *testing.T) (*Server, *storage.SQLiteStore) {
+		server, store := baselineTestServer(t)
+		scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
+		for i := range 4 {
+			scenarioRun(t, server, store, fmt.Sprintf("good-%d", i+1), "scenario", 3+i, 0, nil)
+		}
+		if _, payload := automaticAnalysis(t, server, store); payload.Request.BaselineTestID != "good-1" {
+			t.Fatalf("%+v", payload.BaselineSelection)
+		}
+		return server, store
+	}
+	ask := func(t *testing.T, server *Server, enrich bool) rcaAnalysisPayload {
+		t.Helper()
+		analysis, _, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{Enrich: enrich}, storage.RCAOriginRequested)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rcaAnalysisPayloadOf(analysis)
+	}
+	t.Run("a receipt of nothing is not kept to", func(t *testing.T) {
+		server, store := setup(t)
+		empty := rcaAnalysisPayload{BaselineSelection: unavailableRCABaseline(reasonSelectedBaselineChanged)}
+		first := ask(t, server, false)
+		empty.Inputs = first.Inputs
+		empty.Inputs.Baseline, empty.Inputs.BaselineSet, empty.Inputs.EvidenceRevision = "", "", 0
+		freezeRCABaselineSelection(&empty.Inputs, empty.BaselineSelection)
+		body, _ := json.Marshal(empty)
+		if _, created, err := store.CreateRCAAnalysisWithOrigin(storage.DefaultProjectID, "rca-run", sha256BytesHex([]byte("of nothing")), storage.RCAOriginRequested, body, time.Now()); err != nil || !created {
+			t.Fatal(created, err)
+		}
+		if again := ask(t, server, false); again.Request.BaselineTestID != "good-1" || again.BaselineSelection == nil || again.BaselineSelection.Status != rca.BaselineSelected {
+			t.Fatalf("%+v", again.BaselineSelection)
+		}
+	})
+	t.Run("one that cannot be read now is asked for again", func(t *testing.T) {
+		server, _ := setup(t)
+		manifest := server.runner.archives["good-1"].ManifestPath
+		if err := os.Rename(manifest, manifest+".away"); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{}, storage.RCAOriginRequested)
+		var refused *rcaRequestError
+		if !errors.As(err, &refused) || refused.Status != http.StatusServiceUnavailable {
+			t.Fatal(err)
+		}
+		if err := os.Rename(manifest+".away", manifest); err != nil {
+			t.Fatal(err)
+		}
+		if again := ask(t, server, false); again.Request.BaselineTestID != "good-1" {
+			t.Fatalf("%+v", again.BaselineSelection)
+		}
+	})
+	t.Run("another run takes the place of one that is gone", func(t *testing.T) {
+		server, store := setup(t)
+		delete(server.runner.archives, "good-1")
+		if err := store.DeleteTest("good-1"); err != nil {
+			t.Fatal(err)
+		}
+		if again := ask(t, server, false); again.Request.BaselineTestID != "good-2" || again.BaselineSelection == nil || again.BaselineSelection.SelectedTestID != "good-2" {
+			t.Fatalf("%+v %+v", again.Request, again.BaselineSelection)
+		}
+	})
+}
+
+// A run of the rolling baseline that was not read whole is no member of it.
+func TestRCABaselineHistoryLeavesOutWhatWasCut(t *testing.T) {
+	server, store := baselineTestServer(t)
+	scenarioRun(t, server, store, "rca-run", "scenario", 0, 0, nil)
+	for i := range 5 {
+		scenarioRun(t, server, store, fmt.Sprintf("good-%d", i+1), "scenario", 3+i, 0, nil)
+	}
+	var kept []IntervalDistributionRecord
+	cut := server.runner.archives["good-4"]
+	if _, err := reconstructIntervalDistributions(context.Background(), cut, func(r IntervalDistributionRecord) error { kept = append(kept, r); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	writeArchiveSidecar(t, cut, intervalDistributionsArchiveFileName, kept, func(m *RunArchiveManifest) {
+		m.IntervalDistributionsFile, m.IntervalDistributionCount, m.IntervalDistributionsTruncated = intervalDistributionsArchiveFileName, int64(len(kept)), true
+	})
+	changed, err := os.ReadFile(cut.ManifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut.ManifestSHA256 = sha256BytesHex(changed)
+	selection := &rca.RunBaselineSelection{SelectedTestID: "good-1"}
+	for i := range 5 {
+		id := fmt.Sprintf("good-%d", i+1)
+		manifest, err := loadRunArchiveManifestFromRecord(server.runner.archives[id])
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest, err := rcaEvidenceDigest(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selection.Rolling = append(selection.Rolling, rca.BaselineRun{TestID: id, Digest: digest})
+	}
+	history, limitations := server.readRCABaselineHistory(context.Background(), selection, rca.DefaultBudget)
+	if len(history) != 3 || len(limitations) != 1 || limitations[0].Code != limitationRollingBaselineCut {
+		t.Fatalf("%d runs, %+v", len(history), limitations)
+	}
+	// Out of time, the comparison with the newest run is left.
+	late, cancel := context.WithCancel(context.Background())
+	cancel()
+	if history, limitations := server.readRCABaselineHistory(late, selection, rca.DefaultBudget); history != nil || len(limitations) != 1 || limitations[0].Code != rca.LimitationRollingInsufficient {
+		t.Fatalf("%d runs, %+v", len(history), limitations)
 	}
 }
 

@@ -2,6 +2,7 @@ package api
 
 import (
 	"math"
+	"math/rand"
 	"slices"
 	"strings"
 	"testing"
@@ -119,6 +120,48 @@ func TestReportAndEngineAgreeOnTheKnee(t *testing.T) {
 				t.Fatalf("report %+v, engine %+v", report, got)
 			}
 		})
+	}
+}
+
+// What a report's levels stray by themselves is no knee.
+func TestReportKneesAllowForHowFewWereCounted(t *testing.T) {
+	const runs, results, stages = 400, 300, 8
+	rng := rand.New(rand.NewSource(7))
+	for name, tc := range map[string]struct {
+		latency, rate func(level int) float64
+		least, most   float64
+	}{
+		"nothing bends": {func(int) float64 { return 100 }, func(i int) float64 { return float64(i + 1) }, 0, 0.03},
+		"both bend":     {func(i int) float64 { return 100 * float64(max(1, 2*(i-3))) }, func(i int) float64 { return float64(min(i+1, 4)) }, 0.9, 1},
+	} {
+		sweeps, curves := 0, 0
+		for range runs {
+			var sweep []CapacitySweepLevel
+			var summaries []RunArchiveLoadLevelSummary
+			for i := range stages {
+				took := make([]float64, results)
+				for j := range took {
+					took[j] = 50 + tc.latency(i)*rng.ExpFloat64()
+				}
+				slices.Sort(took)
+				sweep = append(sweep, CapacitySweepLevel{OfferedLoad: float64(10 * (i + 1)), Requests: results, P95Ms: took[results*95/100], P99Ms: took[results*99/100]})
+				const seconds = 100.0
+				count := seconds * tc.rate(i)
+				count += math.Sqrt(count) * rng.NormFloat64()
+				summaries = append(summaries, RunArchiveLoadLevelSummary{Group: "shop", StageIndex: i, TargetVUsers: 10 * (i + 1), Throughput: count / seconds, ObservedDurationSeconds: seconds})
+			}
+			if fit, _ := fitCapacitySweep(sweep); fit.LastGoodLoad != nil {
+				sweeps++
+			}
+			if buildRunArchiveScalability(summaries, nil, nil, 0).KneeAtVUsers != nil {
+				curves++
+			}
+		}
+		for what, found := range map[string]int{"sweep": sweeps, "curve": curves} {
+			if share := float64(found) / runs; share < tc.least || share > tc.most {
+				t.Errorf("%s: a knee in %.1f%% of the %ss", name, 100*share, what)
+			}
+		}
 	}
 }
 
