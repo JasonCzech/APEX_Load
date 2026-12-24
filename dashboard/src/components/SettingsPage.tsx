@@ -6654,9 +6654,11 @@ export default function SettingsPage({
                   hidden={activeProjectSubsection !== 'rca-mappings'}
                 >
                   {activeSection === 'projects' && activeProjectSubsection === 'rca-mappings' && (
-                    <Suspense fallback={<LoadingState what="root-cause mappings" inline />}>
-                      <RcaMappings key={selectedProject.id} projectId={selectedProject.id} canEdit={canManageScripts || canManageProjects || canManageSystem} />
-                    </Suspense>
+                    <LazyLoadBoundary title="The root-cause mappings could not be loaded.">
+                      <Suspense fallback={<LoadingState what="root-cause mappings" inline />}>
+                        <RcaMappings key={selectedProject.id} projectId={selectedProject.id} canEdit={canManageScripts || canManageProjects || canManageSystem} />
+                      </Suspense>
+                    </LazyLoadBoundary>
                   )}
                 </section>
 

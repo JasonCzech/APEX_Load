@@ -5,6 +5,7 @@ import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import { useApi } from '../../hooks/useApi'
 import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCoverageGuidance, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, ReportRootCauseSummary } from '../../types/rca'
 import { formatNumber } from '../runReport/runReportModel'
+import LazyLoadBoundary from '../LazyLoadBoundary'
 import LoadingState from '../ux/LoadingState'
 import RootCauseInvestigation from './RootCauseInvestigation'
 import RcaBrowserBaselineSection from './RcaBrowserBaseline'
@@ -525,7 +526,9 @@ export default function RootCausePanel({ testId, model, report, history, history
 
         {projectId && analysisEnabled && <details open={mappings.open} onToggle={event => { const open = event.currentTarget.open; setMappings(current => current.open === open ? current : { open }) }}>
           <summary>Dependency mappings{assessment.mapping_opportunities?.length ? ` (${assessment.mapping_opportunities.length} undecided in this run)` : ''}</summary>
-          {mappings.open && <Suspense fallback={<LoadingState what="mappings" inline />}><RcaMappings key={projectId} projectId={projectId} canEdit={canAnalyze} linked={mappings.linked} /></Suspense>}
+          {mappings.open && <LazyLoadBoundary title="The dependency mappings could not be loaded.">
+            <Suspense fallback={<LoadingState what="mappings" inline />}><RcaMappings key={projectId} projectId={projectId} canEdit={canAnalyze} linked={mappings.linked} /></Suspense>
+          </LazyLoadBoundary>}
         </details>}
         {breached.length > 0 && <details open>
           <summary>Breached targets ({breached.length})</summary>
