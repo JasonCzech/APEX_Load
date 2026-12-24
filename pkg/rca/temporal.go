@@ -430,7 +430,7 @@ func measureLag(coarse, fine *lagTrack, sign, toLag float64, lead time.Duration)
 	}
 	step := fine.width
 	if least := 2 * lead / LagMaxShifts; step < least {
-		step *= (least + step - 1) / step
+		step *= time.Duration(int64((least + step - 1) / step))
 	}
 	reach := int(lead / step)
 	if reach < 1 {

@@ -594,7 +594,7 @@ func streamedCount(m *LiveLLMMetrics) int32 {
 	if sub == nil {
 		return 0
 	}
-	return addCount(0, int64(sub.StreamedRequests))
+	return addCount(0, sub.StreamedRequests)
 }
 
 func extractIntervalLLMValues(m *LiveLLMMetrics, windowSec float64) (ok, streamed bool, ttftP95, tpotP95, outTokSec, throttlePct float64) {

@@ -177,6 +177,7 @@ func readProviderEvents(ctx context.Context, record *storage.RunArchiveRecord, m
 		return nil, nil, ctx.Err()
 	}
 	if err != nil {
+		//nolint:nilerr // unreadable diagnostics are reported as a limitation; the analysis goes on.
 		return e, []rca.Limitation{{Code: limitationDetectionEvidenceUnreadable, Detail: "the monitor diagnostics could not be read: " + err.Error()}}, nil
 	}
 	return e, nil, nil

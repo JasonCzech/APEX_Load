@@ -218,10 +218,10 @@ func (w *rcaRowWindows) needs(first int, counts []int, need, pool, maxPoints int
 		// A longer series would be averaged down later, and the mean of
 		// percentiles is not one. A level's edges can split two windows.
 		for _, multiple := range rowWindowMultiples[1:] {
-			if w.width*multiple > rca.MaxRowWindow {
+			if w.width*time.Duration(int64(multiple)) > rca.MaxRowWindow {
 				break
 			}
-			out.floor = w.width * multiple
+			out.floor = w.width * time.Duration(int64(multiple))
 			if joined, _ := regroup(windows, out.floor, w.base); len(joined)+2*len(levels) <= maxPoints {
 				break
 			}
@@ -272,7 +272,7 @@ func (l *levelNeed) fit(windows []rowWindow, spans [][]int, counts []int, base, 
 	settled, narrowest, pooled := false, time.Duration(0), pool <= need
 	var poolWidth time.Duration
 	for _, multiple := range rowWindowMultiples {
-		candidate := unit * multiple
+		candidate := unit * time.Duration(int64(multiple))
 		baseline := time.Duration(params.BaselineBuckets(candidate)) * candidate
 		if multiple > 1 && (candidate > min(rca.MaxRowWindow, confirmable) || baseline+time.Duration(params.ConfirmBuckets)*candidate > steady) {
 			break

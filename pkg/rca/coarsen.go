@@ -107,11 +107,11 @@ func (c *Coarsening) widen(s *Series, bucket time.Duration) {
 
 // slot is the start of the bucket holding a time.
 func (c *Coarsening) slot(at time.Time, bucket time.Duration) time.Time {
-	n := at.Sub(c.origin) / bucket
-	if at.Before(c.origin.Add(n * bucket)) {
+	n := int64(at.Sub(c.origin) / bucket)
+	if at.Before(c.origin.Add(time.Duration(n) * bucket)) {
 		n--
 	}
-	return c.origin.Add(n * bucket)
+	return c.origin.Add(time.Duration(n) * bucket)
 }
 
 // merge folds a point into a kept bucket.

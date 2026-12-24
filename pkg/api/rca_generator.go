@@ -190,11 +190,11 @@ func generatorSeries(manifest *RunArchiveManifest, summaries []IntervalSummaryRe
 		// A sample is taken at the end of what it measured, as an interval is.
 		origin = windows[0].start
 		if first.Before(origin) {
-			origin = origin.Add(-(origin.Sub(first)/bucket + 1) * bucket)
+			origin = origin.Add(-time.Duration(int64(origin.Sub(first)/bucket)+1) * bucket)
 		}
 	}
 	if limit := rowSeriesPoints(count); last.Sub(origin) > time.Duration(limit-1)*bucket {
-		bucket *= last.Sub(origin)/(time.Duration(limit-1)*bucket) + 1
+		bucket *= time.Duration(int64(last.Sub(origin)/(time.Duration(limit-1)*bucket)) + 1)
 	}
 	points := int((last.Sub(origin)-1)/bucket) + 1
 	kept := map[string]*generator{}

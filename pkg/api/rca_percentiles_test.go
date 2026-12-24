@@ -283,7 +283,7 @@ func TestRCARowSeriesLeaveHeapForTheRest(t *testing.T) {
 	const families = 6 // errors, percentiles, protocols, messaging, brokers, generators
 	perRun := rca.MaxRowSeriesPoints + families*rca.MaxRowDetailPoints
 	events := rca.MaxRowSeriesPoints * 8 / 10
-	if bytes := uint64(2*perRun+events) * uint64(unsafe.Sizeof(rca.SeriesPoint{})); bytes > uint64(rca.DefaultBudget.MaxHeapBytes)*11/20 {
+	if bytes := uint64(2*perRun+events) * uint64(unsafe.Sizeof(rca.SeriesPoint{})); bytes > rca.DefaultBudget.MaxHeapBytes*11/20 {
 		t.Fatalf("%d MiB of %d", bytes>>20, rca.DefaultBudget.MaxHeapBytes>>20)
 	}
 }

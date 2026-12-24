@@ -593,7 +593,7 @@ func (g *chainGraph) reach(s Series) [2]map[string]bool {
 	}
 	walk := func(skip func(string) bool) map[string]bool {
 		// own is what the series measures, and false what only contains it.
-		own, holders := map[string]bool{}, map[string]bool{}
+		own := map[string]bool{}
 		spread := func(from map[string]bool, next func(string) []string) map[string]bool {
 			seen, frontier := maps.Clone(from), slices.Sorted(maps.Keys(from))
 			for hop := 0; hop < MaxGraphHops && len(frontier) > 0; hop++ {
@@ -615,7 +615,7 @@ func (g *chainGraph) reach(s Series) [2]map[string]bool {
 				own[n] = true
 			}
 		}
-		holders = spread(own, func(id string) []string { return g.up[id] })
+		holders := spread(own, func(id string) []string { return g.up[id] })
 		return spread(holders, func(id string) []string {
 			if holders[id] && !own[id] {
 				return g.held[id]
