@@ -610,6 +610,8 @@ export interface RcaRunChange {
   before?: string
   after?: string
   uncertain?: boolean
+  // context says it cannot be behind a difference, and is listed only.
+  context?: boolean
   evidence: RcaEvidenceRef[]
 }
 

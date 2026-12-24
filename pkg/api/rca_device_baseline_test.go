@@ -1,0 +1,235 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/protocol"
+	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+func shopApp(version, build, source string) RunArchiveDeviceApp {
+	return RunArchiveDeviceApp{Groups: []string{"phones"}, AppID: "com.example.shop", Version: version, Build: build, Source: source, Sessions: 1}
+}
+
+// appBuildManifest is a run of an Appium group and an HTTP one, whose sessions
+// opened the apps.
+func appBuildManifest(ref string, apps ...RunArchiveDeviceApp) *RunArchiveManifest {
+	row := &RuntimeSettingsOverride{OverrideFields: []string{"appium.app.ref"}, Appium: &dsl.AppiumConfig{App: dsl.AppiumAppConfig{Ref: ref}}}
+	groups := []TestGroup{{Name: "phones", Protocol: "appium", RuntimeSettings: row}, {Name: "api"}}
+	key := rca.WorkloadGroup{ArrivalModel: rca.ArrivalClosed, Unit: rca.LoadUnitVUsers, Levels: []float64{1}, ScriptDigest: "v1:a", FlowDigest: "v1:a"}
+	start := RunArchiveProvenance{Groups: groups, Inputs: &RunInputsSnapshot{},
+		Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{"phones": key, "api": key}}}
+	ended := start
+	ended.DeviceApps = apps
+	return &RunArchiveManifest{Provenance: ended, InitialProvenance: &start}
+}
+
+func changeLines(changes []rca.RunChange) string {
+	var out []string
+	for _, c := range rca.OrderRunChanges(changes) {
+		line := fmt.Sprintf("%s %s %s %s>%s", c.Kind, c.Scope, c.Subject, c.Before, c.After)
+		if c.Uncertain {
+			line += " ?"
+		}
+		if c.Context {
+			line += " (context)"
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "; ")
+}
+
+// An app build is compared by what the sessions opened, though the workload and
+// settings are compared without it.
+func TestRCADeviceAppChanges(t *testing.T) {
+	const device, declared, unsaid = deviceprovider.AppSourceDevice, deviceprovider.AppSourceDeclared, deviceprovider.AppSourceUnknown
+	with := func(app RunArchiveDeviceApp, edit func(*RunArchiveDeviceApp)) RunArchiveDeviceApp {
+		edit(&app)
+		return app
+	}
+	file := func(app RunArchiveDeviceApp, sha string) RunArchiveDeviceApp {
+		app.SHA256 = sha
+		return app
+	}
+	unopened := func(app RunArchiveDeviceApp) RunArchiveDeviceApp { app.Sessions = 0; return app }
+	other := with(shopApp("1.0", "7", device), func(a *RunArchiveDeviceApp) { a.AppID = "com.example.till" })
+	upload := func(ref string) RunArchiveDeviceApp {
+		return RunArchiveDeviceApp{Groups: []string{"phones"}, Ref: ref, Source: unsaid, Sessions: 1}
+	}
+	partial := appBuildManifest("bs://b", shopApp("4.3.0", "131", device))
+	partial.Provenance.DeviceAppsIncomplete = true
+	of := func(apps ...RunArchiveDeviceApp) *RunArchiveManifest { return appBuildManifest("app", apps...) }
+	old := shopApp("4.2.0", "120", device)
+	unknown, incomplete := rca.LimitationAppBuildUnknown, rca.LimitationDeviceAppsIncomplete
+	for name, tc := range map[string]struct {
+		before, after *RunArchiveManifest
+		want, codes   string
+	}{
+		"the same build":                  {appBuildManifest("bs://a", old), appBuildManifest("bs://b", old), "", ""},
+		"another build":                   {appBuildManifest("bs://a", old), appBuildManifest("bs://b", shopApp("4.3.0", "131", device)), "app_build phones com.example.shop 4.2.0 (120)>4.3.0 (131)", ""},
+		"one more build":                  {of(old), of(old, shopApp("4.2.0", "121", device)), "app_build phones com.example.shop 4.2.0 (120)>4.2.0 (120), 4.2.0 (121)", ""},
+		"only declared":                   {of(shopApp("4.2.0", "", declared)), of(shopApp("4.3.0", "", declared)), "app_build phones com.example.shop 4.2.0>4.3.0 ?", ""},
+		"declared in one of them":         {of(old), of(shopApp("4.3.0", "", declared)), "app_build phones com.example.shop 4.2.0 (120)>4.3.0 ?", ""},
+		"less said of it":                 {of(shopApp("4.2.0", "", declared)), of(old), "", ""},
+		"the list may miss one":           {of(old), partial, "app_build phones com.example.shop 4.2.0 (120)>4.3.0 (131) ?", incomplete},
+		"none recorded":                   {of(), of(old), "app_build phones  unrecorded>4.2.0 (120)", unknown},
+		"no session opened it":            {of(unopened(old)), of(shopApp("4.3.0", "131", device)), "app_build phones  unrecorded>4.3.0 (131)", unknown},
+		"the same file":                   {of(file(old, "aa")), of(file(shopApp("", "", unsaid), "aa")), "", ""},
+		"the same file, no session of it": {of(unopened(file(old, "aa"))), of(unopened(file(old, "aa"))), "", ""},
+		"another file of one version":     {of(file(old, "aa")), of(file(old, "bb")), "app_build phones com.example.shop 4.2.0 (120), file aa>4.2.0 (120), file bb", ""},
+		"files of no known version":       {of(file(shopApp("", "", unsaid), "aa")), of(file(shopApp("", "", unsaid), "bb")), "app_build phones com.example.shop file aa>file bb ?", ""},
+		"the same upload":                 {of(upload("bs://a")), of(upload("bs://a")), "", ""},
+		"uploads nothing is known of":     {of(upload("bs://a")), of(upload("bs://b")), "app_build phones  unrecorded>unrecorded", unknown},
+		"one app of two changed":          {of(old, other), of(shopApp("4.3.0", "131", device), other), "app_build phones com.example.shop 4.2.0 (120)>4.3.0 (131)", ""},
+		"another app":                     {of(old), of(other), "app_build phones  com.example.shop 4.2.0 (120)>com.example.till 1.0 (7)", ""},
+		"one more app":                    {of(old), of(old, other), "app_build phones  none>1.0 (7)", ""},
+		"no app in either":                {of(), of(), "", ""},
+	} {
+		if got := changeLines(rcaRunChanges(tc.after, tc.before)); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+		if _, limitations := deviceAppChanges(tc.after, tc.before); limitationCodes(limitations) != tc.codes {
+			t.Errorf("%s: %+v, want %q", name, limitations, tc.codes)
+		}
+		// Whatever they opened, the runs are of one workload.
+		key := func(m *RunArchiveManifest) string {
+			raw, _ := json.Marshal(comparisonWorkloadKey(&baselineComparisonRun{manifest: m}, nil, ""))
+			return string(raw)
+		}
+		if key(tc.before) != key(tc.after) {
+			t.Errorf("%s: the app is part of the workload", name)
+		}
+	}
+}
+
+// Network conditions shape what the load generator sends, so they are context
+// for a group whose phones have a link of their own.
+func TestRCANetworkPresetIsContextForDevices(t *testing.T) {
+	run := func(preset string, protocols ...string) *RunArchiveManifest {
+		m := &RunArchiveManifest{Provenance: RunArchiveProvenance{Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{}}}}
+		m.Provenance.RuntimeSettings = &RuntimeSettingsOverride{OverrideFields: []string{"web_runtime.network_simulation"}, WebRuntime: &dsl.WebRuntimeConfig{NetworkSimulation: dsl.NetworkSimulationConfig{Mode: "preset", Preset: preset}}}
+		for _, protocol := range protocols {
+			m.Provenance.Groups = append(m.Provenance.Groups, TestGroup{Name: protocol, Protocol: protocol})
+			m.Provenance.Workload.Groups[protocol] = rca.WorkloadGroup{ScriptDigest: "v1:a", FlowDigest: "v1:a"}
+		}
+		return m
+	}
+	setting := "runtime_setting %s web_runtime.network_simulation >"
+	for name, tc := range map[string]struct {
+		protocols []string
+		want      string
+	}{
+		"a run of phones": {[]string{"appium"}, fmt.Sprintf(setting, "appium") + " (context)"},
+		"an HTTP run":     {[]string{"http"}, fmt.Sprintf(setting, "run")},
+		"both":            {[]string{"appium", "http"}, fmt.Sprintf(setting, "http") + "; " + fmt.Sprintf(setting, "appium") + " (context)"},
+	} {
+		if got := changeLines(rcaRunChanges(run("dsl", tc.protocols...), run("3g", tc.protocols...))); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func sessionEvidence(model, platform, version, tag string) map[string]any {
+	return map[string]any{"provider": "generic", "platform": platform, "platform_version": version, "model": model, "device_tag": tag}
+}
+
+func TestRCADeviceMixChanges(t *testing.T) {
+	kinds := func(sessions ...map[string]any) *deviceKinds {
+		k := newDeviceKinds(nil)
+		for _, s := range sessions {
+			k.add("phones", s)
+		}
+		return k
+	}
+	pixel, sibling := sessionEvidence("Pixel 8", "Android", "14", "aaaaaa"), sessionEvidence("Pixel 8", "Android", "14.1", "bbbbbb")
+	newer, unnamed := sessionEvidence("Pixel 8", "Android", "15", "aaaaaa"), sessionEvidence("", "Android", "14", "cccccc")
+	for name, tc := range map[string]struct {
+		before, after *deviceKinds
+		want          string
+	}{
+		"another phone of the model": {kinds(pixel), kinds(sibling), ""},
+		"another major version":      {kinds(pixel), kinds(newer), "workload phones devices Pixel 8 · Android 14>Pixel 8 · Android 15"},
+		"a model not known":          {kinds(pixel), kinds(unnamed), "workload phones devices Pixel 8 · Android 14>Android 14 · cccccc ?"},
+		"the same phone, not known":  {kinds(unnamed), kinds(unnamed), ""},
+		"none recorded":              {kinds(), kinds(pixel), "workload phones devices unrecorded>Pixel 8 · Android 14"},
+		"no devices":                 {kinds(), kinds(), ""},
+	} {
+		if got := changeLines(deviceMixChanges(tc.after, tc.before, []string{"phones"})); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	// A record flushed at a session's end is in no row.
+	raw, _ := json.Marshal(pixel)
+	k := newDeviceKinds([]IntervalSummaryRecord{{Device: &protocol.DeviceSummary{Sessions: []protocol.DeviceSessionRecord{{Group: "phones", Record: raw}}}}})
+	if got, known := k.ofGroup("phones"); !known || !slices.Equal(got, []string{"Pixel 8 · Android 14"}) {
+		t.Fatalf("%q", got)
+	}
+}
+
+// Cold launches slowed since the baseline, which ran on another phone. The new
+// app build is the candidate; the old one is not.
+func TestRCAAppBuildFromTheArchive(t *testing.T) {
+	for name, tc := range map[string]struct {
+		build, model string
+		// compared says the launches were, and candidate that the build was named.
+		compared, candidate bool
+	}{
+		"another build": {"131", "Pixel 8", true, true},
+		"same build":    {"120", "Pixel 8", true, false},
+		"another model": {"131", "Galaxy S24", false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, store := baselineTestServer(t)
+			archive := func(id, model, tag, build string, launch float64) {
+				session := sessionEvidence(model, "Android", "14", tag)
+				record, _ := deviceprovider.RecordFromEvidence(session)
+				written := exemplarArchiveFixture(t, server, store, id, func(i int, tx *TransactionEvent) {
+					row := deviceRow(1, "", "Open search", record.DeviceLabel)
+					tx.Group, tx.VUserID, tx.ActionName, tx.StatusCode = "phones", row.VUserID, row.ActionName, 0
+					tx.DependencyType, tx.DependencyTarget = "appium", "hub.lab.local:4444"
+					tx.Timestamp, tx.DurationMs = exemplarFixtureStart.Add(time.Duration(i)*5*time.Second+500*time.Millisecond), 500+float64(i%7)
+					tx.ClientMetrics = row.ClientMetrics
+					if i == 0 {
+						tx.ProtocolEvidence = map[string]any{deviceprovider.EvidenceKey: session}
+					}
+				})
+				summaries := deviceTestSummaries(180, func(i int, device *protocol.DeviceSummary) {
+					device.AddMeasures(record.DeviceLabel, "", []protocol.DeviceSample{{At: exemplarFixtureStart, Values: map[string]float64{protocol.DeviceMetricLaunchColdMs: launch + float64(i%5)}}})
+				})
+				writeArchiveSidecar(t, written, "interval_summaries.jsonl", summaries, func(m *RunArchiveManifest) {
+					m.IntervalSummaryCount, m.CompletedAt = int64(len(summaries)), exemplarFixtureStart.Add(30*time.Minute)
+					run := appBuildManifest("app", shopApp("4.2.0", build, deviceprovider.AppSourceDevice))
+					m.Provenance.Groups, m.Provenance.DeviceApps = run.Provenance.Groups[:1], run.Provenance.DeviceApps
+					m.Provenance.Workload, m.InitialProvenance = run.Provenance.Workload, nil
+					delete(m.Provenance.Workload.Groups, "api")
+				})
+			}
+			archive("base", "Pixel 8", "aaaaaa", "120", 1000)
+			archive("rca-build", tc.model, "bbbbbb", tc.build, 1600)
+			t.Setenv("APEXLOAD_RCA_V2_PROJECTS", storage.DefaultProjectID)
+			assessment := completedRCAAssessment(t, server, "rca-build", map[string]any{"baseline_test_id": "base"})
+			slower := slices.ContainsFunc(assessment.Anomalies, func(a rca.Anomaly) bool {
+				return strings.HasSuffix(a.Series, "/launch_cold_ms") && a.Scope == rca.ScopeLoad && a.Effect > 500
+			})
+			unmatched := strings.Contains(limitationCodes(assessment.Limitations), rca.LimitationDeviceCohortUnmatched)
+			if slower != tc.compared || unmatched == tc.compared {
+				t.Fatalf("%+v\n%+v\n%+v", assessment.Anomalies, assessment.Limitations, assessment.Coverage)
+			}
+			h := rcaHypothesis(assessment, "change_introduced")
+			if (h != nil) != tc.candidate {
+				t.Fatalf("%+v\n%+v", h, assessment.Changes)
+			}
+			if h != nil && (h.Confidence != rca.ConfidenceLow || !strings.Contains(h.ConfidenceReasons[0], "app build com.example.shop of phones (4.2.0 (120) to 4.2.0 (131))")) {
+				t.Fatalf("%+v", h)
+			}
+		})
+	}
+}

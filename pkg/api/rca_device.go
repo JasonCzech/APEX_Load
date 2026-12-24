@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
 )
@@ -61,6 +62,8 @@ type deviceCollector struct {
 	size, cut int
 	// refused are the sessions the hubs did not open.
 	refused refusedSessions
+	// kinds are the models of the devices driven.
+	kinds *deviceKinds
 }
 
 type deviceVUser struct {
@@ -73,7 +76,7 @@ type deviceVUser struct {
 
 func newDeviceCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *deviceCollector {
 	return &deviceCollector{runs: map[rca.GraphRun]bool{}, vusers: map[timeAnatomyIdentity]*deviceVUser{}, labels: newMetricSLADeviceSessions(nil),
-		rows: newRCARowWindows(manifest, summaries), cells: map[deviceMeasured][]deviceCell{}, hubs: map[string]string{}}
+		rows: newRCARowWindows(manifest, summaries), cells: map[deviceMeasured][]deviceCell{}, hubs: map[string]string{}, kinds: newDeviceKinds(summaries)}
 }
 
 // note adds a step's time to cells, within the bound.
@@ -157,6 +160,9 @@ func (c *deviceCollector) add(tx *TransactionEvent) {
 	}
 	if tx.ActionName == metricSLADeviceSessionAction {
 		c.refused.named++
+	}
+	if record, opened := tx.ProtocolEvidence[deviceprovider.EvidenceKey]; opened {
+		c.kinds.add(tx.Group, record)
 	}
 	device := deviceMetricsOf(tx)
 	observed := device != nil || strings.EqualFold(strings.TrimSpace(tx.DependencyType), "appium")

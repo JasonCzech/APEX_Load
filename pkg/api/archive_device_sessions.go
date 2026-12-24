@@ -310,12 +310,18 @@ func (a *archiveDeviceSessionAccumulator) mergeFlushed(summary *protocol.DeviceS
 		a.flushDropped += summary.SessionsDropped
 	}
 	for _, session := range summary.Sessions {
-		var evidence map[string]any
-		if json.Unmarshal(session.Record, &evidence) != nil {
-			continue
-		}
-		a.keep(session.Group, session.VUserID, session.At, evidence)
+		a.keep(session.Group, session.VUserID, session.At, deviceRecordFields(session.Record))
 	}
+}
+
+// deviceRecordFields reads a flushed session record as a row carries one; nil
+// when it is not readable.
+func deviceRecordFields(raw json.RawMessage) any {
+	var evidence map[string]any
+	if json.Unmarshal(raw, &evidence) != nil {
+		return nil
+	}
+	return evidence
 }
 
 // mergeReportDeviceMetrics adds a window's device summary to the report's

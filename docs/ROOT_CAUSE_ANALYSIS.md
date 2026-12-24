@@ -597,6 +597,12 @@ evidence.
   reports covers another stretch and is not read. A step that was timed no
   further than its command has no `ui_ms`, so its duration cannot be divided
   between the app and the way to the device.
+  Against a baseline run, a device is compared with itself when that run drove
+  it, and otherwise with all of that run's devices of its model, platform and
+  major system version together, so that how those differ among themselves is
+  part of the spread. The baseline's coverage says how many were compared that
+  way. A device with none like it there is judged within the run only
+  (`device_cohort_unmatched`), as is one that did not report its model.
 - **Device hub series.** `device_harness/<hub>/hub_rtt_ms` and `command_ms`, a
   `device_metric` series each, are the round trip to the server that drives the
   devices and the time it took to answer the steps' commands, launches left out
@@ -1222,8 +1228,8 @@ device's launch and screen times.
 - **What changed.** With a comparable baseline, the assessment lists what
   differs in how the two runs were set up (`changes`, `pkg/api/rca_changes.go`;
   at most 64, `run_changes_truncated`), the likeliest cause first: `script`,
-  `build`, `release`, `environment`, `runtime_setting`, `pacing`, `workload`,
-  `data`, `generators`.
+  `app_build`, `build`, `release`, `environment`, `runtime_setting`, `pacing`,
+  `workload`, `data`, `generators`.
   - A runtime setting is named by its path; its values are never stored or
     printed. What each group applies is compared, the scenario's settings with
     the group's own over them, so a setting that only moved between the two, or
@@ -1236,11 +1242,28 @@ device's launch and screen times.
     head), 12 characters of it, and `environment` that job's. They are archived
     when the run starts, without the repository's name. Reports say the build
     changed and leave the commit to the dashboard. Of the application under
-    test only a mobile app's build is recorded: a group whose devices ran
-    another version or build has a `build` change with the subject
-    `mobile app`, by what the devices reported, else by what the script
-    declares. The app is not part of what the settings and scripts are
-    compared by, so runs of two app builds stay comparable.
+    test only a mobile app's build is recorded (`app_build`).
+  - `app_build` compares what the device sessions of a group opened
+    (`pkg/api/rca_device_baseline.go`), joined on the group and the app's id. An
+    app that no session opened is left out. Two builds differ when the digests of
+    their files do, or, where a file has none, their version or build. The same
+    file, or the same upload at a device cloud, is the same build. The change
+    names both values. It is `uncertain`, so its hypothesis is `low` at most,
+    when a version comes only from the script (`declared`, `unknown`) or when a
+    run's list of builds may miss one (`device_apps_incomplete`). When the
+    builds of both runs are not known it is `unrecorded` (`app_build_unknown`).
+    The app setting is not part of what the settings and scripts are compared
+    by, so runs of two builds stay comparable. An app named in the Appium
+    capabilities is part of the script: the baseline is then `partial`
+    (`script_changed`) and an uncertain `script` change is listed beside the
+    build's.
+  - A group that ran on other models, or other major versions of their system,
+    has a `workload` change with the subject `devices`, for that alone can move
+    its times. It is `uncertain` when a device did not report its model.
+  - The network conditions of the web runtime settings shape the load
+    generators' own HTTP and browser traffic, not a phone's link. For an Appium
+    group a difference in them is listed as `context`, last, and no hypothesis
+    names it or is less sure because of it.
   - `workload` is a group added, removed or renamed, and what a comparable
     workload may still differ in: each group's VUsers, duration, ramps, start
     offset, initialization, load stages and generator placement, and the run's
@@ -2014,8 +2037,8 @@ returning v1.
   of an automatic analysis, compares how the runs were set up and joins each
   transaction instance with its requests; `archive.17` reads what mobile
   devices sampled, which actions each ran, how long launches and screens took
-  and the time to reach the devices, and which sessions never opened or were
-  lost). Changing a value makes a new analysis; a change to
+  and the time to reach the devices, which sessions never opened or were
+  lost, and how the devices and their app differ from the baseline's). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

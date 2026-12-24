@@ -76,7 +76,7 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 	}
 	run := rca.ChangeScopeRun
 
-	// Only a mobile app's build is recorded (addDeviceAppBuilds). Of any other
+	// Only a mobile app's build is recorded (deviceAppChanges). Of any other
 	// application under test, the commit that started the run is the nearest.
 	switch a, b := before.CI, after.CI; {
 	case a == nil && b == nil:
@@ -125,14 +125,19 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 			everywhere[path]++
 		}
 	}
+	// What only some of the groups' traffic passes is told apart by group.
+	ofDevices := func(name, path string) bool {
+		return networkShapingPath(path) && runHasDeviceObserver([]TestGroup{is[name]})
+	}
 	shared := map[string]bool{}
 	for _, path := range changedRuntimeSettings(before.RuntimeSettings, after.RuntimeSettings) {
-		if everywhere[path] == common {
+		if everywhere[path] == common && !slices.ContainsFunc(names, func(name string) bool { return ofDevices(name, path) }) {
 			shared[path] = true
 			add(rca.ChangeRuntimeSetting, run, path, "", "")
 		}
 	}
-	addDeviceAppBuilds(add, baseline.Provenance.DeviceApps, current.Provenance.DeviceApps, was, is)
+	builds, _ := deviceAppChanges(current, baseline)
+	changes = append(changes, builds...)
 	addLoadPlan(add, before, after, was, is)
 	inputsBefore, inputsAfter := inputsByGroup(before.Inputs), inputsByGroup(after.Inputs)
 	if (before.Inputs == nil) != (after.Inputs == nil) {
@@ -149,7 +154,7 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 		for _, path := range settings[name] {
 			explained[name] = true
 			if !shared[path] {
-				add(rca.ChangeRuntimeSetting, name, path, "", "")
+				changes = append(changes, rca.RunChange{Kind: rca.ChangeRuntimeSetting, Scope: name, Subject: path, Context: ofDevices(name, path)})
 			}
 		}
 		old, now := beforeKey.Groups[name], afterKey.Groups[name]
@@ -184,51 +189,11 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 	return changes
 }
 
-// changeSubjectDeviceApp is the build a mobile app's devices ran, as opposed to
-// the commit a CI job started the run for.
-const changeSubjectDeviceApp = "mobile app"
-
-// addDeviceAppBuilds adds the groups whose devices ran other app builds. The
-// settings and scripts are compared without the app they name, so nothing else
-// says so. before and after are of the archives' own provenance: what the
-// devices reported is known only once a run has ended.
-func addDeviceAppBuilds(add func(kind, scope, subject, before, after string), before, after []RunArchiveDeviceApp, was, is map[string]TestGroup) {
-	of := func(apps []RunArchiveDeviceApp, group string) (named, reported []RunArchiveDeviceApp) {
-		for _, app := range apps {
-			if slices.Contains(app.Groups, group) {
-				named = append(named, app)
-			}
-		}
-		return named, reportedDeviceApps(named)
-	}
-	text := func(apps []RunArchiveDeviceApp) string {
-		if len(apps) == 0 {
-			return rca.ChangeUnrecorded
-		}
-		return deviceAppBuildText(runAppVersion(apps))
-	}
-	missing := func(from, in []RunArchiveDeviceApp, same func(a, b RunArchiveDeviceApp) bool) bool {
-		return slices.ContainsFunc(from, func(a RunArchiveDeviceApp) bool {
-			return !slices.ContainsFunc(in, func(b RunArchiveDeviceApp) bool { return same(a, b) })
-		})
-	}
-	sameFile := func(a, b RunArchiveDeviceApp) bool { return a.SHA256 != "" && a.SHA256 == b.SHA256 }
-	sameBuild := func(a, b RunArchiveDeviceApp) bool {
-		return sameFile(a, b) || (a.AppID == "" || b.AppID == "" || a.AppID == b.AppID) && !differentAppBuild(a, b)
-	}
-	for _, name := range slices.Sorted(maps.Keys(was)) {
-		if _, both := is[name]; !both {
-			continue
-		}
-		oldNamed, old := of(before, name)
-		nowNamed, now := of(after, name)
-		if !missing(oldNamed, nowNamed, sameFile) && !missing(nowNamed, oldNamed, sameFile) {
-			continue // The same files, or no app in either.
-		}
-		if len(old) == 0 || len(now) == 0 || missing(old, now, sameBuild) || missing(now, old, sameBuild) {
-			add(rca.ChangeBuild, name, changeSubjectDeviceApp, text(old), text(now))
-		}
-	}
+// networkShapingPath reports whether a runtime setting is of the network
+// conditions a load generator gives its own HTTP and browser traffic. The link
+// of a phone it drives is not part of that.
+func networkShapingPath(path string) bool {
+	return strings.HasPrefix(path, "web_runtime.network_simulation") || strings.HasPrefix(path, "web_runtime.network_profiles")
 }
 
 // addLoadPlan adds what differs in when and how the load was offered: what a

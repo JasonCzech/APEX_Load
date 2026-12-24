@@ -115,7 +115,10 @@ const (
 // and frames and of the battery's temperature becomes a series per device, and
 // the rows say which actions each device ran. How long its launches took and its
 // steps until their screen showed are symptoms, and the time to reach the
-// devices through their hub a cause. The rows of device sessions that did not
+// devices through their hub a cause. A device's launch and screen times are
+// compared with those of the baseline's devices of its model and major system
+// version when the baseline did not drive it, and other models, another app
+// build or other network conditions are changes since the baseline. The rows of device sessions that did not
 // open are events of the hub, not symptoms, and validity reads which VUsers had
 // no device and how many samples are missing.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
@@ -1538,11 +1541,16 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var deviceLimitations []rca.Limitation
 	if input.Detection.Baseline != nil {
 		input.Detection.Baseline.History = history
 		input.Changes = rcaRunChanges(manifest, baselineArchive.manifest)
+		_, deviceLimitations = deviceAppChanges(manifest, baselineArchive.manifest)
 	}
 	if input.Detection.Baseline != nil && baselineArchive.rowsErr == nil {
+		ran, had := rows.devices.kinds, baselineArchive.rows.devices.kinds
+		input.Changes = append(input.Changes, deviceMixChanges(ran, had, commonGroups(manifest, baselineArchive.manifest))...)
+		deviceLimitations = append(deviceLimitations, matchDeviceBaseline(&input, ran, had)...)
 		input.BaselineSteps = baselineArchive.rows.steps.evidence()
 		input.BaselineInstances = baselineArchive.rows.instances.evidence()
 		input.BaselineErrors = baselineArchive.rows.errors.evidence()
@@ -1555,7 +1563,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		var limitations []rca.Limitation
 		assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics)
 		assessment.Limitations = append(assessment.Limitations, limitations...)
-		assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations, payload.BaselineSelection.Limitations(), historyLimitations)
+		assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations, deviceLimitations, payload.BaselineSelection.Limitations(), historyLimitations)
 		assessment.BrowserSelection, assessment.BaselineSelection = payload.BrowserSelection, payload.BaselineSelection
 		assessment.AnalysisID, assessment.Revision, assessment.Inputs = analysis.ID, analysis.Revision, payload.Inputs
 	}}, nil

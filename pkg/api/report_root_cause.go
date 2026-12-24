@@ -236,7 +236,12 @@ func rcaRunChangeText(c rca.RunChange) string {
 	default:
 		text += " changed from " + c.Before + " to " + c.After
 	}
-	if c.Uncertain {
+	switch {
+	case c.Context:
+		text += ", for context: it shapes the load generators' own traffic, not the devices' link"
+	case c.Uncertain && c.Kind == rca.ChangeAppBuild:
+		text += ", though nothing confirms that this is what the devices ran"
+	case c.Uncertain:
 		text += ", which may be of no consequence"
 	}
 	return text

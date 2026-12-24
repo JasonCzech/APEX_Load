@@ -12,7 +12,10 @@ import (
 // Kinds of change between a run and its baseline, the likeliest to explain a
 // regression first.
 const (
-	ChangeScript         = "script"
+	ChangeScript = "script"
+	// ChangeAppBuild is the build of the mobile app the devices ran, and
+	// ChangeBuild the commit a CI job started the run for.
+	ChangeAppBuild       = "app_build"
 	ChangeBuild          = "build"
 	ChangeRelease        = "release"
 	ChangeEnvironment    = "environment"
@@ -23,7 +26,7 @@ const (
 	ChangeGenerators     = "generators"
 )
 
-var changeOrder = []string{ChangeScript, ChangeBuild, ChangeRelease, ChangeEnvironment, ChangeRuntimeSetting, ChangePacing, ChangeWorkload, ChangeData, ChangeGenerators}
+var changeOrder = []string{ChangeScript, ChangeAppBuild, ChangeBuild, ChangeRelease, ChangeEnvironment, ChangeRuntimeSetting, ChangePacing, ChangeWorkload, ChangeData, ChangeGenerators}
 
 // ChangeUnrecorded stands for what a run did not record.
 const ChangeUnrecorded = "unrecorded"
@@ -60,9 +63,13 @@ type RunChange struct {
 	Before  string `json:"before,omitempty"`
 	After   string `json:"after,omitempty"`
 	// Uncertain says a difference was recorded that may be of no consequence,
-	// or another change listed here seen twice.
-	Uncertain bool          `json:"uncertain,omitempty"`
-	Evidence  []EvidenceRef `json:"evidence"`
+	// or another change listed here seen twice; of an app build, that nothing
+	// confirms what the devices ran.
+	Uncertain bool `json:"uncertain,omitempty"`
+	// Context says it cannot be behind a difference in what the group
+	// measured, so it is listed and no hypothesis names it.
+	Context  bool          `json:"context,omitempty"`
+	Evidence []EvidenceRef `json:"evidence"`
 }
 
 // unrecorded reports that one of the runs did not say, so it is not known
@@ -88,14 +95,14 @@ func (c RunChange) name() string {
 }
 
 // OrderRunChanges lists each change once, the likeliest cause first and what
-// was not recorded last. One difference found in several groups is one change.
+// was not recorded, or cannot be one, last. One difference found in several groups is one change.
 func OrderRunChanges(changes []RunChange) []RunChange {
 	type key struct {
 		kind, subject, before, after string
-		uncertain                    bool
+		uncertain, context           bool
 	}
 	scopes, first := map[key][]string{}, []RunChange{}
-	keyOf := func(c RunChange) key { return key{c.Kind, c.Subject, c.Before, c.After, c.Uncertain} }
+	keyOf := func(c RunChange) key { return key{c.Kind, c.Subject, c.Before, c.After, c.Uncertain, c.Context} }
 	for _, c := range changes {
 		k := keyOf(c)
 		if _, seen := scopes[k]; !seen {
@@ -117,6 +124,8 @@ func OrderRunChanges(changes []RunChange) []RunChange {
 	}
 	weak := func(c RunChange) int {
 		switch {
+		case c.Context:
+			return 3
 		case c.unrecorded():
 			return 2
 		case c.Uncertain:
@@ -146,7 +155,7 @@ func (a *Assessment) listChanges(changes []RunChange) {
 // differences from it that nothing in the run explains. All of them get one
 // hypothesis, for the same changes are behind them.
 func (a *Assessment) introduce(series []Series) {
-	changes := a.allChanges
+	changes := slices.DeleteFunc(slices.Clone(a.allChanges), func(c RunChange) bool { return c.Context })
 	total := len(changes)
 	if total == 0 {
 		return
@@ -174,7 +183,10 @@ func (a *Assessment) introduce(series []Series) {
 	var evidence []EvidenceRef
 	for _, c := range named {
 		text := c.name() + " changed since the baseline run"
-		if c.Uncertain {
+		switch {
+		case c.Uncertain && c.Kind == ChangeAppBuild:
+			text += ", though nothing confirms that these are what the devices ran"
+		case c.Uncertain:
 			text += ", though it may be of no consequence"
 		}
 		reasons = append(reasons, text)

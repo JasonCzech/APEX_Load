@@ -836,7 +836,10 @@ export function rcaRunChangeText(c: RcaRunChange, forReport = false): string {
   const text = `${humanize(c.kind)}${c.subject ? ` ${c.subject}` : ''}${c.scope !== 'run' ? ` of ${c.scope}` : ''}`
   if (c.before === 'unrecorded' || c.after === 'unrecorded') return `${text}: not recorded for both runs, so it is not known whether it changed`
   const amounts = c.before && c.after && !(forReport && c.kind === 'build') ? ` from ${c.before} to ${c.after}` : ''
-  return `${text} changed${amounts}${c.uncertain ? ', which may be of no consequence' : ''}`
+  const doubt = c.context ? ', for context: it shapes the load generators\' own traffic, not the devices\' link'
+    : c.uncertain && c.kind === 'app_build' ? ', though nothing confirms that this is what the devices ran'
+      : c.uncertain ? ', which may be of no consequence' : ''
+  return `${text} changed${amounts}${doubt}`
 }
 
 // rcaBaselineSelectionText says which run was chosen as the baseline, or why

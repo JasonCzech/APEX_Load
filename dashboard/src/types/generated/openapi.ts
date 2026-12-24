@@ -36802,6 +36802,7 @@ export interface operations {
               "changes"?: Array<{
                 "after"?: string;
                 "before"?: string;
+                "context"?: boolean;
                 "evidence": Array<Record<string, unknown>>;
                 "kind": string;
                 "scope": string;
@@ -96483,6 +96484,7 @@ export interface operations {
               "changes"?: Array<{
                 "after"?: string;
                 "before"?: string;
+                "context"?: boolean;
                 "evidence": Array<Record<string, unknown>>;
                 "kind": string;
                 "scope": string;
@@ -97210,6 +97212,7 @@ export interface operations {
               "changes"?: Array<{
                 "after"?: string;
                 "before"?: string;
+                "context"?: boolean;
                 "evidence": Array<Record<string, unknown>>;
                 "kind": string;
                 "scope": string;
@@ -97949,6 +97952,7 @@ export interface operations {
               "changes"?: Array<{
                 "after"?: string;
                 "before"?: string;
+                "context"?: boolean;
                 "evidence": Array<Record<string, unknown>>;
                 "kind": string;
                 "scope": string;

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -342,49 +341,6 @@ func TestRCARunChanges(t *testing.T) {
 			got = append(got, line)
 		}
 		if text := strings.Join(got, "; "); text != tc.want || strings.Contains(text, secretSetting) {
-			t.Errorf("%s: %q, want %q", name, text, tc.want)
-		}
-	}
-}
-
-// A mobile app's build is compared by what the devices reported once the run
-// ended, though the workload and settings are compared without it.
-func TestRCARunChangesNameTheDeviceAppBuild(t *testing.T) {
-	app := func(version, build, source string, sessions int) RunArchiveDeviceApp {
-		return RunArchiveDeviceApp{Groups: []string{"phones"}, AppID: "com.example.shop", Version: version, Build: build, Source: source, Sessions: sessions}
-	}
-	file := func(sha string) RunArchiveDeviceApp {
-		return RunArchiveDeviceApp{Groups: []string{"phones"}, Ref: "shop.apk", SHA256: sha}
-	}
-	run := func(ref string, apps ...RunArchiveDeviceApp) *RunArchiveManifest {
-		row := &RuntimeSettingsOverride{OverrideFields: []string{"appium.app.ref"}, Appium: &dsl.AppiumConfig{App: dsl.AppiumAppConfig{Ref: ref}}}
-		groups := []TestGroup{{Name: "phones", Protocol: "appium", RuntimeSettings: row}, {Name: "api"}}
-		key := rca.WorkloadGroup{ArrivalModel: rca.ArrivalClosed, Unit: rca.LoadUnitVUsers, Levels: []float64{1}, ScriptDigest: "v1:a", FlowDigest: "v1:a"}
-		start := RunArchiveProvenance{Groups: groups, Inputs: &RunInputsSnapshot{},
-			Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{"phones": key, "api": key}}}
-		ended := start
-		ended.DeviceApps = apps
-		return &RunArchiveManifest{Provenance: ended, InitialProvenance: &start}
-	}
-	device := deviceprovider.AppSourceDevice
-	for name, tc := range map[string]struct {
-		before, after *RunArchiveManifest
-		want          string
-	}{
-		"the same build":   {run("bs://a", app("4.2.0", "120", device, 2)), run("bs://b", app("4.2.0", "120", device, 1)), ""},
-		"another build":    {run("bs://a", app("4.2.0", "120", device, 1)), run("bs://b", app("4.3.0", "131", device, 1)), "build phones mobile app 4.2.0 (120)>4.3.0 (131)"},
-		"one more build":   {run("bs://a", app("4.2.0", "120", device, 1)), run("bs://a", app("4.2.0", "120", device, 1), app("4.2.0", "121", device, 1)), "build phones mobile app 4.2.0 (120)>4.2.0 (120), 4.2.0 (121)"},
-		"less said of it":  {run("bs://a", app("4.2.0", "", deviceprovider.AppSourceDeclared, 0)), run("bs://a", app("4.2.0", "120", device, 1)), ""},
-		"none recorded":    {run("bs://a"), run("bs://a", app("4.2.0", "120", device, 1)), "build phones mobile app unrecorded>4.2.0 (120)"},
-		"the same file":    {run("a", file("aa")), run("a", file("aa")), ""},
-		"an unread file":   {run("a", file("aa")), run("a", file("bb")), "build phones mobile app unrecorded>unrecorded"},
-		"no app in either": {run("a"), run("b"), ""},
-	} {
-		var got []string
-		for _, c := range rca.OrderRunChanges(rcaRunChanges(tc.after, tc.before)) {
-			got = append(got, fmt.Sprintf("%s %s %s %s>%s", c.Kind, c.Scope, c.Subject, c.Before, c.After))
-		}
-		if text := strings.Join(got, "; "); text != tc.want {
 			t.Errorf("%s: %q, want %q", name, text, tc.want)
 		}
 	}
