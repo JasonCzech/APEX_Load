@@ -10,26 +10,6 @@ import (
 	"github.com/jasonczech/apexload/pkg/rca"
 )
 
-// infraNamespace qualifies a pod or a workload; it is no node of its own.
-const infraNamespace = "namespace"
-
-// infrastructureDimensions maps point dimensions to infrastructure types.
-var infrastructureDimensions = map[string]string{
-	"pod": rca.InfraPod, "pod_name": rca.InfraPod, "kubernetes_pod_name": rca.InfraPod, "k8s_pod_name": rca.InfraPod, "k8s.pod.name": rca.InfraPod, "kubernetes.pod.name": rca.InfraPod,
-	"instance": rca.InfraHost, "host": rca.InfraHost, "hostname": rca.InfraHost, "host_name": rca.InfraHost, "host.name": rca.InfraHost,
-	"node": rca.InfraNode, "kubernetes_node": rca.InfraNode, "k8s_node_name": rca.InfraNode, "k8s.node.name": rca.InfraNode, "kubernetes.node.name": rca.InfraNode,
-	"queue": rca.InfraQueue, "queue_name": rca.InfraQueue, "topic": rca.InfraQueue, "destination": rca.InfraQueue,
-	"namespace": infraNamespace, "kubernetes_namespace": infraNamespace, "k8s_namespace_name": infraNamespace, "k8s.namespace.name": infraNamespace, "kubernetes.namespace": infraNamespace,
-	"deployment": rca.InfraWorkload, "k8s_deployment_name": rca.InfraWorkload, "k8s.deployment.name": rca.InfraWorkload, "kubernetes.deployment.name": rca.InfraWorkload,
-	"statefulset": rca.InfraWorkload, "k8s_statefulset_name": rca.InfraWorkload, "k8s.statefulset.name": rca.InfraWorkload, "kubernetes.statefulset.name": rca.InfraWorkload,
-	"daemonset": rca.InfraWorkload, "k8s_daemonset_name": rca.InfraWorkload, "k8s.daemonset.name": rca.InfraWorkload, "kubernetes.daemonset.name": rca.InfraWorkload,
-	"workload": rca.InfraWorkload,
-	// Prometheus' own service label names what was scraped, which is often an
-	// exporter, so it is not one of these. The last two are what the services
-	// of Jaeger and Zipkin documents are called.
-	"service.name": rca.InfraService, "service_name": rca.InfraService, "servicename": rca.InfraService, "process.servicename": rca.InfraService,
-}
-
 // exportedLabel starts the labels a target reported; see rca.ExportedLabel.
 const exportedLabel = rca.ExportedLabel
 
@@ -44,20 +24,13 @@ type pointPlaces struct {
 	measuresTheNode bool
 }
 
-// partDimensions tell apart parts of one measured thing, not things: a source
-// is no broader for them.
-var partDimensions = map[string]bool{
-	"statistic": true, "le": true, "quantile": true, "state": true, "mode": true, "status": true, "condition": true, "phase": true, "reason": true, "code": true, "method": true,
-	"cpu": true, "core": true, "cpu.mode": true, "system.cpu.state": true, "system.memory.state": true, "device": true, "interface": true, "mountpoint": true, "fstype": true, "area": true, "gc": true, "gpu": true,
-}
-
 // labelledThing is a point's labels without those that only name a part of
 // what it measures, "" when nothing is left. It counts what a source covers
 // where the labels name no workload or host.
 func labelledThing(dimensions map[string]string) string {
 	var out []string
 	for _, key := range slices.Sorted(maps.Keys(dimensions)) {
-		if value := strings.TrimSpace(dimensions[key]); value != "" && !partDimensions[strings.ToLower(key)] {
+		if value := strings.TrimSpace(dimensions[key]); value != "" && !rca.PartDimensions[strings.ToLower(key)] {
 			out = append(out, key+"\x00"+value)
 		}
 	}
@@ -76,7 +49,7 @@ func placesOf(dimensions map[string]string) pointPlaces {
 		if dimensions[exportedLabel+name] != "" {
 			continue
 		}
-		kind, ok := infrastructureDimensions[strings.TrimPrefix(name, exportedLabel)]
+		kind, ok := rca.PlaceDimensions[strings.TrimPrefix(name, exportedLabel)]
 		if !ok {
 			continue
 		}
@@ -95,7 +68,7 @@ func placesOf(dimensions map[string]string) pointPlaces {
 		return ""
 	}
 	p := pointPlaces{pod: first(rca.InfraPod), node: first(rca.InfraNode), services: named[rca.InfraService], queues: named[rca.InfraQueue]}
-	if namespace := first(infraNamespace); namespace != "" {
+	if namespace := first(rca.PlaceNamespace); namespace != "" {
 		if p.pod != "" {
 			p.pod = namespace + "/" + p.pod
 		}

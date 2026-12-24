@@ -834,7 +834,7 @@ decisions frozen into the evidence revision.
 - **Labels.** A point that names a pod or a workload is of that alone: its
   `instance` and `node` labels are then the exporter's or shared with other
   pods. A workload counts only with a namespace. `exported_*` labels stand
-  before the plain ones, which are the exporter's. A pod is part of the workload
+  before the plain ones, which are the exporter's, `exported_cluster` too. A pod is part of the workload
   its points name, else of one its name fits that was measured, or mapped,
   itself. A pod whose name is not of the workload beside it (kube-state-metrics'
   own, on what it reports) is the exporter's and is left out. Names carry no
@@ -1153,20 +1153,32 @@ errors, or falling throughput, on a transaction or action series.
     and `cold_start`; wrong if the backend call rate did not rise, which
     nothing measures for it: check it.
   - `slow_query`: a database's mean statement time rose. That time includes
-    waiting, so the waits of the same database (a graph node both name, or one
-    source where neither names one) decide. Several databases may
-    be on or behind one host, cluster node, service, queue or provider entity
-    (a Dynatrace host), or in one source, so each of these shows it only when
-    no label both series have differs (`instance` has the exporter's port). A
-    pod or a workload, by its labels or as a Dynatrace entity, is one thing
-    whatever the other labels say, but two pods are two databases even where
-    they share a workload, as a StatefulSet's replicas do. Where only one series
-    has a namespace label, the pods' names alone are compared, and one name is
-    one pod, unless pods of that name were measured in several namespaces or the
-    two series' `cluster` or `environment` labels differ. A name that several things have
-    (`localhost`, a pod of two clusters) shows it only within one source
-    besides. Otherwise they count as not measured. When they rose too it costs
-    0.5.
+    waiting, so the waits of the same database decide. When they rose too it
+    costs 0.5. The most specific thing both series name says whether they are of
+    one database: a pod, else a workload, else any other graph node, else, where
+    neither names one, their source.
+    - Different `cluster` or `environment` labels, under whatever key, are two
+      databases. So are two pods, even of one workload, and two workloads.
+    - A pod or a workload, by its labels or as a Dynatrace entity, is one
+      database unless labels both series have name two measured things:
+      `datname`, `schema`, `container`, a database's identifier, or `instance`
+      with two hosts, as one exporter of several databases or a workload's
+      replicas give. What only says who measured does not count: `job`,
+      another port of one host, another host and port when `job` is not the
+      same, and, for a pod, `node`.
+    - Several databases may be on or behind a host, a cluster node, a service, a
+      queue or any other provider entity, or in one source, so there any label
+      that differs tells them apart, `instance`'s port too. Labels of a part
+      (`mode`, `device`, `statistic`) never do.
+    - A name several things have (`localhost`, a pod of two clusters, a pod's
+      name without a namespace that was measured in several) counts only within
+      one source and with no label that differs. A pod or a workload of two
+      clusters is not such a name where both series have the same `cluster`.
+    - Pods are compared by provider entity and by name, and are two where either
+      differs. Where only one series has a namespace label the names alone are
+      compared, unless pods of that name were measured in several namespaces.
+
+    Waits that are not shown to be the same database's count as not measured.
     When they were not measured through the symptom's window, or only counted,
     the reasons say it cannot be told apart from `database_wait` and it is
     `medium` at most: a few long waits, or a lock held without a deadlock,

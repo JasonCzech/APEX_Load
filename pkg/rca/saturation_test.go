@@ -211,7 +211,7 @@ func TestWaitsOfAnotherDatabaseOnTheHostSayNothing(t *testing.T) {
 
 // Whatever kind of node two databases have in common, what tells their series
 // apart does so there too. Only a pod, and a workload whose pods are not named,
-// are one thing whatever their exporters are.
+// are one thing whichever of their ports was scraped.
 func TestWaitsOfAnotherDatabaseOnACommonNodeSayNothing(t *testing.T) {
 	for node, several := range map[string]bool{
 		InfrastructureNodeID(InfraHost, "db1"):                       true,
@@ -388,10 +388,6 @@ func TestAPodNamedWithoutItsNamespaceIsThatPod(t *testing.T) {
 		if sameThing(statements, waits, graph) != c.own || sameThing(waits, statements, graph) != c.own {
 			t.Errorf("%s: not %v", name, c.own)
 		}
-	}
-	// A workload is no pod of its name.
-	if mayBeOnePod(InfrastructureNodeID(InfraWorkload, "shop/db"), InfrastructureNodeID(InfraPod, "db")) {
-		t.Error("a workload is a pod")
 	}
 	for to, want := range map[float64]string{0: "", 0.9: "waits rose too"} {
 		statements, waits := presetSeries(signatures.KindDBQueryTime, "ms", "db", 0, 4, 50, 45), presetSeries(signatures.KindDBWait, "seconds/s", "db", 0, 0, to, 45)

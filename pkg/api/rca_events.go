@@ -303,7 +303,7 @@ func (e *providerEvents) entity(source, provider string, d monitorprovider.Diagn
 	}
 	dimensions := map[string]string{}
 	attribute := func(key, value string) {
-		if name := strings.ToLower(key); value != "" && (infrastructureDimensions[name] != "" || rca.ScopeDimensions[name] != "") {
+		if name := strings.ToLower(key); value != "" && (rca.PlaceDimensions[name] != "" || rca.ScopeDimensions[name] != "") {
 			dimensions[key] = value
 		}
 	}
@@ -343,7 +343,7 @@ func (e *providerEvents) entity(source, provider string, d monitorprovider.Diagn
 	}
 	if len(names) == 0 {
 		for _, key := range slices.Sorted(maps.Keys(dimensions)) {
-			if infrastructureDimensions[strings.ToLower(key)] != infraNamespace {
+			if rca.PlaceDimensions[strings.ToLower(key)] != rca.PlaceNamespace {
 				names = append(names, dimensions[key])
 			}
 		}

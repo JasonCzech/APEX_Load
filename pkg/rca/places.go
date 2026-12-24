@@ -67,18 +67,61 @@ var ScopeDimensions = map[string]string{
 // beside them in, those that are given.
 func NameScopes(dimensions map[string]string) map[string]string {
 	scopes := map[string]string{}
-	for key, value := range dimensions {
-		kind := ScopeDimensions[strings.TrimPrefix(strings.ToLower(key), ExportedLabel)]
-		if value = strings.TrimSpace(value); kind == "" || value == "" {
-			continue
-		}
+	for kind, labels := range scopeLabels(dimensions) {
 		// Two labels of one kind: the lesser name, so the order they are read in
 		// does not matter.
-		if scopes[kind] == "" || value < scopes[kind] {
-			scopes[kind] = value
+		for _, value := range labels {
+			if scopes[kind] == "" || value < scopes[kind] {
+				scopes[kind] = value
+			}
 		}
 	}
 	return scopes
+}
+
+// scopeLabels are the labels of each kind of scope by key. Those a target
+// reported stand before all others of the kind, which are the scraper's.
+func scopeLabels(dimensions map[string]string) map[string]map[string]string {
+	scopes, exported := map[string]map[string]string{}, map[string]bool{}
+	for key, value := range dimensions {
+		name, reported := strings.CutPrefix(strings.ToLower(key), ExportedLabel)
+		kind := ScopeDimensions[name]
+		if value = strings.TrimSpace(value); kind == "" || value == "" || exported[kind] && !reported {
+			continue
+		}
+		if scopes[kind] == nil || reported && !exported[kind] {
+			scopes[kind], exported[kind] = map[string]string{}, reported
+		}
+		scopes[kind][name] = value
+	}
+	return scopes
+}
+
+// PlaceNamespace qualifies a pod or a workload; it is no node of its own.
+const PlaceNamespace = "namespace"
+
+// PlaceDimensions maps the labels that name infrastructure to its types.
+var PlaceDimensions = map[string]string{
+	"pod": InfraPod, "pod_name": InfraPod, "kubernetes_pod_name": InfraPod, "k8s_pod_name": InfraPod, "k8s.pod.name": InfraPod, "kubernetes.pod.name": InfraPod,
+	"instance": InfraHost, "host": InfraHost, "hostname": InfraHost, "host_name": InfraHost, "host.name": InfraHost,
+	"node": InfraNode, "kubernetes_node": InfraNode, "k8s_node_name": InfraNode, "k8s.node.name": InfraNode, "kubernetes.node.name": InfraNode,
+	"queue": InfraQueue, "queue_name": InfraQueue, "topic": InfraQueue, "destination": InfraQueue,
+	"namespace": PlaceNamespace, "kubernetes_namespace": PlaceNamespace, "k8s_namespace_name": PlaceNamespace, "k8s.namespace.name": PlaceNamespace, "kubernetes.namespace": PlaceNamespace,
+	"deployment": InfraWorkload, "k8s_deployment_name": InfraWorkload, "k8s.deployment.name": InfraWorkload, "kubernetes.deployment.name": InfraWorkload,
+	"statefulset": InfraWorkload, "k8s_statefulset_name": InfraWorkload, "k8s.statefulset.name": InfraWorkload, "kubernetes.statefulset.name": InfraWorkload,
+	"daemonset": InfraWorkload, "k8s_daemonset_name": InfraWorkload, "k8s.daemonset.name": InfraWorkload, "kubernetes.daemonset.name": InfraWorkload,
+	"workload": InfraWorkload,
+	// Prometheus' own service label names what was scraped, which is often an
+	// exporter, so it is not one of these. The last two are what the services
+	// of Jaeger and Zipkin documents are called.
+	"service.name": InfraService, "service_name": InfraService, "servicename": InfraService, "process.servicename": InfraService,
+}
+
+// PartDimensions tell apart parts of one measured thing, not things: a source
+// is no broader for them.
+var PartDimensions = map[string]bool{
+	"statistic": true, "le": true, "quantile": true, "state": true, "mode": true, "status": true, "condition": true, "phase": true, "reason": true, "code": true, "method": true,
+	"cpu": true, "core": true, "cpu.mode": true, "system.cpu.state": true, "system.memory.state": true, "device": true, "interface": true, "mountpoint": true, "fstype": true, "area": true, "gc": true, "gpu": true,
 }
 
 // GraphPlacement is where one pod belongs, as the labels of one point said:
