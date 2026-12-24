@@ -91,6 +91,11 @@ const SIGNATURE_LABELS: Record<string, string> = {
   dead_letters: 'Dead letters',
   deployment_change: 'Deployment',
   device_app_crash: 'App crash on device',
+  device_harness_latency: 'Slow device hub',
+  device_memory_growth: 'App memory growth on device',
+  device_resource_pressure: 'App CPU pressure on device',
+  device_thermal: 'Hot device',
+  device_ui_jank: 'Late frames on device',
   disk_io_saturation: 'Disk saturation',
   downstream_errors: 'Failing dependency',
   downstream_slowdown: 'Slow dependency',
@@ -152,6 +157,9 @@ const RCA_VALIDITY_REASON_LABELS: Record<string, string> = {
   generator_stats_missing: 'Load generator statistics are missing',
   evidence_incomplete: 'Run evidence is incomplete',
   no_intervals: 'No intervals were archived',
+  device_session_unopened: 'Device sessions did not open, so their VUsers sent no load',
+  device_lost: 'Devices were lost during the run',
+  device_samples_missing: "Many of the devices' samples are missing",
   shared_data_throttled: 'Live table capacity rejected operations',
   shared_data_outcome_unknown: 'Live table operations have unknown outcomes',
 }
@@ -283,6 +291,16 @@ const METRIC_LABELS: Record<string, string> = {
   new_connection_rate: 'new connections',
   cpu_pct: 'CPU',
   memory_pct: 'memory',
+  mem_pss_mb: 'app memory',
+  battery_temp_c: 'battery temperature',
+  janky_frames_pct: 'janky frames',
+  frame_p90_ms: 'p90 frame time',
+  ui_ms: 'UI time',
+  launch_cold_ms: 'cold launch time',
+  launch_warm_ms: 'warm launch time',
+  hub_rtt_ms: 'device hub round trip',
+  command_ms: 'device command time',
+  session_failures: 'device sessions not opened',
   gc_pause_pct: 'garbage collection pauses',
   ephemeral_port_pct: 'ephemeral ports in use',
   steal_pct: 'CPU steal',
@@ -873,6 +891,14 @@ export function rcaTargetText(t: RcaTarget): string {
   return `${t.name}: ${measure} ${COMPARATOR_TEXT[t.comparator] || t.comparator} ${limit}${unit}${t.observed === undefined ? '' : `, observed ${observed}${unit}`}`
 }
 
+// rcaTargetDevicesText names the devices that missed a target most (Go
+// rcaTargetDevicesText).
+function rcaTargetDevicesText(t: RcaTarget): string {
+  if (!t.devices?.length) return ''
+  const elsewhere = t.missed_elsewhere ? `; ${t.missed_elsewhere} more misses on other devices, or on ones not known` : ''
+  return `Missed most on ${t.devices.map(d => `${d.label} (${d.missed} of ${d.judged})`).join(', ')}${elsewhere}`
+}
+
 // rcaAgainst says what a change is measured against (Go rcaChangeText).
 export function rcaAgainst(a: Pick<RcaAnomaly, 'scope'>): string {
   if (a.scope === 'load') return 'the baseline run'
@@ -891,7 +917,10 @@ export function rcaRunChangeText(c: RcaRunChange, forReport = false): string {
   const text = `${humanize(c.kind)}${c.subject ? ` ${c.subject}` : ''}${c.scope !== 'run' ? ` of ${c.scope}` : ''}`
   if (c.before === 'unrecorded' || c.after === 'unrecorded') return `${text}: not recorded for both runs, so it is not known whether it changed`
   const amounts = c.before && c.after && !(forReport && c.kind === 'build') ? ` from ${c.before} to ${c.after}` : ''
-  return `${text} changed${amounts}${c.uncertain ? ', which may be of no consequence' : ''}`
+  const doubt = c.context ? ', for context: it shapes the load generators\' own traffic, not the devices\' link'
+    : c.uncertain && c.kind === 'app_build' ? ', though nothing confirms that this is what the devices ran'
+      : c.uncertain ? ', which may be of no consequence' : ''
+  return `${text} changed${amounts}${doubt}`
 }
 
 // rcaBaselineSelectionText says which run was chosen as the baseline, or why
@@ -925,14 +954,15 @@ export interface RcaBreachedTarget {
 }
 
 // rcaBreachedTargets gathers a run's breached targets, failures first, each
-// with the changes that breached it or that there was none (Go
+// with the devices that missed it most and the changes that breached it, or that
+// there was none (Go
 // reportBreachedTargets).
 export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' | 'state_symptoms'>, formatTime: (iso: string) => string): RcaBreachedTarget[] {
   const found = new Map<string, RcaBreachedTarget>()
   const add = (t: RcaTarget, finding: string) => {
     const known = found.get(t.id)
     if (known) known.findings.push(finding)
-    else found.set(t.id, { id: t.id, text: rcaTargetText(t), status: t.status, findings: [finding] })
+    else found.set(t.id, { id: t.id, text: rcaTargetText(t), status: t.status, findings: [rcaTargetDevicesText(t), finding].filter(Boolean) })
   }
   for (const a of assessment.anomalies || []) {
     for (const t of a.targets || []) {
@@ -1016,9 +1046,11 @@ export function rcaCollapseLabels(labels: string[]): string[] {
 // rcaReasonCodesInWords says the validity reason codes in an engine phrase
 // ("the run is invalid (dropped_results) throughout, so …", "the run was
 // suspect from 10:00:00 to 10:01:00 (generator_cpu), during …") in words.
-// Stored analyses keep the engine's wording, so this covers old ones too. Go's
-// rcaValidityPhrasePattern matches the same phrases.
-export const rcaReasonCodesInWords = (text: string) => text.replace(/(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)/g, (_match, phrase: string, codes: string) =>
+// It says the metric codes of a device or load generator ("cpu_pct of Pixel 8
+// held at least 70%") in words too. Stored analyses keep the engine's wording, so
+// this covers old ones too. Go's rcaValidityPhrasePattern and
+// rcaMetricPhrasePattern match the same phrases.
+export const rcaReasonCodesInWords = (text: string) => text.replace(/\b([a-z0-9]+(?:_[a-z0-9]+)+) of /g, (match, code: string) => METRIC_LABELS[code] ? `${METRIC_LABELS[code]} of ` : match).replace(/(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)/g, (_match, phrase: string, codes: string) =>
   // The engine writes the times of a doubt in UTC.
   `${phrase}${phrase.startsWith('the run was ') ? ' UTC' : ''} (${codes.split(', ').map(rcaValidityReasonLabel).map(label => label[0].toLowerCase() + label.slice(1)).join('; ')})`)
 

@@ -76,8 +76,8 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 	}
 	run := rca.ChangeScopeRun
 
-	// The build of the application under test is not recorded; the commit
-	// that started the run is the nearest to it.
+	// Only a mobile app's build is recorded (deviceAppChanges). Of any other
+	// application under test, the commit that started the run is the nearest.
 	switch a, b := before.CI, after.CI; {
 	case a == nil && b == nil:
 	case a == nil:
@@ -125,13 +125,19 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 			everywhere[path]++
 		}
 	}
+	// What only some of the groups' traffic passes is told apart by group.
+	ofDevices := func(name, path string) bool {
+		return networkShapingPath(path) && runHasDeviceObserver([]TestGroup{is[name]})
+	}
 	shared := map[string]bool{}
 	for _, path := range changedRuntimeSettings(before.RuntimeSettings, after.RuntimeSettings) {
-		if everywhere[path] == common {
+		if everywhere[path] == common && !slices.ContainsFunc(names, func(name string) bool { return ofDevices(name, path) }) {
 			shared[path] = true
 			add(rca.ChangeRuntimeSetting, run, path, "", "")
 		}
 	}
+	builds, _ := deviceAppChanges(current, baseline)
+	changes = append(changes, builds...)
 	addLoadPlan(add, before, after, was, is)
 	inputsBefore, inputsAfter := inputsByGroup(before.Inputs), inputsByGroup(after.Inputs)
 	if (before.Inputs == nil) != (after.Inputs == nil) {
@@ -148,7 +154,7 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 		for _, path := range settings[name] {
 			explained[name] = true
 			if !shared[path] {
-				add(rca.ChangeRuntimeSetting, name, path, "", "")
+				changes = append(changes, rca.RunChange{Kind: rca.ChangeRuntimeSetting, Scope: name, Subject: path, Context: ofDevices(name, path)})
 			}
 		}
 		old, now := beforeKey.Groups[name], afterKey.Groups[name]
@@ -181,6 +187,13 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 		add(rca.ChangeGenerators, run, "", archiveFirstNonEmpty(a, rca.ChangeUnrecorded), archiveFirstNonEmpty(b, rca.ChangeUnrecorded))
 	}
 	return changes
+}
+
+// networkShapingPath reports whether a runtime setting is of the network
+// conditions a load generator gives its own HTTP and browser traffic. The link
+// of a phone it drives is not part of that.
+func networkShapingPath(path string) bool {
+	return strings.HasPrefix(path, "web_runtime.network_simulation") || strings.HasPrefix(path, "web_runtime.network_profiles")
 }
 
 // addLoadPlan adds what differs in when and how the load was offered: what a
@@ -415,6 +428,8 @@ func changedRuntimeSettings(a, b *RuntimeSettingsOverride) []string {
 	}
 	applied := func(row *RuntimeSettingsOverride) map[string]string {
 		out := map[string]string{}
+		// The app is compared by its build.
+		row = runtimeSettingsWithoutDeviceApp(row)
 		for _, path := range resolveEffectiveOverrideFields(row) {
 			if top := overrideFieldTopSection(path); top == "pacing" || top == "think_time" {
 				continue

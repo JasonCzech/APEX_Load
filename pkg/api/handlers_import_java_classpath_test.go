@@ -18,7 +18,7 @@ func TestStreamJavaClasspathJarStoresAndHashes(t *testing.T) {
 	sum := sha256.Sum256(content)
 	wantDigest := hex.EncodeToString(sum[:])
 
-	digest, size, storedPath, err := streamJavaClasspathJar(bytes.NewReader(content), root, "project-1", "import-1", 1<<20)
+	digest, size, storedPath, err := streamImportArchive(bytes.NewReader(content), root, "project-1", "import-1", "jar", 1<<20)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestStreamJavaClasspathJarStoresAndHashes(t *testing.T) {
 
 func TestStreamJavaClasspathJarRejectsNonJar(t *testing.T) {
 	root := t.TempDir()
-	_, _, _, err := streamJavaClasspathJar(bytes.NewReader([]byte("not a zip at all")), root, "project-1", "import-1", 1<<20)
+	_, _, _, err := streamImportArchive(bytes.NewReader([]byte("not a zip at all")), root, "project-1", "import-1", "jar", 1<<20)
 	if err == nil {
 		t.Fatal("expected rejection of non-jar content")
 	}
@@ -62,7 +62,7 @@ func TestStreamJavaClasspathJarRejectsNonJar(t *testing.T) {
 func TestStreamJavaClasspathJarRejectsShortFile(t *testing.T) {
 	root := t.TempDir()
 	// 2 bytes: shorter than the 4-byte magic; must not panic and must be rejected.
-	_, _, _, err := streamJavaClasspathJar(bytes.NewReader([]byte{0x50, 0x4B}), root, "project-1", "import-1", 1<<20)
+	_, _, _, err := streamImportArchive(bytes.NewReader([]byte{0x50, 0x4B}), root, "project-1", "import-1", "jar", 1<<20)
 	if err == nil || !strings.Contains(err.Error(), "not a valid jar") {
 		t.Fatalf("expected short-file rejection, got %v", err)
 	}
@@ -70,7 +70,7 @@ func TestStreamJavaClasspathJarRejectsShortFile(t *testing.T) {
 
 func TestStreamJavaClasspathJarEmptyRejected(t *testing.T) {
 	root := t.TempDir()
-	_, _, _, err := streamJavaClasspathJar(bytes.NewReader(nil), root, "project-1", "import-1", 1<<20)
+	_, _, _, err := streamImportArchive(bytes.NewReader(nil), root, "project-1", "import-1", "jar", 1<<20)
 	if err == nil || !strings.Contains(err.Error(), "empty") {
 		t.Fatalf("expected empty rejection, got %v", err)
 	}
@@ -79,7 +79,7 @@ func TestStreamJavaClasspathJarEmptyRejected(t *testing.T) {
 func TestStreamJavaClasspathJarTooLarge(t *testing.T) {
 	root := t.TempDir()
 	body := append([]byte("PK\x03\x04"), bytes.Repeat([]byte("x"), 64)...)
-	_, _, _, err := streamJavaClasspathJar(bytes.NewReader(body), root, "project-1", "import-1", 8)
+	_, _, _, err := streamImportArchive(bytes.NewReader(body), root, "project-1", "import-1", "jar", 8)
 	if !errors.Is(err, errClasspathUploadTooLarge) {
 		t.Fatalf("expected errClasspathUploadTooLarge, got %v", err)
 	}

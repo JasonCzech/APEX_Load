@@ -2,6 +2,7 @@ package rca
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -10,8 +11,9 @@ import (
 // thresholds are the plan's starting values; the evaluation corpus (WP3.9)
 // recalibrates them under a new version. Version 2 adds bounded shared-data
 // evidence without changing the generator thresholds. Version 4 judges a
-// generator's memory, ephemeral ports and garbage collection too.
-const ValidityRulesVersion = "validity.v4"
+// generator's memory, ephemeral ports and garbage collection too. Version 5
+// judges a run's mobile devices.
+const ValidityRulesVersion = "validity.v5"
 
 // Validity verdicts. A run is valid when its load generators and telemetry
 // could carry the load it reports; missing evidence never yields valid.
@@ -93,10 +95,16 @@ type ValidityRules struct {
 	SlowdownMinIntervals int     `json:"slowdown_min_intervals"`
 	SlowdownThroughput   float64 `json:"slowdown_throughput_ratio"`
 	SlowdownLatency      float64 `json:"slowdown_latency_ratio"`
+	// DeviceUnopenedInvalid is the share of device sessions that did not open
+	// that makes a run invalid, and DeviceSamplesMissing the share of the
+	// devices' samples missing over the run that, when exceeded, makes it
+	// suspect. No physical device has calibrated them.
+	DeviceUnopenedInvalid float64 `json:"device_unopened_invalid_fraction"`
+	DeviceSamplesMissing  float64 `json:"device_samples_missing_fraction"`
 }
 
 // DefaultValidityRules are the plan's initial thresholds.
-var DefaultValidityRules = ValidityRules{CPUPct: 85, StealPct: 10, ThrottledFraction: 0.10, MemoryPct: 90, PortPct: 80, GCPausePct: 10, SustainIntervals: 3, DroppedFraction: 0.001, MissingFraction: 0.10, SlowdownMinIntervals: 6, SlowdownThroughput: 0.9, SlowdownLatency: 1.1}
+var DefaultValidityRules = ValidityRules{CPUPct: 85, StealPct: 10, ThrottledFraction: 0.10, MemoryPct: 90, PortPct: 80, GCPausePct: 10, SustainIntervals: 3, DroppedFraction: 0.001, MissingFraction: 0.10, SlowdownMinIntervals: 6, SlowdownThroughput: 0.9, SlowdownLatency: 1.1, DeviceUnopenedInvalid: 0.5, DeviceSamplesMissing: 0.10}
 
 // ValidityInterval is one archived interval of the whole run.
 type ValidityInterval struct {
@@ -160,14 +168,24 @@ type ValidityInput struct {
 	// EvidenceGaps name missing run evidence; any gap keeps the run from valid.
 	EvidenceGaps []string
 	SharedData   []SharedDataEvidence
+	// Devices is nil for a run that drove none.
+	Devices *DeviceEvidence
 }
 
 // ValidityFinding is one rule that fired in a window.
 type ValidityFinding struct {
-	Rule      string  `json:"rule"`
-	Generator string  `json:"generator,omitempty"`
-	Value     float64 `json:"value"`
-	Threshold float64 `json:"threshold"`
+	Rule      string `json:"rule"`
+	Generator string `json:"generator,omitempty"`
+	// Host is the server that drives the devices a device rule fired for, and
+	// Devices some of them, by label or else VUser.
+	Host      string   `json:"host,omitempty"`
+	Devices   []string `json:"devices,omitempty"`
+	Value     float64  `json:"value"`
+	Threshold float64  `json:"threshold"`
+
+	// verdict is what the finding makes of its interval, where that is not the
+	// same for every finding of its rule.
+	verdict string
 }
 
 // ValidityWindow is a judged interval.
@@ -499,13 +517,20 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 		limitations[LimitationArrivalModelUnrecorded] = true
 	}
 
+	devices := input.Devices.judge(intervals, rules, findings)
+
 	reasons := map[string]bool{}
 	missingJudged := 0
 	verdicts := make([]string, len(intervals))
 	for i := range intervals {
+		if !judged[i] {
+			// Of an unsteady interval only what holds at any load is left.
+			missing[i] = false
+			findings[i] = slices.DeleteFunc(findings[i], func(f ValidityFinding) bool { return !DeviceRule(f.Rule) })
+		}
 		verdict := ValidityValid
 		for _, f := range findings[i] {
-			verdict = worseVerdict(verdict, ruleVerdict(f.Rule))
+			verdict = worseVerdict(verdict, f.judged())
 		}
 		if missing[i] {
 			for g, name := range names {
@@ -519,10 +544,9 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 			verdict = worseVerdict(verdict, ValidityUnknown)
 		}
 		verdicts[i] = verdict
-		if !judged[i] {
-			continue
+		if judged[i] {
+			out.IntervalsJudged++
 		}
-		out.IntervalsJudged++
 		if missing[i] {
 			missingJudged++
 		}
@@ -551,6 +575,14 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 		reasons[RuleGeneratorStatsMissing] = true
 		out.doubtAll(ValidityUnknown, RuleGeneratorStatsMissing)
 	}
+	for rule, verdict := range devices {
+		out.Verdict = worseVerdict(out.Verdict, verdict)
+		reasons[rule] = true
+	}
+	if devices[RuleDeviceSessionUnopened] == ValidityInvalid {
+		// Most of the load was never sent, however long the run went on.
+		out.doubtAll(ValidityInvalid, RuleDeviceSessionUnopened)
+	}
 	if input.DataExhausted != nil && *input.DataExhausted {
 		out.Verdict = ValidityInvalid
 		reasons[RuleDataExhausted] = true
@@ -567,6 +599,12 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 	// Reasons explain the verdict as it stands: a suspect generator does not
 	// explain an invalid run, and missing stats do not explain a suspect one.
 	for rule := range reasons {
+		if verdict, ok := devices[rule]; ok {
+			if verdict == out.Verdict {
+				out.Reasons = append(out.Reasons, rule)
+			}
+			continue
+		}
 		if out.Verdict == ValidityInvalid && rule != RuleGeneratorOOMKill && rule != RuleDroppedResults && rule != RuleShedArrivals && rule != RuleDataExhausted {
 			continue
 		}
@@ -585,7 +623,15 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 	return out
 }
 
-// ruleVerdict is what one finding makes of its interval.
+// judged is what a finding makes of its interval.
+func (f ValidityFinding) judged() string {
+	if f.verdict != "" {
+		return f.verdict
+	}
+	return ruleVerdict(f.Rule)
+}
+
+// ruleVerdict is what a rule's findings make of their interval.
 func ruleVerdict(rule string) string {
 	switch rule {
 	case RuleGeneratorOOMKill, RuleDroppedResults, RuleShedArrivals:

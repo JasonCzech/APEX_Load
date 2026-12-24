@@ -557,8 +557,12 @@ var validityReasonWordings = map[string]validityReasonWording{
 	rca.RuleDataExhausted: {text: "test data ran out"},
 	rca.RuleGeneratorStatsMissing: {text: "load generator statistics are missing", detail: "generator statistics are missing for more than %.0f%% of judged intervals",
 		threshold: func(r rca.ValidityRules) float64 { return r.MissingFraction * 100 }},
-	rca.RuleEvidenceIncomplete:  {text: "run evidence is incomplete"},
-	rca.RuleNoIntervals:         {text: "no intervals were archived"},
+	rca.RuleEvidenceIncomplete:    {text: "run evidence is incomplete"},
+	rca.RuleNoIntervals:           {text: "no intervals were archived"},
+	rca.RuleDeviceSessionUnopened: {text: "device sessions did not open, so their VUsers sent no load"},
+	rca.RuleDeviceLost:            {text: "devices were lost during the run"},
+	rca.RuleDeviceSamplesMissing: {text: "many of the devices' samples are missing", detail: "more than %.0f%% of the devices' samples are missing",
+		threshold: func(r rca.ValidityRules) float64 { return r.DeviceSamplesMissing * 100 }},
 	rca.RuleSharedDataThrottled: {text: "live table capacity rejected operations"},
 	rca.RuleSharedDataUnknown:   {text: "live table operations have unknown outcomes"},
 }
@@ -597,7 +601,7 @@ func validityRootCauseDetail(validity *rca.Validity) string {
 		}
 		parts = append(parts, text)
 	}
-	if validity.Rules.SustainIntervals > 1 && validity.Verdict == rca.ValiditySuspect && !slices.Contains(validity.Reasons, rca.RuleSharedDataThrottled) && !slices.Contains(validity.Reasons, rca.RuleSharedDataUnknown) {
+	if validity.Rules.SustainIntervals > 1 && validity.Verdict == rca.ValiditySuspect && !slices.ContainsFunc(validity.Reasons, rca.DeviceRule) && !slices.Contains(validity.Reasons, rca.RuleSharedDataThrottled) && !slices.Contains(validity.Reasons, rca.RuleSharedDataUnknown) {
 		return fmt.Sprintf("%s for %d or more consecutive intervals at a steady load (%d interval(s) flagged).", capitalizeFirst(strings.Join(parts, "; ")), validity.Rules.SustainIntervals, len(validity.Windows))
 	}
 	return capitalizeFirst(strings.Join(parts, "; ")) + "."

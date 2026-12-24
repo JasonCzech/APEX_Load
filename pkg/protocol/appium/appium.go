@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
@@ -48,6 +49,10 @@ const (
 	maxAbandonedSessions = 8
 	// abandonedDeleteTimeout bounds one delete of a lost session.
 	abandonedDeleteTimeout = 10 * time.Second
+	// minTeardownDelete and maxTeardownDelete bound the teardown's session
+	// deletes: what is left of the caller's deadline, within these.
+	minTeardownDelete = 10 * time.Second
+	maxTeardownDelete = defaultCommandTimeout
 )
 
 // Locators lists the element locator strategies a step may use.
@@ -77,6 +82,12 @@ type Appium struct {
 	provider      deviceprovider.Provider
 	record        deviceprovider.SessionRecord
 	recordPending bool
+	// recordIncomplete: the device cloud's API did not list the session
+	// while it opened, so it is asked again when the virtual user ends.
+	recordIncomplete bool
+	// app is the app the script asks for: its capabilities, then
+	// config.appium.app (app_build.go).
+	app deviceprovider.App
 	// lost marks a session the server ended; the engine opens a new one at
 	// the next iteration (see RenewSession). lostReason is what the server
 	// said, which the steps that follow in the same iteration repeat.
@@ -124,6 +135,40 @@ type Appium struct {
 	// crashCheckTook is how long the last step's crash check took (left
 	// out of the step).
 	crashCheckTook time.Duration
+	// evidence is the device evidence state (evidence.go): the screen
+	// recording, the screenshots and the pixel rule; secretProbe is the
+	// engine's secret-store probe, kept across Init.
+	evidence    *deviceEvidence
+	secretProbe protocol.PlatformValueProbe
+	// evidenceShare and evidenceHandoff are the engine's bindings
+	// (BindDeviceEvidence), kept across Init; evidenceShare is the
+	// instance's own until the engine binds the virtual user's.
+	evidenceShare   *protocol.DeviceEvidenceShare
+	evidenceHandoff protocol.DeviceArtifactHandoff
+	// outbox holds finished artifacts taken under busy until the evidence
+	// loop or the teardown hands them off, outside busy; evidenceCut is set
+	// when a hard stop cut FinishDeviceArtifacts short; runHardStop is the
+	// run's explicit hard stop (BindRunHardStop; nil: none bound).
+	outbox      evidenceOutbox
+	evidenceCut bool
+	runHardStop context.Context
+	// awaiting lists the ended sessions whose device cloud video is fetched
+	// once the virtual user is done (CollectDeviceVideos); a parallel
+	// branch's are added to it from the branch's goroutine, and branches
+	// lists those whose teardown was still running then. videosWanted is
+	// set when a Teardown starts that may leave such videos, tornDown when
+	// it finished with its evidence.
+	awaitingMu   sync.Mutex
+	awaiting     []endedSession
+	branches     []*Appium
+	videosWanted atomic.Bool
+	tornDown     atomic.Bool
+	// stepAttempt is the next step's attempt (BeginStepAttempt; 0: not
+	// told).
+	stepAttempt int
+	// deviceLogs keeps the sessions' whole device logs when
+	// config.appium.evidence.device_log is on (devlog.go).
+	deviceLogs *deviceLogs
 }
 
 func (a *Appium) Name() string { return ProtocolName }
@@ -131,27 +176,41 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1, deviceprovider.FeatureDeviceAppV1}}
 }
+
+// lookupProvider finds a device provider by name (tests add their own).
+var lookupProvider = deviceprovider.Lookup
 
 // Init opens the Appium session the script's capabilities describe; a device
 // cloud may take minutes to allocate a device and install the app.
 func (a *Appium) Init(ctx context.Context, config map[string]any) error {
-	provider, err := deviceprovider.Lookup(protocol.ConfigString(config, "appium_provider"))
+	provider, err := lookupProvider(protocol.ConfigString(config, "appium_provider"))
 	if err != nil {
 		return err
 	}
-	capabilities, _ := config["appium_capabilities"].(map[string]any)
-	plan, err := provider.Plan(deviceprovider.SessionRequest{
-		ServerURL:    protocol.ConfigString(config, "appium_server_url"),
-		Capabilities: capabilities,
-	})
+	request := deviceprovider.RequestFromConfig(config)
+	if option := deviceprovider.UnresolvedOption(request.Options); option != "" {
+		return fmt.Errorf("device provider option %s holds a reference the run could not resolve", option)
+	}
+	a.app = deviceprovider.SessionApp(request)
+	if err := checkApp(config, request.App); err != nil {
+		return err
+	}
+	plan, err := provider.Plan(request)
 	if err != nil {
 		return err
 	}
-	a.provider = provider
 	serverURL := plan.ServerURL
 	policyHosts := protocol.TargetPolicyHosts(config)
+	if binder, ok := provider.(deviceprovider.Binder); ok {
+		if provider, err = binder.Bind(request, policyHosts); err != nil {
+			return err
+		}
+	}
+	a.provider = provider
+	a.tornDown.Store(false)
+	a.videosWanted.Store(false)
 	driver, err := newWebDriver(serverURL, policyHosts)
 	if err != nil {
 		return err
@@ -173,20 +232,85 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 		a.sampler = newDeviceSampler(metrics, provider.Name())
 	}
 	a.crash = newCrashWatch(parseEvidenceConfig(config))
+	a.deviceLogs = parseDeviceLogConfig(config, provider.Name())
+	a.evidence = parseDeviceEvidence(config)
+	if a.evidenceShare == nil {
+		a.evidenceShare = protocol.NewDeviceEvidenceShare()
+	}
+	a.evidence.probe, a.evidence.share, a.evidence.handoff = a.secretProbe, a.evidenceShare, a.evidenceHandoff
 	if err := a.openSession(ctx); err != nil {
 		return err
 	}
 	a.measureHubRTT(ctx)
 	a.startSampler()
+	a.startEvidenceLoop()
 	return nil
+}
+
+// completeRecordTimeout bounds asking a device cloud's API about a session
+// that just opened, and completeRecordRetry spaces the asks while the API
+// does not list it yet.
+var (
+	completeRecordTimeout = 5 * time.Second
+	completeRecordRetry   = 500 * time.Millisecond
+)
+
+// completeRecord adds what the device cloud's API knows of the session.
+// Without an answer the record keeps what the session's own capabilities
+// said and, on the device the previous session had, that session's model
+// and OS version, so one device keeps one label.
+func (a *Appium) completeRecord(ctx context.Context, record, previous deviceprovider.SessionRecord) deviceprovider.SessionRecord {
+	completer, ok := a.provider.(deviceprovider.RecordCompleter)
+	a.recordIncomplete = false
+	if !ok {
+		return record
+	}
+	ctx, cancel := context.WithTimeout(ctx, completeRecordTimeout)
+	defer cancel()
+	for {
+		completed, err := completer.CompleteRecord(ctx, record)
+		if err == nil {
+			// Listed, but the app's version can come later.
+			_, names := a.provider.(deviceprovider.AppVersionNamer)
+			a.recordIncomplete = names && completed.AppSource == "" && (a.app.Ref != "" || a.app.ID != "")
+			return completed
+		}
+		if !errors.Is(err, deviceprovider.ErrArtifactNotReady) {
+			a.recordIncomplete = false
+			break
+		}
+		a.recordIncomplete = true
+		timer := time.NewTimer(completeRecordRetry)
+		select {
+		case <-timer.C:
+			continue
+		case <-ctx.Done():
+			timer.Stop()
+		}
+		break
+	}
+	return record.WithDeviceOf(previous)
+}
+
+// allowsShell reports whether the named provider's sessions may be asked
+// for adb shell commands.
+func allowsShell(name string) bool {
+	provider, err := deviceprovider.Lookup(name)
+	return err == nil && deviceprovider.AllowsShell(provider)
 }
 
 // openSession starts the device session the script's capabilities describe.
 func (a *Appium) openSession(ctx context.Context) error {
 	sessionCtx, cancel := context.WithTimeout(ctx, a.sessionTimeout)
 	defer cancel()
+	requested := time.Now()
 	session, capabilities, err := a.driver.newSession(sessionCtx, a.capabilities)
 	if err != nil {
+		if app := deviceprovider.AppRefLabel(a.app.Ref); app != "" {
+			// A reference the cloud or server no longer has is the usual
+			// reason, and its answer may not say which.
+			return fmt.Errorf("start the appium session with app %s: %w", app, err)
+		}
 		return fmt.Errorf("start the appium session: %w", err)
 	}
 	a.session = session
@@ -194,6 +318,9 @@ func (a *Appium) openSession(ctx context.Context) error {
 	a.lost = false
 	a.lostReason = ""
 	a.readIdleWait(ctx)
+	// The new session's device log starts before its log is probed: the
+	// probe's backlog holds the session's first lines.
+	a.beginDeviceLog(requested)
 	if a.provider != nil {
 		previous := a.record
 		a.record = a.provider.Describe(session, capabilities)
@@ -201,16 +328,27 @@ func (a *Appium) openSession(ctx context.Context) error {
 		// provider's metrics API reads the new record.
 		a.probeMetrics(ctx, &a.record)
 		a.resolveOpenedApp(ctx)
+		// The device clock is measured once the metric probe said whether
+		// the server runs shell commands, before the log's backlog is read.
+		a.measureDeviceLogClock(ctx)
 		// Crash detection reads and discards the log's backlog, so crashes
 		// from before the session are not this run's.
 		a.setupCrashWatch(ctx)
+		// Asked last, so a crash while a cloud's API is slow to answer is
+		// still in the log the first step reads.
+		a.record = a.identifyApp(ctx, a.completeRecord(ctx, a.record, previous), previous)
 		if previous.Provider == "" || !a.record.Equal(previous) {
 			a.recordPending = true
 		}
+		a.beginEvidenceSession(ctx)
+		a.nameDeviceLog()
 		return nil
 	}
 	a.resolveOpenedApp(ctx)
+	a.measureDeviceLogClock(ctx)
 	a.setupCrashWatch(ctx)
+	a.beginEvidenceSession(ctx)
+	a.nameDeviceLog()
 	return nil
 }
 
@@ -294,6 +432,12 @@ func configDuration(config map[string]any, key string, fallback time.Duration) t
 
 // Execute runs one step on the device.
 func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
+	// Device artifacts the step finished (a cut segment, its screenshot)
+	// go to the outbox while the session is held; the evidence loop, woken
+	// once it is free, hands them off: never inside this step's time or
+	// the transaction around it.
+	var nudge chan struct{}
+	defer func() { wakeEvidenceLoop(nudge) }()
 	// A sample round in flight finishes first, and a round a tick owed
 	// while an earlier step held the session is taken now; the step's clock
 	// starts after both, so the wait is not part of the step's time.
@@ -301,6 +445,7 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	defer a.busy.Unlock()
 	// Whether a round could read anything follows the step (a lost session).
 	defer a.noteCanSample()
+	defer func() { nudge = a.queueFinished() }()
 	waited += a.takeOwedRound(ctx)
 	// After a crash the app is started again before the step's clock
 	// starts; like the wait, it is left out of the transactions around it.
@@ -308,9 +453,15 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// An unavailable log is probed again before the command, so the backlog
 	// it discards ends before this step's own lines.
 	relaunched += a.reprobeLog(ctx, action)
-	var answeredBefore int64
+	// The recording is cut, and a step that sends a secret withholds the
+	// pixels, before the step's clock starts.
+	relaunched += a.beforeStep(ctx, action)
+	var answeredBefore, deviceAnswersBefore int64
+	var exchangesBefore exchangeState
 	if a.driver != nil {
 		answeredBefore = a.driver.answered.Load()
+		deviceAnswersBefore = a.driver.deviceAnswers.Load()
+		exchangesBefore = a.driver.exchanges.snapshot()
 	}
 	start := time.Now()
 	result := &protocol.Result{
@@ -393,6 +544,17 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			result.DeviceLaunch = requested
 		}
 	}
+	// Where the step's measured time starts: its command went out after the
+	// element lookup and any launch preparation.
+	noteSentOffset(result, timing.sent)
+	// Whether the step's own commands were answered is taken before the
+	// server is asked anything else (here, and by the log read below).
+	answered := a.driver != nil && a.driver.answered.Load() > answeredBefore
+	deviceAnswered := a.driver != nil && a.driver.deviceAnswers.Load() > deviceAnswersBefore
+	if err != nil && a.gotNoAnswer(ctx, result, exchangesBefore, start) {
+		deviceAnswered = false
+		mergeStepEvidence(result, protocol.DeviceStepNoAnswerKey, true)
+	}
 	// A step meant to move to a new screen is a transition once its command
 	// reached the device, whether or not the screen came: a sent command
 	// whose screen never came is a missed transition. A step that failed
@@ -405,9 +567,6 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// Crash detection reads the device log in the gap after the step: its
 	// time is not the step's (Duration is already set) and is left out of
 	// the transactions around it, like the sample wait.
-	// Whether the step's own commands were answered is taken before the
-	// log read, which the server answers too.
-	answered := a.driver != nil && a.driver.answered.Load() > answeredBefore
 	checked := time.Now()
 	var crash crashCheck
 	err, crash = a.checkCrashes(ctx, action, result, err, commandErr, timing.launch)
@@ -443,6 +602,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		// status code the server never meant for the step.
 		result.Success = false
 		result.ErrorMessage = err.Error()
+		if deviceAnswered {
+			mergeStepEvidence(result, protocol.DeviceStepAnsweredKey, true)
+		}
 		if a.lost || isSessionGone(err) {
 			if !a.lost && isAutomationServerGone(err) {
 				// The oldest kept session gives way: the newest is the
@@ -451,6 +613,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 					a.abandoned = a.abandoned[1:]
 				}
 				a.abandoned = append(a.abandoned, a.session)
+				// The server still holds the session: its log is read
+				// once more, for the lines that explain the loss.
+				result.ExcludedTime += a.drainLostSessionLog(ctx)
 			}
 			a.markSessionLost(err)
 			if !strings.HasPrefix(result.ErrorMessage, protocol.SessionLostPrefix) {
@@ -458,10 +623,12 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			}
 			result.LifecycleControl = &protocol.LifecycleControl{EndIteration: true, Failed: true}
 		}
+		result.ExcludedTime += a.afterStep(ctx, action, result)
 		return result, nil
 	}
 	result.Success = true
 	result.StatusCode = 200
+	result.ExcludedTime += a.afterStep(ctx, action, result)
 	return result, nil
 }
 
@@ -640,6 +807,26 @@ func (a *Appium) onElement(ctx context.Context, action *protocol.Action, act fun
 	}
 }
 
+// gotNoAnswer reports that a failed step's last command got no usable
+// answer. When the command was only cut off by a short wait, the server is
+// asked for its status, outside the step's time: one that answers was slow,
+// not lost.
+func (a *Appium) gotNoAnswer(ctx context.Context, result *protocol.Result, before exchangeState, start time.Time) bool {
+	if a.driver == nil {
+		return false
+	}
+	noAnswer, unsure := a.driver.exchanges.noAnswerSince(before, start, hungCommandWait)
+	if !unsure || errors.Is(ctx.Err(), context.Canceled) {
+		return noAnswer
+	}
+	asked := time.Now()
+	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hubProbeTimeout)
+	defer cancel()
+	_ = a.driver.status(probeCtx)
+	result.ExcludedTime += time.Since(asked)
+	return a.driver.exchanges.snapshot().failed
+}
+
 // waitTimeout is how long a step may wait for its element.
 func (a *Appium) waitTimeout(action *protocol.Action) time.Duration {
 	if ms := protocol.ConfigInt(action.Params, "timeout_ms"); ms > 0 {
@@ -676,10 +863,17 @@ func (a *Appium) findUntil(ctx context.Context, action *protocol.Action, deadlin
 func (a *Appium) markSessionLost(cause error) {
 	if !a.lost {
 		a.lostReason = strings.TrimSpace(strings.TrimPrefix(cause.Error(), protocol.SessionLostPrefix))
+		a.noteDeviceLogSessionLost()
 	}
 	a.session = ""
 	a.sessionCapabilities = nil
 	a.lost = true
+	// The recording went with the session.
+	if a.evidence != nil && a.evidence.active != nil {
+		a.evidence.active = nil
+		a.evidence.retryAt = time.Time{}
+		a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedSessionLost)
+	}
 }
 
 // isSessionGone reports a WebDriver error that means the session can take no
@@ -704,29 +898,63 @@ func isAutomationServerGone(err error) bool {
 
 // Teardown closes the session, so a device cloud frees the device.
 func (a *Appium) Teardown(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// The engine took the samples after the virtual user's last step
 	// (FlushDeviceSamples) just before; any taken since are dropped.
 	a.stopSampler()
 	if a.driver == nil {
+		a.outbox.deliverAll()
 		return nil
 	}
+	// The recording is stopped and its last segment pulled while the
+	// session still exists (stop_recording_screen needs it).
+	a.videosWanted.Store(a.recordsAtProvider())
+	a.closeEvidence(ctx)
+	// Only an explicit hard stop or abort of the run counts: a virtual user
+	// shed at a duration end or a scale-down, or a teardown deadline that
+	// ran out, still deletes every session.
+	hardStop := a.evidenceCut || a.runHardStop != nil && a.runHardStop.Err() != nil
+	// The session is deleted next, before anything is handed off, so a
+	// slow archive never holds the device. The deletes share one deadline:
+	// what is left of the caller's, within minTeardownDelete and
+	// maxTeardownDelete, so a hung hub cannot hold the teardown longer.
+	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), teardownDeleteBudget(ctx))
+	defer cancel()
 	session := a.session
 	a.session = ""
 	var errs []error
 	if session != "" {
-		teardownCtx, cancel := context.WithTimeout(ctx, defaultCommandTimeout)
-		err := a.driver.deleteSession(teardownCtx, session)
-		cancel()
+		err := a.driver.deleteSession(deleteCtx, session)
 		if err != nil && !errors.Is(err, context.Canceled) && !isUnknownSession(err) {
 			errs = append(errs, fmt.Errorf("close the appium session: %w", err))
 		}
 	}
-	// A lost session the server would not delete at renewal is asked again.
-	if err := a.deleteAbandoned(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		errs = append(errs, fmt.Errorf("close a lost appium session: %w", err))
+	// A lost session the server would not delete at renewal is asked
+	// again; a hard stop does not wait for that (the hub's own timeout
+	// frees them).
+	if !hardStop {
+		if err := a.deleteAbandoned(deleteCtx); err != nil && !errors.Is(err, context.Canceled) {
+			errs = append(errs, fmt.Errorf("close a lost appium session: %w", err))
+		}
 	}
 	a.abandoned = nil
+	// Only now is the evidence handed off. A device cloud's own video is
+	// ready only some time after the session went: it is left for
+	// CollectDeviceVideos, so waiting holds no teardown.
+	a.finishEvidence()
 	return errors.Join(errs...)
+}
+
+// teardownDeleteBudget is what is left of ctx's deadline, within
+// minTeardownDelete and maxTeardownDelete.
+func teardownDeleteBudget(ctx context.Context) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return maxTeardownDelete
+	}
+	return min(max(time.Until(deadline), minTeardownDelete), maxTeardownDelete)
 }
 
 // deleteAbandoned deletes the lost sessions the server still holds and keeps

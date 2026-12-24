@@ -32,6 +32,8 @@ const (
 	// bucket. Detection judges it as events (detectOutput.events), not
 	// with the robust CUSUM.
 	SeriesDevice = "device"
+	// SeriesDeviceMetric (device.go) is what a device's observer sampled,
+	// judged as any other measure is.
 	// SeriesClient is what the run's own requests observed of a dependency
 	// besides latency, errors and throughput: retries, throttling, response
 	// sizes, connections. Its unit says what it counts.
@@ -192,9 +194,24 @@ type Series struct {
 	// under a transaction for want of a per-key one (the interval-summary
 	// LLM fallback): it does not describe that transaction.
 	RunLevel bool
+	// HubTimeApart says the round trip to the devices' hub is not part of the
+	// series' times: a transaction or action whose device steps are timed to
+	// their settled screen, less that trip.
+	HubTimeApart bool
+	// Between is how far one device's usual value lies from another's of its
+	// kind (one standard deviation), for a baseline series that stands for a
+	// device the baseline did not drive; 0 for every other. A device's place
+	// among its kind is one draw, however often it is measured, so
+	// againstBaseline counts only what lies beyond it.
+	Between float64
 	// Thin marks a percentile most of whose buckets, and wider ones too, hold
 	// too few results for it: what explains it is at most medium.
 	Thin bool
+	// MissingShare is the part of a device metric's samples that were due and
+	// are known to be missing, when it is over
+	// ValidityRules.DeviceSamplesMissing: such a series shows a rise less
+	// surely, and that nothing rose not at all.
+	MissingShare float64
 }
 
 // LevelWidth is the bucket a series has inside one load level.
@@ -249,7 +266,7 @@ func (s Series) role() string {
 			return RoleSymptom
 		}
 	}
-	if s.External() || s.Kind == SeriesBroker || s.eventRule() != "" || strings.HasPrefix(s.ID, NodeDependency+"/") || measures(s) == signatures.KindRateLimit {
+	if s.External() || s.Kind == SeriesBroker || s.Kind == SeriesDeviceMetric || s.eventRule() != "" || strings.HasPrefix(s.ID, NodeDependency+"/") || measures(s) == signatures.KindRateLimit {
 		return RoleCause
 	}
 	return RoleContext
@@ -758,7 +775,7 @@ func seriesRank(s Series) int {
 		return 4
 	case strings.HasPrefix(s.ID, SeriesJointPrefix):
 		return 3
-	case s.External(), s.Kind == SeriesEvent, strings.HasPrefix(s.ID, SeriesBroker+"/"), strings.HasPrefix(s.ID, SeriesGenerator+"/"):
+	case s.External(), s.Kind == SeriesEvent, s.Kind == SeriesDeviceMetric, strings.HasPrefix(s.ID, SeriesBroker+"/"), strings.HasPrefix(s.ID, SeriesGenerator+"/"):
 		return 2
 	case strings.HasPrefix(s.ID, NodeDependency+"/"), s.Kind == SeriesDevice:
 		return 1
@@ -859,7 +876,7 @@ func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly)
 			detail = append(detail, anomaly)
 		case strings.HasPrefix(anomaly.Series, SeriesJointPrefix):
 			joint = append(joint, anomaly)
-		case strings.HasPrefix(anomaly.Series, SeriesDevice+"/"), strings.HasPrefix(anomaly.Series, SeriesEvent+"/"):
+		case deviceEvents(anomaly.Series), strings.HasPrefix(anomaly.Series, SeriesEvent+"/"):
 			device = append(device, anomaly)
 		default:
 			primary = append(primary, anomaly)
@@ -1036,6 +1053,9 @@ type reference struct {
 	// estimated from.
 	spread  float64
 	buckets int
+	// apart is how far from the median a value may lie and say nothing: a
+	// device's place among its kind (Series.Between).
+	apart float64
 }
 
 func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
@@ -1164,7 +1184,11 @@ func (o *detectOutput) score(ref reference, point SeriesPoint) float64 {
 	if ref.noise > 0 && point.Count > 0 {
 		scale = math.Max(scale, o.params.SamplingErrors*ref.noise/math.Sqrt(float64(point.Count)))
 	}
-	return (point.Value - ref.median) / scale
+	away := point.Value - ref.median
+	if ref.apart > 0 {
+		away = math.Copysign(math.Max(math.Abs(away)-ref.apart, 0), away)
+	}
+	return away / scale
 }
 
 func medianSorted(sorted []float64) float64 {
@@ -1536,6 +1560,10 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 		}
 		refs := []reference{o.reference(used, s)}
 		for _, run := range history {
+			if b.Between > 0 {
+				// They hold other devices of its name, or none.
+				break
+			}
 			if r, ok := run.at(s, level, p.LevelTolerance); ok {
 				refs = append(refs, r)
 			}
@@ -1547,6 +1575,7 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 		d.baselineBuckets = len(used)
 		d.line(used)
 		d.ref = usual
+		d.ref.apart = DeviceApartSDs * b.Between
 		if runs > 0 {
 			d.newest = &refs[0].median
 		}

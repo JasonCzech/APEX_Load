@@ -170,7 +170,8 @@ func (o *launchOutcome) countedAs() (mode, from string) {
 
 // launchBundle is the app a launch step launches: params.bundle_id, else the
 // session's app (appium:appPackage on Android, appium:bundleId on iOS, also
-// inside appium:options, or as the server answered them).
+// inside appium:options, or as the server answered them), else
+// config.appium.app.id.
 func (a *Appium) launchBundle(action *protocol.Action) string {
 	if bundle, _ := action.Params["bundle_id"].(string); strings.TrimSpace(bundle) != "" {
 		return strings.TrimSpace(bundle)
@@ -178,21 +179,27 @@ func (a *Appium) launchBundle(action *protocol.Action) string {
 	if bundle := a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId"); bundle != "" {
 		return bundle
 	}
+	if a.app.ID != "" {
+		return a.app.ID
+	}
 	return a.openedApp
 }
 
 // sessionApp is the Android app the session opened with, whose
-// appium:appActivity a launch of it may start: appium:appPackage, else the
-// app an appium:app session installed.
+// appium:appActivity a launch of it may start: appium:appPackage, else
+// config.appium.app.id, else the app an appium:app session installed.
 func (a *Appium) sessionApp() string {
 	if app := a.capabilityString("appium:appPackage", "appPackage"); app != "" {
 		return app
+	}
+	if a.app.ID != "" {
+		return a.app.ID
 	}
 	return a.openedApp
 }
 
 // resolveOpenedApp looks, as a session opens, for the app a session that
-// only installs one (appium:app, no package or bundle id) opened with, for
+// only installs one (appium:app or kobiton:app, nothing names its package or bundle id) opened with, for
 // a script with a launch step: the package the device sampler resolved
 // (a.record.AppPackage), else the app in front just after the session
 // opened (mobile: getCurrentPackage on Android, mobile: activeAppInfo on
@@ -202,13 +209,12 @@ func (a *Appium) sessionApp() string {
 // is looked for again as each later session opens, and once found it is
 // kept for the virtual user's sessions.
 func (a *Appium) resolveOpenedApp(ctx context.Context) {
-	if !a.launchSteps || a.openedApp != "" || a.capabilityString("appium:app", "app") == "" ||
-		a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != "" ||
-		a.autoLaunchOff() {
+	if !a.launchSteps || a.openedApp != "" || a.app.ID != "" || !a.opensInstalledApp() ||
+		a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != "" {
 		return
 	}
 	platform := a.launchPlatform()
-	if platform == "android" && openedAndroidApp(a.record.AppPackage) {
+	if platform == "android" && mayBeTheInstalledApp(a.record.AppPackage) {
 		a.openedApp = strings.TrimSpace(a.record.AppPackage)
 		return
 	}
@@ -217,7 +223,7 @@ func (a *Appium) resolveOpenedApp(ctx context.Context) {
 	switch platform {
 	case "android":
 		var current string
-		if err := a.driver.execute(probeCtx, a.session, "mobile: getCurrentPackage", nil, &current); err == nil && openedAndroidApp(current) {
+		if err := a.driver.execute(probeCtx, a.session, "mobile: getCurrentPackage", nil, &current); err == nil && mayBeTheInstalledApp(current) {
 			a.openedApp = strings.TrimSpace(current)
 		}
 	case "ios":
@@ -228,6 +234,12 @@ func (a *Appium) resolveOpenedApp(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// opensInstalledApp reports a session that installs an app and starts it,
+// so the app in front as it opens is that app.
+func (a *Appium) opensInstalledApp() bool {
+	return a.capabilityString("appium:app", "app", "kobiton:app") != "" && !a.autoLaunchOff()
 }
 
 // androidSystemApps are packages that can be in front as a session opens
@@ -362,7 +374,7 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 	}
 	outcome.bundle = a.launchBundle(action)
 	if outcome.bundle == "" {
-		return fmt.Errorf("%s needs params.bundle_id, or the session's appium:appPackage (Android) or appium:bundleId (iOS); the app the session installed could not be identified", action.Type)
+		return fmt.Errorf("%s needs params.bundle_id, or the session's appium:appPackage (Android) or appium:bundleId (iOS), or config.appium.app.id; the app the session installed could not be identified", action.Type)
 	}
 	if a.launchPlatform() == "android" {
 		if !validAndroidPackage(outcome.bundle) {

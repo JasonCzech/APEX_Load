@@ -51,7 +51,7 @@ var pptxSectionFamilies = map[string]string{}
 func init() {
 	for family, ids := range map[string][]string{
 		"VERDICT":          {"verdict", "official_outcome", "executive_overview", "technical_overview", "baseline_comparison", "risk_summary", "rca", "root_cause", "recommendations", "signoff", "release_trend", reportSectionInsights, reportSectionTargets},
-		"PERFORMANCE":      {"sla_rollup", "sla_detail", reportSectionGoalAttainment, "graphs", "actions", "network_phases", "time_anatomy", "llm_performance", "summary_timeline", "browser", "soap", reportSectionLatencyDistribution, reportSectionPhasesTimeline, reportSectionLoadImpact, reportSectionScalability},
+		"PERFORMANCE":      {"sla_rollup", "sla_detail", reportSectionGoalAttainment, "graphs", "actions", "network_phases", "time_anatomy", "llm_performance", "summary_timeline", "browser", reportSectionDeviceExperience, "soap", reportSectionLatencyDistribution, reportSectionPhasesTimeline, reportSectionLoadImpact, reportSectionScalability},
 		"RELIABILITY":      {"errors", "resources", "telemetry_acceptance", "completeness", "controller_failover", "dashboard_panels", reportSectionInfrastructure},
 		"SETUP & EVIDENCE": {"run_context", "change_attribution", "schema_compatibility", "test_setup", "raw_exports", "generator_manifest", "audit_identity", "authorization", "governance", "provenance", "evidence_tiers", "artifact_integrity", "report_authorship"},
 	} {

@@ -11,7 +11,8 @@ import (
 
 // GraphSchemaVersion is the per-run graph contract. v2 added measured_by edges
 // and names workloads, pods, cluster nodes and services by their own prefixes.
-const GraphSchemaVersion = "apexload.rca_graph.v2"
+// v3 added devices and the runs_on edges to them from the actions they ran.
+const GraphSchemaVersion = "apexload.rca_graph.v3"
 
 // Node kinds.
 const (
@@ -240,10 +241,17 @@ type GraphInput struct {
 	// CallsIncomplete says some calls could not be placed in a transaction.
 	Nested          []GraphNesting
 	CallsIncomplete bool
-	Sources         []GraphSource
-	Entities        []GraphEntity
-	Relations       []GraphRelation
-	Observations    []GraphObservation
+	// Runs are the actions each device ran, and DevicesIncomplete says some
+	// rows of a device could not be placed on one.
+	Runs              []GraphRun
+	DevicesIncomplete bool
+	// SharedDevices are the labels that several sessions reported and nothing
+	// tells apart: what is measured of one may be of several devices.
+	SharedDevices []string
+	Sources       []GraphSource
+	Entities      []GraphEntity
+	Relations     []GraphRelation
+	Observations  []GraphObservation
 	// SharedNames are the infrastructure nodes whose name monitor points gave
 	// in more than one cluster or environment: several things, one node.
 	SharedNames []string
@@ -363,12 +371,14 @@ func nodeKindRank(kind string) int {
 		return 2
 	case NodeGenerator:
 		return 3
-	case NodeMonitorSource:
+	case NodeDevice:
 		return 4
-	case NodeProviderEntity:
+	case NodeMonitorSource:
 		return 5
+	case NodeProviderEntity:
+		return 6
 	}
-	return 6
+	return 7
 }
 
 // entityID resolves a provider entity ID, or one of its aliases, to its node
@@ -460,6 +470,7 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 	}
 
 	b.driveBy(input.Generators)
+	b.runOn(input.Runs)
 
 	// What providers reported.
 	for _, source := range input.Sources {

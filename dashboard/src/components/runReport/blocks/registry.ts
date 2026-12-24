@@ -3,6 +3,7 @@ import { anatomyStackBlock } from './anatomyStack'
 import { browserBlock } from './browser'
 import { browserFindingsBlock } from './browserFindings'
 import { connectionBlock } from './connection'
+import { deviceExperienceBlock } from './deviceExperience'
 import { errorPatternsBlock } from './errorPatterns'
 import { errorsStateBlock } from './errorsState'
 import { exemplarScatterBlock } from './exemplarScatter'
@@ -78,6 +79,7 @@ const BLOCKS = [
   browserFindingsBlock,
   interactionMapBlock,
   journeyRiskBlock,
+  deviceExperienceBlock,
   importedDashboardsBlock,
   iterationReplayBlock,
 ] as unknown as readonly ReportBlock[]

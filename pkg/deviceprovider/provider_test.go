@@ -11,7 +11,7 @@ import (
 )
 
 func TestProviderRegistryRejectsUnknownName(t *testing.T) {
-	if _, err := Lookup("kobiton-ish"); err == nil || !strings.Contains(err.Error(), "generic, local") {
+	if _, err := Lookup("kobiton-ish"); err == nil || !strings.Contains(err.Error(), "browserstack, generic, kobiton, local") {
 		t.Fatalf("err = %v", err)
 	}
 	for name, want := range map[string]string{"": Generic, " Local ": Local, "GENERIC": Generic, "\t\flocal\r\n": Local, " \n ": Generic} {
@@ -176,7 +176,7 @@ func TestDescribeTagsDeviceByUDID(t *testing.T) {
 			}
 		}
 		// The tag survives the trip through evidence.
-		if back, ok := RecordFromEvidence(map[string]any(record.Evidence())); !ok || back.DeviceLabel != record.DeviceLabel || !back.Equal(record) {
+		if back, ok := RecordFromEvidence(record.Evidence()); !ok || back.DeviceLabel != record.DeviceLabel || !back.Equal(record) {
 			t.Fatalf("from evidence = %#v, %v; want %#v", back, ok, record)
 		}
 	}
@@ -240,7 +240,7 @@ func TestDeviceLabelCutKeepsTheTag(t *testing.T) {
 	if !strings.HasSuffix(long.DeviceLabel, "… · "+tagOf("R5CT1234ABC")) || utf8.RuneCountInString(long.DeviceLabel) > maxLabelRunes {
 		t.Fatalf("long label = %q (%d runes)", long.DeviceLabel, utf8.RuneCountInString(long.DeviceLabel))
 	}
-	if back, ok := RecordFromEvidence(map[string]any(long.Evidence())); !ok || back.DeviceLabel != long.DeviceLabel {
+	if back, ok := RecordFromEvidence(long.Evidence()); !ok || back.DeviceLabel != long.DeviceLabel {
 		t.Fatalf("from evidence = %#v, %v", back, ok)
 	}
 }

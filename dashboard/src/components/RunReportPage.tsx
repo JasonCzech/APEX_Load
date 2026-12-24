@@ -30,7 +30,7 @@ import { useRunProjectCanManageTests } from './runReport/useRunProjectAccess'
 import type { BlockContext, CardBlockId } from './runReport/blocks/types'
 import type { CardFrame } from './runReport/blocks/cardFrame'
 import { CARD_LABELS } from './runReport/blocks/cardLabels'
-import { anatomyStackReportAvailable, browserMetricsAvailable, connectionReportAvailable, llmReportAvailable, loadImpactHistoryAvailable, networkPhasesReportAvailable, resourcePeaksReportAvailable, runShapeHistoryAvailable, targetsReportAvailable } from './runReport/blocks/availability'
+import { anatomyStackReportAvailable, browserMetricsAvailable, connectionReportAvailable, deviceExperienceReportAvailable, llmReportAvailable, loadImpactHistoryAvailable, networkPhasesReportAvailable, resourcePeaksReportAvailable, runShapeHistoryAvailable, targetsReportAvailable } from './runReport/blocks/availability'
 import LoadingState from './ux/LoadingState'
 import LazyLoadBoundary from './LazyLoadBoundary'
 
@@ -101,6 +101,7 @@ import { resolveLatencyDistributionItemSlaMs, resolveLatencyDistributionScopeSla
 import ExemplarScatter from './runReport/charts/ExemplarScatter'
 import { scoreboardGroups } from './runReport/charts/scoreboardGroupsModel'
 import { timelineGraphsDefaultIn } from './runReport/timelineGraphModel'
+import { runHasDeviceArea } from './deviceExperience/deviceLaneModel'
 import { errorsState, noErrorsSentence } from './runReport/errorsModel'
 import { monitorEvidenceCount, observingEvidenceTiers, systemUnderTestState } from './runReport/infrastructureModel'
 import { defaultScriptTransaction } from './runReport/defaultTransactionModel'
@@ -151,6 +152,9 @@ import './RunReportPage.css'
 // Opened on request only: the report builder (with its capture stage and the
 // commentary editor, EX6.2) stays out of the page chunk.
 const ReportBuilder = lazy(() => import('./ReportBuilder'))
+// The Device area (MP4.2) loads with its first visit: lanes, step panel and
+// player stay out of the page chunk.
+const DeviceExperienceArea = lazy(() => import('./deviceExperience/DeviceExperienceArea'))
 
 // A section's area is its id capitalized (time → Time).
 type ReportArea = LensArea
@@ -211,6 +215,10 @@ function runHasBrowserArea(test: TestSummary, report: RunArchiveReport | null): 
   return Boolean(test.groups?.some(group => group.protocol === 'browser') || report?.browser_documents || report?.browser_document_evidence !== undefined || report?.overview?.browser
     || report?.manifest?.provenance?.policy_pins?.some(pin => pin.kind === 'browser_policy'))
 }
+
+// runHasDeviceArea (deviceLaneModel): the Device area appears for a report
+// with a device session, and for a run with an Appium group (its empty lane
+// says why no session started).
 
 function archiveReadyTest(test: TestSummary | null, status: string): TestSummary | null {
   if (!test || !isCompletedTestStatus(status)) return null
@@ -1619,12 +1627,13 @@ export default function RunReportPage({
 
   const browserDecided = Boolean(archiveModel.archiveReport || archiveModel.archiveError || (test && !test.archive))
   const browserAvailable = test ? runHasBrowserArea(test, archiveModel.archiveReport) : false
+  const deviceAvailable = runHasDeviceArea(test, archiveModel.archiveReport)
   useEffect(() => {
-    if (area === 'Browser' && browserDecided && !browserAvailable) {
+    if ((area === 'Browser' && browserDecided && !browserAvailable) || (area === 'Device' && browserDecided && !deviceAvailable)) {
       setAreaState('Verdict')
       setActiveHelpTopicId(null)
     }
-  }, [area, browserDecided, browserAvailable])
+  }, [area, browserDecided, browserAvailable, deviceAvailable])
 
   // The audience opens or collapses the section's cards; it never hides them.
   useReportLensExpansion(areaPanel, lensCardState(activeLens, area), `${testId}:${activeLens}:${area}:${setupSubView}`)
@@ -1864,11 +1873,14 @@ export default function RunReportPage({
   } : undefined
 
   const hasBrowserEvidence = runHasBrowserArea(test, report)
+  const hasDeviceArea = runHasDeviceArea(test, report)
   const hasArchive = Boolean(test.archive)
   // Baseline comparison is reached from the Compare bar: no tab until a baseline is chosen.
   const hasBaseline = Boolean(compareId || initialComparisonId)
-  const areas = (['Verdict', 'Performance', 'Time', 'Errors', 'Infrastructure', 'Browser', 'Comparison', 'Setup'] as const).filter(
-    name => name === 'Browser' ? hasBrowserEvidence || (area === 'Browser' && !browserDecided) : name !== 'Comparison' || hasBaseline || area === 'Comparison',
+  const areas = (['Verdict', 'Performance', 'Time', 'Errors', 'Infrastructure', 'Browser', 'Device', 'Comparison', 'Setup'] as const).filter(
+    name => name === 'Browser' ? hasBrowserEvidence || (area === 'Browser' && !browserDecided)
+      : name === 'Device' ? hasDeviceArea || (area === 'Device' && !browserDecided)
+        : name !== 'Comparison' || hasBaseline || area === 'Comparison',
   )
   const compareIds = compareId.split(',').filter(id => id.trim())
   // Errors spans every population: the badge shows the largest population's
@@ -2015,6 +2027,8 @@ export default function RunReportPage({
     'card.soap_breakdown': !soapRecorded,
     'card.infrastructure_timeline': timelineHistory.length === 0,
     'card.llm': !llmReportAvailable(report),
+    // A run with a device session, opened or not (MP7.1).
+    'card.device_experience': !deviceExperienceReportAvailable(report),
     // Hidden on the page without them (RunExecutionDetails, BrowserIntelligenceView); the generators' card needs a fact to report.
     'card.targets': !targetsReportAvailable(report),
     'card.browser': !browserMetricsAvailable(report),
@@ -2101,6 +2115,8 @@ export default function RunReportPage({
     Errors: errorsSection === 'none' ? ['card.errors_state'] : ['card.errors_timeline', 'card.error_patterns', 'card.soap_breakdown'],
     Infrastructure: ['card.resource_peaks', 'card.infrastructure_timeline', 'card.system_under_test', 'card.imported_dashboards'],
     Browser: ['card.browser', 'card.browser_findings', 'card.interaction_map', 'card.journey_risk'],
+    // The Device area keeps its lanes; its report card is the device experience section's.
+    Device: ['card.device_experience'],
     Setup: setupSubView === 'runtime' ? ['card.planned_observed_load', 'card.targets', 'card.setup'] : [],
   }
   const liveReportBlocks = () => report
@@ -3077,6 +3093,33 @@ export default function RunReportPage({
               />
             )}
             {!hasArchive && area === 'Browser' && <p>Browser intelligence reads the run&apos;s archive. Check archive availability above.</p>}
+
+            {area === 'Device' && hasArchive && report && (
+              <LazyLoadBoundary title="The Device area could not be loaded.">
+                <Suspense fallback={<LoadingState what="device lanes" />}>
+                  <DeviceExperienceArea
+                    key={testId}
+                    testId={testId}
+                    test={test}
+                    report={report}
+                    history={timelineHistory}
+                    annotations={timelineAnnotations}
+                    loading={archiveSummariesLoading || archiveResourcesLoading}
+                    error={archiveSummaryError || archiveResourceError}
+                    viewState={viewState}
+                    onViewStateChange={changeViewState}
+                    timeAxis={timeFormat}
+                    onTimeAxisChange={setTimeFormat}
+                  />
+                </Suspense>
+              </LazyLoadBoundary>
+            )}
+            {area === 'Device' && hasArchive && !report && (
+              <p className="run-report-muted" role="note">
+                {archiveModel.archiveLoading ? 'Loading archived results…' : 'Device lanes read the run’s archived report, which is not available. Check archive availability above.'}
+              </p>
+            )}
+            {!hasArchive && area === 'Device' && <p>Device lanes read the run&apos;s archive. Check archive availability above.</p>}
 
             {area === 'Setup' && (
               <>

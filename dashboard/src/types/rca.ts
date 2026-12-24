@@ -105,6 +105,19 @@ export interface RcaTarget {
   severity?: string
   // ambiguous: the target is of one group, the series of every group.
   ambiguous?: boolean
+  // threshold_ms is the time a transaction_sla allows each sample (threshold is
+  // the share that must keep it); the sources say who set each.
+  threshold_ms?: number
+  threshold_source?: 'authored' | 'builtin' | string
+  required_met_pct_source?: 'authored' | 'builtin' | string
+  // transitions_only: only steps that led to one new screen were judged.
+  transitions_only?: boolean
+  // device_label is the mobile device a device SLA judged.
+  device_label?: string
+  // devices missed a transaction_sla most; missed_elsewhere counts the misses
+  // of any other, or of no known device.
+  devices?: { label: string; judged: number; missed: number }[]
+  missed_elsewhere?: number
 }
 
 // A breached target no change explains.
@@ -404,7 +417,7 @@ export interface RcaValidityWindow {
   start: string
   end: string
   verdict: RcaValidityVerdict
-  findings?: { rule: string; generator?: string; value: number; threshold: number }[]
+  findings?: { rule: string; generator?: string; host?: string; devices?: string[]; value: number; threshold: number }[]
 }
 
 export interface RcaValidity {
@@ -613,6 +626,8 @@ export interface RcaRunChange {
   before?: string
   after?: string
   uncertain?: boolean
+  // context says it cannot be behind a difference, and is listed only.
+  context?: boolean
   evidence: RcaEvidenceRef[]
 }
 
@@ -700,6 +715,47 @@ export interface RcaAnalysisResponse {
   // archive_changed says the run's archive changed after the analysis read
   // it; evidence archived since is not in the analysis.
   archive_changed?: boolean
+  // device_excerpts are what mobile devices logged around the onsets (editors
+  // only), and device_media the video and screenshots of that time, whose
+  // files expire before the analysis.
+  device_excerpts?: RcaDeviceExcerpt[]
+  device_media?: RcaDeviceMedia[]
+  device_media_expired?: boolean
+  device_media_expires_at?: string
+  device_evidence_restricted?: boolean
+}
+
+// RcaDeviceMoment is a device session and the anomaly it is shown for.
+export interface RcaDeviceMoment {
+  device: string
+  group?: string
+  vuser_id: number
+  session_key: string
+  recording: string
+  anomaly_id: string
+}
+
+export interface RcaDeviceExcerpt extends RcaDeviceMoment {
+  log: string
+  from: string
+  to: string
+  clock_error_ms: number
+  lines: Array<{ line: number; at?: string; level?: string; text: string; app?: boolean; crash?: boolean; marker?: boolean }>
+  omitted_lines?: number
+  // incomplete says that the log does not hold every line of this time.
+  incomplete?: boolean
+  digest: string
+}
+
+export interface RcaDeviceMedia extends RcaDeviceMoment {
+  kind: string
+  artifact: string
+  at: string
+  offset_ms?: number
+  step?: number
+  action?: string
+  approximate?: boolean
+  offset_error_ms?: number
 }
 
 // RcaCritique is a review of an analysis that passed the narration check,

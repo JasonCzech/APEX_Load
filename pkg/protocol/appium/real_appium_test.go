@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"math"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -299,6 +301,144 @@ func TestRealAppiumSamplerReturnsMemoryAndBattery(t *testing.T) {
 	}
 }
 
+// TestRealAppiumRecordsVideo records a short session on a real server in
+// segments of a few seconds and checks each is an MP4 and the step index
+// of each moves forward.
+func TestRealAppiumRecordsVideo(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_evidence_video"] = true
+	device := &Appium{}
+	bindCollector(t, device, nil)
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	// Segments of 4 s, below the 10 s a config may ask for
+	// (MinVideoSegment), so a short run cuts several. The evidence loop
+	// already runs and reads the recording's state under the session
+	// lock, so the test does too.
+	device.busy.Lock()
+	recording := device.evidence.active != nil
+	device.evidence.segment = 4 * time.Second
+	device.busy.Unlock()
+	if !recording {
+		t.Fatal("the recording did not start")
+	}
+	// Steps that do not depend on the screen they start from, so every
+	// cycle runs alike and the device ends with Settings in front.
+	steps := []protocol.Action{
+		{Name: "Evidence", Type: "appium_screenshot"},
+		{Name: "App state", Type: "appium_execute", Params: map[string]any{"script": "mobile: queryAppState", "args": map[string]any{"appId": realAndroidSettingsPackage}}},
+		{Name: "Leave", Type: "appium_terminate_app", Params: map[string]any{"bundle_id": realAndroidSettingsPackage}},
+		{Name: "Relaunch", Type: "appium_activate_app", Params: map[string]any{"bundle_id": realAndroidSettingsPackage}},
+	}
+	started := time.Now()
+	for i := 0; time.Since(started) < 11*time.Second; i++ {
+		realStep(t, device, steps[i%len(steps)])
+		time.Sleep(700 * time.Millisecond)
+	}
+	artifacts := takeArtifacts(t, device)
+	for _, artifact := range artifacts {
+		if artifact.OmittedReason != "" {
+			t.Fatalf("a %s was omitted: %s", artifact.Kind, artifact.OmittedReason)
+		}
+	}
+	videos := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)
+	if len(videos) < 2 {
+		t.Fatalf("%d segments, want at least 2", len(videos))
+	}
+	for i, video := range videos {
+		head := make([]byte, 12)
+		file, err := os.Open(video.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadFull(file, head)
+		_ = file.Close()
+		if err != nil || !protocol.LooksLikeMP4(head) {
+			t.Fatalf("segment %d does not start with an ftyp box: % x", i, head)
+		}
+		length := video.EndedAt.Sub(video.StartedAt)
+		// 1 Mbps at most, with room for the container; a static screen
+		// encodes far smaller, but never to nothing.
+		if video.Bytes < 4<<10 || video.Bytes > int64(length.Seconds()*1.5e6/8)+(1<<20) {
+			t.Fatalf("segment %d is %d bytes for %s", i, video.Bytes, length)
+		}
+		for j := 1; j < len(video.Index); j++ {
+			if video.Index[j].OffsetMs <= video.Index[j-1].OffsetMs || video.Index[j].Step <= video.Index[j-1].Step {
+				t.Fatalf("segment %d index does not move forward: %+v", i, video.Index)
+			}
+		}
+		if len(video.Index) == 0 && i < len(videos)-1 {
+			t.Fatalf("segment %d indexes no step", i)
+		}
+		t.Logf("segment %d: %d bytes, %s, %d steps indexed, offsets %v, brand %q", i+1, video.Bytes, length.Round(time.Millisecond), len(video.Index), indexOffsets(video.Index), string(head[8:12]))
+	}
+	shots := keptArtifacts(artifacts, protocol.ArtifactDeviceScreenshot)
+	if len(shots) == 0 {
+		t.Fatal("no screenshot artifact")
+	}
+	t.Logf("%d screenshots, first %d bytes", len(shots), shots[0].Bytes)
+}
+
+// A long think time between steps loses no video: the evidence loop cuts
+// the 10 s segments during a 40 s idle gap (the recorder would stop by
+// itself at 180 s) and hands each off as it is cut.
+func TestRealAppiumRecordsVideoAcrossIdleGap(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_evidence_video"] = true
+	config["appium_evidence_video_segment_seconds"] = float64(10)
+	device := &Appium{}
+	c := bindCollector(t, device, nil)
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	step := protocol.Action{Name: "App state", Type: "appium_execute", Params: map[string]any{"script": "mobile: queryAppState", "args": map[string]any{"appId": realAndroidSettingsPackage}}}
+	realStep(t, device, step)
+	gapStart := time.Now()
+	time.Sleep(40 * time.Second)
+	gapEnd := time.Now()
+	handedDuringGap := len(keptArtifacts(c.artifactsSoFar(), protocol.ArtifactDeviceVideo))
+	realStep(t, device, step)
+	artifacts := takeArtifacts(t, device)
+	for _, artifact := range artifacts {
+		if artifact.OmittedReason != "" {
+			t.Fatalf("a %s was omitted: %s", artifact.Kind, artifact.OmittedReason)
+		}
+	}
+	videos := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)
+	cutInGap := 0
+	for i, video := range videos {
+		head := make([]byte, 12)
+		file, err := os.Open(video.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadFull(file, head)
+		_ = file.Close()
+		if err != nil || !protocol.LooksLikeMP4(head) {
+			t.Fatalf("segment %d does not start with an ftyp box: % x", i, head)
+		}
+		if video.EndedAt.After(gapStart) && video.EndedAt.Before(gapEnd) {
+			cutInGap++
+		}
+		length := video.EndedAt.Sub(video.StartedAt)
+		t.Logf("segment %d: %d bytes, %s, ended %s into the gap, %d steps indexed (error bound %d ms)", i+1, video.Bytes, length.Round(time.Millisecond), video.EndedAt.Sub(gapStart).Round(time.Millisecond), len(video.Index), video.IndexErrorMs)
+	}
+	if cutInGap < 3 || handedDuringGap < 3 {
+		t.Fatalf("%d segments cut and %d handed off during the 40 s gap, want 3 or more", cutInGap, handedDuringGap)
+	}
+}
+
+func indexOffsets(index []protocol.DeviceVideoIndexEntry) []int64 {
+	out := make([]int64, len(index))
+	for i, entry := range index {
+		out[i] = entry.OffsetMs
+	}
+	return out
+}
+
 // TestRealAppiumMeminfoByPid reads the app's memory through the pid
 // fallback on a real device (needs the local provider's shell feature) and
 // compares it with getPerformanceData memoryinfo when that still answers.
@@ -390,5 +530,129 @@ func TestRealAppiumSamplerKeepsUpWithBackToBackSteps(t *testing.T) {
 	t.Logf("%d rounds after the probe in %s; steps waited %.0f ms in all; %d ticks skipped", rounds, time.Since(started).Round(time.Millisecond), waited, skipped)
 	if rounds < 6 {
 		t.Fatalf("only %d sample rounds in %s of back-to-back steps at a 2 s interval", rounds, time.Since(started).Round(time.Millisecond))
+	}
+}
+
+// TestRealAppiumKeepsDeviceLogAcrossForcedCrash keeps the whole device log
+// of a session in which the app is crashed (`am crash` through mobile:
+// shell, which needs Appium started with
+// --allow-insecure=uiautomator2:adb_shell): the log holds the crash's
+// lines, the device clock offset was measured, and the crash line placed
+// with it falls within the test's own time on the generator clock.
+func TestRealAppiumKeepsDeviceLogAcrossForcedCrash(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_evidence_device_log"] = true
+	// The local provider reads the device time with date +%s.%N through
+	// mobile: shell (the server runs with adb_shell for the crash anyway).
+	config["appium_provider"] = "local"
+	started := time.Now()
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	shell := func(name, command string, args ...any) protocol.Action {
+		return protocol.Action{Name: name, Type: "appium_execute", Params: map[string]any{"script": "mobile: shell", "args": map[string]any{"command": command, "args": args}}}
+	}
+	for _, step := range []protocol.Action{
+		{Name: "Shot", Type: "appium_screenshot"},
+		shell("Crash", "am", "crash", realAndroidSettingsPackage),
+		shell("Pause", "sleep", "2"),
+		{Name: "Shot", Type: "appium_screenshot"},
+	} {
+		result, err := device.Execute(context.Background(), &step)
+		if err != nil {
+			t.Fatalf("%s: %v", step.Name, err)
+		}
+		t.Logf("%-6s success=%v %s", step.Name, result.Success, result.ErrorMessage)
+	}
+	device.FlushDeviceSamples()
+	ended := time.Now()
+	logs := device.TakeDeviceLogArtifacts()
+	if len(logs) != 1 {
+		t.Fatalf("%d logs", len(logs))
+	}
+	log := logs[0]
+	lines := deviceLogLines(log)
+	t.Logf("%d lines (%d left out)", len(lines), log.OmittedLines)
+	if clock := log.Clock; clock.Known() {
+		t.Logf("clock: offset %dms ± %dms (round trip %dms, source %s, device UTC%+d min, measured %s)", *clock.OffsetMs, clock.ErrorMs, clock.RoundTripMs, clock.Source, *clock.DeviceUTCOffsetMinutes, clock.MeasuredAt.Format(time.RFC3339Nano))
+	} else {
+		t.Logf("clock unavailable: %s", clock.Unavailable)
+	}
+	if !log.Clock.Known() || log.Clock.ErrorMs > 2000 {
+		t.Fatalf("clock not measured: %+v", log.Clock)
+	}
+	crash := slices.IndexFunc(lines, func(line string) bool {
+		return strings.Contains(line, "AndroidRuntime") && strings.Contains(line, "FATAL EXCEPTION")
+	})
+	if crash < 0 {
+		t.Fatal("the log holds no fatal exception")
+	}
+	instant, ok := log.Clock.DeviceInstant(protocol.ParseDeviceLogLine(lines[crash], log.Platform))
+	if !ok {
+		t.Fatalf("the crash line %q was not placed", lines[crash])
+	}
+	at := log.Clock.GeneratorTime(instant)
+	slack := time.Duration(log.Clock.ErrorMs)*time.Millisecond + time.Second
+	if at.Before(started.Add(-slack)) || at.After(ended.Add(slack)) {
+		t.Fatalf("the crash line is placed at %s, outside the test's %s..%s", at, started, ended)
+	}
+}
+
+// The local provider reads the build of the app the session opened from the
+// device itself, whatever the script declares.
+func TestRealAppiumReadsTheAppBuild(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_provider"] = "local"
+	config["appium_app"] = map[string]any{"id": realAndroidSettingsPackage, "version": "declared"}
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	record := device.SessionRecord()
+	t.Logf("%s %s (%s) from %s", record.AppID, record.AppVersion, record.AppBuild, record.AppSource)
+	if record.AppID != realAndroidSettingsPackage || record.AppSource != deviceprovider.AppSourceDevice || record.AppVersion == "" || record.AppBuild == "" {
+		t.Fatalf("app %q %q (%q) from %q; the device source needs --allow-insecure=uiautomator2:adb_shell", record.AppID, record.AppVersion, record.AppBuild, record.AppSource)
+	}
+}
+
+// config.appium.app.ref installs the package file the Appium server reads,
+// and the session's build is the installed one. APEXLOAD_APPIUM_APP_PATH
+// names an .apk on the server's host, APEXLOAD_APPIUM_APP_ID its package and
+// APEXLOAD_APPIUM_APP_ACTIVITY, optional, its first activity.
+func TestRealAppiumInstallsTheAppByRef(t *testing.T) {
+	path, id := os.Getenv("APEXLOAD_APPIUM_APP_PATH"), os.Getenv("APEXLOAD_APPIUM_APP_ID")
+	if path == "" || id == "" {
+		t.Skip("set APEXLOAD_APPIUM_APP_PATH and APEXLOAD_APPIUM_APP_ID to install an app")
+	}
+	config := realAppiumConfig(t)
+	capabilities := map[string]any{"appium:enforceAppInstall": true, "appium:noSign": true}
+	for key, value := range config["appium_capabilities"].(map[string]any) {
+		if key != "appium:appPackage" && key != "appium:appActivity" {
+			capabilities[key] = value
+		}
+	}
+	if activity := os.Getenv("APEXLOAD_APPIUM_APP_ACTIVITY"); activity != "" {
+		// Without them the server reads the package with the Android build tools.
+		capabilities["appium:appPackage"], capabilities["appium:appActivity"] = id, activity
+	}
+	config["appium_capabilities"] = capabilities
+	config["appium_provider"] = "local"
+	config["appium_app"] = map[string]any{"ref": path, "id": id}
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	record := device.SessionRecord()
+	t.Logf("%s %s (%s) from %s", record.AppID, record.AppVersion, record.AppBuild, record.AppSource)
+	installed, err := device.shell(context.Background(), "pm", "path", id)
+	if err != nil || !strings.Contains(installed, "/data/app/") {
+		t.Fatalf("the app was not installed: %q %v", installed, err)
+	}
+	if record.AppID != id || record.AppSource != deviceprovider.AppSourceDevice || record.AppVersion == "" {
+		t.Fatalf("app %q %q from %q", record.AppID, record.AppVersion, record.AppSource)
 	}
 }

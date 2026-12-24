@@ -6237,6 +6237,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/scripts/import/{id}/device-app/upload",
+      "operationId": "handleUploadDeviceApp",
+      "summary": "Upload Device App",
+      "category": "Script Authoring",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/scripts/import/{id}/java-classpath/upload",
       "operationId": "handleUploadJavaClasspathJar",
       "summary": "Upload Java Classpath Jar",
@@ -7750,6 +7760,46 @@
       "path": "/api/v1/tests/{id}/archive/comparison",
       "operationId": "handleGetRunArchiveComparison",
       "summary": "Get Run Archive Comparison",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/device/artifacts/{artifact}",
+      "operationId": "handleDownloadRunArchiveDeviceArtifact",
+      "summary": "Download Run Archive Device Artifact",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/device/sessions",
+      "operationId": "handleListRunArchiveDeviceSessions",
+      "summary": "List Run Archive Device Sessions",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/device/sessions/{session}/log",
+      "operationId": "handleGetRunArchiveDeviceSessionLog",
+      "summary": "Get Run Archive Device Session Log",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/device/sessions/{session}/steps",
+      "operationId": "handleGetRunArchiveDeviceSessionSteps",
+      "summary": "Get Run Archive Device Session Steps",
       "category": "Test Execution",
       "public": false,
       "authenticated": true,

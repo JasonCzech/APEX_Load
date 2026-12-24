@@ -411,7 +411,7 @@ func TestRCAJudgesActionsBesideAutomaticIterationTransactions(t *testing.T) {
 	manifest, _ := loadRunArchiveManifestFromRecord(record)
 	read := func(manifest *RunArchiveManifest) (map[string]bool, string) {
 		t.Helper()
-		reader, _, detail, limitations, err := readTransactionSeries(context.Background(), record, manifest, rca.NewBudgeter(rca.DefaultBudget, nil, nil), -1, rca.MaxSeriesPoints, nil)
+		reader, _, detail, limitations, err := readTransactionSeries(context.Background(), record, manifest, rca.NewBudgeter(rca.DefaultBudget, nil, nil), -1, rca.MaxSeriesPoints, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -34,13 +34,15 @@ type rcaRowCollectors struct {
 	protocols    *protocolCollector
 	instances    *instanceCollector
 	names        *targetNames
+	devices      *deviceCollector
+	validity     *deviceValidityCollector
 }
 
 // newRCARowCollectors reads a run whose load levels, those detection judges,
 // its arrival model decides.
 func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string) *rcaRowCollectors {
 	c := &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries),
-		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries), percentiles: newPercentileCollector(manifest, summaries), instances: newInstanceCollector(manifest, summaries), names: newTargetNames()}
+		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries), percentiles: newPercentileCollector(manifest, summaries), instances: newInstanceCollector(manifest, summaries), names: newTargetNames(), devices: newDeviceCollector(manifest, summaries), validity: newDeviceValidityCollector(manifest, summaries)}
 	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)
 	c.dependencies.rows.levels, c.errors.rows.levels, c.messaging.rows.levels = levels, levels, levels
 	c.percentiles.rows.levels, c.instances.rows.levels = levels, levels
@@ -49,6 +51,12 @@ func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSumma
 }
 
 func (c *rcaRowCollectors) add(tx *TransactionEvent) {
+	c.validity.add(tx)
+	c.devices.add(tx)
+	if deviceSessionFailure(tx) {
+		// A session that did not open is the device hub's failure.
+		return
+	}
 	c.dependencies.add(tx)
 	c.steps.add(tx)
 	c.errors.add(tx)
@@ -68,6 +76,7 @@ func (c *rcaRowCollectors) compareWith(baseline *rcaRowCollectors) {
 	c.percentiles.peer, baseline.percentiles.peer = baseline.percentiles, c.percentiles
 	c.protocols.peer, baseline.protocols.peer = baseline.protocols, c.protocols
 	c.instances.peer, baseline.instances.peer = baseline.instances, c.instances
+	c.devices.peer, baseline.devices.peer, baseline.devices.baseline = baseline.devices, c.devices, true
 }
 
 type stepKey struct{ transaction, action string }

@@ -487,7 +487,8 @@ func (s *Server) handleReplayRequestContext(requestCtx context.Context, w http.R
 	if requestCtx == nil {
 		requestCtx = context.Background()
 	}
-	requestCtx, cancelRequest := context.WithTimeout(requestCtx, classicReplayRequestTimeout)
+	clientCtx := requestCtx
+	requestCtx, cancelRequest := context.WithTimeout(clientCtx, classicReplayRequestTimeout)
 	defer cancelRequest()
 	if err := requestCtx.Err(); err != nil {
 		writeError(w, http.StatusRequestTimeout, "classic replay request was canceled")
@@ -543,6 +544,21 @@ func (s *Server) handleReplayRequestContext(requestCtx context.Context, w http.R
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if _, uploads := deviceAppFile(script); uploads {
+		if err := replayReviewGateError(script); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if script, err = deviceAppForRequest(clientCtx, w, script, secretResolver); err != nil {
+			writeDeviceAppUploadError(w, err)
+			return
+		}
+		// The replay's own time starts now.
+		cancelRequest()
+		requestCtx, cancelRequest = context.WithTimeout(clientCtx, classicReplayRequestTimeout)
+		defer cancelRequest()
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(classicReplayRequestTimeout + classicReplayErrorWriteGrace))
 	}
 	executionCtx, releaseExecutionCtx := s.runner.executionOperationContext(requestCtx)
 	defer releaseExecutionCtx()

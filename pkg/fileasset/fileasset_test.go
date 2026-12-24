@@ -1,6 +1,7 @@
 package fileasset
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -95,6 +96,50 @@ func TestValidatePathForProjectFencesProjectRoots(t *testing.T) {
 	}
 	if _, err := ValidatePathForProject(path, ""); err == nil || !strings.Contains(err.Error(), "project_id is required") {
 		t.Fatalf("empty project error = %v, want required rejection", err)
+	}
+}
+
+// A mobile app may be larger than MaxBytes, but keeps the project fence and
+// the limit its caller names.
+func TestOpenProjectStorageRefLimited(t *testing.T) {
+	root := t.TempDir()
+	if err := RegisterProjectRoot(root); err != nil {
+		t.Fatal(err)
+	}
+	projectDir, err := ProjectAssetDir(root, "project-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(projectDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(projectDir, "shop.apk")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sparse: one byte past what an ordinary asset may hold.
+	if err := errors.Join(file.Truncate(MaxBytes+1), file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, ref, project string
+		limit              int64
+		want               string
+	}{
+		{"owner", "file://" + path, "project-a", MaxAppBytes, ""},
+		{"another project", "file://" + path, "project-b", MaxAppBytes, "does not belong"},
+		{"past the caller's limit", "file://" + path, "project-a", MaxBytes, "byte limit"},
+		{"gone", "file://" + path + ".old", "project-a", MaxAppBytes, "no such file"},
+		{"not a file reference", "https://example.test/shop.apk", "project-a", MaxAppBytes, "unsupported storage_ref scheme"},
+	} {
+		source, err := OpenProjectStorageRefLimited(tc.ref, tc.project, tc.limit)
+		if source != nil {
+			source.Close()
+		}
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
 	}
 }
 

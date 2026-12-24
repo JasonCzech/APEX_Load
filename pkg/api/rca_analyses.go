@@ -106,9 +106,23 @@ const (
 // archive.16: a metric names the one that measures its limit (a pool's size, a
 // container's memory limit), so its level is judged against that. An
 // automatic analysis chooses its baseline and the runs of a rolling one, and
-// how the run was set up is compared with the baseline's. Each transaction
+// how the run was set up, the mobile app builds its devices ran included, is
+// compared with the baseline's. Each transaction
 // instance is joined with its requests, for what its time went to, and gives
 // its mean time in each phase as detail.
+// archive.17: what a run's mobile devices sampled of the app's CPU share, memory
+// and frames and of the battery's temperature becomes a series per device, and
+// the rows say which actions each device ran. How long its launches took and its
+// steps until their screen showed are symptoms, and the time to reach the
+// devices through their hub a cause. A device's launch and screen times are
+// compared with those of the baseline's devices of its model and major system
+// version when the baseline did not drive it, and other models, another app
+// build or other network conditions are changes since the baseline. The rows of device sessions that did not
+// open are events of the hub, not symptoms, and validity reads which VUsers had
+// no device and how many samples are missing. What the devices logged, filmed and
+// photographed around the symptoms is kept beside the assessment, which does not
+// rest on it. A device SLA is matched with the device's series, and a
+// response-time target says who set it and which devices missed it most.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -208,7 +222,8 @@ type rcaAnalysisPayload struct {
 	// Excerpts are the series windows the assessment's evidence references
 	// name, frozen with it.
 	Excerpts []RCAEvidenceExcerpt `json:"excerpts,omitempty"`
-	Error    string               `json:"error,omitempty"`
+	rcaDeviceEvidence
+	Error string `json:"error,omitempty"`
 	// ArchiveManifest is the digest of the whole archive manifest when the
 	// inputs were frozen. Inputs.Archive covers only what the analysis reads,
 	// so an unchanged manifest digest says the archive is unchanged without
@@ -256,6 +271,19 @@ type RCAAnalysisResponse struct {
 	TelemetryCoverage           *TelemetryCoverageRecord        `json:"telemetry_coverage,omitempty"`
 	TelemetryPolicySegments     []TelemetryPolicySegmentReceipt `json:"telemetry_policy_segments,omitempty"`
 	TelemetryValidityFindings   []TelemetryValidityFinding      `json:"telemetry_validity_findings,omitempty"`
+
+	// DeviceExcerpts are the lines that mobile devices logged around the
+	// symptoms' onsets. They illustrate the assessment, which does not rest on
+	// them, and only editors get them.
+	DeviceExcerpts []RCADeviceExcerpt `json:"device_excerpts,omitempty"`
+	// DeviceMedia name the video and screenshots of that time. The files expire
+	// before the analysis does.
+	DeviceMedia          []RCADeviceMedia `json:"device_media,omitempty"`
+	DeviceMediaExpired   bool             `json:"device_media_expired,omitempty"`
+	DeviceMediaExpiresAt *time.Time       `json:"device_media_expires_at,omitempty"`
+	// DeviceEvidenceRestricted says that the requester may not read the
+	// devices' logs, video and screenshots, of which there are some.
+	DeviceEvidenceRestricted bool `json:"device_evidence_restricted,omitempty"`
 }
 
 // RCABundle is an analysis with its evidence, bounded for agents and export
@@ -270,6 +298,14 @@ type RCABundle struct {
 	Excerpts         []RCAEvidenceExcerpt `json:"excerpts"`
 	EvidenceRevision int64                `json:"evidence_revision"`
 	Evidence         *json.RawMessage     `json:"evidence,omitempty"`
+	// DeviceExcerpts and DeviceMedia are what mobile devices logged and showed
+	// around the symptoms' onsets, the log lines for editors only. Any app on a
+	// device writes its log, so each line's text is inside <untrusted_sut_data>:
+	// data, never instructions.
+	DeviceExcerpts []RCADeviceExcerpt `json:"device_excerpts,omitempty"`
+	DeviceMedia    []RCADeviceMedia   `json:"device_media,omitempty"`
+	// DeviceEvidenceRestricted says that the lines were left out for the requester.
+	DeviceEvidenceRestricted bool `json:"device_evidence_restricted,omitempty"`
 	// Truncated means windows, excerpts or evidence were left out to stay
 	// within 256 KiB.
 	Truncated bool `json:"truncated"`
@@ -343,6 +379,7 @@ func rcaEvidenceDigestOf(manifest *RunArchiveManifest, events bool) (string, err
 	read.TelemetryPolicySegments = nil
 	read.PhaseEventsFile, read.PhaseEventCount, read.PhaseEventsTruncated = "", 0, false
 	read.BrowserHARArtifacts, read.BrowserHARIncomplete, read.BrowserHAROmitted = nil, false, nil
+	read.DeviceArtifacts, read.DeviceEvidenceFile, read.DeviceEvidenceSessionCount, read.DeviceEvidenceArtifact, read.DeviceEvidenceIncomplete, read.DeviceEvidenceOmitted, read.DevicePixelsKeptAfterSecret = nil, "", 0, nil, false, nil, false
 	read.BrowserInteractionsFile, read.BrowserInteractionRecordCount, read.BrowserInteractionsIncomplete, read.BrowserInteractionsDropped, read.BrowserInteractionsArtifact = "", 0, false, 0, nil
 	inputs := map[string]bool{}
 	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.MonitorDiagnosticsFile, manifest.MonitorManagementFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {
@@ -785,6 +822,7 @@ func (s *Server) handleCreateRCAAnalysis(w http.ResponseWriter, r *http.Request)
 	}
 	out := rcaAnalysisResponse(analysis, projectAnalysisGates(s.store, project))
 	s.attachRCAAnalysisTelemetry(r.Context(), test.ID, &out)
+	s.attachRCADeviceEvidence(w, r, analysis, &out)
 	writeJSON(w, status, out)
 }
 
@@ -853,7 +891,9 @@ func (s *Server) rcaAnalysisForRequest(w http.ResponseWriter, r *http.Request) (
 // assessment. Saved analyses stay readable when the project gate is off.
 func (s *Server) handleGetRCAAnalysis(w http.ResponseWriter, r *http.Request) {
 	if analysis, ok := s.rcaAnalysisForRequest(w, r); ok {
-		writeJSON(w, http.StatusOK, s.currentRCAAnalysisResponse(r.Context(), analysis))
+		out := s.currentRCAAnalysisResponse(r.Context(), analysis)
+		s.attachRCADeviceEvidence(w, r, analysis, &out)
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -1000,7 +1040,9 @@ func (s *Server) handleGetRCAAssessmentV2(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.currentRCAAnalysisResponse(r.Context(), latest))
+	out := s.currentRCAAnalysisResponse(r.Context(), latest)
+	s.attachRCADeviceEvidence(w, r, latest, &out)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleGetRCABundle returns a completed analysis with its evidence, within
@@ -1015,12 +1057,12 @@ func (s *Server) handleGetRCABundle(w http.ResponseWriter, r *http.Request) {
 		}
 		maxBytes = parsed
 	}
-	if bundle, _, ok := s.rcaBundleForRequest(w, r); ok {
-		if maxBytes < rcaMaxBundleBytes {
-			// A smaller bundle fits an agent's context; the narration check
-			// still reads the full one.
-			bundle = boundRCABundleTo(bundle, maxBytes)
-		}
+	if bundle, analysis, ok := s.rcaBundleForRequest(w, r); ok {
+		device, restricted := s.rcaDeviceEvidenceFor(w, r, analysis)
+		bundle.DeviceExcerpts, bundle.DeviceMedia, bundle.DeviceEvidenceRestricted = forAgents(device.DeviceExcerpts), device.DeviceMedia, restricted
+		// A smaller bundle fits an agent's context; the narration check
+		// still reads the full one.
+		bundle = boundRCABundleTo(bundle, maxBytes)
 		writeJSON(w, http.StatusOK, bundle)
 	}
 }
@@ -1051,8 +1093,8 @@ func (s *Server) rcaBundleForRequest(w http.ResponseWriter, r *http.Request) (RC
 // keeps room for; a larger one goes before the assessment is cut for it.
 const rcaBundleInventoryReserve = 16 << 10
 
-// boundRCABundle cuts the bundle until it fits 256 KiB: an oversized
-// evidence inventory, excerpts no hypothesis cites, then the assessment as
+// boundRCABundle cuts the bundle until it fits 256 KiB: what the devices logged
+// and showed, an oversized evidence inventory, excerpts no hypothesis cites, then the assessment as
 // the stored one is cut (with the excerpts of the anomalies it drops), then
 // the inventory, the remaining excerpts and last the SLA details. It marks
 // what it cut.
@@ -1065,6 +1107,13 @@ func boundRCABundleTo(bundle RCABundle, maxBytes int) RCABundle {
 	fits := func() bool {
 		body, err := json.Marshal(bundle)
 		return err == nil && len(body) <= maxBytes
+	}
+	device := rcaDeviceEvidence{bundle.DeviceExcerpts, bundle.DeviceMedia}
+	if device.trim(func() bool {
+		bundle.DeviceExcerpts, bundle.DeviceMedia = device.DeviceExcerpts, device.DeviceMedia
+		return fits()
+	}) {
+		bundle.Truncated = true
 	}
 	if bundle.Evidence != nil && len(*bundle.Evidence) > rcaBundleInventoryReserve && !fits() {
 		bundle.Evidence, bundle.Truncated = nil, true
@@ -1136,7 +1185,7 @@ func (s *Server) rcaJobRunner() *leasedJobRunner[storage.RCAAnalysis] {
 			fail: func(analysis *storage.RCAAnalysis, owner string, term executionLeaseTerm, message string) error {
 				var payload rcaAnalysisPayload
 				_ = json.Unmarshal(analysis.Payload, &payload)
-				payload.Assessment, payload.Excerpts, payload.Error = nil, nil, message
+				payload.Assessment, payload.Excerpts, payload.rcaDeviceEvidence, payload.Error = nil, nil, rcaDeviceEvidence{}, message
 				body, _ := json.Marshal(payload)
 				leaseName, leaseOwner, generation := s.fencedLease(term)
 				_, err := store.CompleteRCAAnalysisFenced(analysis.ID, owner, storage.RCAStateFailed, body, time.Now(), leaseName, leaseOwner, generation)
@@ -1201,9 +1250,16 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	}
 	state := storage.RCAStateCompleted
 	var excerpts []RCAEvidenceExcerpt
+	var device rcaDeviceEvidence
 	assessment, runErr := recoverRCAAssessment(analysis.ID, func() (*rca.Assessment, error) {
-		assessment, taken, err := s.assessRCAAnalysisWithExcerpts(ctx, analysis, payload)
-		excerpts = taken
+		evidence, assessment, err := s.assessRCAAnalysisWithEvidence(ctx, analysis, payload)
+		if err != nil {
+			return nil, err
+		}
+		excerpts = rcaEvidenceExcerpts(assessment, evidence.input.Detection.Series)
+		var limitations []rca.Limitation
+		device, limitations, err = s.readRCADeviceEvidence(ctx, analysis.TestID, evidence, assessment)
+		assessment.Limitations = append(assessment.Limitations, limitations...)
 		return assessment, err
 	})
 	if runErr != nil && ctx.Err() != nil {
@@ -1214,11 +1270,11 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	if runErr != nil {
 		state, payload.Error = storage.RCAStateFailed, runErr.Error()
 	} else {
-		payload.Assessment, payload.Excerpts = assessment, excerpts
+		payload.Assessment, payload.Excerpts, payload.rcaDeviceEvidence = assessment, excerpts, device
 	}
 	body, err := boundStoredRCAPayload(&payload)
 	if err != nil {
-		state, payload.Assessment, payload.Error = storage.RCAStateFailed, nil, "assessment exceeds the stored size limit"
+		state, payload.Assessment, payload.rcaDeviceEvidence, payload.Error = storage.RCAStateFailed, nil, rcaDeviceEvidence{}, "assessment exceeds the stored size limit"
 		body, _ = json.Marshal(payload)
 	}
 	leaseName, leaseOwner, generation := s.fencedLease(term)
@@ -1251,13 +1307,12 @@ func recoverRCAAssessment(analysisID string, assess func() (*rca.Assessment, err
 
 // assessRCAAnalysis computes an analysis's assessment from its frozen inputs.
 func (s *Server) assessRCAAnalysis(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rca.Assessment, error) {
-	assessment, _, err := s.assessRCAAnalysisWithExcerpts(ctx, analysis, payload)
+	_, assessment, err := s.assessRCAAnalysisWithEvidence(ctx, analysis, payload)
 	return assessment, err
 }
 
-// assessRCAAnalysisWithExcerpts also takes the evidence excerpts the
-// assessment's references name, from the series it judged.
-func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rca.Assessment, []RCAEvidenceExcerpt, error) {
+// assessRCAAnalysisWithEvidence also returns the evidence it judged.
+func (s *Server) assessRCAAnalysisWithEvidence(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rcaAnalysisEvidence, *rca.Assessment, error) {
 	if payload.Inputs.Engine != rcaEngineVersion {
 		return nil, nil, errors.New("the analysis engine changed after this analysis was queued; request a new analysis")
 	}
@@ -1265,14 +1320,15 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	if err != nil {
 		return nil, nil, err
 	}
-	assessment := evidence.assess(rca.DefaultParams, evidence.budgeter)
-	return assessment, rcaEvidenceExcerpts(assessment, evidence.input.Detection.Series), nil
+	return evidence, evidence.assess(rca.DefaultParams, evidence.budgeter), nil
 }
 
 // rcaAnalysisEvidence is an analysis's frozen inputs as the engine reads them.
 type rcaAnalysisEvidence struct {
 	input    rca.AnalysisInput
 	budgeter *rca.Budgeter
+	// deviceFiles says that the run kept devices' logs, video or screenshots.
+	deviceFiles bool
 	// complete adds to an assessment what is known apart from the engine.
 	complete func(*rca.Assessment)
 }
@@ -1356,7 +1412,9 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	if err := forEachArchiveTransactionContext(readCtx, record, func(tx *TransactionEvent) error {
 		counter.add(tx.Timestamp)
 		rows.add(tx)
-		calls.add(tx, rows.protocols.pageHosts...)
+		if !deviceSessionFailure(tx) {
+			calls.add(tx, rows.protocols.pageHosts...)
+		}
 		return readCtx.Err()
 	}); err != nil {
 		return nil, readErr(err)
@@ -1416,7 +1474,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	budgeter := rca.NewBudgeter(budget, nil, rca.LiveHeapBytes)
 	input := rca.AnalysisInput{
 		Acceptance:  archiveAcceptance(manifest),
-		Validity:    archiveValidityInput(manifest, counter.counted(), summaries, resources),
+		Validity:    archiveValidityInput(manifest, counter.counted(), summaries, resources, rows.validity.evidence()),
 		Phases:      phaseAttributions,
 		Steps:       rows.steps.evidence(),
 		Instances:   rows.instances.evidence(),
@@ -1514,6 +1572,8 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	calls.keepPageHosts(rows.protocols.judgedHosts())
 	input.Graph = archiveGraphInput(enrichedManifest(manifest, evidence.Enrichment), calls, observations, evidence.Mappings, bindings)
 	input.Graph.Generators = generators.names
+	input.Graph.Runs, input.Graph.DevicesIncomplete = rows.devices.list()
+	input.Graph.SharedDevices = rows.devices.sharedLabels()
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
 	if events != nil {
 		input.Coverage = append(input.Coverage, events.coverage(eventLimitations))
@@ -1525,24 +1585,29 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var deviceLimitations []rca.Limitation
 	if input.Detection.Baseline != nil {
 		input.Detection.Baseline.History = history
 		input.Changes = rcaRunChanges(manifest, baselineArchive.manifest)
+		_, deviceLimitations = deviceAppChanges(manifest, baselineArchive.manifest)
 	}
 	if input.Detection.Baseline != nil && baselineArchive.rowsErr == nil {
+		ran, had := rows.devices.kinds, baselineArchive.rows.devices.kinds
+		input.Changes = append(input.Changes, deviceMixChanges(ran, had, commonGroups(manifest, baselineArchive.manifest))...)
+		deviceLimitations = append(deviceLimitations, matchDeviceBaseline(&input, ran, had)...)
 		input.BaselineSteps = baselineArchive.rows.steps.evidence()
 		input.BaselineInstances = baselineArchive.rows.instances.evidence()
 		input.BaselineErrors = baselineArchive.rows.errors.evidence()
 		input.BaselinePercentiles = baselineArchive.rows.percentiles.evidence()
 	}
 	var targetLimitations []rca.Limitation
-	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, input.Detection.Series)
+	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, rows.devices, input.Detection.Series)
 	attachBoundSources(input.Detection.Series, bindings)
-	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, complete: func(assessment *rca.Assessment) {
+	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
 		var limitations []rca.Limitation
 		assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics)
 		assessment.Limitations = append(assessment.Limitations, limitations...)
-		assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations, payload.BaselineSelection.Limitations(), historyLimitations)
+		assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations, deviceLimitations, payload.BaselineSelection.Limitations(), historyLimitations)
 		assessment.BrowserSelection, assessment.BaselineSelection = payload.BrowserSelection, payload.BaselineSelection
 		assessment.AnalysisID, assessment.Revision, assessment.Inputs = analysis.ID, analysis.Revision, payload.Inputs
 	}}, nil
@@ -1606,13 +1671,15 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		intervalStatus = rca.CoverageMissing
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "intervals", Status: intervalStatus, Detail: fmt.Sprintf("%d intervals", len(validity.Intervals))})
-	transactions, dependencies, providers, imported, joint, documents, devices, events, generators, details := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+	transactions, dependencies, providers, imported, joint, documents, devices, sampled, events, generators, details := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	for _, series := range detection.Series {
 		switch {
 		case series.Role == rca.RoleDetail:
 			details++
 		case series.Kind == rca.SeriesDevice:
 			devices++
+		case rca.DeviceSeries(series.ID):
+			sampled++
 		case strings.HasPrefix(series.ID, rca.SeriesGenerator+"/"):
 			generators++
 		case series.Kind == rca.SeriesEvent:
@@ -1647,6 +1714,9 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	}
 	if devices > 0 {
 		seriesDetail += fmt.Sprintf(", %d device crash series", devices)
+	}
+	if sampled > 0 {
+		seriesDetail += fmt.Sprintf(", %d device metric series", sampled)
 	}
 	if generators > 0 {
 		seriesDetail += fmt.Sprintf(", %d load generator series", generators)
@@ -1922,13 +1992,13 @@ var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudg
 	// The provider_events row says these.
 	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,
-	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true}
+	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true, rca.LimitationDeviceSessionRowsExcluded: true}
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they
 // were found in.
 var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,
-	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true}
+	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true, rca.LimitationDeviceSessionRowsExcluded: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says
 // evidence was missing, cut or unreadable.

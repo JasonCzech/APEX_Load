@@ -153,6 +153,10 @@ describe('anomaly roles', () => {
 
 describe('reason and path text', () => {
   it('names signatures by their titles', () => {
+    // A device's, a hub's or a load generator's metric, and the devices' own validity reasons.
+    expect(rcaReasonText('mem_pss_mb of Pixel 8 held at least 420 MiB')).toBe('App memory of Pixel 8 held at least 420 MiB')
+    expect(rcaReasonText('some_thing of Pixel 8 stays')).toBe('Some_thing of Pixel 8 stays')
+    expect(rcaReasonText('the run was suspect from 10:00:00 to 10:01:30 (device_lost), during the symptom')).toBe('The run was suspect from 10:00:00 to 10:01:30 UTC (devices were lost during the run), during the symptom')
     expect(rcaReasonText('a supported cause lies behind this dependency: database_wait, pool_exhaustion')).toBe('A supported cause lies behind this dependency: database wait, pool exhaustion')
   })
   // The Go test TestRCAReasonsNameSeriesInWords has the same phrases.

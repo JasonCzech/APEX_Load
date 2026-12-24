@@ -150,7 +150,11 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 				if err != nil {
 					return err
 				}
-				verdict = archiveRunValidity(of, archiveValidityIntervals(of, summaries), summaries, resources).Verdict
+				devices, err := readDeviceEvidence(ctx, candidate, of, summaries)
+				if err != nil {
+					return err
+				}
+				verdict = archiveRunValidity(of, archiveValidityIntervals(of, summaries), summaries, resources, devices).Verdict
 				return nil
 			})
 			if err != nil {
@@ -278,7 +282,7 @@ func (s *Server) summarizeRCABaselineRun(ctx context.Context, run rca.BaselineRu
 	if err != nil {
 		return rca.RunHistory{}, false
 	}
-	transactions, _, _, limitations, err := readTransactionSeries(ctx, record, manifest, rca.NewBudgeter(budget, nil, rca.LiveHeapBytes), budget.MaxSeries, budget.MaxSeriesPoints, nil)
+	transactions, _, _, limitations, err := readTransactionSeries(ctx, record, manifest, rca.NewBudgeter(budget, nil, rca.LiveHeapBytes), budget.MaxSeries, budget.MaxSeriesPoints, nil, "")
 	// Its first part alone, often the warm-up, is not what the run usually did.
 	if err != nil || ctx.Err() != nil || intervalsCut(limitations) {
 		return rca.RunHistory{}, false

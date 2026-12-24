@@ -3,11 +3,15 @@ import type { MetricSLA } from '../types/metricSla'
 import type { MetricSlaCatalog, MetricSlaSourceSummary } from '../hooks/api/useMetricSlaApi'
 import MetricSlaDimensionFields from './MetricSlaDimensionFields'
 import {
+  DEFAULT_DEVICE_METRIC_SLA_MIN_COVERAGE_PCT,
   DEFAULT_METRIC_SLA_MIN_COVERAGE_PCT,
+  DEVICE_METRICS,
+  DEVICE_METRIC_SLA_DIMENSION,
   METRIC_SLA_COMPARATOR_OPTIONS,
   METRIC_SLA_SEVERITY_OPTIONS,
   METRIC_SLA_STATISTIC_OPTIONS,
   ROUTE_LATENCY_METRICS,
+  metricSlaFilterValueLimit,
   metricSlaUnitSuffix,
 } from './metricSlaModel'
 
@@ -39,6 +43,9 @@ interface Props {
   fieldAccessibility?: MetricSlaFieldAccessibility
   renderFieldIssues?: (field: string) => ReactNode
 }
+
+/** The device metrics that are running totals of events, which the crash gate judges. */
+const DEVICE_COUNTER_METRICS: readonly string[] = ['app_crashes', 'app_not_responding']
 
 const optionalNumber = (value: string): number | undefined => {
   if (value.trim() === '') return undefined
@@ -81,6 +88,9 @@ export default function MetricSlaFields({ sla, onChange, field, name, scope, cat
   // Without a host-provided hook, a field with an issue is still marked invalid for assistive technology.
   const access: MetricSlaFieldAccessibility = fieldAccessibility ?? (name => (renderFieldIssues(name) ? { 'aria-invalid': true } : {}))
   const routeMetrics = list(catalog?.route_latency).length ? list(catalog?.route_latency).map(entry => ({ metric: entry.metric, unit: entry.unit, displayName: entry.display_name || entry.metric })) : ROUTE_LATENCY_METRICS
+  const deviceMetrics = list(catalog?.device).length ? list(catalog?.device).map(entry => ({ metric: entry.metric, unit: entry.unit, displayName: entry.display_name || entry.metric })) : DEVICE_METRICS
+  // Route latency and device metrics come from a fixed catalogue, chosen from a list.
+  const fixedMetrics = sla.family === 'network_latency' ? routeMetrics : sla.family === 'device' ? deviceMetrics : undefined
   const source = sources.find(item => item.id === sla.source_id)
   const monitorSuggestions = sla.family === 'monitor' ? suggestions(catalog, sources, source, attachedSourceIds, sla.pack) : []
   // The unit this editor filled in itself (never one the author typed), so only that one is replaced or cleared.
@@ -90,11 +100,20 @@ export default function MetricSlaFields({ sla, onChange, field, name, scope, cat
   const unitSuffix = metricSlaUnitSuffix(sla.unit)
   const packs = list(catalog?.packs)
 
+  // "Exactly 0" and "at most 0" are the crash gate's limits. On any other metric they are limits no healthy run meets,
+  // so they do not carry over: the form asks for a limit instead.
+  const leavingCrashGate = (family: MetricSLA['family'], metric: string): Partial<MetricSLA> => {
+    const gate = sla.family === 'device' && DEVICE_COUNTER_METRICS.includes(sla.metric) && (sla.comparator === 'eq' || sla.comparator === 'lte') && sla.threshold === 0
+    return gate && !(family === 'device' && DEVICE_COUNTER_METRICS.includes(metric)) ? { comparator: 'lte', threshold: Number.NaN } : {}
+  }
   const setFamily = (family: MetricSLA['family']) => {
     if (family === sla.family) return
-    onChange(family === 'network_latency'
-      ? { family, metric: 'latency_ms', unit: 'ms', source_id: undefined, pack: undefined, dimensions: undefined }
-      : { family, metric: '', unit: '', dimensions: undefined })
+    if (family === 'network_latency') return onChange({ ...leavingCrashGate(family, 'latency_ms'), family, metric: 'latency_ms', unit: 'ms', source_id: undefined, pack: undefined, dimensions: undefined })
+    if (family === 'device') {
+      // A device SLA starts as the crash gate; the stored series keep no minimum.
+      return onChange({ family, metric: 'app_crashes', unit: 'count', source_id: undefined, pack: undefined, dimensions: undefined, statistic: 'max', comparator: 'eq', threshold: 0 })
+    }
+    onChange({ ...leavingCrashGate(family, ''), family, metric: '', unit: '', dimensions: undefined })
   }
   // Whether the SLA's metric and unit are exactly the one pair the catalogue declares for that metric.
   const currentSuggestions = monitorSuggestions.filter(item => item.metric === sla.metric)
@@ -145,7 +164,7 @@ export default function MetricSlaFields({ sla, onChange, field, name, scope, cat
         {lockIdentity ? (
           <div className="metric-sla-identity">
             <span className="metric-sla-field-label">Judges</span>
-            <span>{sla.family === 'network_latency' ? 'Route latency' : 'Monitored metric'} · {sla.family === 'network_latency' ? (routeMetrics.find(item => item.metric === sla.metric)?.displayName ?? sla.metric) : sla.metric}{unitSuffix ? ` (${unitSuffix})` : ''}</span>
+            <span>{sla.family === 'network_latency' ? 'Route latency' : sla.family === 'device' ? 'Device' : 'Monitored metric'} · {fixedMetrics ? (fixedMetrics.find(item => item.metric === sla.metric)?.displayName ?? sla.metric) : sla.metric}{unitSuffix ? ` (${unitSuffix})` : ''}</span>
             <span className="setting-desc">To judge a different metric, add a new SLA and remove this one.</span>
           </div>
         ) : (
@@ -155,14 +174,15 @@ export default function MetricSlaFields({ sla, onChange, field, name, scope, cat
               <select id={`${id}-family`} {...access(text('family'))} aria-label={`${name} family`} className="settings-input settings-select" value={sla.family} disabled={disabled} onChange={event => setFamily(event.target.value as MetricSLA['family'])}>
                 <option value="network_latency">Route latency</option>
                 <option value="monitor" disabled={!monitoringAvailable && sla.family !== 'monitor'}>Monitored metric</option>
+                <option value="device">Device</option>
               </select>
             </label>
-            {sla.family === 'network_latency' ? (
+            {fixedMetrics ? (
               <label className="settings-inline-field" htmlFor={`${id}-metric`}>
                 <span>Metric</span>
-                <select id={`${id}-metric`} {...access(text('metric'))} aria-label={`${name} metric`} className="settings-input settings-select" value={sla.metric} disabled={disabled} onChange={event => { const entry = routeMetrics.find(item => item.metric === event.target.value); onChange({ metric: event.target.value, unit: entry?.unit ?? 'ms' }) }}>
-                  {!routeMetrics.some(item => item.metric === sla.metric) && <option value={sla.metric}>{sla.metric || 'Choose a metric'}</option>}
-                  {routeMetrics.map(item => <option key={item.metric} value={item.metric}>{item.displayName}</option>)}
+                <select id={`${id}-metric`} {...access(text('metric'))} aria-label={`${name} metric`} className="settings-input settings-select" value={sla.metric} disabled={disabled} onChange={event => { const entry = fixedMetrics.find(item => item.metric === event.target.value); onChange({ ...leavingCrashGate(sla.family, event.target.value), metric: event.target.value, unit: entry?.unit ?? (sla.family === 'device' ? '' : 'ms') }) }}>
+                  {!fixedMetrics.some(item => item.metric === sla.metric) && <option value={sla.metric}>{sla.metric || 'Choose a metric'}</option>}
+                  {fixedMetrics.map(item => <option key={item.metric} value={item.metric}>{item.displayName}</option>)}
                 </select>
               </label>
             ) : (
@@ -224,13 +244,14 @@ export default function MetricSlaFields({ sla, onChange, field, name, scope, cat
       </div>
       {sla.family === 'monitor' && scope === 'default' && <p className="setting-desc">Applies to every run where an attached monitor reports this metric in this unit.</p>}
       {sla.family === 'network_latency' && <p className="setting-desc">Judged for each endpoint the run probes.</p>}
+      {sla.family === 'device' && <p className="setting-desc">Judged for each device the run&apos;s device observers report (one series per device label); fails when any device fails. Crashes and not-responding events are running totals from the window start; judge them by maximum. Device series judge average or maximum only.</p>}
       {(['family', 'metric', 'unit', 'source_id', 'statistic', 'comparator', 'threshold', 'severity', 'name', 'id'] as const).map(property => <span key={property}>{renderFieldIssues(text(property))}</span>)}
       <details className="metric-sla-advanced" open={advancedOpen || advancedHasIssue} onToggle={event => { const element = event.currentTarget as HTMLDetailsElement; if (!element.open && advancedHasIssue) { element.open = true; return } if (element.open !== advancedOpen) setAdvancedOpen(element.open) }}>
         <summary>Evidence and window</summary>
         <div className="metric-sla-field-grid">
           <label className="settings-inline-field" htmlFor={`${id}-coverage`}>
             <span>Minimum coverage (%)</span>
-            <input id={`${id}-coverage`} {...access(text('min_coverage_pct'))} aria-label={`${name} minimum coverage (%)`} className="settings-input settings-input-number" type="number" min={1} max={100} step="any" placeholder={String(DEFAULT_METRIC_SLA_MIN_COVERAGE_PCT)} value={sla.min_coverage_pct ? shown(sla.min_coverage_pct) : ''} disabled={disabled} onChange={event => { const next = optionalNumber(event.target.value); onChange({ min_coverage_pct: next === 0 ? undefined : next }) }} />
+            <input id={`${id}-coverage`} {...access(text('min_coverage_pct'))} aria-label={`${name} minimum coverage (%)`} className="settings-input settings-input-number" type="number" min={1} max={100} step="any" placeholder={String(sla.family === 'device' ? DEFAULT_DEVICE_METRIC_SLA_MIN_COVERAGE_PCT : DEFAULT_METRIC_SLA_MIN_COVERAGE_PCT)} value={sla.min_coverage_pct ? shown(sla.min_coverage_pct) : ''} disabled={disabled} onChange={event => { const next = optionalNumber(event.target.value); onChange({ min_coverage_pct: next === 0 ? undefined : next }) }} />
           </label>
           <label className="settings-inline-field" htmlFor={`${id}-start`}>
             <span>Start offset (s)</span>
@@ -252,7 +273,7 @@ export default function MetricSlaFields({ sla, onChange, field, name, scope, cat
           )}
         </div>
         <p className="setting-desc">Coverage is the share of the window with evidence; below the minimum the SLA is not evaluated. Offsets are seconds from the start of load.</p>
-        <MetricSlaDimensionFields value={sla.dimensions} onChange={dimensions => onChange({ dimensions })} knownKeys={sla.family === 'network_latency' ? ['target', 'endpoint'] : []} name={name} disabled={disabled} />
+        <MetricSlaDimensionFields value={sla.dimensions} onChange={dimensions => onChange({ dimensions })} knownKeys={sla.family === 'network_latency' ? ['target', 'endpoint'] : sla.family === 'device' ? [DEVICE_METRIC_SLA_DIMENSION] : []} name={name} disabled={disabled} valueLimit={key => metricSlaFilterValueLimit(sla.family, key)} />
         {(['min_coverage_pct', 'start_offset_seconds', 'end_offset_seconds', 'pack', 'dimensions'] as const).map(property => <span key={property}>{renderFieldIssues(text(property))}</span>)}
       </details>
     </div>

@@ -92,10 +92,12 @@ type goalCalibrationJob struct {
 	storedFromEarlierRun bool
 	index                int
 	group                engine.GroupConfig
-	peakTPS              float64
-	stored               *runcontract.GoalGroupCalibration
-	resolver             engine.SecretResolver
-	maxVUsers            int
+	// deviceApp is the app file the run uploaded for the group.
+	deviceApp *DeviceAppUpload
+	peakTPS   float64
+	stored    *runcontract.GoalGroupCalibration
+	resolver  engine.SecretResolver
+	maxVUsers int
 	// libraryFingerprint is the library script's fingerprint, which a
 	// receipt measured from the goal worksheet carries.
 	libraryFingerprint string
@@ -188,7 +190,7 @@ func (tr *TestRunner) calibrateGoalRunBeforeStart(ctx context.Context, test *Man
 			}
 			resolver = overlayRuntimeSecretResolver(copied, resolver)
 		}
-		job := goalCalibrationJob{index: index, group: spec, peakTPS: peak, resolver: resolver}
+		job := goalCalibrationJob{index: index, group: spec, peakTPS: peak, resolver: resolver, deviceApp: deviceAppUploadsLocked(test)[spec.Name]}
 		// A worksheet receipt measured a saved library script; it fits a run
 		// only when that is the script the run compiled and the run changes
 		// nothing about it.
@@ -268,6 +270,7 @@ func (tr *TestRunner) calibrateGoalRunBeforeStart(ctx context.Context, test *Man
 			continue
 		}
 		group := job.group
+		group.Script = withUploadedDeviceApp(group.Script, job.deviceApp)
 		group.SecretResolver = engine.CacheSecretResolverForRun(job.resolver)
 		timing := goalCalibrationPreRunTiming()
 		timing.HeadroomPct = headroom
@@ -289,6 +292,11 @@ func (tr *TestRunner) calibrateGoalRunBeforeStart(ctx context.Context, test *Man
 			return err
 		}
 		receipt.MeasuredBy = "run"
+		if group.Script != job.group.Script && receipt.ScriptFingerprint != "" {
+			// The receipt is about the group's own script, which names the
+			// app file; the reference changes with every run.
+			receipt.ScriptFingerprint = goalCalibrationScriptFingerprint(job.group.Script)
+		}
 		receipt.TargetHostsFingerprint = job.targetFingerprint
 		progress.State = "calibrated"
 		if receipt.Deferred {

@@ -313,6 +313,7 @@ var lightCanonicalTabs = []lightTabMeta{
 	{ID: "errors", Label: "Errors"},
 	{ID: "infrastructure", Label: "Infrastructure"},
 	{ID: "browser", Label: "Browser"},
+	{ID: "device", Label: "Device"},
 	{ID: "comparison", Label: "Baseline comparison"},
 	{ID: "setup", Label: "Setup & evidence"},
 }
@@ -336,6 +337,8 @@ func lightTabForTarget(target string) string {
 		return "infrastructure"
 	case "browser", "browser_findings", "interaction_map", "journey_risk", "web2_migration":
 		return "browser"
+	case "device_experience":
+		return "device"
 	case "baseline_comparison", "release_trend":
 		return "comparison"
 	default:
@@ -1544,7 +1547,12 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 		d = &copied
 	}
 	var raw []string
-	renderer.PDF(d, &raw)
+	if sectionID == reportSectionDeviceExperience {
+		// The tab's few lines go to what a reader looks for first.
+		lightDeviceExperienceLines(d, &raw)
+	} else {
+		renderer.PDF(d, &raw)
+	}
 	if windowNote != "" && len(raw) > 0 {
 		raw = append(raw[:1], append([]string{windowNote}, raw[1:]...)...)
 	}
@@ -1556,8 +1564,10 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 	headingTitle := reportSectionTitle(sectionID)
 	skipComment := strings.TrimSpace(commentAlreadyShown)
 	out := make([]string, 0, min(len(raw), maxLines))
+	dropped := 0
 	appendClean := func(line string) {
 		if len(out) >= maxLines {
+			dropped++
 			return
 		}
 		trimmed := strings.TrimSpace(line)
@@ -1620,6 +1630,9 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 	}
 	if len(out) == 0 {
 		return nil
+	}
+	if dropped > 0 {
+		out = append(out, fmt.Sprintf("%s of this section %s in the full report (the HTML, PDF and CSV exports).", reportCountNoun(int64(dropped), "more line", "more lines"), pluralVerb(int64(dropped))))
 	}
 	return out
 }

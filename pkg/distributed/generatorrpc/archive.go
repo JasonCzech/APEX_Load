@@ -51,6 +51,22 @@ type archiveManifest struct {
 	BrowserHARArtifacts  []archiveEvidenceArtifact `json:"browser_har_artifacts,omitempty"`
 	BrowserHARIncomplete bool                      `json:"browser_har_incomplete,omitempty"`
 	BrowserHAROmitted    map[string]int64          `json:"browser_har_omitted,omitempty"`
+	// DeviceArtifacts are device sessions' screen recording segments and
+	// screenshots moved into the run archive. The sessions themselves (each
+	// with its artifacts, step indexes and omissions) are in the
+	// DeviceEvidenceArtifact sidecar (protocol.DeviceEvidenceSessionsFile),
+	// declared at Finalize; the manifest keeps their count.
+	// DeviceEvidenceOmitted counts the omissions by reason.
+	// DevicePixelsKeptAfterSecret records that
+	// config.appium.evidence.keep_pixels_after_sensitive_input was used: a
+	// secret reached a session's device and its pixels were kept because
+	// of it. Setting the opt-in alone does not set it.
+	DeviceArtifacts             []archiveEvidenceArtifact `json:"device_artifacts,omitempty"`
+	DeviceEvidenceSessionCount  int                       `json:"device_evidence_session_count,omitempty"`
+	DeviceEvidenceArtifact      *archiveEvidenceArtifact  `json:"device_evidence_artifact,omitempty"`
+	DeviceEvidenceIncomplete    bool                      `json:"device_evidence_incomplete,omitempty"`
+	DeviceEvidenceOmitted       map[string]int64          `json:"device_evidence_omitted,omitempty"`
+	DevicePixelsKeptAfterSecret bool                      `json:"device_pixels_opt_in_used,omitempty"`
 	// Interaction evidence (E3): the sidecar's record count and, once
 	// finalized, its transferable artifact.
 	BrowserInteractionRecordCount int64                        `json:"browser_interaction_record_count,omitempty"`
@@ -549,7 +565,11 @@ type archiveRecorder struct {
 	harBytes int64
 	// harSources are the HAR directory copies of the archived HARs, retired
 	// once the archive is finalized.
-	harSources         []archivedHARSource
+	harSources []archivedHARSource
+	// deviceLedger and deviceBytes track the device evidence moved into
+	// the archive (archive_device_evidence.go), under mu.
+	deviceLedger       protocol.DeviceEvidenceLedger
+	deviceBytes        int64
 	interactionsFile   *os.File
 	interactionBytes   int64
 	interactionsBroken bool
@@ -1629,6 +1649,9 @@ func (w *archiveRecorder) Finalize(status string, completedAt time.Time, errStr 
 	if err := w.finalizeBrowserInteractionsLocked(); err != nil {
 		return nil, err
 	}
+	if err := w.finalizeDeviceEvidenceLocked(); err != nil {
+		return nil, err
+	}
 	if err := writeArchiveParquetFilesAtWithBudget(w.runRoot, &w.manifest, w.byteBudget); err != nil {
 		return nil, err
 	}
@@ -1743,6 +1766,12 @@ func archiveArtifactNames(manifest *archiveManifest) []string {
 	}
 	for _, har := range manifest.BrowserHARArtifacts {
 		names = append(names, har.Name)
+	}
+	for _, artifact := range manifest.DeviceArtifacts {
+		names = append(names, artifact.Name)
+	}
+	if manifest.DeviceEvidenceArtifact != nil {
+		names = append(names, manifest.DeviceEvidenceArtifact.Name)
 	}
 	if manifest.BrowserInteractionsArtifact != nil {
 		names = append(names, manifest.BrowserInteractionsArtifact.Name)

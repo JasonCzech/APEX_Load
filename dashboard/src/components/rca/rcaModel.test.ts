@@ -57,6 +57,16 @@ describe('rcaModel', () => {
     expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
   })
 
+  it('names the devices that missed a target most', () => {
+    const a = rcaTestAssessment()
+    a.state_symptoms = [{ state: 'no_onset', target: { id: 's', source: 'transaction_sla', name: 'app / Open search: Built-in 2 s target for screen transitions (not set by the script)', metric: 'met_pct', comparator: 'gte', threshold: 95, observed: 75, unit: '%', status: 'fail',
+      threshold_ms: 2000, threshold_source: 'builtin', transitions_only: true, devices: [{ label: 'Pixel 8', judged: 90, missed: 45 }, { label: 'Pixel 7', judged: 90, missed: 2 }], missed_elsewhere: 9 } }]
+    const [found] = rcaBreachedTargets(a, iso => iso)
+    expect(found.text).toBe('app / Open search: Built-in 2 s target for screen transitions (not set by the script): met by ≥ 95%, observed 75%')
+    expect(found.findings[0]).toBe('Missed most on Pixel 8 (45 of 90), Pixel 7 (2 of 90); 9 more misses on other devices, or on ones not known')
+    expect(found.findings).toHaveLength(2)
+  })
+
   it('names a breach without a change, and what stayed at its limit', () => {
     const a = normalizeRcaAssessment(rcaTestAssessment())
     const target = { id: 'transaction_rule:1', source: 'transaction_rule', name: 'Checkout', series: 'transaction/Checkout/p95_ms', metric: 'p95_duration_ms', comparator: 'lte', threshold: 100, unit: 'ms', status: 'fail' }
@@ -240,6 +250,10 @@ describe('rcaModel', () => {
     expect(rcaRunChangeText({ ...build, after: 'unrecorded' })).toBe('Build: not recorded for both runs, so it is not known whether it changed')
     expect(rcaRunChangeText({ kind: 'runtime_setting', scope: 'shop', subject: 'http.timeout_ms', evidence: [] })).toBe('Runtime setting http.timeout_ms of shop changed')
     expect(rcaRunChangeText({ kind: 'script', scope: 'shop', before: 'a', after: 'b', uncertain: true, evidence: [] })).toBe('Script of shop changed from a to b, which may be of no consequence')
+    const app = { kind: 'app_build', scope: 'phones', subject: 'com.example.shop', before: '4.2.0 (120)', after: '4.3.0 (131)', evidence: [] }
+    expect(rcaRunChangeText(app, true)).toBe('App build com.example.shop of phones changed from 4.2.0 (120) to 4.3.0 (131)')
+    expect(rcaRunChangeText({ ...app, uncertain: true })).toBe('App build com.example.shop of phones changed from 4.2.0 (120) to 4.3.0 (131), though nothing confirms that this is what the devices ran')
+    expect(rcaRunChangeText({ kind: 'runtime_setting', scope: 'phones', subject: 'web_runtime.network_profiles', context: true, evidence: [] })).toBe('Runtime setting web_runtime.network_profiles of phones changed, for context: it shapes the load generators\' own traffic, not the devices\' link')
     const selection = { version: 'baseline_selection.v1', status: 'selected', inventory_count: 4, inspected: 3, selected_test_id: 'base', acceptance: 'passed', rolling: [1, 2, 3].map(n => ({ test_id: `r${n}`, digest: 'd' })) }
     expect(rcaBaselineSelectionText(selection)).toBe('Run base was chosen as the baseline: the newest valid earlier run of the scenario at this load that passed its SLA. Its levels are judged by how 3 such runs differ.')
     expect(rcaBaselineSelectionText({ ...selection, status: 'no_qualified_baseline' })).toBe('No baseline was chosen: none of the scenario\'s earlier runs qualified (4 listed, 3 opened).')

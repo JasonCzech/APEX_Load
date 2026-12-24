@@ -227,10 +227,14 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		limit = budget.MaxSeries
 	}
 	var detailActions map[string]bool
+	without := ""
 	if rows != nil {
 		detailActions = rows.steps.detailActions()
+		if rows.devices.refusalsOnly() {
+			without = metricSLADeviceSessionAction
+		}
 	}
-	transactions, joint, actionDetail, limitations, err := readTransactionSeries(ctx, record, manifest, budgeter, limit, budget.MaxSeriesPoints, detailActions)
+	transactions, joint, actionDetail, limitations, err := readTransactionSeries(ctx, record, manifest, budgeter, limit, budget.MaxSeriesPoints, detailActions, without)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return input, ctxErr
 	}
@@ -335,15 +339,21 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	if read.cut || monitors.droppedSeries > 0 {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget or analysis budget left out monitor evidence (%d series)", monitors.droppedSeries)})
 	}
-	// The devices' crash counts (a few series per device) come next.
+	// The devices' crash counts and then what they sampled (a few series per
+	// device) come next.
 	deviceLimit := -1
 	if limit >= 0 {
 		deviceLimit = max(0, limit-len(monitors.series))
 	}
 	devices := newRCASeriesReader(deviceLimit, budget.MaxSeriesPoints)
 	addDeviceCrashSeries(devices, manifest, summaries)
+	var ran *deviceCollector
+	if rows != nil {
+		ran = rows.devices
+	}
+	input.Limitations = append(input.Limitations, addDeviceMetricSeries(devices, manifest, summaries, ran)...)
 	if devices.droppedSeries > 0 {
-		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d device crash series", devices.droppedSeries)})
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d device series", devices.droppedSeries)})
 	}
 	// Joint action-dimension slices take what the series budget leaves.
 	jointDropped := joint.droppedSeries
@@ -359,6 +369,9 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	// One record of what the budget cut, across every kind of series.
 	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(own) + ownDropped + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
 	input.Series = slices.Concat(judged, own, monitors.list(), jointSeries, devices.list(), percentiles, detail, failures, phases, actionDetail)
+	if rows != nil {
+		rows.devices.markHubTimeApart(input.Series)
+	}
 	if budget.MaxSeries > 0 {
 		var dropped []rca.Series
 		input.Series, dropped = trimRCAYieldingSeries(input.Series, budget.MaxSeries)
@@ -432,6 +445,8 @@ type transactionSeries struct {
 	templates map[string]*transactionTemplates
 	// only, when set, are the keys read from now on.
 	only map[string]bool
+	// without is an action whose series are left out, "" for none.
+	without string
 }
 
 type transactionTemplates struct {
@@ -452,6 +467,9 @@ func newTransactionSeries(dimension string, scope rcaIdentityScope, limit, maxPo
 // protocol's results under child:<action> or aggregate:<action>
 // (metricActionDimension), while the rows the names come from say <action>.
 func (t *transactionSeries) reads(name string) bool {
+	if t.without != "" && t.actionOf(name) == t.without {
+		return false
+	}
 	if t.only == nil || t.only[name] {
 		return true
 	}
@@ -461,6 +479,20 @@ func (t *transactionSeries) reads(name string) bool {
 		}
 	}
 	return false
+}
+
+// actionOf is the action a key names, "" for a transaction.
+func (t *transactionSeries) actionOf(name string) string {
+	switch t.dimension {
+	case "action":
+		return name
+	case rcaJointDimension:
+		var labels []string
+		if json.Unmarshal([]byte(name), &labels) == nil && len(labels) > 0 {
+			return labels[0]
+		}
+	}
+	return ""
 }
 
 // restrict drops every key but these; nil keeps them all.
@@ -709,18 +741,20 @@ func automaticIterationTransactions(manifest *RunArchiveManifest) map[string]boo
 // scripts defined no business transactions, so that it recorded at most the
 // engine's automatic per-iteration ones, is judged on its actions too; once
 // an authored transaction appears, the actions are detail, returned
-// separately and only for detailActions (nil for every one). Runs
+// separately and only for detailActions (nil for every one). The action without
+// is left out, "" for none. Runs
 // archived without the distributions sidecar are rebuilt from their rows,
 // within bounds.
 // Joint interval evidence (version 3) also becomes series, one per exact
 // [action, network profile, hierarchy, phase] tuple it recorded, returned
 // separately; absence from a record of another version is not a zero.
-func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, budgeter *rca.Budgeter, limit, maxPoints int, detailActions map[string]bool) (*rcaSeriesReader, *rcaSeriesReader, []rca.Series, []rca.Limitation, error) {
+func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, budgeter *rca.Budgeter, limit, maxPoints int, detailActions map[string]bool, without string) (*rcaSeriesReader, *rcaSeriesReader, []rca.Series, []rca.Limitation, error) {
 	var limitations []rca.Limitation
 	scope := archiveIdentityScope(manifest)
 	transactions := newTransactionSeries("transaction", scope, limit, maxPoints)
 	actions := newTransactionSeries("action", scope, limit, maxPoints)
 	joint := newTransactionSeries(rcaJointDimension, scope, limit, maxPoints)
+	actions.without, joint.without = without, without
 	automatic := automaticIterationTransactions(manifest)
 	authored := func() bool {
 		for _, name := range transactions.names {
@@ -750,7 +784,7 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 			joint.add(r, current, bucket)
 		}
 		for name := range r.Dimensions["action"] {
-			if len(actionNames) < maxRCAActionNames {
+			if name != without && len(actionNames) < maxRCAActionNames {
 				actionNames[name] = true
 			}
 		}

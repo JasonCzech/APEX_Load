@@ -29,7 +29,7 @@ type metricSource struct {
 	// supplies (empty: the provider's own, unknown).
 	scope string
 	// shell sources run mobile: shell, which needs the Appium server's
-	// adb_shell feature and is sent only with the local provider.
+	// adb_shell feature and is sent only with a provider that allows it.
 	shell bool
 	// needsApp sources read the app's own figures.
 	needsApp bool

@@ -147,6 +147,8 @@ func seriesNodes(s Series) []string {
 		return []string{ActionNodeID(name)}
 	case NodeDependency:
 		return []string{DependencyNodeID(name)}
+	case SeriesDevice:
+		return []string{DeviceNodeID(name)}
 	}
 	return nil
 }
@@ -168,7 +170,7 @@ func symptomKind(a Anomaly, s Series) string {
 	return ""
 }
 
-// graphWalker walks the graph's used edges: calls and maps_to forward;
+// graphWalker walks the graph's used edges: calls, runs_on and maps_to forward;
 // contains forward, and back between provider nodes so an entity reaches its
 // instances and parents; shares_infrastructure both ways so co-located
 // entities meet, except back from a cluster node to the pods whose labels
@@ -204,7 +206,7 @@ func newGraphWalker(g Graph) graphWalker {
 			continue
 		}
 		switch e.Kind {
-		case EdgeCalls, EdgeMapsTo, EdgeMeasuredBy:
+		case EdgeCalls, EdgeRunsOn, EdgeMapsTo, EdgeMeasuredBy:
 			next[e.From] = append(next[e.From], e.To)
 		case EdgeContains:
 			next[e.From] = append(next[e.From], e.To)
@@ -591,6 +593,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		}
 		reached := walk.reach()
 		apart := walk.apart(reached)
+		devices := walker.reachedDevices(reached)
 		ctx := signatures.Context{
 			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle)},
 			Available: map[string]signatures.Availability{},
@@ -632,13 +635,27 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				bursts[a.Series] = a
 			}
 		}
+		movementOf := func(s Series) signatures.Availability {
+			state := movement(bySeries[s.ID], s, symptom, windowStart, loadGroup)
+			// A movement dropped anywhere in the look-back leaves "stayed
+			// flat" unproven, as does a window not judged through.
+			state.Unjudged = judged.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) ||
+				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged) || s.MissingShare > 0
+			return state
+		}
+		way := wayThere{kind: kind, apart: byID[symptom.Series].HubTimeApart || DeviceSeries(symptom.Series)}
+		for _, s := range series {
+			if timesScreens(s) && walker.connected(seriesNodes(s), reached) {
+				addMovement(&way.screens, movementOf(s))
+			}
+		}
 		for _, s := range series {
 			evidence := measures(s)
 			if evidence == "" || !deviceEvidence(s, evidence) || s.role() != RoleCause || !judged.Judged(symptom.Scope, s.ID) {
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
-			if walk.excludes(s.ID, evidence, connected) || providerEvent(s, evidence) && !connected {
+			if walk.excludes(s.ID, evidence, connected) || walk.excludesDevice(s, connected) || providerEvent(s, evidence) && !connected {
 				continue
 			}
 			available := ctx.Available[evidence]
@@ -653,6 +670,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				// were cut (before the onset, or within its uncertainty just
 				// after): an earlier, better one may be missing.
 				available.Partial = true
+			}
+			if _, has := bursts[s.ID]; !has && hubEvents(s) {
+				// That every session opened says nothing of how fast the hub was.
+				continue
 			}
 			available.Any = true
 			available.Connected = available.Connected || connected
@@ -674,11 +695,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				level.flat(held[evidence].of(connected), symptomGroup, connected, named.of(s), unknown)
 			}
-			state := movement(bySeries[s.ID], s, symptom, windowStart, loadGroup)
-			// A movement dropped anywhere in the look-back leaves "stayed
-			// flat" unproven, as does a window not judged through.
-			state.Unjudged = judged.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) ||
-				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged)
+			state := movementOf(s)
 			state.Any, state.Counted = true, evidence == signatures.KindDBWait && !timed(s)
 			moved[s.ID] = state
 			addMovement(&group[1], state)
@@ -738,7 +755,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			pressure := evidence == signatures.KindGeneratorPressure && a.Direction == DirectionIncrease
-			if a.Onset.Before(windowStart) && (!pressure || s.Kind == SeriesEvent || !a.End.After(symptom.Onset)) || a.Onset.After(symptom.End) {
+			strained := s.Kind == SeriesDeviceMetric && a.Direction == DirectionIncrease
+			if a.Onset.Before(windowStart) && (!pressure && !strained || s.Kind == SeriesEvent || !a.End.After(symptom.Onset)) || a.Onset.After(symptom.End) {
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
@@ -749,7 +767,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				continue
 			}
-			if walk.excludes(s.ID, evidence, connected) {
+			if walk.excludes(s.ID, evidence, connected) || walk.excludesDevice(s, connected) {
 				continue
 			}
 			if reason := drained(a, symptom, evidence); reason != "" {
@@ -803,6 +821,23 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				a, fits[a.ID] = dated, fit
 			}
+			if strained {
+				fit, dated := deviceFit(a, symptom, s, devices, way, windowStart, tuned)
+				if fit.slight {
+					if available := ctx.Available[evidence]; len(available.Slight) < maxSlightGenerators {
+						available.Slight = append(available.Slight, fit.reason)
+						ctx.Available[evidence] = available
+					}
+					continue
+				}
+				a, fits[a.ID] = dated, fit
+			}
+			if hubEvents(s) {
+				fits[a.ID] = fits[a.ID].capped(refusedSessions(s))
+			}
+			if evidence == signatures.KindAppCrash && devices.several() {
+				fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, devices.unknown())
+			}
 			if ceiling := fits[a.ID].ceiling; connected && (ceiling == "" || ceiling == ConfidenceHigh) {
 				if reason, loosely := walker.looselyConnected(s, evidence, reached, apart); loosely {
 					fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, reason)
@@ -830,6 +865,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				o.Beside = beside(s, signatures.KindDBWait, series, moved, graph)
 			case evidence == signatures.KindCPUThrottle:
 				o.Beside = beside(s, signatures.KindCPU, series, moved, graph)
+			case evidence == signatures.KindDeviceTemperature:
+				o.Beside = deviceBeside(s, series, moved)
 			}
 		}
 		temporal, left, stopped := states.temporal.grade(symptom, ctx.Observations, causes)
@@ -1194,6 +1231,10 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence is connected to the symptom through the run's graph")
 		} else if !slices.ContainsFunc(r.Supporting, func(o signatures.Observation) bool { return !callEvidence(o.Series, o.Kind) }) {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, walk.unconnectedReason())
+		} else if sig.Name == signatures.DeviceHarnessLatency.Name {
+			h.ConfidenceReasons = append(h.ConfidenceReasons, walk.unconnectedReason())
+		} else if signatures.AboutDevice(sig.Name) {
+			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonDeviceUnplaced)
 		} else {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonNoGraphPath)
 		}

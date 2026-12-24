@@ -592,31 +592,51 @@ type AppiumConfig struct {
 	ElementTimeoutMs int `json:"element_timeout_ms,omitempty"`
 	// Provider is where the device lives (pkg/deviceprovider): generic, the
 	// default, opens the session as written; local marks a lab device or
-	// emulator next to the generator. omitzero keeps the digest of a script
+	// emulator next to the generator; browserstack and kobiton are device
+	// clouds. omitzero keeps the digest of a script
 	// that names none.
 	Provider AppiumProviderConfig `json:"provider,omitzero"`
+	// App is the build of the app under test.
+	App AppiumAppConfig `json:"app,omitzero"`
 	// Timing is how a step's time is measured: until the next screen is
 	// ready (settled), with the automation overhead left out.
 	Timing AppiumTimingConfig `json:"timing,omitzero"`
 	// Metrics samples the app's and device's CPU, memory, battery, network
 	// and frames between steps.
 	Metrics AppiumMetricsConfig `json:"metrics,omitzero"`
-	// Evidence is what follows an app crash in a device session (the whole
-	// device log's key returns with its storage in MP4.3).
+	// Evidence is what a device session keeps besides its timings: the app
+	// relaunch after a crash, the screen recording, the pixel rule and the
+	// whole device log.
 	Evidence AppiumEvidenceConfig `json:"evidence,omitzero"`
 }
 
-// AppiumEvidenceConfig sets what follows an app crash. Crash and
-// not-responding detection is always on.
+// AppiumEvidenceConfig sets what follows an app crash and which pixels a
+// device session keeps. Crash and not-responding detection is always on.
 type AppiumEvidenceConfig struct {
 	// RelaunchAfterCrash starts the app again before the step after a
 	// crash or not-responding event; on by default.
 	RelaunchAfterCrash *bool `json:"relaunch_after_crash,omitempty"`
+	// Video records the device screen into the run archive, cut into
+	// segments between steps; off by default.
+	Video *bool `json:"video,omitempty"`
+	// VideoSegmentSeconds is a segment's length (default 120, 10 to 170:
+	// Android's recorder stops by itself at 180 s). 0 is the default, so
+	// the catalog's minimum stays 0; the published schema states the
+	// validator's bounds (0, or 10 to 170), set by pkg/dsl/schemagen.
+	VideoSegmentSeconds int `json:"video_segment_seconds,omitempty" jsonschema:"minimum=0,maximum=170"`
+	// KeepPixelsAfterSecret keeps screenshots and video after a step sends
+	// a secret-store value to the device; off by default (they stop being
+	// kept from that step). The opt-in is recorded with the run.
+	KeepPixelsAfterSecret *bool `json:"keep_pixels_after_sensitive_input,omitempty"`
+	// DeviceLog keeps each device session's whole log (Android logcat),
+	// scrubbed, in the run archive; off by default (a device log can hold
+	// personal data).
+	DeviceLog *bool `json:"device_log,omitempty"`
 }
 
 // IsZero reports an evidence block the script did not set.
 func (e AppiumEvidenceConfig) IsZero() bool {
-	return e.RelaunchAfterCrash == nil
+	return e.RelaunchAfterCrash == nil && e.Video == nil && e.VideoSegmentSeconds == 0 && e.KeepPixelsAfterSecret == nil && e.DeviceLog == nil
 }
 
 // AppiumMetricsConfig sets the device metrics sampler.
@@ -663,19 +683,56 @@ func (t AppiumTimingConfig) IsZero() bool {
 	return t.Settle == "" && t.StableMs == 0 && t.Probe == "" && t.HubCorrection == nil
 }
 
-// AppiumProviderConfig names a device provider. The device cloud adapters
-// add their options here.
+// AppiumProviderConfig names a device provider and sets its options.
 type AppiumProviderConfig struct {
 	// Name is a deviceprovider registry name; empty means generic. Lookup
 	// trims and folds case, so the schema does too (x-apex-enum-fold); its
 	// values mirror deviceprovider.Names() (a schemagen test checks).
-	Name string `json:"name,omitempty" jsonschema:"enum=,enum=generic,enum=local" jsonschema_extras:"x-apex-enum-fold=true"`
+	Name string `json:"name,omitempty" jsonschema:"enum=,enum=browserstack,enum=generic,enum=kobiton,enum=local" jsonschema_extras:"x-apex-enum-fold=true"`
+	// Options are the device cloud's session settings (device, os_version,
+	// name and more; each adapter lists its own and refuses any
+	// other). generic and local take none.
+	Options map[string]any `json:"options,omitempty"`
 }
 
 // IsZero reports a provider block the script did not set.
 func (p AppiumProviderConfig) IsZero() bool {
-	return p.Name == ""
+	return p.Name == "" && len(p.Options) == 0
 }
+
+// AppiumAppConfig names the app build a device session opens and what the
+// run report calls it. An app the capabilities name wins over it.
+type AppiumAppConfig struct {
+	// Ref is a provider app reference (bs://…, kobiton-store:…), or for
+	// generic and local a path or URL the Appium server can read. It
+	// becomes appium:app.
+	Ref string `json:"ref,omitempty" jsonschema:"maxLength=1024"`
+	// File is an uploaded app file, sent to the device cloud before the run
+	// starts; not together with Ref.
+	File AppiumAppFile `json:"file,omitzero"`
+	// ID is the bundle id or package name: the default of app launches and
+	// of crash detection when neither a step nor a capability names one.
+	ID string `json:"id,omitempty" jsonschema:"maxLength=128"`
+	// Version and Build are reported when neither the provider nor the
+	// device says which build ran.
+	Version string `json:"version,omitempty" jsonschema:"maxLength=64"`
+	Build   string `json:"build,omitempty" jsonschema:"maxLength=64"`
+}
+
+// IsZero reports an app block the script did not set.
+func (a AppiumAppConfig) IsZero() bool { return a == AppiumAppConfig{} }
+
+// AppiumAppFile is an .apk or .ipa stored as a project file asset. SHA256
+// and SizeBytes are checked again as the file goes to the provider.
+type AppiumAppFile struct {
+	FileName   string `json:"file_name,omitempty" jsonschema:"maxLength=255"`
+	StorageRef string `json:"storage_ref,omitempty"`
+	SHA256     string `json:"sha256,omitempty"`
+	SizeBytes  int64  `json:"size_bytes,omitempty" jsonschema:"minimum=0"`
+}
+
+// IsZero reports a file the script did not set.
+func (f AppiumAppFile) IsZero() bool { return f == AppiumAppFile{} }
 
 type SAPGUIConfig struct {
 	ConnectionString string `json:"connection_string,omitempty"`

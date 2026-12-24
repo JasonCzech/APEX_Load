@@ -60,7 +60,7 @@ func TestRCASignatureTitlesMatchTheDashboard(t *testing.T) {
 func TestRCAValidityReasonTextsMatchTheDashboard(t *testing.T) {
 	labels := dashboardLabelTable(t, "RCA_VALIDITY_REASON_LABELS")
 	var rules []string
-	for _, file := range []string{"../rca/validity.go", "../rca/shared_data.go"} {
+	for _, file := range []string{"../rca/validity.go", "../rca/shared_data.go", "../rca/device_validity.go"} {
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -69,7 +69,7 @@ func TestRCAValidityReasonTextsMatchTheDashboard(t *testing.T) {
 			rules = append(rules, match[1])
 		}
 	}
-	if !slices.Contains(rules, rca.RuleGeneratorSharedWithOtherRuns) || !slices.Contains(rules, rca.RuleSharedDataUnknown) {
+	if !slices.Contains(rules, rca.RuleGeneratorSharedWithOtherRuns) || !slices.Contains(rules, rca.RuleSharedDataUnknown) || !slices.Contains(rules, rca.RuleDeviceSamplesMissing) {
 		t.Fatalf("rules %v", rules)
 	}
 	for _, rule := range rules {
@@ -354,6 +354,21 @@ func TestRCASentenceSaysReasonCodesInWords(t *testing.T) {
 		if got := rcaReasonText(phrase); got != want {
 			t.Errorf("reason %q, want %q", got, want)
 		}
+	}
+	// A run's devices, and the metrics of a device, a hub or a generator.
+	for phrase, want := range map[string]string{
+		"the run was suspect from 10:00:00 to 10:01:30 (device_lost, device_session_unopened), during the symptom": "The run was suspect from 10:00:00 to 10:01:30 UTC (devices were lost during the run; device sessions did not open, so their VUsers sent no load), during the symptom",
+		"mem_pss_mb of Pixel 8 held at least 420 MiB; x":                                                           "App memory of Pixel 8 held at least 420 MiB; x",
+		"hub_rtt_ms of http://lab:4723 rose by 80 ms against the symptom's 400 ms":                                 "Device hub round trip of http://lab:4723 rose by 80 ms against the symptom's 400 ms",
+		"memory_pct of generator-1 was only at 40% when the symptom began, below the 72%":                          "Memory of generator-1 was only at 40% when the symptom began, below the 72%",
+		"some_thing of Pixel 8 stays": "Some_thing of Pixel 8 stays",
+	} {
+		if got := rcaReasonText(phrase); got != want {
+			t.Errorf("reason %q, want %q", got, want)
+		}
+	}
+	if got := rcaLimitationText(rca.Limitation{Code: rca.LimitationDeviceMetricSparse, Detail: "2 device metrics were not judged (cpu_pct of Pixel 8, frame_p90_ms of Pixel 8)"}); got != "Device metric sparse: 2 device metrics were not judged (CPU of Pixel 8, p90 frame time of Pixel 8)" {
+		t.Errorf("sparse limitation %q", got)
 	}
 	if got := rcaSentence("the run is invalid (), so"); got != "The run is invalid (), so" {
 		t.Errorf("no codes %q", got)

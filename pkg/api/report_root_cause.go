@@ -123,6 +123,9 @@ func reportBreachedTargets(a *rca.Assessment) []ReportBreachedTarget {
 			i = len(out)
 			at[t.ID] = i
 			out = append(out, ReportBreachedTarget{Target: rcaTargetText(t), Status: t.Status})
+			if text := rcaTargetDevicesText(t); text != "" {
+				out[i].Findings = append(out[i].Findings, text)
+			}
 		}
 		out[i].Findings = append(out[i].Findings, finding)
 	}
@@ -189,6 +192,23 @@ func rcaTargetText(t rca.Target) string {
 	return text
 }
 
+// rcaTargetDevicesText names the devices that missed a target most, as the
+// dashboard's rcaTargetDevicesText does.
+func rcaTargetDevicesText(t rca.Target) string {
+	if len(t.Devices) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, d := range t.Devices {
+		parts = append(parts, fmt.Sprintf("%s (%d of %d)", d.Label, d.Missed, d.Judged))
+	}
+	text := "Missed most on " + strings.Join(parts, ", ")
+	if t.MissedElsewhere > 0 {
+		text += fmt.Sprintf("; %d more misses on other devices, or on ones not known", t.MissedElsewhere)
+	}
+	return text
+}
+
 // rcaTargetAmounts writes a limit and what was observed to six digits, or as
 // many as their whole part has or it takes to tell them apart, and never with
 // an exponent (the dashboard's rcaTargetAmounts).
@@ -236,7 +256,12 @@ func rcaRunChangeText(c rca.RunChange) string {
 	default:
 		text += " changed from " + c.Before + " to " + c.After
 	}
-	if c.Uncertain {
+	switch {
+	case c.Context:
+		text += ", for context: it shapes the load generators' own traffic, not the devices' link"
+	case c.Uncertain && c.Kind == rca.ChangeAppBuild:
+		text += ", though nothing confirms that this is what the devices ran"
+	case c.Uncertain:
 		text += ", which may be of no consequence"
 	}
 	return text
@@ -1269,40 +1294,45 @@ func rcaEvidenceText(ref rca.EvidenceRef) string {
 }
 
 var rcaSignatureTitles = map[string]string{
-	"autoscaling_lag":        "Autoscaling lag",
-	"broker_backlog":         "Broker backlog",
-	"cache_miss_storm":       "Cache misses",
-	"capacity_limit":         "Capacity limit",
-	"change_introduced":      "Change since the baseline",
-	"circuit_breaker":        "Circuit breaker open",
-	"cold_start":             "Cold start",
-	"consumer_lag":           "Consumer lag",
-	"cpu_throttling":         "CPU throttling",
-	"database_wait":          "Database wait",
-	"dead_letters":           "Dead letters",
-	"deployment_change":      "Deployment",
-	"device_app_crash":       "App crash on device",
-	"disk_io_saturation":     "Disk saturation",
-	"downstream_errors":      "Failing dependency",
-	"downstream_slowdown":    "Slow dependency",
-	"garbage_collection":     "Garbage collection",
-	"gpu_compute_saturation": "GPU compute saturation",
-	"inference_queueing":     "Inference queueing",
-	"kv_cache_saturation":    "KV cache saturation",
-	"load_generator":         "Load generator",
-	"network_loss":           "Packet loss",
-	"network_phase":          "Network phase delay",
-	"node_pressure":          "Node pressure",
-	"payload_growth":         "Larger responses",
-	"pool_exhaustion":        "Pool exhaustion",
-	"provider_event":         "Provider event",
-	"rate_limited":           "Rate limiting",
-	"rebalance":              "Consumer rebalance",
-	"replication_lag":        "Replication lag",
-	"resource_pressure":      "Resource pressure",
-	"retries":                "Retries",
-	"slow_query":             "Slow query",
-	"thread_exhaustion":      "Thread exhaustion",
+	"autoscaling_lag":          "Autoscaling lag",
+	"broker_backlog":           "Broker backlog",
+	"cache_miss_storm":         "Cache misses",
+	"capacity_limit":           "Capacity limit",
+	"change_introduced":        "Change since the baseline",
+	"circuit_breaker":          "Circuit breaker open",
+	"cold_start":               "Cold start",
+	"consumer_lag":             "Consumer lag",
+	"cpu_throttling":           "CPU throttling",
+	"database_wait":            "Database wait",
+	"dead_letters":             "Dead letters",
+	"deployment_change":        "Deployment",
+	"device_app_crash":         "App crash on device",
+	"device_harness_latency":   "Slow device hub",
+	"device_memory_growth":     "App memory growth on device",
+	"device_resource_pressure": "App CPU pressure on device",
+	"device_thermal":           "Hot device",
+	"device_ui_jank":           "Late frames on device",
+	"disk_io_saturation":       "Disk saturation",
+	"downstream_errors":        "Failing dependency",
+	"downstream_slowdown":      "Slow dependency",
+	"garbage_collection":       "Garbage collection",
+	"gpu_compute_saturation":   "GPU compute saturation",
+	"inference_queueing":       "Inference queueing",
+	"kv_cache_saturation":      "KV cache saturation",
+	"load_generator":           "Load generator",
+	"network_loss":             "Packet loss",
+	"network_phase":            "Network phase delay",
+	"node_pressure":            "Node pressure",
+	"payload_growth":           "Larger responses",
+	"pool_exhaustion":          "Pool exhaustion",
+	"provider_event":           "Provider event",
+	"rate_limited":             "Rate limiting",
+	"rebalance":                "Consumer rebalance",
+	"replication_lag":          "Replication lag",
+	"resource_pressure":        "Resource pressure",
+	"retries":                  "Retries",
+	"slow_query":               "Slow query",
+	"thread_exhaustion":        "Thread exhaustion",
 }
 
 // rcaSignatureTitle names a signature for people. The dashboard's
@@ -1341,6 +1371,16 @@ var rcaMetricTitles = map[string]string{
 	"new_connection_rate":       "new connections",
 	"cpu_pct":                   "CPU",
 	"memory_pct":                "memory",
+	"mem_pss_mb":                "app memory",
+	"battery_temp_c":            "battery temperature",
+	"janky_frames_pct":          "janky frames",
+	"frame_p90_ms":              "p90 frame time",
+	"ui_ms":                     "UI time",
+	"launch_cold_ms":            "cold launch time",
+	"launch_warm_ms":            "warm launch time",
+	"hub_rtt_ms":                "device hub round trip",
+	"command_ms":                "device command time",
+	"session_failures":          "device sessions not opened",
 	"gc_pause_pct":              "garbage collection pauses",
 	"ephemeral_port_pct":        "ephemeral ports in use",
 	"steal_pct":                 "CPU steal",
@@ -1557,9 +1597,20 @@ func (w rcaSeriesWords) say(text string, say func(string) string) string {
 // dashboard's rcaReasonCodesInWords matches the same.
 var rcaValidityPhrasePattern = regexp.MustCompile(`(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)`)
 
-// rcaReasonCodesInWords says the validity reason codes in an engine phrase in
-// words. Stored analyses keep the engine's wording, so this covers old ones.
+// rcaMetricPhrasePattern matches how the engine names a metric of a device, a
+// device hub or a load generator: "cpu_pct of Pixel 8 held at least 70%".
+var rcaMetricPhrasePattern = regexp.MustCompile(`\b([a-z0-9]+(?:_[a-z0-9]+)+) of `)
+
+// rcaReasonCodesInWords says the validity reason codes and the metric codes in
+// an engine phrase in words. Stored analyses keep the engine's wording, so this
+// covers old ones.
 func rcaReasonCodesInWords(text string) string {
+	text = rcaMetricPhrasePattern.ReplaceAllStringFunc(text, func(match string) string {
+		if title, ok := rcaMetricTitles[strings.TrimSuffix(match, " of ")]; ok {
+			return title + " of "
+		}
+		return match
+	})
 	return rcaValidityPhrasePattern.ReplaceAllStringFunc(text, func(match string) string {
 		parts := rcaValidityPhrasePattern.FindStringSubmatch(match)
 		texts := rcaValidityReasonTexts(strings.Split(parts[2], ", "))

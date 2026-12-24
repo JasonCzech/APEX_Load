@@ -3,7 +3,15 @@ package archivecontract
 
 import (
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
+
+// MaxRunArchiveArtifacts bounds the files a run archive declares, its
+// manifest included: its own files (256), its native HARs, its device
+// evidence files and the device sessions sidecar. An integrity report
+// lists at most this many artifacts.
+const MaxRunArchiveArtifacts = 256 + protocol.MaxBrowserHARArtifactsPerRun + protocol.MaxDeviceArtifactsPerRun + 1
 
 type RunArchiveIntegrityArtifact struct {
 	Name           string `json:"name"`

@@ -108,7 +108,8 @@ func TestSymptomKindsAreNeverCauses(t *testing.T) {
 			t.Errorf("%s has role %s", kind, RoleOf(kind))
 		}
 	}
-	for _, own := range []string{signatures.KindDownstreamLatency, signatures.KindAppCrash, signatures.KindGeneratorPressure, signatures.KindProviderEvent} {
+	for _, own := range []string{signatures.KindDownstreamLatency, signatures.KindAppCrash, signatures.KindGeneratorPressure, signatures.KindProviderEvent,
+		signatures.KindDeviceCPU, signatures.KindDeviceMemory, signatures.KindDeviceTemperature, signatures.KindDeviceJank, signatures.KindDeviceHarness} {
 		if _, ok := KindNamed(own); ok {
 			t.Errorf("an operator cannot call a metric %s", own)
 		}

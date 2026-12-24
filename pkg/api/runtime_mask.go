@@ -141,8 +141,11 @@ func (r runtimeCredentialRule) freeTextKey(name string) bool {
 
 // capabilityKey reports an Appium capability credential name.
 func (r runtimeCredentialRule) capabilityKey(name string) bool {
-	if r == runtimeCredentialRuleStored && credentialCapabilityTail(name) == "unlockkey" {
-		return false
+	if r == runtimeCredentialRuleStored {
+		switch credentialCapabilityTail(name) {
+		case "unlockkey", "passcodekey", "llmapikey":
+			return false
+		}
 	}
 	return credentialCapabilityKey(name)
 }
@@ -923,6 +926,7 @@ func maskManagedTestWithOptions(test *ManagedTest, opts managedTestMaskOptions) 
 		copy(groups, test.Groups)
 		for i := range groups {
 			groups[i].RuntimeSettings = maskRuntimeSettings(groups[i].RuntimeSettings)
+			groups[i].DeviceApp = deviceAppForReaders(groups[i].DeviceApp)
 		}
 		masked.Groups = groups
 	}
@@ -948,6 +952,7 @@ func maskTestGroupsRuntimeSettings(groups []TestGroup) []TestGroup {
 	masked := cloneArchiveTestGroups(groups)
 	for i := range masked {
 		masked[i].RuntimeSettings = maskRuntimeSettings(masked[i].RuntimeSettings)
+		masked[i].DeviceApp = deviceAppForReaders(masked[i].DeviceApp)
 	}
 	return masked
 }
@@ -972,6 +977,7 @@ func maskRunArchiveProvenance(provenance RunArchiveProvenance) RunArchiveProvena
 	provenance.Groups = maskTestGroupsRuntimeSettings(provenance.Groups)
 	provenance.Inputs = maskRunInputsSnapshot(provenance.Inputs)
 	provenance.ImportedFrom = cloneRunArchiveImportProvenance(provenance.ImportedFrom)
+	provenance.DeviceApps = cloneRunDeviceApps(provenance.DeviceApps)
 	return provenance
 }
 

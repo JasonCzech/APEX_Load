@@ -37,7 +37,10 @@ import (
 // change_introduced, for what only the way the run was set up explains. An
 // observation whose onset is unordered with the symptom's weighs more for
 // each other sign that it came first. A signature declares those it leads to.
-const Version = "signatures.v8"
+// signatures.v9 adds device_resource_pressure, device_memory_growth,
+// device_thermal and device_ui_jank, judged on what a run's mobile devices
+// sampled, and device_harness_latency, on the way to them.
+const Version = "signatures.v9"
 
 // Evidence kinds: what a series measures.
 const (
@@ -105,6 +108,16 @@ const (
 	// KindAppCrash is a device's app crashes and not-responding events
 	// (a mobile observer's crash count per interval window).
 	KindAppCrash = "app_crash"
+	// KindDeviceCPU is the app's share of its device's whole CPU,
+	// KindDeviceMemory the memory it held, KindDeviceTemperature the device's
+	// battery temperature and KindDeviceJank how late the app drew its frames.
+	KindDeviceCPU         = "device_cpu"
+	KindDeviceMemory      = "device_memory"
+	KindDeviceTemperature = "device_temperature"
+	KindDeviceJank        = "device_jank"
+	// KindDeviceHarness is how long the way to the devices took: the round trip
+	// to their hub, or its commands where that was not measured.
+	KindDeviceHarness = "device_harness"
 	// KindDownstreamLatency and KindDownstreamErrors are a dependency's
 	// server time and error rate as the run's requests to it measured them:
 	// causes, apart from the latency and errors a symptom is made of.
@@ -200,7 +213,8 @@ type Observation struct {
 	Replicas *ReplicaGap
 	// Beside is how what tells the observation's cause from another moved on
 	// the same thing: a database's waits beside its statement time, a
-	// container's CPU beside its throttling. Its Any is false when nothing
+	// container's CPU beside its throttling, a device's CPU and frames beside
+	// its temperature. Its Any is false when nothing
 	// measured that there.
 	Beside Availability
 }
@@ -547,9 +561,14 @@ func (r Result) decisive() []Observation {
 }
 
 // separateCauses reports whether each entity a kind is measured on is a
-// candidate cause by itself, as a dependency is.
+// candidate cause by itself, as a dependency or a device is.
 func separateCauses(kind string) bool {
-	return kind == KindDownstreamLatency || kind == KindDownstreamErrors || kind == KindPayloadSize || kind == KindProviderEvent || kind == KindGeneratorPressure
+	switch kind {
+	case KindDownstreamLatency, KindDownstreamErrors, KindPayloadSize, KindProviderEvent, KindGeneratorPressure,
+		KindDeviceCPU, KindDeviceMemory, KindDeviceTemperature, KindDeviceJank, KindDeviceHarness:
+		return true
+	}
+	return false
 }
 
 func (s Signature) indicates(o Observation) bool {
@@ -651,6 +670,7 @@ func All() []Signature {
 		CacheMissStorm, SlowQuery, ReplicationLag, CircuitBreaker,
 		NodePressure, AutoscalingLag, DeploymentChange, CapacityLimit,
 		ChangeIntroduced,
+		DeviceResourcePressure, DeviceMemoryGrowth, DeviceThermal, DeviceUIJank, DeviceHarnessLatency,
 	}
 }
 

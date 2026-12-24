@@ -370,7 +370,7 @@ func (s *Server) buildRunDatasetEnvelope(ctx context.Context, test *ManagedTest,
 						ArchiveCurrent: !s.rcaArchiveChanged(ctx, test.ID, rcaAnalysisPayloadOf(analysis)),
 						CreatedAt:      analysis.CreatedAt.UTC(),
 						CompletedAt:    cloneTimePtr(analysis.CompletedAt),
-						Payload:        append(json.RawMessage(nil), analysis.Payload...),
+						Payload:        withoutRCADeviceEvidence(analysis.Payload),
 					}
 					if critiques, cErr := rcaStore.ListRCACritiques(projectID, test.ID, analysis.ID); cErr == nil && len(critiques) > 0 {
 						entry.Critiques = make([]RunDatasetRCACritique, 0, len(critiques))

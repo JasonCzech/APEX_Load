@@ -1638,6 +1638,7 @@ func (tr *TestRunner) installRunAdoptionHandlesLocked(b *distributedExecutionBac
 		test.GeneratorShards = flattenGroupShards(shards)
 	}
 	test.remoteTargetStates = make(map[string]string)
+	resetRemoteLoadEndedLocked(&test.distributedTestRuntime)
 	return nil
 }
 

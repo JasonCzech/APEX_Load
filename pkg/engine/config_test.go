@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
@@ -1505,5 +1506,25 @@ func TestBuildProtoConfigResolvesSecretReferencesInsideCapabilityLists(t *testin
 	}
 	if got := script.Config.Appium.Capabilities["appium:args"].([]any)[1]; got != "{{secret.CLOUD_TOKEN}}" {
 		t.Fatalf("script capabilities mutated: %v", got)
+	}
+}
+
+// A device cloud's options reach the protocol resolved, like capabilities.
+func TestBuildProtoConfigResolvesDeviceCloudOptions(t *testing.T) {
+	resolver := SecretResolverFunc(func(name string) (string, bool) { return "nightly-7", name == "BUILD_LABEL" })
+	script := &dsl.Script{Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{
+		Provider: dsl.AppiumProviderConfig{Name: "browserstack", Options: map[string]any{"build": "{{secret.BUILD_LABEL}}", "video": true}},
+	}}}
+	request := deviceprovider.RequestFromConfig(buildProtoConfigWithSecretResolver(script, resolver))
+	if request.Options["build"] != "nightly-7" || request.Options["video"] != true || request.Video {
+		t.Fatalf("request = %#v", request)
+	}
+	if script.Config.Appium.Provider.Options["build"] != "{{secret.BUILD_LABEL}}" {
+		t.Fatal("the script's options were changed")
+	}
+	on := true
+	script.Config.Appium.Evidence.Video = &on
+	if !deviceprovider.RequestFromConfig(buildProtoConfigWithSecretResolver(script, resolver)).Video {
+		t.Fatal("the provider is not told the run keeps video")
 	}
 }

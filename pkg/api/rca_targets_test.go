@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -91,7 +93,7 @@ func TestRCATargetMatching(t *testing.T) {
 		MetricSLAResults:   []analysis.MetricSLAResult{sla},
 		MonitorRuleResults: []analysis.MonitorRuleResult{monitor(of("p1"), ""), monitor(nil, ""), monitor(of("p1"), prometheusRuleCoverageIncompleteMessage)},
 	}
-	targets, limitations := archiveTargets(manifest, names, series)
+	targets, limitations := archiveTargets(manifest, names, nil, series)
 	for id, want := range map[string]string{
 		"transaction_rule:1": "transaction:Pay transaction/Pay/p95_ms true fail",
 		"transaction_rule:2": "transaction:Pay transaction/Pay/error_rate false fail",
@@ -115,6 +117,167 @@ func TestRCATargetMatching(t *testing.T) {
 	}
 }
 
+// A device SLA is matched with the series of the device that breached it, its
+// memory's growth with the memory. One on the battery is of its device alone,
+// and one whose device has no series says so.
+func TestRCATargetsOfDeviceSLAs(t *testing.T) {
+	series := []rca.Series{{ID: "device/Pixel 7/app_crashes"}}
+	for _, metric := range []string{"app_crashes", "cpu_pct", "mem_pss_mb", "janky_frames_pct"} {
+		series = append(series, rca.Series{ID: "device/Pixel 8/" + metric})
+	}
+	for name, tc := range map[string]struct{ metric, label, status, want, limitation string }{
+		"crashes":              {analysis.DeviceSLAMetricAppCrashes, "Pixel 8", "fail", "device:Pixel 8 device/Pixel 8/app_crashes", ""},
+		"CPU":                  {analysis.DeviceSLAMetricCPU, "Pixel 8", "warning", "device:Pixel 8 device/Pixel 8/cpu_pct", ""},
+		"memory":               {analysis.DeviceSLAMetricMemPSS, "Pixel 8", "fail", "device:Pixel 8 device/Pixel 8/mem_pss_mb", ""},
+		"memory growth":        {analysis.DeviceSLAMetricMemPSSGrowth, "Pixel 8", "fail", "device:Pixel 8 device/Pixel 8/mem_pss_mb", ""},
+		"frames":               {analysis.DeviceSLAMetricJankyFrames, "Pixel 8", "fail", "device:Pixel 8 device/Pixel 8/janky_frames_pct", ""},
+		"battery":              {analysis.DeviceSLAMetricBatteryDrop, "Pixel 8", "fail", "device:Pixel 8 ", ""},
+		"no series":            {analysis.DeviceSLAMetricCPU, "Pixel 7", "fail", "device:Pixel 7 ", rca.LimitationDeviceSLAUnjoined},
+		"no series, met":       {analysis.DeviceSLAMetricCPU, "Pixel 7", "pass", "", ""},
+		"no series, unjudged":  {analysis.DeviceSLAMetricCPU, "Pixel 7", "not_evaluated", "", ""},
+		"devices past the cap": {analysis.DeviceSLAMetricCPU, protocol.DeviceSummaryOtherLabel, "fail", " ", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := analysis.MetricSLAResult{Status: tc.status, Series: []analysis.MetricSLASeriesResult{{Dimensions: map[string]string{analysis.DeviceMetricSLADimension: tc.label}, Status: tc.status}}}
+			r.SLA.Family, r.SLA.Metric, r.SLA.Comparator = analysis.MetricSLAFamilyDevice, tc.metric, "lte"
+			targets, limitations := archiveTargets(&RunArchiveManifest{MetricSLAResults: []analysis.MetricSLAResult{r}}, newTargetNames(), nil, series)
+			if len(targets) != 1 || limitationCodes(limitations) != tc.limitation {
+				t.Fatalf("%+v %+v", targets, limitations)
+			}
+			x := targets[0]
+			if tc.want == "" {
+				if x.Status != tc.status || x.SeriesID != "" {
+					t.Fatalf("%+v", x)
+				}
+				return
+			}
+			if got := x.Node + " " + x.SeriesID; got != tc.want || x.SeriesID != "" && !x.Proxy || x.Node != "" && x.DeviceLabel != tc.label {
+				t.Fatalf("%q %+v", got, x)
+			}
+		})
+	}
+}
+
+// Who set a response-time target is read from what the run stored.
+func TestRCATargetOrigin(t *testing.T) {
+	ms, other := 1500.0, 800.0
+	stored := map[string]dsl.ResolvedTransactionSLAPolicy{"app": {DefaultThresholdMs: &ms, DefaultRequiredMetPct: 95, DefaultThresholdSource: "builtin", DefaultRequiredMetPctSource: "builtin", TransitionsOnly: true,
+		Transactions: map[string]dsl.ResolvedTransactionSLAEntry{"Pay": {Name: "Pay", ThresholdMs: &other, ThresholdSource: "script"}}}}
+	for name, tc := range map[string]struct {
+		transaction, threshold, share string
+		ms                            float64
+		want                          string
+	}{
+		"built in":                    {"Open cart", "builtin", "builtin", 2000, "app / Open cart: Built-in 2 s target for screen transitions (not set by the script) builtin builtin true"},
+		"with a share of its own":     {"Open cart", "builtin", "script", 2000, "app / Open cart: Built-in 2 s target for screen transitions (not set by the script; the required share was set) builtin authored true"},
+		"authored":                    {"Open cart", "script_default", "builtin", 3000, "app / Open cart within 3000 ms authored builtin false"},
+		"only in the policy":          {"Open cart", "", "", 1500, "app / Open cart: Built-in 1.5 s target for screen transitions (not set by the script) builtin builtin true"},
+		"authored in the policy":      {"pay", "", "", 800, "app / pay within 800 ms authored builtin false"},
+		"not what the policy says":    {"Open cart", "", "", 700, "app / Open cart within 700 ms   false"},
+		"a group with no such policy": {"Open cart", "group_override", "group_default", 700, "app / Open cart within 700 ms authored authored false"},
+	} {
+		x := rca.Target{Name: fmt.Sprintf("app / %s within %v ms", tc.transaction, tc.ms)}
+		describeTransactionSLA(&x, TransactionResponseTimeSLAResult{Group: "app", Transaction: tc.transaction, ThresholdMs: tc.ms, ThresholdSource: tc.threshold, RequiredMetPctSource: tc.share}, stored)
+		if got := fmt.Sprintf("%s %s %s %v", x.Name, x.ThresholdSource, x.RequiredMetPctSource, x.TransitionsOnly); got != tc.want || x.ThresholdMs != tc.ms {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// The search is slow on one of two devices. A run whose script sets no target
+// is judged by the built-in one and says so, one that sets 3 s is judged by that,
+// and the analysis and the run report give the same share.
+func TestRCADeviceTransitionTargetFromTheArchive(t *testing.T) {
+	server, store := baselineTestServer(t)
+	t.Setenv("APEXLOAD_RCA_V2_PROJECTS", storage.DefaultProjectID)
+	for run, tc := range map[string]struct {
+		authored *dsl.TransactionSLAConfig
+		name     string
+	}{
+		"rca-transition-builtin":  {nil, "app / Open search: Built-in 2 s target for screen transitions (not set by the script)"},
+		"rca-transition-authored": {&dsl.TransactionSLAConfig{DefaultThresholdMs: func(v float64) *float64 { return &v }(3000)}, "app / Open search within 3000 ms"},
+	} {
+		record := exemplarArchiveFixture(t, server, store, run, func(i int, tx *TransactionEvent) {
+			// Each second pair of rows is a step and its transaction, of one VUser.
+			vuser, label := 1+i/2%2, []string{"Pixel 8", "Galaxy S24"}[i/2%2]
+			tx.Group, tx.VUserID, tx.ActionName, tx.StatusCode, tx.DurationMs = "app", vuser, "Open search", 0, 900
+			tx.PropertyDimensions = map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}
+			if vuser == 1 && i >= 180 {
+				tx.DurationMs = 4000
+			}
+			if i%2 == 0 {
+				tx.DependencyType, tx.SourceTransaction = "appium", "Open search"
+				if i >= 40 {
+					// The first steps come before any sample.
+					tx.ClientMetrics = deviceRow(vuser, "", "", label).ClientMetrics
+				}
+				return
+			}
+			tx.Population, tx.BusinessTransaction, tx.DependencyType = "transaction", true, ""
+		})
+		policy := dsl.ResolveScriptTransactionSLAPolicy(&dsl.Script{Protocol: "appium"}, tc.authored, dsl.TransactionSLALayer{}, dsl.TransactionSLALayer{}, nil, nil)
+		writeArchiveSidecar(t, record, "unused.jsonl", []int{}, func(m *RunArchiveManifest) {
+			m.Provenance.Groups = []TestGroup{{Name: "app", ResolvedTransactionSLA: &policy}}
+			if err := applyTransactionResponseTimeSLAs(record.ArchivePath, m); err != nil {
+				t.Fatal(err)
+			}
+		})
+		assessment := completedRCAAssessment(t, server, run, nil)
+		var found []rca.Target
+		for _, a := range assessment.Anomalies {
+			found = append(found, a.Targets...)
+		}
+		if len(found) != 1 || found[0].Name != tc.name || found[0].Node != "transaction:Open search" || found[0].SeriesID != "transaction/Open search/p95_ms" {
+			t.Fatalf("%s: %+v, states %+v", run, found, assessment.StateSymptoms)
+		}
+		x := found[0]
+		if want := []rca.TargetDevice{{Label: "Pixel 8", Judged: 90, Missed: 45}}; !slices.Equal(x.Devices, want) || x.MissedElsewhere != 0 {
+			t.Errorf("%s: %+v and %d more", run, x.Devices, x.MissedElsewhere)
+		}
+		report := getRCA[RunArchiveReport](t, server, "/api/v1/tests/"+run+"/archive/report", "")
+		if results := report.TransactionResponseTimeSLAResults; len(results) != 1 || x.Observed == nil || *x.Observed != results[0].MetPct || *x.Observed != 75 || x.Threshold != results[0].RequiredMetPct {
+			t.Errorf("%s: %+v against the report's %+v", run, x, results)
+		}
+		view := reportRootCauseFromV2(assessment, nil)
+		if len(view.Targets) != 1 || view.Targets[0].Target != tc.name+": met by ≥ 95%, observed 75%" || view.Targets[0].Findings[0] != "Missed most on Pixel 8 (45 of 90)" {
+			t.Errorf("%s: %+v", run, view.Targets)
+		}
+	}
+}
+
+// Misses are listed for the devices that missed most, and the rest counted.
+func TestRCATargetDevices(t *testing.T) {
+	ms := 1000.0
+	c := newDeviceCollector(&RunArchiveManifest{Provenance: RunArchiveProvenance{Groups: []TestGroup{{Name: "app", TransactionResponseTimeSLAMs: &ms}}}}, nil)
+	var total int64
+	for vuser := 1; vuser <= 8; vuser++ {
+		label := fmt.Sprintf("Phone %d", vuser)
+		if vuser == 8 {
+			// It never names its device.
+			label = ""
+		}
+		c.add(deviceRow(vuser, "", "Open", label))
+		for i := range vuser {
+			row := deviceRow(vuser, "", "Open", "")
+			row.BusinessTransaction, row.Population, row.DependencyType, row.DurationMs = true, "transaction", "", 2000
+			if i == 0 {
+				row.DurationMs = 10
+			} else {
+				total++
+			}
+			c.add(row)
+		}
+	}
+	devices, elsewhere := c.missed(TransactionResponseTimeSLAResult{Group: "app", Transaction: "open", MissedCount: total})
+	if len(devices) != rca.MaxTargetDevices || devices[0] != (rca.TargetDevice{Label: "Phone 7", Judged: 7, Missed: 6}) || devices[4].Label != "Phone 3" || elsewhere != 1+7 {
+		t.Fatalf("%+v and %d of %d", devices, elsewhere, total)
+	}
+	text := rcaTargetDevicesText(rca.Target{Devices: devices[:2], MissedElsewhere: 9})
+	if text != "Missed most on Phone 7 (6 of 7), Phone 6 (5 of 6); 9 more misses on other devices, or on ones not known" {
+		t.Error(text)
+	}
+}
+
 // No series measures the time between two tokens: a request's mean may hold
 // while it stalls.
 func TestRCAInterTokenTargetsHaveNoSeriesOfTheirOwn(t *testing.T) {
@@ -123,7 +286,7 @@ func TestRCAInterTokenTargetsHaveNoSeriesOfTheirOwn(t *testing.T) {
 	rule := func(metric string) TransactionSLARuleResult {
 		return TransactionSLARuleResult{Rule: TransactionSLARule{Transaction: "Chat", Metric: metric, Comparator: "lte"}, Status: "fail"}
 	}
-	targets, _ := archiveTargets(&RunArchiveManifest{TransactionRuleResults: []TransactionSLARuleResult{rule("p95_itl_ms"), rule("p95_tpot_ms")}}, names, []rca.Series{{ID: "transaction/Chat/tpot_p95_ms"}})
+	targets, _ := archiveTargets(&RunArchiveManifest{TransactionRuleResults: []TransactionSLARuleResult{rule("p95_itl_ms"), rule("p95_tpot_ms")}}, names, nil, []rca.Series{{ID: "transaction/Chat/tpot_p95_ms"}})
 	if len(targets) != 2 || !targets[0].Proxy || targets[1].Proxy || targets[0].SeriesID != "transaction/Chat/tpot_p95_ms" {
 		t.Fatalf("%+v", targets)
 	}
@@ -197,7 +360,7 @@ func TestRCATargetSeriesMeasureTheRule(t *testing.T) {
 		{TransactionSLARule{Transaction: "Rare", Metric: "p50_duration_ms", Comparator: "lte"}, "p95_ms [] true"},
 	} {
 		c.rule.Transaction = firstNonEmpty(c.rule.Transaction, "Pay")
-		targets, _ := archiveTargets(&RunArchiveManifest{TransactionRuleResults: []TransactionSLARuleResult{{Rule: c.rule, Status: "fail"}}}, names, series)
+		targets, _ := archiveTargets(&RunArchiveManifest{TransactionRuleResults: []TransactionSLARuleResult{{Rule: c.rule, Status: "fail"}}}, names, nil, series)
 		x := targets[0]
 		if got := fmt.Sprintf("%s %v %v", strings.TrimPrefix(x.SeriesID, "transaction/"+c.rule.Transaction+"/"), x.Also, x.Proxy); got != c.want || x.Node != rca.TransactionNodeID(c.rule.Transaction) {
 			t.Errorf("%+v: %s at %s, want %s", c.rule, got, x.Node, c.want)

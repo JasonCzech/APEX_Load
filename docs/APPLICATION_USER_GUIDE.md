@@ -1297,8 +1297,11 @@ A scenario brings together:
 A transaction SLA judges response times. A **metric SLA** judges another measurement
 of the run against a limit: **Route latency** (the network probes a run makes to each
 endpoint it targets: latency, jitter, the DNS, connect, TLS and first-byte phases, and
-the probe success rate) or a **Monitored metric** (a series from an attached
-Prometheus, Dynatrace or Elastic source, or a host metric from a collector pack). Each
+the probe success rate), a **Monitored metric** (a series from an attached
+Prometheus, Dynatrace or Elastic source, or a host metric from a collector pack) or a
+**Device** metric (what a device observer reports about the phone or tablet it drives:
+app crashes, memory, CPU, battery and janky frames; see
+[Device SLAs, baselines and gates](#device-slas-baselines-and-gates)). Each
 one reads as a sentence, such as "Average route latency at most 100 ms": a statistic
 (**Average**, **Minimum** or **Maximum**), the metric, a comparison, a limit with its
 unit, and what a breach does (**Fail the run** or **Warning only**).
@@ -1374,10 +1377,55 @@ Protocol behavior & session):
 
 - a device cloud's WebDriver hub, with its credentials as project-secret
   references, such as `https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub`;
-  the cloud's own capabilities (such as its device group) go in the capabilities;
+  the cloud's own capabilities (such as its device group) go in the capabilities.
+  For BrowserStack App Automate and Kobiton, choose the cloud under **Device
+  provider** and set the device, OS version and session name in **Device cloud
+  options**. Both are built from the clouds' public documentation and have not
+  been run on a live account yet; see
+  [Device provider capabilities](guides/DEVICE_PROVIDER_CAPABILITIES.md);
 - or, for development, Appium on a Mac driving an iOS simulator
   (`http://127.0.0.1:4723`, `appium:automationName` `XCUITest`, and the simulator's
   `appium:udid`).
+
+**Name the app build.** So that a run says which build it measured, fill in the app
+fields next to the provider (`config.appium.app`):
+
+- **App reference**: `bs://…` or `kobiton-store:…` for an app the cloud already has,
+  or a path or URL the Appium server can read. An app the capabilities name wins over
+  it. To compare two builds, name the app here and not in the capabilities: the
+  capabilities are part of the test setup, so a baseline comparison of two runs whose
+  capabilities name different apps gives no regression verdict.
+- **App file** (BrowserStack and Kobiton only): an `.apk` or `.ipa` of up to 256 MB.
+  APEX keeps it with the project's import files. When a run, shakeout, replay or debug
+  session starts, the controller sends it to the cloud the script names, and nowhere
+  else. A run sends a file once for each cloud account, however many devices and groups
+  use it. If the cloud refuses the file, the run fails before any load starts and shows
+  the cloud's message. A run with a script shakeout uploads first: it stays **Pending**
+  with the reason `waiting for the app upload` and starts on its own when the upload is
+  done, while other runs go on. If that upload fails, the run goes to **Shakeout review**
+  like a failed shakeout, and a scheduled run shows that on its schedule. Replays, debug sessions and calibrations in the editor share
+  one upload of the same file for an hour. If it takes longer than about two minutes, a
+  replay or calibration says the app is still being uploaded: try again in a moment. A
+  debug session waits and shows the upload in its log. Set a reference or a file, not
+  both. For any other provider, use a reference. Uploads have not been run on a live
+  account yet. You can go on editing while a file uploads, on any tab;
+  keep the script open until the upload ends. Leaving the script before that asks
+  first. If the file can no longer be added to the script, for example because the
+  Source tab has edits you have not applied, a message says so.
+- **App ID**: the bundle ID or package name. App launches and crash detection use it
+  when neither the step nor the capabilities name an app.
+- **App version** and **App build**: shown only when neither the cloud nor the device
+  says which version ran. Choosing another file clears them, and so does
+  **Remove file**: fill them in after you choose the file.
+
+The report's **Device experience** section names each device's app ID, version and
+build, and where they came from: the cloud's session details, the Android device itself
+(local provider), or the script. When devices ran different builds of one app, the
+report says so. A virtual user that opened many builds, over many sessions, may have
+more than the report keeps; the report then says that some builds are missing. It says
+the same when the run's session records could not be read.
+A CI job can test a fresh build without editing the script: see
+[Test a fresh app build](CICD_INTEGRATION.md#test-a-fresh-app-build).
 
 The generator that runs the observer group opens the session, so it must reach the
 Appium server: a device cloud's hub from anywhere with internet access, Appium on a
@@ -1520,6 +1568,9 @@ first judged transition. For a CI run with **require SLA**, the built-in counts 
   single slow screen can drop a step below 95%. Set a lower required share for such runs
   (`config.transaction_sla.default_required_met_pct`, or `required_met_pct` on one
   transaction); that keeps the built-in target.
+- **In root-cause analysis** a missed built-in target reads "Built-in 2 s target for
+  screen transitions (not set by the script)", with the share the run report shows and
+  the devices that missed it most.
 
 **Device metrics.** While the session runs, APEX samples the app and the device:
 CPU (`cpu_pct`, the app's share of the whole device in percent: 100 means every core
@@ -1534,11 +1585,11 @@ network and frame values cover: a source that did not answer in the previous sam
 (it failed, was cut off or was resting) gives no network or frame value in the next
 one, only a new starting point. Runtime settings ›
 Protocol behavior & session › **Device metrics** turns it on or off
-(`config.appium.metrics.enabled`); left unset it is on for the **Local** provider and
-off for **Generic**. **Device metrics interval** (`config.appium.metrics.interval_ms`)
+(`config.appium.metrics.enabled`); left unset it is on for every provider but
+**Generic**. **Device metrics interval** (`config.appium.metrics.interval_ms`)
 is how often a sample is due: every 5 seconds by default, from 1000 to 600000 ms (at
 most once a second, at least once every 10 minutes). A
-script that samples (metrics on, or left unset with the Local provider) needs
+script that samples (metrics on, or left unset with any provider but Generic) needs
 generators that advertise `device_metrics_v1`, so every virtual user of the run
 samples alike; one with metrics turned off does not.
 
@@ -1564,17 +1615,18 @@ samples alike; one with metrics turned off does not.
   over `dumpsys cpuinfo`'s window of several minutes, not per interval, and 0 while
   the app runs but is idle); frames come from `dumpsys
   gfxinfo` and the battery temperature from `dumpsys thermalservice`. Those three run
-  through `mobile: shell`, which APEX sends **only with the Local provider**, and which
-  works only when Appium was started with
+  through `mobile: shell`, which APEX sends **only with the Local and Kobiton
+  providers**; a local Appium must be started with
   `--allow-insecure=uiautomator2:adb_shell`. Memory, CPU and frames are the app's own
-  (the app in `appium:appPackage`, else the app in front when the session opened);
+  (the app in `appium:appPackage`, else the script's **App ID**, else the app in front
+  when the session opened);
   battery and network are the whole device's. Network bytes come from Android's
   recorded statistics, which it updates in steps, so a sample often shows 0 and a
   later one the traffic since.
 - **What is missing, and why.** The session's device record (`device_observer`
   evidence on its first step) lists `metric_sources`: each metric's source and whether
   it is the app's or the device's, or why the device could not supply it (for example
-  "shell sources are tried only with the local provider", or the start flag above).
+  "this device provider is not asked for adb shell", or the start flag above).
   iOS reports almost nothing through Appium, so on iOS most metrics say so. A source
   that fails three samples in a row is not tried again. A sample's commands may take
   500 ms (not counting `top`'s own 250 ms measuring window, or the server round
@@ -1630,7 +1682,8 @@ samples alike; one with metrics turned off does not.
 **Crashes and not-responding events.** APEX watches the app under test for
 crashes and "not responding" (ANR) events during every Appium session; nothing
 needs to be turned on, but the script needs a generator that advertises
-`device_crash_v1`.
+`device_crash_v1` and `device_no_answer_v1` (it marks steps the device server left
+unanswered, which device SLAs read).
 
 - **How it finds them.** After every step, in the gap before the next one, APEX
   reads the device log lines written since the previous step (Android logcat)
@@ -1638,8 +1691,8 @@ needs to be turned on, but the script needs a generator that advertises
   app's process. The read takes a few milliseconds and is left out of the
   step's time and of the transactions around it. Crashes logged before the
   session opened are ignored, and so are other apps' crashes. The apps watched
-  are the one the capabilities name (`appium:appPackage` / `appium:bundleId`)
-  and up to three more the script activated or launched (as soon as the
+  are the one the capabilities name (`appium:appPackage` / `appium:bundleId`),
+  else the script's **App ID**, and up to three more the script activated or launched (as soon as the
   start command succeeded, so an app that crashes on its first launch is
   caught); a crash in any of them counts and names the app. The launcher and
   system apps never are watched. Only when the device log cannot be read does a failed step
@@ -1672,12 +1725,121 @@ needs to be turned on, but the script needs a generator that advertises
 - **Counts.** Each device label counts its app crashes and not-responding
   events per interval, including the crashes of every watched app
   (companion apps and the fallback app included). The run totals are in
-  the run's device summary data; there is no dashboard panel for them yet,
-  and crash SLAs come with a later release (MP7.2). Root-cause analysis can
+  the run report's Device experience section, and a device metric SLA can
+  fail the run on them (**The crash gate**). Root-cause analysis can
   name **App crash on device** as a hypothesis when crashes happened in the
-  failures' window.
-- **Device logs.** Keeping each session's whole device log is not available
-  yet; it arrives with its storage in a later release.
+  failures' window, and **App CPU pressure on device**, **App memory growth
+  on device**, **Hot device** or **Late frames on device** when a device's
+  samples rose before its steps slowed or failed. It also treats slower app
+  launches and screens as symptoms of their own, and names **Slow device hub**
+  when the time to reach the devices grew and the app's screens did not. Keep
+  the hub correction on for that: without it the hub's round trip is not
+  recorded and the analysis is less sure. The levels these are judged
+  by are starting values that no physical devices have confirmed yet.
+- **Device logs.** Turn on Protocol behavior & session › **Keep the device
+  log** (`config.appium.evidence.device_log`, off by default) to keep each
+  device session's whole log, from every process, in the run archive (see
+  **Device logs** below).
+
+**Device video and screenshots.** Turn on Protocol behavior & session ›
+**Record the device screen** (`config.appium.evidence.video`) to keep a
+video of each device session in the run archive.
+
+- **How it is recorded.** Appium records the screen in segments of
+  **Video segment length** seconds (`video_segment_seconds`, 120 by default,
+  10 to 170). A segment is cut between steps, also during a long think time
+  when no step is running, and the cut is never part of a step's time. Each
+  segment lists the steps it shows and when each one starts in the video
+  (to within the small error the session list gives), and failed steps are
+  marked. A step the run retries is listed once, at its last attempt. When
+  video is on, a failed step also keeps a screenshot (its last attempt's
+  only). Every **appium_screenshot** step keeps its image whether video is
+  on or not. Finished segments and screenshots go to the run archive as
+  they are cut, not at the end of the virtual user. Script replays and
+  shakeouts record nothing: they have no run archive to keep it in. If the
+  device refuses to start recording three times in a row, the session
+  stops trying and its record says the video is unavailable. Handing the
+  evidence over never counts toward a step's or transaction's time. When a
+  virtual user leaves normally (its iterations are done, the duration
+  ends, the load is ramped or scaled down, or the run is stopped
+  gracefully), its last video segment is kept and all its device sessions
+  are closed. Only stopping a run hard (or aborting it) leaves out a video
+  still being copied off the device (counted as stopped with the run); the
+  device session is still closed, but sessions lost earlier in the run are
+  not retried.
+- **Where to find it.** The run report's **Device** area shows it (see
+  the run report areas below). Through the API, `GET
+  /api/v1/tests/{id}/archive/device/sessions` lists each session's
+  segments, step positions and screenshots, and says why anything is
+  missing; anyone who can see the run can call it. `GET
+  /api/v1/tests/{id}/archive/device/artifacts/{artifact}` downloads one
+  video or screenshot and needs editor access to the project; videos
+  support range requests, so a player can seek. `GET
+  /api/v1/tests/{id}/archive/device/sessions/{session}/steps` lists one
+  device observer's steps (start time, UI time, command time, hub round
+  trip, resolution, outcome, screenshot, crash excerpt, launch, and the
+  video step it maps to, and how long after the step's start its command
+  was sent); `{session}` is the `session_key` the report's
+  `device_sessions` or `device_sessions_unopened` list gives. Anyone who
+  can see the run can call it; like other archive drill-downs, two calls
+  per user at once (more are refused with 429 and can be retried; the
+  Device area retries once after the time the server asks for).
+  When run archives are kept
+  in object storage, opening a run's report does not download its videos:
+  each one is downloaded and checked the first time someone opens it.
+  Because of that, checking such an archive's integrity reports
+  **partially verified**: videos and screenshots nobody has opened yet
+  are listed as not checked until they are downloaded, and a CI run's
+  evidence counts them the same way. A downloaded copy that no longer
+  matches the archive is removed, counted as not checked, and downloaded
+  again the next time it is opened. Safe exports of the archive never
+  include the files or the session list.
+- **Limits.** 64 MiB per segment, 256 MiB of video per session, 1 GiB of
+  device evidence per run, 2 MiB per screenshot and 200 screenshots per
+  session. A generator also holds at most 1 GiB of evidence waiting for the
+  archive. Anything past a limit is left out and counted with the reason.
+  Once the run as a whole is full, a virtual user stops recording rather
+  than recording video that cannot be kept. When the run archive has no
+  room left for a virtual user's video segment, that virtual user records
+  no more video but still keeps the screenshots that fit. An archive lists
+  at most 1,024 device sessions; a virtual user whose session cannot be
+  listed stops recording video and screenshots.
+  In a distributed run the session list is collected before the videos, so
+  a run near its limit still lists every session. When the generators
+  together have more than 1,024 sessions, they are listed in generator
+  order, so collecting the archive again lists the same ones.
+- **How long they are kept.** Videos and screenshots can be downloaded for
+  **Device evidence retention days** (Settings › Archive & HAR retention, 7
+  by default) after the run. After that the download answers that the
+  evidence has expired; the files themselves go when the run archive is
+  pruned.
+- **Secrets on the device.** Screens can show what a step typed. From the
+  first step that types or sends a secret-store value to a device, also
+  encoded (URL-escaped in a deep link, base64 in a clipboard), no more
+  screenshots or video are kept for that virtual user, on any of its
+  devices: a parallel branch's device counts too. The session says why. A
+  secret used only in the Appium server URL or as a device cloud credential
+  does not count. To keep them anyway, the script's author can turn on
+  **Keep screenshots and video after a secret is sent to the device**
+  (`keep_pixels_after_sensitive_input`) in the script's Appium settings; it
+  cannot be set by an import or a runtime override (a run or scenario that
+  tries lists it under `ignored_runtime_fields`). The session records the
+  option; once a secret does reach the device under it, the session and the
+  run archive record that the option was used.
+- **Device clouds.** With the BrowserStack or Kobiton provider the cloud
+  records the session itself, and the run downloads that recording when the
+  virtual user ends, waiting up to two minutes for all its sessions together.
+  A recording that is not ready by then, or is larger than one video segment
+  may be, is listed as omitted. The virtual user counts as finished
+  meanwhile. The run shows as running until its last recording is settled, up
+  to two minutes after its load ended; its end time, duration and rates stop
+  where the load did. **Stop** cuts that wait to a few seconds, and recordings
+  not ready by then are omitted; a run whose load had already ended still
+  completes, unless its controller fails over before that stop is finished:
+  the run then ends aborted. The cloud keeps its own copy even when the run withholds the video because a
+  secret reached the device. Neither provider has been run on a live account
+  yet.
+
 - **Limits.** iOS logs are not read yet (the crash format is unverified), so
   only the "app not running after a failed step" check applies there. If the
   device cloud blocks the log command, the session record says the log is
@@ -1688,6 +1850,70 @@ needs to be turned on, but the script needs a generator that advertises
   (`appium:app`) when the script never launches or activates an app. Such a
   session claims no crash watch (the session record says why, in
   `crash_watch_reason`), so its device's zero crashes is not a measured zero.
+
+**Device logs.** With **Keep the device log**
+(`config.appium.evidence.device_log`) on, each device session keeps its
+whole device log in the run archive. The generator needs feature
+`device_log_v1`.
+
+- **How it is read.** The log is read where crash detection already reads
+  it, between steps (after each step, as an iteration starts and as the
+  virtual user ends), so keeping it adds no command to a step and no time
+  to it. Lines the device logged just before the session was asked for
+  (the app starting) are kept, only when the device clock offset was
+  measured; older ones are not. Only Android's logcat is read for now: an
+  iOS session keeps no log, and its device evidence counts the log as not
+  kept (`log_unreadable`, with the session record's reason).
+- **Clock.** As each session opens, the device's time is read once,
+  bracketed by the command's send and answer, to measure how far the
+  device clock is from the load generator's (the offset, its error bound
+  and the read used are kept with the log). On a local Appium server that
+  allows `adb_shell`, and on Kobiton, the time is read to the nanosecond with `date`
+  (`shell_date`), so the error is about half the round trip; otherwise
+  Appium's device time is used (`device_time`, whole seconds, so the error
+  is up to a second). With it, every line is placed on the run's timeline.
+  If the device time cannot be read, the log is still kept and says why;
+  each line then shows its own device time, marked as the device's, and is
+  not linked to the timeline.
+- **Several logs.** A session that is renewed during the run starts a new
+  log, so a virtual user can have several, in the order they started. The
+  log of a replaced session is handed to the archive at the renewal.
+- **Limits.** 16 MiB per log: past it the log keeps its start and its end,
+  and a marker line says how many lines were left out where. Marker lines
+  also show a stretch the log could not be read (also after one failed
+  read, whose lines the server may have dropped), a session lost under the
+  log (its last lines are read once more), and a read that found the
+  server's log buffer full (lines may be missing before it). Logs count
+  toward the device evidence limits (1 GiB and 4,096 files per run); a log
+  read but empty is not kept. A log that was never read, or could not be
+  handed to the archive, is counted as not kept with its reason.
+- **Privacy.** Every line is scrubbed with the run's redaction rules before
+  it leaves the virtual user, and nothing is kept while runtime credentials
+  cannot be redacted. A device log can still hold personal data, so
+  reading it needs editor access to the project; it stops being served
+  after **Device evidence retention days**, and safe exports never include
+  it.
+- **Where to find it.** In the run report's **Device** area (below). `GET
+  /api/v1/tests/{id}/archive/device/sessions/{session}/log` (editor access)
+  returns a page of one virtual user's log: `log` picks among its logs
+  (from 1, or by its file name), `from_ms` and `to_ms` a window in
+  milliseconds from the run's start, or `from_at` and `to_at` one as Unix
+  milliseconds (on the generator clock; not applied to a log without a
+  clock offset, which the answer says; a window that starts where lines
+  were left out begins with the marker line), `level` a lowest level
+  (`verbose`, `debug`, `info`, `warn`, `error`, `fatal`), `q` text to find
+  (at most 256 bytes, any case), `app_only=true` the watched app's
+  processes only, `include_line` a line every filter lets through,
+  `cursor` and `limit` (500 by default, at most 2,000) the page. Each row
+  has the line's number, text, device time, time on the generator clock
+  and from the run's start (when the log has a clock offset; a line whose
+  time is far outside the session, such as after a clock reset, is not
+  placed), its own device-local time when it is not placed, level, process
+  id, tag, and whether it is the app's, a crash line or a marker.
+  The answer also lists the log's crash and not-responding lines. Like
+  other archive drill-downs, two calls per user at once; more are refused
+  with 429 and can be retried. The whole file downloads from the device
+  artifact route.
 
 **App launch timing.** One **appium_launch_app** step measures a cold or a warm launch
 of the app. Set `params.mode` to `cold` (the step closes the app first, skipping that
@@ -1795,6 +2021,129 @@ A skipped iteration still counts toward an iteration limit and uses its data row
 
 A redirect from the Appium server is followed only to a host the project's runtime
 target policy allows.
+
+#### Device SLAs, baselines and gates
+
+**App launch time** is a step time, so an ordinary transaction SLA judges it: give the
+launch step's transaction (for example `Launch app`) a response-time SLA at P90, such as
+"P90 at most 1,500 ms". Screen transition times are judged by the Appium built-in
+target and by transaction SLAs on each step.
+
+**Device metric SLAs.** A metric SLA of the **Device** family judges the series a device
+observer reports, one series per device label. APEX Load builds the label from the
+device's model, platform version and a short tag, such as `Pixel 7 · Android 16 · 0a1b2c`;
+copy it from the run report's Device experience section. With no filter the SLA judges
+every device and fails when any device fails; the filter `device_label` judges one device.
+The metrics:
+
+| Metric | Unit | What it judges |
+| --- | --- | --- |
+| `app_crashes` | count | App crashes found by crash detection, as a running total from the start of the SLA window |
+| `app_not_responding` | count | Not-responding (ANR) events, as a running total |
+| `mem_pss_mb` | MiB | The app's memory (PSS) |
+| `mem_pss_growth_mb` | MiB | Memory growth: each reporting interval's memory minus the device's base level, the lower of the average and the last sample of its first interval in the window (the lower sample, when the interval held two) |
+| `cpu_pct` | percent | The app's CPU use, as a share of the whole device (100 = every core busy) |
+| `battery_drop_pct` | percent | Battery drop: the highest battery level of the device's first interval in the window minus each later level |
+| `janky_frames_pct` | percent | The share of janky frames |
+
+The stored device series keep each reporting interval's count, average, maximum and
+latest value, not a minimum, so a device SLA judges **Average** or **Maximum** only.
+Crash and not-responding counts are kept per reporting interval; the SLA adds them up per
+device, so a crash anywhere in the window, also one found after the last step, is
+counted. A device's counter covers every reporting interval once crash detection reports
+it, so it is never too sparse to judge. The sampled metrics are taken between steps
+(every 5 seconds by default), so a device SLA needs **60%** coverage unless you change
+it; coverage counts the stretches (30 seconds, or two reporting intervals when they are
+longer) that have at least one sample, from the device's first report in the window. It
+counts to the device's last report when its virtual user went on to another device or
+finished its work, so a device that joined late, finished early or was replaced is judged
+over the time it was there. A device that went silent while its virtual user ran on, or
+whose session or device server was lost, counts to the end of the window: a few early
+samples do not pass a run. A device that left and came back is counted across the gap.
+
+Growth and drop are derived per device label, not per session, so run each device with
+one virtual user. When two virtual users report the same label the SLA cannot derive
+growth or drop for it. A device with samples in only one interval has no growth or drop.
+A session restarted on the same device keeps the base level of the first session, so
+growth after a restart is measured from the earlier base.
+
+**The crash gate.** To fail a run on any crash, add a device SLA "Maximum `app_crashes`
+equal to 0" (or at most 0) that fails the run. A crashing step already fails its own
+transaction; the SLA also catches crashes between steps and gates CI on the count.
+It does not notice a lost device: when the device server dies mid-run, no crash was
+counted and the crash SLA passes. Add a sampled SLA beside it, such as a memory maximum,
+which is then not judged and leaves the run **Inconclusive**.
+
+What a device SLA cannot judge depends on where the SLA comes from, as for other metric
+SLAs. A scenario's own SLA that cannot judge a device reports it: a **Fail the run** SLA
+then makes the run **Inconclusive** (`sla_incomplete`; `apexctl` exits 1), a **Warning
+only** SLA never does. A system default (or a scenario's override of one) ignores what it
+cannot match. The exception is a device that reported the metric for too little of the
+window: as for every metric SLA, a default that fails the run is then not evaluated and
+the run is **Inconclusive**. The cases:
+
+- A run with no device observer group: a default is **Not applicable**; a scenario's own
+  SLA is not evaluated.
+- No device reported at all (the sessions never opened, or device metrics and crash
+  detection were off): a default is **Not applicable**; a scenario's own SLA is not
+  evaluated.
+- A device observer whose session never opened while other devices reported: a
+  scenario's own **Fail the run** SLA without a `device_label` filter counts that device
+  as unjudged; a default judges the devices that reported. The same holds for a device
+  whose session opened but which reported nothing (device metrics off, and no app to
+  watch for crashes).
+- A device that reported but has no source for the metric (crash detection off for a
+  crash gate, or a metric the device cannot sample: an iOS device samples only battery):
+  a scenario's own **Fail the run** SLA counts that device as unjudged; a warning or a
+  default leaves the device out (**Not applicable** when no device has the metric).
+- A filter naming a device label that never reported: a scenario's own SLA is not
+  evaluated; a default is **Not applicable**.
+- Growth and drop are not derived for a label two virtual users share, nor for
+  `__other__`, the series devices past the summary's 64 labels share: a scenario's own
+  **Fail the run** SLA counts that label as unjudged; a warning or a default leaves it out.
+
+Device SLAs are judged while the run is active too, on the controller's recorded
+intervals, as other metric SLAs are. Until a device reports, a device SLA is not
+evaluated, because its session may still be opening. The live view does not read each
+virtual user's steps, so three things are settled only when the run ends: a label two
+virtual users share (its live growth can be wrong), a device that never opened or never
+reported (a live crash gate can show **Pass**), and a device that was replaced (its live
+coverage keeps falling). A run can judge at most 128 metric SLAs and 256 series per SLA,
+enough for a matrix of 20 devices.
+
+**Device rows in a baseline comparison.** When the compared runs have device observers,
+**Baseline comparison** adds a **Devices** table read from each run report's Device
+experience: for each device and step the UI time P90 (the launch time P90 on a launch
+step), and for each device's whole run its memory maximum and crash counts. Rows pair by
+device label and step name; when the current run or a baseline gives one label to two
+devices (or a device has no label), their rows pair by label, group and virtual user
+instead. A device or step only one run has is listed, marked as absent from the other
+run, and left out of the verdict. When a virtual user drove more than one device (its
+session was renewed on another device, or parallel branches used others), its rows are
+marked **mix devices**, name the other devices, and get no verdict: a change could be the
+device's. Launch steps show how many of the timed launches were cold and how many warm.
+When the two runs were not mainly the same mode, or more than 5% of one run's launches
+were the other mode, the row is marked **mix cold and warm launches** and gets no
+verdict, because the operating system can change the mode and that alone moves the P90.
+The memory maximum belongs to the device label, so virtual users that share a label show
+the same figure, and the row says so. When crashes were not counted, the row gives the
+reason. The figures cover each whole run, not the selected load windows. Add **device ui
+p90** or **device launch p90** to the acceptance metrics to judge the step rows with the
+latency thresholds; acceptance groups select the device observer group. Each side needs
+100 UI times (launch times) of the step, and a step with fewer reports **Too few
+samples** instead of a verdict. A command-only step (one that never settles on a screen)
+has no UI time and is not judged. A launch step is judged only by **device launch p90**;
+when all its launches failed in one run it has no launch time there and is **Not
+evaluated**. Each baseline counts on its own: a requested device metric that no step
+could judge against one of them leaves the verdict **Not evaluated**, never passed, and
+the acceptance evidence names that baseline. The comparison's CSV and the report's
+baseline section list the device rows too. A device observer that runs one iteration a
+minute with five steps needs well over an hour and a half to time 100 runs of each step;
+size the observer's iterations or the run so each judged step runs 100 times.
+
+The comparison shows each run's app version and build beside its release, when the run
+recorded one. A different app build is what such a comparison is for, so it is not a
+setup difference and does not affect the verdict.
 
 ### Sizing From A Goal
 
@@ -2340,6 +2689,50 @@ The report is arranged as questions, one section each:
   the run's environment, or its first target ("Target: host:port") when no environment
   was recorded.
 - **Browser** — shown for runs with browser evidence.
+- **Device** — shown for runs with a device observer session or an Appium group. The
+  run's VUsers, response time and errors come first, then one lane per device in
+  device-label order on the same time axis, with one cursor across them all. A lane
+  draws a bar per step, as long as its UI time, coloured by outcome (passed, failed,
+  crashed); a bar timed from its command starts when the command was sent, after the
+  element lookup or a launch's preparation (older archives: at the step's start).
+  Markers show launches, crashes and not-responding events (also drawn on the graphs
+  above); CPU and memory sparklines (battery or frames from **Lane metrics**) follow,
+  with a note when the device was too busy with steps to be sampled; and a network
+  profile strip when steps ran under one. A session with many steps shows one block
+  per iteration; select a block to show its steps (an iteration with more than 500
+  steps in view shows its first 500; zoom in for the rest). Steps load two lanes at a
+  time; a lane whose steps could not be loaded offers **Retry**. Selecting a step
+  shows its UI time, command time, hub round trip, resolution, time before the
+  command, screenshot and crash excerpt, and **Play from here** opens the session's
+  screen video at the step. In the desktop app a video segment loads only when you
+  press **Play from here** or **Load video**. Video and screenshots need editor
+  access; a viewer sees the lanes and timings. Step times are on the load generator's
+  clock, the clock the load uses; a crash excerpt's time is the device's own. A lane
+  whose session kept its device log has a **Device log** below the lanes, collapsed
+  until opened (editor access; a viewer sees a note). It loads a page at a time and
+  filters by level, text and **App only** (the watched app's processes); crash lines
+  are marked and listed under **Crashes**: **Go to the crash** shows the crash line
+  (whatever the filters, with some lines before it) and selects its step (the crashed
+  step whose crash excerpt holds that line, loading the lane's steps if they are not
+  loaded yet). Changing a filter keeps the log's place. A marker line shows where
+  lines were left out. **Download** saves the whole scrubbed log (in the desktop app
+  through its save dialog). A lane whose log was not kept says why. Times are elapsed
+  from the run's start, or in your time zone (named) on the clock axis. With a
+  measured clock offset the log is linked both ways: selecting a step on its lane or
+  the timeline shows its session's log from just before it (also when the log is
+  opened later; if that page ends before the step, a few more pages are read), and
+  choosing a line's time selects the step it falls in, leaving the log where it is. A
+  step's crash excerpt lines are marked in the log when they are on the page; without
+  an offset, selecting a crashed step goes to its crash line. Long lines expand with
+  the arrow before them. When an Appium VUser's device session does not open, the run
+  records one failed **Device session** step with the error. Each VUser of an Appium
+  group with no device session record, no passed step and no step that reached the
+  device gets a lane that reads "No device session record" with its first error
+  (reports from before this list show one empty lane per group with no session). One
+  lane is one VUser: a VUser whose parallel branches drive devices of their own shows
+  every branch's steps in one lane. The **Device** graphs (UI time, CPU, memory) can
+  also be added to any timeline from **Graphs**, and a running test's graph wall gets
+  a **Device** tab once a device reports CPU or memory, which stays for the run.
 
 A **Compare bar** under the header reads "Compare with: none" until you choose a
 baseline with **Add baseline**. With a baseline it names the run and shows a
@@ -2411,7 +2804,7 @@ Reports compute percentiles from every observation up to their exact limits (20,
 
 For baseline comparisons, hold target environment, release context, script version, data, load shape, runtime settings and measurement windows constant where possible. Explain intentional differences. Separate warm-up/ramp behavior from steady state, and inspect generator saturation before blaming the target.
 
-The run's validity verdict does that check: `suspect` when a load generator stayed saturated at a steady load, `invalid` when results were lost (an OOM-killed generator, dropped results, shed arrivals), and `unknown` when generator statistics are missing. A closed-model run whose throughput falls while latency rises stays valid; that is the system under test, reported as an anomaly. See [run validity](ROOT_CAUSE_ANALYSIS.md#run-validity) for the rules.
+The run's validity verdict does that check: `suspect` when a load generator stayed saturated at a steady load, `invalid` when results were lost (an OOM-killed generator, dropped results, shed arrivals), and `unknown` when generator statistics are missing. In a mobile run, device sessions that did not open, lost devices and over 10% missing device samples make it `suspect`, and half of the sessions unopened or every device lost makes it `invalid`; these name the device hub, not the app. A closed-model run whose throughput falls while latency rises stays valid; that is the system under test, reported as an anomaly. See [run validity](ROOT_CAUSE_ANALYSIS.md#run-validity) for the rules.
 
 When a generator is lost mid-run, the run fails, and its error names the generator, its region, its groups and how far into the run it was lost. The report still keeps what the other generators collected: **Archive evidence needs review** lists every generator with its region and groups, marks the lost one "Not collected", and says which groups the surviving measurements cover. If the run used live tables, leases the lost generator still held may be redelivered once they expire, and pops it had in flight may have unknown outcomes.
 
@@ -2498,6 +2891,8 @@ artifact integrity, and evidence-gap tables. The existing four-column CSV
 Pin a run as a **comparison baseline** for its release so future runs are measured
 against a known-good reference. A baseline plus the release trend is what turns "the
 API feels slower" into "checkout p95 moved from 420 ms to 890 ms between 4.2 and 4.3".
+Runs with device observers also compare their devices step by step; see
+[Device SLAs, baselines and gates](#device-slas-baselines-and-gates).
 
 ## Root-Cause Analysis
 
@@ -2555,6 +2950,13 @@ sentence on how to read the outcome:
 - **Insufficient evidence** — too few series were measured. Coverage lists what
   is missing; turning on trace context, binding monitor sources or running
   longer at each load level usually helps.
+
+For runs on mobile devices, **Devices at the symptom** shows what the devices
+logged around the onset, crashes and errors first, and opens their video and
+screenshots at that moment. It needs editor access. The files expire with the
+device evidence; the log lines stay with the analysis. **Limitations** says when a
+device's log is left out, for example because its clock was not compared with the
+run's.
 
 The same marks appear on the **Performance** timeline, where selecting one
 opens its hypothesis, and error patterns name the hypotheses they overlap.

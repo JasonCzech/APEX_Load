@@ -279,7 +279,7 @@ func TestSamplerMarksUnavailableWithReason(t *testing.T) {
 		t.Fatalf("cpu_pct = %+v", cpu)
 	}
 	for _, metric := range []string{protocol.DeviceMetricJankyFramesPct, protocol.DeviceMetricFrameP90Ms, protocol.DeviceMetricBatteryTempC} {
-		if !strings.Contains(sources[metric].Unavailable, "only with the local provider") {
+		if !strings.Contains(sources[metric].Unavailable, "not asked for adb shell") {
 			t.Errorf("%s = %+v", metric, sources[metric])
 		}
 	}
@@ -977,12 +977,11 @@ func TestProbeDoesNotReaskAHungGetCurrentPackage(t *testing.T) {
 	if got := device.record.MetricSources[protocol.DeviceMetricMemPSSMB].Unavailable; !strings.Contains(got, "no app package: mobile: getCurrentPackage did not answer within the 150 ms") {
 		t.Fatalf("mem_pss_mb = %q", got)
 	}
-	var result *protocol.Result
 	for range 3 {
-		result = run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
+		run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
 		sampleOnce(device)
 	}
-	result = run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
+	result := run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
 	fake.mu.Lock()
 	calls := current.calls - asked
 	fake.mu.Unlock()
@@ -1388,7 +1387,7 @@ func TestMemoryFallsBackToMeminfoByPid(t *testing.T) {
 	fake.metrics["mobile: getPerformanceData memoryinfo"] = failing(labMemoryUnparsable)
 	generic := startSampled(t, fake, androidSettings, map[string]any{"appium_provider": "generic", "appium_metrics_enabled": true})
 	reason := generic.sampler.metricSources()[protocol.DeviceMetricMemPSSMB].Unavailable
-	if !strings.Contains(reason, "Unable to parse memory data") || !strings.Contains(reason, pidSource+": shell sources are tried only with the local provider") {
+	if !strings.Contains(reason, "Unable to parse memory data") || !strings.Contains(reason, pidSource+": this device provider is not asked for adb shell") {
 		t.Fatalf("generic mem_pss_mb reason = %q", reason)
 	}
 	if fake.metrics["mobile: shell pidof"].calls != 0 {

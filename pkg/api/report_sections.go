@@ -684,6 +684,7 @@ var reportSectionLabels = map[string]string{
 	"artifact_integrity":   "Artifact integrity",
 	"report_authorship":    "Report authorship",
 	"llm_performance":      "LLM inference performance",
+	"device_experience":    "Device experience",
 	"protocol_diagnostics": "Protocol diagnostics",
 	"insights":             "Insights",
 	"scalability":          "Scalability",
@@ -752,6 +753,7 @@ var reportSectionApplies = map[string]func(d *runArchiveHTMLReportData) bool{
 	"llm_performance": func(d *runArchiveHTMLReportData) bool {
 		return d.Report != nil && d.Report.LLM != nil && d.Report.LLM.TotalRequests > 0
 	},
+	reportSectionDeviceExperience: deviceExperienceApplies,
 	"protocol_diagnostics": func(d *runArchiveHTMLReportData) bool {
 		return !slices.Contains(protocolReportLines(d.Report), protocolReportNoSamples)
 	},
@@ -1426,6 +1428,12 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	add(reportSectionRenderer{ID: "llm_performance", Label: "LLM inference performance",
 		PDF: pdfLLMPerformanceLines,
 		CSV: csvLLMPerformanceRows,
+	})
+
+	// --- Device experience (MP7.1) -----------------------------------------
+	add(reportSectionRenderer{ID: reportSectionDeviceExperience, Label: "Device experience",
+		PDF: pdfDeviceExperienceLines,
+		CSV: csvDeviceExperienceRows,
 	})
 
 	// --- Time anatomy ------------------------------------------------------

@@ -9,6 +9,7 @@ import LazyLoadBoundary from '../LazyLoadBoundary'
 import LoadingState from '../ux/LoadingState'
 import RootCauseInvestigation from './RootCauseInvestigation'
 import RcaBrowserBaselineSection from './RcaBrowserBaseline'
+import RcaDevices from './RcaDevices'
 import RcaTimeline from './RcaTimeline'
 import {
   formatRcaDuration,
@@ -572,6 +573,7 @@ export default function RootCausePanel({ testId, model, report, history, history
             </div>
           )}
         </details>
+        {response && <RcaDevices testId={testId} response={response} assessment={assessment} />}
         <RcaBrowserBaselineSection baseline={assessment.browser_baseline} selection={assessment.browser_selection} receiptDigest={assessment.inputs.browser_selection} />
         <RcaCausesConsidered assessment={assessment} />
         <details data-report-focus="rca-coverage">

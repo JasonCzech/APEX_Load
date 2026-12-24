@@ -474,8 +474,21 @@ func (p *deviceLogProtocol) TakeDeviceLogArtifacts() []protocol.DeviceLogArtifac
 	return logs
 }
 
+// deviceLogSink keeps device logs only (no device artifact sink: a run
+// whose video and screenshots go nowhere).
 type deviceLogSink struct {
 	logs []ScrubbedDeviceLog
+}
+
+// countingDeviceLogSink also counts the device artifacts left out.
+type countingDeviceLogSink struct {
+	deviceLogSink
+	omitted []protocol.DeviceArtifact
+}
+
+func (s *countingDeviceLogSink) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
+	s.omitted = append(s.omitted, artifact)
+	return nil
 }
 
 func (s *deviceLogSink) RecordResult(*protocol.Result) error { return nil }
@@ -495,12 +508,16 @@ func TestDeviceLogIsScrubbed(t *testing.T) {
 	}
 	raw := func() []protocol.DeviceLogArtifact {
 		return []protocol.DeviceLogArtifact{{
-			Kind: protocol.ArtifactDeviceLog, DeviceLabel: "Pixel 8", LogType: "logcat", App: "com.example.app",
-			Head: []string{"12-20 10:26:10.403 100 100 I Synthetic: signed in as customer-42"},
-			Tail: []string{"12-20 10:26:11.403 100 100 I Synthetic: login password=synthetic-pass-1"},
+			Kind: protocol.ArtifactDeviceLog, DeviceLabel: "Pixel 8", LogType: "logcat", App: "com.example.customer-7",
+			Apps: []string{"com.example.customer-7", "com.example.other"}, Recording: strings.Repeat("a", 32), Sequence: 1,
+			Clock: protocol.DeviceLogClock{Unavailable: "the device time could not be read: hub said customer-9 has no device"},
+			Head:  []string{"12-20 10:26:10.403 100 100 I Synthetic: signed in as customer-42"},
+			Tail:  []string{"12-20 10:26:11.403 100 100 I Synthetic: login password=synthetic-pass-1"},
+		}, {
+			Kind: protocol.ArtifactDeviceLog, Recording: strings.Repeat("b", 32), Sequence: 1, OmittedReason: protocol.DeviceEvidenceOmittedLogUnreadable,
 		}}
 	}
-	sink := &deviceLogSink{}
+	sink := &countingDeviceLogSink{}
 	vu := &VUser{ID: 3, Group: "Mobile", RedactionConfig: config, Proto: &deviceLogProtocol{logs: raw()}}
 	vu.handOffDeviceLogs(sink)
 	if len(sink.logs) != 1 {
@@ -513,11 +530,82 @@ func TestDeviceLogIsScrubbed(t *testing.T) {
 	if sink.logs[0].Kind != protocol.ArtifactDeviceLog || sink.logs[0].VUserID != 3 || sink.logs[0].DeviceLabel != "Pixel 8" {
 		t.Fatalf("log = %+v", sink.logs[0])
 	}
-	blockedSink := &deviceLogSink{}
+	// The clock's reason and the app names leave scrubbed too.
+	if got := sink.logs[0]; strings.Contains(got.Clock.Unavailable, "customer-9") || got.App != "com.example.CUSTOMER" || got.Apps[0] != "com.example.CUSTOMER" || got.Apps[1] != "com.example.other" {
+		t.Fatalf("log text fields not scrubbed: %+v", got)
+	}
+	// A log the protocol could not keep is counted, with no text.
+	if len(sink.omitted) != 1 || sink.omitted[0].Kind != protocol.ArtifactDeviceLog || sink.omitted[0].OmittedReason != protocol.DeviceEvidenceOmittedLogUnreadable ||
+		sink.omitted[0].Recording != strings.Repeat("b", 32) || sink.omitted[0].Group != "Mobile" || sink.omitted[0].VUserID != 3 {
+		t.Fatalf("omitted %+v", sink.omitted)
+	}
+	blockedSink := &countingDeviceLogSink{}
 	blocked := &VUser{ID: 3, Group: "Mobile", RedactionConfig: config, Proto: &deviceLogProtocol{logs: raw()}, runtimeCredentialRedactionErr: fmt.Errorf("runtime credential cannot be redacted")}
 	blocked.handOffDeviceLogs(blockedSink)
 	if len(blockedSink.logs) != 0 {
 		t.Fatalf("handed over while credentials cannot be redacted: %d", len(blockedSink.logs))
+	}
+	// Each is counted instead: handoff_failed, or the protocol's own reason.
+	if len(blockedSink.omitted) != 2 || blockedSink.omitted[0].OmittedReason != protocol.DeviceEvidenceOmittedHandoff || blockedSink.omitted[1].OmittedReason != protocol.DeviceEvidenceOmittedLogUnreadable {
+		t.Fatalf("omitted while credentials cannot be redacted: %+v", blockedSink.omitted)
+	}
+}
+
+// closedDeviceLogProtocol also hands over the logs of sessions a renewal
+// replaced.
+type closedDeviceLogProtocol struct {
+	deviceLogProtocol
+	closed []protocol.DeviceLogArtifact
+}
+
+func (p *closedDeviceLogProtocol) TakeClosedDeviceLogArtifacts() []protocol.DeviceLogArtifact {
+	logs := p.closed
+	p.closed = nil
+	return logs
+}
+
+// A scrubbed log keeps its session's identity and clock, and its archive
+// artifact describes it: lines counted (a last line without a newline
+// too), what the bound left out, the clock, the app.
+func TestScrubbedDeviceLogArtifact(t *testing.T) {
+	offset, zone := int64(-750), 330
+	recording := strings.Repeat("e", 32)
+	measured := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	closed := protocol.DeviceLogArtifact{
+		Kind: protocol.ArtifactDeviceLog, Platform: "android", LogType: "logcat", App: "com.example.app", Apps: []string{"com.example.app", "com.example.other"},
+		Recording: recording, Sequence: 1, Clock: protocol.DeviceLogClock{OffsetMs: &offset, DeviceUTCOffsetMinutes: &zone, MeasuredAt: measured, ErrorMs: 12},
+		Head: []string{"12-20 15:30:00.000 1 1 I T: first", "12-20 15:30:01.000 1 1 I T: second"}, OmittedLines: 4, OmittedBytes: 400,
+		StartedAt: measured, EndedAt: measured.Add(time.Minute),
+	}
+	open := closed
+	open.Recording, open.Sequence, open.Head = strings.Repeat("f", 32), 1, []string{"12-20 15:31:00.000 1 1 I T: renewed"}
+	sink := &deviceLogSink{}
+	proto := &closedDeviceLogProtocol{deviceLogProtocol: deviceLogProtocol{logs: []protocol.DeviceLogArtifact{open}}, closed: []protocol.DeviceLogArtifact{closed}}
+	vu := &VUser{ID: 4, Group: "Mobile", Proto: proto}
+	// A renewal hands over the replaced session's log at once; the open
+	// session's waits for the virtual user's end.
+	vu.handOffClosedDeviceLogs(sink)
+	if len(sink.logs) != 1 || sink.logs[0].Recording != recording {
+		t.Fatalf("after the renewal: %+v", sink.logs)
+	}
+	vu.handOffDeviceLogs(sink)
+	if len(sink.logs) != 2 || sink.logs[1].Recording != open.Recording {
+		t.Fatalf("at the end: %+v", sink.logs)
+	}
+	artifact := sink.logs[0].Artifact()
+	if artifact.Kind != protocol.ArtifactDeviceLog || artifact.Recording != recording || artifact.Sequence != 1 || artifact.Group != "Mobile" || artifact.VUserID != 4 ||
+		artifact.Bytes != int64(len(sink.logs[0].Text)) || artifact.ContentType != "text/plain; charset=utf-8" || !artifact.StartedAt.Equal(measured) {
+		t.Fatalf("artifact %+v", artifact)
+	}
+	info := artifact.Log
+	if info == nil || info.Lines != 3 || info.OmittedLines != 4 || info.App != "com.example.app" || len(info.Apps) != 2 || !info.Known() || *info.OffsetMs != -750 || *info.DeviceUTCOffsetMinutes != 330 || info.ErrorMs != 12 {
+		t.Fatalf("info %+v", info)
+	}
+	if lines := (ScrubbedDeviceLog{Text: []byte("a\nb")}).Artifact().Log.Lines; lines != 2 {
+		t.Fatalf("a last line without a newline: %d lines", lines)
+	}
+	if lines := (ScrubbedDeviceLog{}).Artifact().Log.Lines; lines != 0 {
+		t.Fatalf("an empty log: %d lines", lines)
 	}
 }
 

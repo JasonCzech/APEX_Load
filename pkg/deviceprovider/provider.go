@@ -2,7 +2,7 @@
 // into the Appium session to open, and reads back which device the session
 // got. A provider is where the device lives: an Appium server the script
 // names (generic), a lab device or emulator next to the generator (local),
-// and, in later work packages, device clouds. It depends on neither the
+// or a device cloud (browserstack, kobiton). It depends on neither the
 // engine nor the API; the appium protocol and the DSL validator use it.
 package deviceprovider
 
@@ -39,6 +39,11 @@ type SessionRequest struct {
 	ServerURL    string
 	Capabilities map[string]any
 	Options      map[string]any
+	// App is config.appium.app.
+	App App
+	// Video: the run keeps the session's screen recording, so a provider
+	// that records sessions itself must record this one.
+	Video bool
 }
 
 // SessionPlan is the session to open: the server URL and the capabilities,
@@ -62,8 +67,10 @@ type Provider interface {
 }
 
 var registry = map[string]Provider{
-	Generic: appiumServer{name: Generic},
-	Local:   appiumServer{name: Local},
+	Generic:      appiumServer{name: Generic},
+	Local:        appiumServer{name: Local},
+	BrowserStack: browserStack{},
+	Kobiton:      kobiton{},
 }
 
 // Names lists the providers a script may name, sorted.
@@ -108,11 +115,19 @@ func isASCII(text string) bool {
 }
 
 // MergeCapabilities returns the provider's defaults with the script's own
-// capabilities over them, key by key: what the script wrote always wins.
+// capabilities over them, key by key: what the script wrote always wins,
+// but a blank text is not an answer to a default.
 func MergeCapabilities(defaults, script map[string]any) map[string]any {
 	merged := make(map[string]any, max(len(defaults), len(script)))
 	maps.Copy(merged, defaults)
-	maps.Copy(merged, script)
+	for key, value := range script {
+		if text, isText := value.(string); isText && strings.TrimSpace(text) == "" {
+			if _, hasDefault := defaults[key]; hasDefault {
+				continue
+			}
+		}
+		merged[key] = value
+	}
 	return merged
 }
 
@@ -123,6 +138,8 @@ type appiumServer struct {
 }
 
 func (p appiumServer) Name() string { return p.name }
+
+func (p appiumServer) AllowsShell() bool { return p.name == Local }
 
 func (p appiumServer) ValidateOptions(options map[string]any) error {
 	if len(options) == 0 {
@@ -137,7 +154,7 @@ func (p appiumServer) Plan(request SessionRequest) (SessionPlan, error) {
 	if err := p.ValidateOptions(request.Options); err != nil {
 		return SessionPlan{}, err
 	}
-	return SessionPlan{ServerURL: request.ServerURL, Capabilities: MergeCapabilities(nil, request.Capabilities)}, nil
+	return SessionPlan{ServerURL: request.ServerURL, Capabilities: MergeCapabilities(planApp(request), request.Capabilities)}, nil
 }
 
 func (p appiumServer) Describe(_ string, returned map[string]any) SessionRecord {

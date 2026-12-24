@@ -1182,6 +1182,7 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 		if !quotaOK {
 			return lastResult, ctx.Err()
 		}
+		vu.noteStepAttempt(attempt + 1)
 		result, err := vu.safeProtoExecuteStream(ctx, action, childEmitter)
 		vu.observeLLMQuota(action, reservedQuotaTokens, result)
 		vu.noteProtocolTiming(result, &deviceCounted)

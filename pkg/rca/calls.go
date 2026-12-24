@@ -2,6 +2,7 @@ package rca
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -44,10 +45,28 @@ type callMembership struct {
 	callers map[string][]string
 	// incomplete says some calls could not be placed in a transaction.
 	incomplete bool
+	// runs are, by action, the devices that ran it, and devices the nodes of
+	// all of them. devicesIncomplete says some rows of a device were placed on
+	// none.
+	runs              map[string][]GraphRun
+	devices           map[string]bool
+	devicesIncomplete bool
+	// sharedDevices are the labels of GraphInput.SharedDevices.
+	sharedDevices map[string]bool
 }
 
 func newCallMembership(input GraphInput) *callMembership {
-	m := &callMembership{calls: map[string][]recordedCall{}, nested: map[string][]string{}, actions: map[string][]string{}, callers: map[string][]string{}, incomplete: input.CallsIncomplete}
+	m := &callMembership{calls: map[string][]recordedCall{}, nested: map[string][]string{}, actions: map[string][]string{}, callers: map[string][]string{}, incomplete: input.CallsIncomplete,
+		runs: map[string][]GraphRun{}, devices: map[string]bool{}, devicesIncomplete: input.DevicesIncomplete, sharedDevices: map[string]bool{}}
+	for _, label := range input.SharedDevices {
+		m.sharedDevices[label] = true
+	}
+	for _, r := range input.Runs {
+		if r.Action != "" && r.Device != "" {
+			m.runs[r.Action] = append(m.runs[r.Action], r)
+			m.devices[DeviceNodeID(r.Device)] = true
+		}
+	}
 	placed := map[recordedCall]bool{}
 	var unplaced []recordedCall
 	type member struct {
@@ -120,6 +139,21 @@ func (m *callMembership) around(transaction string) []string {
 	return out
 }
 
+// reachedBy lists the dependencies an action reached in a transaction, "" for
+// any.
+func (m *callMembership) reachedBy(transaction, action string) []string {
+	if transaction == "" {
+		return m.actions[action]
+	}
+	var out []string
+	for _, call := range m.calls[transaction] {
+		if call.action == action {
+			out = append(out, call.dependency)
+		}
+	}
+	return out
+}
+
 // symptomWalk walks the graph from one symptom: through the calls its own
 // transaction or action recorded, then the graph's edges.
 type symptomWalk struct {
@@ -128,6 +162,8 @@ type symptomWalk struct {
 	// own replaces the graph's edges of the symptom's transactions and their
 	// actions.
 	own map[string][]string
+	// ran are the devices that ran the symptom's actions, by action node.
+	ran map[string][]string
 	// inside are the transactions the symptom covers; action is the action a
 	// symptom on an action is about.
 	// around are those that ran around it.
@@ -138,7 +174,7 @@ type symptomWalk struct {
 }
 
 func (w graphWalker) from(start []string) symptomWalk {
-	out := symptomWalk{graphWalker: w, start: start, own: map[string][]string{}}
+	out := symptomWalk{graphWalker: w, start: start, own: map[string][]string{}, ran: map[string][]string{}}
 	linked := map[[2]string]bool{}
 	link := func(from, to string) {
 		if to != "" && !linked[[2]string{from, to}] {
@@ -161,8 +197,10 @@ func (w graphWalker) from(start []string) symptomWalk {
 						if _, seen := out.own[ActionNodeID(call.action)]; !seen {
 							out.own[ActionNodeID(call.action)] = nil
 						}
-						link(node, ActionNodeID(call.action))
-						link(ActionNodeID(call.action), call.dependency)
+						action := ActionNodeID(call.action)
+						out.ran[action] = uniqueSorted(append(out.ran[action], m.devicesOf(transaction, call.action)...))
+						link(node, action)
+						link(action, call.dependency)
 					}
 					for _, inner := range m.nested[transaction] {
 						link(node, TransactionNodeID(inner))
@@ -171,6 +209,24 @@ func (w graphWalker) from(start []string) symptomWalk {
 			} else if name, ok := strings.CutPrefix(id, NodeAction+":"); ok {
 				out.action = name
 				out.own[id] = slices.Clone(m.actions[name])
+				out.ran[id] = m.devicesOf("", name)
+			} else if m.devices[id] {
+				// What a device's own times are about is what it ran, on it alone.
+				for _, action := range slices.Sorted(maps.Keys(m.runs)) {
+					for _, r := range m.runs[action] {
+						if DeviceNodeID(r.Device) != id {
+							continue
+						}
+						node := ActionNodeID(action)
+						link(id, node)
+						if _, seen := out.own[node]; !seen {
+							out.own[node] = nil
+						}
+						for _, dependency := range m.reachedBy(r.Transaction, action) {
+							link(node, dependency)
+						}
+					}
+				}
 			}
 		}
 	}
@@ -187,6 +243,8 @@ func (w symptomWalk) following(id string) []string {
 	to, ok := w.own[id]
 	if !ok {
 		to = w.next[id]
+	} else if ran := w.ran[id]; len(ran) > 0 {
+		to = slices.Concat(to, ran)
 	}
 	if w.generators > 0 && slices.Contains(w.start, id) {
 		// Whatever the symptom is, the load generators drove it.
@@ -229,15 +287,16 @@ const (
 	ReasonCauseBehind    = "a supported cause lies behind this dependency: "
 	ReasonNoCallRecorded = "the run recorded no call from the symptom to any dependency, so nothing connects this one to it"
 	ReasonCallsUnplaced  = "the archive does not say which transaction made every call, so nothing connects this dependency to the symptom"
+	ReasonDeviceUnplaced = "the run's rows do not say that this device ran what the symptom is about"
 	ReasonNoGraphPath    = "no used graph path connects the evidence to the symptom; approve the dependency's mapping to connect it, or bind the monitor source to the dependency"
 )
 
 // unmeasured names the symptom's dependencies without a judged series of an
-// evidence kind.
+// evidence kind. The hub of a run's devices is the run's own, and measured apart.
 func (w symptomWalk) unmeasured(judged map[string]bool) []string {
 	var out []string
 	for _, id := range w.dependencies {
-		if !judged[id] {
+		if !judged[id] && !strings.HasPrefix(id, DependencyNodeID("appium:")) {
 			out = append(out, strings.TrimPrefix(id, NodeDependency+":"))
 		}
 	}

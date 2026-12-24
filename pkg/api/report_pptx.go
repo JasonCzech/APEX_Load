@@ -352,6 +352,24 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		return pptxBlock{}, err
 	}
 	block.Figures = charts
+	// The device experience lays out the tables its PDF prints (the
+	// slowest timing rows), with its notes.
+	if section.ID == reportSectionDeviceExperience {
+		view := data.DeviceExperienceView()
+		if view.Absent != "" {
+			block.Lines = append(block.Lines, view.Absent)
+			block.Figures = nil
+			return block, nil
+		}
+		block.Lines = append(block.Lines, view.Notes...)
+		if view.PrintedNote != "" {
+			block.Lines = append(block.Lines, view.PrintedNote)
+		}
+		// The deck links nothing: it names the kept videos and logs.
+		block.Lines = append(block.Lines, view.FileLines()...)
+		block.Tables = pptxDeviceExperienceTables(view)
+		return block, nil
+	}
 	// A timeline, load-impact or latency section lays out the table its
 	// other formats print (labelled, pivoted, formatted), with its caveats.
 	if section.Applies != nil {
