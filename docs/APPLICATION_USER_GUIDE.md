@@ -2948,7 +2948,12 @@ sentence on how to read the outcome:
   and causes on the run's timeline (with onset uncertainty, load steps and
   suspect spans), the symptom's transaction statistics, exemplars with trace
   links, links that open the same window in your APM or log tools, the cause
-  series and the matching error patterns.
+  series and the matching error patterns. **Cause against symptom** draws each
+  series in a panel of its own on one time axis: a line marks where its change
+  began, the band around it how uncertain that is, and dashed lines where the
+  load changed. **Stayed within its baseline** marks a related measure that did
+  not move. Reports draw the same chart. **Sampled** means the analysis predates
+  these charts; analyze the run again to draw it in full.
 - **No supported hypothesis** — the panel still draws the run's largest changes
   on the timeline; focus one to look closer. Check **Evidence coverage** for
   what could not be judged: a monitor source that left a gap links to its

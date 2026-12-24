@@ -2084,6 +2084,7 @@ returning v1.
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/cancel` | Editor | The cancelled analysis; 409 when it already ended |
 | `GET /api/v1/tests/{id}/archive/root-cause/v2` | Viewer | The latest completed analysis, or `{"state":"none"}` |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle` | Viewer | `apexload.rca_bundle.v2`: the assessment (with its coverage and limitations), the evidence excerpts its reference IDs name and the evidence revision's inventory, at most 256 KiB (`truncated` when something was cut) |
+| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts); 404 when it has none, 409 until the analysis completes |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check` | Viewer | Whether a narrative `{narrative}` stays within the analysis's bundle (see Agents and critiques) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Viewer | The analysis's critiques, oldest first |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Editor | 201 with the stored critique; 422 with the check when the narrative fails it |
@@ -2143,7 +2144,8 @@ returning v1.
   devices sampled, which actions each ran, how long launches and screens took
   and the time to reach the devices, which sessions never opened or were
   lost, how the devices and their app differ from the baseline's, and what they
-  logged and showed around the symptoms). Changing a value makes a new analysis; a change to
+  logged and showed around the symptoms; `archive.18` keeps the series behind
+  the leading hypotheses as charts). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;
@@ -2260,7 +2262,8 @@ returning v1.
   report is sent and named. Investigating a hypothesis opens one timeline
   (anomaly windows, onset uncertainty bands, the archived load-phase
   events, suspect and invalid spans, throughput and p95 drawn at interval
-  starts) with the symptom's transaction population, exemplars with trace
+  starts), below it the cause against the symptom (see Evidence charts), with
+  the symptom's transaction population, exemplars with trace
   links, links that open the window in the run's trace providers, the cause
   evidence and the matching error patterns (each links to its row). A run
   whose archived phase events mark no load level (one that held a single
@@ -2373,7 +2376,22 @@ returning v1.
   when an assessment is trimmed, and an excerpt goes with its anomaly. The
   bundle is cut in this order: what the devices logged and showed, an evidence inventory over 16 KiB, uncited
   excerpts, the assessment as stored assessments are cut, the inventory,
-  the remaining excerpts, and last the SLA details.
+  the remaining excerpts, and last the SLA details. It leaves the charts out.
+- **Evidence charts.** Each analysis also stores a chart of each of its five
+  leading hypotheses: at most six series, each with its role (`symptom`,
+  `cause` or `contradicting`), its onset and that onset's uncertainty, and the
+  steady `load`. All share one window (from before the earliest change to after
+  the last, or the whole run when a change has no onset) of at most 120 steps.
+  A step holds its results' median, and is null without any; the step a change
+  began in holds the onset's own value, so a change that lasted hours still
+  shows where it began. `load_steps` say when the load changed. A series with
+  `flat` is an indicator of the same cause that was judged from when the cause
+  began until the symptom ended and did not move; it is drawn for contrast and
+  does not lower the confidence. The panel, HTML, light HTML, PDF, Word and
+  PowerPoint draw one panel per series on one time axis, each on its own
+  scale, for the hypotheses the report profile shows. An analysis stored
+  before `archive.18` is drawn from its excerpts, marked `sampled`. When an
+  analysis is too large to store, its charts are cut before its excerpts.
 - **Agents and critiques.** An agent narrates an analysis from its bundle.
   What the devices logged and showed is not part of what the check reads: a time
   or an ID found only there fails it, but prose that quotes a log line passes. Do

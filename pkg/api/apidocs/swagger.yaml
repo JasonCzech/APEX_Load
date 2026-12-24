@@ -597906,6 +597906,134 @@ paths:
       tags:
         - Tests
       x-handler: handleCancelRCAAnalysis
+  /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts:
+    get:
+      summary: Get RCA Charts
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleGetRCACharts
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  analysis_id:
+                    type: string
+                  charts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        hypothesis_id:
+                          type: string
+                        load_steps:
+                          type: array
+                          items:
+                            type: string
+                            format: date-time
+                        sampled:
+                          type: boolean
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              flat:
+                                type: boolean
+                              onset:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              onset_uncertainty_ms:
+                                type: integer
+                                format: int64
+                              role:
+                                type: string
+                              role_title:
+                                type: string
+                              series:
+                                type: string
+                              title:
+                                type: string
+                              unit:
+                                type: string
+                              values:
+                                type: array
+                                items:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                            required:
+                              - role
+                              - series
+                              - values
+                        start:
+                          type: string
+                          format: date-time
+                        step_ms:
+                          type: integer
+                          format: int64
+                      required:
+                        - hypothesis_id
+                        - series
+                        - start
+                        - step_ms
+                required:
+                  - analysis_id
+                  - charts
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: analysis_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: hypothesis
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleGetRCACharts
   /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques:
     get:
       summary: List RCA Critiques

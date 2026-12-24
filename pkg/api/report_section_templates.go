@@ -464,6 +464,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
     {{end}}
   </dl></div>
 </div>
+{{with $.HypothesisChart .}}<div class="charts">{{.}}</div>{{end}}
 {{end}}
 {{range .RootCauseGroups}}{{if .Title}}<h3>{{.Title}}</h3><ul>{{range .Items}}<li>{{.Text}}{{if .Details}}<ul>{{range .Details}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}</ul>{{else}}{{range .Items}}<p class="muted">{{.Text}}</p>{{end}}{{end}}
 {{end}}

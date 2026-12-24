@@ -47,7 +47,7 @@ import type { GeneratorAssignmentSettings } from '../../types/testConfiguration'
 import type { RuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type { ScheduleClockChange } from '../../types/executionPlans'
 import type { PowerBIPublishResponse, PowerBIPublishStatusResponse } from '../../types/settings'
-import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisResponse, RcaCritique, RcaWindowLinks } from '../../types/rca'
+import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisResponse, RcaCritique, RcaHypothesisCharts, RcaWindowLinks } from '../../types/rca'
 import type { ArchiveTransactionWaterfall, ArchiveTransactionWaterfallParams } from '../../types/timeAnatomy'
 import type { ArchiveIterationWaterfall, ArchiveIterationWaterfallParams } from '../../types/iterationReplay'
 import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery } from '../../types/latencyDistribution'
@@ -850,6 +850,12 @@ export function useTestApi() {
     [],
   )
 
+  const getRootCauseCharts = useCallback(
+    (id: string, analysisId: string, hypothesis: string, options?: ApiCallOptions) =>
+      request<RcaHypothesisCharts>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/charts${buildQuery({ hypothesis })}`, withCallOptions(undefined, options)),
+    [],
+  )
+
   // getRootCauseWindowLinks opens one time window of a run in each of its
   // trace providers that has a window link template.
   const getRootCauseWindowLinks = useCallback(
@@ -1150,6 +1156,7 @@ export function useTestApi() {
       getTestArchiveTransactionWaterfall,
       getTestArchiveIterationWaterfall,
       getRootCauseCritiques,
+      getRootCauseCharts,
       getRootCauseWindowLinks,
       listTestNotes,
       createTestNote,
@@ -1261,6 +1268,7 @@ export function useTestApi() {
       getTestArchiveTransactionWaterfall,
       getTestArchiveIterationWaterfall,
       getRootCauseCritiques,
+      getRootCauseCharts,
       getRootCauseWindowLinks,
       listTestNotes,
       createTestNote,

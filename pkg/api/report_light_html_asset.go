@@ -1442,6 +1442,14 @@ const lightDashboardScript = `(function () {
           var hli = el('li');
           hli.appendChild(el('strong', '', '#' + hy.rank + ' ' + hy.title + (hy.strength ? ' (' + hy.strength + ')' : '')));
           rcRows(hli, hy.rows);
+          if (typeof hy.chart === 'string' && hy.chart.indexOf('data:image/svg+xml;base64,') === 0) {
+            var hyFig = el('figure', 'light-snap-fig');
+            var hyImg = el('img', '');
+            hyImg.src = hy.chart;
+            hyImg.alt = 'Cause against symptom: ' + hy.title;
+            hyFig.appendChild(hyImg);
+            hli.appendChild(hyFig);
+          }
           hul.appendChild(hli);
         }
         box.appendChild(hul);

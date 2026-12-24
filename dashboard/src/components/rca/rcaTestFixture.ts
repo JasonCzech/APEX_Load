@@ -1,4 +1,4 @@
-import type { RcaAnalysisResponse, RcaAssessment, RcaMappingCandidates, RcaNarrative, ReportRootCause, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAnalysisResponse, RcaAssessment, RcaHypothesisCharts, RcaMappingCandidates, RcaNarrative, ReportRootCause, ReportRootCauseSummary } from '../../types/rca'
 
 // The titles the server sends for the series the tests use.
 export const rcaTestSeriesTitles: Record<string, string> = {
@@ -148,5 +148,26 @@ export function rcaTestMappingCandidates(testId = 'run-1'): RcaMappingCandidates
       { id: 'mapping-pay', dependency: 'http:pay.shop.local', target: 'workload:shop/pay', label: 'shop/pay', type: 'workload', node_id: 'workload:shop/pay', ambiguous: false, gain: 0, run_count: 1, runs: [{ ...run, gain: 0 }] },
       { id: 'mapping-cart-old', dependency: 'http:cart.shop.local', target: 'entity:dynatrace:SERVICE-9', label: 'cart-service', type: 'SERVICE', provider: 'dynatrace', entity_id: 'SERVICE-9', ambiguous: true, gain: 0, run_count: 2, runs: [{ ...run, gain: 0 }] },
     ],
+  }
+}
+
+// The chart of the assessment's first hypothesis: the CPU rose, then p95, while
+// the memory beside it stayed as it was.
+export function rcaTestCharts(): RcaHypothesisCharts {
+  const step = (from: number, before: number, after: number) => Array.from({ length: 34 }, (_, i) => (i < from ? before : after))
+  return {
+    analysis_id: 'rca-1',
+    charts: [{
+      hypothesis_id: 'hypothesis-cpu',
+      start: '2026-10-05T12:00:20Z',
+      step_ms: 10_000,
+      series: [
+        { role: 'symptom', series: 'transaction/Checkout/p95_ms', title: 'Checkout · p95 latency', role_title: 'Symptom', unit: 'ms', values: step(18, 300, 600), onset: '2026-10-05T12:03:20Z', onset_uncertainty_ms: 10_000 },
+        { role: 'cause', series: 'monitor/dynatrace/dt-src/builtin:service.cpu.time/abcdef012345', title: 'builtin:service.cpu.time · Dynatrace', role_title: 'Cause', unit: '%', values: step(13, 30, 90), onset: '2026-10-05T12:02:30Z', onset_uncertainty_ms: 10_000 },
+        { role: 'contradicting', series: 'monitor/dynatrace/dt-src/builtin:service.memory.usage/abcdef012345', title: 'builtin:service.memory.usage · Dynatrace', role_title: 'Stayed within its baseline', unit: '%', flat: true, values: step(0, 50, 50) },
+        { role: 'load', title: 'Steady load', role_title: 'Load', unit: 'VUsers', values: step(10, 10, 20) },
+      ],
+      load_steps: ['2026-10-05T12:02:00Z'],
+    }],
   }
 }

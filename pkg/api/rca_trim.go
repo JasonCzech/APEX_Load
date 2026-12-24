@@ -359,6 +359,8 @@ func boundStoredRCAPayload(payload *rcaAnalysisPayload) ([]byte, error) {
 	offered := len(body)
 	// Nothing rests on what the devices logged and showed.
 	cutDevice := payload.rcaDeviceEvidence.trim(fits)
+	// A chart can still be drawn from the excerpts, more coarsely.
+	cutCharts := halveRCACharts(&payload.Charts, fits)
 	// Excerpts no hypothesis cites go first; the excerpts of anomalies the
 	// cut assessment drops go with them, and the rest go before the SLA
 	// details.
@@ -366,9 +368,9 @@ func boundStoredRCAPayload(payload *rcaAnalysisPayload) ([]byte, error) {
 	cutAssessment := trimRCAAssessment(payload.Assessment, fits)
 	payload.Excerpts = citedExcerpts(payload.Assessment, payload.Excerpts)
 	cutExcerpts = halveRCAExcerpts(&payload.Excerpts, fits) || cutExcerpts
-	if cutDevice || cutExcerpts || cutAssessment || trimRCADetails(payload.Assessment, fits) {
+	if cutDevice || cutCharts || cutExcerpts || cutAssessment || trimRCADetails(payload.Assessment, fits) {
 		payload.Assessment.Limitations = append(payload.Assessment.Limitations, rca.Limitation{Code: limitationAssessmentTrimmed,
-			Detail: fmt.Sprintf("the assessment and its evidence excerpts were %d bytes and were cut to the stored limit of %d; the least load-bearing parts went first", offered, storage.MaxRCAPayloadBytes)})
+			Detail: fmt.Sprintf("the assessment, its charts and its evidence excerpts were %d bytes and were cut to the stored limit of %d; the least load-bearing parts went first", offered, storage.MaxRCAPayloadBytes)})
 	}
 	if body, err = json.Marshal(payload); err == nil && len(body) > storage.MaxRCAPayloadBytes {
 		err = errors.New("assessment exceeds the stored size limit")

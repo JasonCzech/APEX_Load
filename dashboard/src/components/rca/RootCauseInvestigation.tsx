@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { useApi } from '../../hooks/useApi'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
-import type { ExemplarPage, RcaAssessment, RcaHypothesis, RcaWindowLink } from '../../types/rca'
+import type { ExemplarPage, RcaAssessment, RcaHypothesis, RcaHypothesisChart, RcaWindowLink } from '../../types/rca'
 import { getErrorMessage } from '../../utils/errorUtils'
 import { formatMs, formatNumber, formatPct } from '../runReport/runReportModel'
+import RcaEvidenceChart from './RcaEvidenceChart'
 import RcaTimeline from './RcaTimeline'
 import { useRcaPhases } from './useRcaPhases'
 import {
@@ -92,6 +93,22 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
     return () => controller.abort()
   }, [api, linkFrom, linkTo, testId])
 
+  const analysisId = assessment.analysis_id
+  const hypothesisId = hypothesis.id
+  const [chart, setChart] = useState<RcaHypothesisChart | null>(null)
+  useEffect(() => {
+    setChart(null)
+    if (!analysisId || !hypothesisId) return
+    const controller = new AbortController()
+    // Only the leading hypotheses have a chart; without one the timeline and
+    // the evidence below still say what happened.
+    Promise.resolve()
+      .then(() => api.getRootCauseCharts(testId, analysisId, hypothesisId, { signal: controller.signal }))
+      .then(result => { if (!controller.signal.aborted) setChart(result?.charts?.[0] || null) })
+      .catch(() => { if (!controller.signal.aborted) setChart(null) })
+    return () => controller.abort()
+  }, [analysisId, api, hypothesisId, testId])
+
   const [exemplars, setExemplars] = useState<ExemplarPage | null>(null)
   const [exemplarError, setExemplarError] = useState('')
   const [exemplarsLoading, setExemplarsLoading] = useState(false)
@@ -127,6 +144,8 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
 
       <RcaTimeline assessment={assessment} history={history} anomalies={involved} phases={timeline.phases} phasesInferred={timeline.inferred} validity={validityConcerns} window={window} loading={historyLoading} />
       {report?.manifest?.phase_events_truncated && <p className="run-report-muted">The run recorded more load-phase events than its archive keeps; later ones are missing.</p>}
+
+      {chart && <RcaEvidenceChart chart={chart} />}
 
       <div className="rca-investigation-grid">
         <section aria-label="Transaction populations">

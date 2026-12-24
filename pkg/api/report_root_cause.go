@@ -96,6 +96,9 @@ type ReportRootCause struct {
 	// BrowserSelection is v2's browser baseline admission receipt
 	// (browser_selection.v1), present even when no baseline comparison ran.
 	BrowserSelection *ReportBrowserSelection `json:"browser_selection,omitempty"`
+	// Charts draw the leading hypotheses' causes against their symptoms. The
+	// documents draw them; the API has them on a route of their own.
+	Charts []RCAHypothesisChart `json:"-"`
 }
 
 // ReportCoverageGuidance is a cause nothing measured, and what would.
@@ -990,6 +993,7 @@ func (s *Server) latestRootCauseV2(project, testID string) (*ReportRootCause, er
 		return nil, fmt.Errorf("analysis %s has no assessment", latest.ID)
 	}
 	view := reportRootCauseFromV2(payload.Assessment, latest.CompletedAt)
+	view.Charts = rcaChartsOf(payload)
 	if s.rcaArchiveChanged(context.Background(), testID, payload) {
 		view.Notes = append(view.Notes, rcaArchiveChangedNote)
 	}

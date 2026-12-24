@@ -347,7 +347,7 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 	if plan != nil {
 		block.Notes = append(block.Notes, plan.Overrides[section.ID].Notes...)
 	}
-	charts, err := rasterizeReportCharts(reportSectionChartSpecs(section.ID, report, plan))
+	charts, err := rasterizeReportCharts(reportSectionChartSpecs(section.ID, report, profile))
 	if err != nil {
 		return pptxBlock{}, err
 	}

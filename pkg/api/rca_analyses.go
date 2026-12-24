@@ -123,6 +123,8 @@ const (
 // photographed around the symptoms is kept beside the assessment, which does not
 // rest on it. A device SLA is matched with the device's series, and a
 // response-time target says who set it and which devices missed it most.
+// archive.18: the series behind the leading hypotheses are kept as charts beside
+// the assessment, which does not rest on them.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -222,6 +224,8 @@ type rcaAnalysisPayload struct {
 	// Excerpts are the series windows the assessment's evidence references
 	// name, frozen with it.
 	Excerpts []RCAEvidenceExcerpt `json:"excerpts,omitempty"`
+	// Charts draw the leading hypotheses' causes against their symptoms.
+	Charts []RCAHypothesisChart `json:"charts,omitempty"`
 	rcaDeviceEvidence
 	Error string `json:"error,omitempty"`
 	// ArchiveManifest is the digest of the whole archive manifest when the
@@ -1198,7 +1202,7 @@ func (s *Server) rcaJobRunner() *leasedJobRunner[storage.RCAAnalysis] {
 			fail: func(analysis *storage.RCAAnalysis, owner string, term executionLeaseTerm, message string) error {
 				var payload rcaAnalysisPayload
 				_ = json.Unmarshal(analysis.Payload, &payload)
-				payload.Assessment, payload.Excerpts, payload.rcaDeviceEvidence, payload.Error = nil, nil, rcaDeviceEvidence{}, message
+				payload.Assessment, payload.Excerpts, payload.Charts, payload.rcaDeviceEvidence, payload.Error = nil, nil, nil, rcaDeviceEvidence{}, message
 				body, _ := json.Marshal(payload)
 				leaseName, leaseOwner, generation := s.fencedLease(term)
 				_, err := store.CompleteRCAAnalysisFenced(analysis.ID, owner, storage.RCAStateFailed, body, time.Now(), leaseName, leaseOwner, generation)
@@ -1263,13 +1267,18 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	}
 	state := storage.RCAStateCompleted
 	var excerpts []RCAEvidenceExcerpt
+	var charts []RCAHypothesisChart
 	var device rcaDeviceEvidence
 	assessment, runErr := recoverRCAAssessment(analysis.ID, func() (*rca.Assessment, error) {
 		evidence, assessment, err := s.assessRCAAnalysisWithEvidence(ctx, analysis, payload)
 		if err != nil {
 			return nil, err
 		}
-		excerpts = rcaEvidenceExcerpts(assessment, evidence.input.Detection.Series)
+		detection := evidence.input.Detection
+		excerpts = rcaEvidenceExcerpts(assessment, detection.Series)
+		charts = rcaHypothesisCharts(assessment, detection.Series, detection.Levels, func(h rca.Hypothesis) []string {
+			return rca.FlatIndicators(assessment, h, detection)
+		})
 		var limitations []rca.Limitation
 		device, limitations, err = s.readRCADeviceEvidence(ctx, analysis.TestID, evidence, assessment)
 		assessment.Limitations = append(assessment.Limitations, limitations...)
@@ -1283,7 +1292,7 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	if runErr != nil {
 		state, payload.Error = storage.RCAStateFailed, runErr.Error()
 	} else {
-		payload.Assessment, payload.Excerpts, payload.rcaDeviceEvidence = assessment, excerpts, device
+		payload.Assessment, payload.Excerpts, payload.Charts, payload.rcaDeviceEvidence = assessment, excerpts, charts, device
 	}
 	body, err := boundStoredRCAPayload(&payload)
 	if err != nil {

@@ -98912,6 +98912,68 @@ export interface operations {
       };
     };
   };
+  "handleGetRCACharts": {
+    parameters: {
+      "path": {
+        "analysis_id": string;
+        "id": string;
+      };
+      "query"?: {
+        "hypothesis"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "analysis_id": string;
+            "charts": Array<{
+              "hypothesis_id": string;
+              "load_steps"?: Array<string>;
+              "sampled"?: boolean;
+              "series": Array<{
+                "flat"?: boolean;
+                "onset"?: (string) | null;
+                "onset_uncertainty_ms"?: number;
+                "role": string;
+                "role_title"?: string;
+                "series": string;
+                "title"?: string;
+                "unit"?: string;
+                "values": Array<(number) | null>;
+              }>;
+              "start": string;
+              "step_ms": number;
+            }>;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetRCAWindowLinks": {
     parameters: {
       "path": {
@@ -275093,6 +275155,9 @@ export interface paths {
   };
   "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/cancel": {
     "post": operations["handleCancelRCAAnalysis"];
+  };
+  "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts": {
+    "get": operations["handleGetRCACharts"];
   };
   "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques": {
     "get": operations["handleListRCACritiques"];

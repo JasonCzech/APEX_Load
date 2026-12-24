@@ -233,6 +233,8 @@ type lightRootCauseHypothesisRow struct {
 	// Strength is its confidence or severity.
 	Strength string               `json:"strength,omitempty"`
 	Rows     []reportRootCauseRow `json:"rows,omitempty"`
+	// Chart is its cause against its symptom, as an SVG data URI.
+	Chart string `json:"chart,omitempty"`
 }
 
 type lightTimeAnatomyRow struct {
@@ -1645,9 +1647,13 @@ func buildLightRootCause(d *runArchiveHTMLReportData, loc *time.Location) *light
 	}
 	out := &lightRootCauseSummary{Facts: lightRootCauseRows(reportRootCauseFacts(view, brief, loc)), Next: append([]string(nil), view.NextActions...)}
 	for _, h := range hypotheses {
-		out.Hypotheses = append(out.Hypotheses, lightRootCauseHypothesisRow{
+		row := lightRootCauseHypothesisRow{
 			Rank: h.Rank, Title: h.Title, Strength: h.Strength(), Rows: lightRootCauseRows(reportHypothesisRows(view, h, brief, loc)),
-		})
+		}
+		if spec, ok := rcaDocumentChartSpec(view, h, loc); ok {
+			row.Chart = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svgPanelChart(spec)))
+		}
+		out.Hypotheses = append(out.Hypotheses, row)
 	}
 	if more := len(d.RootCauseHypotheses) - len(hypotheses); more > 0 {
 		out.Groups = append(out.Groups, reportRootCauseGroup{Items: []reportRootCauseItem{{Text: lightRootCauseMore(more)}}})

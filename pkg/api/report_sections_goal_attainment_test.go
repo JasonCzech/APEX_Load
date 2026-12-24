@@ -147,7 +147,7 @@ func TestGoalAttainmentSectionSkipsRunsWithoutATarget(t *testing.T) {
 	if view := buildGoalAttainmentView(&data); view.Absent == "" || len(view.Charts) != 0 {
 		t.Fatalf("view = %+v", view)
 	}
-	if specs := reportSectionChartSpecs(reportSectionGoalAttainment, report, nil); len(specs) != 0 {
+	if specs := reportSectionChartSpecs(reportSectionGoalAttainment, report, RunArchiveReportProfile{}); len(specs) != 0 {
 		t.Fatalf("chart specs without a goal: %+v", specs)
 	}
 	profile, _ := lookupRunArchiveReportProfile("engineer")
@@ -246,7 +246,7 @@ func TestGoalAttainmentCardHonoursItsWindow(t *testing.T) {
 		t.Fatalf("window not stated:\n%s\n%v", html, lines)
 	}
 	profile := seriesTestProfile(t, ReportBlockRef{Block: "card.goal_attainment", View: steadyView()})
-	specs := reportSectionChartSpecs(reportSectionGoalAttainment, report, profile.definition)
+	specs := reportSectionChartSpecs(reportSectionGoalAttainment, report, profile)
 	if len(specs) != 1 || len(specs[0].Series[0].Values) != 3 {
 		t.Fatalf("windowed chart = %+v", specs)
 	}

@@ -143,6 +143,21 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"browser_selection.rejected.digest":  nil,
 	"browser_selection.rejected.reasons": nil,
 	"browser_selection.summary":          nil,
+
+	"Charts.hypothesis_id":               {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.start":                       {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.step_ms":                     {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.role":                 {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.series":               {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.title":                {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.role_title":           {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.unit":                 {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.flat":                 {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.values":               {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.onset":                {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.onset_uncertainty_ms": {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.load_steps":                  {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.sampled":                     {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
 }
 
 // rcaMarkedView is a root cause whose every field holds a value found nowhere

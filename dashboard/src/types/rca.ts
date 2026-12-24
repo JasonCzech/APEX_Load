@@ -1019,6 +1019,40 @@ export interface RcaWindowLinks {
   links_unavailable?: boolean
 }
 
+// RcaHypothesisCharts are the charts of an analysis's leading hypotheses (Go
+// RCAHypothesisCharts).
+export type RcaChartRole = 'symptom' | 'cause' | 'contradicting' | 'load'
+
+export interface RcaChartSeries {
+  role: RcaChartRole
+  series?: string
+  title: string
+  role_title: string
+  unit?: string
+  // Set when it was judged and stayed as it was.
+  flat?: boolean
+  // One value per step; null is a gap.
+  values: Array<number | null>
+  onset?: string
+  onset_uncertainty_ms?: number
+}
+
+export interface RcaHypothesisChart {
+  hypothesis_id: string
+  start: string
+  step_ms: number
+  series: RcaChartSeries[]
+  // When the load changed.
+  load_steps?: string[]
+  // Drawn from the points an older analysis kept as evidence.
+  sampled?: boolean
+}
+
+export interface RcaHypothesisCharts {
+  analysis_id: string
+  charts: RcaHypothesisChart[]
+}
+
 // ProjectAnalysisGates are a project's analysis gates (Go AnalysisGates).
 export interface ProjectAnalysisGates {
   root_cause: { enabled: boolean; present: boolean; auto_analyze: boolean; auto_enrich: boolean }

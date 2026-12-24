@@ -43,7 +43,7 @@ const EngineVersionBase = "apexload.rca.engine.v16"
 // ArchiveAdapterVersion names how pkg/api reads an archive into the engine's
 // inputs (rcaArchiveAdapterVersion there says what each version reads). The
 // controller appends it to EngineVersion in what it stores.
-const ArchiveAdapterVersion = "archive.17"
+const ArchiveAdapterVersion = "archive.18"
 
 // EngineVersion identifies everything that decides an assessment from frozen
 // inputs: what decides its scores, and the confidence model when there is one.

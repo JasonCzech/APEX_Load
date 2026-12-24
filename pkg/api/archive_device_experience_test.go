@@ -410,7 +410,7 @@ func TestDeviceSectionAbsentForOldArchives(t *testing.T) {
 	}
 	var lines []string
 	pdfDeviceExperienceLines(&data, &lines)
-	if specs := reportSectionChartSpecs(reportSectionDeviceExperience, report, nil); len(specs) != 0 {
+	if specs := reportSectionChartSpecs(reportSectionDeviceExperience, report, RunArchiveReportProfile{}); len(specs) != 0 {
 		t.Fatalf("charts for no device: %d", len(specs))
 	}
 	var buf bytes.Buffer

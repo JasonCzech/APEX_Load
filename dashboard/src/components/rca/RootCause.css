@@ -259,6 +259,7 @@
 
 .rca-timeline-markers [data-role='symptom'] .rca-marker { background: var(--danger); }
 .rca-timeline-markers [data-role='cause'] .rca-marker { background: var(--warning); }
+.rca-timeline-markers [data-role='contradicting'] .rca-marker,
 .rca-timeline-markers [data-role='anomaly'] .rca-marker { background: var(--accent); }
 
 .rca-summary-line {

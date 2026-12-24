@@ -1,7 +1,7 @@
 import { test, expect, seedScript, json, idOf, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 import { pageClock, pageDateTime } from './support/dates'
-import { rcaTestNarrative, rcaTestReportView, rcaTestResponse, rcaTestSummary } from '../src/components/rca/rcaTestFixture'
+import { rcaTestCharts, rcaTestNarrative, rcaTestReportView, rcaTestResponse, rcaTestSummary } from '../src/components/rca/rcaTestFixture'
 
 // The run is real and authorized; its archive and root-cause analyses are
 // served from fixtures. The engine and analysis service are exercised against
@@ -69,6 +69,10 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
       { schema: 'apexload.phase_event.v1', kind: 'level_reached', level: 20, target: 'checkout', at: '2026-10-05T12:02:00Z', deliveries: [{ sink: 'grafana', format: 'grafana', status: 'delivered' }] },
     ].map(event => JSON.stringify(event)).join('\n') + '\n' })
     if (path === `${base}/archive/root-cause/v2` || path === `${base}/archive/root-cause/analyses/rca-1`) return route.fulfill({ json: rcaTestResponse() })
+    if (path === `${base}/archive/root-cause/analyses/rca-1/charts`) {
+      const all = rcaTestCharts()
+      return route.fulfill({ json: { ...all, charts: all.charts.filter(c => c.hypothesis_id === url.searchParams.get('hypothesis')) } })
+    }
     if (path === `${base}/archive/root-cause/analyses` && method === 'POST') {
       requested = route.request().postDataJSON()
       return route.fulfill({ status: 202, json: { analysis_id: 'rca-2', revision: 3, state: 'queued', created_at: '2026-10-05T12:20:00Z', presented: true } })
@@ -141,6 +145,11 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await expect(investigation).toContainText(`checkout began ramping to 20 VUsers at ${await at('2026-10-05T12:01:40Z')}`)
   await expect(investigation).toContainText(`checkout reached 20 VUsers at ${await at('2026-10-05T12:02:00Z')}`)
   await expect(investigation).not.toContainText('inferred from its steady load levels')
+  // The stored series behind it, one panel each over the load step.
+  const evidence = investigation.getByRole('figure', { name: 'Cause against symptom' })
+  await expect(evidence.locator('.recharts-surface')).toHaveCount(4)
+  await expect(evidence).toContainText('Stayed within its baseline: builtin:service.memory.usage · Dynatrace')
+  await expect(evidence).toContainText(`The load changed at ${await at('2026-10-05T12:02:00Z')}`)
   await expect(investigation.getByRole('region', { name: 'Transaction populations' })).toContainText('12,000')
   const exemplars = investigation.getByRole('region', { name: 'Exemplars' })
   await expect(exemplars.getByRole('link', { name: 'Open in Dynatrace' })).toHaveAttribute('href', 'https://dt.example.test/trace/trace-in-window')

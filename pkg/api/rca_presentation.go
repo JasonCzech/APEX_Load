@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"html/template"
 	"strings"
 	"time"
 
@@ -264,6 +265,9 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 	for _, h := range hypotheses {
 		*lines = append(*lines, fmt.Sprintf("#%d %s (%s)", h.Rank, h.Title, h.Strength()))
 		labelled("  ", reportHypothesisRows(view, h, brief, location))
+		if chart, ok := rcaDocumentChartSpec(view, h, location); ok {
+			*lines = append(*lines, reportDocumentChartMarker+chart.ID)
+		}
 	}
 	for _, group := range reportRootCauseGroups(view, hypotheses, brief) {
 		indent := ""
@@ -291,6 +295,16 @@ func (d *runArchiveHTMLReportData) RootCauseFacts() []reportRootCauseRow {
 
 func (d *runArchiveHTMLReportData) HypothesisRows(h ReportRootCauseHypothesis) []reportRootCauseRow {
 	return reportHypothesisRows(d.RootCause, h, reportRootCauseBrief(d.Profile), reportTimeLocation(d.Report))
+}
+
+// HypothesisChart is a hypothesis's cause against its symptom, empty without a
+// chart.
+func (d *runArchiveHTMLReportData) HypothesisChart(h ReportRootCauseHypothesis) template.HTML {
+	spec, ok := rcaDocumentChartSpec(d.RootCause, h, reportTimeLocation(d.Report))
+	if !ok {
+		return ""
+	}
+	return svgPanelChart(spec)
 }
 
 func (d *runArchiveHTMLReportData) RootCauseGroups() []reportRootCauseGroup {

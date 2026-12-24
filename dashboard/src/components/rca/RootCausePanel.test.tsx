@@ -9,11 +9,11 @@ import type { RunArchiveReport } from '../../types'
 import type { ExemplarPage, RcaAnalysisResponse } from '../../types/rca'
 import RootCausePanel from './RootCausePanel'
 import { formatRcaClock, formatRcaTime, normalizeRcaAssessment } from './rcaModel'
-import { rcaTestMappingCandidates, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
+import { rcaTestCharts, rcaTestMappingCandidates, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
 import type { RcaHypothesisActions } from './RootCausePanel'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
 
-const mocks = vi.hoisted(() => ({ mappings: { candidates: vi.fn(), list: vi.fn(async () => []), create: vi.fn(), analyzeAgain: vi.fn() }, api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn() } }))
+const mocks = vi.hoisted(() => ({ mappings: { candidates: vi.fn(), list: vi.fn(async () => []), create: vi.fn(), analyzeAgain: vi.fn() }, api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn(), getRootCauseCharts: vi.fn() } }))
 vi.mock('../../hooks/api/rcaMappingsApi', () => ({ rcaMappingsApi: mocks.mappings }))
 vi.mock('../../hooks/useApi', () => ({ useApi: () => mocks.api }))
 
@@ -51,6 +51,7 @@ describe('RootCausePanel', () => {
     onRouteChange.mockReset()
     mocks.api.getRootCauseCritiques.mockReset().mockResolvedValue({ critiques: [] })
     mocks.api.getRootCauseWindowLinks.mockReset().mockResolvedValue({ links: [] })
+    mocks.api.getRootCauseCharts.mockReset().mockResolvedValue({ analysis_id: 'rca-1', charts: [] })
     mocks.api.getTestArchiveExemplars.mockReset().mockResolvedValue({
       exemplars: [exemplar('2026-10-05T12:04:00Z', 'trace-in-1'), exemplar('2026-10-05T12:05:30Z', 'trace-in-2')],
       total: 2,
@@ -68,6 +69,34 @@ describe('RootCausePanel', () => {
     })
   }
   const button = (name: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent === name)
+
+  it('draws the cause against the symptom of the hypothesis in focus', async () => {
+    const charts = rcaTestCharts()
+    mocks.api.getRootCauseCharts.mockResolvedValue(charts)
+    await render(model(rcaTestResponse()), { hypothesis: 'hypothesis-cpu' })
+    expect(mocks.api.getRootCauseCharts).toHaveBeenCalledWith('run-1', 'rca-1', 'hypothesis-cpu', expect.objectContaining({ signal: expect.anything() }))
+    const figure = container.querySelector('[aria-label="Cause against symptom"]')!
+    // One panel each, never two measures on one scale.
+    expect(Array.from(figure.querySelectorAll('.rca-timeline-axis')).map(p => p.textContent)).toEqual([
+      'Symptom: Checkout · p95 latency (ms)', 'Cause: builtin:service.cpu.time · Dynatrace (%)', 'Stayed within its baseline: builtin:service.memory.usage · Dynatrace (%)', 'Load: Steady load (VUsers)'])
+    expect(figure.textContent).toContain(`Checkout · p95 latency began to change at ${formatRcaTime('2026-10-05T12:03:20Z')} ± 10 s`)
+    expect(figure.textContent).toContain(`The load changed at ${formatRcaTime('2026-10-05T12:02:00Z')}`)
+    expect(figure.textContent).not.toContain('Sampled:')
+  })
+
+  it('says when a chart is drawn from sampled points, and does without one', async () => {
+    const charts = rcaTestCharts()
+    charts.charts[0].sampled = true
+    mocks.api.getRootCauseCharts.mockResolvedValue(charts)
+    await render(model(rcaTestResponse()), { hypothesis: 'hypothesis-cpu' })
+    expect(container.querySelector('[aria-label="Cause against symptom"]')!.textContent).toContain('Sampled: this analysis kept only some points')
+    act(() => root.unmount())
+    root = createRoot(container)
+    mocks.api.getRootCauseCharts.mockRejectedValue(new Error('not found'))
+    await render(model(rcaTestResponse()), { hypothesis: 'hypothesis-cpu' })
+    expect(container.querySelector('[aria-label="Cause against symptom"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Cause evidence"]')).not.toBeNull()
+  })
 
   it('says which steps account for a change', async () => {
     const response = rcaTestResponse()

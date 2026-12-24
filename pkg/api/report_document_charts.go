@@ -39,6 +39,10 @@ type reportDocumentChartSpec struct {
 	// Ranges shade a line chart's y spans between two series (a tolerance
 	// band around a target), behind the lines.
 	Ranges []reportChartRange
+	// Panels make a panel chart, with Marks across every panel where the load
+	// changed, in fractional point indices.
+	Panels []reportChartPanel
+	Marks  []float64
 }
 
 type reportDocumentChart struct {
@@ -115,7 +119,7 @@ func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunAr
 	var specs []reportDocumentChartSpec
 	for _, id := range reportChartSectionOrder {
 		if _, ok := included[id]; ok {
-			specs = append(specs, reportSectionChartSpecs(id, report, profile.definition)...)
+			specs = append(specs, reportSectionChartSpecs(id, report, profile)...)
 		}
 	}
 	charts, err := rasterizeReportCharts(specs)
@@ -132,19 +136,22 @@ func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunAr
 
 // reportChartSectionOrder is the order the sections' charts join a
 // document's chart set: goal attainment, the performance graphs, the time
-// anatomy, then the dashboard-only cards' server renderings.
-var reportChartSectionOrder = append(append([]string{reportSectionGoalAttainment, "graphs", "time_anatomy"}, reportSeriesSectionIDs...), reportSectionDeviceExperience)
+// anatomy, the dashboard-only cards' server renderings, then the root cause's.
+var reportChartSectionOrder = append(append([]string{reportSectionGoalAttainment, "graphs", "time_anatomy"}, reportSeriesSectionIDs...), reportSectionDeviceExperience, "rca")
 
 // reportSectionChartSpecs are the charts one section draws: the graphs over
 // the placing card's window, the time anatomy's stacked bars, or a
-// dashboard-only card's (or goal attainment's) server charts. Other sections
-// draw none.
-func reportSectionChartSpecs(id string, report *RunArchiveReport, plan *reportDefinitionPlan) []reportDocumentChartSpec {
+// dashboard-only card's (or goal attainment's) server charts, or the charts of
+// the hypotheses the profile shows. Other sections draw none.
+func reportSectionChartSpecs(id string, report *RunArchiveReport, profile RunArchiveReportProfile) []reportDocumentChartSpec {
+	plan := profile.definition
 	switch id {
 	case "graphs":
 		return reportDocumentChartSpecs(plan.reportForGraphs(report))
 	case "time_anatomy":
 		return reportTimeAnatomyChartSpecs(report)
+	case "rca":
+		return rcaDocumentChartSpecs(report, profile)
 	case reportSectionDeviceExperience:
 		if report == nil {
 			return nil
@@ -216,7 +223,9 @@ func rasterizeReportChart(spec reportDocumentChartSpec, regular, bold font.Face)
 	chartFillRect(canvas, 0, 0, 2, height, chartBorder)
 	chartFillRect(canvas, width-2, 0, width, height, chartBorder)
 	chartText(canvas, bold, 32, 46, chartInk, spec.Title, false)
-	if len(spec.Stacks) > 0 {
+	if len(spec.Panels) > 0 {
+		drawReportPanelChart(canvas, spec, regular)
+	} else if len(spec.Stacks) > 0 {
 		drawReportStackedBarChart(canvas, spec, regular)
 	} else if len(spec.Bars) > 0 {
 		drawReportBarChart(canvas, spec, regular)

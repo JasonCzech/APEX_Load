@@ -7977,6 +7977,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts",
+      "operationId": "handleGetRCACharts",
+      "summary": "Get RCA Charts",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques",
       "operationId": "handleListRCACritiques",
       "summary": "List RCA Critiques",
