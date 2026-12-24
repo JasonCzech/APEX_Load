@@ -366,21 +366,19 @@ func (o *detectOutput) slowerTail(in tailInput) {
 						break
 					}
 				}
-				// It is told of once: by a change that covers most of it or lies
-				// mostly outside it, and otherwise in place of those within it.
-				within := func(a Anomaly) time.Duration {
-					if a.Series != s.ID || a.Scope != scope {
-						return 0
+				// It is told of once: by the changes found in it, or in their place.
+				tail, changes := timeSpan{from, end}, []timeSpan(nil)
+				for _, a := range o.anomalies {
+					if a.Series == s.ID && a.Scope == scope {
+						changes = append(changes, timeSpan{a.Onset, a.End})
 					}
-					return max(0, earliest(a.End, end).Sub(latest(a.Onset, from)))
 				}
-				if slices.ContainsFunc(o.anomalies, func(a Anomaly) bool {
-					both := within(a)
-					return both > 0 && (2*both >= end.Sub(from) || 2*both < a.End.Sub(a.Onset))
-				}) {
+				if toldBy(changes, tail) {
 					return
 				}
-				o.anomalies = slices.DeleteFunc(o.anomalies, func(a Anomaly) bool { return within(a) > 0 })
+				o.anomalies = slices.DeleteFunc(o.anomalies, func(a Anomaly) bool {
+					return a.Series == s.ID && a.Scope == scope && tail.shared(timeSpan{a.Onset, a.End}) > 0
+				})
 				a := o.anomaly(s, scope, 1, PatternTail, from, end, recovered)
 				a.OnsetUncertainty, a.Level, a.Baseline = pooled+s.clock(), in.levels[index].Label(), in.baseline
 				// The standard score as unlikely as its chance.
@@ -403,6 +401,26 @@ func (o *detectOutput) slowerTail(in tailInput) {
 			emit(false)
 		}
 	}
+}
+
+// shared is how long two spans have in common.
+func (s timeSpan) shared(other timeSpan) time.Duration {
+	return max(0, earliest(s.to, other.to).Sub(latest(s.from, other.from)))
+}
+
+// toldBy reports whether changes that do not overlap one another tell of a
+// slower tail: together they cover at least half of it, or one of them lies
+// mostly outside it.
+func toldBy(changes []timeSpan, tail timeSpan) bool {
+	var covered time.Duration
+	for _, c := range changes {
+		both := tail.shared(c)
+		if both > 0 && 2*both < c.to.Sub(c.from) {
+			return true
+		}
+		covered += both
+	}
+	return covered > 0 && 2*covered >= tail.to.Sub(tail.from)
 }
 
 // testedAtAll adds a test of a series that had none, its baseline too short for

@@ -108,6 +108,16 @@ func TestPatterns(t *testing.T) {
 // tailRun is a transaction whose slowest share of results take factor as long
 // from bucket 90 of 180 on.
 func tailRun(seed int64, perBucket int, share, factor float64) (Series, *PercentileEvidence) {
+	return tailRunOf(seed, perBucket, factor, func(i int) float64 {
+		if i >= 90 {
+			return share
+		}
+		return 0
+	})
+}
+
+// tailRunOf is one whose share of slow results varies by bucket.
+func tailRunOf(seed int64, perBucket int, factor float64, share func(int) float64) (Series, *PercentileEvidence) {
 	rng := rand.New(rand.NewSource(seed))
 	p95 := detectSeries("transaction/checkout/p95_ms", make([]float64, 180))
 	evidence := &PercentileEvidence{}
@@ -115,7 +125,7 @@ func tailRun(seed int64, perBucket int, share, factor float64) (Series, *Percent
 	for i := range windows {
 		windows[i] = distributionOf(perBucket, func() float64 {
 			v := 200 * math.Exp(rng.NormFloat64()*.2)
-			if i >= 90 && rng.Float64() < share {
+			if slow := share(i); slow > 0 && rng.Float64() < slow {
 				v *= factor
 			}
 			return v
@@ -195,6 +205,64 @@ func TestASlowerTailIsFound(t *testing.T) {
 			if tails[scope] < c.tails || changes[scope] < c.changes || c.tails == 0 && tails[scope] > 0 {
 				t.Errorf("%s, %s: %d tails, %d changes of 20", name, scope, tails[scope], changes[scope])
 			}
+		}
+	}
+}
+
+// Steps that together cover most of a slower tail stay, each with its onset:
+// they are the ones found without the results behind them.
+func TestStepsThatCoverASlowerTailStay(t *testing.T) {
+	two := 0
+	for seed := range int64(8) {
+		series, evidence := tailRunOf(seed, 200, 5, func(i int) float64 {
+			switch {
+			case i >= 60 && i < 90, i >= 105 && i < 135:
+				return .12
+			case i >= 90 && i < 105:
+				return .02
+			}
+			return 0
+		})
+		spans := func(evidence *PercentileEvidence) (out []string) {
+			anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(180), Series: []Series{series}, percentiles: evidence})
+			for _, a := range anomalies {
+				out = append(out, fmt.Sprintf("%s %s %d-%d", a.Direction, a.Pattern, bucketOf(a.Onset), bucketOf(a.End)))
+			}
+			return out
+		}
+		steps, got := spans(nil), spans(evidence)
+		if !slices.Equal(got, steps) {
+			t.Errorf("seed %d: %q, want %q", seed, got, steps)
+		}
+		if len(steps) == 2 {
+			two++
+		}
+	}
+	if two < 3 {
+		t.Fatalf("two steps in only %d runs", two)
+	}
+}
+
+func TestToldBy(t *testing.T) {
+	span := func(from, to int) timeSpan {
+		return timeSpan{detectStart.Add(time.Duration(from) * time.Second), detectStart.Add(time.Duration(to) * time.Second)}
+	}
+	for name, tc := range map[string]struct {
+		changes []timeSpan
+		want    bool
+	}{
+		"nothing":                   {nil, false},
+		"elsewhere":                 {[]timeSpan{span(0, 90), span(200, 300)}, false},
+		"half of it":                {[]timeSpan{span(100, 150)}, true},
+		"less than half":            {[]timeSpan{span(100, 149)}, false},
+		"two that are half":         {[]timeSpan{span(100, 125), span(150, 175)}, true},
+		"two that are less":         {[]timeSpan{span(100, 120), span(150, 175)}, false},
+		"mostly outside":            {[]timeSpan{span(50, 110)}, true},
+		"half outside, and another": {[]timeSpan{span(80, 120), span(150, 180)}, true},
+		"all of it":                 {[]timeSpan{span(90, 210)}, true},
+	} {
+		if got := toldBy(tc.changes, span(100, 200)); got != tc.want {
+			t.Errorf("%s: %t", name, got)
 		}
 	}
 }

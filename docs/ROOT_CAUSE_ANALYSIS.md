@@ -686,7 +686,7 @@ evidence.
     and the results beyond the baseline's percentile are compared. The anomaly
     is on the p95 series, its effect the change of the percentile that moved.
     A slower tail that also moved the bucket p95s is a step, unless the steps
-    cover less than half of it.
+    together cover less than half of it.
 
   A pattern's start is less certain than a step's, so a hypothesis that
   explains one, or whose cause is one, is of medium confidence at most.
