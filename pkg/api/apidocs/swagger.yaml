@@ -586307,6 +586307,55 @@ paths:
                             - evidence
                             - kind
                             - scope
+                      confidence_model:
+                        type: object
+                        properties:
+                          calibration_trials:
+                            type: integer
+                            format: int64
+                          corpus_digest:
+                            type: string
+                          held_out_trials:
+                            type: integer
+                            format: int64
+                          intercept:
+                            type: number
+                            format: double
+                          scoring_fingerprint:
+                            type: string
+                          slope:
+                            type: number
+                            format: double
+                          tiers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                minimum_probability:
+                                  type: number
+                                  format: double
+                                precision:
+                                  type: object
+                                  description: 'Go type: Rate'
+                                  additionalProperties: true
+                                  nullable: true
+                                word:
+                                  type: string
+                              required:
+                                - minimum_probability
+                                - word
+                          version:
+                            type: string
+                        required:
+                          - calibration_trials
+                          - corpus_digest
+                          - held_out_trials
+                          - intercept
+                          - scoring_fingerprint
+                          - slope
+                          - tiers
+                          - version
+                        nullable: true
                       coverage:
                         type: array
                         items:
@@ -586797,6 +586846,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
                             rank:
                               type: integer
                               format: int64
@@ -588550,6 +588603,55 @@ paths:
                             - evidence
                             - kind
                             - scope
+                      confidence_model:
+                        type: object
+                        properties:
+                          calibration_trials:
+                            type: integer
+                            format: int64
+                          corpus_digest:
+                            type: string
+                          held_out_trials:
+                            type: integer
+                            format: int64
+                          intercept:
+                            type: number
+                            format: double
+                          scoring_fingerprint:
+                            type: string
+                          slope:
+                            type: number
+                            format: double
+                          tiers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                minimum_probability:
+                                  type: number
+                                  format: double
+                                precision:
+                                  type: object
+                                  description: 'Go type: Rate'
+                                  additionalProperties: true
+                                  nullable: true
+                                word:
+                                  type: string
+                              required:
+                                - minimum_probability
+                                - word
+                          version:
+                            type: string
+                        required:
+                          - calibration_trials
+                          - corpus_digest
+                          - held_out_trials
+                          - intercept
+                          - scoring_fingerprint
+                          - slope
+                          - tiers
+                          - version
+                        nullable: true
                       coverage:
                         type: array
                         items:
@@ -589040,6 +589142,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
                             rank:
                               type: integer
                               format: int64
@@ -590321,6 +590427,55 @@ paths:
                             - evidence
                             - kind
                             - scope
+                      confidence_model:
+                        type: object
+                        properties:
+                          calibration_trials:
+                            type: integer
+                            format: int64
+                          corpus_digest:
+                            type: string
+                          held_out_trials:
+                            type: integer
+                            format: int64
+                          intercept:
+                            type: number
+                            format: double
+                          scoring_fingerprint:
+                            type: string
+                          slope:
+                            type: number
+                            format: double
+                          tiers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                minimum_probability:
+                                  type: number
+                                  format: double
+                                precision:
+                                  type: object
+                                  description: 'Go type: Rate'
+                                  additionalProperties: true
+                                  nullable: true
+                                word:
+                                  type: string
+                              required:
+                                - minimum_probability
+                                - word
+                          version:
+                            type: string
+                        required:
+                          - calibration_trials
+                          - corpus_digest
+                          - held_out_trials
+                          - intercept
+                          - scoring_fingerprint
+                          - slope
+                          - tiers
+                          - version
+                        nullable: true
                       coverage:
                         type: array
                         items:
@@ -590811,6 +590966,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
                             rank:
                               type: integer
                               format: int64
@@ -592974,6 +593133,55 @@ paths:
                             - evidence
                             - kind
                             - scope
+                      confidence_model:
+                        type: object
+                        properties:
+                          calibration_trials:
+                            type: integer
+                            format: int64
+                          corpus_digest:
+                            type: string
+                          held_out_trials:
+                            type: integer
+                            format: int64
+                          intercept:
+                            type: number
+                            format: double
+                          scoring_fingerprint:
+                            type: string
+                          slope:
+                            type: number
+                            format: double
+                          tiers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                minimum_probability:
+                                  type: number
+                                  format: double
+                                precision:
+                                  type: object
+                                  description: 'Go type: Rate'
+                                  additionalProperties: true
+                                  nullable: true
+                                word:
+                                  type: string
+                              required:
+                                - minimum_probability
+                                - word
+                          version:
+                            type: string
+                        required:
+                          - calibration_trials
+                          - corpus_digest
+                          - held_out_trials
+                          - intercept
+                          - scoring_fingerprint
+                          - slope
+                          - tiers
+                          - version
+                        nullable: true
                       coverage:
                         type: array
                         items:
@@ -593464,6 +593672,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
                             rank:
                               type: integer
                               format: int64

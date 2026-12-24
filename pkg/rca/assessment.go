@@ -37,13 +37,23 @@ const LimitationStageSkipped = "stage_skipped"
 const EngineVersionBase = "apexload.rca.engine.v13"
 
 // EngineVersion identifies everything that decides an assessment from frozen
-// inputs: the rules' and parameters' versions, a fingerprint of every value
+// inputs: what decides its scores, and the confidence model when there is one.
+func EngineVersion() string {
+	version := ScoringFingerprint()
+	if digest := confidenceModelDigest(); digest != "" {
+		version += "+confidence." + digest
+	}
+	return version
+}
+
+// ScoringFingerprint identifies everything that decides an assessment but the
+// confidence model, which records the one it was fitted to: the rules' and parameters' versions, a fingerprint of every value
 // the stages use (budget, detection parameters, validity rules, hypothesis,
 // graph and capacity bounds, what each metric measures) and the signature set's. Changing a value
 // changes it, so identical requests are not answered with an analysis
 // computed under different behaviour; a change to a stage's logic bumps
 // EngineVersionBase.
-func EngineVersion() string {
+func ScoringFingerprint() string {
 	body, _ := json.Marshal(struct {
 		Budget     Budget
 		Detect     DetectParams
@@ -128,10 +138,13 @@ type Assessment struct {
 	// Faults are the hypotheses by what each follows from, the best ranked
 	// first. UnexplainedSymptoms are the anomalies, and the targets of the
 	// StateSymptoms, that no hypothesis explains.
-	Faults              []Fault    `json:"faults,omitempty"`
-	UnexplainedSymptoms []string   `json:"unexplained_symptoms,omitempty"`
-	Outcome             string     `json:"outcome"`
-	Coverage            []Coverage `json:"coverage"`
+	Faults              []Fault  `json:"faults,omitempty"`
+	UnexplainedSymptoms []string `json:"unexplained_symptoms,omitempty"`
+	Outcome             string   `json:"outcome"`
+	// ConfidenceModel is what the hypotheses' probabilities come from; absent
+	// when their confidence comes from rules alone.
+	ConfidenceModel *ConfidenceModel `json:"confidence_model,omitempty"`
+	Coverage        []Coverage       `json:"coverage"`
 	// Verdicts are every signature's verdict for the largest symptoms.
 	Verdicts []SymptomVerdicts `json:"verdicts,omitempty"`
 	// CoverageGuidance is what to connect for the signatures no symptom could
@@ -276,17 +289,20 @@ type Hypothesis struct {
 	// the StateSymptoms it does.
 	Symptoms []string `json:"symptoms"`
 	// States are the StateEvidence it rests on.
-	States            []string      `json:"states,omitempty"`
-	Rank              int           `json:"rank"`
-	Score             float64       `json:"score"`
-	Confidence        string        `json:"confidence"`
-	ConfidenceReasons []string      `json:"confidence_reasons"`
-	Chain             []ChainStep   `json:"chain"`
-	Supporting        []EvidenceRef `json:"supporting"`
-	Contradicting     []EvidenceRef `json:"contradicting"`
-	Competing         []string      `json:"competing"`
-	Falsification     string        `json:"falsification"`
-	Limitations       []string      `json:"limitations"`
+	States            []string `json:"states,omitempty"`
+	Rank              int      `json:"rank"`
+	Score             float64  `json:"score"`
+	Confidence        string   `json:"confidence"`
+	ConfidenceReasons []string `json:"confidence_reasons"`
+	// Probability is how likely one that scored like this is right, by the
+	// ConfidenceModel; absent without one.
+	Probability   *float64      `json:"probability,omitempty"`
+	Chain         []ChainStep   `json:"chain"`
+	Supporting    []EvidenceRef `json:"supporting"`
+	Contradicting []EvidenceRef `json:"contradicting"`
+	Competing     []string      `json:"competing"`
+	Falsification string        `json:"falsification"`
+	Limitations   []string      `json:"limitations"`
 	// Nodes are the graph nodes the supporting evidence measured.
 	Nodes []string `json:"nodes"`
 	// Path is how the run's graph leads from a symptom to its strongest
@@ -426,6 +442,10 @@ type AnalysisInput struct {
 // what changed since the baseline where nothing else explains a difference. Each stage starts only within the wall-time and heap
 // budget; a skipped stage is listed.
 func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
+	return analyze(input, budgeter, embeddedConfidence())
+}
+
+func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceModel) Assessment {
 	if budgeter == nil {
 		budgeter = NewBudgeter(DefaultBudget, nil, nil)
 	}
@@ -507,6 +527,8 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, limitations...)
 	}
 	states.symptoms, states.attributions = out.StateSymptoms, attributionsBySymptom(out.Attributions)
+	states.confidence = confidence.inEffect()
+	out.ConfidenceModel = states.confidence
 	hypothesized := false
 	switch {
 	case out.Detection.Status == DetectionUnavailable || out.Detection.Status == DetectionSkipped:
@@ -547,6 +569,9 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 	// What else changed is asked only once nothing in the run explains it.
 	if input.Detection.Baseline != nil && out.Detection.Status != DetectionUnavailable && out.Detection.Status != DetectionSkipped {
 		out.introduce(input.Changes, input.Detection.Series)
+	}
+	if limitation, unmeasured := confidence.unmeasuredConfidence(out.Hypotheses); unmeasured {
+		out.Limitations = append(out.Limitations, limitation)
 	}
 	if hypothesized {
 		out.describeFaults(input.Detection.Series)

@@ -219,6 +219,9 @@ export interface RcaHypothesis {
   score: number
   confidence: RcaConfidence
   confidence_reasons: string[]
+  // How likely one that scored like this is right, by the assessment's
+  // confidence_model; absent without one.
+  probability?: number
   // Set when the run's validity, not the evidence, limits the confidence;
   // window is the part of the symptom's time it comes from, absent when it
   // holds for the whole run.
@@ -507,6 +510,24 @@ export interface RcaLoadResponse {
   state?: string
 }
 
+// How a score becomes a probability, and what each confidence word needs and
+// was measured to be worth on held-out trials. A tier without precision had too
+// few to measure.
+export interface RcaConfidenceModel {
+  version: string
+  corpus_digest: string
+  scoring_fingerprint: string
+  calibration_trials: number
+  held_out_trials: number
+  intercept: number
+  slope: number
+  tiers: {
+    word: RcaConfidence
+    minimum_probability: number
+    precision?: { successes: number; total: number; value: number; low: number; high: number }
+  }[]
+}
+
 export interface RcaAssessment {
   schema_version: string
   analysis_id: string
@@ -528,6 +549,9 @@ export interface RcaAssessment {
   faults?: { root: string; members: string[]; symptoms: string[] }[]
   unexplained_symptoms?: string[]
   outcome: RcaOutcome
+  // What the probabilities come from; absent when confidence comes from rules
+  // alone.
+  confidence_model?: RcaConfidenceModel
   coverage: RcaCoverage[]
   verdicts?: RcaSymptomVerdicts[]
   // coverage_guidance is what to connect for the causes that could not be

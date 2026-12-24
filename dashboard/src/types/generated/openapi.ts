@@ -36591,6 +36591,20 @@ export interface operations {
                 "subject"?: string;
                 "uncertain"?: boolean;
               }>;
+              "confidence_model"?: ({
+                "calibration_trials": number;
+                "corpus_digest": string;
+                "held_out_trials": number;
+                "intercept": number;
+                "scoring_fingerprint": string;
+                "slope": number;
+                "tiers": Array<{
+                  "minimum_probability": number;
+                  "precision"?: (Record<string, unknown>) | null;
+                  "word": string;
+                }>;
+                "version": string;
+              }) | null;
               "coverage": Array<{
                 "detail"?: string;
                 "evidence": string;
@@ -36729,6 +36743,7 @@ export interface operations {
                 "nodes": Array<string>;
                 "path"?: Array<string>;
                 "possible_upstream"?: Array<string>;
+                "probability"?: (number) | null;
                 "rank": number;
                 "score": number;
                 "secondary_to"?: string;
@@ -95114,6 +95129,20 @@ export interface operations {
                 "subject"?: string;
                 "uncertain"?: boolean;
               }>;
+              "confidence_model"?: ({
+                "calibration_trials": number;
+                "corpus_digest": string;
+                "held_out_trials": number;
+                "intercept": number;
+                "scoring_fingerprint": string;
+                "slope": number;
+                "tiers": Array<{
+                  "minimum_probability": number;
+                  "precision"?: (Record<string, unknown>) | null;
+                  "word": string;
+                }>;
+                "version": string;
+              }) | null;
               "coverage": Array<{
                 "detail"?: string;
                 "evidence": string;
@@ -95252,6 +95281,7 @@ export interface operations {
                 "nodes": Array<string>;
                 "path"?: Array<string>;
                 "possible_upstream"?: Array<string>;
+                "probability"?: (number) | null;
                 "rank": number;
                 "score": number;
                 "secondary_to"?: string;
@@ -95812,6 +95842,20 @@ export interface operations {
                 "subject"?: string;
                 "uncertain"?: boolean;
               }>;
+              "confidence_model"?: ({
+                "calibration_trials": number;
+                "corpus_digest": string;
+                "held_out_trials": number;
+                "intercept": number;
+                "scoring_fingerprint": string;
+                "slope": number;
+                "tiers": Array<{
+                  "minimum_probability": number;
+                  "precision"?: (Record<string, unknown>) | null;
+                  "word": string;
+                }>;
+                "version": string;
+              }) | null;
               "coverage": Array<{
                 "detail"?: string;
                 "evidence": string;
@@ -95950,6 +95994,7 @@ export interface operations {
                 "nodes": Array<string>;
                 "path"?: Array<string>;
                 "possible_upstream"?: Array<string>;
+                "probability"?: (number) | null;
                 "rank": number;
                 "score": number;
                 "secondary_to"?: string;
@@ -96522,6 +96567,20 @@ export interface operations {
                 "subject"?: string;
                 "uncertain"?: boolean;
               }>;
+              "confidence_model"?: ({
+                "calibration_trials": number;
+                "corpus_digest": string;
+                "held_out_trials": number;
+                "intercept": number;
+                "scoring_fingerprint": string;
+                "slope": number;
+                "tiers": Array<{
+                  "minimum_probability": number;
+                  "precision"?: (Record<string, unknown>) | null;
+                  "word": string;
+                }>;
+                "version": string;
+              }) | null;
               "coverage": Array<{
                 "detail"?: string;
                 "evidence": string;
@@ -96660,6 +96719,7 @@ export interface operations {
                 "nodes": Array<string>;
                 "path"?: Array<string>;
                 "possible_upstream"?: Array<string>;
+                "probability"?: (number) | null;
                 "rank": number;
                 "score": number;
                 "secondary_to"?: string;

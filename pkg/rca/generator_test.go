@@ -73,11 +73,13 @@ func (r *generatorRun) cpu(at func(int) float64) {
 	s.Measures, s.Nodes = signatures.KindCPU, []string{EntityNodeID("dynatrace", "SERVICE-1")}
 }
 
-func (r *generatorRun) analyze() Assessment {
-	return Analyze(AnalysisInput{Validity: r.validity, Errors: r.errors, Detection: DetectionInput{Series: r.series, Levels: []LoadLevel{{Start: detectStart, End: r.at(generatorSeconds), VUsers: 5}}},
+func (r *generatorRun) analyze() Assessment { return Analyze(r.input(), nil) }
+
+func (r *generatorRun) input() AnalysisInput {
+	return AnalysisInput{Validity: r.validity, Errors: r.errors, Detection: DetectionInput{Series: r.series, Levels: []LoadLevel{{Start: detectStart, End: r.at(generatorSeconds), VUsers: 5}}},
 		Graph: GraphInput{Calls: []GraphCall{{Transaction: "Checkout", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local"}}, Generators: r.generators,
 			Entities: []GraphEntity{{Provider: "dynatrace", ID: "SERVICE-1", Name: "api.shop.local", Type: "SERVICE"}},
-			Mappings: []GraphMapping{{ID: "m", Revision: 1, Dependency: "http:api.shop.local", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: MappingApproved}}}}, nil)
+			Mappings: []GraphMapping{{ID: "m", Revision: 1, Dependency: "http:api.shop.local", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: MappingApproved}}}}
 }
 
 func step(from, to float64, at int) func(int) float64 {

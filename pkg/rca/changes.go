@@ -201,6 +201,7 @@ func (a *Assessment) introduce(changes []RunChange, series []Series) {
 	var h *Hypothesis
 	for _, h = range merged { // The same evidence made one of them.
 		h.tidy()
+		a.ConfidenceModel.judge(h)
 		h.sayBreadth()
 	}
 	at := slices.IndexFunc(a.Hypotheses, func(o Hypothesis) bool { return confidenceOrder(o.Confidence) > confidenceOrder(h.Confidence) })

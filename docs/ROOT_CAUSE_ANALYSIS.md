@@ -1549,6 +1549,21 @@ errors, or falling throughput, on a transaction or action series.
 - **New connections.** A `network_phase` hypothesis also cites the
   `new_connection_rate` of the dependencies behind it when it rose in the
   symptom's window. It adds no weight and supports nothing alone.
+- **Measured confidence.** The confidence words come from rules, and how often
+  each is right has not been measured, for no evaluation corpus exists yet. An
+  assessment with a `high` or `medium` hypothesis says so
+  (`confidence_uncalibrated`); `low` claims nothing that needs it. The engine
+  reads an embedded model, `pkg/rca/confidence_model.json`, which is `null` until
+  one is fitted to the corpus. With one, `probability` is how likely a
+  hypothesis of its score is right (a logistic curve, of the score before it is
+  halved for following from another), and `confidence_model` gives the model,
+  its trials, and the least probability and held-out precision of each word. The
+  model only lowers a word; the rules and the validity caps stay as ceilings,
+  and what comes from what is still decided by the evidence. A model records the
+  scoring fingerprint it was fitted to (`rca.ScoringFingerprint`: the engine
+  version without the model). On any other it is not used, and
+  `confidence_model_stale` says so. The fingerprint does not cover the archive
+  adapter's version, so a change of adapter that moves scores needs a new fit too.
 - **Hypotheses** carry the symptoms they explain (one cause behind several
   symptoms, or seen both over time and against the baseline, is one
   hypothesis: the same signature on the same evidence series), score, rank,
@@ -1692,7 +1707,9 @@ top-1 and top-3 recovery of the roots (all of `n` within the first `n` + 2,
 unless the trial takes `any`; a consequence is neither a hit nor a wrong
 conclusion), unsupported high-confidence conclusions, false
 attribution on controls, abstention, per-class recall and onset error, each
-rate with a Wilson 95% interval. It also checks the release bars (top-1
+rate with a Wilson 95% interval. `reliability` is how often a trial's first
+hypothesis was right, by confidence word and in five equal-count bins, with a
+Brier score and calibration error once hypotheses state a probability. It also checks the release bars (top-1
 ≥ 80%, top-3 ≥ 90%, no unsupported high-confidence conclusion, false
 attribution ≤ 5%) and the corpus minimums (8 fault classes × 20 trials, 100
 controls). `--replay` first re-analyzes each trial's frozen archive with the
@@ -1764,7 +1781,8 @@ returning v1.
   engine version (`rca.EngineVersion`) carries the rules', parameters' and
   signatures' versions and a fingerprint of every value the stages use: the
   budget, detection parameters, validity rules, hypothesis, graph and
-  capacity bounds, the metric table, signature weights and the classifier, followed by the
+  capacity bounds, the metric table, signature weights and the classifier, and the
+  confidence model when there is one, followed by the
   archive adapter's version (how the archive is read into series, levels and
   evidence; `archive.3` keys provider series by measurement identity, gives
   every series an identity, adds joint, imported and browser document series,

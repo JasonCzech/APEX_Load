@@ -321,7 +321,9 @@ type EvalScores struct {
 	OnsetErrorP90Seconds    float64      `json:"onset_error_p90_s"`
 	PerClass                []ClassScore `json:"per_class"`
 	PerCase                 []CaseScore  `json:"per_case"`
-	Bars                    []BarResult  `json:"bars"`
+	// Reliability is how far a trial's first hypothesis can be believed.
+	Reliability Reliability `json:"reliability"`
+	Bars        []BarResult `json:"bars"`
 	// CorpusReady says whether the whole corpus, not only the scored split,
 	// meets the plan's minimums; Gaps say what is short.
 	CorpusReady bool     `json:"corpus_ready"`
@@ -344,6 +346,8 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 	var signatureTrials, top1, top3, wrongHigh, attributed, abstained, onsetOK, recovered int
 	var outcomeTrials, outcomeAgreed, validityTrials, validityAgreed int
 	var onsetErrors []float64
+	var firsts []believed
+	unlabelled := 0
 	engines := map[string]bool{}
 	for _, t := range trials {
 		a, ok := assessments[t.ID]
@@ -355,11 +359,21 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 		sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Rank < ranked[j].Rank })
 		roots := t.expected(EvalRoleRoot)
 		labels := slices.Concat(roots, t.expected(EvalRoleConsequence))
+		expects := func(h Hypothesis) bool {
+			return slices.ContainsFunc(labels, func(s EvalSignature) bool { return recovers(s, h) })
+		}
 		highWrong := false
 		for _, h := range ranked {
-			if h.Confidence == ConfidenceHigh && !slices.ContainsFunc(labels, func(s EvalSignature) bool { return recovers(s, h) }) {
+			if h.Confidence == ConfidenceHigh && !expects(h) {
 				highWrong = true
 			}
+		}
+		switch {
+		case len(ranked) == 0:
+		case t.saysWhatIsRight():
+			firsts = append(firsts, believed{ranked[0], expects(ranked[0])})
+		default:
+			unlabelled++
 		}
 		if highWrong {
 			wrongHigh++
@@ -445,6 +459,7 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 	for _, name := range sortedKeys(cases) {
 		scores.PerCase = append(scores.PerCase, CaseScore{Case: name, Correct: NewRate(cases[name].top1, cases[name].total)})
 	}
+	scores.Reliability = reliabilityOf(firsts, unlabelled)
 	scores.Engines = sortedKeys(engines)
 	scores.Bars = []BarResult{
 		{Name: "top1_recovery", Bar: ">= 0.80", Value: scores.Top1.Value, Met: signatureTrials > 0 && scores.Top1.Value >= BarTop1},

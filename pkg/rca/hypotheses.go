@@ -988,6 +988,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	}
 	for _, h := range merged {
 		h.tidy()
+		states.confidence.judge(h)
 		hypotheses = append(hypotheses, *h)
 	}
 	sort.SliceStable(hypotheses, func(i, j int) bool {

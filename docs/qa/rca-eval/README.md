@@ -88,6 +88,36 @@ rate carries a Wilson 95% interval. A wrong conclusion is any high-confidence
 hypothesis on a control, or one whose signature a fault trial expects neither as a
 root nor as a consequence. False attribution is a control whose outcome is `supported`.
 
+## Reliability
+
+`reliability` in the scores says how far a stated confidence can be believed.
+Only a trial's first hypothesis counts, so one trial is one observation. It is
+right when the trial expects its signature, as a root or a consequence. On a
+healthy control, or a trial that expects no supported hypothesis, any is wrong.
+Trials that expect only a validity verdict or a `supported` outcome do not say
+which hypothesis is right and are counted as `unlabelled`.
+
+| Measure | Meaning |
+| --- | --- |
+| `words` | For `high`, `medium` and `low`: trials, how many were right, and the precision with its Wilson 95% interval. Below 10 trials the status is `not_measured` and no precision is given |
+| `bins` | The trials in five bins of about equal count, by `basis`: the share right in each. Equal values are never divided, so bins can differ in size or be fewer |
+| `brier_score` | Mean squared distance between the stated probability and what was true |
+| `calibration_error` | Mean distance between each bin's stated probability and its share right, weighted by its trials |
+
+Until the engine has a confidence model, hypotheses state no probability. The
+`basis` is then `score`, which only shows whether higher scores are right more
+often, and the last two are absent. They are absent too when only some of the
+assessments state one.
+
+### What waits for the corpus
+
+- Fitting the model (two parameters, on the calibration split only) and choosing
+  the least probability for each word. No fitting code exists yet.
+- The precision of each word, from the held-out split.
+- Writing both to `pkg/rca/confidence_model.json`, which is `null` until then.
+  The loader checks the file. A model of another scoring fingerprint is not
+  used, and analyses say `confidence_model_stale` until it is fitted again.
+
 ## Running the harness
 
 Score saved assessments:

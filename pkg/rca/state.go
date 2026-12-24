@@ -101,6 +101,8 @@ type runStates struct {
 	temporal *temporalJudge
 	// attributions divide the symptoms' added time, by anomaly.
 	attributions map[string]*Attribution
+	// confidence says how probable a hypothesis is, nil when that is not known.
+	confidence *ConfidenceModel
 }
 
 // judgeStates judges the level of every series that may be a cause and whose
