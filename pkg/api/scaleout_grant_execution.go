@@ -863,7 +863,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 				test, "", now, activeSlots, reservationErr, quota, false,
 			)
 		}
-		if quotaBlocked {
+		if quotaBlocked && tr.deviceAppUploads[test.ID] == nil {
 			if opts.prepareOnly {
 				tr.mu.Unlock()
 				return nil, nil, fmt.Errorf("%w: %s", errPreparationCapacityUnavailable, reason)
@@ -882,6 +882,12 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 			tr.mu.Unlock()
 			tr.setTestIntendedSlotBestEffort(ctx, id, candidate.Slot, primaryTerm)
 			return nil, nil, nil
+		}
+		// The worker's shakeout opens device sessions: this controller
+		// uploads their app before it grants the slot.
+		if parked, err := tr.parkForDeviceAppUploadLocked(test, opts, &primaryTerm); err != nil || parked {
+			tr.mu.Unlock()
+			return nil, nil, err
 		}
 
 		// Snapshot grant inputs under lock and stage in-flight capacity reservation.

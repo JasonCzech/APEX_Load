@@ -34,6 +34,15 @@ const PROPERTY_PREFIX = 'property:'
 // The engine's own bounded category: whether a browser iteration started
 // cold or warm. Scripts cannot promote it; the controller always admits it.
 export const BROWSER_ITERATION_CATEGORY = 'browser_iteration'
+// The engine's category for device steps timed to the next screen (Appium).
+export const DEVICE_TRANSITION_CATEGORY = 'device_transition'
+// The engine's category for device app launches (appium_launch_app): cold or warm.
+export const DEVICE_LAUNCH_CATEGORY = 'device_launch'
+
+/** Whether the controller admits the category without a script promoting it. */
+export function isEngineCategory(category: string): boolean {
+  return category === BROWSER_ITERATION_CATEGORY || category === DEVICE_TRANSITION_CATEGORY || category === DEVICE_LAUNCH_CATEGORY
+}
 
 export function jointPropertyCategory(dimension: string): string | null {
   return dimension.startsWith(PROPERTY_PREFIX) ? dimension.slice(PROPERTY_PREFIX.length) : null
@@ -41,7 +50,10 @@ export function jointPropertyCategory(dimension: string): string | null {
 
 /** How a property category is named to the user. */
 export function jointPropertyCategoryLabel(category: string): string {
-  return category === BROWSER_ITERATION_CATEGORY ? 'Browser iteration (cold/warm)' : `Property: ${category}`
+  if (category === BROWSER_ITERATION_CATEGORY) return 'Browser iteration (cold/warm)'
+  if (category === DEVICE_TRANSITION_CATEGORY) return 'Device screen transition'
+  if (category === DEVICE_LAUNCH_CATEGORY) return 'Device app launch (cold/warm)'
+  return `Property: ${category}`
 }
 
 /**
@@ -66,6 +78,10 @@ export function promotedPropertyCategories(form: PromotionSource, scripts: Reado
       if (rule.name) names.add(rule.name)
     }
     if (script?.protocol === 'browser') names.add(BROWSER_ITERATION_CATEGORY)
+    if (script?.protocol === 'appium') {
+      names.add(DEVICE_TRANSITION_CATEGORY)
+      names.add(DEVICE_LAUNCH_CATEGORY)
+    }
   }
   return [...names].sort()
 }
@@ -96,6 +112,6 @@ export function describeJointEvidence(projection: JointEvidenceProjection): stri
 export function jointEvidenceIssue(projection: JointEvidenceProjection | undefined, promoted: ReadonlyArray<string>): string {
   if (!projection) return ''
   if (projection.dimensions.length === 0) return 'Choose at least one joint evidence dimension, or turn joint evidence off.'
-  const missing = projection.dimensions.map(jointPropertyCategory).find(name => name !== null && name !== BROWSER_ITERATION_CATEGORY && !promoted.includes(name))
+  const missing = projection.dimensions.map(jointPropertyCategory).find(name => name !== null && !isEngineCategory(name) && !promoted.includes(name))
   return missing ? `The property category "${missing}" is not promoted by any of the scenario's scripts; choose a promoted category or remove it.` : ''
 }

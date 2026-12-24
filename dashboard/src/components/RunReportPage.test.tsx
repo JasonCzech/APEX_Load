@@ -212,6 +212,7 @@ vi.mock('./runReport/BusinessKeyLookup', () => ({
   </section>,
 }))
 vi.mock('./runReport/RunReportExportActions', () => ({ default: () => <section data-testid="exports" /> }))
+vi.mock('./deviceExperience/DeviceExperienceArea', () => ({ default: ({ report }: { report: RunArchiveReport }) => <section data-testid="device-experience">{report.device_sessions?.length ?? 0} device sessions</section> }))
 vi.mock('./runReport/BrowserIntelligenceView', () => ({ default: ({ onOpenDiagnostics }: { onOpenDiagnostics: () => void }) => <section data-testid="browser-intelligence"><button onClick={onOpenDiagnostics}>Open root-cause analysis</button></section> }))
 
 const ensureFiltersOpen = async (container: HTMLElement) => {
@@ -1076,6 +1077,38 @@ describe('RunReportPage', () => {
     expect(container.querySelector('[data-testid="browser-intelligence"]')).not.toBeNull()
     await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Open root-cause analysis')!.click() })
     expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'time' }))
+  })
+
+  it('offers the Device area only for runs with a device session or an Appium group (MP4.2)', async () => {
+    const render = async (section: string) => act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection={section as never} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.archiveReport = { overview: {} } as unknown as RunArchiveReport
+    await render('verdict')
+    expect(container.querySelector('#result-tab-device')).toBeNull()
+    // A Device link to a run without one falls back to Verdict.
+    await render('device')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Verdict')
+    expect(container.querySelector('[data-testid="device-experience"]')).toBeNull()
+    // A report with a device session offers it and loads the area on demand.
+    mocks.archiveModel.archiveReport = { overview: {}, device_sessions: [{ group: 'Mobile', vuser_id: 1, provider: 'local', device_label: 'Pixel 8 · Android 15 · a1b2c3' }] } as unknown as RunArchiveReport
+    await render('verdict')
+    expect(container.querySelector('#result-tab-device')).not.toBeNull()
+    await render('device')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Device')
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(container.querySelector('[data-testid="device-experience"]')?.textContent).toBe('1 device sessions')
+    // An Appium group whose device never opened a session still gets the area (its lane says why).
+    mocks.archiveModel.archiveReport = { overview: {} } as unknown as RunArchiveReport
+    mocks.polling.test = { ...buildTest('COMPLETE'), groups: [{ name: 'Mobile', script_id: 's', script_name: 'Mobile', protocol: 'appium', vusers: 1 }] }
+    await render('verdict')
+    expect(container.querySelector('#result-tab-device')).not.toBeNull()
+    // The archived report could not be read: the area says so instead of rendering nothing.
+    mocks.archiveModel.archiveReport = null
+    mocks.archiveModel.archiveError = 'The archive could not be read.'
+    await render('device')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Device')
+    expect(container.querySelector('[data-testid="device-experience"]')).toBeNull()
+    expect(container.textContent).toContain('Device lanes read the run’s archived report, which is not available.')
   })
 
   it('restores the requested report section when navigation changes', async () => {

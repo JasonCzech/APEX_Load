@@ -1638,6 +1638,7 @@ func (tr *TestRunner) installRunAdoptionHandlesLocked(b *distributedExecutionBac
 		test.GeneratorShards = flattenGroupShards(shards)
 	}
 	test.remoteTargetStates = make(map[string]string)
+	resetRemoteLoadEndedLocked(&test.distributedTestRuntime)
 	return nil
 }
 
@@ -2489,6 +2490,7 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 	test.remoteMetricsStream = streams[first]
 	test.remoteMetricsStreamsByTarget = cloneMetricsStreamMap(streams)
 	test.remoteMetricsBatchesByTarget = make(map[string]generatorrpc.MetricsBatch)
+	test.remoteDevicePendingByTarget = nil
 	installAdoptedRunTotalsLocked(test, runTotals)
 	stopping := test.Status == "STOPPING"
 	stopAtTriggeredAtResume := test.stopAtTriggered

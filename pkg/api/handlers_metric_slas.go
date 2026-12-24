@@ -28,6 +28,9 @@ type MetricSLAPackCatalog struct {
 type MetricSLACatalog struct {
 	RouteLatency []analysis.MetricSLACatalogEntry `json:"route_latency"`
 	Packs        []MetricSLAPackCatalog           `json:"packs"`
+	// Device lists the device SLA metrics (family "device"): series of a
+	// run's device observers, one per device label.
+	Device []analysis.MetricSLACatalogEntry `json:"device"`
 }
 
 // MetricSLASourceSummary is one project monitor source and the metrics it
@@ -48,6 +51,9 @@ type MetricSLALimits struct {
 	MaxAdditional         int     `json:"max_additional"`
 	MaxReportedSeries     int     `json:"max_reported_series"`
 	DefaultMinCoveragePct float64 `json:"default_min_coverage_pct"`
+	// DefaultDeviceMinCoveragePct is the default of a device SLA, whose
+	// sampled series are sparser (the observer samples between steps).
+	DefaultDeviceMinCoveragePct float64 `json:"default_device_min_coverage_pct"`
 }
 
 // ProjectMetricSLAsResponse lets project members who cannot read system
@@ -96,7 +102,7 @@ type ScenarioMetricSLAsResponse struct {
 }
 
 func metricSLACatalog() MetricSLACatalog {
-	catalog := MetricSLACatalog{RouteLatency: append([]analysis.MetricSLACatalogEntry(nil), analysis.RouteLatencyMetrics...)}
+	catalog := MetricSLACatalog{RouteLatency: append([]analysis.MetricSLACatalogEntry(nil), analysis.RouteLatencyMetrics...), Device: append([]analysis.MetricSLACatalogEntry(nil), analysis.DeviceMetrics...)}
 	fixed := collectoragent.FixedPackMetrics()
 	packs := make([]string, 0, len(fixed))
 	for pack := range fixed {
@@ -116,7 +122,8 @@ func metricSLALimits() MetricSLALimits {
 	return MetricSLALimits{
 		MaxDefaults: analysis.MaxMetricSLADefaults, MaxOverrides: analysis.MaxMetricSLAOverrides,
 		MaxAdditional: analysis.MaxMetricSLAAdditional, MaxReportedSeries: analysis.MaxMetricSLAReportedSeries,
-		DefaultMinCoveragePct: analysis.DefaultMetricSLAMinCoveragePct,
+		DefaultMinCoveragePct:       analysis.DefaultMetricSLAMinCoveragePct,
+		DefaultDeviceMinCoveragePct: analysis.DefaultDeviceMetricSLAMinCoveragePct,
 	}
 }
 
@@ -220,7 +227,7 @@ func (s *Server) handleScenarioMetricSLAs(w http.ResponseWriter, r *http.Request
 		return
 	}
 	scenarioID := strings.TrimSpace(r.PathValue("id"))
-	scenario, _, err := getPublishedImportScenario(s.store, scenarioID)
+	scenario, scenarioScripts, err := getPublishedImportScenario(s.store, scenarioID)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "scenario not found")
 		return
@@ -269,9 +276,20 @@ func (s *Server) handleScenarioMetricSLAs(w http.ResponseWriter, r *http.Request
 		}
 	}
 	_, distributed := s.runner.execution.(*distributedExecutionBackend)
+	observers := deviceObserverUnknown
+	for _, sla := range resolution.SLAs {
+		if sla.Family == analysis.MetricSLAFamilyDevice {
+			observers = scenarioDeviceObservers(s.store, scenarioScripts)
+			break
+		}
+	}
 	previews := make([]ScenarioMetricSLAPreview, 0, len(resolution.SLAs))
 	for _, sla := range resolution.SLAs {
-		previews = append(previews, previewMetricSLA(sla, enabled, distributed, attachedSources))
+		preview := previewMetricSLA(sla, enabled, distributed, attachedSources)
+		if sla.Family == analysis.MetricSLAFamilyDevice {
+			preview = previewDeviceMetricSLA(sla, observers)
+		}
+		previews = append(previews, preview)
 	}
 	orphaned, shadowed := resolution.OrphanedOverrides, resolution.ShadowedAdditional
 	if orphaned == nil {
@@ -281,6 +299,70 @@ func (s *Server) handleScenarioMetricSLAs(w http.ResponseWriter, r *http.Request
 		shadowed = []string{}
 	}
 	writeJSON(w, http.StatusOK, ScenarioMetricSLAsResponse{ScenarioID: scenarioID, SLAs: previews, OrphanedOverrides: orphaned, ShadowedAdditional: shadowed, MonitoringEnabled: enabled, SettingsRevision: systemSettingsRevision(settings)})
+}
+
+// Whether a scenario has a device observer (Appium) group: read from its
+// scripts' protocols only when it has a device SLA.
+const (
+	deviceObserverUnknown = iota
+	deviceObserverAbsent
+	deviceObserverPresent
+)
+
+// scenarioDeviceObservers reports whether a scenario runs a device observer
+// group; unknown when a script could not be read.
+func scenarioDeviceObservers(store storage.Store, scripts []storage.ScenarioScript) int {
+	if store == nil {
+		return deviceObserverUnknown
+	}
+	unknown := false
+	for _, entry := range scripts {
+		script, err := store.GetScript(entry.ScriptID)
+		if err != nil || script == nil {
+			unknown = true
+			continue
+		}
+		if strings.EqualFold(scriptProtocol(script), "appium") {
+			return deviceObserverPresent
+		}
+	}
+	if unknown {
+		return deviceObserverUnknown
+	}
+	return deviceObserverAbsent
+}
+
+// previewDeviceMetricSLA is the advisory applicability of a device SLA: it
+// applies to a scenario with a device observer group (judged per device);
+// otherwise a default does not apply and a scenario's own SLA is not judged.
+func previewDeviceMetricSLA(sla analysis.ResolvedMetricSLA, observers int) ScenarioMetricSLAPreview {
+	preview := ScenarioMetricSLAPreview{SLA: sla}
+	switch observers {
+	case deviceObserverPresent:
+		preview.Applicability = metricSLAApplicabilityApplies
+		preview.Message = "Applies to every device the scenario's device observer groups report, one series per device label."
+		if sla.Provenance == analysis.MetricSLAProvenanceScenario && sla.Severity == analysis.MetricSLASeverityFail {
+			preview.Message += " A device the SLA cannot judge (no source for this metric, such as an iOS device for anything but battery, or a session that never opened) makes the run Inconclusive."
+		} else {
+			preview.Message += " A device without a source for this metric (an iOS device samples only battery) is not judged."
+		}
+	case deviceObserverAbsent:
+		preview.Applicability = metricSLAApplicabilityNotApplicable
+		preview.Message = "This scenario has no device observer (Appium) group."
+		if sla.Provenance == analysis.MetricSLAProvenanceScenario {
+			preview.Applicability = metricSLAApplicabilityNotEvaluated
+			preview.Message += " This SLA will not be judged"
+			if sla.Severity == analysis.MetricSLASeverityFail {
+				preview.Message += ", which makes the run Inconclusive."
+			} else {
+				preview.Message += "."
+			}
+		}
+	default:
+		preview.Applicability = metricSLAApplicabilityUnknown
+		preview.Message = "Whether the scenario has a device observer group could not be read; applicability is checked when the run ends."
+	}
+	return preview
 }
 
 // previewMetricSLA is advisory; the run-end evaluation is authoritative. It

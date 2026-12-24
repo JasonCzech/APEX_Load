@@ -877,6 +877,9 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 		test.PendingSince = &now
 	}
 	test.PendingReason = reason
+	if previousStatusForCAS == "SHAKEOUT_REVIEW" {
+		test.recheckDeviceApps = true
+	}
 	persistedPendingReason := ""
 	if pendingPromotionReasonMustRemainVisible(reason) {
 		persistedPendingReason = strings.TrimSpace(reason)
@@ -1016,8 +1019,8 @@ func (tr *TestRunner) markTestPendingLockedWithExpectedTerm(test *ManagedTest, r
 			return errStartAdmissionEvidenceStale
 		}
 	}
-	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
 	test.grantStateSeq = tr.grantStateSeq.Add(1)
+	tr.schedulePassiveTransitionRescanAfterTermChangeLocked(test.ID, operationIdentity, operationExecutionFence, operationExecutionGeneration)
 	tr.broadcastEvent("test_pending", cloneManagedTestLifecycleEvent(test))
 	return nil
 }
@@ -1214,6 +1217,10 @@ func (tr *TestRunner) scriptShakeoutExecutableFingerprint(id string) (scriptShak
 	// the run's output, not an input a shakeout or preparation vouched for.
 	authoredGroups, _, _ := preCalibrationInputsLocked(test)
 	groups := decodeStoredGroups(encodeStoredGroups(authoredGroups))
+	for index := range groups {
+		// An uploaded app's reference is the run's output, not an input.
+		groups[index].DeviceApp = nil
+	}
 	runtimeSecretValues := make([]map[string]string, len(test.Groups))
 	runtimeSecretNames := make([][]string, len(test.Groups))
 	for index, group := range test.Groups {
@@ -1734,6 +1741,10 @@ func (tr *TestRunner) evaluateStartGatesLockedWithEvidence(id string, test *Mana
 	if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(test, now, evidence.launchWindow); err != nil {
 		return false, err
 	}
+	if tr.deviceAppUploads[test.ID] != nil {
+		// Whatever the quota says, the run waits for its app first.
+		return tr.parkForDeviceAppUploadLocked(test, opts, expectedTerm)
+	}
 	excludeTestID := ""
 	if test.Status == "QUEUED" && testHasShakeoutAdmissionReservation(test) && test.shakeoutAdmissionReservation == opts.shakeoutAdmissionReservation {
 		excludeTestID = id
@@ -2222,6 +2233,9 @@ func (tr *TestRunner) beginScriptShakeoutWithEvidenceLocked(id string, opts Star
 	test.expectedStartAdmissionRevision = evidence.startAdmissionRevision
 	blocked, err := tr.evaluateStartGatesLockedWithEvidence(id, test, opts, expectedTerm, now, evidence)
 	if err != nil || blocked {
+		return nil, err
+	}
+	if parked, err := tr.parkForDeviceAppUploadLocked(test, opts, expectedTerm); err != nil || parked {
 		return nil, err
 	}
 	previousExecutionFence := test.executionFence
@@ -2900,6 +2914,9 @@ func (tr *TestRunner) prepareTestStartLockedWithExpectedTermAndEvidence(id strin
 	} else if blocked {
 		return nil, nil
 	}
+	if parked, err := tr.parkForDeviceAppUploadLocked(test, opts, expectedTerm); err != nil || parked {
+		return nil, err
+	}
 
 	previousStatus := test.Status
 	previousPendingSince := cloneTimePtr(test.PendingSince)
@@ -3232,6 +3249,16 @@ func (tr *TestRunner) reconcileStaleMaterializedScheduleOccurrences() {
 		occReason := strings.ToLower(strings.TrimSpace(occ.ReasonCode))
 		if occStatus == "materialized" && (occReason == "started" || occReason == "recovered") {
 			tr.reconcileAsyncScheduledRemoteStartOutcomeWithTerm(id, nil, term)
+			continue
+		}
+		tr.mu.RLock()
+		test := tr.tests[id]
+		inReview := test != nil && strings.EqualFold(strings.TrimSpace(test.Status), "SHAKEOUT_REVIEW") && test.StartedAt == nil
+		tr.mu.RUnlock()
+		if occStatus == "queued" && inReview {
+			// The run left the queue for its review, and the controller went
+			// away before it recorded that here.
+			tr.recordScheduledShakeoutReview(id, "", term)
 		}
 	}
 }
@@ -3579,6 +3606,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 	case "RUNNING", "PAUSED":
 		// Reserve the transition before any blocking backend call. Concurrent
 		// pause/resume/start requests now observe STOPPING and cannot overwrite it.
+		latchRemoteLoadEndedLocked(test)
 		test.Status = "STOPPING"
 		if err := tr.saveManagedTestRecord(test); err != nil {
 			test.Status = status
@@ -4135,7 +4163,7 @@ func (tr *TestRunner) updateGoalTargetTPSPersist(id string, groupName string, ta
 		tr.mu.Unlock()
 		return nil, nil, fmt.Errorf("test not found: %s", id)
 	}
-	if test.remoteFinalizing {
+	if test.remoteFinalizing || testLoadEndedLocked(test) {
 		tr.mu.Unlock()
 		return nil, nil, fmt.Errorf("test is finalizing and cannot adjust goal targets")
 	}
@@ -4361,7 +4389,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 		tr.mu.Unlock()
 		return nil, err
 	}
-	if test.remoteFinalizing {
+	if test.remoteFinalizing || testLoadEndedLocked(test) {
 		tr.mu.Unlock()
 		return nil, fmt.Errorf("test is finalizing and cannot be scaled")
 	}
@@ -5627,7 +5655,7 @@ func (tr *TestRunner) buildVUserScaleProposalLocked(test *ManagedTest, groupName
 	if !tr.isExecutionLeader() {
 		return nil, errNotExecutionLeader
 	}
-	if test.remoteFinalizing {
+	if test.remoteFinalizing || testLoadEndedLocked(test) {
 		return nil, fmt.Errorf("test is finalizing and cannot be scaled")
 	}
 	if test.Status != "RUNNING" {
@@ -6204,7 +6232,7 @@ func (tr *TestRunner) adjustDurationInternalWithPreReservedWindow(id string, new
 		if test.StopAt != nil && !test.StopAt.IsZero() {
 			return nil, fmt.Errorf("test duration is pinned to stop_at (%s) and cannot be adjusted", test.StopAt.UTC().Format(time.RFC3339))
 		}
-		if test.remoteFinalizing {
+		if test.remoteFinalizing || testLoadEndedLocked(test) {
 			return nil, fmt.Errorf("test is finalizing and cannot adjust duration")
 		}
 		if test.Status != "RUNNING" {
@@ -6576,7 +6604,7 @@ func (tr *TestRunner) PauseTest(id string) error {
 		return err
 	}
 	status := test.Status
-	finalizing := test.remoteFinalizing
+	finalizing := test.remoteFinalizing || testLoadEndedLocked(test)
 	multiEngine := test.multiEngine
 	backend := tr.resolveBackend(test)
 	activationErr := tr.distributedActivationErrorLocked(test)
@@ -6763,7 +6791,7 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	}
 
 	buildResumeProposalLocked := func(test *ManagedTest) (*ManagedTest, time.Duration, error) {
-		if test.remoteFinalizing {
+		if test.remoteFinalizing || testLoadEndedLocked(test) {
 			return nil, 0, fmt.Errorf("test is finalizing and cannot be resumed")
 		}
 		if !testexec.AllowsLifecycleControl(test.Status, testexec.ControlResume) {
@@ -7760,6 +7788,7 @@ func (tr *TestRunner) buildRunEngine(test *ManagedTest, resultSink engine.Result
 		runtimeSecrets[index] = test.Groups[index].runtimeSecretValues
 	}
 	throughputCaps := goalThroughputCapsLocked(test, time.Now().UTC())
+	deviceApps := deviceAppUploadsLocked(test)
 	tr.mu.Unlock()
 
 	if boundsErr != nil {
@@ -7782,6 +7811,7 @@ func (tr *TestRunner) buildRunEngine(test *ManagedTest, resultSink engine.Result
 	applyInitialGoalThroughputCaps(groups, throughputCaps)
 	correlation := tr.runCorrelationAssignment(test.ID)
 	for index := range groups {
+		groups[index].Script = withUploadedDeviceApp(groups[index].Script, deviceApps[groups[index].Name])
 		if index < len(resourcePeaks) {
 			groups[index].RuntimeResourcePeakVUsers = resourcePeaks[index].VUsers
 		}
@@ -8958,10 +8988,12 @@ func (tr *TestRunner) enqueuePendingPromotionRetryWithTerm(term executionLeaseTe
 	}
 	tr.mu.Lock()
 	if tr.shuttingDown || (tr.pendingPromotionRetryActive && tr.pendingPromotionRetryTerm == term) {
+		tr.pendingPromotionRetryAgain = true
 		tr.mu.Unlock()
 		return
 	}
 	tr.pendingPromotionRetryActive = true
+	tr.pendingPromotionRetryAgain = false
 	tr.pendingPromotionRetryTerm = term
 	tr.mu.Unlock()
 	go tr.runPendingPromotionRetry(term)
@@ -8977,7 +9009,12 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 			return
 		}
 	}
-	defer tr.finishPendingPromotionRetry(term)
+	ended := false
+	defer func() {
+		if !ended {
+			tr.finishPendingPromotionRetry(term)
+		}
+	}()
 
 	backoff := pendingPromotionRetryInitialBackoff
 	for {
@@ -8991,7 +9028,10 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 		if tr.executionLeaseTermEnded(term) {
 			return
 		}
-		tr.mu.RLock()
+		tr.mu.Lock()
+		if tr.pendingPromotionRetryTerm == term {
+			tr.pendingPromotionRetryAgain = false
+		}
 		shuttingDown := tr.shuttingDown
 		hasPending := false
 		for _, test := range tr.tests {
@@ -9002,16 +9042,33 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 				break
 			}
 		}
-		tr.mu.RUnlock()
-		if shuttingDown || !hasPending {
+		tr.mu.Unlock()
+		if shuttingDown {
 			return
 		}
-		err := tr.promotePendingTestsWithTerm(term)
-		if err == nil || !errors.Is(err, errStartAdmissionEvidenceStale) {
-			if err != nil && !errors.Is(err, errNotExecutionLeader) {
-				slog.Warn("pending test promotion retry failed permanently", "error", err)
+		if !hasPending {
+			if ended = tr.endPendingPromotionRetry(term); ended {
+				return
 			}
+			continue
+		}
+		err := tr.promotePendingTestsWithTerm(term)
+		if errors.Is(err, errNotExecutionLeader) && !errors.Is(err, errStartAdmissionEvidenceStale) {
 			return
+		}
+		if err == nil || !errors.Is(err, errStartAdmissionEvidenceStale) {
+			ended = tr.endPendingPromotionRetry(term)
+			if err != nil {
+				slog.Warn("pending test promotion retry failed", "error", err, "retrying", !ended)
+			}
+			if ended {
+				return
+			}
+			if err == nil {
+				backoff = pendingPromotionRetryInitialBackoff
+				continue
+			}
+			// The request can be this pass's own: it waits longer each time.
 		}
 		backoff = min(backoff*2, pendingPromotionRetryMaxBackoff)
 		if rem, ok := tr.earliestSlotGeneratorWaitBackoffRemaining(time.Now().UTC()); ok && rem > backoff {
@@ -9022,6 +9079,22 @@ func (tr *TestRunner) runPendingPromotionRetry(term executionLeaseTerm) {
 			backoff = wait
 		}
 	}
+}
+
+// endPendingPromotionRetry ends the retry unless another pass asked for one
+// since it last looked: that pass may have held a run this one could not see,
+// and nothing else would come back for it.
+func (tr *TestRunner) endPendingPromotionRetry(term executionLeaseTerm) bool {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.pendingPromotionRetryActive && tr.pendingPromotionRetryTerm == term {
+		if tr.pendingPromotionRetryAgain {
+			return false
+		}
+		tr.pendingPromotionRetryActive = false
+		tr.pendingPromotionRetryTerm = executionLeaseTerm{}
+	}
+	return true
 }
 
 func (tr *TestRunner) finishPendingPromotionRetry(term executionLeaseTerm) {
@@ -9093,6 +9166,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingOutcomeID, evidence, leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
 					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed after resumed pending shakeout", "test_id", pendingOutcomeID, "error", advErr)
 				}
+				tr.recordScheduledShakeoutReview(pendingOutcomeID, evidence, leaseTerm)
 			}
 			continue
 		}
@@ -9204,6 +9278,14 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 			if terminalErr := tr.failPendingPromotionGateWithTerm(pendingID, "pending test promotion refused: "+pendingStopAtErr.Error(), leaseTerm); terminalErr != nil {
 				return terminalErr
 			}
+			deferredPending[pendingID] = struct{}{}
+			continue
+		}
+		// A shakeout opens device sessions. Its app is uploaded while the run
+		// stays queued, before a slot is chosen for it, and the others go on.
+		if parked, parkErr := tr.parkPendingForDeviceAppUpload(pendingID, leaseTerm); parkErr != nil {
+			return parkErr
+		} else if parked {
 			deferredPending[pendingID] = struct{}{}
 			continue
 		}
@@ -9578,6 +9660,16 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				tr.mu.Unlock()
 				return err
 			}
+			// Again under the lock that admits the shakeout: an edit since the
+			// check above may have named another app.
+			if parked, err := tr.parkForDeviceAppUploadLocked(pending, StartTestOptions{}, &leaseTerm); err != nil {
+				tr.mu.Unlock()
+				return err
+			} else if parked {
+				tr.mu.Unlock()
+				deferredPending[pendingID] = struct{}{}
+				continue
+			}
 			// SHAKEOUT is an execution-capable durable state, so claim only at
 			// the transition that persists it. Passive PENDING rows retain no token.
 			previousExecutionFence := pending.executionFence
@@ -9716,6 +9808,7 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 				if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pending.ID, formatScriptShakeoutEvidence(report), leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
 					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed during local shakeout promotion", "test_id", pending.ID, "error", advErr)
 				}
+				tr.recordScheduledShakeoutReview(pending.ID, formatScriptShakeoutEvidence(report), leaseTerm)
 				deferredPending[pendingID] = struct{}{}
 				continue
 			}
@@ -10213,6 +10306,10 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 			if _, skip := excluded[test.ID]; skip {
 				continue
 			}
+			if tr.deviceAppUploads[test.ID] != nil {
+				// Its upload wakes the queue; meanwhile it holds back no one.
+				continue
+			}
 			pending = append(pending, test)
 		}
 	}
@@ -10265,6 +10362,12 @@ func (tr *TestRunner) nextPromotablePendingTestExcludingWithTimeslotsLocked(excl
 	return nil
 }
 
+const scriptShakeoutFailedSummary = "Script shakeout failed; full load test has not started. Review the evidence and choose Continue or Cancel."
+
+// runGroupShakeout runs one group's shakeout (tests of the queue around a
+// device script put a fake in its place).
+var runGroupShakeout = engine.RunScriptShakeoutWithWarnings
+
 func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeoutReport, error) {
 	startedAt := time.Now().UTC()
 	tr.mu.RLock()
@@ -10301,6 +10404,11 @@ func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeout
 	if operationCtx == nil {
 		operationCtx = context.Background()
 	}
+	// The app files were uploaded while the run was queued
+	// (parkForDeviceAppUploadLocked): nothing here waits for one.
+	tr.mu.RLock()
+	deviceApps := deviceAppUploadsLocked(test)
+	tr.mu.RUnlock()
 	for index, group := range groupSpecs {
 		if err := operationCtx.Err(); err != nil {
 			report.EndedAt = time.Now().UTC()
@@ -10320,11 +10428,18 @@ func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeout
 		result.ScriptID = group.Script.ID
 		result.ScriptName = group.Script.Name
 
-		shakeoutScript := *group.Script
+		if _, has := deviceAppFile(group.Script); has && !uploadedDeviceAppFits(group.Script, deviceApps[group.Name]) {
+			result.Status = "failed"
+			result.Error = "the app file has not been uploaded to the device provider: start the test again"
+			report.Passed = false
+			report.Results = append(report.Results, result)
+			continue
+		}
+		shakeoutScript := *withUploadedDeviceApp(group.Script, deviceApps[group.Name])
 		shakeoutScript.Config.RunLogic.Iterations = 1
 
 		ctx, cancel := context.WithTimeout(operationCtx, 30*time.Second)
-		warnings, err := engine.RunScriptShakeoutWithWarnings(ctx, group.Name, &shakeoutScript, testID, resolvers[index])
+		warnings, err := runGroupShakeout(ctx, group.Name, &shakeoutScript, testID, resolvers[index])
 		cancel()
 		result.Warnings = warnings
 		if operationErr := operationCtx.Err(); operationErr != nil {
@@ -10343,7 +10458,7 @@ func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeout
 	if report.Passed {
 		report.Summary = fmt.Sprintf("Script shakeout passed for %d group%s; full load can start.", len(report.Results), pluralSuffix(len(report.Results)))
 	} else {
-		report.Summary = "Script shakeout failed; full load test has not started. Review the evidence and choose Continue or Cancel."
+		report.Summary = scriptShakeoutFailedSummary
 	}
 	return report, nil
 }

@@ -1492,3 +1492,19 @@ func TestIgnoredProxySourceRemainsProtectedAfterExclusion(t *testing.T) {
 		t.Fatal("disclosure changed the protected original")
 	}
 }
+
+// A masked script view keeps the app's identity and stored file, so an
+// editor can save it back.
+func TestProjectKeepsTheDeviceApp(t *testing.T) {
+	script := &dsl.Script{Name: "observer", Protocol: "appium", Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{App: dsl.AppiumAppConfig{
+		ID: "com.example.shop", Version: "4.2.0", Build: "120",
+		File: dsl.AppiumAppFile{FileName: "shop.apk", StorageRef: "file:///assets/project_a-1f/device-app/java-classpath/ab/shop.apk", SHA256: strings.Repeat("a1", 32), SizeBytes: 9},
+	}}}}
+	projected, err := Project(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := projected.Config.Appium.App; got != script.Config.Appium.App {
+		t.Fatalf("app = %+v, want %+v", got, script.Config.Appium.App)
+	}
+}

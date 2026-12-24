@@ -337,6 +337,7 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		Rendezvous:                   vu.Rendezvous,
 		ExecutionGoals:               vu.ExecutionGoals,
 		HardStopCtx:                  vu.HardStopCtx,
+		RunHardStopCtx:               vu.RunHardStopCtx,
 		ActionBoundaryCtx:            vu.ActionBoundaryCtx,
 		debugSink:                    branchDebug,
 		debugSampled:                 vu.debugSampled,
@@ -365,7 +366,14 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 	}
 	// A branch's samples belong to the parent's iteration.
 	branchVU.currentIteration.Store(vu.currentIteration.Load())
+	// A branch's device shares the parent's pixel rule and byte budget, and
+	// its evidence goes to the parent's archive.
+	branchVU.deviceShare.Store(vu.deviceEvidenceShare())
+	branchVU.deviceArtifactTarget = vu.deviceArtifactSink()
 	branchVU.runCtx, branchVU.lifetime = vu.runCtx, vu.lifetime
+	// The branch's protocol instance opens its own device session, whose
+	// sampler keeps its own running counts.
+	branchVU.deviceSampler = nextDeviceSampler()
 	defer func() { result.publicationRedactionFailed = branchVU.runtimePublicationUnavailable() }()
 	defer branchVU.closeErrorLogs()
 	branchVU.ensureImportedCredentialInspection()
@@ -400,12 +408,21 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		return
 	}
 	defer func() {
-		teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if teardownErr := callProtocolTeardown(teardownCtx, instance, branchVU.resultPublicationRedactionConfig()); teardownErr != nil && result.err == nil {
+		// The samples the branch's observer took after its last step, which
+		// no step will carry.
+		branchVU.flushDeviceSamples()
+		branchVU.handOffDeviceLogs(vu.ResultSink)
+		if teardownErr := branchVU.closeBranchProtocol(ctx, instance); teardownErr != nil && result.err == nil {
 			result.err, result.failed = teardownErr, true
 			if !vu.cutOffByStop(teardownErr.Error()) {
 				result.nonCutoffFailure = true
+			}
+		}
+		// A device cloud's video of the branch's session is fetched when
+		// the virtual user ends, with its own sessions'.
+		if parent, ok := vu.Proto.(protocol.DeviceVideoCollector); ok {
+			if branch, ok := instance.(protocol.DeviceVideoCollector); ok {
+				parent.AdoptDeviceVideos(branch)
 			}
 		}
 	}()
@@ -483,4 +500,30 @@ func parallelActionsRuntimeSafe(branches []dsl.ParallelBranch) bool {
 
 func parallelRuntimeError(actionName string) error {
 	return fmt.Errorf("control_parallel %q is not runtime-safe for this protocol or branch set", strings.TrimSpace(actionName))
+}
+
+// branchEvidenceTimeout caps a branch's device evidence finish (tests
+// shorten it); branchTeardownTimeout bounds its protocol teardown.
+var (
+	branchEvidenceTimeout = 10 * time.Second
+	branchTeardownTimeout = 5 * time.Second
+)
+
+// closeBranchProtocol closes a parallel branch's protocol instance: its
+// device evidence is finished first under its own deadline, so a slow pull
+// never eats the teardown's, and the session is then closed under a fresh
+// one. A hard stop cuts the evidence short; the session is still closed
+// under its own deadline. Evidence never fails the branch; only the
+// teardown's error is returned.
+func (vu *VUser) closeBranchProtocol(ctx context.Context, instance interface {
+	Teardown(context.Context) error
+}) error {
+	func() {
+		evidenceCtx, cancel := vu.deviceEvidenceContext(min(branchEvidenceTimeout, teardownTimeout()))
+		defer cancel()
+		vu.finishDeviceArtifacts(evidenceCtx)
+	}()
+	teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), branchTeardownTimeout)
+	defer cancel()
+	return callProtocolTeardown(teardownCtx, instance, vu.resultPublicationRedactionConfig())
 }

@@ -17,7 +17,7 @@ import { ProjectContext } from '../hooks/projectContext'
 import PageViewToggle from './PageViewToggle'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import { hasMetricSlaStatus, judgedMetricSlas, useMetricSlaLiveStatus, type MetricSlaLiveStatus as MetricSlaLiveStatusState } from './useMetricSlaLiveStatus'
-import { metricSlaRouteLatencyLines, type MetricSlaChartLine } from './metricSlaChartLines'
+import { metricSlaDeviceLines as deviceSlaLinesFor, metricSlaRouteLatencyLines, type MetricSlaChartLine, type MetricSlaDeviceChartLine } from './metricSlaChartLines'
 import StatusBadge from './StatusBadge'
 import CommandCenterOverview, { type CommandCenterOverviewProps } from './CommandCenterOverview'
 import { useTestApi } from '../hooks/api/useTestApi'
@@ -3312,6 +3312,7 @@ function GrafanaWallView({
   renderGoalComparison,
 }: GrafanaWallViewProps) {
   const metricSlaLines = useMemo(() => metricSlaRouteLatencyLines(judgedMetricSlas(metricSlaStatus)), [metricSlaStatus])
+  const deviceSlaLines = useMemo(() => deviceSlaLinesFor(judgedMetricSlas(metricSlaStatus)), [metricSlaStatus])
   const [activeGraphGroupTab, setActiveGraphGroupTab] = useCommandViewState<GraphGroupTabId>('graphTab', 'test_results')
   const [underLoadDisplayMode, setUnderLoadDisplayMode] = useCommandViewState<UnderLoadDisplayMode>('underLoadMode', 'graphs')
   const [graphOptionsTarget, setGraphOptionsTarget] = useState<HTMLElement | null>(null)
@@ -3385,6 +3386,7 @@ function GrafanaWallView({
             externalControlsTarget={graphOptionsTarget}
             runFinished={isHistoricalRunStatus(runStatus)}
             metricSlaLines={metricSlaLines}
+            metricSlaDeviceLines={deviceSlaLines}
             routeLatencyTargetNames={routeLatencyTargetNames}
             renderGoalComparison={renderGoalComparison}
           />
@@ -5132,6 +5134,8 @@ interface CommandRuntimeGraphsProps {
   runFinished?: boolean
   /** Metric SLA limits for the Route Latency chart. */
   metricSlaLines?: readonly MetricSlaChartLine[]
+  /** Device SLA limits for the device charts. */
+  metricSlaDeviceLines?: readonly MetricSlaDeviceChartLine[]
   /** Route latency series key → probed target name, from the run's archive. */
   routeLatencyTargetNames?: ReadonlyMap<string, string>
   renderGoalComparison?: (history: MetricsHistoryPoint[]) => ReactNode
@@ -5180,6 +5184,7 @@ function CommandRuntimeGraphs({
   externalControlsTarget = null,
   runFinished = false,
   metricSlaLines,
+  metricSlaDeviceLines,
   routeLatencyTargetNames,
   renderGoalComparison,
 }: CommandRuntimeGraphsProps) {
@@ -5266,6 +5271,7 @@ function CommandRuntimeGraphs({
         latestMetrics={activeMetrics}
         slaPoliciesByGroup={slaPoliciesByGroup}
         metricSlaLines={metricSlaLines}
+        metricSlaDeviceLines={metricSlaDeviceLines}
         routeLatencyTargetNames={routeLatencyTargetNames}
         surface="command-center"
         storageScope={`apexload.commandCenter.${variant}`}

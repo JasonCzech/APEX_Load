@@ -821,6 +821,7 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 	}
 	if a := o.Appium; a != nil {
 		entries = append(entries, entry{"appium.server_url", a.ServerURL, cliRuntimeURLSecretBearing(a.ServerURL)})
+		entries = append(entries, entry{"appium.app.ref", a.App.Ref, cliRuntimeURLSecretBearing(a.App.Ref)})
 		var walk func(path, key string, node any)
 		walk = func(path, key string, node any) {
 			switch typed := node.(type) {
@@ -838,6 +839,9 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 		}
 		for key, value := range a.Capabilities {
 			walk("appium.capabilities."+key, key, value)
+		}
+		for key, value := range a.Provider.Options {
+			walk("appium.provider.options."+key, key, value)
 		}
 	}
 	for _, item := range entries {
@@ -1110,7 +1114,7 @@ func cliMetadataNameCarriesCredential(name string) bool {
 var cliCredentialCapabilityTails = map[string]bool{
 	"key": true, "accesskey": true, "apikey": true, "token": true, "accesstoken": true,
 	"authtoken": true, "secret": true, "password": true, "passwd": true, "pwd": true,
-	"unlockkey": true,
+	"unlockkey": true, "passcodekey": true, "llmapikey": true,
 }
 
 func cliCredentialCapabilityKey(key string) bool {

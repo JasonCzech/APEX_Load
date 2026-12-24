@@ -76,7 +76,7 @@ import { formatTimeCompact, isValidDurationInput, parseDurationToSeconds } from 
 import './TestHub.css'
 import './CreateTestModal.css'
 import { goalConfigFromForm, maxStageVUsers, scenarioDraftFromForm, scenarioDraftGroupFromForm, scenarioEstimateRequest, scenarioLoadPreview, scenarioTimelineGroups, scenarioUpsertPayload } from './scenarioAssembly'
-import { BROWSER_ITERATION_CATEGORY, JOINT_EVIDENCE_DIMENSIONS, JOINT_EVIDENCE_MAX_DIMENSIONS, jointEvidenceIssue, jointPropertyCategory, jointPropertyCategoryLabel, promotedPropertyCategories, toggleJointEvidenceDimension } from './jointEvidenceModel'
+import { isEngineCategory, JOINT_EVIDENCE_DIMENSIONS, JOINT_EVIDENCE_MAX_DIMENSIONS, jointEvidenceIssue, jointPropertyCategory, jointPropertyCategoryLabel, promotedPropertyCategories, toggleJointEvidenceDimension } from './jointEvidenceModel'
 import type { JointEvidenceProjection } from '../types/jointEvidence'
 import TelemetryPolicySelect from './TelemetryPolicySelect'
 import { telemetryPolicySaveIssue } from './telemetryAcceptanceChoice'
@@ -6319,8 +6319,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const full = chosen.length >= JOINT_EVIDENCE_MAX_DIMENSIONS
     const propertyChosen = chosen.some(dimension => jointPropertyCategory(dimension) !== null)
     const chosenCategories = chosen.map(jointPropertyCategory).filter((name): name is string => name !== null)
-    // The engine's browser iteration category is always admitted.
-    const categoryPromoted = (name: string) => name === BROWSER_ITERATION_CATEGORY || promoted.includes(name)
+    // The engine's own categories are always admitted.
+    const categoryPromoted = (name: string) => isEngineCategory(name) || promoted.includes(name)
     const issue = jointEvidenceIssue(projection, promoted)
     const setProjection = (next: JointEvidenceProjection | undefined) => setForm(previous => ({ ...previous, joint_evidence: next }))
     const options = [

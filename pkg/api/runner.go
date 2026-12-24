@@ -448,15 +448,21 @@ type TestRunner struct {
 	// add contention without improving liveness.
 	pendingPromotionRetryActive bool
 	pendingPromotionRetryTerm   executionLeaseTerm
-	reconcilePendingMu          sync.Mutex
-	reconcilePendingActive      bool
-	reconcilePendingDirty       bool
+	// pendingPromotionRetryAgain: another pass asked for a retry since the
+	// active one last looked at the queue.
+	pendingPromotionRetryAgain bool
+	reconcilePendingMu         sync.Mutex
+	reconcilePendingActive     bool
+	reconcilePendingDirty      bool
 	// promotePendingMu guards the scale-out single-flight state of
 	// promotePendingTests: one pass runs at a time and a call that arrives
 	// during it asks for one more pass.
 	promotePendingMu     sync.Mutex
 	promotePendingActive bool
 	promotePendingDirty  bool
+	// deviceAppUploads holds the PENDING runs whose app files are being
+	// uploaded, by test id; guarded by mu (device_app_run_upload.go).
+	deviceAppUploads map[string]*deviceAppRunUpload
 	// promotePendingReruns counts the goroutines that run coalesced
 	// promotion passes (launchPromotePendingReruns); server shutdown waits
 	// for them (waitPromotePendingReruns) before the store closes.
@@ -793,7 +799,9 @@ type ManagedTest struct {
 	MonitorWarnings []string                 `json:"monitor_warnings,omitempty"`
 	// IgnoredRuntimeFields is set only on a create response: the paths of
 	// values the request's partial runtime rows held that their
-	// override_fields do not list. Those values do not apply to the run.
+	// override_fields do not list, and of author-only values a row sets or
+	// names (appium.evidence.keep_pixels_after_sensitive_input). Those
+	// values do not apply to the run.
 	IgnoredRuntimeFields []string `json:"ignored_runtime_fields,omitempty" openapi:"readonly"`
 	// ScriptSourcedRedactionDroppedGroups names the groups whose
 	// config.log.redact_run_evidence is on but whose script credential values
@@ -1200,6 +1208,10 @@ type ManagedTest struct {
 	// so the run never reads "ready to start" while the ledger keeps refusing.
 	// It is never persisted and is dropped once the run leaves PENDING.
 	promotionQuotaDeferralReason string
+	// recheckDeviceApps marks, in memory only, a queued run that comes from a
+	// review: its provider account may have been changed there, so its
+	// uploaded app is compared with it once more before a shakeout opens it.
+	recheckDeviceApps bool
 }
 
 type distributedTestRuntime struct {
@@ -1231,6 +1243,12 @@ type distributedTestRuntime struct {
 	remoteMetricsStreamsByTarget     map[string]*generatorrpc.MetricsStream
 	remoteMetricsBatchesByTarget     map[string]generatorrpc.MetricsBatch
 	remoteTransactionResponseTimeSLA map[string]*transactionResponseTimeSLAAccumulator
+	// remoteDevicePendingByTarget holds each generator's device summaries
+	// (window counts) accepted since the last installed publication, merged
+	// in arrival order; the next installed point takes them once. Stored
+	// batches never carry a device summary, so no window repeats in later
+	// points or is lost when two arrive between publications.
+	remoteDevicePendingByTarget map[string]*protocol.DeviceSummary
 	// remoteTransactionResponseTimeSLALegacyByTarget retains cumulative
 	// controller-side counters for generators that do not yet publish the
 	// cumulative SLA contract. Keeping these counters per target lets a rolling
@@ -1240,11 +1258,16 @@ type distributedTestRuntime struct {
 	remoteTargetStates                             map[string]string
 	remoteFinalizing                               bool
 	remoteWorkloadCompleted                        bool
-	remoteLifecycleCtx                             context.Context
-	remoteLifecycleCancel                          context.CancelFunc
-	remoteStopFinalizerRunning                     bool
-	remoteMetricsLastPublishedAt                   time.Time
-	remoteMetricsFlushScheduled                    bool
+	// remoteLoadEndedAt is when each target reported that its executions
+	// had all ended (finalizing, or terminal); remoteLoadEndedBeforeStop is
+	// set as a stop is taken when all had.
+	remoteLoadEndedAt            map[string]time.Time
+	remoteLoadEndedBeforeStop    bool
+	remoteLifecycleCtx           context.Context
+	remoteLifecycleCancel        context.CancelFunc
+	remoteStopFinalizerRunning   bool
+	remoteMetricsLastPublishedAt time.Time
+	remoteMetricsFlushScheduled  bool
 	// remoteMetricsStoredRevisionByTarget is the accepted revision of each
 	// target's latest stored window, and remoteMetricsGateRevision the
 	// accepted revision at the gate's last publication: a target has a new
@@ -1388,6 +1411,9 @@ type TestGroup struct {
 	// execution plan entry or run binding of the same name overrode it) and was
 	// stripped from the compiled script.
 	DeclaredLiveTables []DeclaredLiveTableUse `json:"declared_live_tables,omitempty" openapi:"readonly"`
+	// DeviceApp is the app file the run uploaded to the group's device cloud
+	// while it was prepared, and the reference its sessions open.
+	DeviceApp *DeviceAppUpload `json:"device_app,omitempty" openapi:"readonly"`
 	// ContinueOnError records how the scenario's enabled-by-default
 	// continue-on-error policy resolved for this group, including whether a more
 	// specific layer diverged from it. The test run manifest reads it to surface
@@ -1403,7 +1429,13 @@ type TestGroup struct {
 	// preserve browser_native_har_v1 across lightweight snapshots and terminal
 	// runtime compaction without changing the public TestGroup JSON schema.
 	browserHARCaptureRequested bool
-	script                     *dsl.Script
+	// NoDeviceTransitionTransactions is read-side: the group's shipped
+	// script emits no transaction the Appium built-in transition SLA judges
+	// (only its iteration), so the built-in has nothing to judge. Set when
+	// the group is compiled and kept past terminal compaction. False when
+	// unknown, which keeps the conservative answer.
+	NoDeviceTransitionTransactions bool `json:"no_device_transition_transactions,omitempty"`
+	script                         *dsl.Script
 	// scheduleOverriddenScriptIterations is the script-sourced per-VUser
 	// iteration cap that applyScheduleIterationAuthority removed from the
 	// compiled script because the scenario schedule owns run length (0 = none).
@@ -1576,37 +1608,41 @@ type LiveMetrics struct {
 	// the phase took time; server and download when a first byte arrived).
 	// Absent when unknown: a contributing generator predates per-phase
 	// sketches, or the window's sketch budget left them out.
-	PhasePercentiles           *engine.PhasePercentileSet            `json:"phase_percentiles,omitempty"`
-	ErrorBreakdown             map[string]int64                      `json:"error_breakdown,omitempty"`
-	Transactions               map[string]*TxMetrics                 `json:"transactions,omitempty"`
-	SLAEligible                *int64                                `json:"sla_eligible,omitempty"`
-	SLAMissed                  *int64                                `json:"sla_missed,omitempty"`
-	TransactionResponseTimeSLA []TransactionResponseTimeSLAResult    `json:"transaction_response_time_sla,omitempty"`
-	HTTPVersions               *RunArchiveHTTPVersionMix             `json:"http_versions,omitempty"` // run-to-date version mix, ratios and Protocol Mix finding
-	DependencyHealth           map[string]*TxMetrics                 `json:"dependency_health,omitempty"`
-	DependencyMap              *LiveDependencyMap                    `json:"dependency_map,omitempty"`
-	ErrorPatterns              []LiveErrorPattern                    `json:"error_patterns,omitempty"`
-	SOAPOperations             map[string]*TxMetrics                 `json:"soap_operations,omitempty"`
-	NetworkProfiles            map[string]*TxMetrics                 `json:"network_profiles,omitempty"`
-	Properties                 map[string]*TxMetrics                 `json:"properties,omitempty"`
-	ByRegion                   map[string]*TxMetrics                 `json:"by_region,omitempty"`
-	GroupMetrics               map[string]*GroupLiveMetrics          `json:"groups,omitempty"`
-	Browser                    *BrowserLiveMetrics                   `json:"browser,omitempty"`
-	BrowserByDevice            map[string]*BrowserDeviceLiveMetrics  `json:"browser_by_device,omitempty"`
-	GoalStatus                 *GoalStatus                           `json:"goal_status,omitempty"`
-	CapacityStatus             *LiveCapacityStatus                   `json:"capacity_status,omitempty"`
-	TelemetryPolicy            *TelemetryPolicyEvidence              `json:"telemetry_policy,omitempty"`
-	TelemetryStatus            *TelemetryRunHealth                   `json:"telemetry_status,omitempty"`
-	Telemetry                  *TelemetryHealth                      `json:"telemetry,omitempty"`
-	Resources                  *engine.SystemResources               `json:"resources,omitempty"`
-	GeneratorResources         map[string]*GeneratorResourceSnapshot `json:"generator_resources,omitempty"`
-	Latency                    *NetworkLatency                       `json:"latency,omitempty"`
-	ELK                        *ELKCaptureStatus                     `json:"elk,omitempty"`
-	Dynatrace                  *DynatraceCaptureStatus               `json:"dynatrace,omitempty"`
-	LoadLevels                 []ActiveLoadLevel                     `json:"load_levels,omitempty"`
-	ActiveRuntimeSeconds       float64                               `json:"-"`
-	SampleWindowSeconds        float64                               `json:"-"`
-	ErrorEvidence              []LiveErrorEvidence                   `json:"-"`
+	PhasePercentiles           *engine.PhasePercentileSet           `json:"phase_percentiles,omitempty"`
+	ErrorBreakdown             map[string]int64                     `json:"error_breakdown,omitempty"`
+	Transactions               map[string]*TxMetrics                `json:"transactions,omitempty"`
+	SLAEligible                *int64                               `json:"sla_eligible,omitempty"`
+	SLAMissed                  *int64                               `json:"sla_missed,omitempty"`
+	TransactionResponseTimeSLA []TransactionResponseTimeSLAResult   `json:"transaction_response_time_sla,omitempty"`
+	HTTPVersions               *RunArchiveHTTPVersionMix            `json:"http_versions,omitempty"` // run-to-date version mix, ratios and Protocol Mix finding
+	DependencyHealth           map[string]*TxMetrics                `json:"dependency_health,omitempty"`
+	DependencyMap              *LiveDependencyMap                   `json:"dependency_map,omitempty"`
+	ErrorPatterns              []LiveErrorPattern                   `json:"error_patterns,omitempty"`
+	SOAPOperations             map[string]*TxMetrics                `json:"soap_operations,omitempty"`
+	NetworkProfiles            map[string]*TxMetrics                `json:"network_profiles,omitempty"`
+	Properties                 map[string]*TxMetrics                `json:"properties,omitempty"`
+	ByRegion                   map[string]*TxMetrics                `json:"by_region,omitempty"`
+	GroupMetrics               map[string]*GroupLiveMetrics         `json:"groups,omitempty"`
+	Browser                    *BrowserLiveMetrics                  `json:"browser,omitempty"`
+	BrowserByDevice            map[string]*BrowserDeviceLiveMetrics `json:"browser_by_device,omitempty"`
+	// Device is the interval's device observer samples per device label
+	// (Appium): each metric's average, maximum, latest value and count,
+	// plus the sample, skipped-tick and dropped-round counts.
+	Device               *protocol.DeviceSummary               `json:"device,omitempty"`
+	GoalStatus           *GoalStatus                           `json:"goal_status,omitempty"`
+	CapacityStatus       *LiveCapacityStatus                   `json:"capacity_status,omitempty"`
+	TelemetryPolicy      *TelemetryPolicyEvidence              `json:"telemetry_policy,omitempty"`
+	TelemetryStatus      *TelemetryRunHealth                   `json:"telemetry_status,omitempty"`
+	Telemetry            *TelemetryHealth                      `json:"telemetry,omitempty"`
+	Resources            *engine.SystemResources               `json:"resources,omitempty"`
+	GeneratorResources   map[string]*GeneratorResourceSnapshot `json:"generator_resources,omitempty"`
+	Latency              *NetworkLatency                       `json:"latency,omitempty"`
+	ELK                  *ELKCaptureStatus                     `json:"elk,omitempty"`
+	Dynatrace            *DynatraceCaptureStatus               `json:"dynatrace,omitempty"`
+	LoadLevels           []ActiveLoadLevel                     `json:"load_levels,omitempty"`
+	ActiveRuntimeSeconds float64                               `json:"-"`
+	SampleWindowSeconds  float64                               `json:"-"`
+	ErrorEvidence        []LiveErrorEvidence                   `json:"-"`
 	// slaTelemetryPeaks retains, per SLA metric evaluated against
 	// per-transaction server telemetry, the worst transaction's summary. It is
 	// written only by terminal compaction (compactTerminalLiveMetricsTail), which
@@ -2315,7 +2351,10 @@ type StoredScenario struct {
 	RuntimeSettingsIssues []string `json:"runtime_settings_issues,omitempty" openapi:"readonly"`
 	// IgnoredRuntimeFields is set only on a create or save response: the
 	// paths of values the request's partial runtime rows held that their
-	// override_fields do not list. Those values were not stored.
+	// override_fields do not list (those values were not stored), and of
+	// author-only values a row sets or names
+	// (appium.evidence.keep_pixels_after_sensitive_input), which are stored
+	// but never applied.
 	IgnoredRuntimeFields []string `json:"ignored_runtime_fields,omitempty" openapi:"readonly"`
 	// unreadableRuntimeSettings is the root row as stored when this build
 	// cannot use it (RuntimeSettingsIssues: it could not be decoded, or it

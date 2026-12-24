@@ -683,7 +683,7 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, scrubLocalCIError(fmt.Errorf("prepare script: %w", err), cliRedaction)
 	}
 	localGoals := resolveGoalConfig(script, run)
-	hasScriptSLA := script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	hasScriptSLA := dsl.ScriptHasTransactionSLATarget(script)
 	if args.requireSLA && !hasScriptSLA && (localGoals == nil ||
 		(localGoals.P95LatencyMs == nil &&
 			localGoals.MaxErrorPct == nil &&

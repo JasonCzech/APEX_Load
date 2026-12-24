@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -233,4 +234,80 @@ func TestListRunLatencySince(t *testing.T) {
 	}
 	defer store.Close()
 	runLatencySinceExercise(t, store)
+}
+
+// runDeviceAfterExercise is shared by the SQLite test and its PostgreSQL twin:
+// every interval row is returned, with or without a device summary, in time
+// order, and a read resumed at a cursor returns only later rows.
+func runDeviceAfterExercise(t *testing.T, store *SQLiteStore) {
+	t.Helper()
+	ctx := context.Background()
+	for _, id := range []string{"device-run", "device-other"} {
+		if err := store.SaveTest(&TestRecord{ID: id, Name: id, ProjectID: DefaultProjectID, Status: "RUNNING", Groups: []any{}, StartTime: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	at := func(i int) time.Time { return start.Add(time.Duration(i) * time.Second) }
+	for i := 0; i < 6; i++ {
+		metrics := map[string]any{"timestamp": at(i), "tps": float64(i)}
+		if i%2 == 0 {
+			metrics["device"] = map[string]any{"devices": map[string]any{"pixel-7": map[string]any{"device_label": "pixel-7", "sample_count": 1, "crash_watch": true, "app_crashes": i / 4}}}
+		}
+		if err := store.SaveHistory("device-run", at(i), metrics); err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			if err := store.SaveHistory("device-other", at(i), map[string]any{"timestamp": at(i)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	all, err := store.ListRunDeviceAfter(ctx, "device-run", RunLatencyCursor{}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 6 {
+		t.Fatalf("read %d device rows, want every interval row (6)", len(all))
+	}
+	for i, row := range all {
+		if (row.DeviceJSON != "") != (i%2 == 0) {
+			t.Fatalf("row %d device document %q", i, row.DeviceJSON)
+		}
+		if !row.Timestamp.Equal(at(i)) || row.Cursor.IsZero() {
+			t.Fatalf("row %d: %+v", i, row)
+		}
+	}
+	if !strings.Contains(all[4].DeviceJSON, `"app_crashes":1`) || !strings.Contains(all[4].DeviceJSON, `"crash_watch":true`) {
+		t.Fatalf("device document lost the crash counts: %s", all[4].DeviceJSON)
+	}
+	after, err := store.ListRunDeviceAfter(ctx, "device-run", all[2].Cursor, 100)
+	if err != nil || len(after) != 3 || !after[0].Timestamp.Equal(at(3)) {
+		t.Fatalf("resumed read: %+v %v", after, err)
+	}
+	page, err := store.ListRunDeviceAfter(ctx, "device-run", RunLatencyCursor{}, 2)
+	if err != nil || len(page) != 2 {
+		t.Fatalf("page: %+v %v", page, err)
+	}
+	for _, limit := range []int{0, MaxRunLatencyPage + 1} {
+		if _, err := store.ListRunDeviceAfter(ctx, "device-run", RunLatencyCursor{}, limit); err == nil {
+			t.Fatalf("limit %d accepted", limit)
+		}
+	}
+	if _, err := store.ListRunDeviceAfter(ctx, " ", RunLatencyCursor{}, 1); err == nil {
+		t.Fatal("blank run accepted")
+	}
+	// The latency reader still skips rows without a latency document.
+	if rows, err := store.ListRunLatencyAfter(ctx, "device-run", RunLatencyCursor{}, 100); err != nil || len(rows) != 0 {
+		t.Fatalf("latency rows of a run without probes: %d %v", len(rows), err)
+	}
+}
+
+func TestListRunDeviceAfter(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "device.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	runDeviceAfterExercise(t, store)
 }

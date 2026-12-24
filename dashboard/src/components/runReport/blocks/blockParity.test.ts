@@ -73,6 +73,7 @@ const TABULAR_CARDS: ReadonlyArray<[CardBlockId, object]> = [
   ['card.sla_margin', {}],
   ['card.scalability', { mode: 'table' }],
   ['card.group_breakdown', {}],
+  ['card.device_experience', {}],
 ]
 
 /** The page's context for a report on its default view (collapsed Transactions when it can). */

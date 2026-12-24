@@ -35,7 +35,7 @@ import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import { confirmAction } from './ux/confirmAction'
 import TelemetryPolicySelect from './TelemetryPolicySelect'
 import { telemetryPolicySaveIssue } from './telemetryAcceptanceChoice'
-import { BROWSER_ITERATION_CATEGORY, describeJointEvidence, jointPropertyCategory, promotedPropertyCategories } from './jointEvidenceModel'
+import { describeJointEvidence, isEngineCategory, jointPropertyCategory, promotedPropertyCategories } from './jointEvidenceModel'
 import { AuthoringCreateNeedsNewIntent, authoringPayloadDigest, forgetAuthoringCreateIntent, nextAuthoringCreateIntent, sendUnderAuthoringCreateIntent, startingAuthoringCreateIntent, type AuthoringCreateIntent } from './authoringCreateIntent'
 
 interface Props {
@@ -148,7 +148,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   // Unchanged groups keep the source run's script snapshots, which the
   // library cannot show, so only the edits are judged here, both sides
   // against the library's current scripts; the controller decides.
-  const revisionCategory = revisionContext?.jointEvidence?.dimensions.map(jointPropertyCategory).find((name): name is string => name !== null && name !== BROWSER_ITERATION_CATEGORY) ?? null
+  const revisionCategory = revisionContext?.jointEvidence?.dimensions.map(jointPropertyCategory).find((name): name is string => name !== null && !isEngineCategory(name)) ?? null
   const promotionSource = (draft: { groups: ReadonlyArray<{ scriptId: string; runtimeSettings?: ScenarioDraft['runtimeSettings'] }>; runtimeSettings?: ScenarioDraft['runtimeSettings'] }) => ({ groups: draft.groups.map(group => ({ script_id: group.scriptId, runtimeSettings: group.runtimeSettings })), runtime_settings: draft.runtimeSettings })
   const revisionCategoryNote = revisionCategory && initialScenario
     && promotedPropertyCategories(promotionSource(initialScenario), scripts).includes(revisionCategory)

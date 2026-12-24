@@ -461,6 +461,12 @@ source for that run: the other field from the script or a lower layer is
 cleared. An override that lists both fields sets both as given, and a listed
 field with no value clears only itself.
 
+The app under test (`config.appium.app`) follows the same rule: an override that
+sets `appium.app.ref` clears the script's `appium.app.file`, and the other way
+round. It also clears the declared `version` and `build` it does not list, because
+they described the app it replaces. An app the script's capabilities name wins over
+the overridden reference.
+
 Two override fields take a narrower form than a script does:
 
 - `kafka.oauth.token_url` must not carry a credential in its query; put the
