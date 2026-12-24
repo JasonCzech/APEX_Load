@@ -4,7 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ReleaseTrendPanel } from './ReleaseTrendPanel'
-import type { Release, ReleaseTrend, RunArchiveReport, TestSummary } from '../types'
+import { compareTrendMeasurements, trendMeasurement } from './releaseTrendModel'
+import type { Release, ReleaseTrend, ReleaseTrendPoint, RunArchiveReport, TestSummary } from '../types'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -28,6 +29,22 @@ afterEach(() => {
 })
 
 const flush = async () => { await act(async () => { await Promise.resolve() }) }
+
+describe('compareTrendMeasurements', () => {
+  const compare = (current: Partial<ReleaseTrendPoint>, baseline: Partial<ReleaseTrendPoint>) => {
+    const [a, b] = trendFixture().points
+    const measure = (point: ReleaseTrendPoint) => trendMeasurement(point, undefined, 'transaction', '', 'average_ms')
+    return compareTrendMeasurements(measure({ ...b, ...current }), measure({ ...a, ...baseline }), { a: runFixture('a', 's'), b: runFixture('b', 's') }, {}, { latencyPct: 10, errorPoints: 10 })
+  }
+
+  it('does not judge times when only one run may include the idle wait, or when a run timed nothing', () => {
+    expect(compare({}, {})).toMatchObject({ regressions: ['Latency +40.0% exceeds 10% rule'] })
+    expect(compare({ idle_wait_steps: 4 }, {})).toMatchObject({ regressions: [], latencyNote: expect.stringContaining('only the times of this run') })
+    expect(compare({}, { idle_wait_steps: 4 })).toMatchObject({ regressions: [], latencyNote: expect.stringContaining('only the times of the baseline') })
+    expect(compare({ response_not_timed: true }, {})).toMatchObject({ regressions: [], latencyNote: expect.stringContaining('no success of this run was timed') })
+    expect(compare({ idle_wait_steps: 4 }, { idle_wait_steps: 2 })).toMatchObject({ regressions: ['Latency +40.0% exceeds 10% rule'], latencyNote: expect.stringContaining('both runs') })
+  })
+})
 
 function trendFixture(): ReleaseTrend {
   return {

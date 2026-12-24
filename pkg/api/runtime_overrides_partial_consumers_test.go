@@ -99,7 +99,7 @@ func TestPartialOverrideRuntimeFieldChangesSeeOverrideFieldsOnlyEdits(t *testing
 	if !slices.Contains(merged.OverrideFields, "think_time.ignore") {
 		t.Fatalf("merged override_fields = %v, want think_time.ignore", merged.OverrideFields)
 	}
-	changes := runtimeSettingsFieldChanges(stored, merged, []string{"think_time"})
+	changes := runtimeSettingsFieldChanges(stored, merged, []string{"think_time"}, "", "")
 	change, ok := changes["think_time"].(map[string]any)
 	if !ok {
 		t.Fatalf("changes = %#v, want a think_time change for a newly listed path", changes)
@@ -110,20 +110,20 @@ func TestPartialOverrideRuntimeFieldChangesSeeOverrideFieldsOnlyEdits(t *testing
 
 	// Reset to inherited of a zero-valued path is a change too.
 	reset := replaceRuntimeFields(merged, stored, []string{"think_time"})
-	if changes := runtimeSettingsFieldChanges(merged, reset, []string{"think_time"}); len(changes) == 0 {
+	if changes := runtimeSettingsFieldChanges(merged, reset, []string{"think_time"}, "", ""); len(changes) == 0 {
 		t.Fatalf("unlisting think_time.ignore reported no change")
 	}
 
 	// Paths owned by other fields do not count as a change to this one.
 	sibling := cloneRuntimeSettings(stored)
 	sibling.OverrideFields = append(sibling.OverrideFields, "pacing.type")
-	if changes := runtimeSettingsFieldChanges(stored, sibling, []string{"think_time"}); len(changes) != 0 {
+	if changes := runtimeSettingsFieldChanges(stored, sibling, []string{"think_time"}, "", ""); len(changes) != 0 {
 		t.Fatalf("sibling path edit reported think_time changes: %#v", changes)
 	}
 
 	// Legacy rows keep pure value comparison.
 	legacy := &RuntimeSettingsOverride{ThinkTime: &dsl.ThinkTimeConfig{Type: "fixed", MeanMs: 10}}
-	if changes := runtimeSettingsFieldChanges(legacy, cloneRuntimeSettings(legacy), []string{"think_time"}); len(changes) != 0 {
+	if changes := runtimeSettingsFieldChanges(legacy, cloneRuntimeSettings(legacy), []string{"think_time"}, "", ""); len(changes) != 0 {
 		t.Fatalf("legacy identical edit reported changes: %#v", changes)
 	}
 }

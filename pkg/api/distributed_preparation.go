@@ -8,6 +8,9 @@ import (
 
 	pb "github.com/jasonczech/apexload/api/proto"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/engine"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type preparationReadinessClient interface {
@@ -16,6 +19,10 @@ type preparationReadinessClient interface {
 
 type preparationResourceReadinessClient interface {
 	CheckPreparationResources(context.Context, string, uint64, map[string]int32, []byte, map[string]*pb.RuntimeResourceClaim) (map[string]*pb.RuntimeResourceAdmission, error)
+}
+
+type preparationDeviceHubClient interface {
+	CheckPreparationDeviceHubs(context.Context, string, uint64, map[string]int32, []byte, map[string]*pb.RuntimeResourceClaim) (map[string]*pb.RuntimeResourceAdmission, error)
 }
 
 func preparationCapabilityError(features []string) error {
@@ -69,8 +76,12 @@ func (b *distributedExecutionBackend) installPreparationReadiness(tr *TestRunner
 		}
 		peers[target] = peer
 	}
+	deviceTargets, err := preparedDeviceTargets(tr, test, shards, clients)
+	if err != nil {
+		return err
+	}
 	immutableToken := append([]byte(nil), token...)
-	check := func(ctx context.Context) error {
+	check := func(ctx context.Context, deviceHubs bool) error {
 		// A fixed worker pool prevents unbounded fan-out and waits for every worker
 		// before clients can be closed by startup cleanup.
 		targets := make(chan string, len(peers))
@@ -96,14 +107,22 @@ func (b *distributedExecutionBackend) installPreparationReadiness(tr *TestRunner
 						errs <- errors.New("prepared peer lease fenced")
 						continue
 					}
-					if len(resourceClaims[target]) > 0 {
+					if hubs := deviceTargets[target]; deviceHubs && hubs != nil {
+						admissions, err := hubs.CheckPreparationDeviceHubs(ctx, test.ID, generation, expected[target], immutableToken, generatorrpc.CloneRuntimeResourceClaims(resourceClaims[target]))
+						switch {
+						case status.Code(err) == codes.FailedPrecondition:
+							// The generator words this refusal itself and names an
+							// Appium server by its host only.
+							errs <- fmt.Errorf("prepared generator refused to start: %s", status.Convert(err).Message())
+						case err != nil:
+							errs <- errors.New("prepared peer reservation unavailable")
+						case !preparedResourcesAdmitted(resourceClaims[target], admissions):
+							errs <- errors.New("prepared processor resource reservation unavailable")
+						}
+					} else if len(resourceClaims[target]) > 0 {
 						peer := clients[target].(preparationResourceReadinessClient)
 						admissions, err := peer.CheckPreparationResources(ctx, test.ID, generation, expected[target], immutableToken, generatorrpc.CloneRuntimeResourceClaims(resourceClaims[target]))
-						valid := err == nil && len(admissions) == len(resourceClaims[target])
-						for group, claim := range resourceClaims[target] {
-							valid = valid && generatorrpc.ValidRuntimeResourceAdmission(claim, admissions[group])
-						}
-						if !valid {
+						if err != nil || !preparedResourcesAdmitted(resourceClaims[target], admissions) {
 							errs <- errors.New("prepared processor resource reservation unavailable")
 						}
 					} else if err := peers[target].CheckPreparation(ctx, test.ID, generation, expected[target], immutableToken); err != nil {
@@ -126,6 +145,55 @@ func (b *distributedExecutionBackend) installPreparationReadiness(tr *TestRunner
 		return errors.New("preparation execution no longer current")
 	}
 	test.GeneratorShards = flattenGroupShards(shards)
-	test.preparationPeerCheck = check
+	test.preparationPeerCheck = func(ctx context.Context) error { return check(ctx, false) }
+	test.preparationDeviceHubCheck = nil
+	if len(deviceTargets) > 0 {
+		test.preparationDeviceHubCheck = func(ctx context.Context) error { return check(ctx, true) }
+	}
 	return nil
+}
+
+func preparedResourcesAdmitted(claims map[string]*pb.RuntimeResourceClaim, admissions map[string]*pb.RuntimeResourceAdmission) bool {
+	valid := len(admissions) == len(claims)
+	for group, claim := range claims {
+		valid = valid && generatorrpc.ValidRuntimeResourceAdmission(claim, admissions[group])
+	}
+	return valid
+}
+
+// preparedDeviceTargets are the generators that hold a part of a device
+// group.
+func preparedDeviceTargets(tr *TestRunner, test *ManagedTest, shards map[string][]GeneratorShardSummary, clients map[string]generatorClient) (map[string]preparationDeviceHubClient, error) {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	targets := map[string]preparationDeviceHubClient{}
+	for _, group := range test.Groups {
+		if !isDeviceGroup(group) {
+			continue
+		}
+		for _, shard := range shards[group.Name] {
+			client, ok := clients[shard.Target].(preparationDeviceHubClient)
+			if !ok {
+				return nil, errors.New("generator cannot check the Appium servers of a device list")
+			}
+			targets[shard.Target] = client
+		}
+	}
+	return targets, nil
+}
+
+// checkPreparedDeviceHubs has the generators of a prepared run that starts
+// ask the Appium servers of its device groups whether they answer, which
+// preparing left out. It renews every generator's reservation as well.
+func (b *distributedExecutionBackend) checkPreparedDeviceHubs(ctx context.Context, tr *TestRunner, test *ManagedTest) error {
+	tr.mu.Lock()
+	check := test.preparationDeviceHubCheck
+	test.preparationDeviceHubCheck = nil
+	tr.mu.Unlock()
+	if check == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, b.timeout+engine.DeviceHubPreflightTimeout)
+	defer cancel()
+	return check(ctx)
 }

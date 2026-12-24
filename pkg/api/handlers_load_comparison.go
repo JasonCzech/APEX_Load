@@ -430,9 +430,7 @@ func streamLoadComparisonTransactionAggregatesWithQuery(ctx context.Context, rec
 			aggregate.Intervals[intervalKey] = interval
 			aggregateCells++
 		}
-		interval.Transactions++
-		interval.DurationTotal += tx.DurationMs
-		interval.Distribution.add(tx)
+		interval.add(tx)
 		if !tx.Success {
 			interval.Errors++
 		}

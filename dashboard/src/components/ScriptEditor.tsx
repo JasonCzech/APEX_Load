@@ -62,6 +62,7 @@ import {
 import { NO_RESPONSE_ACTION_TYPES, HTTP_RUNTIME_ACTION_TYPES, liveTableFormContext } from './catalogActionFormModel'
 import { buildReferenceScope, type InsertionPoint, type LinkedColumns } from './referenceScopeModel'
 import { useSecretCatalog } from './useSecretCatalog'
+import { useAppiumAppUpload } from './useAppiumAppUpload'
 import { ReferenceFieldContext, type FieldPath, type ReferenceFieldContextValue } from './referenceFieldContext'
 import type { InsertSharedData } from './AuthorInsertDialog'
 import { ScriptDataAliasDetail } from './ScriptDataUsagePanel'
@@ -2916,6 +2917,32 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     externalDatasetGenerationRef.current += 1
     debugMutationSequenceRef.current += 1
   }
+  // An app file uploads for one script: saving a new draft keeps it that
+  // script, opening another does not.
+  const appUploadScopeRef = useRef({ projectId, scriptId, initialScript, version: 0 })
+  {
+    const owner = appUploadScopeRef.current
+    const switched = owner.projectId !== projectId || (owner.scriptId !== scriptId
+      ? !scriptId || ownSavedEditorEchoRef.current?.id !== scriptId
+      : !scriptId && owner.initialScript !== initialScript)
+    appUploadScopeRef.current = { projectId, scriptId, initialScript, version: owner.version + (switched ? 1 : 0) }
+  }
+  const appUpload = useAppiumAppUpload({
+    scope: appUploadScopeRef.current.version,
+    scriptId,
+    projectId: projectId || script.project_id,
+    readScript: () => latestCommittedScriptRef.current,
+    blockedBy: () => (isSourceDraftPending() ? 'Apply or reset your Source changes, then choose the file again.' : ''),
+    onEdit: edit => {
+      pushEditorHistory(latestCommittedScriptRef.current)
+      setScript(edit)
+    },
+    onError: message => { setSuccess(''); setError(message) },
+  })
+  const appUploadingRef = useRef(false)
+  appUploadingRef.current = appUpload.uploading !== ''
+  const handOverAppUploadRef = useRef(appUpload.handOver)
+  handOverAppUploadRef.current = appUpload.handOver
   const pendingCommittedScriptRef = useRef<ScriptData | null>(null)
   const prevCommittedScriptRef = useRef<ScriptData>(script)
   if (prevCommittedScriptRef.current !== script || jsonDirty) {
@@ -3277,6 +3304,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       label: scriptId ? 'Edit script' : 'Create script',
       leaveNote: poolSessionLedger.leaveNote,
       holdsSharedChanges: poolSessionLedger.holdsUnlinkedPools,
+      pendingNote: appUpload.uploading ? `${appUpload.uploading} is still being uploaded: if you leave now, the script does not get it.` : '',
       // While the saved script opens, the prompt shows why it cannot save.
       save: () => (savedScriptOpeningRef.current && !scriptId) ? Promise.reject(new Error(SAVED_SCRIPT_OPENING)) : handleSaveRef.current(),
       onClose,
@@ -5966,6 +5994,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       const retainedDraft = lateDraft && savedBaseline ? reapplyScriptDraft(lateDraft, savedBaseline, editorSubmittedBase) : lateDraft
       const retainedJsonText = hasLaterDraft && source.jsonDirty && source.invalid ? source.jsonText : undefined
       const retainedCreatedSecretNames = pendingCreatedSecretNamesRef.current.length ? [...pendingCreatedSecretNamesRef.current] : undefined
+      // The file under way goes into this editor's script: it stays open.
+      if (appUploadingRef.current) {
+        result.keepAuthoringOpen = true
+        // The page opens a script saved for the first time in a new editor.
+        if (!scriptId) handOverAppUploadRef.current(savedScript.id)
+      }
       // Nothing is awaited after onSave: the page holds back the return that
       // follows a save in the same turn (useScriptsAuthoringState).
       if (hasLaterDraft || configureSecrets || retainedDraft || retainedCreatedSecretNames) onSave?.(savedScript, { ...(hasLaterDraft ? { laterEdits: true } : {}), ...(result.keepAuthoringOpen ? { keepAuthoringOpen: true } : {}), ...(configureSecrets ? { configureSecrets: true } : {}), ...(retainedDraft ? { retainedDraft } : {}), ...(retainedJsonText !== undefined ? { retainedJsonText } : {}), ...(retainedCreatedSecretNames ? { retainedCreatedSecretNames } : {}) })
@@ -15933,6 +15967,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           }}
                           onUpdateField={updateField}
                           onUpdateProtocol={updateProtocol}
+                          appUpload={appUpload}
                           saveDisabled={saveScriptDisabled}
                           saveTitle={saveScriptTitle}
                           saving={saving}

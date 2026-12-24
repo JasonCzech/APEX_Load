@@ -37,6 +37,9 @@ func applyIntervalNetworkPhases(live *LiveMetrics, record *storage.IntervalNetwo
 		return
 	}
 	live.PhaseObserved = &observed
+	// The counts of rows without a response time are stored with them.
+	live.NotTimed, live.NotTimedErrors = observed.NotTimed, observed.NotTimedErrors
+	live.PercentileQuality = notTimedQuality(live.PercentileQuality, live.TotalTx+live.TotalErrors, live.NotTimed)
 	live.AvgServerMs = cloneFloat64Ptr(record.AvgServerMs)
 	live.AvgNoResponseMs = cloneFloat64Ptr(record.AvgNoResponseMs)
 }

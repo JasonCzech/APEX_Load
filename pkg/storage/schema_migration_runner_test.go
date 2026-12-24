@@ -368,6 +368,10 @@ var pinnedSchemaMigrationFingerprints = map[int][2]string{
 		"4b5aae7af9c2a8fe9c242750dd0e80649c7832f36792f25616dd4087b9dd5c83",
 		"4b5aae7af9c2a8fe9c242750dd0e80649c7832f36792f25616dd4087b9dd5c83",
 	},
+	123: {
+		"d95ba2375d28a3f9029cbbbee91967ffffb882a651e8e0eb35234bb8f9a4ea94",
+		"d95ba2375d28a3f9029cbbbee91967ffffb882a651e8e0eb35234bb8f9a4ea94",
+	},
 }
 
 // TestSchemaMigrationFingerprintsMatch: every registry migration has its

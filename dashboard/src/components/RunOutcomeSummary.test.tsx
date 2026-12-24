@@ -34,6 +34,21 @@ it('states the failing criteria once, in the explanation, and notes when the end
   act(() => root.unmount())
 })
 
+it('says once that the device was a simulator', () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const simulator = 'Simulator, not iPad performance: iOS 27.3 · 0a1b2c.'
+  const report = {
+    manifest: {}, overview: { transactions: 10 },
+    completeness: { score_pct: 100, findings: [{ dimension: 'device_simulator', severity: 'warning', message: simulator }, { dimension: 'other', severity: 'warning', message: 'Another gap.' }] },
+    verdict: { status: 'Pass', conditional: false, failed: false, explanation: 'All SLAs met.', note: simulator },
+  } as unknown as RunArchiveReport
+  act(() => root.render(<RunOutcomeSummary report={report} showPopulations={false} />))
+  expect(container.textContent?.split(simulator)).toHaveLength(2)
+  expect(container.textContent).toContain('Another gap.')
+  act(() => root.unmount())
+})
+
 it('separates early termination, unevaluated acceptance, and complete captured evidence', () => {
   const container = document.createElement('div')
   const root = createRoot(container)

@@ -34,10 +34,12 @@ import {
   httpTransportTabIsAvailable,
   readImportedRuntimeFiles,
   readImportedRuntimeSettingDispositions,
+  runtimeComparisonValue,
   summarizeImportedRuntimeDispositions,
   type HTTPTransportTabId,
   type RuntimeSettingsSectionId,
 } from './scriptEditorRuntimeSettingsModel'
+import type { AppiumAppUpload } from './useAppiumAppUpload'
 import { withScriptFieldValue } from './scriptFieldPath'
 import { BrowserEmulationRuntimeSection } from './ScriptRuntimeSettingsBrowserEmulationSection'
 import { ErrorHandlingRuntimeSection, LoggingRuntimeSection } from './ScriptRuntimeSettingsErrorsLoggingSections'
@@ -130,6 +132,8 @@ export interface ScriptRuntimeSettingsViewProps {
   script: ScriptDefinition
   /** Show the script's settings without changing them (Debug). */
   readOnly?: boolean
+  /** The editor's upload of a device script's app file. */
+  appUpload?: AppiumAppUpload
 }
 
 function ActiveGroupSync({ groupId, onActiveGroupChange }: { groupId: CanonicalRuntimeGroupId; onActiveGroupChange?: (groupId: CanonicalRuntimeGroupId) => void }) {
@@ -172,6 +176,7 @@ export function ScriptRuntimeSettingsView({
   saving = false,
   script,
   readOnly = false,
+  appUpload,
 }: ScriptRuntimeSettingsViewProps) {
   // One search box (the canonical rail's) filters both the group pills and the
   // section list below them.
@@ -269,7 +274,7 @@ export function ScriptRuntimeSettingsView({
     for (const category of RUNTIME_WORKSPACE_CATEGORIES) {
       const differs = category.id === 'imported_source'
         ? ['block_scheduling', 'action_sequence', 'blocks'].some(field => JSON.stringify(config.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]) !== JSON.stringify(baselineConfig?.run_logic?.[field as keyof NonNullable<ScriptConfig['run_logic']>]))
-        : category.fields.some(field => JSON.stringify(config[field]) !== JSON.stringify(baselineConfig?.[field]))
+        : category.fields.some(field => runtimeComparisonValue(config[field]) !== runtimeComparisonValue(baselineConfig?.[field]))
           || (category.id === 'errors' && (baselineConfig
             ? JSON.stringify(transactionRules) !== JSON.stringify(baselineGoalConfig?.transaction_rules || [])
             : transactionRules.length > 0))
@@ -452,7 +457,7 @@ export function ScriptRuntimeSettingsView({
         case 'grpc': return isGrpcScript ? <GrpcRuntimeSection {...sectionProps} /> : null
         case 'database': return isDatabaseScript ? <DatabaseRuntimeSection {...sectionProps} /> : null
         case 'network': return isNetworkScript ? <NetworkRuntimeSection {...sectionProps} /> : null
-        case 'appium': return isAppiumScript ? <AppiumRuntimeSection {...sectionProps} /> : null
+        case 'appium': return isAppiumScript ? <AppiumRuntimeSection {...sectionProps} appUpload={appUpload} /> : null
         case 'http':
           return isHttpTransportScript
             ? (

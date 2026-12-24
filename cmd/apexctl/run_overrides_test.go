@@ -55,6 +55,8 @@ func TestLoadRuntimeOverrides(t *testing.T) {
 		{name: "inline JSON", inline: partial, wantRaw: partial, wantFields: []string{"http.request_timeout_ms", "think_time.type"}},
 		{name: "file", file: "{\n  \"override_fields\": [\"log.level\"],\n  \"log\": {\"level\": \"warn\"}\n}\n", wantRaw: `{"override_fields":["log.level"],"log":{"level":"warn"}}`, wantFields: []string{"log.level"}},
 		{name: "legacy row without override_fields", inline: `{"http":{"request_timeout_ms":1}}`, wantRaw: `{"http":{"request_timeout_ms":1}}`},
+		{name: "the build under test", inline: `{"override_fields":["appium.app.ref","appium.app.version","appium.app.build"],"appium":{"app":{"ref":"bs://c700","version":"4.2.0","build":"120"}}}`,
+			wantRaw: `{"override_fields":["appium.app.ref","appium.app.version","appium.app.build"],"appium":{"app":{"ref":"bs://c700","version":"4.2.0","build":"120"}}}`, wantFields: []string{"appium.app.ref", "appium.app.version", "appium.app.build"}},
 		{name: "invalid JSON", inline: `{"http":`, wantErr: "invalid --runtime-overrides"},
 		{name: "invalid JSON in file", file: `{"http": nope}`, wantErr: "invalid --runtime-overrides-file"},
 		{name: "wrong type", inline: `{"http":"fast"}`, wantErr: "http must be an object (got string)", wantNotInErr: []string{"Go struct", "cliRuntimeSettingsOverride", "cannot unmarshal"}},
@@ -579,6 +581,7 @@ func TestRuntimeOverrideCredentialClassesMatchController(t *testing.T) {
 		{name: "kafka OAuth token URL credential query", overrides: `{"kafka":{"oauth":{"mode":"client_credentials","token_url":"https://idp.example/token?client_secret=tokq-3101","client_id":"cid-3100"}}}`, hidden: []string{"tokq-3101"}, shown: []string{"cid-3100"}},
 		{name: "kafka JAAS property password", overrides: `{"kafka":{"properties":{"sasl.jaas.config":"org.apache.kafka.common.security.plain.PlainLoginModule required username=\"ju-3109\" password=\"jaaspw-3102\";"}}}`, hidden: []string{"jaaspw-3102"}},
 		{name: "jms property URL userinfo", overrides: `{"jms":{"properties":{"failover.uri":"failover:(tcp://fu:fpass-3103@b1.example:61616)"}}}`, hidden: []string{"fpass-3103"}},
+		{name: "app download link", overrides: `{"appium":{"app":{"ref":"https://ci:apppw-2807@builds.example/shop.apk","version":"4.2.0"}}}`, hidden: []string{"apppw-2807"}, shown: []string{"4.2.0"}},
 		{name: "appium device-cloud key capabilities", overrides: `{"appium":{"capabilities":{"browserstack.user":"bsu-2804","browserstack.key":"bskey-2803","testobject_api_key":"tokey-2805","appium:keyboard":"hwkb-2806"}}}`, hidden: []string{"bskey-2803", "tokey-2805"}, shown: []string{"bsu-2804", "hwkb-2806"}},
 		{name: "appium capability credential text", overrides: `{"appium":{"capabilities":{"options":{"login":"user=cu-3110 password=cappw-3104"}}}}`, hidden: []string{"cappw-3104"}},
 		{name: "browser session state and credentials", overrides: `{"browser_config":{"storage_state":"state-3201","session":{"identities":[{"username":"obs-3200","password":"idpw-3202","storage_state":"idstate-3203"}],"jwt":{"login_url":"https://l.example","client_id":"cid","private_key":"jwtkey-3204"}}}}`, hidden: []string{"state-3201", "idpw-3202", "idstate-3203", "jwtkey-3204"}, shown: []string{"obs-3200"}},
@@ -1180,6 +1183,7 @@ func TestRuntimeOverrideProtocolURLLeavesMatchController(t *testing.T) {
 		"jms broker":           `{"jms":{"broker_url":"` + signed + `"}}`,
 		"network address":      `{"network":{"address":"` + signed + `"}}`,
 		"appium hub":           `{"appium":{"server_url":"` + signed + `"}}`,
+		"app reference":        `{"appium":{"app":{"ref":"` + signed + `"}}}`,
 	} {
 		overrides, err := parseRuntimeOverridesJSON([]byte(raw))
 		if err != nil {

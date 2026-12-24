@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
@@ -65,6 +66,9 @@ func statisticalFindings(project, run string, current *LiveMetrics, history []*L
 		{"avg_response_ms", "ms", func(p *LiveMetrics) float64 { return p.AvgResponseMs }},
 		{"error_pct", "%", func(p *LiveMetrics) float64 { return p.ErrorPct }},
 	} {
+		if metric.name == "avg_response_ms" && (current.noResponseTime() || slices.ContainsFunc(prior, (*LiveMetrics).noResponseTime)) {
+			continue // an interval without a timed attempt has no average
+		}
 		point := func(p *LiveMetrics) analysis.MetricPoint {
 			value := metric.value(p)
 			return analysis.MetricPoint{SchemaVersion: analysis.SchemaVersion, ProjectID: project, RunID: run, Source: "execution", TimestampUTC: p.Timestamp.UTC(), ReceivedAt: p.Timestamp.UTC(), MetricName: metric.name, Value: &value, Unit: metric.unit, Kind: analysis.KindGauge, Quality: analysis.QualityValid}
@@ -102,7 +106,7 @@ func archiveStatisticalFindings(project, run string, summaries []IntervalSummary
 	history := make([]*LiveMetrics, 0, 31)
 	findings := make([]StatisticalFinding, 0)
 	for _, summary := range summaries {
-		point := &LiveMetrics{Timestamp: summary.Timestamp, ObservationState: summary.ObservationState, ActiveVUsers: summary.ActiveVUsers, TPS: summary.TPS, AvgResponseMs: summary.AvgResponseMs, ErrorPct: summary.ErrorPct, TotalTx: summary.TotalTx, SampleWindowSeconds: summary.SampleWindowSeconds, LoadLevels: summary.LoadLevels, Telemetry: summary.Telemetry}
+		point := &LiveMetrics{Timestamp: summary.Timestamp, ObservationState: summary.ObservationState, ActiveVUsers: summary.ActiveVUsers, TPS: summary.TPS, AvgResponseMs: summary.AvgResponseMs, ErrorPct: summary.ErrorPct, TotalTx: summary.TotalTx, NotTimed: summary.NotTimed, PercentileQuality: summary.PercentileQuality, SampleWindowSeconds: summary.SampleWindowSeconds, LoadLevels: summary.LoadLevels, Telemetry: summary.Telemetry}
 		if summary.ActiveRuntimeSeconds != nil {
 			point.ActiveRuntimeSeconds = *summary.ActiveRuntimeSeconds
 		}

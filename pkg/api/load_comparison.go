@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 const (
@@ -77,6 +80,7 @@ type LoadComparisonPoint struct {
 	AvgResponseMs     float64                `json:"avg_response_ms"`
 	Transactions      int64                  `json:"transactions"`
 	Errors            int64                  `json:"errors"`
+	NotTimed          int64                  `json:"not_timed,omitempty"` // attempts without a response time, in no average or percentile
 	ErrorPct          float64                `json:"error_pct"`
 	RunCount          int                    `json:"run_count"`
 	SampleCount       int                    `json:"sample_count"`
@@ -128,6 +132,7 @@ type loadComparisonMetricAccumulator struct {
 	TPSSeconds        float64
 	ResponseTotal     float64
 	ResponseWeight    float64
+	NotTimed          int64
 	Transactions      int64
 	Errors            int64
 	SampleCount       int
@@ -143,7 +148,18 @@ type transactionIntervalAccumulator struct {
 	Distribution  *loadComparisonDistribution
 	Transactions  int64
 	Errors        int64
+	NotTimed      int64 // in Transactions, in no time
 	DurationTotal float64
+}
+
+func (interval *transactionIntervalAccumulator) add(tx TransactionEvent) {
+	interval.Transactions++
+	if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+		interval.NotTimed++
+		return
+	}
+	interval.DurationTotal += tx.DurationMs
+	interval.Distribution.add(tx)
 }
 
 func normalizeLoadComparisonScope(value string) (string, bool) {
@@ -406,9 +422,13 @@ func accumulateGroupLoadComparison(release *loadComparisonReleaseAccumulator, lo
 		acc.TPSNumerator += group.TPS * seconds
 		acc.TPSSeconds += seconds
 		responseWeight := float64(group.Transactions)
+		if group.NotTimed > 0 {
+			responseWeight = float64(engine.TimedCount(group.Transactions+group.Errors, group.NotTimed))
+		}
 		if responseWeight <= 0 {
 			responseWeight = 0
 		}
+		acc.NotTimed += group.NotTimed
 		acc.ResponseTotal += group.AvgResponseMs * responseWeight
 		acc.ResponseWeight += responseWeight
 		acc.Transactions += group.Transactions
@@ -461,9 +481,7 @@ func accumulateTransactionLoadComparison(release *loadComparisonReleaseAccumulat
 			interval = &transactionIntervalAccumulator{Distribution: distributions[load]}
 			intervals[intervalKey] = interval
 		}
-		interval.Transactions++
-		interval.DurationTotal += tx.DurationMs
-		interval.Distribution.add(tx)
+		interval.add(tx)
 		if !tx.Success {
 			interval.Errors++
 		}
@@ -492,7 +510,8 @@ func accumulateTransactionIntervals(release *loadComparisonReleaseAccumulator, l
 		acc.TPSNumerator += float64(interval.Transactions)
 		acc.TPSSeconds += seconds
 		acc.ResponseTotal += interval.DurationTotal
-		acc.ResponseWeight += float64(interval.Transactions)
+		acc.ResponseWeight += float64(engine.TimedCount(interval.Transactions, interval.NotTimed))
+		acc.NotTimed += interval.NotTimed
 		acc.Transactions += interval.Transactions
 		acc.Errors += interval.Errors
 		loadSamples[intervalKey.Load]++
@@ -663,6 +682,7 @@ func (acc *loadComparisonMetricAccumulator) merge(other *loadComparisonMetricAcc
 	acc.TPSSeconds += other.TPSSeconds
 	acc.ResponseTotal += other.ResponseTotal
 	acc.ResponseWeight += other.ResponseWeight
+	acc.NotTimed += other.NotTimed
 	acc.Transactions += other.Transactions
 	acc.Errors += other.Errors
 	acc.SampleCount += other.SampleCount
@@ -680,6 +700,7 @@ func (acc *loadComparisonMetricAccumulator) point(level LoadComparisonLoadLevel)
 		LoadLabel:    level.Label,
 		Transactions: acc.Transactions,
 		Errors:       acc.Errors,
+		NotTimed:     acc.NotTimed,
 		RunCount:     len(acc.RunIDs),
 		SampleCount:  acc.SampleCount,
 	}

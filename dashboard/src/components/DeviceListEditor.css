@@ -1,0 +1,43 @@
+.device-list-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  grid-column: 1 / -1;
+}
+
+.device-list-heading {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: var(--label-tracking, 0.03em);
+  text-transform: var(--label-case, uppercase);
+}
+
+.device-list-row {
+  align-self: stretch;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control, 6px);
+  background: var(--bg-secondary);
+}
+
+.device-list-kept {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.device-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.device-list-problems {
+  margin: 8px 0;
+  padding-inline-start: 18px;
+  color: var(--danger-text);
+  font-size: 13px;
+}

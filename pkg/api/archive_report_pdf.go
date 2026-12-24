@@ -172,7 +172,7 @@ func appendReleaseTrendPDFLines(lines *[]string, trend *RunArchiveReleaseTrendSu
 		*lines = append(*lines,
 			fmt.Sprintf("Baseline (prior run): %s, completed %s", firstNonEmptyPDFValue(baseline.RunName, baseline.RunID), formatPDFDisplayTime(baseline.CompletedAt)),
 			fmt.Sprintf("Error rate: %s -> %s (%+.2f pts)", formatReportPercentage(baseline.ErrorPct), formatReportPercentage(trend.Current.ErrorPct), trend.Deltas.ErrorPctDelta),
-			fmt.Sprintf("Avg latency: %s -> %s (%+.1f ms / %+.1f%%)", formatReportMs(baseline.AvgResponseMs), formatReportMs(trend.Current.AvgResponseMs), trend.Deltas.AvgResponseMsDelta, trend.Deltas.AvgResponsePctDelta),
+			trend.averageLatencyLine(),
 			fmt.Sprintf("Peak TPS: %.1f -> %.1f (%+.1f)", baseline.PeakTPS, trend.Current.PeakTPS, trend.Deltas.PeakTPSDelta),
 			fmt.Sprintf("Evidence coverage: %.0f%% -> %.0f%% (%+.1f pts)", baseline.CompletenessPct, trend.Current.CompletenessPct, trend.Deltas.CompletenessDelta),
 		)
@@ -180,6 +180,9 @@ func appendReleaseTrendPDFLines(lines *[]string, trend *RunArchiveReleaseTrendSu
 			*lines = append(*lines, "Regressions vs prior run: "+strings.Join(trend.Regressions, "; "))
 		} else {
 			*lines = append(*lines, "No regressions versus the prior run.")
+		}
+		if trend.Note != "" {
+			*lines = append(*lines, trend.Note)
 		}
 	} else {
 		note := trend.Note
@@ -217,13 +220,14 @@ func appendPDFStatsSection(lines *[]string, title string, stats map[string]RunAr
 	*lines = append(*lines, title)
 	for _, name := range names {
 		stat := stats[name]
-		*lines = append(*lines, fmt.Sprintf("- %s: %s tx, %s errors (%s), avg %.1f ms, max %.1f ms",
+		oneDecimal := func(value float64) string { return fmt.Sprintf("%.1f ms", value) }
+		*lines = append(*lines, fmt.Sprintf("- %s: %s tx, %s errors (%s), avg %s, max %s",
 			name,
 			formatPDFInt(stat.Transactions),
 			formatPDFInt(stat.Errors),
 			formatReportPercentage(stat.ErrorPct),
-			stat.AvgResponseMs,
-			stat.MaxResponseMs,
+			reportResponseTime(stat, stat.AvgResponseMs, oneDecimal),
+			reportResponseTime(stat, stat.MaxResponseMs, oneDecimal),
 		))
 	}
 	*lines = append(*lines, "")

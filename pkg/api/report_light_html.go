@@ -139,19 +139,39 @@ type lightTransactionSummary struct {
 	Rows         []lightTransactionRow `json:"rows"`
 }
 
+// lightMs is a response time in milliseconds; NaN, for a row of which nothing
+// was timed, is written as null.
+type lightMs float64
+
+func (v lightMs) MarshalJSON() ([]byte, error) {
+	if math.IsNaN(float64(v)) {
+		return []byte("null"), nil
+	}
+	return json.Marshal(float64(v))
+}
+
+func lightResponseTime(of responseTimed, value float64) lightMs {
+	if of.noResponseTime() {
+		return lightMs(math.NaN())
+	}
+	return lightMs(finiteLightFloat(value))
+}
+
+var lightMsType = reflect.TypeFor[lightMs]()
+
 type lightTransactionRow struct {
 	Name           string  `json:"name"`
 	Origin         string  `json:"origin,omitempty"`
 	Transactions   int64   `json:"transactions"`
 	Errors         int64   `json:"errors"`
 	ErrorPct       float64 `json:"error_pct"`
-	AvgResponseMs  float64 `json:"avg_response_ms"`
-	MinResponseMs  float64 `json:"min_response_ms"`
+	AvgResponseMs  lightMs `json:"avg_response_ms"`
+	MinResponseMs  lightMs `json:"min_response_ms"`
 	P50Ms          float64 `json:"p50_ms"`
 	P90Ms          float64 `json:"p90_ms"`
 	P95Ms          float64 `json:"p95_ms"`
 	P99Ms          float64 `json:"p99_ms"`
-	MaxResponseMs  float64 `json:"max_response_ms"`
+	MaxResponseMs  lightMs `json:"max_response_ms"`
 	PeakTPS        float64 `json:"peak_tps"`
 	SLAResult      string  `json:"sla_result,omitempty"`
 	SLAResultKind  string  `json:"sla_result_kind,omitempty"`
@@ -166,7 +186,7 @@ type lightGroupSummaryRow struct {
 	Transactions   int64   `json:"transactions"`
 	Errors         int64   `json:"errors"`
 	ErrorPct       float64 `json:"error_pct"`
-	AvgResponseMs  float64 `json:"avg_response_ms"`
+	AvgResponseMs  lightMs `json:"avg_response_ms"`
 	P95Ms          float64 `json:"p95_ms"`
 	P99Ms          float64 `json:"p99_ms"`
 	PeakTPS        float64 `json:"peak_tps"`
@@ -242,8 +262,8 @@ type lightTimeAnatomyRow struct {
 	Instances     int64   `json:"instances"`
 	Failed        int64   `json:"failed"`
 	SLAStatus     string  `json:"sla_status,omitempty"`
-	AvgDurationMs float64 `json:"avg_ms"`
-	P95Ms         float64 `json:"p95_ms"`
+	AvgDurationMs lightMs `json:"avg_ms"`
+	P95Ms         lightMs `json:"p95_ms"`
 	DNSMs         float64 `json:"dns_ms"`
 	ConnectMs     float64 `json:"connect_ms"`
 	TLSMs         float64 `json:"tls_ms"`
@@ -310,6 +330,7 @@ var lightCanonicalTabs = []lightTabMeta{
 	{ID: "errors", Label: "Errors"},
 	{ID: "infrastructure", Label: "Infrastructure"},
 	{ID: "browser", Label: "Browser"},
+	{ID: "device", Label: "Device"},
 	{ID: "comparison", Label: "Baseline comparison"},
 	{ID: "setup", Label: "Setup & evidence"},
 }
@@ -333,6 +354,8 @@ func lightTabForTarget(target string) string {
 		return "infrastructure"
 	case "browser", "browser_findings", "interaction_map", "journey_risk", "web2_migration":
 		return "browser"
+	case "device_experience":
+		return "device"
 	case "baseline_comparison", "release_trend":
 		return "comparison"
 	default:
@@ -421,6 +444,9 @@ func hasNonFiniteFloats(v reflect.Value, seen map[uintptr]struct{}) bool {
 func cloneAndSanitizeFloats(v reflect.Value, seen map[uintptr]reflect.Value) reflect.Value {
 	if !v.IsValid() {
 		return v
+	}
+	if v.Type() == lightMsType {
+		return v // its NaN is written as null
 	}
 	switch v.Kind() {
 	case reflect.Float32, reflect.Float64:
@@ -701,6 +727,9 @@ func buildLightDashboardPayload(
 			payload.Annotations = notes
 		}
 	}
+	// The page shows an analyst's verdict without the computed one's note, and
+	// a composed report may have no verdict block.
+	renderData.keepDeviceConditions = opts.Definition != nil || payload.Verdict == nil || payload.Verdict.Note != renderData.Verdict.Note
 
 	payload.Transactions = buildLightTransactions(report)
 	payload.Groups = buildLightGroups(report)
@@ -1010,13 +1039,13 @@ func prioritizeLightTransactions(label, noun string, source map[string]RunArchiv
 			Transactions:   it.stats.Transactions,
 			Errors:         it.stats.Errors,
 			ErrorPct:       it.stats.ErrorPct,
-			AvgResponseMs:  it.stats.AvgResponseMs,
-			MinResponseMs:  it.stats.MinResponseMs,
+			AvgResponseMs:  lightResponseTime(it.stats, it.stats.AvgResponseMs),
+			MinResponseMs:  lightResponseTime(it.stats, it.stats.MinResponseMs),
 			P50Ms:          it.stats.P50Ms,
 			P90Ms:          it.stats.P90Ms,
 			P95Ms:          it.stats.P95Ms,
 			P99Ms:          it.stats.P99Ms,
-			MaxResponseMs:  it.stats.MaxResponseMs,
+			MaxResponseMs:  lightResponseTime(it.stats, it.stats.MaxResponseMs),
 			PeakTPS:        it.stats.PeakTPS,
 			Approximate:    archivePercentileAvailable(it.stats.PercentileQuality) && reportPercentileQualityDescription(it.stats.PercentileQuality) != "",
 			P95Unavailable: !archivePercentileAvailable(it.stats.PercentileQuality),
@@ -1030,7 +1059,7 @@ func prioritizeLightTransactions(label, noun string, source map[string]RunArchiv
 	}
 	omitted := len(items) - limit
 	if omitted > 0 {
-		var txTotal, errTotal int64
+		var txTotal, errTotal, timedTotal int64
 		var weightedDur, minResp, maxResp, maxP95 float64
 		hasMin := false
 		hasP95 := false
@@ -1038,7 +1067,11 @@ func prioritizeLightTransactions(label, noun string, source map[string]RunArchiv
 			st := items[i].stats
 			txTotal += st.Transactions
 			errTotal += st.Errors
-			weightedDur += st.AvgResponseMs * float64(st.Transactions)
+			if st.noResponseTime() {
+				continue
+			}
+			timedTotal += st.timed()
+			weightedDur += st.AvgResponseMs * float64(st.timed())
 			if !hasMin || st.MinResponseMs < minResp {
 				minResp = st.MinResponseMs
 				hasMin = true
@@ -1054,17 +1087,20 @@ func prioritizeLightTransactions(label, noun string, source map[string]RunArchiv
 		var errPct, avgMs float64
 		if txTotal > 0 {
 			errPct = float64(errTotal) * 100.0 / float64(txTotal)
-			avgMs = weightedDur / float64(txTotal)
+			avgMs, minResp, maxResp = finiteLightFloat(weightedDur/float64(timedTotal)), finiteLightFloat(minResp), finiteLightFloat(maxResp)
+			if timedTotal == 0 {
+				avgMs, minResp, maxResp = math.NaN(), math.NaN(), math.NaN() // none of these rows was timed
+			}
 		}
 		rows = append(rows, lightTransactionRow{
 			Name:           fmt.Sprintf("(Other %d %s)", omitted, noun),
 			Transactions:   txTotal,
 			Errors:         errTotal,
 			ErrorPct:       errPct,
-			AvgResponseMs:  avgMs,
-			MinResponseMs:  minResp,
+			AvgResponseMs:  lightMs(avgMs),
+			MinResponseMs:  lightMs(minResp),
 			P95Ms:          maxP95,
-			MaxResponseMs:  maxResp,
+			MaxResponseMs:  lightMs(maxResp),
 			Approximate:    hasP95,
 			P95Unavailable: !hasP95,
 			IsRollup:       true,
@@ -1100,7 +1136,7 @@ func buildLightGroups(report *RunArchiveReport) map[string][]lightGroupSummaryRo
 				Transactions:   gb.Totals.Transactions,
 				Errors:         gb.Totals.Errors,
 				ErrorPct:       gb.Totals.ErrorPct,
-				AvgResponseMs:  gb.Totals.AvgResponseMs,
+				AvgResponseMs:  lightResponseTime(gb.Totals, gb.Totals.AvgResponseMs),
 				P95Ms:          gb.Totals.P95Ms,
 				P99Ms:          gb.Totals.P99Ms,
 				PeakTPS:        gb.Totals.PeakTPS,
@@ -1123,7 +1159,7 @@ func buildLightGroups(report *RunArchiveReport) map[string][]lightGroupSummaryRo
 				Transactions:   st.Transactions,
 				Errors:         st.Errors,
 				ErrorPct:       st.ErrorPct,
-				AvgResponseMs:  st.AvgResponseMs,
+				AvgResponseMs:  lightResponseTime(st, st.AvgResponseMs),
 				P95Ms:          st.P95Ms,
 				P99Ms:          st.P99Ms,
 				PeakTPS:        st.PeakTPS,
@@ -1541,7 +1577,12 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 		d = &copied
 	}
 	var raw []string
-	renderer.PDF(d, &raw)
+	if sectionID == reportSectionDeviceExperience {
+		// The tab's few lines go to what a reader looks for first.
+		lightDeviceExperienceLines(d, &raw)
+	} else {
+		renderer.PDF(d, &raw)
+	}
 	if windowNote != "" && len(raw) > 0 {
 		raw = append(raw[:1], append([]string{windowNote}, raw[1:]...)...)
 	}
@@ -1553,8 +1594,10 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 	headingTitle := reportSectionTitle(sectionID)
 	skipComment := strings.TrimSpace(commentAlreadyShown)
 	out := make([]string, 0, min(len(raw), maxLines))
+	dropped := 0
 	appendClean := func(line string) {
 		if len(out) >= maxLines {
+			dropped++
 			return
 		}
 		trimmed := strings.TrimSpace(line)
@@ -1618,6 +1661,9 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 	if len(out) == 0 {
 		return nil
 	}
+	if dropped > 0 {
+		out = append(out, fmt.Sprintf("%s of this section %s in the full report (the HTML, PDF and CSV exports).", reportCountNoun(int64(dropped), "more line", "more lines"), pluralVerb(int64(dropped))))
+	}
 	return out
 }
 
@@ -1674,8 +1720,8 @@ func buildLightTimeAnatomy(ta *RunArchiveTimeAnatomy) []lightTimeAnatomyRow {
 			Instances:     tx.Instances,
 			Failed:        tx.FailedInstances,
 			SLAStatus:     tx.SLAStatus,
-			AvgDurationMs: tx.Duration.AvgMs,
-			P95Ms:         tx.Duration.P95Ms,
+			AvgDurationMs: lightResponseTime(tx, tx.Duration.AvgMs),
+			P95Ms:         lightResponseTime(tx, tx.Duration.P95Ms),
 			DNSMs:         p.DNSMs,
 			ConnectMs:     p.ConnectMs,
 			TLSMs:         p.TLSMs,
@@ -1756,7 +1802,7 @@ func buildLightBaselineSummary(b *BaselineComparisonSnapshot) *lightBaselineSumm
 		return nil
 	}
 	out := &lightBaselineSummary{
-		Warnings: append([]string(nil), b.Warnings...),
+		Warnings: slices.Concat(b.DeviceNotes, b.Warnings),
 	}
 	for _, base := range b.Baselines {
 		out.BaselineTestIDs = append(out.BaselineTestIDs, base.ID)

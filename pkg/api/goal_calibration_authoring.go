@@ -20,6 +20,10 @@ import (
 // pre-run probe with short steps (about 4 s and 5 s, at most about 15 s), run
 // on the controller like the script debugger, under the same script
 // preparation, outbound policy and secrets, at most a few at a time.
+// goalCalibrationAuthoringTimeout bounds one editor probe, after its app
+// upload.
+const goalCalibrationAuthoringTimeout = 2 * time.Minute
+
 var (
 	goalCalibrationAuthoringTiming = goalCalibrationTiming{Step1: 4 * time.Second, Step1Max: 10 * time.Second, Step2: 5 * time.Second, HeadroomPct: goalCalibrationDefaultHeadroomPct}
 	// goalCalibrationAuthoringSlots bounds concurrent authoring probes on a
@@ -191,6 +195,15 @@ func (s *Server) runGoalCalibrationProbe(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Before a slot is taken: a long upload must not keep other scripts from
+	// being calibrated.
+	if _, uploads := deviceAppFile(group.Script); uploads {
+		if group.Script, err = deviceAppForRequest(r.Context(), w, group.Script, group.SecretResolver); err != nil {
+			writeDeviceAppUploadError(w, err)
+			return
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(goalCalibrationAuthoringTimeout + classicReplayErrorWriteGrace))
+	}
 	select {
 	case goalCalibrationAuthoringSlots <- struct{}{}:
 		defer func() { <-goalCalibrationAuthoringSlots }()
@@ -201,7 +214,7 @@ func (s *Server) runGoalCalibrationProbe(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, release := s.runner.executionOperationContext(r.Context())
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, goalCalibrationAuthoringTimeout)
 	defer cancel()
 	receipt, err := calibrateGoalGroupWithTiming(ctx, group, "authoring-calibration/"+stored.ID, req.PeakTPS, req.MaxVUsers, time.Now, nil, timing)
 	if err != nil {

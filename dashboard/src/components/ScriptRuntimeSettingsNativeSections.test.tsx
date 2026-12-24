@@ -42,7 +42,7 @@ const SECTIONS: Array<[RuntimeSettingsSectionId, (props: RuntimeSettingsSectionP
   ['grpc', GrpcRuntimeSection, script('grpc', { base_url: 'grpc.example.test:443', grpc: { use_reflection: true } })],
   ['database', DatabaseRuntimeSection, script('database', { base_url: '', database: { driver: 'postgres', dsn_secret: 'DB_DSN' } })],
   ['network', NetworkRuntimeSection, script('network', { base_url: '', network: { subprotocol: 'smtp', host: 'mail.example.test' } })],
-  ['appium', AppiumRuntimeSection, script('appium', { base_url: '', appium: { server_url: 'http://appium.example.test:4723' } })],
+  ['appium', props => <AppiumRuntimeSection {...props} appUpload={{ uploading: '', error: '', upload: vi.fn() }} />, script('appium', { base_url: '', appium: { server_url: 'http://appium.example.test:4723' } })],
 ]
 
 describe('Author native protocol runtime sections', () => {

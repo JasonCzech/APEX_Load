@@ -74,6 +74,11 @@ interface NavigationOptions {
    * leaving asks first even when the script itself has nothing to save.
    */
   holdsSharedChanges?: boolean
+  /**
+   * Work under way that leaving would drop (an app file that uploads), said
+   * in the leave prompt: leaving asks first even with nothing to save.
+   */
+  pendingNote?: string
   save: () => Promise<boolean>
   onClose?: () => void
   onReturn?: () => void
@@ -484,27 +489,28 @@ export function useScriptAuthoringSession({ initialScript, initiallyDirty: given
   const navigationRef = useRef(navigationOptions)
   navigationRef.current = navigationOptions
   const holdsShared = Boolean(navigationOptions?.holdsSharedChanges)
-  const guardDirty = dirty || holdsShared
+  const pendingNote = navigationOptions?.pendingNote || ''
+  const guardDirty = dirty || holdsShared || Boolean(pendingNote)
   const dirtyRef = useRef(guardDirty)
   dirtyRef.current = guardDirty
   const guardId = navigationOptions?.id
   const guardLabel = navigationOptions?.label
-  const leaveNote = navigationOptions?.leaveNote || ''
-  // Only shared data waits (the script itself is saved): there is nothing to save, only to leave or stay.
-  const onlyShared = holdsShared && !dirty
+  const leaveNote = [navigationOptions?.leaveNote, pendingNote].filter(Boolean).join(' ')
+  // Only shared data or an upload waits (the script itself is saved): there is nothing to save, only to leave or stay.
+  const nothingToSave = guardDirty && !dirty
   const guard = useMemo<NavigationGuard | null>(() => guardId ? {
     id: guardId,
     label: guardLabel || guardId,
-    canSave: !onlyShared,
-    description: onlyShared
-      ? `${guardLabel || guardId} has no unsaved changes, but this edit left shared data behind. ${leaveNote}`.trim()
+    canSave: !nothingToSave,
+    description: nothingToSave
+      ? `${guardLabel || guardId} has no unsaved changes${holdsShared ? ', but this edit left shared data behind' : ''}. ${leaveNote}`.trim()
       : leaveNote
         ? `${guardLabel || guardId} has unsaved changes. Save them before leaving, discard them, or keep editing. ${leaveNote}`
         : undefined,
     isDirty: () => dirtyRef.current,
     save: () => navigationRef.current?.save() ?? false,
     discard: noop,
-  } : null, [guardId, guardLabel, leaveNote, onlyShared])
+  } : null, [guardId, guardLabel, holdsShared, leaveNote, nothingToSave])
   useNavigationGuard(guard, guardDirty)
   const { runGuarded } = useNavigationGuardRunner()
   // close and returnToSource leave the editor only after the guard accepts.

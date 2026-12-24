@@ -25,6 +25,12 @@ const (
 	minimumRunSupervisionTTL       = 30 * time.Second
 	defaultRunSupervisionDrain     = 5 * time.Second
 	defaultRunSupervisionHardGrace = time.Second
+	// iPadRunSupervisionHardGrace is the hard grace of an execution that
+	// records the screen of an iPad on its own Appium server: the iPad stops
+	// recording only when told, which takes up to appium.HardStopVideoLimit,
+	// and its session is deleted after that. The execution waits for both
+	// until appium.HardStopDeleteLimit.
+	iPadRunSupervisionHardGrace = 5 * time.Second
 	// maxAdoptionGrace bounds how long an orphaned run may keep generating load
 	// with no controller. It is the hard ceiling on unsupervised load for a
 	// continue-policy run; operators can only lower it.
@@ -46,11 +52,12 @@ const (
 )
 
 const (
-	// RunSupervisionHardGrace is how long a generator waits for a run it
+	// RunSupervisionHardGrace is the longest a generator waits for a run it
 	// stops on its own to exit after hard cancellation before it requests a
-	// safety exit. Controllers wait for at least this
+	// safety exit: that of a run that records an iPad's screen
+	// (waitAfterHardStop). Controllers wait for at least this
 	// (runSupervisionHardStopContract).
-	RunSupervisionHardGrace = defaultRunSupervisionHardGrace
+	RunSupervisionHardGrace = iPadRunSupervisionHardGrace
 	// SafetyExitDelay is how long the generator process takes to exit once a
 	// safety exit is requested (the generator binary's watchdog). Controllers
 	// wait for at least this (runSupervisionSafetyExitContract).
@@ -815,9 +822,7 @@ func (s *Service) startDetachedRunDrain(stop detachedFencedTest, graceful bool) 
 			signalDetachedRunHard(stop)
 		}
 
-		hardCtx, hardCancel := context.WithTimeout(context.Background(), s.runSupervisionHardGrace)
-		hardErr := waitForGeneratorExecutions(hardCtx, stop.executions)
-		hardCancel()
+		hardErr := s.waitAfterHardStop(stop.executions)
 		if hardErr == nil {
 			result <- s.finishDetachedFencedTest(context.Background(), stop)
 			return
@@ -859,6 +864,28 @@ func (s *Service) startDetachedRunDrain(stop detachedFencedTest, graceful bool) 
 		result <- fmt.Errorf("%s: %w", reason, hardErr)
 	}()
 	return result
+}
+
+// waitAfterHardStop waits for the executions of a run that was stopped hard.
+// Those that record an iPad's screen get runSupervisionIPadGrace, every
+// other one runSupervisionHardGrace, both counted from now.
+func (s *Service) waitAfterHardStop(executions []*groupExecution) error {
+	var iPads, others []*groupExecution
+	for _, execution := range executions {
+		if execution != nil && execution.engine != nil && execution.engine.RecordsOwnIPad() {
+			iPads = append(iPads, execution)
+		} else {
+			others = append(others, execution)
+		}
+	}
+	iPadCtx, cancelIPads := context.WithTimeout(context.Background(), max(s.runSupervisionIPadGrace, s.runSupervisionHardGrace))
+	defer cancelIPads()
+	ctx, cancel := context.WithTimeout(iPadCtx, s.runSupervisionHardGrace)
+	defer cancel()
+	if err := waitForGeneratorExecutions(ctx, others); err != nil {
+		return err
+	}
+	return waitForGeneratorExecutions(iPadCtx, iPads)
 }
 
 func outstandingGeneratorExecutions(executions []*groupExecution) int {

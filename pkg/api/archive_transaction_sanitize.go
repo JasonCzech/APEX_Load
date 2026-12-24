@@ -126,7 +126,7 @@ func sanitizeArchivedTransaction(item *TransactionEvent) {
 		item.TraceLinks[i].SpanID = scrub.ValueLabel(item.TraceLinks[i].SpanID, policy)
 	}
 	item.TraceSource = scrub.ValueLabel(item.TraceSource, policy)
-	if len(item.PropertyDimensions) > 4 {
+	if promotedPropertyDimensionCount(item.PropertyDimensions) > 4 {
 		item.PropertyDimensions = nil
 	}
 	for key, value := range item.PropertyDimensions {
@@ -552,4 +552,18 @@ func sanitizeArchivedSnapshot(snapshot *protocol.ErrorSnapshot, policy scrub.Pol
 	out.NetworkEntries = sanitizeArchivedNetworkEntries(out.NetworkEntries, policy)
 	out.DOMSummary = sanitizeArchivedDOMSummary(out.DOMSummary, policy)
 	return &out
+}
+
+// promotedPropertyDimensionCount counts a row's dimensions from promoted
+// extractions (at most four): the engine's own tags (a browser iteration's
+// cold or warm, a device transition, a device app launch) come on top of
+// them.
+func promotedPropertyDimensionCount(dimensions map[string]string) int {
+	count := len(dimensions)
+	for _, owned := range []string{protocol.BrowserIterationDimension, protocol.DeviceTransitionDimension, protocol.DeviceLaunchDimension} {
+		if _, ok := dimensions[owned]; ok {
+			count--
+		}
+	}
+	return count
 }

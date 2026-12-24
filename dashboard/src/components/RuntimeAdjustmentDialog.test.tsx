@@ -72,6 +72,27 @@ describe('RuntimeAdjustmentDialog', () => {
     expect((document.querySelector('[aria-label="Observer target VUsers"]') as HTMLInputElement).value).toBe('2')
   })
 
+  it('changes only the duration of a group with a device list', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ test_id: 'run-1', decision: 'allowed', revision: 'rev-1', conflicts: [], groups: [], impact: { scenario_duration: '10m0s', peak_vusers: 14, recommended_generators: 1 } }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    const phones = { name: 'Phones', script_id: 's3', script_name: 'Phones', protocol: 'appium', role: 'load' as const, vusers: 8, device_count: 8 }
+    await act(async () => root.render(<RuntimeAdjustmentDialog test={{ ...testRun, groups: [testRun.groups![0], phones] }} onClose={() => {}} onApplied={() => {}} />))
+    expect((document.querySelector('[aria-label="Phones target VUsers"]') as HTMLInputElement).disabled).toBe(true)
+    expect(document.body.textContent).toContain('Runs one VUser per listed device')
+    await click('Stage load')
+    expect((document.querySelector('[aria-label="Buyers target VUsers"]') as HTMLInputElement).value).toBe('11')
+    expect((document.querySelector('[aria-label="Phones target VUsers"]') as HTMLInputElement).value).toBe('8')
+    await click('Review changes')
+    const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body)) as { groups: unknown[] }
+    expect(body.groups).toEqual([
+      { name: 'Buyers', target_duration: '10m', target_vusers: 11 },
+      { name: 'Phones', target_duration: '10m' },
+    ])
+    expect(document.body.textContent).toContain('Shorten its duration to end it early.')
+    await act(async () => root.render(<RuntimeAdjustmentDialog key="pinned" test={{ ...testRun, stop_at: '2026-12-22T00:00:00Z', groups: [testRun.groups![0], phones] }} onClose={() => {}} onApplied={() => {}} />))
+    expect(document.body.textContent).toContain('Runs one VUser per listed device')
+    expect(document.body.textContent).not.toContain('Shorten its duration')
+  })
+
   it('rounds scenario-wide load changes deterministically', () => {
     const targets = proportionalVUserTargets([
       { name: 'Bravo', selected: true, vusers: 3 },

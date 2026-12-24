@@ -52,6 +52,7 @@ type JointIntervalRecord struct {
 	Other          bool                    `json:"other,omitempty"`
 	Count          int64                   `json:"count,omitempty"`
 	Errors         int64                   `json:"errors,omitempty"`
+	NotTimed       int64                   `json:"not_timed,omitempty"` // in Count, in none of the times
 	AvgMs          float64                 `json:"avg_ms,omitempty"`
 	P50Ms          float64                 `json:"p50_ms,omitempty"`
 	P90Ms          float64                 `json:"p90_ms,omitempty"`
@@ -110,7 +111,7 @@ func toParquetJointInterval(row JointIntervalRecord) parquetJointInterval {
 }
 
 func jointIntervalRow(base JointIntervalRecord, metric storage.NativeIntervalMetric) JointIntervalRecord {
-	base.Count, base.Errors, base.AvgMs = metric.Count, metric.Errors, metric.Avg
+	base.Count, base.Errors, base.NotTimed, base.AvgMs = metric.Count, metric.Errors, nativeNotTimed(metric), metric.Avg
 	base.P50Ms, base.P90Ms, base.P95Ms, base.P99Ms = metric.P50, metric.P90, metric.P95, metric.P99
 	base.DurationDigest = engine.CloneTDigestSnapshot(metric.DurationDigest)
 	base.DurationSketch = engine.CloneDurationSketchSnapshot(metric.DurationSketch)

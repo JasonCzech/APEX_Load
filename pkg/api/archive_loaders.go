@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -434,7 +436,69 @@ func loadArchiveIntervalSummariesContext(ctx context.Context, record *storage.Ru
 		return nil, 0, err
 	}
 	defer file.Close()
-	return readJSONLPageFrom[IntervalSummaryRecord](ctx, file, page, nil)
+	items, total, err := readJSONLPageFrom[IntervalSummaryRecord](ctx, file, page, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	return stripUnjudgedBuiltinSLAFromSummariesWithManifest(manifest, items), total, nil
+}
+
+// archiveSLAOnlyUnjudgedBuiltin reports a run whose only response-time SLA
+// is the Appium built-in and which it judged nothing for (no per-step
+// transitions): its windows carry 0/0 SLA counts from the live judges, which
+// the API reports as no SLA, as the verdict does.
+func archiveSLAOnlyUnjudgedBuiltin(manifest *RunArchiveManifest) bool {
+	if manifest == nil || manifestHasTransactionResponseTimeSLACriteria(manifest) {
+		return false
+	}
+	for _, policy := range effectiveTransactionResponseTimeSLAPolicies(manifest) {
+		if policy.TransitionsOnly {
+			return true
+		}
+	}
+	return false
+}
+
+// archiveHasSLAResultFor reports whether the archive's per-transaction SLA
+// pass gave group (and, when set, action) a result row: whether a target
+// judged a sample of it, passed, missed or failed.
+func archiveHasSLAResultFor(manifest *RunArchiveManifest, group, action string) bool {
+	if manifest == nil {
+		return false
+	}
+	action = strings.ToLower(dsl.NormalizeTransactionSLAMetricName(action))
+	for _, row := range manifest.TransactionResponseTimeSLAResults {
+		if row.ThresholdMs <= 0 || row.TotalCount <= 0 || strings.TrimSpace(row.Group) != group {
+			continue
+		}
+		if action == "" || strings.ToLower(dsl.NormalizeTransactionSLAMetricName(row.Transaction)) == action {
+			return true
+		}
+	}
+	return false
+}
+
+func stripUnjudgedBuiltinSLAFromSummaries(record *storage.RunArchiveRecord, summaries []IntervalSummaryRecord) []IntervalSummaryRecord {
+	if len(summaries) == 0 {
+		return summaries
+	}
+	manifest, err := loadRunArchiveManifestFromRecord(record)
+	if err != nil {
+		return summaries
+	}
+	return stripUnjudgedBuiltinSLAFromSummariesWithManifest(manifest, summaries)
+}
+
+func stripUnjudgedBuiltinSLAFromSummariesWithManifest(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) []IntervalSummaryRecord {
+	if len(summaries) == 0 || !archiveSLAOnlyUnjudgedBuiltin(manifest) {
+		return summaries
+	}
+	for index := range summaries {
+		summaries[index].SLAEligible = nil
+		summaries[index].SLAMissed = nil
+		clearIntervalTransactionSLACounts(summaries[index].Transactions)
+	}
+	return summaries
 }
 
 func loadArchiveIntervalSummariesForAction(record *storage.RunArchiveRecord, action string) ([]IntervalSummaryRecord, error) {
@@ -452,7 +516,7 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		return nil, err
 	}
 	if (action == "" && !groupFilter.Explicit) || len(summaries) == 0 {
-		return summaries, nil
+		return stripUnjudgedBuiltinSLAFromSummaries(record, summaries), nil
 	}
 	var configuredGroups []TestGroup
 	var manifest *RunArchiveManifest
@@ -464,6 +528,10 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 	groupSet := selectedGroupNameSet(groupFilter.Names)
 	selectedHasSLA := false
 	selectedActionHasSLA := false
+	// The Appium built-in has a target for every transition, not
+	// necessarily a judged sample: a group (or an action) judged only by it
+	// counts as having an SLA when the archive pass gave it a result row.
+	policies := effectiveTransactionResponseTimeSLAPolicies(manifest)
 	for group, judge := range slaJudges {
 		if !judge.HasActiveTarget() {
 			continue
@@ -473,8 +541,16 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 				continue
 			}
 		}
+		policy := policies[group]
+		if policy.TransitionsOnly && !policy.HasCriterionBeforeJudging() && !archiveHasSLAResultFor(manifest, group, "") {
+			continue
+		}
 		selectedHasSLA = true
-		if action == "" || judge.HasTargetFor(action) {
+		if action == "" {
+			selectedActionHasSLA = true
+			break
+		}
+		if judge.HasTargetFor(action) && (!judge.TargetForIsTransitionsOnly(action) || archiveHasSLAResultFor(manifest, group, action)) {
 			selectedActionHasSLA = true
 			break
 		}
@@ -509,9 +585,13 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		if !tx.Success {
 			metric.errors++
 		}
-		metric.totalDurationMs += tx.DurationMs
+		if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+			metric.notTimed++
+		} else {
+			metric.totalDurationMs += tx.DurationMs
+		}
 		if tx.BusinessTransaction {
-			if judge := slaJudges[strings.TrimSpace(tx.Group)]; judge != nil && judge.HasTargetFor(tx.ActionName) {
+			if judge := slaJudges[strings.TrimSpace(tx.Group)]; judge != nil && judge.HasTargetForSample(tx.ActionName, tx.PropertyDimensions) {
 				metric.slaActive = true
 				decision := judge.JudgeSample(tx.BusinessTransaction, tx.ActionName, tx.Success, tx.DurationMs, tx.PropertyDimensions)
 				switch decision.Judgement {
@@ -539,10 +619,13 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		}
 		return true
 	}
+	// firstJudgedBucket is the first window holding a judged sample (met,
+	// missed or an excluded error) of the selection, in this series' own
+	// bucketing (by transaction start).
+	firstJudgedBucket := -1
 	addSummaryEvidence := func(buckets []archiveActionSummaryBucket, quantiles []*archiveQuantileAccumulator, index int, tx *TransactionEvent) {
 		bucket := &buckets[index]
 		bucket.transactions++
-		bucket.totalDurationMs += tx.DurationMs
 		if !tx.Success {
 			bucket.errors++
 		}
@@ -556,11 +639,25 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 					bucket.slaEligible++
 					bucket.slaMissed++
 				}
+				switch decision.Judgement {
+				case dsl.TransactionSLAMet, dsl.TransactionSLAMissed, dsl.TransactionSLAExcludedError:
+					if firstJudgedBucket < 0 || index < firstJudgedBucket {
+						firstJudgedBucket = index
+					}
+				}
 			}
 		}
 		if quantiles[index] == nil {
 			quantiles[index] = &archiveQuantileAccumulator{}
 		}
+		if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+			bucket.notTimed++
+			if !tx.Success {
+				bucket.notTimedErrors++
+			}
+			return
+		}
+		bucket.totalDurationMs += tx.DurationMs
 		quantiles[index].Add(tx.DurationMs)
 	}
 	if err := forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
@@ -602,6 +699,46 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		transactionSeriesBuckets = businessTransactionSeriesBuckets
 	}
 
+	// A selection whose targets are all the Appium built-in's has an SLA
+	// from its first judged sample on: the engine's snapshots (and so a
+	// local archive's summaries) carry no fleet SLA before it, which is not
+	// a missing count, and a live group filter shows none before the
+	// selection's own first judged sample. Those leading windows report no
+	// SLA here. The cut is the first window that holds a judged sample in
+	// this series' own bucketing (by start, while live counts a sample in
+	// the window it completes), so it never drops one and the windows still
+	// sum to the verdict.
+	selectionAwaitsJudging := false
+	for group, judge := range slaJudges {
+		if !judge.HasActiveTarget() {
+			continue
+		}
+		if groupFilter.Explicit {
+			if _, ok := groupSet[group]; !ok {
+				continue
+			}
+		}
+		criterion := judge.HasCriterionBeforeJudging()
+		if action != "" {
+			if !judge.HasTargetFor(action) {
+				continue
+			}
+			criterion = !judge.TargetForIsTransitionsOnly(action)
+		}
+		if criterion {
+			selectionAwaitsJudging = false
+			break
+		}
+		selectionAwaitsJudging = true
+	}
+	noSLABefore := 0
+	if selectionAwaitsJudging {
+		noSLABefore = firstJudgedBucket
+		if noSLABefore < 0 {
+			noSLABefore = len(summaries)
+		}
+	}
+
 	archiveHasAnySLA := false
 	archiveHasLegacyMissing := false
 	var prevSummaryAttempts int64
@@ -620,7 +757,7 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 			break
 		}
 		for g := range s.Groups {
-			if slaJudges[strings.TrimSpace(g)].HasActiveTarget() {
+			if slaJudges[strings.TrimSpace(g)].HasCriterionBeforeJudging() {
 				archiveHasLegacyMissing = true
 				break
 			}
@@ -630,6 +767,9 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		}
 	}
 	archiveSLAAuthoritative := archiveHasAnySLA && !archiveHasLegacyMissing && selectedHasSLA && (action == "" || selectedActionHasSLA)
+	if archiveSLAAuthoritative && archiveSLAOnlyUnjudgedBuiltin(manifest) {
+		archiveSLAAuthoritative = false
+	}
 
 	filtered := make([]IntervalSummaryRecord, 0, len(summaries))
 	var cumulativeTx int64
@@ -659,7 +799,7 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		}
 		windowSeconds := archiveSummaryBucketSeconds(summaries, index)
 		record.Transactions = intervalTransactionsFromAccumulators(transactionSeriesBuckets[index], windowSeconds)
-		if archiveSLAAuthoritative {
+		if archiveSLAAuthoritative && index >= noSLABefore {
 			eligible, missed := bucket.slaEligible, bucket.slaMissed
 			record.SLAEligible = &eligible
 			record.SLAMissed = &missed
@@ -670,14 +810,17 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		}
 		if bucket.transactions > 0 {
 			record.TPS = float64(bucket.transactions) / windowSeconds
-			record.AvgResponseMs = bucket.totalDurationMs / float64(bucket.transactions)
+			record.NotTimed, record.NotTimedErrors = bucket.notTimed, bucket.notTimedErrors
+			if timed := engine.TimedCount(bucket.transactions, bucket.notTimed); timed > 0 {
+				record.AvgResponseMs = bucket.totalDurationMs / float64(timed)
+			}
 			record.ErrorPct = float64(bucket.errors) / float64(bucket.transactions) * 100
 			quantiles := durationQuantiles[index]
 			record.P50Ms = quantiles.Quantile(0.50)
 			record.P90Ms = quantiles.Quantile(0.90)
 			record.P95Ms = quantiles.Quantile(0.95)
 			record.P99Ms = quantiles.Quantile(0.99)
-			record.PercentileQuality = archivePercentileQualityRecomputed
+			record.PercentileQuality = notTimedQuality(archivePercentileQualityRecomputed, bucket.transactions, bucket.notTimed)
 		}
 		// The whole-test throughput target does not apply to a filtered subset;
 		// derive it from the selected groups' own targets and recompute the gap
@@ -1639,7 +1782,11 @@ func loadArchiveIntervalSummariesDownsampledContext(ctx context.Context, record 
 		return nil, 0, err
 	}
 	defer file.Close()
-	return readIntervalSummariesDownsampledFrom(ctx, file, int(manifest.IntervalSummaryCount), limit)
+	items, total, err := readIntervalSummariesDownsampledFrom(ctx, file, int(manifest.IntervalSummaryCount), limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	return stripUnjudgedBuiltinSLAFromSummariesWithManifest(manifest, items), total, nil
 }
 
 func loadArchiveIntervalSummariesForFiltersDownsampled(record *storage.RunArchiveRecord, limit int, action string, groupFilter groupFilterQuery) ([]IntervalSummaryRecord, int, error) {

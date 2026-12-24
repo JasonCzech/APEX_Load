@@ -44,7 +44,7 @@ func validateJointEvidenceCategories(projection *engine.JointProjection, groups 
 	}
 	for _, dimension := range projection.Dimensions {
 		name, ok := engine.JointPropertyCategory(dimension)
-		if !ok || name == protocol.BrowserIterationDimension || jointEvidenceCategoryPromoted(groups, name) {
+		if !ok || name == protocol.BrowserIterationDimension || name == protocol.DeviceTransitionDimension || name == protocol.DeviceLaunchDimension || jointEvidenceCategoryPromoted(groups, name) {
 			continue
 		}
 		return fmt.Errorf("joint_evidence: property category %q is not promoted by any of the run's scripts (results.property_analytics)", name)
@@ -118,7 +118,7 @@ const (
 )
 
 func nativeJointMetric(m *TxMetrics) storage.NativeIntervalMetric {
-	return storage.NativeIntervalMetric{DurationDigest: engine.CloneTDigestSnapshot(m.DurationDigest), DurationSketch: engine.CloneDurationSketchSnapshot(m.DurationSketch), Count: m.Count, Errors: m.Errors, Avg: m.AvgMs, P50: m.P50Ms, P90: m.P90Ms, P95: m.P95Ms, P99: m.P99Ms}
+	return storage.NativeIntervalMetric{DurationDigest: engine.CloneTDigestSnapshot(m.DurationDigest), DurationSketch: nativeDurationSketch(m), Count: m.Count, Errors: m.Errors, Avg: m.AvgMs, P50: m.P50Ms, P90: m.P90Ms, P95: m.P95Ms, P99: m.P99Ms}
 }
 
 // setNativeJointEvidence records a source's joint evidence on interval

@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+
+import type { ScriptConfig } from '../types/scripts'
+import type { TrafficProfile } from '../types/trafficProfiles'
+import { deviceCountText, deviceGroupsProblem, resolveDeviceGroup } from './deviceGroupModel'
+
+const listed = { base_url: '', appium: { devices: [{ name: 'Pixel 8' }, { name: 'Pixel 7' }, { name: 'Galaxy S24' }] } } as ScriptConfig
+const plain = { base_url: '', appium: {} } as ScriptConfig
+const stages = [{ type: 'hold', duration: '1m', target_vusers: 2 }]
+
+describe('resolveDeviceGroup', () => {
+  it('sizes a group by its list and makes one without a role an observer', () => {
+    expect(resolveDeviceGroup({ vusers: 10 }, { protocol: 'appium', script: listed, shaped: false })).toEqual({ role: 'observer', vusers: 3, deviceCount: 3 })
+    expect(resolveDeviceGroup({ role: 'load' as const, vusers: 10 }, { protocol: 'appium', script: listed, shaped: false })).toEqual({ role: 'load', vusers: 3, deviceCount: 3 })
+    expect(deviceCountText(3)).toBe('3 devices, 3 VUsers')
+    expect(deviceCountText(1)).toBe('1 device, 1 VUser')
+  })
+
+  it('returns every other group as the same object', () => {
+    for (const [protocol, script] of [['appium', plain], ['http', listed], ['browser', listed], [undefined, undefined], ['appium', undefined]] as const) {
+      const group = { role: 'observer' as const, vusers: 2, stages }
+      expect(resolveDeviceGroup(group, { protocol, script, shaped: true })).toBe(group)
+    }
+  })
+
+  it('takes the whole list of the highest layer that has one, and none for an explicit empty one', () => {
+    const row = (devices: unknown[]) => ({ override_fields: ['appium.devices'], appium: { devices } }) as never
+    const size = (layers: { group?: never; scenario?: never }) => resolveDeviceGroup<{ vusers: number; deviceCount?: number }>({ vusers: 2 }, { protocol: 'appium', script: listed, shaped: false, ...layers }).deviceCount
+    expect(size({ scenario: row([{ name: 'A' }, { name: 'B' }]) })).toBe(2)
+    expect(size({ scenario: row([{ name: 'A' }, { name: 'B' }]), group: row([{ udid: '[REDACTED:a1b2c3]' }]) })).toBe(1)
+    expect(size({ group: row([]) })).toBeUndefined()
+  })
+
+  it('drops a load shape\'s stages from an observer, and no one else\'s', () => {
+    const resolve = (role: 'load' | 'observer', shaped: boolean) => resolveDeviceGroup({ role, vusers: 2, stages }, { protocol: 'appium', script: listed, shaped }).stages
+    expect(resolve('observer', true)).toEqual([])
+    expect(resolve('observer', false)).toBe(stages)
+    expect(resolve('load', true)).toBe(stages)
+  })
+
+  it('keeps the count a run reported until the script says otherwise', () => {
+    const group = { role: 'observer' as const, vusers: 0, deviceCount: 4 }
+    expect(resolveDeviceGroup(group, { protocol: 'appium', shaped: false })).toEqual({ role: 'observer', vusers: 4, deviceCount: 4 })
+    expect(resolveDeviceGroup(group, { protocol: 'appium', script: plain, shaped: false })).toEqual({ role: 'observer', vusers: 0 })
+    expect(resolveDeviceGroup(group, { protocol: 'http', shaped: false })).toEqual({ role: 'observer', vusers: 0 })
+  })
+
+  it('does not take a reported count for the script\'s once the override row it came from is gone', () => {
+    const group = { role: 'observer' as const, vusers: 2, deviceCount: 2, deviceCountFromOverride: true }
+    const row = { override_fields: ['appium.devices'], appium: { devices: [{ name: 'A' }, { name: 'B' }] } } as never
+    expect(resolveDeviceGroup(group, { protocol: 'appium', group: row, shaped: false }).deviceCount).toBe(2)
+    expect(resolveDeviceGroup(group, { protocol: 'appium', scenario: row, shaped: false }).deviceCount).toBe(2)
+    expect(resolveDeviceGroup(group, { protocol: 'appium', shaped: false })).toEqual({ role: 'observer', vusers: 2, deviceCountFromOverride: true, deviceCountUnknown: true })
+  })
+})
+
+describe('deviceGroupsProblem', () => {
+  const phones = { name: 'Phones', role: 'observer' as const, vusers: 3, deviceCount: 3 }
+  const buyers = { name: 'Buyers', vusers: 50, stages, initialization: 'at_once' }
+  const profile = (group: string, target: 'tps' | 'vusers' = 'vusers') => ({ runtime_target: target, mappings: [{ group_name: group, points: [] }] }) as unknown as TrafficProfile
+
+  it('says nothing for a device observer beside a load group', () => {
+    expect(deviceGroupsProblem([buyers, phones], { scenarioMode: 'goal_oriented', targetTps: 20, trafficProfile: undefined })).toBe('')
+    expect(deviceGroupsProblem([buyers, phones], { trafficProfile: profile('Buyers') })).toBe('')
+    expect(deviceGroupsProblem([buyers], { shapeId: 'csv-driven', trafficProfile: profile('Buyers') })).toBe('')
+  })
+
+  it('refuses what would resize the group', () => {
+    expect(deviceGroupsProblem([phones, buyers], { shapeId: 'csv-driven' })).toContain('CSV-driven')
+    expect(deviceGroupsProblem([phones, buyers], { trafficProfile: profile(' phones ') })).toContain('traffic profile cannot drive')
+    expect(deviceGroupsProblem([{ ...phones, stages }], {})).toContain('Remove its stages.')
+    // An unnamed group is mapped by the name its run gives it.
+    const unnamed = { ...phones, name: '', scriptName: 'iPad Search' }
+    expect(deviceGroupsProblem([unnamed], { trafficProfile: profile('iPad Search') })).toContain('iPad Search: a traffic profile cannot drive')
+    expect(deviceGroupsProblem([unnamed, buyers], { trafficProfile: profile('iPad Search (#1)') })).toContain('traffic profile cannot drive')
+    expect(deviceGroupsProblem([unnamed, buyers], { trafficProfile: profile('iPad Search') })).toBe('')
+    expect(deviceGroupsProblem([{ ...phones, role: 'load', stages }], { shaped: true })).toContain('Make it an observer')
+    expect(deviceGroupsProblem([{ ...phones, initialization: 'at_once' }], {})).toContain('Initialize it per VUser')
+  })
+
+  it('refuses a capacity sweep that names a device group, or that has no other group', () => {
+    const sweep = (group?: string) => ({ capacitySweep: { ...(group === undefined ? {} : { group }), levels: [2, 4], measure_duration: '1m' } })
+    const plain = { name: 'Buyers', vusers: 50 }
+    const lab = { ...phones, name: 'Lab phones' }
+    expect(deviceGroupsProblem([plain, lab], sweep('  lab   PHONES '))).toContain('Lab phones: a capacity sweep cannot change')
+    // An unnamed group is swept by the name its run gives it.
+    expect(deviceGroupsProblem([{ ...phones, name: '', scriptName: 'iPad Search' }], sweep('iPad Search'))).toContain('iPad Search: a capacity sweep cannot change')
+    expect(deviceGroupsProblem([phones, lab], sweep())).toMatch(/^A capacity sweep needs .*every group here has a device list/)
+    expect(deviceGroupsProblem([phones], sweep('Buyers'))).toContain('A capacity sweep needs')
+    // An observer beside a load group is held out of an unnamed sweep.
+    for (const group of [undefined, '', 'Buyers']) expect(deviceGroupsProblem([plain, lab], sweep(group))).toBe('')
+    expect(deviceGroupsProblem([plain], sweep('Buyers'))).toBe('')
+  })
+
+  it('refuses a target TPS only for a load-role device group, or when every group has a list', () => {
+    const goal = { scenarioMode: 'goal_oriented', targetTps: 20 }
+    expect(deviceGroupsProblem([buyers, { ...phones, role: 'load' }], goal)).toContain('Phones: a target TPS')
+    expect(deviceGroupsProblem([buyers, { ...phones, role: 'load' }], { scenarioMode: 'goal_oriented' })).toBe('')
+    expect(deviceGroupsProblem([buyers, { ...phones, role: 'load' }], { scenarioMode: 'vuser_driven', targetTps: 20 })).toBe('')
+    expect(deviceGroupsProblem([phones], goal)).toContain('every group here has a device list')
+    expect(deviceGroupsProblem([phones], { ...goal, trafficProfile: profile('Buyers', 'tps') })).toBe('')
+  })
+})

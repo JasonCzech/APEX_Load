@@ -1,6 +1,7 @@
 import { isWailsLocation } from "../desktop/desktopBridge";
 import { readStoredString, writeStoredString } from "../utils/browserStorage";
 import { reportClientError } from "../utils/clientErrorReporting";
+import { parseServerJSON } from "../utils/responseTime";
 
 const DEFAULT_LOCAL_API_ORIGIN = "http://127.0.0.1:8080";
 export const DEV_VIEW_STORAGE_KEY = "apexload.devViewMode";
@@ -348,7 +349,7 @@ async function parseJsonResponse(res: Response, maxBytes?: number): Promise<unkn
     return undefined;
   }
   if (contentType.includes("application/json")) {
-    return JSON.parse(text) as unknown;
+    return parseServerJSON(text);
   }
   const snippet = text.trim().slice(0, 180);
   const isHTML =
@@ -383,6 +384,9 @@ export class ApiError extends Error {
   ref?: string;
   requestId?: string;
   payload?: unknown;
+  // retryAfterSeconds is the response's Retry-After, when it gave a number
+  // of seconds.
+  retryAfterSeconds?: number;
 
   constructor(
     message: string,
@@ -727,7 +731,12 @@ async function requestEnvelopeFromOrigin<T>(
       if (matchedRecorded) {
         matchedRecorded.message = (message || `HTTP ${res.status}`).slice(0, 300);
       }
-      throw new ApiError(message, res.status, body, reqId);
+      const failure = new ApiError(message, res.status, body, reqId);
+      const retryAfter = Number(res.headers.get("Retry-After") ?? "");
+      if (res.headers.get("Retry-After") && Number.isFinite(retryAfter) && retryAfter >= 0) {
+        failure.retryAfterSeconds = retryAfter;
+      }
+      throw failure;
     }
     return { body: (await parseJsonResponse(res, maxResponseBytes)) as T, headers: new Headers(res.headers), status: res.status };
   })();

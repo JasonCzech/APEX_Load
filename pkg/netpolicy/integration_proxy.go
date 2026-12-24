@@ -416,6 +416,29 @@ func isMetadataHostname(host string) bool {
 	}
 }
 
+// LiteralAddr is the address host names, when it is written as one: also in
+// the inet_aton forms (2130706433, 0x7f000001, 127.1) a proxy may accept.
+func LiteralAddr(host string) (netip.Addr, bool) {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr, true
+	}
+	return parseLegacyIPv4(host)
+}
+
+// IsLocalHostname reports a name of this host or of a cloud's metadata
+// service, for a request whose name a proxy resolves.
+func IsLocalHostname(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || isMetadataHostname(host)
+}
+
+// IsPublicInternetAddr is IsPublicAddr without the platform addresses a
+// cloud serves its hosts at public-looking addresses.
+func IsPublicInternetAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return IsPublicAddr(addr) && addr != azureWireServerAddr
+}
+
 // parseLegacyIPv4 parses inet_aton-style numeric IPv4 literals (1 to 4 parts in
 // decimal, octal, or hex) that netip.ParseAddr rejects but some HTTP proxies
 // still accept (for example 2852039166, 0xa9fea9fe, 0251.0376.0251.0376, 127.1).

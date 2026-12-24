@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
@@ -1353,6 +1354,7 @@ type timeAnatomyName struct {
 	instances   int64
 	failed      int64
 	interrupted int64
+	notTimed    int64
 	joinedAll   int64
 	partial     int64
 	// Decomposition sums over joined, non-interrupted instances.
@@ -1526,6 +1528,13 @@ func (a *archiveTimeAnatomyAccumulator) mergeRequest(tx *TransactionEvent, ordin
 		// An async-conversation response, a background request or an
 		// unstamped dispatch request is never part of a transaction (the
 		// live rollup's rule).
+		a.coverage.RequestsOutsideTransactions++
+		return
+	}
+	if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+		// A step that was not timed has no request time. The transaction
+		// around it is not timed either; in an iteration's own transaction it
+		// is time outside requests.
 		a.coverage.RequestsOutsideTransactions++
 		return
 	}
@@ -2019,6 +2028,11 @@ func (a *archiveTimeAnatomyAccumulator) mergeInstance(tx *TransactionEvent, ordi
 		name.interrupted++
 		return
 	}
+	if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+		// Its time is not a screen's, so there is nothing to break down.
+		name.notTimed++
+		return
+	}
 	duration := timeAnatomyPos(tx.DurationMs)
 	instance := timeAnatomyInstance{
 		priority:     timeAnatomyPriority(ordinal),
@@ -2321,14 +2335,17 @@ func (a *archiveTimeAnatomyAccumulator) finalize(named map[string]*archivePopula
 }
 
 // timeAnatomyDurationStat copies the report's per-transaction duration: the
-// same numbers as the transaction's SLA row.
+// same numbers as the transaction's SLA row, over the samples it was timed on.
 func timeAnatomyDurationStat(acc *archivePopulationAccumulator) RunArchivePhaseStat {
 	if acc == nil || acc.stats.Transactions == 0 {
 		return RunArchivePhaseStat{}
 	}
+	if acc.stats.timed() == 0 {
+		return RunArchivePhaseStat{PercentileQuality: archivePercentileQualityUnavailable}
+	}
 	return RunArchivePhaseStat{
-		Samples:           acc.stats.Transactions,
-		AvgMs:             acc.total / float64(acc.stats.Transactions),
+		Samples:           acc.stats.timed(),
+		AvgMs:             acc.total / float64(acc.stats.timed()),
 		P50Ms:             acc.digest.Quantile(.50),
 		P90Ms:             acc.digest.Quantile(.90),
 		P95Ms:             acc.digest.Quantile(.95),
@@ -2481,7 +2498,7 @@ func (b *timeAnatomyBandSums) cellMeans(cell int) [4]float64 {
 func (n *timeAnatomyName) tail(durations *archivePopulationAccumulator) *RunArchiveTailAttribution {
 	tail := &RunArchiveTailAttribution{
 		BandEstimate:     "exact",
-		Instances:        n.instances - n.interrupted,
+		Instances:        n.instances - n.interrupted - n.notTimed,
 		SampledInstances: int64(len(n.sample)),
 	}
 	if n.sampled {
