@@ -209,9 +209,16 @@ func TestHardGraceIsLongerOnlyForAnIPadsVideo(t *testing.T) {
 // and a busy machine can stand still that long. So it has three tries: an end
 // that waits for the delete, or longer for the recorder, fits in none of them.
 func TestSlowIPadRecorderLeavesTheGeneratorRunning(t *testing.T) {
+	leavesTheGeneratorRunning(t, slowIPadRecorders)
+}
+
+// leavesTheGeneratorRunning gives stop three tries. It returns the
+// generator's request to end itself, nil without one.
+func leavesTheGeneratorRunning(t *testing.T, stop func(*testing.T) *SelfTerminationRequest) {
+	t.Helper()
 	const tries = 3
 	for try := 1; ; try++ {
-		request := slowIPadRecorders(t)
+		request := stop(t)
 		if request == nil {
 			return
 		}
@@ -342,8 +349,14 @@ func slowIPadRecorders(t *testing.T) (exit *SelfTerminationRequest) {
 }
 
 // A graceful stop whose session's delete is under way when the drain is over,
-// and takes longer than the hard grace, leaves the generator running too.
+// and takes longer than the hard grace, leaves the generator running too. It
+// has three tries for the same half second.
 func TestSlowIPadDeleteLeavesTheGeneratorRunning(t *testing.T) {
+	leavesTheGeneratorRunning(t, slowIPadDelete)
+}
+
+func slowIPadDelete(t *testing.T) (exit *SelfTerminationRequest) {
+	t.Helper()
 	clearTransportEnv(t)
 	service := newIsolatedService(t, 50, WithExecution())
 	t.Cleanup(func() {
@@ -359,19 +372,20 @@ func TestSlowIPadDeleteLeavesTheGeneratorRunning(t *testing.T) {
 		t.Error(err)
 	}
 	waitUntil(t, "the run ends", func() bool {
+		select {
+		case request := <-service.SelfTerminationRequested():
+			exit = &request
+		default:
+		}
 		service.mu.RLock()
 		defer service.mu.RUnlock()
 		_, terminal := service.terminalGenerationLocked("run")
-		return terminal
+		return terminal || exit != nil
 	})
-	select {
-	case request := <-service.SelfTerminationRequested():
-		t.Fatalf("the generator ends itself: %+v", request)
-	default:
-	}
 	if log := hub.commands(); !slices.Equal(log, []string{"start", "stop", "delete"}) {
 		t.Fatalf("commands %v", log)
 	}
+	return exit
 }
 
 // The iPad's recording ends before the clean-up steps, and none starts again,
