@@ -435,7 +435,16 @@ export function rcaEvidenceLabel(ref: RcaEvidenceRef): string {
 // rcaEvidenceLink is the provider's page about an event, when it is a web
 // address.
 export function rcaEvidenceLink(ref: RcaEvidenceRef): string | undefined {
-  return ref.link && /^https?:\/\//i.test(ref.link) ? ref.link : undefined
+  return rcaWebLink(ref.link)
+}
+
+export function rcaWebLink(url: string | undefined): string | undefined {
+  return url && /^https?:\/\//i.test(url) ? url : undefined
+}
+
+// rcaStepTexts are a hypothesis's next steps where no link can be followed.
+export function rcaStepTexts(told: ReportRootCauseHypothesis | undefined): string[] {
+  return (told?.next_steps || []).filter(step => step.kind !== 'link').map(step => step.text)
 }
 
 // rcaLimitationLabel names a limitation code for people.

@@ -920,6 +920,7 @@ func (s *Server) currentRCAAnalysisResponse(ctx context.Context, analysis *stora
 		if out.ArchiveChanged {
 			out.View.Notes = append(out.View.Notes, rcaArchiveChangedNote)
 		}
+		s.attachRCANextStepLinks(analysis.TestID, &out)
 	}
 	s.attachRCAAnalysisTelemetry(ctx, analysis.TestID, &out)
 	return out

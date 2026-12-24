@@ -11,5 +11,6 @@ var ThreadExhaustion = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"pool_exhaustion", "garbage_collection"},
 	Falsification: "This is wrong if idle threads remained.",
+	Disproof:      disproveThreads,
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 }

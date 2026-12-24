@@ -1867,7 +1867,7 @@ export default function RunReportPage({
       return 'Added to the run timeline annotations.'
     },
     addNote: (hypothesis, assessment) => {
-      setNoteDraft(rcaHypothesisNoteDraft(hypothesis, assessment, hypothesisLink(hypothesis.id)))
+      setNoteDraft(rcaHypothesisNoteDraft(hypothesis, assessment, hypothesisLink(hypothesis.id), rcaToldHypothesis(rootCause.response, hypothesis.id)))
       setShowNotes(true)
     },
   } : undefined

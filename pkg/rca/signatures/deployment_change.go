@@ -10,6 +10,7 @@ var DeploymentChange = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"cold_start"},
 	Falsification: "This is wrong if the previous version shows the same symptom.",
+	DisproofNeeds: "only a run against the previous version can tell",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 	InWindow:      true,
 }

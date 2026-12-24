@@ -94,11 +94,12 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 				hypothesisRows = append(hypothesisRows, []string{runID, rc.Source, rc.AnalysisID, toInt(rc.Revision), toInt(int64(h.Rank)), h.Title, h.Confidence, h.Severity,
 					strings.Join(h.Explains, "; "), strings.Join(h.Chain, "; "), strings.Join(h.Contradicting, "; "), h.Falsification, strings.Join(h.Path, " > "),
 					reportOptionalUTC(h.Onset), h.onsetUncertaintyCell(), reportOptionalUTC(h.WindowEnd), strings.Join(h.Reasons, "; "),
-					h.ID, h.Detail, h.AddedTime, strings.Join(h.Relation, "; "), strings.Join(h.Competing, "; "), strings.Join(h.Limitations, "; "), strings.Join(h.Evidence, "; "), strings.Join(h.Impact, " ")})
+					h.ID, h.Detail, h.AddedTime, strings.Join(h.Relation, "; "), strings.Join(h.Competing, "; "), strings.Join(h.Limitations, "; "), strings.Join(h.Evidence, "; "), strings.Join(h.Impact, " "),
+					h.DisproofStatus, h.Disproof, strings.Join(h.nextStepTexts(), " "), h.Owner})
 			}
 		}
 		if err := writeCSV("root_cause_hypotheses.csv", []string{"run_id", "source", "analysis_id", "revision", "rank", "title", "confidence", "severity", "explains", "chain", "contradicting", "falsification", "path", "onset", "onset_uncertainty_ms", "window_end", "confidence_reasons",
-			"hypothesis_id", "detail", "added_time", "relation", "competing", "limitations", "evidence", "impact"}, hypothesisRows); err != nil {
+			"hypothesis_id", "detail", "added_time", "relation", "competing", "limitations", "evidence", "impact", "disproof_status", "disproof_check", "next_steps", "owner"}, hypothesisRows); err != nil {
 			_ = archive.Close()
 			return err
 		}

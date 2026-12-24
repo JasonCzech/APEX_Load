@@ -314,6 +314,18 @@ type BaselineRef struct {
 	Reasons []string `json:"reasons,omitempty"`
 }
 
+// FalsificationResult says whether what would disprove a hypothesis was
+// observed. Status is holds (it was not), fails (it was) or not_checked. Reason
+// names the evidence kinds in Kinds by their code and series by their ID.
+type FalsificationResult struct {
+	Status string   `json:"status"`
+	Reason string   `json:"reason"`
+	Kinds  []string `json:"kinds,omitempty"`
+	// References are the anomalies and states a check that holds rests on, or
+	// the series that stayed within their baselines for one that fails.
+	References []string `json:"references,omitempty"`
+}
+
 // Hypothesis is one ranked explanation of one or more symptoms.
 type Hypothesis struct {
 	ID        string `json:"id"`
@@ -338,7 +350,11 @@ type Hypothesis struct {
 	Contradicting []EvidenceRef `json:"contradicting"`
 	Competing     []string      `json:"competing"`
 	Falsification string        `json:"falsification"`
-	Limitations   []string      `json:"limitations"`
+	// FalsificationResult is what became of that check for ConfidenceSymptom;
+	// absent in analyses from before the engine made it. It changes neither
+	// Confidence nor Rank, which weigh the same evidence.
+	FalsificationResult *FalsificationResult `json:"falsification_result,omitempty"`
+	Limitations         []string             `json:"limitations"`
 	// Nodes are the graph nodes the supporting evidence measured.
 	Nodes []string `json:"nodes"`
 	// Path is how the run's graph leads from a symptom to its strongest

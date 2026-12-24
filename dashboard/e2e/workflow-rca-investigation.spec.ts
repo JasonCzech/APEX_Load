@@ -133,6 +133,10 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await expect(first.getByText('Minor impact', { exact: true })).toBeVisible()
   await expect(first.getByRole('list', { name: 'Impact' }).getByRole('listitem')).toHaveText(rcaTestImpact)
   await expect(first).toContainText('Would disprove it: CPU stays below saturation while latency rises')
+  // What became of that check, and what to do about it.
+  await expect(first).toContainText('Disproof check: not met. builtin:service.cpu.time')
+  await expect(first.getByRole('list', { name: 'Next steps' }).getByRole('listitem')).toHaveText(rcaTestReportView().hypotheses[0].next_steps!.map(step => step.text))
+  await expect(first.getByRole('link', { name: 'Open cart-service in Dynatrace.' })).toHaveAttribute('href', 'https://dt.example.test/ui/entity/SERVICE-1')
   await expect(first).toContainText('Contradicting evidence: None found.')
   await expect(panel.getByRole('listitem', { name: 'Hypothesis 2: Garbage collection' })).toContainText('jvm_gc_seconds_rate')
 

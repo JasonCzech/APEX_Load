@@ -191,6 +191,12 @@ describe('RootCausePanel', () => {
     expect([...cards[0].querySelectorAll('[aria-label="Impact"] li')].map(line => line.textContent)).toEqual(rcaTestImpact)
     expect(cards[0].textContent).toContain('builtin:service.cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency')
     expect(cards[0].textContent).toContain('Would disprove it: CPU stays below saturation while latency rises')
+    expect(cards[0].textContent).toContain('Disproof check: not met. builtin:service.cpu.time · Dynatrace changed as the cause would.')
+    expect([...cards[0].querySelectorAll('[aria-label="Next steps"] li')].map(step => [step.textContent, step.querySelector('a')?.getAttribute('href')])).toEqual(
+      rcaTestReportView().hypotheses[0].next_steps!.map(step => [step.text, step.url]))
+    expect(cards[0].textContent).toContain('Likely owner: Service owner')
+    // An older analysis made no check.
+    expect(cards[1].textContent).not.toContain('Disproof check')
     expect(cards[0].textContent).toContain('Contradicting evidence: None found.')
     expect(cards[0].textContent).toContain('Also supported: Garbage collection')
     expect(cards[1].textContent).toContain('jvm_gc_seconds_rate')

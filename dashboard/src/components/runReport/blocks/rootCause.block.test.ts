@@ -54,7 +54,7 @@ describe('root cause block', () => {
     expect(snapshot.facts?.[0].value).toContain('2 supported hypotheses')
     const table = snapshot.tables![0]
     expect(table.caption).toBe('Hypotheses')
-    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Impact', 'Added time', 'Path', 'Would disprove it', 'Contradicting evidence', 'Onset', 'Confidence reasons'])
+    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Impact', 'Added time', 'Path', 'Would disprove it', 'Contradicting evidence', 'Onset', 'Confidence reasons', 'Disproof check', 'Next steps', 'Likely owner'])
     expect(table.rows.map(row => row[0])).toEqual(['#1', '#2'])
     expect(table.rows[0][1]).toBe(rcaSignatureLabel('connection_pool_exhaustion'))
     expect(table.rows[0][2]).toBe(rcaConfidenceLabel('high'))
@@ -77,6 +77,12 @@ describe('root cause block', () => {
     presented.response.view.hypotheses[0].id = 'h1'
     const [first] = (await snapshotRootCause(context({}, { rootCause: presented }))).tables![0].rows
     expect(first[4]).toBe(rcaTestImpact.join(' '))
+    // A link is of no use on paper.
+    expect(first.slice(-3)).toEqual([
+      'not met. builtin:service.cpu.time · Dynatrace changed as the cause would.',
+      'On cart-service, compare CPU and memory with their limits and requests, before and during the symptom. Likely fix: give it more CPU or memory, or add replicas.',
+      'Service owner',
+    ])
     expect(told.rows.map(row => row[0])).toEqual(['What happened', 'When', 'How much', 'What is missing'])
     expect(told.rows[1][1]).toMatch(/7:03:20.* ± 10 s and had not recovered/)
     expect(told.rows[1][1]).not.toContain('UTC')
@@ -167,13 +173,13 @@ describe('root cause block', () => {
     expect(snapshot.notes?.some(note => note.includes('a cause comes before the dependency it lies behind'))).toBe(true)
     // Without a recorded anomaly there is no onset to give.
     const bare = await snapshotRootCause(context({}, { rootCause: rootCause(true) }))
-    expect(bare.tables![0].rows[0].slice(9)).toEqual(['Not recorded', 'No reason recorded'])
+    expect(bare.tables![0].rows[0].slice(9, 11)).toEqual(['Not recorded', 'No reason recorded'])
     // A breached target without a change has none, whatever its cause's is; the
     // codes behind a doubt of the run's own time are in words.
     const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
     const steady = { ...a, state_symptoms: [{ target, state: 'no_onset' }], hypotheses: [{ ...a.hypotheses[0], symptoms: ['t'], confidence_reasons: ['the run was suspect from 10:00:00 to 10:01:00 (generator_gc), during the symptom'] }] } as unknown as RcaAssessment
     const undated = await snapshotRootCause(context({}, { rootCause: rootCause(true, normalizeRcaAssessment(steady)) }))
-    expect(undated.tables![0].rows[0].slice(9)).toEqual(['No onset: the target was breached without a detected change', 'The run was suspect from 10:00:00 to 10:01:00 UTC (a load generator was often paused for garbage collection), during the symptom'])
+    expect(undated.tables![0].rows[0].slice(9, 11)).toEqual(['No onset: the target was breached without a detected change', 'The run was suspect from 10:00:00 to 10:01:00 UTC (a load generator was often paused for garbage collection), during the symptom'])
   })
 
   it('says when no cause was supported', async () => {

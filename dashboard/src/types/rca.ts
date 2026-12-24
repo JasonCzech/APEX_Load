@@ -292,6 +292,9 @@ export interface RcaHypothesis {
   contradicting: RcaEvidenceRef[]
   competing: string[]
   falsification: string
+  // falsification_result is what became of that check; absent in older
+  // analyses. The server words it (ReportRootCauseHypothesis.disproof).
+  falsification_result?: { status: RcaDisproofStatus; reason: string; kinds?: string[]; references?: string[] } | null
   limitations: string[]
   nodes: string[]
   // path is how the graph leads from a symptom to its evidence, as node IDs;
@@ -948,6 +951,20 @@ export interface ReportBrowserBaseline {
   qualification?: string[]
 }
 
+// RcaDisproofStatus says whether what would disprove a hypothesis was not
+// observed (holds), was (fails) or could not be told.
+export type RcaDisproofStatus = 'holds' | 'fails' | 'not_checked'
+
+// ReportNextStep is one thing to do about a hypothesis, all of it in text. A
+// link opens url; only an analysis's own response has links.
+export interface ReportNextStep {
+  kind: 'check' | 'link' | 'fix'
+  text: string
+  provider?: string
+  connection_id?: string
+  url?: string
+}
+
 export interface ReportRootCauseHypothesis {
   id?: string
   rank: number
@@ -967,6 +984,14 @@ export interface ReportRootCauseHypothesis {
   contradicting?: string[]
   competing?: string[]
   falsification?: string
+  // disproof says what became of the falsification check, to follow "Disproof
+  // check:"; absent for analyses from before the engine made it.
+  disproof_status?: RcaDisproofStatus
+  disproof?: string
+  // next_steps are checks, then links, then likely fixes; owner is who can
+  // usually do them.
+  next_steps?: ReportNextStep[]
+  owner?: string
   limitations?: string[]
   evidence?: string[]
   // onset is the earliest symptom's start (the earliest cause's when no

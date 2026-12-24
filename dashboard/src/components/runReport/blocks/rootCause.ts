@@ -1,4 +1,4 @@
-import type { RcaAssessment, RcaHypothesis } from '../../../types/rca'
+import type { RcaAssessment, RcaHypothesis, ReportRootCauseHypothesis } from '../../../types/rca'
 import {
   formatRcaDuration,
   formatRcaEffect,
@@ -38,6 +38,7 @@ import {
   rcaRunChangeText,
   rcaScopeText,
   rcaSentence,
+  rcaStepTexts,
   rcaToldHypothesis,
 } from '../../rca/rcaModel'
 import { reportTime, reportTimeZone } from '../metricVocabulary'
@@ -74,19 +75,22 @@ function hypothesisOnset(assessment: RcaAssessment, hypothesis: RcaHypothesis, t
   return `${time(first.onset)}${first.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(first.onset_uncertainty_ns)}` : ''}`
 }
 
-function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, impact: string[] | undefined, time: (value: string) => string): string[] {
+function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, told: ReportRootCauseHypothesis | undefined, time: (value: string) => string): string[] {
   return [
     `#${hypothesis.rank}`,
     rcaSignatureLabel(hypothesis.signature),
     rcaConfidenceLabel(hypothesis.confidence),
     [rcaCollapseLabels(hypothesis.symptoms.map(id => rcaSymptomLabel(assessment, id))).join('; ') || 'No symptom recorded', ...rcaHypothesisRelations(hypothesis, assessment)].join('. '),
-    impact?.join(' ') || 'Not recorded',
+    told?.impact?.join(' ') || 'Not recorded',
     rcaAddedTimeText(hypothesis) || 'Not known',
     rcaPathText(assessment, hypothesis),
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     hypothesis.contradicting.length ? hypothesis.contradicting.map(ref => ref.locator).join(', ') : 'None found.',
     hypothesisOnset(assessment, hypothesis, time),
     hypothesis.confidence_reasons.map(reason => rcaSeriesInWords(assessment, reason, rcaReasonText)).join('; ') || 'No reason recorded',
+    told?.disproof || 'Not recorded',
+    rcaStepTexts(told).join(' ') || 'None',
+    told?.owner || 'Not known',
   ]
 }
 
@@ -137,8 +141,8 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
   const hypotheses = snapshotTable(
-    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Impact' }, { label: 'Added time' }, { label: 'Path' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }, { label: 'Onset' }, { label: 'Confidence reasons' }],
-    assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis, rcaToldHypothesis(response, hypothesis.id)?.impact, rcaTime)),
+    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Impact' }, { label: 'Added time' }, { label: 'Path' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }, { label: 'Onset' }, { label: 'Confidence reasons' }, { label: 'Disproof check' }, { label: 'Next steps' }, { label: 'Likely owner' }],
+    assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis, rcaToldHypothesis(response, hypothesis.id), rcaTime)),
     { caption: 'Hypotheses' },
   )
   if (!assessment.hypotheses.length) {

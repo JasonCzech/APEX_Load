@@ -52,6 +52,10 @@ type ConnectionLinkSettings struct {
 	// WindowTemplate opens a time window of a run in the product, without a
 	// trace or an entity: {from_utc} and {to_utc} only.
 	WindowTemplate string `json:"window_template,omitempty"`
+	// EntityTemplate opens a monitored entity in the product, optionally at a
+	// time: {entity_id}, and {from_utc} and {to_utc}. It has no default, and
+	// without it there are no entity links.
+	EntityTemplate string `json:"entity_template,omitempty"`
 }
 
 // connectionLinkTarget is a connection's hosts and default trace template,
@@ -200,6 +204,17 @@ func validateConnectionLinkSettings(target *connectionLinkTarget, settings Conne
 			return err
 		}
 	}
+	if template := settings.EntityTemplate; template != "" {
+		if !strings.Contains(template, "{"+deeplink.EntityID+"}") {
+			return errors.New("entity_template must use {entity_id}")
+		}
+		if strings.Contains(template, "{"+deeplink.TraceID+"}") {
+			return errors.New("entity_template cannot use {trace_id}")
+		}
+		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -270,7 +285,7 @@ func (s *Server) handleConnectionLinks(w http.ResponseWriter, r *http.Request) {
 		if !decodeJSONBody(w, r, &request) {
 			return
 		}
-		next := ConnectionLinkSettings{UIURL: strings.TrimSpace(request.UIURL), TraceTemplate: strings.TrimSpace(request.TraceTemplate), WindowTemplate: strings.TrimSpace(request.WindowTemplate)}
+		next := ConnectionLinkSettings{UIURL: strings.TrimSpace(request.UIURL), TraceTemplate: strings.TrimSpace(request.TraceTemplate), WindowTemplate: strings.TrimSpace(request.WindowTemplate), EntityTemplate: strings.TrimSpace(request.EntityTemplate)}
 		if err := validateConnectionLinkSettings(target, next); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

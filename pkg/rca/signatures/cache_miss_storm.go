@@ -11,5 +11,6 @@ var CacheMissStorm = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"slow_query", "cold_start"},
 	Falsification: "This is wrong if the backend call rate did not rise.",
+	DisproofNeeds: "how often the backend behind the cache was called was not compared",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 }

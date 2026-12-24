@@ -22693,6 +22693,10 @@ paths:
                                 type: string
                             detail:
                               type: string
+                            disproof:
+                              type: string
+                            disproof_status:
+                              type: string
                             evidence:
                               type: array
                               items:
@@ -22713,6 +22717,12 @@ paths:
                               type: array
                               items:
                                 type: string
+                            next_steps:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: ReportNextStep'
+                                additionalProperties: true
                             onset:
                               type: string
                               format: date-time
@@ -22720,6 +22730,8 @@ paths:
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
+                            owner:
+                              type: string
                             path:
                               type: array
                               items:
@@ -22983,6 +22995,10 @@ paths:
                                   type: string
                               detail:
                                 type: string
+                              disproof:
+                                type: string
+                              disproof_status:
+                                type: string
                               evidence:
                                 type: array
                                 items:
@@ -23003,6 +23019,12 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              next_steps:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: ReportNextStep'
+                                  additionalProperties: true
                               onset:
                                 type: string
                                 format: date-time
@@ -23010,6 +23032,8 @@ paths:
                               onset_uncertainty_ms:
                                 type: integer
                                 format: int64
+                              owner:
+                                type: string
                               path:
                                 type: array
                                 items:
@@ -104309,6 +104333,8 @@ paths:
                   settings:
                     type: object
                     properties:
+                      entity_template:
+                        type: string
                       trace_template:
                         type: string
                       ui_url:
@@ -104399,6 +104425,8 @@ paths:
             schema:
               type: object
               properties:
+                entity_template:
+                  type: string
                 revision:
                   type: integer
                   format: int64
@@ -104430,6 +104458,8 @@ paths:
                   settings:
                     type: object
                     properties:
+                      entity_template:
+                        type: string
                       trace_template:
                         type: string
                       ui_url:
@@ -587047,6 +587077,10 @@ paths:
                               type: string
                           detail:
                             type: string
+                          disproof:
+                            type: string
+                          disproof_status:
+                            type: string
                           evidence:
                             type: array
                             items:
@@ -587067,6 +587101,24 @@ paths:
                             type: array
                             items:
                               type: string
+                          next_steps:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                connection_id:
+                                  type: string
+                                kind:
+                                  type: string
+                                provider:
+                                  type: string
+                                text:
+                                  type: string
+                                url:
+                                  type: string
+                              required:
+                                - kind
+                                - text
                           onset:
                             type: string
                             format: date-time
@@ -587074,6 +587126,8 @@ paths:
                           onset_uncertainty_ms:
                             type: integer
                             format: int64
+                          owner:
+                            type: string
                           path:
                             type: array
                             items:
@@ -587393,6 +587447,10 @@ paths:
                                 type: string
                             detail:
                               type: string
+                            disproof:
+                              type: string
+                            disproof_status:
+                              type: string
                             evidence:
                               type: array
                               items:
@@ -587413,6 +587471,11 @@ paths:
                               type: array
                               items:
                                 type: string
+                            next_steps:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             onset:
                               type: string
                               format: date-time
@@ -587420,6 +587483,8 @@ paths:
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
+                            owner:
+                              type: string
                             path:
                               type: array
                               items:
@@ -591344,6 +591409,25 @@ paths:
                                 type: string
                             falsification:
                               type: string
+                            falsification_result:
+                              type: object
+                              properties:
+                                kinds:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                references:
+                                  type: array
+                                  items:
+                                    type: string
+                                status:
+                                  type: string
+                              required:
+                                - reason
+                                - status
+                              nullable: true
                             id:
                               type: string
                             impact:
@@ -592970,6 +593054,10 @@ paths:
                                 type: string
                             detail:
                               type: string
+                            disproof:
+                              type: string
+                            disproof_status:
+                              type: string
                             evidence:
                               type: array
                               items:
@@ -592990,6 +593078,11 @@ paths:
                               type: array
                               items:
                                 type: string
+                            next_steps:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             onset:
                               type: string
                               format: date-time
@@ -592997,6 +593090,8 @@ paths:
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
+                            owner:
+                              type: string
                             path:
                               type: array
                               items:
@@ -594348,6 +594443,25 @@ paths:
                                 type: string
                             falsification:
                               type: string
+                            falsification_result:
+                              type: object
+                              properties:
+                                kinds:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                references:
+                                  type: array
+                                  items:
+                                    type: string
+                                status:
+                                  type: string
+                              required:
+                                - reason
+                                - status
+                              nullable: true
                             id:
                               type: string
                             impact:
@@ -596437,6 +596551,25 @@ paths:
                                 type: string
                             falsification:
                               type: string
+                            falsification_result:
+                              type: object
+                              properties:
+                                kinds:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                references:
+                                  type: array
+                                  items:
+                                    type: string
+                                status:
+                                  type: string
+                              required:
+                                - reason
+                                - status
+                              nullable: true
                             id:
                               type: string
                             impact:
@@ -598063,6 +598196,10 @@ paths:
                                 type: string
                             detail:
                               type: string
+                            disproof:
+                              type: string
+                            disproof_status:
+                              type: string
                             evidence:
                               type: array
                               items:
@@ -598083,6 +598220,11 @@ paths:
                               type: array
                               items:
                                 type: string
+                            next_steps:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             onset:
                               type: string
                               format: date-time
@@ -598090,6 +598232,8 @@ paths:
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
+                            owner:
+                              type: string
                             path:
                               type: array
                               items:
@@ -599979,6 +600123,25 @@ paths:
                                 type: string
                             falsification:
                               type: string
+                            falsification_result:
+                              type: object
+                              properties:
+                                kinds:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                references:
+                                  type: array
+                                  items:
+                                    type: string
+                                status:
+                                  type: string
+                              required:
+                                - reason
+                                - status
+                              nullable: true
                             id:
                               type: string
                             impact:
@@ -601605,6 +601768,10 @@ paths:
                                 type: string
                             detail:
                               type: string
+                            disproof:
+                              type: string
+                            disproof_status:
+                              type: string
                             evidence:
                               type: array
                               items:
@@ -601625,6 +601792,11 @@ paths:
                               type: array
                               items:
                                 type: string
+                            next_steps:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             onset:
                               type: string
                               format: date-time
@@ -601632,6 +601804,8 @@ paths:
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
+                            owner:
+                              type: string
                             path:
                               type: array
                               items:

@@ -93,7 +93,8 @@ type ReportRootCause struct {
 	// Considered is what every signature concluded for each symptom.
 	Considered  []ReportConsideredCauses `json:"considered,omitempty"`
 	Limitations []string                 `json:"limitations,omitempty"`
-	NextActions []string                 `json:"next_actions,omitempty"`
+	// NextActions are v1's, or the next steps of v2's leading hypothesis.
+	NextActions []string `json:"next_actions,omitempty"`
 	// Notes say why this source was chosen when it is not the one asked for.
 	Notes []string `json:"notes,omitempty"`
 	// BrowserBaseline is v2's comparison of the run's browser document
@@ -834,8 +835,18 @@ type ReportRootCauseHypothesis struct {
 	Contradicting []string `json:"contradicting,omitempty"`
 	Competing     []string `json:"competing,omitempty"`
 	Falsification string   `json:"falsification,omitempty"`
-	Limitations   []string `json:"limitations,omitempty"`
-	Evidence      []string `json:"evidence,omitempty"`
+	// DisproofStatus is what became of that check (holds, fails or not_checked)
+	// and Disproof says it, to follow "Disproof check:". Both are absent in
+	// analyses from before the engine made it.
+	DisproofStatus string `json:"disproof_status,omitempty"`
+	Disproof       string `json:"disproof,omitempty"`
+	// NextSteps are what to do about it, at most five: checks, then links, which
+	// only an analysis's own response has, then likely fixes. Owner is who can
+	// usually do them.
+	NextSteps   []ReportNextStep `json:"next_steps,omitempty"`
+	Owner       string           `json:"owner,omitempty"`
+	Limitations []string         `json:"limitations,omitempty"`
+	Evidence    []string         `json:"evidence,omitempty"`
 	// Onset is when the hypothesis's earliest symptom began, give or take
 	// OnsetUncertaintyMs; WindowEnd is when the last of its symptoms and
 	// causes ended. v1 findings have none, and neither has a hypothesis that
@@ -1055,6 +1066,16 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		out.setSpan(h, anomalies, breached)
 		if impact := rcaImpactOf(a, h); impact != nil {
 			out.Severity, out.Impact = impact.Severity, rcaImpactLines(impact, anomalies[impact.Symptom])
+		}
+		if f := h.FalsificationResult; f != nil {
+			out.DisproofStatus, out.Disproof = f.Status, rcaDisproofText(f, words)
+		}
+		plan := rcaPlanOf(a, h)
+		out.NextSteps, out.Owner = plan.steps(), plan.owner
+		if len(view.Hypotheses) == 0 {
+			for _, step := range out.NextSteps {
+				view.NextActions = append(view.NextActions, step.Text)
+			}
 		}
 		for _, reason := range h.ConfidenceReasons {
 			out.Reasons = append(out.Reasons, words.say(reason, rcaReasonText))

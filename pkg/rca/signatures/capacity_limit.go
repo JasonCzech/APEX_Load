@@ -17,6 +17,7 @@ var CapacityLimit = Signature{
 	Symptoms:      []string{symptomBend},
 	Competing:     []string{LoadGenerator.Name},
 	Falsification: "the bend stays at the same load once the named resource is given more, or the resource has room at that load when it is measured again",
+	DisproofNeeds: "only a run with more of the named resource can tell",
 }
 
 // JudgeBend decides it for one symptom's bend: supported by what ran out or

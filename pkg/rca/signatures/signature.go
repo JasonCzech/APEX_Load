@@ -212,6 +212,10 @@ type Observation struct {
 	// Replicas is how the replicas a KindReplicasDesired series wanted compare
 	// with those ready, nil when that was not measured.
 	Replicas *ReplicaGap
+	// AtBound says a count of threads was at or near the most there can be.
+	AtBound bool
+	// Recovered says, of a symptom, that it ended before its load level did.
+	Recovered bool
 	// Beside is how what tells the observation's cause from another moved on
 	// the same thing: a database's waits beside its statement time, a
 	// container's CPU beside its throttling, a device's CPU and frames beside
@@ -236,7 +240,9 @@ type ReplicaGap struct {
 type Availability struct {
 	Any       bool
 	Connected bool
-	Partial   bool
+	// ConnectedSeries are the series that are.
+	ConnectedSeries []string
+	Partial         bool
 	// Unjudged means a series of the kind was not judged through the
 	// symptom's window, so its silence there is no contradiction.
 	Unjudged bool
@@ -341,6 +347,12 @@ type Signature struct {
 	// which leads back to it.
 	LeadsTo       []string
 	Falsification string
+	// DisproofNeeds says why no run can make the falsification check by itself,
+	// "" when what it measures can. Disproof then judges the check where the
+	// signature's evidence, connected to the symptom, moved; nil when that alone
+	// says it holds.
+	DisproofNeeds string
+	Disproof      func(ctx Context, r Result, connected []Observation) Falsification
 	// Phases are the request phases whose growth in the symptom
 	// transaction's extra time corroborates the signature.
 	Phases []PhaseIndicator

@@ -13,4 +13,5 @@ var ChangeIntroduced = Signature{
 	Symptoms:      []string{symptomShift},
 	Competing:     []string{DeploymentChange.Name, LoadGenerator.Name},
 	Falsification: "a run with the change undone, and nothing else, differs from the baseline as much",
+	DisproofNeeds: "only a run with the change undone can tell",
 }

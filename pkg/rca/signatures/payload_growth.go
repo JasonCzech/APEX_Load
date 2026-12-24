@@ -19,6 +19,7 @@ var PayloadGrowth = Signature{
 	Symptoms:      []string{KindLatency, KindThroughput},
 	Competing:     []string{"network_phase", "downstream_slowdown"},
 	Falsification: "the bytes per response are unchanged, or the time per byte rose instead",
+	Disproof:      disprovePayload,
 	Phases:        []PhaseIndicator{{Phase: PhaseDownload}},
 	Extra:         judgePayloadTime,
 }

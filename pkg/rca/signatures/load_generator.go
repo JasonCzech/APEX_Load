@@ -15,6 +15,7 @@ var LoadGenerator = Signature{
 	Symptoms:      symptomsOfInference,
 	Competing:     []string{"resource_pressure", "network_phase", "downstream_slowdown", "downstream_errors"},
 	Falsification: "the generators that were not under pressure show the same symptom, or it stays when the load is spread over more generators",
+	DisproofNeeds: "only a run with the load spread over more generators can tell",
 	ErrorClasses:  []string{ErrorsResourceLimit},
 	// A slowdown or a missed arrival target is a validity anomaly only while
 	// every generator was within its limits, so it speaks for the system.

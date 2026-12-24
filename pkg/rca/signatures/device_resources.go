@@ -14,6 +14,7 @@ var DeviceResourcePressure = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"downstream_slowdown", "device_thermal"},
 	Falsification: "This is wrong if devices on which the app used little CPU show the same symptom.",
+	DisproofNeeds: "whether devices on which the app used little CPU show the same symptom was not compared",
 }
 
 // DeviceMemoryGrowth: the app's memory kept growing, so its steps slowed for
@@ -26,6 +27,7 @@ var DeviceMemoryGrowth = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"downstream_slowdown", "device_resource_pressure"},
 	Falsification: "This is wrong if the symptom stays after the app is restarted, with its memory back to where it started.",
+	DisproofNeeds: "only a run that restarts the app while the symptom lasts can tell",
 }
 
 // DeviceThermal: the device ran hot, and a hot device slows its processor.
@@ -50,6 +52,7 @@ var DeviceThermal = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"device_resource_pressure", "downstream_slowdown"},
 	Falsification: "This is wrong if a cool device of the same model shows the same symptom.",
+	DisproofNeeds: "whether a cool device of the same model shows the same symptom was not compared",
 	Ceiling:       "medium",
 	CeilingReason: "a battery's temperature is only a sign that a device slowed itself down, which nothing measures",
 }
@@ -65,6 +68,7 @@ var DeviceUIJank = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"device_resource_pressure", "downstream_slowdown"},
 	Falsification: "This is wrong if the step is as slow where the app's frames were on time.",
+	DisproofNeeds: "whether the step is as slow where the app's frames were on time was not compared",
 }
 
 // DeviceHarnessLatency: the way to the devices got slower (their hub, device
@@ -78,6 +82,7 @@ var DeviceHarnessLatency = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"load_generator", "downstream_slowdown", "device_resource_pressure"},
 	Falsification: "This is wrong if the same steps are as slow on a device attached to the load generator itself.",
+	DisproofNeeds: "only the same steps on a device attached to the load generator can tell",
 }
 
 // AboutDevice reports whether a signature is about a mobile device, the app on

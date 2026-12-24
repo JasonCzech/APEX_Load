@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // rcaNarrativeVersion names how an assessment is told. It is not part of the
@@ -438,16 +439,43 @@ func (n *rcaNarrator) supported() string {
 	}
 	n.ruledOut(top.ID, symptom)
 	for _, h := range leads {
-		if h.Falsification != "" {
-			n.add(rcaClaimNextCheck, h.ID, "Look for what would disprove "+rcaCauseNoun(h.Signature)+": "+rcaLowerFirst(rcaReasonCodesInWords(h.Falsification)), []string{h.ID})
-		}
+		n.nextChecks(h, len(leads))
 	}
 	if count := len(top.MappingOpportunityIDs); count > 0 {
-		n.add(rcaClaimNextCheck, top.ID, fmt.Sprintf("Review %s that would connect its evidence or raise its confidence", reportCountNoun(int64(count), "proposed dependency mapping", "proposed dependency mappings")),
-			append([]string{top.ID}, top.MappingOpportunityIDs...))
+		n.add(rcaClaimNextCheck, top.ID, rcaReviewMappingsText(count), append([]string{top.ID}, top.MappingOpportunityIDs...))
+	} else if hint := rcaConnectHint(n.a, top); hint != "" {
+		n.add(rcaClaimNextCheck, top.ID, hint, []string{top.ID})
 	}
 	n.missing(symptom)
 	return strings.Join(sentences, " ")
+}
+
+// nextChecks says what would settle a hypothesis: what would disprove it, unless
+// that was looked for, and its playbook's checks, one each when there are several
+// hypotheses.
+func (n *rcaNarrator) nextChecks(h rca.Hypothesis, of int) {
+	f := h.FalsificationResult
+	if h.Falsification != "" && (f == nil || f.Status == signatures.FalsificationNotChecked) {
+		text := rcaFullStop("Look for what would disprove " + rcaCauseNoun(h.Signature) + ": " + rcaLowerFirst(rcaReasonCodesInWords(h.Falsification)))
+		if f != nil {
+			text += " Not checked: " + rcaDisproofReason(f, n.words, strings.TrimSpace)
+		}
+		n.add(rcaClaimNextCheck, h.ID, text, []string{h.ID})
+	}
+	plan := rcaPlanOf(n.a, h)
+	checks := plan.checks
+	if plan.disproved != "" {
+		checks = append([]string{plan.disproved}, checks...)
+	}
+	if of > 1 {
+		checks = checks[:min(len(checks), 1)]
+	}
+	for _, text := range checks {
+		if of > 1 {
+			text = strings.TrimSuffix(text, ".") + " (for " + rcaCauseNoun(h.Signature) + ")"
+		}
+		n.add(rcaClaimNextCheck, h.ID, text, []string{h.ID})
+	}
 }
 
 // explained says what a hypothesis rests on and what can follow from it.
@@ -676,6 +704,19 @@ func (n *rcaNarrator) confidence(h rca.Hypothesis, several bool) {
 	refs := []string{h.ID}
 	if count := len(h.Contradicting); count > 0 {
 		text += " " + capitalizeFirst(reportCountNoun(int64(count), "piece of evidence speaks", "pieces of evidence speak")) + " against it."
+	}
+	if f := h.FalsificationResult; f != nil && f.Status != signatures.FalsificationNotChecked {
+		found := " What would disprove it was looked for and not found: "
+		if f.Status == signatures.FalsificationFails {
+			found = " What would disprove it was observed: "
+		}
+		text += found + rcaFullStop(rcaDisproofReason(f, n.words, strings.TrimSpace))
+		for _, id := range f.References {
+			// A series is no part of the assessment's own IDs.
+			if _, listed := n.anomalies[id]; listed || slices.Contains(h.States, id) {
+				refs = append(refs, id)
+			}
+		}
 	}
 	n.add(rcaClaimCertainty, h.ID, text, refs)
 }

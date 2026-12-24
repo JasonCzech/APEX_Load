@@ -89,6 +89,9 @@ func TestRCANarrativeGolden(t *testing.T) {
 			"certainty: " + sure + " confidence: the evidence began before the symptom.",
 			narrativeTestRuledOut,
 			"next_check: Look for what would disprove resource pressure: CPU stays below saturation.",
+			"next_check: On Pixel 9, compare CPU and memory with their limits and requests, before and during the symptom.",
+			"next_check: On Pixel 9, find the process or container that uses the most and whether its work per request grew.",
+			"next_check: To judge database wait too: connect the database's monitoring.",
 		}, narrativeTestMissing...)
 	}
 	for name, tc := range map[string]struct {

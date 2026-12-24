@@ -8266,14 +8266,18 @@ export interface operations {
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
+                "disproof"?: string;
+                "disproof_status"?: string;
                 "evidence"?: Array<string>;
                 "explains"?: Array<string>;
                 "falsification"?: string;
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
+                "next_steps"?: Array<Record<string, unknown>>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
+                "owner"?: string;
                 "path"?: Array<string>;
                 "rank"?: number;
                 "reasons"?: Array<string>;
@@ -8367,14 +8371,18 @@ export interface operations {
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
+                "disproof"?: string;
+                "disproof_status"?: string;
                 "evidence"?: Array<string>;
                 "explains"?: Array<string>;
                 "falsification"?: string;
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
+                "next_steps"?: Array<Record<string, unknown>>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
+                "owner"?: string;
                 "path"?: Array<string>;
                 "rank"?: number;
                 "reasons"?: Array<string>;
@@ -36995,6 +37003,12 @@ export interface operations {
                 "explains_symptom"?: string;
                 "explains_where"?: Array<string>;
                 "falsification": string;
+                "falsification_result"?: ({
+                  "kinds"?: Array<string>;
+                  "reason": string;
+                  "references"?: Array<string>;
+                  "status": string;
+                }) | null;
                 "id": string;
                 "impact"?: ({
                   "after"?: (number) | null;
@@ -37499,14 +37513,18 @@ export interface operations {
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
+                "disproof"?: string;
+                "disproof_status"?: string;
                 "evidence"?: Array<string>;
                 "explains"?: Array<string>;
                 "falsification"?: string;
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
+                "next_steps"?: Array<Record<string, unknown>>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
+                "owner"?: string;
                 "path"?: Array<string>;
                 "rank": number;
                 "reasons"?: Array<string>;
@@ -41274,6 +41292,7 @@ export interface operations {
             "kind": string;
             "revision": number;
             "settings": {
+              "entity_template"?: string;
               "trace_template"?: string;
               "ui_url"?: string;
               "window_template"?: string;
@@ -41332,6 +41351,7 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
+          "entity_template"?: string;
           "revision"?: number;
           "trace_template"?: string;
           "ui_url"?: string;
@@ -41349,6 +41369,7 @@ export interface operations {
             "kind": string;
             "revision": number;
             "settings": {
+              "entity_template"?: string;
               "trace_template"?: string;
               "ui_url"?: string;
               "window_template"?: string;
@@ -96882,6 +96903,12 @@ export interface operations {
                 "explains_symptom"?: string;
                 "explains_where"?: Array<string>;
                 "falsification": string;
+                "falsification_result"?: ({
+                  "kinds"?: Array<string>;
+                  "reason": string;
+                  "references"?: Array<string>;
+                  "status": string;
+                }) | null;
                 "id": string;
                 "impact"?: ({
                   "after"?: (number) | null;
@@ -97386,14 +97413,18 @@ export interface operations {
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
+                "disproof"?: string;
+                "disproof_status"?: string;
                 "evidence"?: Array<string>;
                 "explains"?: Array<string>;
                 "falsification"?: string;
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
+                "next_steps"?: Array<Record<string, unknown>>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
+                "owner"?: string;
                 "path"?: Array<string>;
                 "rank": number;
                 "reasons"?: Array<string>;
@@ -97813,6 +97844,12 @@ export interface operations {
                 "explains_symptom"?: string;
                 "explains_where"?: Array<string>;
                 "falsification": string;
+                "falsification_result"?: ({
+                  "kinds"?: Array<string>;
+                  "reason": string;
+                  "references"?: Array<string>;
+                  "status": string;
+                }) | null;
                 "id": string;
                 "impact"?: ({
                   "after"?: (number) | null;
@@ -98317,14 +98354,18 @@ export interface operations {
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
+                "disproof"?: string;
+                "disproof_status"?: string;
                 "evidence"?: Array<string>;
                 "explains"?: Array<string>;
                 "falsification"?: string;
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
+                "next_steps"?: Array<Record<string, unknown>>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
+                "owner"?: string;
                 "path"?: Array<string>;
                 "rank": number;
                 "reasons"?: Array<string>;
@@ -98756,6 +98797,12 @@ export interface operations {
                 "explains_symptom"?: string;
                 "explains_where"?: Array<string>;
                 "falsification": string;
+                "falsification_result"?: ({
+                  "kinds"?: Array<string>;
+                  "reason": string;
+                  "references"?: Array<string>;
+                  "status": string;
+                }) | null;
                 "id": string;
                 "impact"?: ({
                   "after"?: (number) | null;
@@ -116271,14 +116318,24 @@ export interface operations {
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
+                "disproof"?: string;
+                "disproof_status"?: string;
                 "evidence"?: Array<string>;
                 "explains"?: Array<string>;
                 "falsification"?: string;
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
+                "next_steps"?: Array<{
+                  "connection_id"?: string;
+                  "kind": string;
+                  "provider"?: string;
+                  "text": string;
+                  "url"?: string;
+                }>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
+                "owner"?: string;
                 "path"?: Array<string>;
                 "rank": number;
                 "reasons"?: Array<string>;
@@ -116376,14 +116433,18 @@ export interface operations {
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
+                "disproof"?: string;
+                "disproof_status"?: string;
                 "evidence"?: Array<string>;
                 "explains"?: Array<string>;
                 "falsification"?: string;
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
+                "next_steps"?: Array<Record<string, unknown>>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
+                "owner"?: string;
                 "path"?: Array<string>;
                 "rank": number;
                 "reasons"?: Array<string>;

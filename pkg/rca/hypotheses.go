@@ -595,7 +595,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		apart := walk.apart(reached)
 		devices := walker.reachedDevices(reached)
 		ctx := signatures.Context{
-			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle)},
+			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle), Recovered: symptom.Recovered},
 			Available: map[string]signatures.Availability{},
 			Weights:   &tuned.Signatures,
 		}
@@ -677,6 +677,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 			available.Any = true
 			available.Connected = available.Connected || connected
+			if connected && len(available.ConnectedSeries) < signatures.MaxFalsificationReferences {
+				available.ConnectedSeries = append(available.ConnectedSeries, s.ID)
+			}
 			ctx.Available[evidence] = available
 			// Only the connected series say what a kind did, when any is
 			// connected.
@@ -793,6 +796,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				fit.note = note
 				fits[a.ID] = fit
 			}
+			atBound := false
 			if evidence == signatures.KindThreads && observed(a, s) == DirectionIncrease {
 				fit := threadFit(a, symptom, s, params.ConfirmBuckets)
 				if fit.slight {
@@ -802,7 +806,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					ctx.Available[evidence] = available
 					continue
 				}
-				fits[a.ID] = fit
+				fits[a.ID], atBound = fit, fit.ceiling == ""
 			}
 			if observed(a, s) == DirectionIncrease {
 				if ceiling, reason := saturationFit(a, symptom, s, evidence, params.ConfirmBuckets); ceiling != "" {
@@ -859,7 +863,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			ctx.Observations = append(ctx.Observations, signatures.Observation{
 				AnomalyID: a.ID, Series: a.Series, Kind: evidence, Direction: observed(a, s), PeakZ: a.PeakZ,
 				Order: onsetOrder(a, symptom), LoadCoincident: loadCoincident(a, levels, params.LevelSettle), Connected: connected,
-				Entity: named.of(s), Growth: a.growth(), Minor: fits[a.ID].ceiling == ConfidenceLow,
+				Entity: named.of(s), Growth: a.growth(), Minor: fits[a.ID].ceiling == ConfidenceLow, AtBound: atBound,
 			})
 			switch o := &ctx.Observations[len(ctx.Observations)-1]; {
 			case connected && evidence == signatures.KindPayloadSize:
@@ -912,6 +916,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					continue
 				}
 				corroborated.cite(&h, r)
+				h.FalsificationResult = falsificationResult(sig.Falsify(ctx, r))
 				if sig.Name == signatures.NetworkPhase.Name {
 					citeNewConnections(&h, r.Supporting, bySeries, symptom, windowStart)
 				}
@@ -1029,6 +1034,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 			h := stateHypothesis(sig, r, symptom, cited, nodes, weak)
 			h.compete(sig, results, supported)
+			h.FalsificationResult = falsificationResult(sig.FalsifyState(said, r))
 			if best := strongestState(r.States); best != nil {
 				h.Path = walk.path(nodes[best.ID])
 			}
@@ -1122,9 +1128,17 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	return hypotheses, verdicts, OutcomeNoSupportedHypothesis, limitations
 }
 
+// falsificationResult is a signature's as a hypothesis keeps it.
+func falsificationResult(f signatures.Falsification) *FalsificationResult {
+	return &FalsificationResult{Status: f.Status, Reason: f.Reason, Kinds: f.Kinds, References: f.References}
+}
+
+// newHypothesis starts a hypothesis. Its falsification check is not made until
+// what the signature was judged on says otherwise.
 func newHypothesis(sig signatures.Signature, r signatures.Result, symptom string) Hypothesis {
 	return Hypothesis{
-		Signature: sig.Name, Symptoms: []string{symptom},
+		FalsificationResult: falsificationResult(sig.Falsify(signatures.Context{}, signatures.Result{})),
+		Signature:           sig.Name, Symptoms: []string{symptom},
 		Score: math.Round(r.Score*1000) / 1000, Falsification: sig.Falsification,
 		Chain: []ChainStep{}, Supporting: []EvidenceRef{}, Contradicting: []EvidenceRef{}, Competing: []string{}, Limitations: []string{}, ConfidenceReasons: []string{}, Nodes: []string{},
 	}
@@ -1554,6 +1568,7 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 	if h.surerThan(*existing) {
 		existing.Confidence, existing.ConfidenceReasons, existing.ConfidenceCap = h.Confidence, h.ConfidenceReasons, h.ConfidenceCap
 		existing.ConfidenceSymptom, existing.confidenceScore = h.ConfidenceSymptom, h.confidenceScore
+		existing.FalsificationResult = h.FalsificationResult
 	}
 	if confidenceOrder(h.earned) < confidenceOrder(existing.earned) {
 		existing.earned = h.earned

@@ -1470,6 +1470,41 @@ device's launch and screen times.
   the size, the SLA and the severity are still told. An assessment from before
   has no `impact`: its severity is derived on read from its anomalies and targets,
   so it is never `critical`.
+- **Disproof check.** `falsification_result` on a hypothesis (engine v17,
+  `pkg/rca/signatures/falsification.go`) says what became of the check its
+  `falsification` text names, for the `confidence_symptom`. It changes neither
+  confidence nor rank, which weigh the same evidence.
+  - `holds` ("Disproof check: not met"): evidence connected to the symptom moved as
+    the cause would or stayed at its limit; `references` are its anomalies and
+    states.
+  - `fails` ("met"): every connected indicator that was measured stayed within its
+    baseline, or had room, so what supports the hypothesis was measured on
+    something else; `references` are the series that stayed. Also when the symptom
+    outlasted, by over five minutes, the replicas an `autoscaling_lag` waited for.
+  - `not_checked` ("not checked: …"): nothing connected measured it, it was not
+    judged through the window, was at its limit all along or its limit is not known,
+    or it moved too little, too early, too late or the other way. Evidence that
+    nothing connects to the symptom never settles a check. Fourteen signatures,
+    `cpu_throttling`, `deployment_change` and most device causes among them, ask for
+    what one run cannot show (a higher limit, the previous version, a cool device),
+    and are always this, with what would tell (`DisproofNeeds`).
+  `thread_exhaustion` needs a count at its bound or work waiting for a thread, and
+  `payload_growth` that the added bytes account for the added download time. How a
+  check is judged is in the signature fingerprint. An analysis from before has no
+  result, and shows the text alone.
+- **Playbooks and next steps.** `pkg/rca/signatures/playbook.go` gives each
+  signature checks (with the evidence kind and what they are made on), likely fixes
+  and an owner. It is advice and no part of the fingerprint, so rewording it
+  re-analyzes nothing. `pkg/api/rca_next_steps.go` turns it into `next_steps` on the
+  report model's hypothesis, at most five: two checks that name the component,
+  dependency, transaction, device or generator, one that would connect its evidence
+  (undecided mappings) or measure a competing cause (coverage guidance), then links,
+  then fixes, of which one always has a place. A hypothesis whose disproof check was
+  met is to be settled first and has no fixes. `next_actions` are the leading
+  hypothesis's steps. Links are made for an analysis's own response, never stored
+  and in no export: the hypothesis's window (`window_template`) and, for an entity
+  its evidence measured, the connection's `entity_template`, when the run used one
+  connection of that provider.
 - **Causes over the run.** `causes` on the report model
   (`pkg/api/rca_causes.go`) is what became of each signature over all symptoms,
   computed on each read from the verdicts and hypotheses and not stored. `status`
@@ -2376,7 +2411,10 @@ returning v1.
   version and older analyses have it too; the dataset bundle does not carry it.
   Its times are in UTC in the API, the CSV and PowerPoint; a value's `text` is how the claim
   writes its moment, which the dashboard and the documents replace with their
-  own zone's.
+  own zone's. `certainty` says whether what would disprove a leading hypothesis was
+  found; when that was not checked, `next_check` says what to look for and why it is
+  open, followed by the playbook's checks (one for each of several leads) and what
+  would connect the evidence or judge a competing cause.
 - **Reports.** The report section `rca` renders the generated root cause in
   the dashboard's report preview, HTML, PDF, Word, PowerPoint, CSV, light
   HTML and the analysis ZIP from one model (`root_cause_view` on the report JSON): the latest
@@ -2407,6 +2445,7 @@ returning v1.
   Each hypothesis carries `severity` (its impact's) beside `confidence`, and
   `impact`, the impact in the server's words, which every format, the panel and
   the page's report block print; the CSV and the ZIP have both as columns. The
+  disproof check, the next steps and the likely owner are in every format too. The
   agent brief ranks a hypothesis by the same severity, whatever its confidence or
   rank (`rca.top_hypotheses` keeps the rank). The brief and the findings have
   nothing between major and a blocker, so there a critical impact is major, and

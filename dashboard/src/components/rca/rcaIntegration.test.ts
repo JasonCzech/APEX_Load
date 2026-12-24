@@ -19,7 +19,7 @@ import {
   rcaTimelineOverlays,
   rcaSentence,
 } from './rcaModel'
-import { rcaTestAssessment, rcaTestSummary } from './rcaTestFixture'
+import { rcaTestAssessment, rcaTestReportView, rcaTestSummary } from './rcaTestFixture'
 import { rcaSummaryWithLatest, rcaSummaryWithResponse } from './useRootCauseSummary'
 
 const assessment = () => normalizeRcaAssessment(rcaTestAssessment())
@@ -283,6 +283,15 @@ describe('rcaActions', () => {
     const a = assessment()
     expect(rcaHypothesisAnnotation(a.hypotheses[0], a)).toMatchObject({ timestamp: '2026-10-05T12:03:20.000Z', label: 'Root cause #1: Resource pressure' })
     expect(rcaHypothesisAnnotation({ ...a.hypotheses[0], symptoms: [], chain: [] }, a)).toBeNull()
+  })
+  it('carries the disproof check and the next steps, without links, into a finding and a note', () => {
+    const a = assessment()
+    const told = rcaTestReportView().hypotheses[0]
+    expect(rcaHypothesisFinding(a.hypotheses[0], a, 'rca-1', 2, told).root_cause).toMatch(/while latency rises\nDisproof check: not met\. /)
+    const draft = rcaHypothesisNoteDraft(a.hypotheses[0], a, 'link', told)
+    expect(draft).toContain('Disproof check: not met. ')
+    expect(draft).toContain('Next steps:\n- On cart-service, compare CPU')
+    expect(draft).not.toContain('Open cart-service')
   })
   it('drafts a test note with the link that reopens the hypothesis', () => {
     const a = assessment()

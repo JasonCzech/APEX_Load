@@ -358,10 +358,13 @@ func (w Weights) Fingerprint() string {
 		Ceiling, Reason     string
 		Principal           string
 		RequiresAll         bool
+		DisproofNeeds       string
+		// Disproof says the check is judged by more than the indicators.
+		Disproof bool
 	}
 	var set []described
 	for _, s := range All() {
-		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.LeadsTo, s.Indicators, s.Symptoms, s.Phases, s.ErrorClasses, s.InWindow, s.Ceiling, s.CeilingReason, s.Principal, s.RequiresAll})
+		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.LeadsTo, s.Indicators, s.Symptoms, s.Phases, s.ErrorClasses, s.InWindow, s.Ceiling, s.CeilingReason, s.Principal, s.RequiresAll, s.DisproofNeeds, s.Disproof != nil})
 	}
 	// The classifier table's fields are unexported, which JSON would skip.
 	type keywords struct {

@@ -496,6 +496,11 @@ without links and with `links_unavailable`.
   (viewer) compiles them for one window of the run; the root-cause
   investigation offers them as "Open this window in …". Templates are set
   through the API; the dashboard has no editor for them yet.
+- **Entity templates.** An `entity_template` opens one monitored entity. It must use
+  `{entity_id}`, may use `{from_utc}` and `{to_utc}`, and refuses `{trace_id}`; it is
+  validated like the others and has no default. An analysis's response offers it
+  among a hypothesis's next steps for the entities its evidence measured, beside
+  the window link, when the run used one connection of that provider.
 - **Budget.** Link settings are one definition per connection and do not count
   toward the project's 1000 mappings and comparisons. They outlive a deleted
   connection unused, since connection IDs are never reused.

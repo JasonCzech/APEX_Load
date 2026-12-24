@@ -67,6 +67,7 @@ import {
   rcaTemporalText,
   rcaImpactLabel,
   rcaToldHypothesis,
+  rcaWebLink,
 } from './rcaModel'
 import { useRcaPhases } from './useRcaPhases'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
@@ -222,6 +223,12 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
       })}</ul></div>}
       {hypothesis.competing.length > 0 && <p><strong>Also supported:</strong> {hypothesis.competing.map(rcaSignatureLabel).join(', ')}</p>}
       <p className="rca-falsification"><strong>Would disprove it:</strong> {hypothesis.falsification || 'No falsification check is defined for this signature.'}</p>
+      {told?.disproof && <p><strong>Disproof check:</strong> {told.disproof}</p>}
+      {(told?.next_steps?.length ?? 0) > 0 && <div><strong>Next steps:</strong><ol aria-label="Next steps">{told!.next_steps!.map(step => {
+        const link = rcaWebLink(step.url)
+        return <li key={`${step.text} ${step.connection_id || ''}`}>{link ? <a href={link} target="_blank" rel="noopener noreferrer">{step.text}</a> : step.text}</li>
+      })}</ol></div>}
+      {told?.owner && <p><strong>Likely owner:</strong> {told.owner}</p>}
       {hypothesis.limitations.length > 0 && <ul className="rca-limitations" aria-label="Hypothesis limitations">{hypothesis.limitations.map((item, i) => <li key={i}>{rcaSeriesInWords(assessment, item, rcaLimitationText)}</li>)}</ul>}
       {actions && <div className="rca-hypothesis-actions" role="group" aria-label={`Use hypothesis ${hypothesis.rank}`}>
         <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.recordFinding(hypothesis, assessment))}>Record as finding</button>

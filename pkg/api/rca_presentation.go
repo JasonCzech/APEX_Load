@@ -104,6 +104,15 @@ func (h ReportRootCauseHypothesis) Strength() string {
 	return strings.Join(parts, ", ")
 }
 
+// nextStepTexts are the hypothesis's next steps, each in its own words.
+func (h ReportRootCauseHypothesis) nextStepTexts() []string {
+	var out []string
+	for _, step := range h.NextSteps {
+		out = append(out, step.Text)
+	}
+	return out
+}
+
 // reportHypothesisRows state one hypothesis below its title and strength.
 func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, brief bool, location *time.Location) []reportRootCauseRow {
 	var rows []reportRootCauseRow
@@ -127,7 +136,10 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, br
 	if view.Source == reportRootCauseV2 {
 		add("Contradicting evidence", reportListOr(h.Contradicting, "none found"))
 		add("Would disprove it", reportProvidedValue(h.Falsification))
+		add("Disproof check", h.Disproof)
 	}
+	add("Next steps", h.nextStepTexts()...)
+	add("Likely owner", h.Owner)
 	add("Also supported", strings.Join(h.Competing, "; "))
 	add("Limitation", h.Limitations...)
 	if !brief {
@@ -161,7 +173,10 @@ func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHy
 	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
 		remark(fmt.Sprintf("%d more ranked in the Engineer report.", omitted))
 	}
-	add("Next actions", texts(view.NextActions)...)
+	if view.Source != reportRootCauseV2 {
+		// v2's are the leading hypothesis's next steps, printed with it.
+		add("Next actions", texts(view.NextActions)...)
+	}
 	add("Faults and what follows from them", texts(view.Faults)...)
 	add("Not explained", texts(view.Unexplained)...)
 	for at := 0; at < len(view.Causes); {

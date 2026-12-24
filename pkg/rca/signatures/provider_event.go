@@ -14,6 +14,7 @@ var ProviderEvent = Signature{
 	Symptoms:      symptomsOfInference,
 	Competing:     []string{"resource_pressure"},
 	Falsification: "the provider's event is about something the symptom does not use, or was raised by the slowdown itself: the entity's own metrics did not change before the symptom",
+	DisproofNeeds: "whether the slowdown itself raised the event was not measured",
 	Ceiling:       "medium",
 	CeilingReason: "a provider's event says that something happened on what the symptom depends on, not how it caused the symptom",
 }

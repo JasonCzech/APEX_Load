@@ -10,5 +10,6 @@ var CircuitBreaker = Signature{
 	Symptoms:      []string{KindErrors},
 	Competing:     []string{"retries", "rate_limited"},
 	Falsification: "This is wrong if calls still reached the dependency.",
+	DisproofNeeds: "whether calls still reached the dependency while the breaker was open was not measured",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 }

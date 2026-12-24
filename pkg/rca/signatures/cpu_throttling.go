@@ -12,6 +12,7 @@ var CPUThrottling = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"resource_pressure", "autoscaling_lag"},
 	Falsification: "This is wrong if raising the CPU limit leaves latency unchanged.",
+	DisproofNeeds: "only a run with a higher CPU limit can tell",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 	Extra: func(ctx Context, r *Result) {
 		// A limit is reached by using CPU: throttling beside less use of it by

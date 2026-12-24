@@ -2,7 +2,7 @@ import { request } from '../../hooks/apiClient'
 import type { ReportAnnotations, ReportAnnotationsInput, ReportAnnotationsResponse, ReportFinding } from '../../types'
 import type { RcaAssessment, RcaHypothesis, ReportRootCauseHypothesis } from '../../types/rca'
 import { expectedVerdictRevision } from '../runReport/verdictRevision'
-import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaHypothesisTargets, rcaRelationText, rcaSeriesLabel, rcaSignatureLabel, rcaStateLines, rcaSymptomLabel, rcaTargetText, rcaTemporalText } from './rcaModel'
+import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaHypothesisTargets, rcaRelationText, rcaSeriesLabel, rcaSignatureLabel, rcaStateLines, rcaStepTexts, rcaSymptomLabel, rcaTargetText, rcaTemporalText } from './rcaModel'
 
 // rcaHypothesisSentence is a hypothesis in one sentence: its signature, its
 // confidence and what it explains.
@@ -40,7 +40,7 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
     severity: rcaFindingSeverity(told?.severity || h.impact?.severity),
     observed: rcaHypothesisSentence(h, assessment),
     evidence: [...chain, ...rcaStateLines(h, assessment), ...locators].join('\n') || undefined,
-    root_cause: `Generated hypothesis #${h.rank} of root-cause analysis ${analysisId}${revision ? ` (revision ${revision})` : ''}. Would disprove it: ${h.falsification || 'no check defined'}`,
+    root_cause: `Generated hypothesis #${h.rank} of root-cause analysis ${analysisId}${revision ? ` (revision ${revision})` : ''}. Would disprove it: ${h.falsification || 'no check defined'}${told?.disproof ? `\nDisproof check: ${told.disproof}` : ''}`,
     impact: told?.impact?.join('\n') || h.symptoms.map(label).join('; ') || undefined,
   }
 }
@@ -153,10 +153,16 @@ export async function createRunAnnotation(testId: string, note: { timestamp: str
 }
 
 // rcaHypothesisNoteDraft is a test note's opening text for a hypothesis,
-// with the link that reopens it.
-export function rcaHypothesisNoteDraft(h: RcaHypothesis, assessment: RcaAssessment, link: string): string {
+// with the link that reopens it. told is the hypothesis as the server words it.
+export function rcaHypothesisNoteDraft(h: RcaHypothesis, assessment: RcaAssessment, link: string, told?: ReportRootCauseHypothesis): string {
   const involved = rcaHypothesisAnomalies(h, assessment.anomalies)
   const lines = involved.map(({ anomaly, role }) => `- ${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(assessment, anomaly.series)} ${formatRcaEffect(anomaly)} from ${formatRcaTime(anomaly.onset)}`)
   lines.push(...rcaHypothesisTargets(h, assessment).map(t => `- Symptom: ${rcaTargetText(t)}`), ...rcaStateLines(h, assessment).map(text => `- Cause: ${text}`))
-  return [`Root cause #${h.rank}: ${rcaHypothesisSentence(h, assessment)}`, '', ...lines, '', `Would disprove it: ${h.falsification || 'no check defined'}`, '', link].join('\n')
+  const steps = rcaStepTexts(told)
+  return [
+    `Root cause #${h.rank}: ${rcaHypothesisSentence(h, assessment)}`, '', ...lines, '',
+    `Would disprove it: ${h.falsification || 'no check defined'}`, ...(told?.disproof ? [`Disproof check: ${told.disproof}`] : []), '',
+    ...(steps.length ? ['Next steps:', ...steps.map(text => `- ${text}`), ''] : []),
+    link,
+  ].join('\n')
 }

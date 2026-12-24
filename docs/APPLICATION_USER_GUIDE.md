@@ -2962,6 +2962,13 @@ sentence on how to read the outcome:
   invalid run is never above Minor. Below it are the values before and after, how
   far past the SLA it was, which transactions and devices were affected, and
   which could not be judged; those are never counted as unaffected.
+  **Disproof check** says what became of the observation that would disprove it:
+  **not met** (it was looked for and not found), **met** (it was observed: treat the
+  hypothesis as doubtful and find out why first) or **not checked**, with what was
+  not measured or which other run would tell. **Next steps** lists up to five things
+  to do: checks, links that open the time or the component in your monitoring
+  product, then likely fixes, with who can usually make them. Exports have the same
+  steps without the links.
 - **No supported hypothesis** — the panel still draws the run's largest changes
   on the timeline; focus one to look closer. Check **Evidence coverage** for
   what could not be judged: a monitor source that left a gap links to its

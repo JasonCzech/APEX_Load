@@ -22,6 +22,7 @@ var AutoscalingLag = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"cpu_throttling", "cold_start"},
 	Falsification: "This is wrong if latency stayed high once replicas were ready.",
+	Disproof:      disproveScaling,
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 	InWindow:      true,
 	Refuses: func(o Observation) (string, bool) {

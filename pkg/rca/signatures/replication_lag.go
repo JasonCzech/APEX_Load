@@ -10,5 +10,6 @@ var ReplicationLag = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"slow_query", "disk_io_saturation"},
 	Falsification: "This is wrong if affected reads used the primary.",
+	DisproofNeeds: "which database server answered the affected reads was not measured",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 }
