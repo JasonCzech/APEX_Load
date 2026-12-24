@@ -11,6 +11,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"github.com/jasonczech/apexload/pkg/trafficprofile"
 )
 
 // RunArchiveCISource is the commit a CI run was started for, and the
@@ -200,7 +201,7 @@ func addLoadPlan(add func(kind, scope, subject, before, after string), before, a
 	if len(was) == 0 || len(is) == 0 {
 		workload(run, "duration", plainDuration(before.Duration), plainDuration(after.Duration))
 	}
-	named(run, "traffic profile", before.TrafficProfile, after.TrafficProfile)
+	named(run, "traffic profile", offeredTraffic(before.TrafficProfile), offeredTraffic(after.TrafficProfile))
 	// The rest of a goal only says what the run is judged by.
 	goal := func(g *GoalConfig) any {
 		if g == nil {
@@ -209,17 +210,7 @@ func addLoadPlan(add func(kind, scope, subject, before, after string), before, a
 		return []any{g.TargetAverageTPS, g.MinVUsers, g.MaxVUsers}
 	}
 	named(run, "goal", goal(before.GoalConfig), goal(after.GoalConfig))
-	placement := func(a *GeneratorAssignmentSettings) any {
-		if a == nil {
-			return GeneratorAssignmentSettings{}
-		}
-		out := *a
-		if out.PoolID != "" {
-			out.SelectedTargets = nil // The pool's members when the run was created.
-		}
-		return out
-	}
-	named(run, "generator placement", placement(before.Assignment), placement(after.Assignment))
+	named(run, "generator placement", loadPlacement(before.Assignment), loadPlacement(after.Assignment))
 	for _, name := range slices.Sorted(maps.Keys(was)) {
 		a, b := was[name], is[name]
 		if _, both := is[name]; !both {
@@ -227,7 +218,7 @@ func addLoadPlan(add func(kind, scope, subject, before, after string), before, a
 		}
 		workload(name, "start offset", plainDuration(a.StartOffset), plainDuration(b.StartOffset))
 		workload(name, "initialization", a.Initialization, b.Initialization)
-		named(name, "generator placement", placement(a.Assignment), placement(b.Assignment))
+		named(name, "generator placement", loadPlacement(a.Assignment), loadPlacement(b.Assignment))
 		// Stages say how many VUsers ran and for how long.
 		if len(a.Stages) > 0 || len(b.Stages) > 0 {
 			named(name, "load stages", plainStages(a.Stages), plainStages(b.Stages))
@@ -240,6 +231,37 @@ func addLoadPlan(add func(kind, scope, subject, before, after string), before, a
 		workload(name, "ramp up", plainDuration(a.RampUp), plainDuration(b.RampUp))
 		workload(name, "ramp down", plainDuration(a.RampDown), plainDuration(b.RampDown))
 	}
+}
+
+// offeredTraffic is the load a traffic profile makes: each group's targets over
+// time. The rest says where they came from, when, and what they may need.
+func offeredTraffic(profile *TrafficProfile) any {
+	if profile == nil {
+		return nil
+	}
+	groups := make(map[string][]trafficprofile.RuntimePoint, len(profile.Mappings))
+	for _, m := range profile.Mappings {
+		groups[normalizeEffectiveGroupName(m.GroupName)] = m.Points
+	}
+	return []any{profile.RuntimeTarget, profile.Interpolation, plainDuration(profile.TargetDuration), groups}
+}
+
+// loadPlacement is where an assignment puts a run's load. What is to happen
+// when a generator or the controller is lost, and what is held spare for it,
+// moves none.
+func loadPlacement(a *GeneratorAssignmentSettings) GeneratorAssignmentSettings {
+	var out GeneratorAssignmentSettings
+	if a != nil {
+		out = *a
+	}
+	out.TolerateGeneratorLoss, out.FailoverPolicy, out.RecoverySpareVUsers = false, "", 0
+	if out.PoolID != "" {
+		out.SelectedTargets = nil // The pool's members when the run was created.
+	}
+	if out.Mode == generatorAssignmentModeAuto {
+		out.Mode = "" // What none is.
+	}
+	return out
 }
 
 // plainDuration writes a duration one way: 10m and 600s are alike, and none is

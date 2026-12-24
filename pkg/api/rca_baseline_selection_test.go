@@ -15,6 +15,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"github.com/jasonczech/apexload/pkg/trafficprofile"
 )
 
 // scenarioRun archives a valid run of the checkout, hours before rca-run, which
@@ -248,6 +249,8 @@ func TestRCARunChanges(t *testing.T) {
 			Groups:   []TestGroup{{Name: "shop", LinkedDataPools: []LinkedDataPoolUse{{Dataset: "users", PoolID: "1", PoolName: "Users", RowsRevision: "r1"}}}},
 			Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{"shop": group}},
 			CI:       &RunArchiveCISource{Commit: "aaaaaaaaaaaaaaaa", Environment: "perf"}, ReleaseID: "r1", Inputs: &RunInputsSnapshot{},
+			TrafficProfile: &TrafficProfile{RuntimeTarget: "tps", TargetDuration: "10m", RefreshedAt: time.Unix(1, 0),
+				Mappings: []TrafficProfileMapping{{GroupName: "shop", Points: []trafficprofile.RuntimePoint{{Target: 5}}}}},
 			GeneratorInventory: []GeneratorInventoryEntry{{Target: "g1", Version: "1.0"}, {Target: "idle", Version: "0.9"}}, GeneratorShards: []GeneratorShardSummary{{Target: "g1"}},
 		}}
 	}
@@ -312,7 +315,17 @@ func TestRCARunChanges(t *testing.T) {
 			p95 := 500.0
 			m.Provenance.GoalConfig = &GoalConfig{P95LatencyMs: &p95}
 		}, ""},
-		"the traffic profile": {func(m *RunArchiveManifest) { m.Provenance.TrafficProfile = &TrafficProfile{} }, "workload run traffic profile >"},
+		"a traffic profile's targets": {func(m *RunArchiveManifest) { m.Provenance.TrafficProfile.Mappings[0].Points[0].Target = 9 }, "workload run traffic profile >"},
+		"a traffic profile derived again": {func(m *RunArchiveManifest) {
+			p := m.Provenance.TrafficProfile
+			p.RefreshedAt, p.Warnings, p.TargetDuration = time.Unix(9, 0), []string{"a gap was held"}, "600s"
+			p.Source.Kind = "file"
+			p.Mappings[0].ART = &TrafficProfileART{PeakARTMS: 5}
+		}, ""},
+		"no traffic profile": {func(m *RunArchiveManifest) { m.Provenance.TrafficProfile = nil }, "workload run traffic profile >"},
+		"what a lost generator does": {func(m *RunArchiveManifest) {
+			m.Provenance.Assignment = &GeneratorAssignmentSettings{Mode: generatorAssignmentModeAuto, TolerateGeneratorLoss: true, RecoverySpareVUsers: 5, FailoverPolicy: failoverPolicyContinue}
+		}, ""},
 		"where generators run": {func(m *RunArchiveManifest) {
 			m.Provenance.Assignment = &GeneratorAssignmentSettings{PoolID: "eu", SelectedTargets: []string{"g1"}}
 		}, "workload run generator placement >"},

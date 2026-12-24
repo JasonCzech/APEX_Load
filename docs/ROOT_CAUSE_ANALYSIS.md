@@ -1161,7 +1161,10 @@ errors, or falling throughput, on a transaction or action series.
   - `workload` is a group added, removed or renamed, and what a comparable
     workload may still differ in: each group's VUsers, duration, ramps, start
     offset, initialization, load stages and generator placement, and the run's
-    traffic profile and the rate or VUsers its goal drives.
+    traffic profile and the rate or VUsers its goal drives. A profile is
+    compared by its targets over time, not by when or from what it was derived,
+    and placement without what is to happen when a generator or controller is
+    lost.
   - A generator that did not answer when the inventory was taken has no size on
     record, so `generators` is then `unrecorded`, not changed.
   - What only one of the runs recorded is `unrecorded`, last in the list, and
