@@ -6736,6 +6736,7 @@ export interface operations {
                 "baseline_pinned_at"?: (string) | null;
                 "browser_authored_sources"?: Record<string, Record<string, unknown>>;
                 "business_keys"?: (Record<string, unknown>) | null;
+                "ci"?: (Record<string, unknown>) | null;
                 "comparison_fingerprint"?: string;
                 "comparison_metrics"?: Record<string, Record<string, unknown>>;
                 "controller_env"?: Record<string, string>;
@@ -6956,6 +6957,7 @@ export interface operations {
                 "baseline_pinned_at"?: (string) | null;
                 "browser_authored_sources"?: Record<string, Record<string, unknown>>;
                 "business_keys"?: (Record<string, unknown>) | null;
+                "ci"?: (Record<string, unknown>) | null;
                 "comparison_fingerprint"?: string;
                 "comparison_metrics"?: Record<string, Record<string, unknown>>;
                 "controller_env"?: Record<string, string>;
@@ -8122,6 +8124,7 @@ export interface operations {
             "root_cause_view"?: ({
               "acceptance"?: string;
               "analysis_id"?: string;
+              "baseline_selection"?: string;
               "browser_baseline"?: ({
                 "anomalies"?: number;
                 "baseline"?: string;
@@ -8146,6 +8149,7 @@ export interface operations {
                 "summary"?: string;
                 "version"?: string;
               }) | null;
+              "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
               "considered"?: Array<{
@@ -36396,6 +36400,7 @@ export interface operations {
                 "baseline": {
                   "qualification"?: string;
                   "reasons"?: Array<string>;
+                  "runs"?: number;
                   "test_id"?: string;
                 };
                 "contributions"?: Array<Record<string, unknown>>;
@@ -36433,10 +36438,31 @@ export interface operations {
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
+              "baseline_selection"?: ({
+                "acceptance"?: string;
+                "inspected": number;
+                "inventory_count": number;
+                "inventory_incomplete"?: boolean;
+                "reasons"?: Array<string>;
+                "rejected"?: Array<{
+                  "digest"?: string;
+                  "reasons": Array<string>;
+                  "test_id": string;
+                }>;
+                "rolling"?: Array<{
+                  "digest": string;
+                  "test_id": string;
+                }>;
+                "selected_digest"?: string;
+                "selected_test_id"?: string;
+                "status": string;
+                "version": string;
+              }) | null;
               "browser_baseline"?: ({
                 "baseline": {
                   "qualification"?: string;
                   "reasons"?: Array<string>;
+                  "runs"?: number;
                   "test_id"?: string;
                 };
                 "excluded"?: Record<string, number>;
@@ -36526,6 +36552,15 @@ export interface operations {
                 "series": string;
                 "slope_after": number;
                 "slope_before": number;
+              }>;
+              "changes"?: Array<{
+                "after"?: string;
+                "before"?: string;
+                "evidence": Array<Record<string, unknown>>;
+                "kind": string;
+                "scope": string;
+                "subject"?: string;
+                "uncertain"?: boolean;
               }>;
               "coverage": Array<{
                 "detail"?: string;
@@ -36643,6 +36678,8 @@ export interface operations {
               "inputs": {
                 "archive": string;
                 "baseline"?: string;
+                "baseline_selection"?: string;
+                "baseline_set"?: string;
                 "browser_selection"?: string;
                 "browser_symptoms"?: boolean;
                 "engine": string;
@@ -36801,6 +36838,8 @@ export interface operations {
             "inputs"?: ({
               "archive": string;
               "baseline"?: string;
+              "baseline_selection"?: string;
+              "baseline_set"?: string;
               "browser_selection"?: string;
               "browser_symptoms"?: boolean;
               "engine": string;
@@ -44151,6 +44190,7 @@ export interface operations {
               "current": {
                 "groups": Record<string, {
                   "arrival_model": string;
+                  "flow_digest"?: string;
                   "levels": Array<number>;
                   "pacing"?: string;
                   "script_digest"?: string;
@@ -85082,6 +85122,7 @@ export interface operations {
               "current": {
                 "groups": Record<string, {
                   "arrival_model": string;
+                  "flow_digest"?: string;
                   "levels": Array<number>;
                   "pacing"?: string;
                   "script_digest"?: string;
@@ -94831,6 +94872,7 @@ export interface operations {
                 "baseline": {
                   "qualification"?: string;
                   "reasons"?: Array<string>;
+                  "runs"?: number;
                   "test_id"?: string;
                 };
                 "contributions"?: Array<Record<string, unknown>>;
@@ -94868,10 +94910,31 @@ export interface operations {
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
+              "baseline_selection"?: ({
+                "acceptance"?: string;
+                "inspected": number;
+                "inventory_count": number;
+                "inventory_incomplete"?: boolean;
+                "reasons"?: Array<string>;
+                "rejected"?: Array<{
+                  "digest"?: string;
+                  "reasons": Array<string>;
+                  "test_id": string;
+                }>;
+                "rolling"?: Array<{
+                  "digest": string;
+                  "test_id": string;
+                }>;
+                "selected_digest"?: string;
+                "selected_test_id"?: string;
+                "status": string;
+                "version": string;
+              }) | null;
               "browser_baseline"?: ({
                 "baseline": {
                   "qualification"?: string;
                   "reasons"?: Array<string>;
+                  "runs"?: number;
                   "test_id"?: string;
                 };
                 "excluded"?: Record<string, number>;
@@ -94961,6 +95024,15 @@ export interface operations {
                 "series": string;
                 "slope_after": number;
                 "slope_before": number;
+              }>;
+              "changes"?: Array<{
+                "after"?: string;
+                "before"?: string;
+                "evidence": Array<Record<string, unknown>>;
+                "kind": string;
+                "scope": string;
+                "subject"?: string;
+                "uncertain"?: boolean;
               }>;
               "coverage": Array<{
                 "detail"?: string;
@@ -95078,6 +95150,8 @@ export interface operations {
               "inputs": {
                 "archive": string;
                 "baseline"?: string;
+                "baseline_selection"?: string;
+                "baseline_set"?: string;
                 "browser_selection"?: string;
                 "browser_symptoms"?: boolean;
                 "engine": string;
@@ -95236,6 +95310,8 @@ export interface operations {
             "inputs"?: ({
               "archive": string;
               "baseline"?: string;
+              "baseline_selection"?: string;
+              "baseline_set"?: string;
               "browser_selection"?: string;
               "browser_symptoms"?: boolean;
               "engine": string;
@@ -95443,6 +95519,7 @@ export interface operations {
                 "baseline": {
                   "qualification"?: string;
                   "reasons"?: Array<string>;
+                  "runs"?: number;
                   "test_id"?: string;
                 };
                 "contributions"?: Array<Record<string, unknown>>;
@@ -95480,10 +95557,31 @@ export interface operations {
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
+              "baseline_selection"?: ({
+                "acceptance"?: string;
+                "inspected": number;
+                "inventory_count": number;
+                "inventory_incomplete"?: boolean;
+                "reasons"?: Array<string>;
+                "rejected"?: Array<{
+                  "digest"?: string;
+                  "reasons": Array<string>;
+                  "test_id": string;
+                }>;
+                "rolling"?: Array<{
+                  "digest": string;
+                  "test_id": string;
+                }>;
+                "selected_digest"?: string;
+                "selected_test_id"?: string;
+                "status": string;
+                "version": string;
+              }) | null;
               "browser_baseline"?: ({
                 "baseline": {
                   "qualification"?: string;
                   "reasons"?: Array<string>;
+                  "runs"?: number;
                   "test_id"?: string;
                 };
                 "excluded"?: Record<string, number>;
@@ -95573,6 +95671,15 @@ export interface operations {
                 "series": string;
                 "slope_after": number;
                 "slope_before": number;
+              }>;
+              "changes"?: Array<{
+                "after"?: string;
+                "before"?: string;
+                "evidence": Array<Record<string, unknown>>;
+                "kind": string;
+                "scope": string;
+                "subject"?: string;
+                "uncertain"?: boolean;
               }>;
               "coverage": Array<{
                 "detail"?: string;
@@ -95690,6 +95797,8 @@ export interface operations {
               "inputs": {
                 "archive": string;
                 "baseline"?: string;
+                "baseline_selection"?: string;
+                "baseline_set"?: string;
                 "browser_selection"?: string;
                 "browser_symptoms"?: boolean;
                 "engine": string;
@@ -95848,6 +95957,8 @@ export interface operations {
             "inputs"?: ({
               "archive": string;
               "baseline"?: string;
+              "baseline_selection"?: string;
+              "baseline_set"?: string;
               "browser_selection"?: string;
               "browser_symptoms"?: boolean;
               "engine": string;
@@ -96067,6 +96178,7 @@ export interface operations {
                 "baseline": {
                   "qualification"?: string;
                   "reasons"?: Array<string>;
+                  "runs"?: number;
                   "test_id"?: string;
                 };
                 "contributions"?: Array<Record<string, unknown>>;
@@ -96104,10 +96216,31 @@ export interface operations {
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
+              "baseline_selection"?: ({
+                "acceptance"?: string;
+                "inspected": number;
+                "inventory_count": number;
+                "inventory_incomplete"?: boolean;
+                "reasons"?: Array<string>;
+                "rejected"?: Array<{
+                  "digest"?: string;
+                  "reasons": Array<string>;
+                  "test_id": string;
+                }>;
+                "rolling"?: Array<{
+                  "digest": string;
+                  "test_id": string;
+                }>;
+                "selected_digest"?: string;
+                "selected_test_id"?: string;
+                "status": string;
+                "version": string;
+              }) | null;
               "browser_baseline"?: ({
                 "baseline": {
                   "qualification"?: string;
                   "reasons"?: Array<string>;
+                  "runs"?: number;
                   "test_id"?: string;
                 };
                 "excluded"?: Record<string, number>;
@@ -96197,6 +96330,15 @@ export interface operations {
                 "series": string;
                 "slope_after": number;
                 "slope_before": number;
+              }>;
+              "changes"?: Array<{
+                "after"?: string;
+                "before"?: string;
+                "evidence": Array<Record<string, unknown>>;
+                "kind": string;
+                "scope": string;
+                "subject"?: string;
+                "uncertain"?: boolean;
               }>;
               "coverage": Array<{
                 "detail"?: string;
@@ -96314,6 +96456,8 @@ export interface operations {
               "inputs": {
                 "archive": string;
                 "baseline"?: string;
+                "baseline_selection"?: string;
+                "baseline_set"?: string;
                 "browser_selection"?: string;
                 "browser_symptoms"?: boolean;
                 "engine": string;
@@ -101785,6 +101929,10 @@ export interface operations {
                 "digest_only_groups"?: Array<string>;
                 "extractions": Array<string>;
               }) | null;
+              "ci"?: ({
+                "commit": string;
+                "environment"?: string;
+              }) | null;
               "comparison_fingerprint"?: string;
               "comparison_metrics"?: Record<string, {
                 "aggregation"?: string;
@@ -102849,6 +102997,7 @@ export interface operations {
               "workload"?: ({
                 "groups": Record<string, {
                   "arrival_model": string;
+                  "flow_digest"?: string;
                   "levels": Array<number>;
                   "pacing"?: string;
                   "script_digest"?: string;
@@ -103114,6 +103263,10 @@ export interface operations {
                 "digest_only_groups"?: Array<string>;
                 "extractions": Array<string>;
               }) | null;
+              "ci"?: ({
+                "commit": string;
+                "environment"?: string;
+              }) | null;
               "comparison_fingerprint"?: string;
               "comparison_metrics"?: Record<string, {
                 "aggregation"?: string;
@@ -104178,6 +104331,7 @@ export interface operations {
               "workload"?: ({
                 "groups": Record<string, {
                   "arrival_model": string;
+                  "flow_digest"?: string;
                   "levels": Array<number>;
                   "pacing"?: string;
                   "script_digest"?: string;
@@ -110326,6 +110480,10 @@ export interface operations {
                   "digest_only_groups"?: Array<string>;
                   "extractions": Array<string>;
                 }) | null;
+                "ci"?: ({
+                  "commit": string;
+                  "environment"?: string;
+                }) | null;
                 "comparison_fingerprint"?: string;
                 "comparison_metrics"?: Record<string, {
                   "aggregation"?: string;
@@ -110939,6 +111097,10 @@ export interface operations {
                 "business_keys"?: ({
                   "digest_only_groups"?: Array<string>;
                   "extractions": Array<string>;
+                }) | null;
+                "ci"?: ({
+                  "commit": string;
+                  "environment"?: string;
                 }) | null;
                 "comparison_fingerprint"?: string;
                 "comparison_metrics"?: Record<string, {
@@ -112882,6 +113044,7 @@ export interface operations {
             "root_cause_view"?: ({
               "acceptance"?: string;
               "analysis_id"?: string;
+              "baseline_selection"?: string;
               "browser_baseline"?: ({
                 "anomalies": number;
                 "baseline"?: string;
@@ -112910,6 +113073,7 @@ export interface operations {
                 "summary": string;
                 "version": string;
               }) | null;
+              "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
               "considered"?: Array<{

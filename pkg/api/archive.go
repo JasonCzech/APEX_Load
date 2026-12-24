@@ -302,21 +302,24 @@ type RunArchiveProvenance struct {
 	HTTP3Preflight            *RunArchiveHTTP3Preflight           `json:"http3_preflight,omitempty"`
 	ApplicationID             string                              `json:"application_id,omitempty"`
 	ReleaseID                 string                              `json:"release_id,omitempty"`
-	ScenarioID                string                              `json:"scenario_id,omitempty"`
-	ProjectID                 string                              `json:"project_id,omitempty"`
-	RequestedAt               time.Time                           `json:"requested_at,omitempty"`
-	StartedAt                 *time.Time                          `json:"started_at,omitempty"`
-	ScheduledStartAt          *time.Time                          `json:"scheduled_start_at,omitempty"`
-	StopAt                    *time.Time                          `json:"stop_at,omitempty"`
-	ScenarioMode              string                              `json:"scenario_mode,omitempty"`
-	ScriptShakeout            bool                                `json:"script_shakeout,omitempty"`
-	ResourceBaseline          bool                                `json:"resource_baseline,omitempty"`
-	StartDelay                string                              `json:"start_delay,omitempty"`
-	TotalVUsers               int                                 `json:"total_vusers,omitempty"`
-	Duration                  string                              `json:"duration,omitempty"`
-	Assignment                *GeneratorAssignmentSettings        `json:"assignment,omitempty"`
-	GeneratorShards           []GeneratorShardSummary             `json:"generator_shards,omitempty"`
-	GoalConfig                *GoalConfig                         `json:"goal_config,omitempty"`
+	// CI is the commit and environment of the CI job that started the run,
+	// copied when it began; nil for any other run, and for older ones.
+	CI               *RunArchiveCISource          `json:"ci,omitempty"`
+	ScenarioID       string                       `json:"scenario_id,omitempty"`
+	ProjectID        string                       `json:"project_id,omitempty"`
+	RequestedAt      time.Time                    `json:"requested_at,omitempty"`
+	StartedAt        *time.Time                   `json:"started_at,omitempty"`
+	ScheduledStartAt *time.Time                   `json:"scheduled_start_at,omitempty"`
+	StopAt           *time.Time                   `json:"stop_at,omitempty"`
+	ScenarioMode     string                       `json:"scenario_mode,omitempty"`
+	ScriptShakeout   bool                         `json:"script_shakeout,omitempty"`
+	ResourceBaseline bool                         `json:"resource_baseline,omitempty"`
+	StartDelay       string                       `json:"start_delay,omitempty"`
+	TotalVUsers      int                          `json:"total_vusers,omitempty"`
+	Duration         string                       `json:"duration,omitempty"`
+	Assignment       *GeneratorAssignmentSettings `json:"assignment,omitempty"`
+	GeneratorShards  []GeneratorShardSummary      `json:"generator_shards,omitempty"`
+	GoalConfig       *GoalConfig                  `json:"goal_config,omitempty"`
 	// MetricSLAs is the metric SLA set frozen at Start: nil on runs admitted
 	// before metric SLAs existed, an empty list when none applied.
 	MetricSLAs     *analysis.RunMetricSLAFreeze `json:"metric_slas,omitempty"`

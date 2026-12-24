@@ -1,0 +1,272 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+// rcaBaselineSelectionTimeout bounds choosing an automatic baseline.
+const rcaBaselineSelectionTimeout = 60 * time.Second
+
+// Reasons an automatic baseline could not be chosen.
+const (
+	reasonSelectionFailed         = "selection_failed"
+	reasonSelectionTimedOut       = "selection_timed_out"
+	reasonSelectedBaselineChanged = "selected_baseline_changed"
+	reasonCurrentRunUnverified    = "current_run_unverified"
+)
+
+// rcaRunBaselineStore reads the earlier runs of a scenario.
+type rcaRunBaselineStore interface {
+	storage.BrowserBaselineCandidateStore
+	GetTestContext(context.Context, string) (*storage.TestRecord, error)
+	GetRunArchiveContext(context.Context, string) (*storage.RunArchiveRecord, error)
+}
+
+// automaticRCABaseline chooses the baseline of an automatic analysis. It
+// always answers: a selection that fails says so in its receipt, and the
+// analysis goes on without a baseline.
+func (s *Server) automaticRCABaseline(ctx context.Context, project, testID string, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) *rca.RunBaselineSelection {
+	selecting, cancel := context.WithTimeout(ctx, rcaBaselineSelectionTimeout)
+	defer cancel()
+	selection, err := s.selectRCARunBaseline(selecting, project, testID, record, manifest)
+	if err == nil {
+		return selection
+	}
+	reason := reasonSelectionFailed
+	if errors.Is(selecting.Err(), context.DeadlineExceeded) {
+		reason = reasonSelectionTimedOut
+	}
+	slog.Warn("no automatic baseline could be chosen for a root-cause analysis", "test_id", testID, "reason", reason, "error", err)
+	return unavailableRCABaseline(reason)
+}
+
+func unavailableRCABaseline(reason string) *rca.RunBaselineSelection {
+	return &rca.RunBaselineSelection{Version: rca.BaselineSelectionVersion, Status: rca.BaselineSelectionIncomplete, Reasons: []string{reason}}
+}
+
+// selectRCARunBaseline reads the scenario's earlier runs for
+// rca.SelectRunBaseline. A run it cannot read is no baseline; only its own
+// context, or an inventory that cannot be listed, stops it.
+func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID string, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) (*rca.RunBaselineSelection, error) {
+	store, ok := s.store.(rcaRunBaselineStore)
+	if !ok {
+		return nil, errors.New("the runs of a scenario cannot be listed")
+	}
+	current, err := store.GetTestContext(ctx, testID)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil || current.ID != testID || normalizeProjectID(current.ProjectID) != project || archiveRunStarted(manifest).IsZero() {
+		return unavailableRCABaseline(reasonCurrentRunUnverified), nil
+	}
+	// Every run without a scenario would be a candidate for every other.
+	if strings.TrimSpace(current.ScenarioID) == "" {
+		return &rca.RunBaselineSelection{Version: rca.BaselineSelectionVersion, Status: rca.BaselineScenarioUnrecorded}, nil
+	}
+	if !browserSelectionArchiveIdentity(current, record, manifest, s.store) {
+		return unavailableRCABaseline(reasonCurrentRunUnverified), nil
+	}
+	query := storage.BrowserBaselineCandidateQuery{ProjectID: project, ApplicationID: current.ApplicationID, ScenarioID: current.ScenarioID, CurrentTestID: testID, Limit: storage.MaxBrowserBaselineCandidatePage}
+	var inventory []rca.BrowserSelectionCandidate
+	more := true
+	for more && len(inventory) < rca.MaxBaselineInventory {
+		var page []storage.BrowserBaselineCandidate
+		if page, more, err = store.ListBrowserBaselineCandidates(ctx, query); err != nil {
+			return nil, err
+		}
+		for _, c := range page {
+			inventory = append(inventory, rca.BrowserSelectionCandidate{TestID: c.TestID, CompletedAt: c.CompletedAt})
+		}
+		if len(page) == 0 {
+			break
+		}
+		query.AfterID = page[len(page)-1].TestID
+	}
+	currentKey := comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, "")
+	// open reads a candidate's manifest, once more verified to be of a
+	// completed run of this scenario.
+	open := func(ctx context.Context, id string, read func(*storage.RunArchiveRecord, *RunArchiveManifest) error) error {
+		row, err := store.GetTestContext(ctx, id)
+		if err != nil {
+			return err
+		}
+		if row == nil || row.ID != id || normalizeProjectID(row.ProjectID) != project || row.ApplicationID != current.ApplicationID || row.ScenarioID != current.ScenarioID || row.Status != "COMPLETE" {
+			return errors.New("the run is no longer one of the scenario")
+		}
+		if err := s.browserSelectionArchiveStable(ctx, id); err != nil {
+			return err
+		}
+		candidate, err := store.GetRunArchiveContext(ctx, id)
+		if err != nil {
+			return err
+		}
+		lease, err := acquireArchiveMaterialized(ctx, candidate)
+		if err != nil {
+			return err
+		}
+		defer lease.Release()
+		of, err := loadRunArchiveManifestFromRecord(candidate)
+		if err != nil {
+			return err
+		}
+		if !browserSelectionArchiveIdentity(row, candidate, of, s.store) {
+			return errors.New("the archive is not of this run")
+		}
+		return read(candidate, of)
+	}
+	return rca.SelectRunBaseline(ctx, testID, archiveRunStarted(manifest), inventory, more, rca.RunBaselineInspector{
+		Inspect: func(ctx context.Context, c rca.BrowserSelectionCandidate) (found rca.RunBaselineInspection, err error) {
+			if err := open(ctx, c.TestID, func(_ *storage.RunArchiveRecord, of *RunArchiveManifest) (err error) {
+				found.CompletedAt, found.Acceptance = of.CompletedAt, archiveAcceptance(of).Status
+				found.Qualification = rca.QualifyBaseline(currentKey, comparisonWorkloadKey(&baselineComparisonRun{manifest: of}, nil, ""))
+				found.Digest, err = rcaEvidenceDigest(of)
+				return err
+			}); err != nil {
+				return rca.RunBaselineInspection{Reasons: []string{rca.ReasonArchiveUnreadable}}, ctx.Err()
+			}
+			return found, nil
+		},
+		Validity: func(ctx context.Context, c rca.BrowserSelectionCandidate) (string, error) {
+			verdict := rca.ValidityUnknown
+			err := open(ctx, c.TestID, func(candidate *storage.RunArchiveRecord, of *RunArchiveManifest) error {
+				summaries, err := readAllArchiveSummariesContext(ctx, candidate)
+				if err != nil {
+					return err
+				}
+				resources, err := readAllArchiveRecordsContext[ResourceSample](ctx, candidate, func(m *RunArchiveManifest) string { return m.ResourceSamplesFile })
+				if err != nil {
+					return err
+				}
+				verdict = archiveRunValidity(of, archiveValidityIntervals(of, summaries), summaries, resources).Verdict
+				return nil
+			})
+			if err != nil {
+				// What cannot be read is not known to be valid.
+				verdict = rca.ValidityUnknown
+			}
+			return verdict, ctx.Err()
+		},
+	})
+}
+
+// chosenRCABaseline is the receipt an earlier analysis of the same archive was
+// given, nil when none was. A request that names no baseline, or that one, is
+// about the same comparison, so it is not left without it.
+func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, requested string) *rca.RunBaselineSelection {
+	var analyses []*storage.RCAAnalysis
+	if latest, err := store.LatestRCAAnalyses(project, []string{testID}); err == nil && latest[testID].Latest != nil {
+		// The list leaves the payloads out.
+		if analysis, err := store.GetRCAAnalysis(project, testID, latest[testID].Latest.ID); err == nil && analysis != nil {
+			analyses = append(analyses, analysis)
+		}
+	}
+	if reader, ok := store.(completedRCAAnalysesReader); ok {
+		if completed, err := reader.CompletedRCAAnalyses(project, testID); err == nil {
+			analyses = append(analyses, completed...)
+		}
+	}
+	for _, analysis := range analyses {
+		payload := rcaAnalysisPayloadOf(analysis)
+		selection := payload.BaselineSelection
+		if selection == nil || payload.Inputs.Archive != archiveDigest || selection.Version != rca.BaselineSelectionVersion || validateRCABaselineSelection(payload) != nil {
+			continue
+		}
+		if requested != "" && requested != selection.SelectedTestID {
+			return nil
+		}
+		return selection
+	}
+	return nil
+}
+
+// freezeRCABaselineSelection records which receipt, and which runs, an
+// analysis reads.
+func freezeRCABaselineSelection(inputs *rca.InputDigests, selection *rca.RunBaselineSelection) {
+	if selection == nil {
+		return
+	}
+	raw, _ := json.Marshal(selection)
+	inputs.BaselineSelection = sha256BytesHex(raw)
+	if len(selection.Rolling) > 0 {
+		raw, _ = json.Marshal(selection.Rolling)
+		inputs.BaselineSet = sha256BytesHex(raw)
+	}
+}
+
+// validateRCABaselineSelection refuses a receipt other than the one an
+// analysis froze, or one its baseline does not match.
+func validateRCABaselineSelection(payload rcaAnalysisPayload) error {
+	selection := payload.BaselineSelection
+	var frozen rca.InputDigests
+	freezeRCABaselineSelection(&frozen, selection)
+	if frozen.BaselineSelection != payload.Inputs.BaselineSelection || frozen.BaselineSet != payload.Inputs.BaselineSet {
+		return errors.New("the frozen baseline selection could not be verified")
+	}
+	if selection != nil && (selection.SelectedTestID != payload.Request.BaselineTestID || selection.SelectedDigest != payload.Inputs.Baseline || (selection.Status == rca.BaselineSelected) != (selection.SelectedTestID != "")) {
+		return errors.New("the frozen baseline selection does not match the analysis's baseline")
+	}
+	return nil
+}
+
+// readRCABaselineHistory summarizes the runs of a rolling baseline other than
+// the baseline itself: from their intervals alone, one at a time, keeping none
+// of the points. A run that changed since it was selected is left out.
+func (s *Server) readRCABaselineHistory(ctx context.Context, selection *rca.RunBaselineSelection, budget rca.Budget) ([]rca.RunHistory, []rca.Limitation) {
+	if selection == nil || len(selection.Rolling) < rca.RollingMinRuns {
+		return nil, nil
+	}
+	var out []rca.RunHistory
+	for _, run := range selection.Rolling {
+		if run.TestID == selection.SelectedTestID {
+			continue
+		}
+		if history, ok := s.summarizeRCABaselineRun(ctx, run, budget); ok {
+			out = append(out, history)
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if read := len(out) + 1; read < rca.RollingMinRuns {
+		return nil, []rca.Limitation{{Code: rca.LimitationRollingInsufficient, Detail: "too few of the runs selected for the rolling baseline could still be read, so the run was compared with the newest alone"}}
+	}
+	return out, nil
+}
+
+func (s *Server) summarizeRCABaselineRun(ctx context.Context, run rca.BaselineRun, budget rca.Budget) (rca.RunHistory, bool) {
+	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, run.TestID)
+	if !ok {
+		return rca.RunHistory{}, false
+	}
+	lease, err := acquireArchiveMaterialized(ctx, record)
+	if err != nil {
+		return rca.RunHistory{}, false
+	}
+	defer lease.Release()
+	manifest, err := loadRunArchiveManifestFromRecord(record)
+	if err != nil {
+		return rca.RunHistory{}, false
+	}
+	if digest, err := rcaEvidenceDigest(manifest); err != nil || digest != run.Digest {
+		return rca.RunHistory{}, false
+	}
+	summaries, err := readAllArchiveSummariesContext(ctx, record)
+	if err != nil {
+		return rca.RunHistory{}, false
+	}
+	transactions, _, _, _, err := readTransactionSeries(ctx, record, manifest, rca.NewBudgeter(budget, nil, rca.LiveHeapBytes), budget.MaxSeries, budget.MaxSeriesPoints, nil)
+	if err != nil {
+		return rca.RunHistory{}, false
+	}
+	addSummaryLLMSeries(transactions, archiveIdentityScope(manifest), summaries)
+	key := comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, "")
+	return rca.SummarizeRun(run.TestID, archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(&key)), transactions.list(), rca.DefaultDetectParams), true
+}

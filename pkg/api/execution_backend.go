@@ -484,6 +484,10 @@ func buildRunArchiveProvenanceFromSnapshotWithInputs(snapshot *ManagedTest, incl
 	provenance.BrowserAuthoredSources = browserAuthoredDefinitionsForGroups(snapshot.Groups)
 	provenance.ApplicationID = snapshot.ApplicationID
 	provenance.ReleaseID = snapshot.ReleaseID
+	provenance.CI = runArchiveCISource(snapshot.MaterializationKey)
+	if provenance.CI == nil && snapshot.initialArchiveProvenance != nil {
+		provenance.CI = cloneRunArchiveCISource(snapshot.initialArchiveProvenance.CI)
+	}
 	provenance.ScenarioID = snapshot.ScenarioID
 	provenance.ProjectID = normalizeProjectID(snapshot.ProjectID)
 	provenance.RequestedAt = snapshot.CreatedAt

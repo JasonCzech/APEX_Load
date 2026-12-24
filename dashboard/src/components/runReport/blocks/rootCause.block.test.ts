@@ -81,6 +81,13 @@ describe('root cause block', () => {
     expect(snapshot.notes?.[0]).toContain('The run failed a target')
   })
 
+  it('lists what changed since the baseline, without a commit', async () => {
+    const changes = [{ kind: 'build', scope: 'run', before: 'cafe', after: 'beef', evidence: [] }, { kind: 'pacing', scope: 'shop', evidence: [] }]
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ changes, baseline_selection: { version: 'baseline_selection.v1', status: 'scenario_unrecorded', inventory_count: 0, inspected: 0 } })) }))
+    expect(snapshot.tables!.find(t => t.caption === 'Changed since the baseline')?.rows).toEqual([['Build changed'], ['Pacing of shop changed']])
+    expect(snapshot.notes).toContain('No baseline was chosen: the run is of no saved scenario.')
+  })
+
   it('lists what ran out or bends as the load grew', async () => {
     const response = { series: 'transaction/Checkout/p95_ms', role: 'symptom', kind: 'latency', class: 'bends', load_unit: 'vusers', levels: [], slope_before: 0, slope_after: 20, last_good_load: 30, first_degraded_load: 40, quality: 'strong' }
     const flat = { ...response, series: 'transaction/Login/p95_ms', class: 'flat', last_good_load: undefined, first_degraded_load: undefined }

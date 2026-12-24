@@ -86,6 +86,10 @@ type WorkloadGroup struct {
 	// Pacing is a canonical description of the pacing and think-time policy.
 	Pacing       string `json:"pacing,omitempty"`
 	ScriptDigest string `json:"script_digest,omitempty"`
+	// FlowDigest covers only what the script does, not the settings,
+	// parameters or data a run may override. It says what changed, and takes
+	// no part in qualifying a baseline.
+	FlowDigest string `json:"flow_digest,omitempty"`
 }
 
 // WorkloadQualification says whether a baseline offered the same load as the

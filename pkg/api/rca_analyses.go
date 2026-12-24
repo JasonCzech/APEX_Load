@@ -104,7 +104,9 @@ const (
 // name. An IBM MQ queue gives its depth, bounded by its maximum, and the age of
 // its oldest message.
 // archive.16: a metric names the one that measures its limit (a pool's size, a
-// container's memory limit), so its level is judged against that.
+// container's memory limit), so its level is judged against that. An
+// automatic analysis chooses its baseline and the runs of a rolling one, and
+// how the run was set up is compared with the baseline's.
 const rcaArchiveAdapterVersion = "archive.16"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -196,9 +198,11 @@ type rcaEvidenceSource struct {
 // rcaAnalysisPayload is what an analysis row holds.
 type rcaAnalysisPayload struct {
 	BrowserSelection *rca.BrowserBaselineSelection `json:"browser_selection,omitempty"`
-	Request          rcaAnalysisRequest            `json:"request"`
-	Inputs           rca.InputDigests              `json:"inputs"`
-	Assessment       *rca.Assessment               `json:"assessment,omitempty"`
+	// BaselineSelection is the receipt of an automatic baseline.
+	BaselineSelection *rca.RunBaselineSelection `json:"baseline_selection,omitempty"`
+	Request           rcaAnalysisRequest        `json:"request"`
+	Inputs            rca.InputDigests          `json:"inputs"`
+	Assessment        *rca.Assessment           `json:"assessment,omitempty"`
 	// Excerpts are the series windows the assessment's evidence references
 	// name, frozen with it.
 	Excerpts []RCAEvidenceExcerpt `json:"excerpts,omitempty"`
@@ -620,6 +624,19 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 			request.BaselineTestID = selection.SelectedTestID
 		}
 	}
+	// An explicit baseline comes first, then the browser policy's, then the
+	// automatic one, which stays the run's once an analysis has it.
+	var automatic *rca.RunBaselineSelection
+	named := request.BaselineTestID != ""
+	if selection == nil {
+		automatic = chosenRCABaseline(store, project, testID, archiveDigest, request.BaselineTestID)
+		if automatic == nil && request.BaselineTestID == "" && origin == storage.RCAOriginAutomatic {
+			automatic = s.automaticRCABaseline(ctx, project, testID, record, manifest)
+		}
+		if automatic != nil {
+			request.BaselineTestID = automatic.SelectedTestID
+		}
+	}
 	inputs := rca.InputDigests{BrowserSymptoms: request.BrowserSymptoms, Archive: archiveDigest, Engine: rcaEngineVersion, SignatureSet: signatures.Version}
 	if selection != nil {
 		raw, _ := json.Marshal(selection)
@@ -627,6 +644,14 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	}
 	if request.BaselineTestID != "" {
 		baseline, status, message := s.rcaBaselineArchive(ctx, testID, project, request.BaselineTestID)
+		if automatic != nil && (status != 0 || baseline.Digest != automatic.SelectedDigest) {
+			if named {
+				automatic = nil // The receipt is of what the run was then.
+			} else {
+				// Nobody asked for this baseline, so losing it stops nothing.
+				automatic, baseline, status = unavailableRCABaseline(reasonSelectedBaselineChanged), rcaBaselineInput{}, 0
+			}
+		}
 		if status != 0 {
 			return nil, false, &rcaRequestError{Status: status, Message: message}
 		}
@@ -636,6 +661,7 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 		inputs.Baseline = baseline.Digest
 		request.BaselineTestID = baseline.TestID
 	}
+	freezeRCABaselineSelection(&inputs, automatic)
 	// Evidence is captured afresh when asked, when the run has none, or when
 	// the archive or the project's decisions changed since the latest
 	// capture; otherwise the latest is reused, so identical requests share
@@ -662,7 +688,7 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	var analysis *storage.RCAAnalysis
 	var created bool
 	for attempt := 0; ; attempt++ {
-		payload, _ := json.Marshal(rcaAnalysisPayload{Request: request, Inputs: inputs, ArchiveManifest: manifestDigest, Attempt: attempt, BrowserSelection: selection})
+		payload, _ := json.Marshal(rcaAnalysisPayload{Request: request, Inputs: inputs, ArchiveManifest: manifestDigest, Attempt: attempt, BrowserSelection: selection, BaselineSelection: automatic})
 
 		if admission != nil {
 			fenced, ok := s.store.(rcaAutoAdmissionStore)
@@ -1213,7 +1239,7 @@ func (s *Server) assessRCAAnalysis(ctx context.Context, analysis *storage.RCAAna
 // assessRCAAnalysisWithExcerpts also takes the evidence excerpts the
 // assessment's references name, from the series it judged.
 func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rca.Assessment, []RCAEvidenceExcerpt, error) {
-	if err := validateRCABrowserSelection(payload); err != nil {
+	if err := errors.Join(validateRCABrowserSelection(payload), validateRCABaselineSelection(payload)); err != nil {
 		return nil, nil, err
 	}
 	if payload.Inputs.Engine != rcaEngineVersion {
@@ -1317,6 +1343,14 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		}
 		if baselineArchive.comparable() && baselineArchive.rowsErr == nil && baselineArchive.rows != nil {
 			rows.compareWith(baselineArchive.rows)
+		}
+	}
+	var history []rca.RunHistory
+	var historyLimitations []rca.Limitation
+	if baselineArchive.comparable() {
+		history, historyLimitations = s.readRCABaselineHistory(readCtx, payload.BaselineSelection, rca.DefaultBudget)
+		if err := readCtx.Err(); err != nil {
+			return nil, nil, readErr(err)
 		}
 	}
 	// Each transaction's time anatomy, the run's and a comparable
@@ -1443,6 +1477,10 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
+	if input.Detection.Baseline != nil {
+		input.Detection.Baseline.History = history
+		input.Changes = rcaRunChanges(manifest, baselineArchive.manifest)
+	}
 	if input.Detection.Baseline != nil && baselineArchive.rowsErr == nil {
 		input.BaselineSteps = baselineArchive.rows.steps.evidence()
 		input.BaselineErrors = baselineArchive.rows.errors.evidence()
@@ -1454,8 +1492,8 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	assessment := rca.Analyze(input, budgeter)
 	assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics)
 	assessment.Limitations = append(assessment.Limitations, limitations...)
-	assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations)
-	assessment.BrowserSelection = payload.BrowserSelection
+	assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations, payload.BaselineSelection.Limitations(), historyLimitations)
+	assessment.BrowserSelection, assessment.BaselineSelection = payload.BrowserSelection, payload.BaselineSelection
 	assessment.AnalysisID, assessment.Revision, assessment.Inputs = analysis.ID, analysis.Revision, payload.Inputs
 	return &assessment, rcaEvidenceExcerpts(&assessment, input.Detection.Series), nil
 }

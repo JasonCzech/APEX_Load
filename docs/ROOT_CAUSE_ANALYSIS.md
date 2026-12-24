@@ -141,7 +141,7 @@ Rerun with `go test ./pkg/rca -run '^$' -bench BenchmarkRCA -benchtime 5x`.
 
 ## Root-cause onset detection
 
-Onset detection (`pkg/rca/detect.go`, parameters `detect.v6` in
+Onset detection (`pkg/rca/detect.go`, parameters `detect.v7` in
 `detect_params.go`, recorded in each assessment's `detection` block) finds
 where a series changed and whether it recovered. It reads only frozen
 evidence.
@@ -612,6 +612,13 @@ evidence.
   when `baseline_test_id` names a run whose workload qualification is not
   `unqualified`. A level with fewer than ten baseline buckets is not judged
   (`insufficient_baseline`).
+- **Rolling baseline.** When three to five earlier runs were selected
+  automatically, a symptom's `load` anomaly is judged by all of them: around
+  the median of the runs' medians, with a scale that adds how much the runs
+  differ from each other to how much one varies (root of the sum of squares),
+  so what differs from run to run anyway is no change (`detect.v7`).
+  `baseline.runs` says how many there were. Causes compare with the selected
+  run. Only summaries of the other runs are kept, never their points.
 - **Statistic.** Robust z = (x − median) / max(1.4826 × MAD, 5% of the median,
   unit floor): 5 ms of latency, 0.5 points of error rate, 0.1 requests per
   second of throughput, 0.01 of layout shift score (`score_floor`), device
@@ -1035,6 +1042,28 @@ errors, or falling throughput, on a transaction or action series.
     so confidence is at most medium, and low when nothing connects them, the
     resource is memory, or the symptom also changed while that load was held.
     With no such resource only the knee is reported.
+- **What changed.** With a comparable baseline, the assessment lists what
+  differs in how the two runs were set up (`changes`, `pkg/api/rca_changes.go`;
+  at most 64, `run_changes_truncated`), the likeliest cause first: `script`,
+  `build`, `release`, `environment`, `runtime_setting`, `pacing`, `workload`,
+  `data`, `generators`.
+  - A runtime setting is named by its path; its values are never stored or
+    printed. Pacing, parameters and the rows of a data pool are named the same
+    way. Secrets are masked in archives, so a changed secret is not found.
+  - A script's flow (its steps, `flow_digest`) is recorded apart from its
+    settings, parameters and data, so changing those is not a script change.
+    When only the whole script's digest differs, the change is `uncertain`.
+  - `build` is the commit of the CI job that started the run (a pull request's
+    head), 12 characters of it, and `environment` that job's. They are archived
+    when the run starts, without the repository's name. Reports say the build
+    changed and leave the commit to the dashboard. The version of the
+    application under test is not recorded.
+  - What only one of the runs recorded is `unrecorded`, last in the list, and
+    never a cause. That includes every such field of older runs.
+  - `change_introduced` explains the symptoms that differ from the baseline
+    and that nothing in the run explains. All of them get one hypothesis. It
+    is medium when exactly one thing changed and a rolling baseline shows the
+    shift, and low otherwise.
 - **Metric decisions.** An editor records one as an `rca_metric_kind`
   definition at `/api/v1/analysis/rca-metric-kinds?project_id=…` (GET, POST;
   GET, PUT and DELETE by ID; viewer to read; available where the project
@@ -1551,9 +1580,10 @@ returning v1.
 | `PUT /api/v1/projects/{id}/analysis-settings` | Project admin | Body `{expected_revision, root_cause, business_keys}`; 409 when the settings changed since that revision |
 
 - **Stored size.** An assessment larger than the 2 MiB stored limit is cut,
-  not failed. The least load-bearing parts go first: the coverage rows'
+  not failed. The least load-bearing parts go first: the runs refused as an
+  automatic baseline (never the selected one), the coverage rows'
   source lists, validity windows,
-  spikes, the state evidence no hypothesis rests on, load responses and capacity results, browser baseline results, mapping opportunities
+  spikes, the state evidence and the changes since the baseline no hypothesis rests on, load responses and capacity results, browser baseline results, mapping opportunities
   (smallest gain first), the graph's unused and weakest edges and uncited
   nodes, the smallest step contributions (folded into their anomaly's
   remainder), the kinds of failure that rose least, anomalies no hypothesis cites
@@ -1565,6 +1595,7 @@ returning v1.
   before its evidence and SLA details.
 - **Frozen inputs.** An analysis's `input_digest` hashes the archive's
   manifest digest, the evidence revision, the baseline archive's digest, the
+  receipt of an automatic baseline and the runs of its rolling baseline, the
   digests of the mapping and metric decisions frozen into the evidence revision, the
   policy revision (unused: the pinned `browser_policy` the browser baseline
   applies is covered by the archive manifest digest, and its revision is
@@ -1590,7 +1621,8 @@ returning v1.
   protocols' and the browser's dependencies, and matches the run's targets;
   `archive.15` reads metrics by their declaration or decision before their
   names, and connects the series of a source bound to a dependency;
-  `archive.16` says which metric measures another's limit). Changing a value makes a new analysis; a change to
+  `archive.16` says which metric measures another's limit, chooses the baseline
+  of an automatic analysis and compares how the runs were set up). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;
@@ -1662,6 +1694,25 @@ returning v1.
   project. Its workload qualification against the run appears as `baseline`
   coverage. Unless it is `unqualified`, onset detection compares each load
   level with the baseline's same level.
+- **Automatic baseline.** An automatic analysis chooses its own
+  (`pkg/rca/baseline_selection.go`). A baseline named in a request comes first,
+  then the browser policy's (`pinned_run`, `latest_compatible`), then this one.
+  - It is the newest completed run of the same project, application and
+    scenario that ended before the run began, whose validity is `valid`, whose
+    workload is `qualified` or `partial` and recorded, and which passed its
+    SLA. A run without an SLA is accepted only when no run passed one. Ties go
+    by run ID. A run that breached its SLA is never one.
+  - Up to 4,096 runs are listed (`baseline_inventory_incomplete`) and 16
+    opened, manifests first, within 60 seconds. The first four more that
+    qualify the same way make the rolling baseline; with fewer than three runs
+    in all it is not used (`rolling_baseline_insufficient`).
+  - `baseline_selection` is the receipt (`baseline_selection.v1`): the runs
+    chosen, their digests, and why others were refused. It is frozen with the
+    analysis. A later request for the same archive that names no baseline, or
+    that one, keeps it.
+  - With no qualified run, no saved scenario, or a selection that failed or
+    ran out of time, the analysis runs without a baseline and says so
+    (`no_qualified_baseline`).
 - **Investigation.** Where a project presents v2, the run report's
   Diagnostics area leads with a Root cause panel: the analysis (automatic or
   requested, its revision), the run's validity, the series judged, a

@@ -30,12 +30,12 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		g.EffectiveEndAt = nil
 		groups = append(groups, g)
 	}
-	scripts := map[string]string{}
+	scripts, flows := map[string]string{}, map[string]string{}
 	for _, g := range test.Groups {
 		if g.script != nil {
 			if projected, err := scriptdisclosure.Project(g.script); err == nil {
 				projected.ID, projected.Name, projected.ProjectID = "", "", ""
-				scripts[g.Name] = comparisonDigest(projected)
+				scripts[g.Name], flows[g.Name] = comparisonDigest(projected), workloadFlowDigest(projected)
 			}
 		}
 	}
@@ -46,6 +46,10 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		Scripts map[string]string
 	}{groups, p.RuntimeSettings, scripts})
 	p.Workload = frozenWorkloadKey(p, test, scripts)
+	for name, group := range p.Workload.Groups {
+		group.FlowDigest = flows[name]
+		p.Workload.Groups[name] = group
+	}
 	p.ComparisonMetrics = map[string]BaselineMetricDefinition{}
 	for _, target := range externalMetricTargetsForTest(test) {
 		parsed, err := url.Parse(target.URL)

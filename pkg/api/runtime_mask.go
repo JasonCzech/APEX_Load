@@ -957,6 +957,7 @@ func maskTestGroupsRuntimeSettings(groups []TestGroup) []TestGroup {
 // so it must never retain runnable credentials.
 func maskRunArchiveProvenance(provenance RunArchiveProvenance) RunArchiveProvenance {
 	provenance.BrowserAuthoredSources = cloneBrowserAuthoredDefinitions(provenance.BrowserAuthoredSources)
+	provenance.CI = cloneRunArchiveCISource(provenance.CI)
 	provenance.LiveTables = cloneLiveTableArchiveSummaries(provenance.LiveTables)
 	provenance.ProjectLiveTables = append([]RunArchiveProjectLiveTableAttachment(nil), provenance.ProjectLiveTables...)
 	provenance.TelemetryPolicy = cloneTelemetryBudgetPolicy(provenance.TelemetryPolicy)

@@ -306,6 +306,8 @@ type DetectionBaseline struct {
 	DocumentsIncomplete bool
 	Levels              []LoadLevel
 	Series              []Series
+	// History are more runs of the same load, for a rolling baseline.
+	History []RunHistory
 }
 
 // DetectionInput is the frozen evidence onset detection reads.
@@ -591,7 +593,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 				continue
 			}
 			run, b := comparable(s, b)
-			out.againstBaseline(run, detection.Levels, b, baselineLevels, BaselineRef{TestID: input.Baseline.TestID, Qualification: input.Baseline.Qualification})
+			out.againstBaseline(run, detection.Levels, b, baselineLevels, BaselineRef{TestID: input.Baseline.TestID, Qualification: input.Baseline.Qualification}, input.Baseline.History)
 		}
 	}
 	switch {
@@ -1429,8 +1431,9 @@ func (o *detectOutput) boundDeviceBursts(isDevice, isSymptom func(Anomaly) bool)
 }
 
 // againstBaseline compares each bucket of a level with the baseline run's
-// buckets at the same load.
-func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, baselineLevels []LoadLevel, ref BaselineRef) {
+// buckets at the same load, and with those of the runs before it where enough
+// of them compare.
+func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, baselineLevels []LoadLevel, ref BaselineRef, history []RunHistory) {
 	p, whole, wholeBaseline := o.params, s, b
 	spans := segments(s, levels)
 	baselineSpans := segments(b, baselineLevels)
@@ -1462,9 +1465,17 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 			short = true
 			continue
 		}
+		refs := []reference{o.reference(used, s)}
+		for _, run := range history {
+			if r, ok := run.at(s, level, p.LevelTolerance); ok {
+				refs = append(refs, r)
+			}
+		}
+		usual, runs := o.rolling(refs)
+		ref.Runs = runs
 		d := o.newDetector(s, ScopeLoad, level.Label(), ref, len(spans[index]))
 		d.against = func(time.Time) []timeSpan { return bucketSpans(used, b.Bucket) }
-		d.ref = o.reference(used, s)
+		d.ref = usual
 		for _, point := range spans[index] {
 			if usableForSeries(s, point) {
 				d.observe(point, o.score(d.ref, point))

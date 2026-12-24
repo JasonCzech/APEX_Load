@@ -14,6 +14,9 @@ export interface RcaInputDigests {
   archive: string
   evidence_revision: number
   baseline?: string
+  // The automatic baseline's receipt, and the runs of its rolling baseline.
+  baseline_selection?: string
+  baseline_set?: string
   mapping?: string
   metric_kinds?: string
   // Set when the providers were asked again after an earlier analysis.
@@ -468,12 +471,44 @@ export interface RcaAssessment {
   capacity?: RcaCapacity[]
   // What ran out or bends as the load grew first; engines before v13 have none.
   load_response?: RcaLoadResponse[]
+  // How an automatic analysis chose its baseline (baseline_selection.v1).
+  baseline_selection?: RcaBaselineSelection
+  // What differs in how the run and its baseline were set up, the likeliest
+  // cause first.
+  changes?: RcaRunChange[]
   littles_law?: RcaLittlesLaw[]
   // Browser document cohorts against the baseline run (browser_baseline.v1).
   browser_baseline?: RcaBrowserBaseline
   // Browser baseline admission receipt (browser_selection.v1), present even
   // when no baseline comparison ran.
   browser_selection?: RcaBrowserBaselineSelection
+}
+
+export interface RcaBaselineSelection {
+  version: string
+  status: 'selected' | 'no_qualified_baseline' | 'scenario_unrecorded' | 'selection_unavailable' | string
+  inventory_count: number
+  inventory_incomplete?: boolean
+  inspected: number
+  selected_test_id?: string
+  selected_digest?: string
+  acceptance?: string
+  // rolling is the runs whose own differences a change is judged by.
+  rolling?: { test_id: string; digest: string }[]
+  reasons?: string[]
+  rejected?: RcaBrowserCandidateRejection[]
+}
+
+// RcaRunChange names a setting, never its values. 'unrecorded' in before or
+// after says a run did not record it.
+export interface RcaRunChange {
+  kind: string
+  scope: string
+  subject?: string
+  before?: string
+  after?: string
+  uncertain?: boolean
+  evidence: RcaEvidenceRef[]
 }
 
 export interface RcaBrowserCandidateRejection {
@@ -598,6 +633,10 @@ export interface ReportRootCause {
   coverage_guidance?: { title: string; text: string; suggestions: string[] }[]
   // load_response says what ran out or bends as the load grew, and where.
   load_response?: string[]
+  // baseline_selection says which run was chosen as the baseline, or why none was.
+  baseline_selection?: string
+  // changes say what differs in how the run and its baseline were set up.
+  changes?: string[]
   // targets are the limits the run breached, failures first, each with the
   // changes that breached it or that there was none.
   targets?: { target: string; status: string; findings: string[] }[]

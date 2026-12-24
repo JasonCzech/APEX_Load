@@ -236,7 +236,7 @@ func (s *Server) queueRCAEnrichment(analysis *storage.RCAAnalysis, payload rcaAn
 	}) {
 		return
 	}
-	next := rcaAnalysisPayload{Request: payload.Request, Inputs: payload.Inputs, ArchiveManifest: payload.ArchiveManifest, BrowserSelection: payload.BrowserSelection,
+	next := rcaAnalysisPayload{Request: payload.Request, Inputs: payload.Inputs, ArchiveManifest: payload.ArchiveManifest, BrowserSelection: payload.BrowserSelection, BaselineSelection: payload.BaselineSelection,
 		Enrichment: &rcaEnrichmentPlan{Of: analysis.ID, Windows: windows}}
 	body, err := json.Marshal(next)
 	if err != nil {

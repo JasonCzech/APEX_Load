@@ -1,0 +1,159 @@
+package rca
+
+import (
+	"math/rand"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+)
+
+const checkoutP95 = "transaction/checkout/p95_ms"
+
+func scriptChange(group string) RunChange {
+	return RunChange{Kind: ChangeScript, Scope: group, Before: "aaaa", After: "bbbb"}
+}
+
+// comparedRun is a run at 260 ms against a baseline, and earlier runs, whose
+// usual latencies are given.
+func comparedRun(t *testing.T, changes []RunChange, usual ...float64) Assessment {
+	t.Helper()
+	rng := rand.New(rand.NewSource(23))
+	latency := func(ms float64) []Series { return []Series{detectSeries(checkoutP95, noisy(rng, 60, ms, 5))} }
+	baseline := &DetectionBaseline{TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(60), Series: latency(usual[0])}
+	for _, ms := range usual[1:] {
+		baseline.History = append(baseline.History, SummarizeRun("earlier", oneLevel(60), latency(ms), DefaultDetectParams))
+	}
+	return Analyze(AnalysisInput{Changes: changes, Detection: DetectionInput{Levels: oneLevel(60), Series: latency(260), Baseline: baseline}}, NewBudgeter(DefaultBudget, nil, nil))
+}
+
+func TestChangeIntroduced(t *testing.T) {
+	steady := []float64{200, 201, 199, 202}
+	runtime := RunChange{Kind: ChangeRuntimeSetting, Scope: "shop", Subject: "http.timeout_ms"}
+	unsaid := RunChange{Kind: ChangeBuild, Scope: ChangeScopeRun, Before: ChangeUnrecorded, After: "cccc"}
+	doubtful := RunChange{Kind: ChangeScript, Scope: "shop", Before: "aaaa", After: "bbbb", Uncertain: true}
+	for name, tc := range map[string]struct {
+		changes    []RunChange
+		usual      []float64
+		confidence string
+	}{
+		"one change, and history shows it":   {[]RunChange{scriptChange("shop")}, steady, ConfidenceMedium},
+		"the same change in two groups":      {[]RunChange{scriptChange("shop"), scriptChange("search")}, steady, ConfidenceMedium},
+		"one change against one run":         {[]RunChange{scriptChange("shop")}, steady[:1], ConfidenceLow},
+		"one change against two runs":        {[]RunChange{scriptChange("shop")}, steady[:2], ConfidenceLow},
+		"two changes":                        {[]RunChange{scriptChange("shop"), runtime}, steady, ConfidenceLow},
+		"one change, another not recorded":   {[]RunChange{scriptChange("shop"), unsaid}, steady, ConfidenceLow},
+		"one that may be of no consequence":  {[]RunChange{doubtful}, steady, ConfidenceLow},
+		"nothing known to have changed":      {[]RunChange{unsaid}, steady, ""},
+		"identical runs":                     {nil, steady, ""},
+		"no slower than earlier runs varied": {[]RunChange{scriptChange("shop")}, []float64{200, 290, 230, 260}, ""},
+		"no slower than the baseline":        {[]RunChange{scriptChange("shop")}, []float64{260, 261, 259}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := comparedRun(t, tc.changes, tc.usual...)
+			h := hypothesisFor(a.Hypotheses, signatures.ChangeIntroduced.Name)
+			if tc.confidence == "" {
+				if h != nil || len(a.Hypotheses) != 0 {
+					t.Fatalf("%+v", a.Hypotheses)
+				}
+				return
+			}
+			if h == nil || h.Confidence != tc.confidence || a.Outcome != OutcomeSupported || h.Rank != 1 || len(h.Symptoms) == 0 || len(h.Supporting) == 0 || h.Supporting[0].Kind != EvidenceRunProvenance {
+				t.Fatalf("%+v\n%+v", h, a.Anomalies)
+			}
+			if v := a.Verdicts[0].Signatures[0]; v.Signature != h.Signature || v.HypothesisID != h.ID || slices.Contains(a.Verdicts[0].NotApplicable, h.Signature) {
+				t.Fatalf("%+v", a.Verdicts[0])
+			}
+		})
+	}
+}
+
+// What the run itself explains needs no change since the baseline, on
+// whichever scope it was found.
+func TestChangeIntroducedOnlyWithoutAnInRunCause(t *testing.T) {
+	series := []Series{detectSeries(checkoutP95, nil)}
+	at := func(from, to int) Anomaly {
+		return Anomaly{Series: checkoutP95, Direction: DirectionIncrease, Onset: detectStart.Add(time.Duration(from) * detectBucket), End: detectStart.Add(time.Duration(to) * detectBucket)}
+	}
+	load, inRun := at(10, 40), at(20, 40)
+	load.ID, load.Scope, load.PeakZ = "load", ScopeLoad, 9
+	inRun.ID, inRun.Scope = "time", ScopeTime
+	for name, tc := range map[string]struct {
+		explains string
+		edit     func(*Anomaly)
+		want     bool
+	}{
+		"explained itself":             {"load", nil, false},
+		"explained as a change in run": {"time", nil, false},
+		"another change explained":     {"time", func(a *Anomaly) { a.Onset, a.End = detectStart, detectStart.Add(detectBucket) }, true},
+		"the other way":                {"time", func(a *Anomaly) { a.Direction = DirectionDecrease }, true},
+		"nothing explained":            {"", nil, true},
+	} {
+		other := inRun
+		if tc.edit != nil {
+			tc.edit(&other)
+		}
+		a := Assessment{Anomalies: []Anomaly{load, other}, Validity: Validity{Verdict: ValidityValid}}
+		if tc.explains != "" {
+			a.Hypotheses = []Hypothesis{{ID: "cpu", Signature: "resource_pressure", Symptoms: []string{tc.explains}, Confidence: ConfidenceLow}}
+		}
+		a.introduce([]RunChange{scriptChange("shop")}, series)
+		if got := hypothesisFor(a.Hypotheses, signatures.ChangeIntroduced.Name) != nil; got != tc.want || len(a.Changes) != 1 {
+			t.Errorf("%s: %+v", name, a.Hypotheses)
+		}
+	}
+}
+
+func TestOrderRunChanges(t *testing.T) {
+	var many []RunChange
+	for _, kind := range []string{ChangeGenerators, ChangeData, ChangePacing, ChangeRuntimeSetting, ChangeRelease, ChangeBuild} {
+		many = append(many, RunChange{Kind: kind, Scope: ChangeScopeRun, Before: "1", After: "2"})
+	}
+	many = append(many, RunChange{Kind: ChangeScript, Scope: "b", Before: ChangeUnrecorded, After: ChangeUnrecorded}, scriptChange("b"), scriptChange("a"), scriptChange("a"))
+	var got []string
+	for _, c := range OrderRunChanges(many) {
+		got = append(got, c.Kind+"@"+c.Scope)
+		if len(c.Evidence) != 1 || c.Evidence[0].ID == "" || !strings.HasPrefix(c.Evidence[0].Locator, "manifest.json#provenance/"+c.Kind) {
+			t.Errorf("%+v", c.Evidence)
+		}
+	}
+	if want := "script@a, b build@run release@run runtime_setting@run pacing@run data@run generators@run script@b"; strings.Join(got, " ") != want {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestRollingReference(t *testing.T) {
+	o := &detectOutput{params: DefaultDetectParams}
+	ref := func(median, scale float64) reference { return reference{median: median, scale: scale} }
+	for name, tc := range map[string]struct {
+		refs   []reference
+		median float64
+		runs   int
+		scale  func(float64) bool
+	}{
+		"two are too few":        {[]reference{ref(100, 5), ref(200, 9)}, 100, 0, func(s float64) bool { return s == 5 }},
+		"runs alike":             {[]reference{ref(100, 5), ref(100, 5), ref(100, 5)}, 100, 3, func(s float64) bool { return s == 5 }},
+		"runs apart widen it":    {[]reference{ref(100, 5), ref(140, 5), ref(120, 5)}, 120, 3, func(s float64) bool { return s > 25 && s < 35 }},
+		"one odd run is one run": {[]reference{ref(400, 90), ref(100, 5), ref(101, 5), ref(99, 5), ref(100, 5)}, 100, 5, func(s float64) bool { return s > 5 && s < 6 }},
+	} {
+		if got, runs := o.rolling(tc.refs); got.median != tc.median || runs != tc.runs || !tc.scale(got.scale) {
+			t.Errorf("%s: %+v over %d", name, got, runs)
+		}
+	}
+	// A run measured on other buckets, or never at that load, is not one more.
+	s := detectSeries(checkoutP95, noisy(rand.New(rand.NewSource(1)), 60, 200, 5))
+	run := SummarizeRun("earlier", oneLevel(60), []Series{s}, DefaultDetectParams)
+	coarse := s
+	coarse.Bucket *= 6
+	if _, ok := run.at(s, oneLevel(60)[0], .05); !ok {
+		t.Error("not found")
+	}
+	if _, ok := run.at(coarse, oneLevel(60)[0], .05); ok {
+		t.Error("other buckets")
+	}
+	if _, ok := run.at(s, LoadLevel{VUsers: 500}, .05); ok {
+		t.Error("another load")
+	}
+}

@@ -18568,6 +18568,10 @@ paths:
                               type: object
                               additionalProperties: true
                               nullable: true
+                            ci:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
                             comparison_fingerprint:
                               type: string
                             comparison_metrics:
@@ -19175,6 +19179,10 @@ paths:
                                 type: object
                                 additionalProperties: true
                             business_keys:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
+                            ci:
                               type: object
                               additionalProperties: true
                               nullable: true
@@ -22302,6 +22310,8 @@ paths:
                           type: string
                         analysis_id:
                           type: string
+                        baseline_selection:
+                          type: string
                         browser_baseline:
                           type: object
                           properties:
@@ -22365,6 +22375,10 @@ paths:
                             version:
                               type: string
                           nullable: true
+                        changes:
+                          type: array
+                          items:
+                            type: string
                         completed_at:
                           type: string
                           format: date-time
@@ -545809,6 +545823,16 @@ paths:
                         required:
                           - extractions
                         nullable: true
+                      ci:
+                        type: object
+                        properties:
+                          commit:
+                            type: string
+                          environment:
+                            type: string
+                        required:
+                          - commit
+                        nullable: true
                       comparison_fingerprint:
                         type: string
                       comparison_metrics:
@@ -548993,6 +549017,8 @@ paths:
                               type: object
                               properties:
                                 arrival_model:
+                                  type: string
+                                flow_digest:
                                   type: string
                                 levels:
                                   type: array
@@ -549781,6 +549807,16 @@ paths:
                         required:
                           - extractions
                         nullable: true
+                      ci:
+                        type: object
+                        properties:
+                          commit:
+                            type: string
+                          environment:
+                            type: string
+                        required:
+                          - commit
+                        nullable: true
                       comparison_fingerprint:
                         type: string
                       comparison_metrics:
@@ -552965,6 +553001,8 @@ paths:
                               type: object
                               properties:
                                 arrival_model:
+                                  type: string
+                                flow_digest:
                                   type: string
                                 levels:
                                   type: array
@@ -574269,6 +574307,16 @@ paths:
                             required:
                               - extractions
                             nullable: true
+                          ci:
+                            type: object
+                            properties:
+                              commit:
+                                type: string
+                              environment:
+                                type: string
+                            required:
+                              - commit
+                            nullable: true
                           comparison_fingerprint:
                             type: string
                           comparison_metrics:
@@ -576236,6 +576284,16 @@ paths:
                                   type: string
                             required:
                               - extractions
+                            nullable: true
+                          ci:
+                            type: object
+                            properties:
+                              commit:
+                                type: string
+                              environment:
+                                type: string
+                            required:
+                              - commit
                             nullable: true
                           comparison_fingerprint:
                             type: string
@@ -582646,6 +582704,8 @@ paths:
                         type: string
                       analysis_id:
                         type: string
+                      baseline_selection:
+                        type: string
                       browser_baseline:
                         type: object
                         properties:
@@ -582732,6 +582792,10 @@ paths:
                           - summary
                           - version
                         nullable: true
+                      changes:
+                        type: array
+                        items:
+                          type: string
                       completed_at:
                         type: string
                         format: date-time
@@ -585589,6 +585653,9 @@ paths:
                                   type: array
                                   items:
                                     type: string
+                                runs:
+                                  type: integer
+                                  format: int64
                                 test_id:
                                   type: string
                             contributions:
@@ -585707,6 +585774,65 @@ paths:
                             - scope
                             - series
                             - unit
+                      baseline_selection:
+                        type: object
+                        properties:
+                          acceptance:
+                            type: string
+                          inspected:
+                            type: integer
+                            format: int64
+                          inventory_count:
+                            type: integer
+                            format: int64
+                          inventory_incomplete:
+                            type: boolean
+                          reasons:
+                            type: array
+                            items:
+                              type: string
+                          rejected:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - reasons
+                                - test_id
+                          rolling:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - digest
+                                - test_id
+                          selected_digest:
+                            type: string
+                          selected_test_id:
+                            type: string
+                          status:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - inspected
+                          - inventory_count
+                          - status
+                          - version
+                        nullable: true
                       browser_baseline:
                         type: object
                         properties:
@@ -585719,6 +585845,9 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              runs:
+                                type: integer
+                                format: int64
                               test_id:
                                 type: string
                           excluded:
@@ -586011,6 +586140,32 @@ paths:
                             - series
                             - slope_after
                             - slope_before
+                      changes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            after:
+                              type: string
+                            before:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            kind:
+                              type: string
+                            scope:
+                              type: string
+                            subject:
+                              type: string
+                            uncertain:
+                              type: boolean
+                          required:
+                            - evidence
+                            - kind
+                            - scope
                       coverage:
                         type: array
                         items:
@@ -586425,6 +586580,10 @@ paths:
                           archive:
                             type: string
                           baseline:
+                            type: string
+                          baseline_selection:
+                            type: string
+                          baseline_set:
                             type: string
                           browser_selection:
                             type: string
@@ -586943,6 +587102,10 @@ paths:
                       archive:
                         type: string
                       baseline:
+                        type: string
+                      baseline_selection:
+                        type: string
+                      baseline_set:
                         type: string
                       browser_selection:
                         type: string
@@ -587546,6 +587709,9 @@ paths:
                                   type: array
                                   items:
                                     type: string
+                                runs:
+                                  type: integer
+                                  format: int64
                                 test_id:
                                   type: string
                             contributions:
@@ -587664,6 +587830,65 @@ paths:
                             - scope
                             - series
                             - unit
+                      baseline_selection:
+                        type: object
+                        properties:
+                          acceptance:
+                            type: string
+                          inspected:
+                            type: integer
+                            format: int64
+                          inventory_count:
+                            type: integer
+                            format: int64
+                          inventory_incomplete:
+                            type: boolean
+                          reasons:
+                            type: array
+                            items:
+                              type: string
+                          rejected:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - reasons
+                                - test_id
+                          rolling:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - digest
+                                - test_id
+                          selected_digest:
+                            type: string
+                          selected_test_id:
+                            type: string
+                          status:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - inspected
+                          - inventory_count
+                          - status
+                          - version
+                        nullable: true
                       browser_baseline:
                         type: object
                         properties:
@@ -587676,6 +587901,9 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              runs:
+                                type: integer
+                                format: int64
                               test_id:
                                 type: string
                           excluded:
@@ -587968,6 +588196,32 @@ paths:
                             - series
                             - slope_after
                             - slope_before
+                      changes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            after:
+                              type: string
+                            before:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            kind:
+                              type: string
+                            scope:
+                              type: string
+                            subject:
+                              type: string
+                            uncertain:
+                              type: boolean
+                          required:
+                            - evidence
+                            - kind
+                            - scope
                       coverage:
                         type: array
                         items:
@@ -588382,6 +588636,10 @@ paths:
                           archive:
                             type: string
                           baseline:
+                            type: string
+                          baseline_selection:
+                            type: string
+                          baseline_set:
                             type: string
                           browser_selection:
                             type: string
@@ -589035,6 +589293,9 @@ paths:
                                   type: array
                                   items:
                                     type: string
+                                runs:
+                                  type: integer
+                                  format: int64
                                 test_id:
                                   type: string
                             contributions:
@@ -589153,6 +589414,65 @@ paths:
                             - scope
                             - series
                             - unit
+                      baseline_selection:
+                        type: object
+                        properties:
+                          acceptance:
+                            type: string
+                          inspected:
+                            type: integer
+                            format: int64
+                          inventory_count:
+                            type: integer
+                            format: int64
+                          inventory_incomplete:
+                            type: boolean
+                          reasons:
+                            type: array
+                            items:
+                              type: string
+                          rejected:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - reasons
+                                - test_id
+                          rolling:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - digest
+                                - test_id
+                          selected_digest:
+                            type: string
+                          selected_test_id:
+                            type: string
+                          status:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - inspected
+                          - inventory_count
+                          - status
+                          - version
+                        nullable: true
                       browser_baseline:
                         type: object
                         properties:
@@ -589165,6 +589485,9 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              runs:
+                                type: integer
+                                format: int64
                               test_id:
                                 type: string
                           excluded:
@@ -589457,6 +589780,32 @@ paths:
                             - series
                             - slope_after
                             - slope_before
+                      changes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            after:
+                              type: string
+                            before:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            kind:
+                              type: string
+                            scope:
+                              type: string
+                            subject:
+                              type: string
+                            uncertain:
+                              type: boolean
+                          required:
+                            - evidence
+                            - kind
+                            - scope
                       coverage:
                         type: array
                         items:
@@ -589871,6 +590220,10 @@ paths:
                           archive:
                             type: string
                           baseline:
+                            type: string
+                          baseline_selection:
+                            type: string
+                          baseline_set:
                             type: string
                           browser_selection:
                             type: string
@@ -590389,6 +590742,10 @@ paths:
                       archive:
                         type: string
                       baseline:
+                        type: string
+                      baseline_selection:
+                        type: string
+                      baseline_set:
                         type: string
                       browser_selection:
                         type: string
@@ -591402,6 +591759,9 @@ paths:
                                   type: array
                                   items:
                                     type: string
+                                runs:
+                                  type: integer
+                                  format: int64
                                 test_id:
                                   type: string
                             contributions:
@@ -591520,6 +591880,65 @@ paths:
                             - scope
                             - series
                             - unit
+                      baseline_selection:
+                        type: object
+                        properties:
+                          acceptance:
+                            type: string
+                          inspected:
+                            type: integer
+                            format: int64
+                          inventory_count:
+                            type: integer
+                            format: int64
+                          inventory_incomplete:
+                            type: boolean
+                          reasons:
+                            type: array
+                            items:
+                              type: string
+                          rejected:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - reasons
+                                - test_id
+                          rolling:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                digest:
+                                  type: string
+                                test_id:
+                                  type: string
+                              required:
+                                - digest
+                                - test_id
+                          selected_digest:
+                            type: string
+                          selected_test_id:
+                            type: string
+                          status:
+                            type: string
+                          version:
+                            type: string
+                        required:
+                          - inspected
+                          - inventory_count
+                          - status
+                          - version
+                        nullable: true
                       browser_baseline:
                         type: object
                         properties:
@@ -591532,6 +591951,9 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              runs:
+                                type: integer
+                                format: int64
                               test_id:
                                 type: string
                           excluded:
@@ -591824,6 +592246,32 @@ paths:
                             - series
                             - slope_after
                             - slope_before
+                      changes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            after:
+                              type: string
+                            before:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            kind:
+                              type: string
+                            scope:
+                              type: string
+                            subject:
+                              type: string
+                            uncertain:
+                              type: boolean
+                          required:
+                            - evidence
+                            - kind
+                            - scope
                       coverage:
                         type: array
                         items:
@@ -592238,6 +592686,10 @@ paths:
                           archive:
                             type: string
                           baseline:
+                            type: string
+                          baseline_selection:
+                            type: string
+                          baseline_set:
                             type: string
                           browser_selection:
                             type: string
@@ -592756,6 +593208,10 @@ paths:
                       archive:
                         type: string
                       baseline:
+                        type: string
+                      baseline_selection:
+                        type: string
+                      baseline_set:
                         type: string
                       browser_selection:
                         type: string
@@ -598679,6 +599135,8 @@ paths:
                               properties:
                                 arrival_model:
                                   type: string
+                                flow_digest:
+                                  type: string
                                 levels:
                                   type: array
                                   items:
@@ -602911,6 +603369,8 @@ paths:
                               type: object
                               properties:
                                 arrival_model:
+                                  type: string
+                                flow_digest:
                                   type: string
                                 levels:
                                   type: array

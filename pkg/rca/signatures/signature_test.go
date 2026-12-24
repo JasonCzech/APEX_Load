@@ -15,8 +15,8 @@ func latencySymptom() Observation {
 // evidence.
 func TestEverySignatureHasPositiveContradictedAndMissingCases(t *testing.T) {
 	for _, s := range All() {
-		if s.Name == CapacityLimit.Name {
-			continue // JudgeBend judges it.
+		if s.Name == CapacityLimit.Name || s.Name == ChangeIntroduced.Name {
+			continue // JudgeBend, and the engine itself, judge them.
 		}
 		indicator := s.Indicators[0]
 		direction := indicator.Direction

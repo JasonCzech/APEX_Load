@@ -24,7 +24,7 @@ const rcaTrimHeadroom = 1 << 10
 const rcaTrimKeptTargets = 5
 
 // trimRCAAssessment cuts an assessment until fits reports true, the least
-// load-bearing parts first: coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on stayed, signature verdicts,
+// load-bearing parts first: the runs refused as a baseline, coverage's source lists, coverage guidance, validity windows, spikes, how near their limits resources no hypothesis rests on stayed, the changes since the baseline no hypothesis rests on, signature verdicts,
 // what the load did to each series, capacity results,
 // browser baseline results, what approving each mapping would do, the graph's unused edges and then its weakest edges and uncited nodes,
 // the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
@@ -40,6 +40,13 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 		}
 	}
 	halve := func(n int, apply func(int)) { halveTo(0, n, apply) }
+	// Never the selected run, nor those of the rolling baseline. The section
+	// is copied first: the payload keeps the receipt its digest is of.
+	if selection := a.BaselineSelection; selection != nil && len(selection.Rejected) > 0 && !fits() {
+		trimmed := *selection
+		a.BaselineSelection = &trimmed
+		halve(len(trimmed.Rejected), func(n int) { trimmed.Rejected = trimmed.Rejected[:n] })
+	}
 	for index := range a.Coverage {
 		halve(len(a.Coverage[index].Sources), func(n int) { a.Coverage[index].Sources = a.Coverage[index].Sources[:n] })
 	}
@@ -64,6 +71,15 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	// Levels are stored nearest their limit first.
 	cited, others := splitCited(a.StateEvidence, citedStates(a), func(e rca.StateEvidence) string { return e.ID })
 	halve(len(others), func(n int) { a.StateEvidence = append(slices.Clone(cited), others[:n]...) })
+	// Changes are stored the likeliest cause first.
+	named := citedEvidence(a)
+	citedChanges, otherChanges := splitCited(a.Changes, named, func(c rca.RunChange) string {
+		for _, ref := range c.Evidence {
+			return ref.ID
+		}
+		return ""
+	})
+	halve(len(otherChanges), func(n int) { a.Changes = append(slices.Clone(citedChanges), otherChanges[:n]...) })
 	halve(max(len(a.Capacity), len(a.LittlesLaw), len(a.LoadResponse)), func(n int) {
 		a.Capacity, a.LittlesLaw = a.Capacity[:min(n, len(a.Capacity))], a.LittlesLaw[:min(n, len(a.LittlesLaw))]
 		a.LoadResponse = a.LoadResponse[:min(n, len(a.LoadResponse))]
@@ -212,6 +228,17 @@ func trimUncitedAnomalies(a *rca.Assessment, fits func() bool, keepBreaches bool
 		})
 		a.Anomalies, *cut = kept, true
 	}
+}
+
+// citedEvidence is what hypotheses rest on, by the evidence's ID.
+func citedEvidence(a *rca.Assessment) map[string]bool {
+	cited := map[string]bool{}
+	for _, h := range a.Hypotheses {
+		for _, e := range h.Supporting {
+			cited[e.ID] = true
+		}
+	}
+	return cited
 }
 
 func citedAnomalies(a *rca.Assessment) map[string]bool {

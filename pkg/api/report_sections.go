@@ -265,6 +265,12 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 	for _, response := range view.LoadResponse {
 		*lines = append(*lines, "As the load grew: "+response)
 	}
+	for _, change := range view.Changes {
+		*lines = append(*lines, "Changed since the baseline: "+change)
+	}
+	if view.BaselineSelection != "" {
+		*lines = append(*lines, view.BaselineSelection)
+	}
 	for _, c := range view.Contributions {
 		*lines = append(*lines, "Steps behind "+c.Change)
 		for _, step := range c.Steps {
@@ -356,6 +362,12 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	}
 	for i, response := range view.LoadResponse {
 		rows = append(rows, [3]string{fmt.Sprintf("load_response_%d", i+1), "text", response})
+	}
+	for i, change := range view.Changes {
+		rows = append(rows, [3]string{fmt.Sprintf("run_change_%d", i+1), "text", change})
+	}
+	if view.BaselineSelection != "" {
+		rows = append(rows, [3]string{"baseline_selection", "text", view.BaselineSelection})
 	}
 	for i, c := range view.Contributions {
 		key := fmt.Sprintf("step_contributions_%d", i+1)

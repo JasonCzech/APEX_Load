@@ -9,7 +9,9 @@ import type {
   RcaEvidenceRef,
   RcaHypothesis,
   RcaLoadLevel,
+  RcaBaselineSelection,
   RcaLoadResponse,
+  RcaRunChange,
   RcaOrigin,
   RcaOutcome,
   RcaValidityVerdict,
@@ -54,6 +56,7 @@ export function normalizeRcaAssessment(a: RcaAssessment): RcaAssessment {
     mapping_opportunities: list(a.mapping_opportunities),
     capacity: list(a.capacity),
     load_response: list(a.load_response),
+    changes: list(a.changes),
     littles_law: list(a.littles_law),
     browser_baseline: a.browser_baseline ? { ...a.browser_baseline, results: list(a.browser_baseline.results).map(r => ({ ...r, evidence: list(r.evidence), caveats: list(r.caveats) })), limitations: list(a.browser_baseline.limitations) } : undefined,
     browser_selection: a.browser_selection ? {
@@ -73,6 +76,7 @@ const SIGNATURE_LABELS: Record<string, string> = {
   autoscaling_lag: 'Autoscaling lag',
   cache_miss_storm: 'Cache misses',
   capacity_limit: 'Capacity limit',
+  change_introduced: 'Change since the baseline',
   circuit_breaker: 'Circuit breaker open',
   cold_start: 'Cold start',
   consumer_lag: 'Consumer lag',
@@ -693,6 +697,28 @@ export function rcaAgainst(a: Pick<RcaAnomaly, 'scope'>): string {
 export function rcaScopeText(a: Pick<RcaAnomaly, 'scope' | 'level'>): string {
   if (a.scope === 'load') return `Against baseline${a.level ? ` (${a.level})` : ''}`
   return a.scope === 'level' ? `As the load grew${a.level ? ` (from ${a.level})` : ''}` : 'Over time'
+}
+
+// rcaRunChangeText says what changed since the baseline run. A report leaves
+// out a build's commit (Go rcaRunChangeText).
+export function rcaRunChangeText(c: RcaRunChange, forReport = false): string {
+  const text = `${humanize(c.kind)}${c.subject ? ` ${c.subject}` : ''}${c.scope !== 'run' ? ` of ${c.scope}` : ''}`
+  if (c.before === 'unrecorded' || c.after === 'unrecorded') return `${text}: not recorded for both runs, so it is not known whether it changed`
+  const amounts = c.before && c.after && !(forReport && c.kind === 'build') ? ` from ${c.before} to ${c.after}` : ''
+  return `${text} changed${amounts}${c.uncertain ? ', which may be of no consequence' : ''}`
+}
+
+// rcaBaselineSelectionText says which run was chosen as the baseline, or why
+// none was (Go rcaBaselineSelectionText).
+export function rcaBaselineSelectionText(s?: RcaBaselineSelection): string {
+  if (!s) return ''
+  if (s.status === 'selected') {
+    const runs = s.rolling?.length ?? 0
+    return `Run ${s.selected_test_id} was chosen as the baseline: the newest valid earlier run of the scenario at this load${s.acceptance === 'not_configured' ? ', none of which passed an SLA' : ' that passed its SLA'}.${runs >= 3 ? ` Its levels are judged by how ${runs} such runs differ.` : ''}`
+  }
+  if (s.status === 'scenario_unrecorded') return 'No baseline was chosen: the run is of no saved scenario.'
+  if (s.status === 'selection_unavailable') return 'No baseline was chosen: the scenario\'s earlier runs could not be judged.'
+  return `No baseline was chosen: none of the scenario's earlier runs qualified (${s.inventory_count} listed, ${s.inspected} opened).`
 }
 
 // rcaLoadResponseText says where a series ran out or bends as the load grew,

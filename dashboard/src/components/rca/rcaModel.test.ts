@@ -9,6 +9,8 @@ import {
   parseRcaWindow,
   rcaBreachedTargets,
   rcaLoadResponseText,
+  rcaBaselineSelectionText,
+  rcaRunChangeText,
   rcaScopeText,
   rcaAgainst,
   rcaErrorPatterns,
@@ -197,6 +199,19 @@ describe('rcaModel', () => {
     const window = { start: Date.parse('2026-10-05T12:00:10Z'), end: Date.parse('2026-10-05T12:00:20Z') }
     expect(rcaTimelineRows(history, window).map(row => row.p95)).toEqual([300, 400])
     expect(rcaTimelineRows([point('2026-10-05T12:00:10Z', 1)], null).map(row => new Date(row.t).toISOString())).toEqual(['2026-10-05T12:00:10.000Z'])
+  })
+
+  it('says what changed since the baseline, and which run that is', () => {
+    const build = { kind: 'build', scope: 'run', before: 'aaaa', after: 'bbbb', evidence: [] }
+    expect(rcaRunChangeText(build)).toBe('Build changed from aaaa to bbbb')
+    expect(rcaRunChangeText(build, true)).toBe('Build changed')
+    expect(rcaRunChangeText({ ...build, after: 'unrecorded' })).toBe('Build: not recorded for both runs, so it is not known whether it changed')
+    expect(rcaRunChangeText({ kind: 'runtime_setting', scope: 'shop', subject: 'http.timeout_ms', evidence: [] })).toBe('Runtime setting http.timeout_ms of shop changed')
+    expect(rcaRunChangeText({ kind: 'script', scope: 'shop', before: 'a', after: 'b', uncertain: true, evidence: [] })).toBe('Script of shop changed from a to b, which may be of no consequence')
+    const selection = { version: 'baseline_selection.v1', status: 'selected', inventory_count: 4, inspected: 3, selected_test_id: 'base', acceptance: 'passed', rolling: [1, 2, 3].map(n => ({ test_id: `r${n}`, digest: 'd' })) }
+    expect(rcaBaselineSelectionText(selection)).toBe('Run base was chosen as the baseline: the newest valid earlier run of the scenario at this load that passed its SLA. Its levels are judged by how 3 such runs differ.')
+    expect(rcaBaselineSelectionText({ ...selection, status: 'no_qualified_baseline' })).toBe('No baseline was chosen: none of the scenario\'s earlier runs qualified (4 listed, 3 opened).')
+    expect(rcaBaselineSelectionText()).toBe('')
   })
 
   it('says where a series ran out or bends as the load grew', () => {

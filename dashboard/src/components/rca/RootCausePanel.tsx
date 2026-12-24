@@ -45,7 +45,9 @@ import {
   rcaValidityConcerns,
   rcaValidityLabel,
   rcaAgainst,
+  rcaBaselineSelectionText,
   rcaLoadResponseText,
+  rcaRunChangeText,
   rcaScopeText,
   sameRcaWindow,
   type RcaWindow,
@@ -426,6 +428,8 @@ export default function RootCausePanel({ testId, model, report, history, history
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
   const contributed = (assessment?.anomalies || []).filter(a => a.contributions?.length)
   const responses = assessment?.load_response || []
+  const changes = assessment?.changes || []
+  const chosen = rcaBaselineSelectionText(assessment?.baseline_selection)
   const bends = responses.map(rcaLoadResponseText).filter(Boolean)
   const breached = assessment ? rcaBreachedTargets(assessment, formatRcaTime) : []
   const failed = (assessment?.anomalies || []).filter(a => rcaErrorDetails(a, formatRcaTime).length > 0)
@@ -537,6 +541,11 @@ export default function RootCausePanel({ testId, model, report, history, history
             {assessment.limitations.map((l, i) => <li key={`${l.code}-${i}`}><strong>{rcaLimitationLabel(l.code)}</strong>{l.detail ? `: ${l.detail}` : ''}</li>)}
             {assessment.validity.limitations.map((item, i) => <li key={`validity-${i}`}>{item}</li>)}
           </ul>
+        </details>}
+        {chosen && <p className="run-report-muted">{chosen}</p>}
+        {changes.length > 0 && <details>
+          <summary>Changed since the baseline ({changes.length})</summary>
+          <ul>{changes.map((c, i) => <li key={i}>{rcaRunChangeText(c)}</li>)}</ul>
         </details>}
         {responses.length > 0 && <details open={bends.length > 0}>
           <summary>As the load grew ({bends.length})</summary>

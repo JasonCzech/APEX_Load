@@ -16,7 +16,10 @@ import "time"
 // every kind of discrete event by count: rare ones as device crashes were,
 // noisy ones against their usual number per bucket. A latency is scaled by its
 // upper spread too, and its buckets weigh by their results.
-const DetectParamsVersion = "detect.v6"
+// detect.v7 compares a symptom with several earlier runs where enough are
+// comparable: the middle of what each usually had, by how far it varies within
+// a run and between them.
+const DetectParamsVersion = "detect.v7"
 
 // DetectParams are onset detection's starting values.
 type DetectParams struct {

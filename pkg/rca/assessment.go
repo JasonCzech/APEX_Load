@@ -59,6 +59,7 @@ func EngineVersion() string {
 		Protocols  []any
 		Targets    []any
 		Shape      []any
+		Baselines  []any
 		Browser    BrowserBaselineParams
 		Metrics    string
 	}{
@@ -77,6 +78,7 @@ func EngineVersion() string {
 		[]any{MaxAnomalyTargets, MaxStateSymptoms, TargetLoadChange, StateMinShare, StateMinBuckets, StateLimitAge, MaxStateEvidence},
 		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
+		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, RollingRuns, RollingMinRuns, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
 	})
@@ -135,6 +137,11 @@ type Assessment struct {
 	// BrowserBaseline compares the run's browser document cohorts with the
 	// baseline run's (browser_baseline.v1); absent without document series.
 	BrowserBaseline *BrowserBaseline `json:"browser_baseline,omitempty"`
+	// BaselineSelection is how an automatic analysis chose its baseline.
+	BaselineSelection *RunBaselineSelection `json:"baseline_selection,omitempty"`
+	// Changes are what differs in how the run and its baseline were set up,
+	// the likeliest to explain a difference first.
+	Changes []RunChange `json:"changes,omitempty"`
 }
 
 // InputDigests identify the frozen inputs an assessment read.
@@ -143,7 +150,11 @@ type InputDigests struct {
 	Archive          string `json:"archive"`
 	EvidenceRevision int64  `json:"evidence_revision"`
 	Baseline         string `json:"baseline,omitempty"`
-	Mapping          string `json:"mapping,omitempty"`
+	// BaselineSelection identifies the receipt of an automatic baseline, and
+	// BaselineSet the runs of its rolling baseline.
+	BaselineSelection string `json:"baseline_selection,omitempty"`
+	BaselineSet       string `json:"baseline_set,omitempty"`
+	Mapping           string `json:"mapping,omitempty"`
 	// MetricKinds identifies the operator's decisions about what metrics
 	// measure.
 	MetricKinds string `json:"metric_kinds,omitempty"`
@@ -226,6 +237,9 @@ type Anomaly struct {
 type BaselineRef struct {
 	TestID        string `json:"test_id,omitempty"`
 	Qualification string `json:"qualification,omitempty"`
+	// Runs is how many runs, this one the newest, a rolling baseline is taken
+	// over; 0 when TestID alone is the baseline.
+	Runs int `json:"runs,omitempty"`
 	// Reasons say why a partial baseline is partial, when known.
 	Reasons []string `json:"reasons,omitempty"`
 }
@@ -277,7 +291,7 @@ type ChainStep struct {
 
 // EvidenceRef points at the evidence a claim rests on. Kind is archive_row,
 // interval, monitor_series, imported_series, browser_document,
-// provider_diagnostic, provider_event, run_event, exemplar or phase_event.
+// provider_diagnostic, provider_event, run_event, run_provenance, exemplar or phase_event.
 type EvidenceRef struct {
 	ID      string `json:"id"`
 	Kind    string `json:"kind"`
@@ -343,13 +357,17 @@ type AnalysisInput struct {
 	BrowserSymptoms bool
 	// Targets are the limits the run was judged by, whatever came of them.
 	Targets []Target
+	// Changes are the differences in how the run and its baseline were set up,
+	// in any order.
+	Changes []RunChange
 }
 
 // Analyze builds an assessment within budget (its coverage guidance names what
 // was not measured, for the caller to suggest sources for and bound): acceptance, validity, the
 // anomalies onset detection finds, the run's typed graph, the hypotheses
 // that explain the anomalies, capacity (where anything bends as the load grew,
-// and Little's law at broker hops) and what approving each mapping would do. Each stage starts only within the wall-time and heap
+// and Little's law at broker hops), what approving each mapping would do, and
+// what changed since the baseline where nothing else explains a difference. Each stage starts only within the wall-time and heap
 // budget; a skipped stage is listed.
 func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 	if budgeter == nil {
@@ -459,6 +477,10 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		var limitations []Limitation
 		out.MappingOpportunities, limitations = mappingImpact(&out, input, changes, states, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
+	}
+	// What else changed is asked only once nothing in the run explains it.
+	if input.Detection.Baseline != nil && out.Detection.Status != DetectionUnavailable && out.Detection.Status != DetectionSkipped {
+		out.introduce(input.Changes, input.Detection.Series)
 	}
 	var limitations []Limitation
 	out.StateEvidence, limitations = boundStates(states.series, out.Hypotheses)

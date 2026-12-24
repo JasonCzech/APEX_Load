@@ -1,0 +1,257 @@
+package rca
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+)
+
+// Kinds of change between a run and its baseline, the likeliest to explain a
+// regression first.
+const (
+	ChangeScript         = "script"
+	ChangeBuild          = "build"
+	ChangeRelease        = "release"
+	ChangeEnvironment    = "environment"
+	ChangeRuntimeSetting = "runtime_setting"
+	ChangePacing         = "pacing"
+	ChangeWorkload       = "workload"
+	ChangeData           = "data"
+	ChangeGenerators     = "generators"
+)
+
+var changeOrder = []string{ChangeScript, ChangeBuild, ChangeRelease, ChangeEnvironment, ChangeRuntimeSetting, ChangePacing, ChangeWorkload, ChangeData, ChangeGenerators}
+
+// ChangeUnrecorded stands for what a run did not record.
+const ChangeUnrecorded = "unrecorded"
+
+// ChangeScopeRun is the scope of what holds for the whole run.
+const ChangeScopeRun = "run"
+
+// EvidenceRunProvenance is evidence of how a run was set up: its manifest.
+const EvidenceRunProvenance = "run_provenance"
+
+const (
+	// MaxRunChanges bounds the changes listed, and MaxChangesNamed those a
+	// hypothesis names.
+	MaxRunChanges   = 64
+	MaxChangesNamed = 5
+	// Scores of a change since the baseline, below those of anything measured
+	// in the run.
+	scoreOneChange  = 0.4
+	scoreManyChange = 0.2
+)
+
+// LimitationChangesTruncated: more changed than is listed.
+const LimitationChangesTruncated = "run_changes_truncated"
+
+// RunChange is one difference in how a run and its baseline were set up. It
+// never holds a runtime setting's value: only which setting it was.
+type RunChange struct {
+	Kind string `json:"kind"`
+	// Scope is the load groups it is of, or "run".
+	Scope string `json:"scope"`
+	// Subject names what changed within its kind: a setting's path or a
+	// dataset.
+	Subject string `json:"subject,omitempty"`
+	Before  string `json:"before,omitempty"`
+	After   string `json:"after,omitempty"`
+	// Uncertain says a difference was recorded that may be of no consequence,
+	// or another change listed here seen twice.
+	Uncertain bool          `json:"uncertain,omitempty"`
+	Evidence  []EvidenceRef `json:"evidence"`
+}
+
+// unrecorded reports that one of the runs did not say, so it is not known
+// whether anything changed.
+func (c RunChange) unrecorded() bool {
+	return c.Before == ChangeUnrecorded || c.After == ChangeUnrecorded
+}
+
+// name is what changed, for a sentence. Reports quote it, so it leaves a
+// build's commit to Changes.
+func (c RunChange) name() string {
+	out := strings.ReplaceAll(c.Kind, "_", " ")
+	if c.Subject != "" {
+		out += " " + c.Subject
+	}
+	if c.Scope != ChangeScopeRun && c.Scope != "" {
+		out += " of " + c.Scope
+	}
+	if c.Kind != ChangeBuild && c.Before != "" && c.After != "" {
+		out += " (" + c.Before + " to " + c.After + ")"
+	}
+	return out
+}
+
+// OrderRunChanges lists each change once, the likeliest cause first and what
+// was not recorded last. One difference found in several groups is one change.
+func OrderRunChanges(changes []RunChange) []RunChange {
+	type key struct {
+		kind, subject, before, after string
+		uncertain                    bool
+	}
+	scopes, first := map[key][]string{}, []RunChange{}
+	keyOf := func(c RunChange) key { return key{c.Kind, c.Subject, c.Before, c.After, c.Uncertain} }
+	for _, c := range changes {
+		k := keyOf(c)
+		if _, seen := scopes[k]; !seen {
+			first = append(first, c)
+		}
+		scopes[k] = append(scopes[k], c.Scope)
+	}
+	for i := range first {
+		c := &first[i]
+		c.Scope = strings.Join(uniqueSorted(scopes[keyOf(*c)]), ", ")
+		if slices.Contains(scopes[keyOf(*c)], ChangeScopeRun) {
+			c.Scope = ChangeScopeRun
+		}
+		locator := "manifest.json#provenance/" + c.Kind + "/" + c.Scope
+		if c.Subject != "" {
+			locator += "/" + c.Subject
+		}
+		c.Evidence = []EvidenceRef{{ID: stableID("evidence", locator, c.Before, c.After), Kind: EvidenceRunProvenance, Locator: locator}}
+	}
+	weak := func(c RunChange) int {
+		switch {
+		case c.unrecorded():
+			return 2
+		case c.Uncertain:
+			return 1
+		}
+		return 0
+	}
+	slices.SortFunc(first, func(a, b RunChange) int {
+		return cmp.Or(cmp.Compare(weak(a), weak(b)), cmp.Compare(slices.Index(changeOrder, a.Kind), slices.Index(changeOrder, b.Kind)),
+			cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Subject, b.Subject), cmp.Compare(a.Before, b.Before), cmp.Compare(a.After, b.After))
+	})
+	return first
+}
+
+// introduce names what changed since the baseline as the cause of the
+// differences from it that nothing in the run explains. All of them get one
+// hypothesis, for the same changes are behind them.
+func (a *Assessment) introduce(changes []RunChange, series []Series) {
+	changes = OrderRunChanges(changes)
+	total := len(changes)
+	if total == 0 {
+		return
+	}
+	a.Changes = changes
+	if total > MaxRunChanges {
+		a.Changes = changes[:MaxRunChanges]
+		a.Limitations = append(a.Limitations, Limitation{Code: LimitationChangesTruncated, Detail: fmt.Sprintf("kept %d of %d changes since the baseline run", MaxRunChanges, total)})
+	}
+	symptoms := a.unexplainedShifts(series)
+	known := slices.IndexFunc(changes, RunChange.unrecorded)
+	if known < 0 {
+		known = total
+	}
+	if len(symptoms) == 0 || known == 0 || len(a.Hypotheses) >= MaxHypotheses {
+		return
+	}
+	history := !slices.ContainsFunc(symptoms, func(s Anomaly) bool { return s.Baseline.Runs < RollingMinRuns })
+	alone := total == 1 && !changes[0].Uncertain
+	sig, score, confidence := signatures.ChangeIntroduced, scoreManyChange, ConfidenceLow
+	if alone {
+		score = scoreOneChange
+		if history {
+			confidence = ConfidenceMedium
+		}
+	}
+	named := changes[:min(known, MaxChangesNamed)]
+	reasons := []string{}
+	result := signatures.Result{Signature: sig.Name, Verdict: signatures.Supported, Score: score}
+	var evidence []EvidenceRef
+	for _, c := range named {
+		text := c.name() + " changed since the baseline run"
+		if c.Uncertain {
+			text += ", though it may be of no consequence"
+		}
+		reasons = append(reasons, text)
+		evidence = append(evidence, c.Evidence...)
+		result.States = append(result.States, signatures.State{Series: c.Evidence[0].Locator})
+	}
+	if more := known - len(named); more > 0 {
+		reasons = append(reasons, fmt.Sprintf("so did %d more", more))
+	}
+	switch {
+	case known > 1:
+		reasons = append(reasons, "several things changed, and any of them may be behind it")
+	case total > known:
+		reasons = append(reasons, fmt.Sprintf("%d more may have changed that a run did not record", total-known))
+	}
+	if history {
+		reasons = append(reasons, "the run is outside how much earlier runs differ from each other")
+	} else {
+		reasons = append(reasons, "too few earlier runs compare to tell it from how much runs differ by themselves")
+	}
+	reasons = append(reasons, "nothing measured in the run explains it")
+
+	merged, became := map[string]*Hypothesis{}, ""
+	for _, symptom := range symptoms {
+		h := newHypothesis(sig, result, symptom.ID)
+		h.Confidence, h.ConfidenceReasons, h.Supporting = confidence, slices.Clone(reasons), slices.Clone(evidence)
+		h.capByValidity(&a.Validity, symptom)
+		became = mergeHypothesis(merged, h, result)
+	}
+	var h *Hypothesis
+	for _, h = range merged { // The same evidence made one of them.
+		finishHypothesis(h)
+	}
+	at := slices.IndexFunc(a.Hypotheses, func(o Hypothesis) bool { return confidenceOrder(o.Confidence) > confidenceOrder(h.Confidence) })
+	if at < 0 {
+		at = len(a.Hypotheses)
+	}
+	a.Hypotheses = slices.Insert(a.Hypotheses, at, *h)
+	for i := range a.Hypotheses {
+		a.Hypotheses[i].Rank = i + 1
+	}
+	a.Outcome = OutcomeSupported
+	explained := map[string]bool{}
+	for _, id := range h.Symptoms {
+		explained[id] = true
+	}
+	for i := range a.Verdicts {
+		v := &a.Verdicts[i]
+		if !explained[v.Symptom] {
+			continue
+		}
+		v.NotApplicable = slices.DeleteFunc(v.NotApplicable, func(name string) bool { return name == sig.Name })
+		v.Signatures = slices.Insert(v.Signatures, 0, SignatureVerdict{Signature: sig.Name, Verdict: signatures.Supported, Reasons: slices.Clone(reasons[:len(named)]), Score: score, HypothesisID: became})
+	}
+}
+
+// unexplainedShifts are the symptoms found against the baseline run that no
+// hypothesis explains, nor the same change of the series found otherwise.
+func (a *Assessment) unexplainedShifts(series []Series) []Anomaly {
+	byID := make(map[string]Series, len(series))
+	for _, s := range series {
+		byID[s.ID] = s
+	}
+	explained := map[string]bool{}
+	for _, h := range a.Hypotheses {
+		for _, id := range h.Symptoms {
+			explained[id] = true
+		}
+	}
+	type change struct{ series, direction string }
+	explaining := map[change][]Anomaly{}
+	for _, x := range a.Anomalies {
+		if explained[x.ID] {
+			explaining[change{x.Series, x.Direction}] = append(explaining[change{x.Series, x.Direction}], x)
+		}
+	}
+	var out []Anomaly
+	for _, x := range a.Anomalies {
+		if x.Scope != ScopeLoad || symptomKind(x, byID[x.Series]) == "" ||
+			slices.ContainsFunc(explaining[change{x.Series, x.Direction}], func(o Anomaly) bool { return x.Onset.Before(o.End) && o.Onset.Before(x.End) }) {
+			continue
+		}
+		out = append(out, x)
+	}
+	return out
+}

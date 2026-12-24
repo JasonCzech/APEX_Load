@@ -61,6 +61,12 @@ type ReportRootCause struct {
 	Targets []ReportBreachedTarget `json:"targets,omitempty"`
 	// LoadResponse says what ran out or bends as the load grew, and where.
 	LoadResponse []string `json:"load_response,omitempty"`
+	// BaselineSelection says which run was chosen as the baseline
+	// automatically, or why none was.
+	BaselineSelection string `json:"baseline_selection,omitempty"`
+	// Changes say what differs in how the run and its baseline were set up,
+	// the likeliest cause first: settings by name alone, and no commit.
+	Changes []string `json:"changes,omitempty"`
 	// MoreTargets is how many of them a profile left to the Engineer report.
 	MoreTargets int `json:"-"`
 	// MoreChanges is how many of both a profile left to the Engineer report.
@@ -201,6 +207,53 @@ func rcaTargetAmounts(values ...float64) []string {
 // dashboard's rcaStateEvidenceText does.
 func rcaStateEvidenceText(e rca.StateEvidence) string {
 	return fmt.Sprintf("%s stayed at %d%% of its limit at %s", rcaSeriesTitle(e.Series), int(math.Floor(e.Utilization*100+.5)), e.Level)
+}
+
+// rcaRunChangeText says what changed since the baseline run, as the
+// dashboard's rcaRunChangeText does for a report.
+func rcaRunChangeText(c rca.RunChange) string {
+	text := rcaHumanize(c.Kind)
+	if c.Subject != "" {
+		text += " " + c.Subject
+	}
+	if c.Scope != rca.ChangeScopeRun {
+		text += " of " + c.Scope
+	}
+	switch {
+	case c.Before == rca.ChangeUnrecorded || c.After == rca.ChangeUnrecorded:
+		return text + ": not recorded for both runs, so it is not known whether it changed"
+	case c.Kind == rca.ChangeBuild || c.Before == "" || c.After == "":
+		text += " changed"
+	default:
+		text += " changed from " + c.Before + " to " + c.After
+	}
+	if c.Uncertain {
+		text += ", which may be of no consequence"
+	}
+	return text
+}
+
+// rcaBaselineSelectionText says which run was chosen as the baseline, as the
+// dashboard's rcaBaselineSelectionText does.
+func rcaBaselineSelectionText(s *rca.RunBaselineSelection) string {
+	switch {
+	case s == nil:
+		return ""
+	case s.Status == rca.BaselineSelected:
+		text := "Run " + s.SelectedTestID + " was chosen as the baseline: the newest valid earlier run of the scenario at this load that passed its SLA"
+		if s.Acceptance == rca.AcceptanceNotConfigured {
+			text = "Run " + s.SelectedTestID + " was chosen as the baseline: the newest valid earlier run of the scenario at this load, none of which passed an SLA"
+		}
+		if n := len(s.Rolling); n >= rca.RollingMinRuns {
+			text += fmt.Sprintf(". Its levels are judged by how %d such runs differ", n)
+		}
+		return text + "."
+	case s.Status == rca.BaselineScenarioUnrecorded:
+		return "No baseline was chosen: the run is of no saved scenario."
+	case s.Status == rca.BaselineSelectionIncomplete:
+		return "No baseline was chosen: the scenario's earlier runs could not be judged."
+	}
+	return fmt.Sprintf("No baseline was chosen: none of the scenario's earlier runs qualified (%d listed, %d opened).", s.InventoryCount, s.Inspected)
 }
 
 // rcaLoadResponseText says where a series ran out or bends as the load grew, ""
@@ -796,6 +849,10 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			view.LoadResponse = append(view.LoadResponse, text)
 		}
 	}
+	view.BaselineSelection = rcaBaselineSelectionText(a.BaselineSelection)
+	for _, c := range a.Changes {
+		view.Changes = append(view.Changes, rcaRunChangeText(c))
+	}
 	for _, symptom := range a.Verdicts {
 		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}}
 		for _, v := range symptom.Signatures {
@@ -885,6 +942,7 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 		}
 	}
 	out.LoadResponse = view.LoadResponse[:min(len(view.LoadResponse), reportProfileChanges)]
+	out.Changes = view.Changes[:min(len(view.Changes), reportProfileChanges)]
 	if len(view.Targets) > reportProfileChanges {
 		out.Targets, out.MoreTargets = view.Targets[:reportProfileChanges], len(view.Targets)-reportProfileChanges
 	}
@@ -932,6 +990,7 @@ var rcaSignatureTitles = map[string]string{
 	"autoscaling_lag":     "Autoscaling lag",
 	"cache_miss_storm":    "Cache misses",
 	"capacity_limit":      "Capacity limit",
+	"change_introduced":   "Change since the baseline",
 	"circuit_breaker":     "Circuit breaker open",
 	"cold_start":          "Cold start",
 	"consumer_lag":        "Consumer lag",
