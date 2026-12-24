@@ -86,6 +86,7 @@ func (p Params) ScoringFingerprint() string {
 		Attributed []any
 		Chains     []any
 		Chance     []any
+		Impact     []any
 		Browser    BrowserBaselineParams
 		Metrics    string
 	}{
@@ -109,6 +110,7 @@ func (p Params) ScoringFingerprint() string {
 		[]any{AttributionTailShare, AttributionMinTail, AttributionMinErrors, MaxAttributions, MaxAttributionComponents, MaxAttributedTransactions, MaxAttributedCalls},
 		[]any{MaxChainHops, SecondaryFactor, ClusterOverlap, MaxChainEvidence, MaxChainComparisons, MaxUnexplainedSymptoms},
 		[]any{minChance, spreadFreedom, tailSuspect, maxCurveWeight, p.nullTableDigest()},
+		[]any{ImpactCriticalSharePct, ImpactMaterialPct, ImpactMaterialPoints, MaxImpactNames},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
 	})
@@ -261,6 +263,14 @@ type Anomaly struct {
 	// a rate or mean of counted requests, the means over all of them.
 	Effect float64 `json:"effect"`
 	Unit   string  `json:"unit"`
+	// ReferenceMedian and ObservedMedian are what the series was and became:
+	// Effect is their difference, but for a dispersion, whose middle did not
+	// move. They are means where Effect is of means, the tail's percentile for
+	// a tail, and the load's prediction and the highest load for a level.
+	// Absent for bursts of events, which start from none, and in assessments
+	// before engine v17.
+	ReferenceMedian *float64 `json:"reference_median,omitempty"`
+	ObservedMedian  *float64 `json:"observed_median,omitempty"`
 	// from is the baseline value Effect is measured from.
 	from float64
 	// asBaseline says that against the baseline run alone, not the usual of
@@ -341,6 +351,9 @@ type Hypothesis struct {
 	// ConfidenceCap is set when the run's validity, not the evidence, limits
 	// Confidence.
 	ConfidenceCap *ConfidenceCap `json:"confidence_cap,omitempty"`
+	// Impact is the size, the reach and the SLA consequence of what it explains,
+	// apart from how sure it is.
+	Impact *Impact `json:"impact,omitempty"`
 	// ExplainsPct is how much of the time added to ExplainsSymptom, the one of
 	// Symptoms that rose most, was spent in ExplainsWhere: the dependencies the
 	// evidence is about, in ExplainsPhases or at any time. ExplainsBasis is
@@ -615,6 +628,8 @@ func analyze(input AnalysisInput, params Params, budgeter *Budgeter, confidence 
 	}
 	if hypothesized {
 		out.describeFaults(input.Detection.Series)
+		// How large, how wide and how costly what each explains is.
+		out.Limitations = append(out.Limitations, out.assessImpact(input.Detection.Series, input.Targets, budgeter)...)
 	}
 	if len(chance) > 0 {
 		out.Anomalies = append(out.Anomalies, chance...)

@@ -7,6 +7,7 @@ import {
   RCA_CODE_TITLES,
   RCA_COMPARATOR_TEXTS,
   RCA_ERROR_CLASS_TITLES,
+  RCA_IMPACT_TITLES,
   RCA_METRIC_TITLES,
   RCA_OUTCOME_TITLES,
   RCA_PATTERN_TEXTS,
@@ -44,6 +45,7 @@ import type {
   RcaSignatureVerdict,
   RcaValidityWindow,
   ReportRootCause,
+  ReportRootCauseHypothesis,
   RcaTarget,
   ReportRootCauseSummary, RcaMappingImpact } from '../../types/rca'
 
@@ -119,6 +121,13 @@ export const rcaSignatureLabel = (signature: string) => RCA_SIGNATURE_TITLES[sig
 export const rcaOutcomeLabel = (outcome: string) => RCA_OUTCOME_TITLES[outcome] || humanize(outcome)
 export const rcaValidityLabel = (verdict: string) => RCA_VALIDITY_TITLES[verdict] || humanize(verdict)
 
+// rcaImpactLabel is how much what a hypothesis explains cost the run, whatever its
+// confidence.
+export const rcaImpactLabel = (severity: string) => RCA_IMPACT_TITLES[severity] || humanize(severity)
+
+// rcaToldHypothesis is a hypothesis as the server words it for every surface.
+export const rcaToldHypothesis = (response: Pick<RcaAnalysisResponse, 'view'> | null | undefined, id: string): ReportRootCauseHypothesis | undefined => response?.view?.hypotheses?.find(h => h.id === id)
+
 // rcaCauseStatusLabel is what became of a cause over the run's symptoms.
 export const rcaCauseStatusLabel = (status: string) => RCA_CAUSE_STATUS_TITLES[status] || humanize(status)
 
@@ -165,8 +174,11 @@ export function rcaTone(value: string): RcaTone {
     case 'invalid':
     case 'missing':
     case 'breached':
+    case 'critical':
+    case 'major':
       return 'danger'
     case 'suspect':
+    case 'minor':
     case 'medium':
     case 'partial':
       return 'warning'

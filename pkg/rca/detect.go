@@ -1849,7 +1849,8 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 	d.steps = append(d.steps, indexSpan{dir.onset, end})
 	a := d.o.anomaly(s, d.scope, dir.sign, "", onsetAt, endAt, recovered)
 	a.OnsetUncertainty, a.Level, a.Baseline = dir.uncertainty, d.level, d.baseline
-	a.from, a.Effect, a.PeakZ = dir.ref.median, level-dir.ref.median, dir.sign*dir.peak
+	a.PeakZ = dir.sign * dir.peak
+	a.moved(dir.ref.median, level)
 	a.asBaseline = d.newest != nil && dir.sign*(level-*d.newest) < dir.sign*a.Effect/2
 	d.o.anomalies = append(d.o.anomalies, a)
 	if dir.against != nil {

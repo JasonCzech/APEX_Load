@@ -593,10 +593,6 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 			severity = agentSeverityMajor
 		case "low", "info":
 			severity = agentSeverityInfo
-		case "":
-			if hypothesis.Rank == 1 && confidence != agentConfidenceLow {
-				severity = agentSeverityMajor
-			}
 		}
 		if hypothesis.Severity == "" && confidence == "" {
 			confidence = agentConfidenceMedium
@@ -604,13 +600,17 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 		if confidence == "" {
 			confidence = agentConfidenceMedium
 		}
+		impact := ""
+		if view.Source == reportRootCauseV2 && hypothesis.Severity != "" {
+			impact = " (" + rcaLowerFirst(rcaImpactTitle(hypothesis.Severity)) + ")"
+		}
 		role := "cause"
 		if hypothesis.Consequence {
 			role = "consequence"
 		}
 		findings = append(findings, AgentFinding{
 			ID: agentFindingID(agentKindRCAHypothesis, title), Kind: agentKindRCAHypothesis, Severity: severity, Confidence: confidence,
-			Title:    fmt.Sprintf("Likely %s #%d: %s", role, hypothesis.Rank, title),
+			Title:    fmt.Sprintf("Likely %s #%d: %s", role, hypothesis.Rank, title) + impact,
 			Sources:  []string{"rca_" + firstNonEmpty(view.Source, "v1")},
 			Evidence: evidence,
 			Next:     next,

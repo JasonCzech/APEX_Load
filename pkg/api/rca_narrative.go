@@ -531,6 +531,32 @@ func (n *rcaNarrator) when(hypothesis, id string) {
 
 // magnitude says how large a symptom is and which limits it breached.
 func (n *rcaNarrator) magnitude(hypothesis, id string) {
+	var impact *rca.Impact
+	refs := []string{id}
+	if i := slices.IndexFunc(n.a.Hypotheses, func(h rca.Hypothesis) bool { return h.ID == hypothesis }); i >= 0 {
+		if impact = rcaImpactOf(n.a, n.a.Hypotheses[i]); impact != nil {
+			refs = append(refs, hypothesis)
+		}
+	}
+	// verdict is what the size, the SLA and the reach together amount to.
+	verdict := func() (string, []RCANarrativeValue) {
+		if impact == nil {
+			return "", nil
+		}
+		var values []RCANarrativeValue
+		for _, v := range []struct {
+			field, unit string
+			value       *float64
+		}{{"impact.change_pct", "%", impact.ChangePct}, {"impact.reach.share_pct", "%", rcaImpactShare(impact)}} {
+			if v.value != nil {
+				values = append(values, rcaNumber(hypothesis, v.field, *v.value, v.unit)...)
+			}
+		}
+		if impact.SLA != nil && impact.SLA.Overshoot != nil {
+			values = append(values, rcaNumber(hypothesis, "impact.sla.overshoot", *impact.SLA.Overshoot, impact.SLA.Unit)...)
+		}
+		return " " + rcaImpactVerdict(impact), values
+	}
 	limits := func(t rca.Target) []RCANarrativeValue {
 		values := rcaNumber(t.ID, "threshold", t.Threshold, t.Unit)
 		if t.Observed != nil {
@@ -539,18 +565,22 @@ func (n *rcaNarrator) magnitude(hypothesis, id string) {
 		return values
 	}
 	if t, ok := n.breached[id]; ok {
-		n.add(rcaClaimMagnitude, hypothesis, rcaTargetText(t), []string{id}, limits(t)...)
+		say, values := verdict()
+		n.add(rcaClaimMagnitude, hypothesis, rcaLimitText(t)+"."+say, refs, append(limits(t), values...)...)
 		return
 	}
 	x, ok := n.anomalies[id]
 	if !ok {
 		return
 	}
-	refs, values := []string{id}, rcaNumber(id, "effect", x.Effect, x.Unit)
-	text := rcaSeriesTitle(x.Series) + " " + rcaChangeWords(x) + " against " + rcaAgainstText(x) + "."
+	values := rcaNumber(id, "effect", x.Effect, x.Unit)
+	if x.ReferenceMedian != nil && x.ObservedMedian != nil {
+		values = append(append(values, rcaNumber(id, "reference_median", *x.ReferenceMedian, x.Unit)...), rcaNumber(id, "observed_median", *x.ObservedMedian, x.Unit)...)
+	}
+	text := rcaSizeText(x)
 	var breached []string
 	for _, t := range x.Targets {
-		breached = append(breached, rcaTargetText(t))
+		breached = append(breached, rcaLimitText(t))
 		if len(breached) <= rcaNarrativeItems {
 			refs, values = append(refs, t.ID), append(values, limits(t)...)
 		}
@@ -558,7 +588,8 @@ func (n *rcaNarrator) magnitude(hypothesis, id string) {
 	if len(breached) > 0 {
 		text += " It breached " + rcaListed(breached, "; ") + "."
 	}
-	n.add(rcaClaimMagnitude, hypothesis, text, refs, values...)
+	say, more := verdict()
+	n.add(rcaClaimMagnitude, hypothesis, text+say, refs, append(values, more...)...)
 }
 
 // affected says what else changed, on which devices, and what is left without a
@@ -577,6 +608,11 @@ func (n *rcaNarrator) affected(hypothesis string, symptoms, nodes []string) {
 		text = "It covers " + labels(symptoms) + "."
 		if hypothesis == "" {
 			text = "Changed or breached: " + labels(symptoms) + "."
+		}
+	}
+	if i := slices.IndexFunc(n.a.Hypotheses, func(h rca.Hypothesis) bool { return h.ID == hypothesis }); i >= 0 {
+		if impact := rcaImpactOf(n.a, n.a.Hypotheses[i]); impact != nil && impact.Reach != nil {
+			text += " " + rcaReachText(impact)
 		}
 	}
 	if hypothesis != "" && len(n.a.UnexplainedSymptoms) > 0 {

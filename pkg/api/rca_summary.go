@@ -187,5 +187,5 @@ func rcaSummaryAnswer(a *rca.Assessment) (string, *ReportRootCauseHypothesis) {
 		return view.Summary, nil
 	}
 	top := view.Hypotheses[0]
-	return view.Summary, &ReportRootCauseHypothesis{ID: top.ID, Rank: top.Rank, Title: top.Title, Confidence: top.Confidence, Explains: top.Explains}
+	return view.Summary, &ReportRootCauseHypothesis{ID: top.ID, Rank: top.Rank, Title: top.Title, Confidence: top.Confidence, Severity: top.Severity, Explains: top.Explains}
 }

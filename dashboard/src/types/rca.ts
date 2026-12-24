@@ -60,6 +60,10 @@ export interface RcaAnomaly {
   level: string
   effect: number
   unit: string
+  // What the series was and became; absent for bursts of events and in analyses
+  // from before the engine kept them.
+  reference_median?: number | null
+  observed_median?: number | null
   peak_z: number
   baseline: { test_id?: string; qualification?: string }
   evidence: RcaEvidenceRef[]
@@ -224,6 +228,35 @@ export interface RcaTemporal {
   co_recovered?: boolean
 }
 
+export type RcaImpactSeverity = 'critical' | 'major' | 'minor' | 'info'
+
+// RcaImpactNames is how many there are and the first of them.
+export interface RcaImpactNames {
+  count: number
+  names?: string[]
+}
+
+// RcaImpact is what a hypothesis's symptoms amounted to, whatever its
+// confidence. change_pct is absent from zero and for a rate in percent; reach
+// is absent when it was not judged.
+export interface RcaImpact {
+  severity: RcaImpactSeverity | string
+  severity_capped?: boolean
+  symptom: string
+  scope?: string
+  unit?: string
+  before?: number | null
+  after?: number | null
+  change?: number | null
+  change_pct?: number | null
+  sla?: { id: string; name: string; metric: string; comparator: string; threshold: number; observed?: number | null; unit?: string; status: string; ambiguous?: boolean; overshoot?: number | null; overshoot_pct?: number | null } | null
+  start?: string | null
+  end?: string | null
+  ongoing?: boolean
+  reach?: { of: 'transactions' | 'actions' | string; share_pct?: number | null; affected: RcaImpactNames; unaffected: RcaImpactNames; unjudged: RcaImpactNames; otherwise: RcaImpactNames } | null
+  devices?: RcaImpactNames | null
+}
+
 export interface RcaHypothesis {
   id: string
   signature: string
@@ -245,6 +278,10 @@ export interface RcaHypothesis {
   // window is the part of the symptom's time it comes from, absent when it
   // holds for the whole run.
   confidence_cap?: { reason: string; window?: { start: string; end: string } }
+  // impact is the size, the reach and the SLA consequence of what it explains.
+  // The server words it (ReportRootCauseHypothesis.impact), for older analyses
+  // too.
+  impact?: RcaImpact | null
   // secondary_to is the hypothesis this one follows from; possible_upstream are
   // others that may come before it. variants were taken into this one.
   secondary_to?: string
@@ -916,7 +953,11 @@ export interface ReportRootCauseHypothesis {
   rank: number
   title: string
   confidence?: string
+  // severity is how much what a v2 hypothesis explains cost the run (an
+  // RcaImpactSeverity), and a v1 finding's own; impact says why and how large,
+  // how wide and past which limit it was.
   severity?: string
+  impact?: string[]
   detail?: string
   explains?: string[]
   reasons?: string[]

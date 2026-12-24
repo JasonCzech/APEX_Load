@@ -120,7 +120,7 @@ func buildAgentBrief(in agentBriefInputs, opts agentBriefOptions) (*AgentBrief, 
 
 	findings := collectAgentFindings(agentFindingInputs{Report: report, Comparison: in.Comparison, ValidityGate: gate})
 	brief.Baseline.ResolvedIDs, brief.Baseline.ResolvedCount = assignAgentBaselineState(findings, in.BaselineFindingIDs, in.BaselineSelection != agentBaselineSelectionNone && in.BaselineFindingIDs != nil)
-	rankAgentFindings(findings)
+	// In the analysis's order: the findings are ranked by what they cost the run.
 	if brief.RCA != nil {
 		for _, finding := range findings {
 			if finding.Kind == agentKindRCAHypothesis && len(brief.RCA.TopHypotheses) < 3 {
@@ -128,6 +128,7 @@ func buildAgentBrief(in agentBriefInputs, opts agentBriefOptions) (*AgentBrief, 
 			}
 		}
 	}
+	rankAgentFindings(findings)
 	brief.Verdict = deriveAgentVerdict(report, in, findings, brief)
 	brief.Findings = findings
 	brief.Metrics = agentMetricRows(report, in.Comparison)

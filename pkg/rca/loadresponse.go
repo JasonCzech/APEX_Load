@@ -499,7 +499,9 @@ func (x loadAxis) bend(s Series, r LoadResponse, levels []LoadLevel, params Dete
 		direction = DirectionDecrease
 	}
 	window := fmt.Sprintf("%s?from=%s&to=%s", s.Evidence.Locator, onset.UTC().Format(time.RFC3339Nano), x.end.UTC().Format(time.RFC3339Nano))
+	highest := r.Levels[len(r.Levels)-1].Value
 	return Anomaly{
+		ReferenceMedian: &r.expected, ObservedMedian: &highest,
 		ID: stableID("anomaly", s.ID, ScopeLevel, direction, onset.UTC().Format(time.RFC3339Nano)), Series: s.ID, Role: r.Role,
 		Onset: onset.UTC(), End: latest(x.end, levels[index].End).UTC(), OnsetUncertainty: uncertainty, Scope: ScopeLevel, Direction: direction, Level: levels[index].Label(),
 		Effect: effect, from: r.expected, Unit: s.Unit, PeakZ: math.Copysign(math.Sqrt(r.strength), effect), Baseline: BaselineRef{Qualification: BaselineSameRun},

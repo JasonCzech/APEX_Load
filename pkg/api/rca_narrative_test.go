@@ -70,7 +70,8 @@ func noSymptomNarrativeAssessment() *rca.Assessment {
 }
 
 const narrativeTestWhen = "when: Checkout · p95 latency began to change at Oct 5, 2026, 12:03:20 PM UTC ± 10 s and had recovered by Oct 5, 2026, 12:06:20 PM UTC."
-const narrativeTestMagnitude = "magnitude: Checkout · p95 latency rose by 300 ms against the baseline run. It breached Checkout: p95 duration ms ≤ 500 ms, observed 900 ms."
+const narrativeTestMagnitude = "magnitude: Checkout · p95 latency rose by 300 ms against the baseline run. It breached Checkout: p95 duration ms ≤ 500 ms, observed 900 ms, 400 ms (80%) past it."
+const narrativeTestImpact = " Major impact: an SLA was breached, and how much of the run was affected is not known."
 const narrativeTestRuledOut = "ruled_out: Pool exhaustion (the pool kept 60% headroom)."
 
 var narrativeTestMissing = []string{
@@ -83,7 +84,7 @@ func TestRCANarrativeGolden(t *testing.T) {
 	supported := func(sure string) []string {
 		return append([]string{
 			"what: Resource pressure is the leading hypothesis: cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency. It can account for what follows from it: a slow query.",
-			narrativeTestWhen, narrativeTestMagnitude,
+			narrativeTestWhen, narrativeTestMagnitude + narrativeTestImpact,
 			"affected: It covers Checkout · p95 latency. No supported cause explains Login · error rate. Devices: Pixel 8 (missed 30 of 40); Pixel 9.",
 			"certainty: " + sure + " confidence: the evidence began before the symptom.",
 			narrativeTestRuledOut,

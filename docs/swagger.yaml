@@ -22705,6 +22705,10 @@ paths:
                               type: string
                             id:
                               type: string
+                            impact:
+                              type: array
+                              items:
+                                type: string
                             limitations:
                               type: array
                               items:
@@ -22991,6 +22995,10 @@ paths:
                                 type: string
                               id:
                                 type: string
+                              impact:
+                                type: array
+                                items:
+                                  type: string
                               limitations:
                                 type: array
                                 items:
@@ -587051,6 +587059,10 @@ paths:
                             type: string
                           id:
                             type: string
+                          impact:
+                            type: array
+                            items:
+                              type: string
                           limitations:
                             type: array
                             items:
@@ -587393,6 +587405,10 @@ paths:
                               type: string
                             id:
                               type: string
+                            impact:
+                              type: array
+                              items:
+                                type: string
                             limitations:
                               type: array
                               items:
@@ -590245,6 +590261,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            observed_median:
+                              type: number
+                              format: double
+                              nullable: true
                             onset:
                               type: string
                               format: date-time
@@ -590261,6 +590281,10 @@ paths:
                               type: boolean
                             recurring:
                               type: boolean
+                            reference_median:
+                              type: number
+                              format: double
+                              nullable: true
                             role:
                               type: string
                             scope:
@@ -591322,6 +591346,64 @@ paths:
                               type: string
                             id:
                               type: string
+                            impact:
+                              type: object
+                              properties:
+                                after:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                before:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                change_pct:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                devices:
+                                  type: object
+                                  description: 'Go type: ImpactNames'
+                                  additionalProperties: true
+                                  nullable: true
+                                end:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                ongoing:
+                                  type: boolean
+                                reach:
+                                  type: object
+                                  description: 'Go type: ImpactReach'
+                                  additionalProperties: true
+                                  nullable: true
+                                scope:
+                                  type: string
+                                severity:
+                                  type: string
+                                severity_capped:
+                                  type: boolean
+                                sla:
+                                  type: object
+                                  description: 'Go type: ImpactSLA'
+                                  additionalProperties: true
+                                  nullable: true
+                                start:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                symptom:
+                                  type: string
+                                unit:
+                                  type: string
+                              required:
+                                - severity
+                                - symptom
+                              nullable: true
                             limitations:
                               type: array
                               items:
@@ -592900,6 +592982,10 @@ paths:
                               type: string
                             id:
                               type: string
+                            impact:
+                              type: array
+                              items:
+                                type: string
                             limitations:
                               type: array
                               items:
@@ -593179,6 +593265,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            observed_median:
+                              type: number
+                              format: double
+                              nullable: true
                             onset:
                               type: string
                               format: date-time
@@ -593195,6 +593285,10 @@ paths:
                               type: boolean
                             recurring:
                               type: boolean
+                            reference_median:
+                              type: number
+                              format: double
+                              nullable: true
                             role:
                               type: string
                             scope:
@@ -594256,6 +594350,64 @@ paths:
                               type: string
                             id:
                               type: string
+                            impact:
+                              type: object
+                              properties:
+                                after:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                before:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                change_pct:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                devices:
+                                  type: object
+                                  description: 'Go type: ImpactNames'
+                                  additionalProperties: true
+                                  nullable: true
+                                end:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                ongoing:
+                                  type: boolean
+                                reach:
+                                  type: object
+                                  description: 'Go type: ImpactReach'
+                                  additionalProperties: true
+                                  nullable: true
+                                scope:
+                                  type: string
+                                severity:
+                                  type: string
+                                severity_capped:
+                                  type: boolean
+                                sla:
+                                  type: object
+                                  description: 'Go type: ImpactSLA'
+                                  additionalProperties: true
+                                  nullable: true
+                                start:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                symptom:
+                                  type: string
+                                unit:
+                                  type: string
+                              required:
+                                - severity
+                                - symptom
+                              nullable: true
                             limitations:
                               type: array
                               items:
@@ -595202,6 +595354,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            observed_median:
+                              type: number
+                              format: double
+                              nullable: true
                             onset:
                               type: string
                               format: date-time
@@ -595218,6 +595374,10 @@ paths:
                               type: boolean
                             recurring:
                               type: boolean
+                            reference_median:
+                              type: number
+                              format: double
+                              nullable: true
                             role:
                               type: string
                             scope:
@@ -596279,6 +596439,64 @@ paths:
                               type: string
                             id:
                               type: string
+                            impact:
+                              type: object
+                              properties:
+                                after:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                before:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                change_pct:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                devices:
+                                  type: object
+                                  description: 'Go type: ImpactNames'
+                                  additionalProperties: true
+                                  nullable: true
+                                end:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                ongoing:
+                                  type: boolean
+                                reach:
+                                  type: object
+                                  description: 'Go type: ImpactReach'
+                                  additionalProperties: true
+                                  nullable: true
+                                scope:
+                                  type: string
+                                severity:
+                                  type: string
+                                severity_capped:
+                                  type: boolean
+                                sla:
+                                  type: object
+                                  description: 'Go type: ImpactSLA'
+                                  additionalProperties: true
+                                  nullable: true
+                                start:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                symptom:
+                                  type: string
+                                unit:
+                                  type: string
+                              required:
+                                - severity
+                                - symptom
+                              nullable: true
                             limitations:
                               type: array
                               items:
@@ -597857,6 +598075,10 @@ paths:
                               type: string
                             id:
                               type: string
+                            impact:
+                              type: array
+                              items:
+                                type: string
                             limitations:
                               type: array
                               items:
@@ -598674,6 +598896,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            observed_median:
+                              type: number
+                              format: double
+                              nullable: true
                             onset:
                               type: string
                               format: date-time
@@ -598690,6 +598916,10 @@ paths:
                               type: boolean
                             recurring:
                               type: boolean
+                            reference_median:
+                              type: number
+                              format: double
+                              nullable: true
                             role:
                               type: string
                             scope:
@@ -599751,6 +599981,64 @@ paths:
                               type: string
                             id:
                               type: string
+                            impact:
+                              type: object
+                              properties:
+                                after:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                before:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                change:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                change_pct:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                devices:
+                                  type: object
+                                  description: 'Go type: ImpactNames'
+                                  additionalProperties: true
+                                  nullable: true
+                                end:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                ongoing:
+                                  type: boolean
+                                reach:
+                                  type: object
+                                  description: 'Go type: ImpactReach'
+                                  additionalProperties: true
+                                  nullable: true
+                                scope:
+                                  type: string
+                                severity:
+                                  type: string
+                                severity_capped:
+                                  type: boolean
+                                sla:
+                                  type: object
+                                  description: 'Go type: ImpactSLA'
+                                  additionalProperties: true
+                                  nullable: true
+                                start:
+                                  type: string
+                                  format: date-time
+                                  nullable: true
+                                symptom:
+                                  type: string
+                                unit:
+                                  type: string
+                              required:
+                                - severity
+                                - symptom
+                              nullable: true
                             limitations:
                               type: array
                               items:
@@ -601329,6 +601617,10 @@ paths:
                               type: string
                             id:
                               type: string
+                            impact:
+                              type: array
+                              items:
+                                type: string
                             limitations:
                               type: array
                               items:

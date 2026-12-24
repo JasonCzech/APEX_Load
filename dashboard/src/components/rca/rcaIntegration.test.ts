@@ -263,21 +263,21 @@ describe('rcaActions', () => {
   it('turns a hypothesis into an analyst finding that says where it came from', () => {
     const a = assessment()
     const finding = rcaHypothesisFinding(a.hypotheses[0], a, 'rca-1', 2)
-    expect(finding).toMatchObject({ id: '', title: 'Resource pressure', severity: 'major' })
+    expect(finding).toMatchObject({ id: '', title: 'Resource pressure', severity: 'minor' })
     expect(finding.observed).toBe('Resource pressure (medium confidence) explains Checkout · p95 latency.')
     expect(finding.root_cause).toContain('Generated hypothesis #1 of root-cause analysis rca-1 (revision 2)')
     expect(finding.root_cause).toContain('CPU stays below saturation while latency rises')
     expect(finding.evidence).toContain('began before Checkout · p95 latency')
   })
-  it('takes a finding\'s severity from the run, not the hypothesis\'s confidence', () => {
+  it('takes a finding\'s severity and impact from what the hypothesis cost, not its confidence or the run\'s acceptance', () => {
     const a = assessment()
-    const severity = (verdict: string, acceptance: string, confidence = 'high') => rcaHypothesisFinding({ ...a.hypotheses[0], confidence: confidence as never }, {
-      ...a, validity: { ...a.validity, verdict: verdict as never }, acceptance: { ...a.acceptance, status: acceptance as never },
-    }, 'rca-1').severity
-    expect(severity('invalid', 'breached')).toBe('info')
-    expect(severity('suspect', 'breached', 'low')).toBe('major')
-    expect(severity('valid', 'passed')).toBe('minor')
-    expect(severity('unknown', 'unknown', 'low')).toBe('minor')
+    const told = (severity: string) => ({ id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', severity, impact: [`${severity} impact: why.`, 'Checkout · p95 latency rose from 600 ms to 900 ms (+50%).'] })
+    const finding = (severity: string, confidence = 'high') => rcaHypothesisFinding({ ...a.hypotheses[0], confidence: confidence as never }, a, 'rca-1', 2, told(severity))
+    expect([finding('critical', 'low'), finding('major'), finding('minor'), finding('info')].map(f => f.severity)).toEqual(['major', 'major', 'minor', 'info'])
+    expect(finding('critical').impact).toBe('critical impact: why.\nCheckout · p95 latency rose from 600 ms to 900 ms (+50%).')
+    // Without the server's words, the assessment's own impact still ranks it.
+    expect(rcaHypothesisFinding({ ...a.hypotheses[0], impact: { severity: 'major', symptom: 'anomaly-sym' } }, a, 'rca-1').severity).toBe('major')
+    expect(rcaHypothesisFinding(a.hypotheses[0], a, 'rca-1')).toMatchObject({ severity: 'minor', impact: 'Checkout · p95 latency' })
   })
   it('places a timeline note at the earliest symptom onset', () => {
     const a = assessment()

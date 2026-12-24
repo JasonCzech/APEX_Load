@@ -100,10 +100,18 @@ export const rcaTestNarrative: RcaNarrative = {
       { reference: 'anomaly-sym', field: 'onset', at: '2026-10-05T12:03:20Z', text: 'Oct 5, 2026, 12:03:20 PM UTC' },
       { reference: 'anomaly-sym', field: 'end', at: '2026-10-05T12:06:00Z', text: 'Oct 5, 2026, 12:06:00 PM UTC' },
     ] },
-    { kind: 'magnitude', text: 'Checkout · p95 latency rose by 300 ms against earlier intervals at the same load.', references: ['anomaly-sym'], hypothesis_id: 'hypothesis-cpu', values: [{ reference: 'anomaly-sym', field: 'effect', value: 300, unit: 'ms' }] },
+    { kind: 'magnitude', text: 'Checkout · p95 latency rose by 300 ms against earlier intervals at the same load. Minor impact: no SLA was breached.', references: ['anomaly-sym', 'hypothesis-cpu'], hypothesis_id: 'hypothesis-cpu', values: [{ reference: 'anomaly-sym', field: 'effect', value: 300, unit: 'ms' }] },
     { kind: 'missing', text: 'Causes that could not be judged: database wait.', references: ['anomaly-sym'] },
   ],
 }
+
+// rcaTestImpact is what the assessment above, from before the engine recorded an
+// impact, tells of it.
+export const rcaTestImpact = [
+  'Minor impact: no SLA was breached.',
+  'Checkout · p95 latency rose by 300 ms against earlier intervals at the same load.',
+  'It had not recovered when its load level ended, 2 min 40 s after it began.',
+]
 
 // rcaTestReportView is the report's root-cause model for the assessment
 // above, as the controller's reportRootCauseFromV2 builds it.
@@ -113,10 +121,12 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
     outcome: 'supported', summary: rcaTestNarrative.headline, narrative: rcaTestNarrative,
     validity: 'unknown', validity_reasons: ['generator_stats_missing'], acceptance: 'breached',
     hypotheses: [
-      { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', explains: ['Checkout · p95 latency'],
+      { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', severity: 'minor', explains: ['Checkout · p95 latency'],
+        impact: rcaTestImpact,
         chain: ['builtin:service.cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency'], competing: ['Garbage collection'],
         falsification: 'CPU stays below saturation while latency rises' },
-      { id: 'hypothesis-gc', rank: 2, title: 'Garbage collection', confidence: 'low', explains: ['Checkout · p95 latency'],
+      { id: 'hypothesis-gc', rank: 2, title: 'Garbage collection', confidence: 'low', severity: 'minor', explains: ['Checkout · p95 latency'],
+        impact: rcaTestImpact,
         contradicting: ['monitor_points.jsonl#monitor/prometheus/prom/jvm_gc_seconds_rate/0123456789ab'], falsification: 'GC pauses stay flat while latency rises' },
     ],
     causes_summary: '1 supported, 0 ruled out, 0 not supported (weak evidence), 1 not measured, 1 not applicable.',
@@ -134,7 +144,7 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
 export function rcaTestSummary(overrides: Partial<ReportRootCauseSummary> = {}): ReportRootCauseSummary {
   return {
     state: 'completed', presented: true, analysis_enabled: true, analysis_id: 'rca-1', revision: 2, origin: 'automatic', outcome: 'supported', validity: 'unknown', headline: rcaTestNarrative.headline,
-    top_hypothesis: { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', explains: ['Checkout · p95 latency'] },
+    top_hypothesis: { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', severity: 'minor', explains: ['Checkout · p95 latency'] },
     hypothesis_count: 2, anomaly_count: 2, completed_at: '2026-10-05T12:10:05Z', ...overrides,
   }
 }

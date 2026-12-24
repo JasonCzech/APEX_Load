@@ -806,11 +806,16 @@ type ReportRootCauseHypothesis struct {
 	ID    string `json:"id,omitempty"`
 	Rank  int    `json:"rank"`
 	Title string `json:"title"`
-	// Confidence is set for v2 hypotheses, Severity for v1 findings.
-	Confidence string   `json:"confidence,omitempty"`
-	Severity   string   `json:"severity,omitempty"`
-	Detail     string   `json:"detail,omitempty"`
-	Explains   []string `json:"explains,omitempty"`
+	// Confidence is set for v2 hypotheses. Severity is how much what a v2
+	// hypothesis explains cost the run (critical, major, minor or info), whatever
+	// its confidence, and a v1 finding's own.
+	Confidence string `json:"confidence,omitempty"`
+	Severity   string `json:"severity,omitempty"`
+	// Impact says the size, the reach and the SLA consequence of what it
+	// explains, the severity's reason first.
+	Impact   []string `json:"impact,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
+	Explains []string `json:"explains,omitempty"`
 	// Relation says what the hypothesis follows from, or may, and how many
 	// others of its cause were taken into it. Consequence is set when it follows
 	// from another.
@@ -1048,6 +1053,9 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			Falsification: h.Falsification, AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
 		}
 		out.setSpan(h, anomalies, breached)
+		if impact := rcaImpactOf(a, h); impact != nil {
+			out.Severity, out.Impact = impact.Severity, rcaImpactLines(impact, anomalies[impact.Symptom])
+		}
 		for _, reason := range h.ConfidenceReasons {
 			out.Reasons = append(out.Reasons, words.say(reason, rcaReasonText))
 		}

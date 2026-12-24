@@ -89,14 +89,16 @@ func reportRootCauseFacts(view *ReportRootCause, brief bool, location *time.Loca
 	return rows
 }
 
-// Strength is a hypothesis's confidence and a finding's severity, whichever it
-// has.
+// Strength is a hypothesis's confidence and impact, or a finding's severity.
 func (h ReportRootCauseHypothesis) Strength() string {
 	var parts []string
 	if h.Confidence != "" {
 		parts = append(parts, h.Confidence+" confidence")
 	}
-	if h.Severity != "" {
+	switch {
+	case h.Severity != "" && h.Confidence != "":
+		parts = append(parts, rcaLowerFirst(rcaImpactTitle(h.Severity)))
+	case h.Severity != "":
 		parts = append(parts, h.Severity)
 	}
 	return strings.Join(parts, ", ")
@@ -111,6 +113,7 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, br
 		}
 	}
 	add("Explains", strings.Join(h.Explains, "; "))
+	add("Impact", h.Impact...)
 	add("Related causes", h.Relation...)
 	add("Onset", h.onsetText(location))
 	if h.WindowEnd != nil {

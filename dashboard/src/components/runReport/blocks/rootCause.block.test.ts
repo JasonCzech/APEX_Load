@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RcaAnalysisResponse, RcaAssessment, RcaHypothesis } from '../../../types/rca'
 import { normalizeRcaAssessment, rcaConfidenceLabel, rcaSignatureLabel } from '../../rca/rcaModel'
-import { rcaTestAssessment, rcaTestReportView } from '../../rca/rcaTestFixture'
+import { rcaTestImpact, rcaTestAssessment, rcaTestReportView } from '../../rca/rcaTestFixture'
 import { rootCauseBlock, snapshotRootCause } from './rootCause'
 import { context } from './timeErrorsTestFixtures'
 
@@ -54,13 +54,14 @@ describe('root cause block', () => {
     expect(snapshot.facts?.[0].value).toContain('2 supported hypotheses')
     const table = snapshot.tables![0]
     expect(table.caption).toBe('Hypotheses')
-    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Added time', 'Path', 'Would disprove it', 'Contradicting evidence', 'Onset', 'Confidence reasons'])
+    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Impact', 'Added time', 'Path', 'Would disprove it', 'Contradicting evidence', 'Onset', 'Confidence reasons'])
     expect(table.rows.map(row => row[0])).toEqual(['#1', '#2'])
     expect(table.rows[0][1]).toBe(rcaSignatureLabel('connection_pool_exhaustion'))
     expect(table.rows[0][2]).toBe(rcaConfidenceLabel('high'))
-    expect(table.rows[0][4]).toBe('Not known')
-    expect(table.rows[0][6]).toBe('Pool waits stay flat.')
-    expect(table.rows[1][6]).toBe('No falsification check is defined for this signature.')
+    expect(table.rows[0][4]).toBe('Not recorded')
+    expect(table.rows[0][5]).toBe('Not known')
+    expect(table.rows[0][7]).toBe('Pool waits stay flat.')
+    expect(table.rows[1][7]).toBe('No falsification check is defined for this signature.')
     // No anomalies: no empty second table.
     expect(snapshot.tables).toHaveLength(1)
     expect(snapshot.notes?.some(note => note.startsWith('Evidence coverage gaps'))).toBe(true)
@@ -72,6 +73,10 @@ describe('root cause block', () => {
     const snapshot = await snapshotRootCause(context({}, { timeZone: 'America/Chicago', rootCause: presented }))
     expect(snapshot.notes?.[0]).toBe('Checkout · p95 latency rose by 300 ms, consistent with resource pressure (medium confidence).')
     const told = snapshot.tables!.find(t => t.caption === 'What the analysis found')!
+    // The hypotheses' own table says what each cost, in the same words.
+    presented.response.view.hypotheses[0].id = 'h1'
+    const [first] = (await snapshotRootCause(context({}, { rootCause: presented }))).tables![0].rows
+    expect(first[4]).toBe(rcaTestImpact.join(' '))
     expect(told.rows.map(row => row[0])).toEqual(['What happened', 'When', 'How much', 'What is missing'])
     expect(told.rows[1][1]).toMatch(/7:03:20.* ± 10 s and had not recovered/)
     expect(told.rows[1][1]).not.toContain('UTC')
@@ -154,21 +159,21 @@ describe('root cause block', () => {
     a.hypotheses[1].confidence_reasons = [`${a.anomalies[0].series} is connected to the symptom through the run's graph`]
     const snapshot = await snapshotRootCause(context({}, { timeZone: 'UTC', rootCause: rootCause(true, normalizeRcaAssessment(a)) }))
     const [first] = snapshot.tables![0].rows
-    expect(first[8]).toMatch(/12:03:20.* ± 10 s/)
-    expect(first[9]).toBe("The evidence is connected to the symptom through the run's graph; The evidence began before the symptom by more than both onsets' uncertainty")
-    expect(snapshot.tables![0].rows[1][9]).toBe("builtin:service.cpu.time · Dynatrace is connected to the symptom through the run's graph")
+    expect(first[9]).toMatch(/12:03:20.* ± 10 s/)
+    expect(first[10]).toBe("The evidence is connected to the symptom through the run's graph; The evidence began before the symptom by more than both onsets' uncertainty")
+    expect(snapshot.tables![0].rows[1][10]).toBe("builtin:service.cpu.time · Dynatrace is connected to the symptom through the run's graph")
     expect(snapshot.tables![0].rows).toHaveLength(2)
     expect(snapshot.notes).toContain('Load generator statistics are missing')
     expect(snapshot.notes?.some(note => note.includes('a cause comes before the dependency it lies behind'))).toBe(true)
     // Without a recorded anomaly there is no onset to give.
     const bare = await snapshotRootCause(context({}, { rootCause: rootCause(true) }))
-    expect(bare.tables![0].rows[0].slice(8)).toEqual(['Not recorded', 'No reason recorded'])
+    expect(bare.tables![0].rows[0].slice(9)).toEqual(['Not recorded', 'No reason recorded'])
     // A breached target without a change has none, whatever its cause's is; the
     // codes behind a doubt of the run's own time are in words.
     const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
     const steady = { ...a, state_symptoms: [{ target, state: 'no_onset' }], hypotheses: [{ ...a.hypotheses[0], symptoms: ['t'], confidence_reasons: ['the run was suspect from 10:00:00 to 10:01:00 (generator_gc), during the symptom'] }] } as unknown as RcaAssessment
     const undated = await snapshotRootCause(context({}, { rootCause: rootCause(true, normalizeRcaAssessment(steady)) }))
-    expect(undated.tables![0].rows[0].slice(8)).toEqual(['No onset: the target was breached without a detected change', 'The run was suspect from 10:00:00 to 10:01:00 UTC (a load generator was often paused for garbage collection), during the symptom'])
+    expect(undated.tables![0].rows[0].slice(9)).toEqual(['No onset: the target was breached without a detected change', 'The run was suspect from 10:00:00 to 10:01:00 UTC (a load generator was often paused for garbage collection), during the symptom'])
   })
 
   it('says when no cause was supported', async () => {

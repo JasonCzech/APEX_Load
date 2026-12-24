@@ -57,7 +57,14 @@ func (d *detector) pattern(kind string, at indexSpan, quiet int, sign, from, eff
 	}
 	a := d.o.anomaly(d.series, d.scope, sign, kind, d.points[at.from].At, last, over)
 	a.OnsetUncertainty, a.Level, a.Baseline = time.Duration(uncertainty*float64(d.series.Bucket))+d.series.clock(), d.level, d.baseline
-	a.from, a.Effect, a.PeakZ = from, effect, sign*peak
+	a.moved(from, from+effect)
+	a.Effect, a.PeakZ = effect, sign*peak
+	if kind == PatternDispersion {
+		values := pointValues(d.points[at.from:at.to])
+		sort.Float64s(values)
+		middle := medianSorted(values)
+		a.ObservedMedian = &middle
+	}
 	d.o.anomalies = append(d.o.anomalies, a)
 	d.o.refer(a, d.before, d.beforeBucket)
 	d.patternP = lesser(d.patternP, chance)
@@ -386,7 +393,8 @@ func (o *detectOutput) slowerTail(in tailInput) {
 				a := o.anomaly(s, scope, 1, PatternTail, from, end, recovered)
 				a.OnsetUncertainty, a.Level, a.Baseline = pooled+s.clock(), in.levels[index].Label(), in.baseline
 				// The standard score as unlikely as its chance.
-				a.from, a.Effect, a.PeakZ = moved.was, moved.is-moved.was, math.Sqrt2*math.Erfcinv(math.Max(2*moved.chance, minChance))
+				a.moved(moved.was, moved.is)
+				a.PeakZ = math.Sqrt2 * math.Erfcinv(math.Max(2*moved.chance, minChance))
 				o.anomalies = append(o.anomalies, a)
 				o.refer(a, func(time.Time) []SeriesPoint { return reference }, width)
 			}

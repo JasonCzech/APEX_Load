@@ -9,7 +9,7 @@ import type { RunArchiveReport } from '../../types'
 import type { ExemplarPage, RcaAnalysisResponse } from '../../types/rca'
 import RootCausePanel from './RootCausePanel'
 import { formatRcaClock, formatRcaTime, normalizeRcaAssessment, rcaSignatureLabel } from './rcaModel'
-import { rcaTestCharts, rcaTestMappingCandidates, rcaTestReportView, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
+import { rcaTestCharts, rcaTestImpact, rcaTestMappingCandidates, rcaTestReportView, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
 import type { RcaHypothesisActions } from './RootCausePanel'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
 
@@ -184,6 +184,11 @@ describe('RootCausePanel', () => {
     expect(cards).toHaveLength(2)
     expect(cards[0].getAttribute('aria-label')).toBe('Hypothesis 1: Resource pressure')
     expect(cards[0].textContent).toContain('Medium confidence')
+    // What it cost stands apart from how sure it is, in the server's words.
+    expect([...cards[0].querySelectorAll('.rca-hypothesis-heading .rca-badge')].map(badge => [badge.textContent, badge.className])).toEqual([
+      ['Medium confidence', 'rca-badge rca-badge-warning'], ['Minor impact', 'rca-badge rca-badge-warning'],
+    ])
+    expect([...cards[0].querySelectorAll('[aria-label="Impact"] li')].map(line => line.textContent)).toEqual(rcaTestImpact)
     expect(cards[0].textContent).toContain('builtin:service.cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency')
     expect(cards[0].textContent).toContain('Would disprove it: CPU stays below saturation while latency rises')
     expect(cards[0].textContent).toContain('Contradicting evidence: None found.')

@@ -52,7 +52,7 @@ import { useHasTopbarContributionProvider, useTopbarContribution } from '../hook
 import RunReportDiagnostics from './runReport/RunReportDiagnostics'
 import RootCausePanel, { type RcaHypothesisActions } from './rca/RootCausePanel'
 import BusinessKeyLookup from './runReport/BusinessKeyLookup'
-import { formatRcaWindow, rcaHypothesisWindow, rcaPatternHypotheses, rcaSignatureLabel, rcaTimelineOverlays, type RcaSummaryAction } from './rca/rcaModel'
+import { formatRcaWindow, rcaHypothesisWindow, rcaPatternHypotheses, rcaSignatureLabel, rcaTimelineOverlays, rcaToldHypothesis, type RcaSummaryAction } from './rca/rcaModel'
 import { useRcaPhases } from './rca/useRcaPhases'
 import type { TimelineOverlay } from './runReport/timelineOverlays'
 import { useRootCauseAnalysis } from './rca/useRootCauseAnalysis'
@@ -1855,7 +1855,7 @@ export default function RunReportPage({
   const hypothesisActions: RcaHypothesisActions | undefined = canPublishConfluence ? {
     recordFinding: async (hypothesis, assessment) => {
       const analysisID = rootCause.response?.analysis_id || assessment.analysis_id
-      const saved = await appendReportFinding(testId, activeLens, rcaHypothesisFinding(hypothesis, assessment, analysisID, rootCause.response?.revision), annotationPopulation ?? undefined)
+      const saved = await appendReportFinding(testId, activeLens, rcaHypothesisFinding(hypothesis, assessment, analysisID, rootCause.response?.revision, rcaToldHypothesis(rootCause.response, hypothesis.id)), annotationPopulation ?? undefined)
       if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
       return `Added to the ${REPORT_LENS_LABELS[activeLens]} report's findings.`
     },

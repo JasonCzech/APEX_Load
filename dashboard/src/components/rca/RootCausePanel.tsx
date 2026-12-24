@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { RootCauseRouteState } from '../../appRouting'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import { useApi } from '../../hooks/useApi'
-import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, RcaNarrative, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, RcaNarrative, ReportRootCauseHypothesis, ReportRootCauseSummary } from '../../types/rca'
 import { formatNumber } from '../runReport/runReportModel'
 import LazyLoadBoundary from '../LazyLoadBoundary'
 import LoadingState from '../ux/LoadingState'
@@ -65,6 +65,8 @@ import {
   rcaFaultLines,
   rcaUnexplainedLabels,
   rcaTemporalText,
+  rcaImpactLabel,
+  rcaToldHypothesis,
 } from './rcaModel'
 import { useRcaPhases } from './useRcaPhases'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
@@ -138,10 +140,12 @@ function rcaLinkedCandidate({ impact, ...offer }: RcaMappingOpportunity, testId:
   return { ...offer, run_count: 1, runs: [{ ...response?.request, test_id: testId, analysis_id: response?.analysis_id || '', gain: offer.gain, impact }] }
 }
 
-function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClose, actions, onReviewMapping }: {
+function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate, onClose, actions, onReviewMapping }: {
   onReviewMapping?: (opportunity: RcaMappingOpportunity) => void
   assessment: RcaAssessment
   hypothesis: RcaHypothesis
+  // The hypothesis as the server words it.
+  told?: ReportRootCauseHypothesis
   selected: boolean
   onInvestigate: () => void
   onClose: () => void
@@ -194,11 +198,13 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
       <div className="rca-hypothesis-heading">
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
         <span title={hypothesis.confidence_reasons[0] ? rcaSeriesInWords(assessment, hypothesis.confidence_reasons[0], rcaReasonText) : undefined}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
+        {told?.severity && <span title={told.impact?.[0]}><RcaBadge tone={rcaTone(told.severity)}>{rcaImpactLabel(told.severity)}</RcaBadge></span>}
         {selected
           ? <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close investigation</button>
           : <button type="button" className="btn btn-sm btn-secondary" onClick={onInvestigate}>Investigate</button>}
       </div>
       <p><strong>Explains:</strong> {rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded'}</p>
+      {(told?.impact?.length ?? 0) > 0 && <div><strong>Impact:</strong><ul aria-label="Impact">{told!.impact!.map(line => <li key={line}>{line}</li>)}</ul></div>}
       {rcaHypothesisRelations(hypothesis, assessment).map(line => <p key={line}><strong>Related causes:</strong> {line}</p>)}
       {hypothesis.explains_pct != null && <p><strong>Added time:</strong> {rcaAddedTimeText(hypothesis)}</p>}
       {path && <p><strong>Path:</strong> {path}</p>}
@@ -459,7 +465,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         {assessment.hypotheses.length > 0 && <p className="run-report-muted rca-ranking">{rcaRankingSentence(assessment.hypotheses.length)}</p>}
         {assessment.hypotheses.length === 0
           ? <p>{assessment.outcome === 'insufficient_evidence' ? 'Too little evidence was measured to judge any cause. See coverage below for what was missing.' : 'No cause the evidence supports was found.'}</p>
-          : <ol className="rca-hypotheses">{assessment.hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} selected={h.id === selected?.id} actions={hypothesisActions}
+          : <ol className="rca-hypotheses">{assessment.hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} told={rcaToldHypothesis(response, h.id)} selected={h.id === selected?.id} actions={hypothesisActions}
               onReviewMapping={projectId && analysisEnabled ? opportunity => setMappings({ open: true, linked: rcaLinkedCandidate(opportunity, testId, response) }) : undefined}
               onInvestigate={() => investigate(h)} onClose={() => onRouteChange({ ...pinned, hypothesis: undefined, window: undefined })} />)}</ol>}
         {faults.length > 0 && <div><strong>Faults and what follows from them:</strong><ul aria-label="Faults">{faults.map(line => <li key={line}>{line}</li>)}</ul></div>}

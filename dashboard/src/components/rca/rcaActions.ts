@@ -1,6 +1,6 @@
 import { request } from '../../hooks/apiClient'
 import type { ReportAnnotations, ReportAnnotationsInput, ReportAnnotationsResponse, ReportFinding } from '../../types'
-import type { RcaAssessment, RcaHypothesis } from '../../types/rca'
+import type { RcaAssessment, RcaHypothesis, ReportRootCauseHypothesis } from '../../types/rca'
 import { expectedVerdictRevision } from '../runReport/verdictRevision'
 import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaHypothesisTargets, rcaRelationText, rcaSeriesLabel, rcaSignatureLabel, rcaStateLines, rcaSymptomLabel, rcaTargetText, rcaTemporalText } from './rcaModel'
 
@@ -14,10 +14,19 @@ export function rcaHypothesisSentence(h: RcaHypothesis, assessment: RcaAssessmen
   return `${rcaSignatureLabel(h.signature)} (${h.confidence} confidence)${symptoms.length ? ` explains ${symptoms.join('; ')}` : ''}.`
 }
 
+// rcaFindingSeverity is a hypothesis's impact as a finding ranks it, as the
+// agent brief does: a finding has no severity above major, so a critical impact
+// is one, and its impact text says critical.
+export function rcaFindingSeverity(impact: string | undefined): ReportFinding['severity'] {
+  if (impact === 'critical' || impact === 'major') return 'major'
+  return impact === 'info' ? 'info' : 'minor'
+}
+
 // rcaHypothesisFinding turns a generated hypothesis into an analyst finding
 // for the report's Findings section: generated evidence an analyst adopts,
-// with where it came from, never edited into the generated section itself.
-export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment, analysisId: string, revision?: number): ReportFinding {
+// with where it came from, never edited into the generated section itself. told
+// is the hypothesis as the server words it.
+export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment, analysisId: string, revision?: number, told?: ReportRootCauseHypothesis): ReportFinding {
   const byId = new Map(assessment.anomalies.map(a => [a.id, a]))
   const label = (id: string) => rcaSymptomLabel(assessment, id)
   const chain = h.chain.map(step => {
@@ -28,14 +37,11 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
   return {
     id: '',
     title: rcaSignatureLabel(h.signature),
-    // How much the finding matters follows the run, not the hypothesis's
-    // confidence: an invalid run's evidence only informs, and a breached
-    // acceptance makes the finding major.
-    severity: assessment.validity.verdict === 'invalid' ? 'info' : assessment.acceptance.status === 'breached' ? 'major' : 'minor',
+    severity: rcaFindingSeverity(told?.severity || h.impact?.severity),
     observed: rcaHypothesisSentence(h, assessment),
     evidence: [...chain, ...rcaStateLines(h, assessment), ...locators].join('\n') || undefined,
     root_cause: `Generated hypothesis #${h.rank} of root-cause analysis ${analysisId}${revision ? ` (revision ${revision})` : ''}. Would disprove it: ${h.falsification || 'no check defined'}`,
-    impact: h.symptoms.map(label).join('; ') || undefined,
+    impact: told?.impact?.join('\n') || h.symptoms.map(label).join('; ') || undefined,
   }
 }
 

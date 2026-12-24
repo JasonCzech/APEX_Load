@@ -64,6 +64,7 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"hypotheses.title":                nil,
 	"hypotheses.confidence":           nil,
 	"hypotheses.severity":             nil,
+	"hypotheses.impact":               nil,
 	"hypotheses.detail":               nil,
 	"hypotheses.explains":             nil,
 	"hypotheses.relation":             nil,
@@ -232,7 +233,7 @@ func rcaMarkedView(t *testing.T) (*ReportRootCause, map[string][]string) {
 	marks["hypotheses.rank"] = []string{fmt.Sprintf("#%d", view.Hypotheses[0].Rank), fmt.Sprintf("hypothesis_%d", view.Hypotheses[0].Rank), fmt.Sprintf("Hypothesis %d", view.Hypotheses[0].Rank)}
 	// The light HTML's script adds the number sign.
 	marks["hypotheses.rank"] = append(marks["hypotheses.rank"], fmt.Sprintf(`"rank": %d`, view.Hypotheses[0].Rank))
-	marks["hypotheses.severity"] = append(marks["hypotheses.severity"], strings.ToUpper(marks["hypotheses.severity"][0]))
+	marks["hypotheses.severity"] = append(marks["hypotheses.severity"], strings.ToUpper(marks["hypotheses.severity"][0]), strings.ToLower(marks["hypotheses.severity"][0]))
 	marks["coverage.status"] = append(marks["coverage.status"], strings.ToLower(marks["coverage.status"][0]))
 	return &view, marks
 }

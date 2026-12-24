@@ -175,6 +175,14 @@ export const RCA_CAUSE_STATUS_TITLES: Readonly<Record<string, string>> = {
   "supported": "Supported"
 }
 
+/** How much what a hypothesis explains cost the run. */
+export const RCA_IMPACT_TITLES: Readonly<Record<string, string>> = {
+  "critical": "Critical impact",
+  "info": "Slight impact",
+  "major": "Major impact",
+  "minor": "Minor impact"
+}
+
 /** A run's validity verdict. */
 export const RCA_VALIDITY_TITLES: Readonly<Record<string, string>> = {
   "invalid": "Invalid run",

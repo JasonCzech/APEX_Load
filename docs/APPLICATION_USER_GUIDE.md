@@ -2865,7 +2865,7 @@ The generated root cause (**Root-cause analysis**) and the **Findings** are
 separate sections. Findings are yours: the ones you curate in the report
 builder, or the ones derived from the run when you curate none. The
 root-cause section is generated: a project that presents root-cause v2 shows
-the latest completed analysis, ranked hypotheses with their confidence, the
+the latest completed analysis, ranked hypotheses with their confidence and impact, the
 evidence that would contradict or disprove each, and its limitations;
 otherwise it shows the v1 summary. Every format renders it from the same
 model, and the analysis ZIP adds `root_cause_hypotheses.csv`,
@@ -2955,6 +2955,13 @@ sentence on how to read the outcome:
   load changed. **Stayed within its baseline** marks a related measure that did
   not move. Reports draw the same chart. **Sampled** means the analysis predates
   these charts; analyze the run again to draw it in full.
+  Beside its confidence each has an **impact**, which says how much it cost the
+  run and not how sure it is: **Critical** when an SLA was breached and at least
+  half of what the run did was affected, **Major** when an SLA was breached,
+  **Minor** for a clear change without one, and **Slight** for a small one. An
+  invalid run is never above Minor. Below it are the values before and after, how
+  far past the SLA it was, which transactions and devices were affected, and
+  which could not be judged; those are never counted as unaffected.
 - **No supported hypothesis** — the panel still draws the run's largest changes
   on the timeline; focus one to look closer. Check **Evidence coverage** for
   what could not be judged: a monitor source that left a gap links to its
@@ -2991,8 +2998,8 @@ opens its hypothesis, and error patterns name the hypotheses they overlap.
 **Acting on a hypothesis.** Editors can **Re-analyze** (optionally capturing
 evidence afresh, or against the baseline open in **Compare**; **Baseline
 Comparison** offers the same), **Record as finding** (adds it to the current
-audience's report findings with where it came from; severity is info on an
-invalid run, major when acceptance was breached, otherwise minor), **Annotate timeline** (adds
+audience's report findings with where it came from; its severity is the hypothesis's
+impact, and a critical one is recorded as major), **Annotate timeline** (adds
 a run annotation at its earliest symptom) or **Add test note** (opens a note
 drafted from it with its link). **Copy link** copies a link that reopens the
 same analysis, hypothesis and window for anyone with access to the project.

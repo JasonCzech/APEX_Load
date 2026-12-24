@@ -1,7 +1,7 @@
 import { test, expect, seedScript, json, idOf, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 import { pageClock, pageDateTime } from './support/dates'
-import { rcaTestCharts, rcaTestNarrative, rcaTestReportView, rcaTestResponse, rcaTestSummary } from '../src/components/rca/rcaTestFixture'
+import { rcaTestCharts, rcaTestImpact, rcaTestNarrative, rcaTestReportView, rcaTestResponse, rcaTestSummary } from '../src/components/rca/rcaTestFixture'
 
 // The run is real and authorized; its archive and root-cause analyses are
 // served from fixtures. The engine and analysis service are exercised against
@@ -130,6 +130,8 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await expect(panel.getByText(rcaTestNarrative.claims[0].text, { exact: true })).toBeVisible()
   await expect(panel.locator('.rca-narrative')).toContainText(`began to change at ${await pageDateTime(page, '2026-10-05T12:03:20Z')} ± 10 s`)
   const first = panel.getByRole('listitem', { name: 'Hypothesis 1: Resource pressure' })
+  await expect(first.getByText('Minor impact', { exact: true })).toBeVisible()
+  await expect(first.getByRole('list', { name: 'Impact' }).getByRole('listitem')).toHaveText(rcaTestImpact)
   await expect(first).toContainText('Would disprove it: CPU stays below saturation while latency rises')
   await expect(first).toContainText('Contradicting evidence: None found.')
   await expect(panel.getByRole('listitem', { name: 'Hypothesis 2: Garbage collection' })).toContainText('jvm_gc_seconds_rate')

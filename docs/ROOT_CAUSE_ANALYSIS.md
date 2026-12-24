@@ -1431,6 +1431,45 @@ device's launch and screen times.
   moved the other way, too early or only after the symptom, a resource that kept
   its headroom, healthy generators) and `weak` otherwise. Engine v17 added it;
   no conclusion changed.
+- **Impact.** `impact` on a hypothesis (`pkg/rca/impact.go`, engine v17) is the
+  size, the reach and the SLA consequence of what it explains. It says nothing of
+  how sure the hypothesis is, and ranking does not read it.
+  - *Size.* `before` and `after` are the `reference_median` and `observed_median`
+    every anomaly now has (means for a rate or mean of counted requests, the
+    percentile a tail is of, the prediction and the highest load for a `level`
+    change; bursts of events have none) for `symptom`, the `confidence_symptom`.
+    `change_pct` is absent when it began at zero, for a rate in percent, whose
+    change is in points, and for a dispersion, whose middle did not move. A
+    `load` scope is against the baseline run, and the text says so.
+  - *SLA.* `sla` is one breached target of any symptom: a failed one before a
+    warning, one surely the symptom's before another group's (`ambiguous`), one
+    of the primary symptom's, then the furthest past its threshold
+    (`overshoot`, and `overshoot_pct` except for a limit in percent).
+  - *Reach.* `reach` divides the run's transactions into `affected`, `unaffected`,
+    `unjudged` and `otherwise` (changed or in breach meanwhile, without the
+    hypothesis explaining it), each a count and at most ten names. Unaffected
+    means judged in the same scope, on the same metrics, through at least 90% of
+    the span, without a change; for a breach that held throughout, it means the
+    transaction's own limits were kept. `share_pct` is the affected ones' part of
+    what completed in the span, by their throughput series, where throughput that
+    fell counts as what it was; it is absent when one's throughput is not known.
+    A run that authored no transactions is counted by its actions, not the
+    automatic transactions around them, and an automatic per-request transaction
+    is not counted beside the script's own. A symptom only a mobile device has
+    (its app's response time) reaches no transactions; `devices` names those
+    whose measurements changed or that missed the SLA.
+  - *Severity.* `critical` when an SLA that fails the run was breached and at
+    least half of what the run did was affected, `major` when one was breached
+    (also when the share is not known), `minor` for a warning limit, another
+    group's limit, or a material change (10% of what it was, one point for a rate
+    in percent, or any from zero), and `info` otherwise. An invalid run caps it at
+    `minor` (`severity_capped`).
+
+  The reach is a stage of its own, linear in the throughput series' points for each of at most
+  `MaxHypotheses`; when the budget ran out it is listed as `stage_skipped`, and
+  the size, the SLA and the severity are still told. An assessment from before
+  has no `impact`: its severity is derived on read from its anomalies and targets,
+  so it is never `critical`.
 - **Causes over the run.** `causes` on the report model
   (`pkg/api/rca_causes.go`) is what became of each signature over all symptoms,
   computed on each read from the verdicts and hypotheses and not stored. `status`
@@ -2294,9 +2333,8 @@ returning v1.
   same view.
 - **Hand-offs.** An editor can record a hypothesis as a finding of the
   current report audience (generated evidence an analyst adopts; the
-  generated section is never edited), with severity `info` on an invalid
-  run, `major` when the run breached its acceptance criteria and `minor`
-  otherwise. They can also add it to the run timeline's
+  generated section is never edited), with the severity and the text of its
+  impact (critical becomes `major`, the highest a finding has). They can also add it to the run timeline's
   annotations at its earliest symptom onset, or open a test note drafted
   from it with its link.
 - **Where it shows.** Every archive report response, single and batch,
@@ -2331,7 +2369,9 @@ returning v1.
   cause is. Hypotheses of the same confidence and score that do not follow from
   another are all named, up to three. Devices are named among what is affected:
   those that missed a target most, and those the cause was measured on. What was
-  trimmed from an assessment is said to be missing, never named by its ID. The
+  trimmed from an assessment is said to be missing, never named by its ID.
+  `magnitude` gives what the symptom was and became, how far past its limits it
+  was, and the impact's severity and why; `affected` gives the reach. The
   narrative is built on each read and is not stored, so it is in no engine
   version and older analyses have it too; the dataset bundle does not carry it.
   Its times are in UTC in the API, the CSV and PowerPoint; a value's `text` is how the claim
@@ -2364,6 +2404,13 @@ returning v1.
   and expire. It
   is separate from the Findings section, which holds analyst-curated or
   derived findings, and never carries run annotations.
+  Each hypothesis carries `severity` (its impact's) beside `confidence`, and
+  `impact`, the impact in the server's words, which every format, the panel and
+  the page's report block print; the CSV and the ZIP have both as columns. The
+  agent brief ranks a hypothesis by the same severity, whatever its confidence or
+  rank (`rca.top_hypotheses` keeps the rank). The brief and the findings have
+  nothing between major and a blocker, so there a critical impact is major, and
+  the text says critical.
 - **Wording.** Titles and texts are written once, in Go: a signature's title
   in its definition (outside the fingerprint, so rewording one is no new
   signature set), the rest beside `reportRootCauseFromV2`. `cmd/rcacatalog`,

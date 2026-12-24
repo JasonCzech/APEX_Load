@@ -38,6 +38,7 @@ import {
   rcaRunChangeText,
   rcaScopeText,
   rcaSentence,
+  rcaToldHypothesis,
 } from '../../rca/rcaModel'
 import { reportTime, reportTimeZone } from '../metricVocabulary'
 import { formatNumber } from '../runReportModel'
@@ -73,12 +74,13 @@ function hypothesisOnset(assessment: RcaAssessment, hypothesis: RcaHypothesis, t
   return `${time(first.onset)}${first.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(first.onset_uncertainty_ns)}` : ''}`
 }
 
-function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, time: (value: string) => string): string[] {
+function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, impact: string[] | undefined, time: (value: string) => string): string[] {
   return [
     `#${hypothesis.rank}`,
     rcaSignatureLabel(hypothesis.signature),
     rcaConfidenceLabel(hypothesis.confidence),
     [rcaCollapseLabels(hypothesis.symptoms.map(id => rcaSymptomLabel(assessment, id))).join('; ') || 'No symptom recorded', ...rcaHypothesisRelations(hypothesis, assessment)].join('. '),
+    impact?.join(' ') || 'Not recorded',
     rcaAddedTimeText(hypothesis) || 'Not known',
     rcaPathText(assessment, hypothesis),
     hypothesis.falsification || 'No falsification check is defined for this signature.',
@@ -135,8 +137,8 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
   const hypotheses = snapshotTable(
-    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Added time' }, { label: 'Path' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }, { label: 'Onset' }, { label: 'Confidence reasons' }],
-    assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis, rcaTime)),
+    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Impact' }, { label: 'Added time' }, { label: 'Path' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }, { label: 'Onset' }, { label: 'Confidence reasons' }],
+    assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis, rcaToldHypothesis(response, hypothesis.id)?.impact, rcaTime)),
     { caption: 'Hypotheses' },
   )
   if (!assessment.hypotheses.length) {
