@@ -76,18 +76,12 @@ intervals that were not valid and any limitations.
     VUser's last row. It is invalid where every device that had opened was gone
     at once, so a one-device run is invalid as soon as it loses it. A device
     whose VUser just finished is not lost, nor is one the run's stop cut short.
-    Devices that one VUser's parallel branches drive are counted one by one, by
-    the names seen in one iteration: rows do not say which branch they are of, so
-    two with the same name count as one. Nor does a failed row say it, so one rule
-    counts another of a VUser's devices as lost: failed rows prove that two
-    sessions were gone at once. Either the rows ran at the same time, or each ended
-    a session within one pass of one parallel block, which opens one session per
-    branch and none again. Anything else is ambiguous, counts one lost device and
-    leaves such a run suspect: rows that only name two devices, sessions that ended
-    in different passes of a loop or in different iterations, and a sibling that did
-    not answer, for a `fail_fast` block or a stop may have cut it short. A step that
-    only reads the screen, such as `appium_wait` or `appium_screenshot`, shows that
-    its device answers, also when it fails on what the device answered.
+    A VUser drives one device at a time, as Appium scripts cannot have parallel
+    branches. The device answered at a device step that succeeded, or that failed
+    with `device_step.answered`. Any other failed step (cut short, one that sent
+    nothing, or one only the hub is known to have answered) proves nothing, so the
+    loss goes on. Generators from before that key was added write it on no step, so
+    with them only a step that succeeded ends a loss.
   - `device_samples_missing`: skipped sampling ticks and dropped samples, as a
     share of all that were due over the whole run (long steps skip some, so no
     shorter stretch is judged). Never invalid. It lowers only what rests on those

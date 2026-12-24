@@ -3,13 +3,16 @@ package api
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
+	"github.com/jasonczech/apexload/pkg/protocol/appium"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -60,43 +63,26 @@ func TestRCADeviceEvidence(t *testing.T) {
 	ended := func(tx *TransactionEvent) {
 		tx.Success, tx.ClientMetrics, tx.ErrorMessage = false, nil, protocol.SessionLostPrefix+" the appium session ended"
 	}
-	endedEarlier := func(tx *TransactionEvent) {
-		ended(tx)
-		tx.ErrorMessage = protocol.SessionLostPrefix + " " + protocol.SessionEndedEarlier + " and is opened again at the next iteration"
-	}
-	// blocked is the row of a parallel block none of whose branches got a session.
-	blocked := func(tx *TransactionEvent) {
-		failed(tx)
-		tx.ClientMetrics, tx.ProtocolEvidence, tx.DependencyType = nil, nil, ""
-	}
 	life := func(n uint64) func(*TransactionEvent) { return func(tx *TransactionEvent) { tx.VUserLifetime = n } }
 	in := func(n int64) func(*TransactionEvent) { return func(tx *TransactionEvent) { tx.Iteration = n } }
 	on := func(label string) func(*TransactionEvent) {
 		return func(tx *TransactionEvent) { tx.ClientMetrics.Device.DeviceLabel = label }
 	}
-	// named is the session's record, which a row may carry though it failed.
-	named := func(label string) func(*TransactionEvent) {
-		return func(tx *TransactionEvent) {
-			tx.ProtocolEvidence[deviceprovider.EvidenceKey] = map[string]any{"provider": "generic", "model": label}
-		}
+	// read is a step that only reads the screen, for which nothing is timed; an open
+	// session still names its place in the recording.
+	read := func(tx *TransactionEvent) {
+		tx.ClientMetrics, tx.ProtocolEvidence = nil, map[string]any{deviceStepEvidenceKey: map[string]any{"recording": "r1", "step": 2}}
 	}
-	notRenewed := func(tx *TransactionEvent) {
-		tx.ActionName, tx.ErrorMessage = "session renewal", protocol.SessionLostPrefix+" could not reopen the appium session (attempt 1): no device"
+	unsure := func(tx *TransactionEvent) { read(tx); tx.Success, tx.ErrorMessage = false, "timeout" }
+	answered := func(tx *TransactionEvent) {
+		unsure(tx)
+		tx.ProtocolEvidence[deviceStepEvidenceKey].(map[string]any)[protocol.DeviceStepAnsweredKey] = true
 	}
-	// block is the row of a parallel block that began at s, after its branches' rows.
-	block := func(s int, change ...func(*TransactionEvent)) *TransactionEvent {
-		return step(1, s, append([]func(*TransactionEvent){blocked, func(tx *TransactionEvent) { tx.ErrorMessage = protocol.ParallelBranchesFailed }}, change...)...)
-	}
-	// read is a step that only reads the screen, for which nothing is timed.
-	read := func(tx *TransactionEvent) { tx.ClientMetrics, tx.ProtocolEvidence = nil, nil }
-	says := func(message string) func(*TransactionEvent) {
-		return func(tx *TransactionEvent) { read(tx); tx.Success, tx.ErrorMessage = false, message }
+	skipped := func(tx *TransactionEvent) {
+		unsure(tx)
+		tx.ClientMetrics = &protocol.ClientMetrics{Device: &protocol.DeviceMetrics{DeviceLabel: "Pixel 1", SkippedTicks: 3}}
 	}
 	stopped := func(tx *TransactionEvent) { tx.Interrupted = true }
-	// both drives phones A and B side by side in the first iteration.
-	both := func(rows ...*TransactionEvent) []*TransactionEvent {
-		return append([]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 1, in(1), on("B"))}, rows...)
-	}
 	manifest := &RunArchiveManifest{Provenance: RunArchiveProvenance{Groups: []TestGroup{{Name: "app", Protocol: "appium"}, {Name: "shop", Protocol: "http"}}}}
 	for name, tc := range map[string]struct {
 		rows               []*TransactionEvent
@@ -113,53 +99,14 @@ func TestRCADeviceEvidence(t *testing.T) {
 		"lost twice":                        {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20), step(1, 30, ended)}, 1, 0, "Pixel 1 10-20 back,Pixel 1 30-31"},
 		"one ID, used again":                {[]*TransactionEvent{step(1, 0, life(7)), refusedSession(1, at(5)), step(1, 40, life(8)), step(1, 60, life(9))}, 4, 1, "app VUser 1 35-35"},
 		"steps that never reached a device": {[]*TransactionEvent{step(1, 0), step(2, 0, failed, func(tx *TransactionEvent) { tx.ProtocolEvidence = nil })}, 2, 1, ""},
-		"one branch's device of two":        {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 1, in(1), on("B")), step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 30, in(1), on("B"))}, 2, 0, "app VUser 1 10-31"},
-		"and the next iteration":            {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 1, in(1), on("B")), step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 30, in(2), on("A"))}, 2, 0, "app VUser 1 10-30 back"},
-		// Which device a failed row is of is not known: one more is lost only where
-		// rows prove that two sessions were gone at once.
-		"both sessions ended in one block":    {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), block(10, in(1))), 2, 0, "app VUser 1 10-13,app VUser 1 12-13"},
-		"one after the other had answered":    {both(step(1, 10, ended, in(1)), step(1, 12, in(1), on("B")), step(1, 20, ended, in(1))), 2, 0, "app VUser 1 10-21"},
-		"both ended, not known to be at once": {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1))), 2, 0, "app VUser 1 10-13"},
-		"one after the other, in one block":   {both(step(1, 10, ended, in(1)), step(1, 12, in(1), on("B")), step(1, 20, ended, in(1)), block(10, in(1))), 2, 0, "app VUser 1 10-21,app VUser 1 20-21"},
-		"the VUser's own, then a branch's":    {both(step(1, 5, ended, in(1)), step(1, 12, ended, in(1)), block(10, in(1))), 2, 0, "app VUser 1 5-13"},
-		"one phone in each pass of a loop, the other cut short": {both(step(1, 10, ended, in(1)), step(1, 10, says("context canceled"), in(1)), block(10, in(1)),
-			step(1, 20, ended, in(1)), step(1, 20, says("context canceled"), in(1)), block(20, in(1))), 2, 0, "app VUser 1 10-21"},
-		"one phone in each pass, the other never opened": {both(step(1, 10, ended, in(1)), block(10, in(1)), step(1, 20, ended, named("C"), in(1)), block(20, in(1))), 2, 0, "C 10-21"},
-		"one phone in each pass, the other read":         {both(step(1, 10, ended, in(1)), step(1, 11, read, in(1)), block(10, in(1)), step(1, 20, ended, in(1)), step(1, 21, read, in(1)), block(20, in(1))), 2, 0, "app VUser 1 10-22"},
-		// A step that only reads the screen shows that its device answers too.
-		"no answer, then a screenshot":        {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, read)}, 1, 0, "Pixel 1 10-20 back"},
-		"no answer, then an element missing":  {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says(`timeout: no element matched id "x" within 10s`))}, 1, 0, "Pixel 1 10-20 back"},
-		"no answer, then another text":        {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says(`timeout: element "x" shows "a", not "b" within 10s`))}, 1, 0, "Pixel 1 10-20 back"},
-		"no answer, then a refused look":      {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says("appium invalid selector: no such strategy"))}, 1, 0, "Pixel 1 10-20 back"},
-		"no answer, then a step cut short":    {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says("context canceled"))}, 1, 0, "Pixel 1 10-21"},
-		"no answer, then a step that is none": {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says("appium_execute needs params.script"))}, 1, 0, "Pixel 1 10-21"},
-		"no answer, then a slow read":         {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, says(`timeout: element "x" could not be read within 5s: context deadline exceeded`))}, 1, 0, "Pixel 1 10-21"},
-		"both silent at once":                 {both(step(1, 10, silent, in(1)), step(1, 10, silent, in(1))), 2, 0, "app VUser 1 10-11,app VUser 1 10-11"},
-		"silent in turn, maybe one":           {both(step(1, 10, silent, in(1)), step(1, 12, silent, in(1))), 2, 0, "app VUser 1 10-13"},
-		"one session, and its later step":     {both(step(1, 10, ended, in(1)), step(1, 12, endedEarlier, in(1))), 2, 0, "app VUser 1 10-13"},
-		"an iteration with no answer":         {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 30, silent, in(3))), 2, 0, "app VUser 1 10-31"},
-		"one whose branches never opened":     {both(step(1, 10, silent, in(1)), step(1, 20, blocked, in(2))), 2, 0, "app VUser 1 10-21"},
-		"one the run's stop cut short":        {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 20, silent, stopped, in(2))), 2, 0, "app VUser 1 10-21"},
-		"one with an answer":                  {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 22, in(2), on("B"))), 2, 0, "app VUser 1 10-23"},
-		"both back, in turn":                  {both(step(1, 10, silent, in(1)), step(1, 10, silent, in(1)), step(1, 20, in(1), on("B")), step(1, 30, in(1), on("A"))), 2, 0, "app VUser 1 10-20 back,app VUser 1 10-30 back"},
-		"one phone twice, in a loop":          {both(step(1, 10, ended, in(1)), step(1, 11, in(1), on("B")), step(1, 20, ended, in(1)), step(1, 21, in(1), on("B"))), 2, 0, "app VUser 1 10-22"},
-		"a renewal on another phone":          {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 10, ended, in(1)), step(1, 20, in(2), on("B"))}, 1, 0, "A 10-20 back"},
-		"both ended, and later both answer":   {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), block(10, in(1)), step(1, 20, in(2), on("B")), step(1, 21, in(2), on("A"))), 2, 0, "app VUser 1 10-20 back,app VUser 1 12-20 back"},
-		"both ended, unless a step was cut":   {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), step(1, 13, stopped, in(1))), 2, 0, "app VUser 1 10-13"},
-		"a cut step before the second ended":  {both(step(1, 10, ended, in(1)), step(1, 11, stopped, in(1)), step(1, 12, ended, in(1))), 2, 0, "app VUser 1 10-13"},
-		"two steps in turn, in whole ms":      {both(step(1, 10, silent, in(1), func(tx *TransactionEvent) { tx.DurationMs = 1000.8 }), step(1, 11, silent, in(1)), step(1, 13, in(1), on("B"))), 2, 0, "app VUser 1 10-14"},
-		"two names in one iteration":          {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1))), 2, 0, "B 10-13"},
-		"two names, one back":                 {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1)), step(1, 14, in(1), on("A"))), 2, 0, "B 10-15"},
-		"two names, then both at once":        {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1)), step(1, 14, silent, named("A"), in(1)), step(1, 14, silent, named("B"), in(1)), step(1, 16, in(1), on("A"))), 2, 0, "A 10-16 back,B 14-17"},
+		"a renewal on another phone":        {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 10, ended, in(1)), step(1, 20, in(2), on("B"))}, 1, 0, "A 10-20 back"},
 		// A phone cloud gives a renewed session another phone, with another name.
-		"one session, two phones in turn": {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2)), step(1, 21, in(2), on("B"))), 2, 0, "C 10-22"},
-		"and none answers":                {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2))), 2, 0, "C 10-21"},
-		"and a third, in one iteration":   {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2)), step(1, 22, silent, named("C"), in(2))), 2, 0, "C 10-23"},
-		// Rows that say nothing of the branches' devices.
-		"teardown after the VUser's own ended": {both(step(1, 5, in(1), on("M")), step(1, 10, in(1), on("A")), step(1, 10, in(1), on("B")), step(1, 20, ended, in(1)), step(1, 22, endedEarlier, in(0))), 3, 0, "app VUser 1 20-23"},
-		"the data ran out":                     {both(step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 20, blocked, in(2))), 2, 0, "app VUser 1 10-21"},
-		"a session not renewed":                {both(step(1, 5, in(1), on("M")), step(1, 10, ended, in(1)), step(1, 20, ended, blocked, notRenewed, in(2))), 3, 0, "app VUser 1 10-21"},
-		"a step cut short by the run's stop":   {[]*TransactionEvent{step(1, 0), step(1, 10, silent, stopped)}, 1, 0, ""},
+		"no answer, then a screenshot":                  {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, read)}, 1, 0, "Pixel 1 10-20 back"},
+		"no answer, then a failure the device answered": {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, answered)}, 1, 0, "Pixel 1 10-20 back"},
+		"no answer, then a failure that proves nothing": {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, unsure)}, 1, 0, "Pixel 1 10-21"},
+		"and one that counts skipped samples":           {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, skipped)}, 1, 0, "Pixel 1 10-21"},
+		"no answer, then a row of no device":            {[]*TransactionEvent{step(1, 0), step(1, 10, silent), step(1, 20, func(tx *TransactionEvent) { tx.DependencyType, tx.ProtocolEvidence = "", nil })}, 1, 0, "Pixel 1 10-21"},
+		"a step cut short by the run's stop":            {[]*TransactionEvent{step(1, 0), step(1, 10, silent, stopped)}, 1, 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newDeviceValidityCollector(manifest, deviceTestSummaries(3, func(i int, d *protocol.DeviceSummary) {
@@ -199,6 +146,76 @@ func TestRCADeviceEvidence(t *testing.T) {
 	}
 	if got := c.evidence(); got.Sessions != 300 || got.Unopened != 300 || len(got.Refused) != 300 {
 		t.Fatalf("%d of %d, %d", got.Unopened, got.Sessions, len(got.Refused))
+	}
+}
+
+// What real steps leave on their rows after a device was lost: only one whose device
+// answered ends the loss.
+func TestRCADeviceLossEndsWhenTheDeviceAnswers(t *testing.T) {
+	wait := &protocol.Action{Type: "appium_wait", Target: "D", Params: map[string]any{"timeout_ms": 300}}
+	refuse := func(status int, code string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = fmt.Fprintf(w, `{"value":{"error":%q,"message":"none"}}`, code)
+		}
+	}
+	for name, tc := range map[string]struct {
+		action *protocol.Action
+		// element answers a lookup, nil hangs as a phone does behind a live hub.
+		element http.HandlerFunc
+		back    bool
+	}{
+		"a wait cut off":         {wait, nil, false},
+		"a step that sends none": {&protocol.Action{Type: "appium_execute"}, nil, false},
+		"the hub's own refusal":  {wait, refuse(http.StatusBadRequest, "invalid argument"), false},
+		"an element missing":     {wait, refuse(http.StatusNotFound, "no such element"), true},
+		"an element found": {wait, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"value":{"element-6066-11e4-a5d6-4a0f6f0ba3b9":"e1"}}`))
+		}, true},
+		"a screenshot": {&protocol.Action{Type: "appium_screenshot"}, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == "/session":
+					_, _ = w.Write([]byte(`{"value":{"sessionId":"s1","capabilities":{"platformName":"Android"}}}`))
+				case strings.HasSuffix(r.URL.Path, "/element") && tc.element != nil:
+					tc.element(w, r)
+				case strings.HasSuffix(r.URL.Path, "/element"):
+					<-r.Context().Done()
+				default:
+					_, _ = w.Write([]byte(`{"value":"x"}`))
+				}
+			}))
+			defer server.Close()
+			device := &appium.Appium{}
+			if err := device.Init(context.Background(), map[string]any{"appium_server_url": server.URL, "appium_provider": "generic",
+				"appium_capabilities": map[string]any{"platformName": "Android"}}); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = device.Teardown(context.Background()) }()
+			result, err := device.Execute(context.Background(), tc.action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.ProtocolEvidence[deviceStepEvidenceKey] == nil {
+				t.Fatal("a step of an open session has no device_step evidence")
+			}
+			c := newDeviceValidityCollector(&RunArchiveManifest{Provenance: RunArchiveProvenance{Groups: []TestGroup{{Name: "app", Protocol: "appium"}}}}, nil)
+			row := func(s int) *TransactionEvent {
+				return &TransactionEvent{Timestamp: exemplarFixtureStart.Add(time.Duration(s) * time.Second), Group: "app", VUserID: 1, Population: "action", DependencyType: "appium", Success: true}
+			}
+			lost, next := row(10), row(20)
+			lost.Success, lost.ProtocolEvidence = false, map[string]any{deviceStepEvidenceKey: map[string]any{protocol.DeviceStepNoAnswerKey: true}}
+			next.Success, next.ErrorMessage, next.ProtocolEvidence, next.ClientMetrics = result.Success, result.ErrorMessage, result.ProtocolEvidence, result.ClientMetrics
+			for _, tx := range []*TransactionEvent{row(0), lost, next} {
+				c.add(tx)
+			}
+			if got := c.evidence().Lost; len(got) != 1 || got[0].Returned != tc.back {
+				t.Fatalf("back = %+v, want %v (%q, %v)", got, tc.back, result.ErrorMessage, result.ProtocolEvidence)
+			}
+		})
 	}
 }
 

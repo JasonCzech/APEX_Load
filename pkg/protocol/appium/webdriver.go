@@ -76,6 +76,8 @@ type webdriver struct {
 	client *http.Client
 	// answered counts the commands the server answered (any status).
 	answered atomic.Int64
+	// deviceAnswers counts the commands the device itself answered.
+	deviceAnswers atomic.Int64
 	// exchanges is what became of the commands sent through call.
 	exchanges exchangeLog
 }
@@ -226,7 +228,21 @@ func (d *webdriver) call(ctx context.Context, method, path string, body any, out
 	sent := time.Now()
 	answered, err := d.exchange(ctx, method, path, body, out)
 	d.exchanges.note(sent, answered, err)
+	if answered && deviceAnswered(path, err) {
+		d.deviceAnswers.Add(1)
+	}
 	return err
+}
+
+// deviceAnswered reports whether the answer to a command is the device's own: it
+// carried the command out, or refused it for what was on its screen. The server
+// answers /status, and may answer its settings, without the device, and any other
+// error may be the server's.
+func deviceAnswered(path string, err error) bool {
+	if err == nil {
+		return path != "/status" && !strings.HasSuffix(path, "/appium/settings")
+	}
+	return errors.Is(err, errNoSuchElement) || elementNotReady(err)
 }
 
 // exchange is call; answered reports that a WebDriver answer came back.

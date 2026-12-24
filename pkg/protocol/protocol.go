@@ -914,14 +914,6 @@ type LifecycleControl struct {
 // its status code.
 const SessionLostPrefix = "session_lost:"
 
-// SessionEndedEarlier is in the message, after SessionLostPrefix, of a device step
-// that could not run because an earlier one had ended the session.
-const SessionEndedEarlier = "the appium session ended earlier"
-
-// ParallelBranchesFailed is the error message of a control_parallel block's own row,
-// written after those of its branches, when a branch failed.
-const ParallelBranchesFailed = "one or more parallel branches failed"
-
 // AppCrashPrefix and AppNotRespondingPrefix start the error message of a
 // device step during or after which the app under test crashed or stopped
 // responding (pkg/protocol/appium crash detection). The engine classifies

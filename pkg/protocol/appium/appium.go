@@ -456,10 +456,11 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// The recording is cut, and a step that sends a secret withholds the
 	// pixels, before the step's clock starts.
 	relaunched += a.beforeStep(ctx, action)
-	var answeredBefore int64
+	var answeredBefore, deviceAnswersBefore int64
 	var exchangesBefore exchangeState
 	if a.driver != nil {
 		answeredBefore = a.driver.answered.Load()
+		deviceAnswersBefore = a.driver.deviceAnswers.Load()
 		exchangesBefore = a.driver.exchanges.snapshot()
 	}
 	start := time.Now()
@@ -549,7 +550,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// Whether the step's own commands were answered is taken before the
 	// server is asked anything else (here, and by the log read below).
 	answered := a.driver != nil && a.driver.answered.Load() > answeredBefore
+	deviceAnswered := a.driver != nil && a.driver.deviceAnswers.Load() > deviceAnswersBefore
 	if err != nil && a.gotNoAnswer(ctx, result, exchangesBefore, start) {
+		deviceAnswered = false
 		mergeStepEvidence(result, protocol.DeviceStepNoAnswerKey, true)
 	}
 	// A step meant to move to a new screen is a transition once its command
@@ -599,6 +602,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		// status code the server never meant for the step.
 		result.Success = false
 		result.ErrorMessage = err.Error()
+		if deviceAnswered {
+			mergeStepEvidence(result, protocol.DeviceStepAnsweredKey, true)
+		}
 		if a.lost || isSessionGone(err) {
 			if !a.lost && isAutomationServerGone(err) {
 				// The oldest kept session gives way: the newest is the
@@ -639,7 +645,7 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 	}
 	if a.session == "" {
 		if a.lost {
-			return fmt.Errorf("%s %s and is opened again at the next iteration: %s", protocol.SessionLostPrefix, protocol.SessionEndedEarlier, a.lostReason)
+			return fmt.Errorf("%s the appium session ended earlier and is opened again at the next iteration: %s", protocol.SessionLostPrefix, a.lostReason)
 		}
 		return fmt.Errorf("the appium session is not open")
 	}

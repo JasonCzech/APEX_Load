@@ -35,8 +35,10 @@ func TestFailedStepSaysWhenTheServerGaveNoAnswer(t *testing.T) {
 		handler http.HandlerFunc
 		down    bool
 		want    bool
+		// answered says that the device itself is known to have answered.
+		answered bool
 	}{
-		"no element":         {handler: func(w http.ResponseWriter, _ *http.Request) { notFound(w) }},
+		"no element":         {handler: func(w http.ResponseWriter, _ *http.Request) { notFound(w) }, answered: true},
 		"command failed":     {handler: unknown("the 'rm' shell command exited with code 1")},
 		"server down":        {handler: hang, down: true, want: true},
 		"server hung":        {handler: hang, want: true},
@@ -71,6 +73,9 @@ func TestFailedStepSaysWhenTheServerGaveNoAnswer(t *testing.T) {
 			if got := step[protocol.DeviceStepNoAnswerKey] == true; got != test.want {
 				t.Fatalf("no answer = %v, want %v (%s)", got, test.want, result.ErrorMessage)
 			}
+			if got := step[protocol.DeviceStepAnsweredKey] == true; got != test.answered {
+				t.Fatalf("answered = %v, want %v (%s)", got, test.answered, result.ErrorMessage)
+			}
 		})
 	}
 }
@@ -103,6 +108,9 @@ func TestCutOffLookupAsksTheServerWhetherItIsThere(t *testing.T) {
 			step, _ := result.ProtocolEvidence[DeviceStepEvidence].(map[string]any)
 			if got := step[protocol.DeviceStepNoAnswerKey] == true; got != statusHangs {
 				t.Fatalf("no answer = %v, want %v", got, statusHangs)
+			}
+			if step[protocol.DeviceStepAnsweredKey] != nil {
+				t.Fatal("the server's status passes for the device's answer")
 			}
 			if took := time.Since(started); result.Duration > 3*time.Second || result.Duration+result.ExcludedTime < took-time.Second {
 				t.Fatalf("the question is in the step's time, or in neither: duration %s, excluded %s, took %s", result.Duration, result.ExcludedTime, took)
@@ -177,5 +185,31 @@ func TestReadySettleForgetsAnErrorTheServerRecoveredFrom(t *testing.T) {
 	_, err = device.settleReady(context.Background(), &protocol.Action{Type: "appium_tap", Params: map[string]any{"ready": "Home"}}, time.Now().Add(wait), wait, stepTiming{answered: time.Now()})
 	if err == nil || looks.Load() < 2 || !strings.Contains(err.Error(), "no element matched") {
 		t.Fatalf("after %d looks: %v", looks.Load(), err)
+	}
+}
+
+// Only an answer that must be the device's own counts as one; any other error may be
+// the server's.
+func TestDeviceAnswered(t *testing.T) {
+	refused := func(code string) error { return &webdriverError{status: 400, code: code} }
+	for name, test := range map[string]struct {
+		path string
+		err  error
+		want bool
+	}{
+		"a command carried out": {"/session/s1/element", nil, true},
+		"the server's status":   {"/status", nil, false},
+		"the server's settings": {"/session/s1/appium/settings", nil, false},
+		"no such element":       {"/session/s1/element", refused("no such element"), true},
+		"a stale element":       {"/session/s1/element/e1/click", refused("stale element reference"), true},
+		"an element not ready":  {"/session/s1/element/e1/value", refused("invalid element state"), true},
+		"an unknown error":      {"/session/s1/element", refused("unknown error"), false},
+		"a bad argument":        {"/session/s1/element", refused("invalid argument"), false},
+		"a session that ended":  {"/session/s1/element", refused("invalid session id"), false},
+		"no answer in time":     {"/session/s1/element", context.DeadlineExceeded, false},
+	} {
+		if got := deviceAnswered(test.path, test.err); got != test.want {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
+		}
 	}
 }
