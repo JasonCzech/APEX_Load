@@ -1,6 +1,7 @@
 package appium
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -575,7 +576,8 @@ func openIPads(t *testing.T, server string, capabilities map[string]any, udids .
 	return devices, failures
 }
 
-// portServer opens a session per request, and refuses the ports in busy.
+// portServer opens a session per request, and refuses the ports in busy; 0 is
+// the driver's default, of a session that is sent none.
 type portServer struct {
 	mu    sync.Mutex
 	asked []map[string]any
@@ -601,7 +603,7 @@ func (p *portServer) start(t *testing.T) string {
 			count := len(p.asked)
 			p.mu.Unlock()
 			if port := protocol.ConfigInt(capabilities, "appium:wdaLocalPort"); slices.Contains(p.busy, port) {
-				reply(500, map[string]any{"error": "unknown error", "message": fmt.Sprintf("Unable to launch WebDriverAgent. Original error: The port #%d is occupied by an other process. You can either quit that process or select another free port.", port)})
+				reply(500, map[string]any{"error": "unknown error", "message": fmt.Sprintf("Unable to launch WebDriverAgent. Original error: The port #%d is occupied by an other process. You can either quit that process or select another free port.", cmp.Or(port, DefaultWDAPort))})
 				return
 			}
 			reply(200, map[string]any{"sessionId": fmt.Sprintf("p%d", count), "capabilities": capabilities})
@@ -748,6 +750,69 @@ func TestWDAPortIsLeftToTheScript(t *testing.T) {
 	closeAll(t, devices)
 	if left := portsInUse(); left != 0 {
 		t.Errorf("%d ports are still held", left)
+	}
+}
+
+// Another program, such as a port forwarded by hand, can have WebDriverAgent's
+// default port: a session that was sent none then gets one of the range. A port
+// the script writes, the default too, stays.
+func TestDefaultWDAPortMovesWhenItIsInUseOnTheHost(t *testing.T) {
+	appium := &portServer{busy: []int{0, 8110}}
+	device := openOne(t, appium.start(t), withUDID("00008103-000000000000000A"))
+	if ports := appium.ports(); !slices.Equal(ports, []int{0, 8110, 8111}) || device.wdaPort.chosen != 8111 {
+		t.Errorf("ports %v, holds %+v", ports, device.wdaPort)
+	}
+	closeAll(t, []*Appium{device})
+	for name, capability := range map[string]map[string]any{
+		"port":    {"appium:wdaLocalPort": 8100.0},
+		"own wda": {"appium:webDriverAgentUrl": "http://127.0.0.1:8100"},
+	} {
+		appium := &portServer{busy: []int{0, 8100}}
+		capabilities := withUDID("00008103-000000000000000A")
+		maps.Copy(capabilities, capability)
+		config := map[string]any{"appium_server_url": appium.start(t), "appium_capabilities": capabilities, "appium_provider": "local"}
+		if err := (&Appium{}).Init(context.Background(), config); err == nil || !strings.Contains(err.Error(), "8100") || len(appium.asked) != 1 {
+			t.Errorf("%s: %v after %d requests", name, err, len(appium.asked))
+		}
+	}
+	if left := portsInUse(); left != 0 {
+		t.Errorf("%d ports are still held", left)
+	}
+}
+
+// A WebDriverAgent that a script runs itself takes its port on the Appium host,
+// so the next session is not given it. One at the iPad's own address takes none.
+func TestOwnWebDriverAgentTakesItsPort(t *testing.T) {
+	for name, test := range map[string]struct {
+		written map[string]any
+		next    int
+	}{
+		"loopback":     {map[string]any{"appium:webDriverAgentUrl": "http://127.0.0.1:8100"}, 8110},
+		"localhost":    {map[string]any{"appium:options": map[string]any{"webDriverAgentUrl": "http://localhost:8100/"}}, 8110},
+		"another port": {map[string]any{"webDriverAgentUrl": "http://[::1]:8110"}, 8100},
+		"the iPad's":   {map[string]any{"appium:webDriverAgentUrl": "http://10.0.0.7:8100"}, 8100},
+		"no address":   {map[string]any{"appium:webDriverAgentUrl": "http://127.0.0.1:x"}, 8100},
+	} {
+		server := (&portServer{}).start(t)
+		capabilities := withUDID("00008103-000000000000000A")
+		maps.Copy(capabilities, test.written)
+		own := openOne(t, server, capabilities)
+		next := openOne(t, server, withUDID("00008103-000000000000000B"))
+		if next.wdaPort.chosen != test.next {
+			t.Errorf("%s: the next session has port %d, want %d", name, next.wdaPort.chosen, test.next)
+		}
+		if name == "another port" {
+			// Nor is the port of the range given to a list.
+			listed, failures := openIPads(t, server, ipad, "00008103-000000000000000C")
+			if failures[0] != nil || listed[0].wdaPort.chosen != 8111 {
+				t.Errorf("%s: %v, the list has port %d", name, failures[0], listed[0].wdaPort.chosen)
+			}
+			closeAll(t, listed)
+		}
+		closeAll(t, []*Appium{own, next})
+		if left := portsInUse(); left != 0 {
+			t.Errorf("%s: %d ports are still held", name, left)
+		}
 	}
 }
 

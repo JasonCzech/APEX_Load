@@ -101,17 +101,31 @@ func ValidateUnmasked(capabilities map[string]any) []error {
 }
 
 // UnnamedIOSDevice says what a generic provider may open for an iOS script
-// that names no udid, or only "auto"; empty when it names one, or when
-// ValidateIOSDevice refuses it.
+// that names no udid, or that holds "auto", also beside one: the server may
+// read either. Empty when it only names a device, or when ValidateIOSDevice
+// refuses it.
 func UnnamedIOSDevice(provider string, devices []DeviceSelector, capabilities map[string]any) string {
 	if known, err := Lookup(provider); err != nil || known.Name() != Generic || !AsksForIOS(capabilities) {
 		return ""
 	}
-	if len(devices) == 0 && slices.ContainsFunc(capabilityPlaces(capabilities, selectorUDID), func(place capabilityPlace) bool {
-		udid, isText := place.in[place.key].(string)
-		return place.written() && (!isText || DeviceTag(udid) != "")
-	}) {
-		return ""
+	if len(devices) == 0 {
+		named, auto := false, false
+		for _, place := range capabilityPlaces(capabilities, selectorUDID) {
+			if !place.written() {
+				continue
+			}
+			udid, isText := place.in[place.key].(string)
+			if !isText {
+				return ""
+			}
+			named, auto = named || DeviceTag(udid) != "", auto || DeviceTag(udid) == ""
+		}
+		if named && auto {
+			return `The script holds both a udid and "auto" as the udid. Appium may use "auto" and open another device than the one you named: remove "auto".`
+		}
+		if named {
+			return ""
+		}
 	}
 	if len(devices) > 0 && !slices.ContainsFunc(devices, func(device DeviceSelector) bool { return strings.TrimSpace(device.UDID) == "" }) {
 		return ""
@@ -300,6 +314,18 @@ func PlannedWDAPorts(capabilities map[string]any, count int) (ports []int, known
 	}
 	_, ports, err := WrittenWDAPorts(capabilities, DeviceEntry{Index: 1, Count: count})
 	return ports, err == nil && len(ports) > 0
+}
+
+// WebDriverAgentURLs are the webDriverAgentUrl texts the script wrote, in any
+// form.
+func WebDriverAgentURLs(capabilities map[string]any) []string {
+	var urls []string
+	for _, place := range capabilityPlaces(capabilities, webDriverAgentURL) {
+		if text, _ := place.in[place.key].(string); place.written() {
+			urls = append(urls, strings.TrimSpace(text))
+		}
+	}
+	return urls
 }
 
 // CapabilityWritten reports a capability the script wrote, bare, with the

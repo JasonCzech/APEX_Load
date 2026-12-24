@@ -7,8 +7,10 @@ import (
 	"html"
 	"io"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -433,9 +435,17 @@ func TestHeatInOneRunGetsNoVerdict(t *testing.T) {
 // deviceTransactions gives a run a load window and one transaction of each of
 // two groups: the iPad's and a load group's.
 func deviceTransactions(run *baselineComparisonRun, ms float64) *baselineComparisonRun {
+	return groupTransactions(run, ms, "devices", "load")
+}
+
+func groupTransactions(run *baselineComparisonRun, ms float64, groups ...string) *baselineComparisonRun {
 	run.windows, run.transactions = nil, map[baselineTransactionKey]map[int]*baselineTransactionAccumulator{}
-	for i, group := range []string{"devices", "load"} {
-		run.windows = append(run.windows, BaselineLoadWindow{Group: group, Load: 1, TotalLoad: 2, Mix: map[string]float64{"devices": 0.5, "load": 0.5}, BaselineComparisonWindow: BaselineComparisonWindow{EndSeconds: 600}})
+	mix := map[string]float64{}
+	for _, group := range groups {
+		mix[group] = 1 / float64(len(groups))
+	}
+	for i, group := range groups {
+		run.windows = append(run.windows, BaselineLoadWindow{Group: group, Load: 1, TotalLoad: float64(len(groups)), Mix: mix, BaselineComparisonWindow: BaselineComparisonWindow{EndSeconds: 600}})
 		times := &baselineTransactionAccumulator{digest: engine.NewDurationSketch(), min: ms, max: ms}
 		for range 200 {
 			times.count++
@@ -658,5 +668,296 @@ func TestComparisonNotesAreGroupedAndBounded(t *testing.T) {
 	notes = baselineDeviceNotes(current, []*baselineComparisonRun{run("baseline", func(i int, d *DeviceExperienceDevice) { d.WindowSize = "41" + string(rune('0'+i)) + "x1180" })})
 	if len(notes) != maxDeviceConditionNotes+1 || notes[maxDeviceConditionNotes] != "Run baseline: other conditions differ on 5 more devices." {
 		t.Errorf("bounded notes %q", notes)
+	}
+}
+
+// iPadOf is a device of a group's VUser for iPadGroupsRun.
+func iPadOf(group string, vuser int, tag, model string) DeviceExperienceDevice {
+	device := DeviceExperienceDevice{SessionKey: group + "/" + strconv.Itoa(vuser), Group: group, VUserID: vuser, Started: true, Steps: 150, DeviceKind: "real", Model: model, WindowSize: "820x1180"}
+	relabelled("26.1", tag)(&device)
+	return device
+}
+
+// iPadGroupsRun is a run in which each device's group has transactions, and a
+// load group too.
+func iPadGroupsRun(id string, ms float64, devices ...DeviceExperienceDevice) *baselineComparisonRun {
+	return groupTransactions(iPadComparisonRun(id, deviceExperienceOf(devices)), ms, "A", "B", "load")
+}
+
+// A group's times come from the iPads it had: when those moved between groups,
+// each iPad is still compared with itself, but its group with what it had.
+func TestGroupTimesFollowTheGroupsOwnIPads(t *testing.T) {
+	const pro, mini = "iPad16,3", "iPad14,1"
+	const x, y, z = "0a1b2c", "9f8e7d", "3c4d5e"
+	label := func(tag string) string { return "iOS 26.1 · " + tag }
+	model := func(tag, now, before string) string {
+		return "Device conditions differ: " + label(tag) + ": model " + now + " in the current run, " + before + " in the baseline"
+	}
+	android := func(d DeviceExperienceDevice) DeviceExperienceDevice {
+		d.DeviceKind, d.OS = "", "Android 16"
+		return d
+	}
+	changed := func(d DeviceExperienceDevice, change func(*DeviceExperienceDevice)) DeviceExperienceDevice {
+		change(&d)
+		return d
+	}
+	simulator := func(d *DeviceExperienceDevice) { d.DeviceKind, d.Model = "simulator", "iPad" }
+	untagged := func(d *DeviceExperienceDevice) { d.DeviceTag = "" }
+	const unknown = "another device, and its model is not known in both runs"
+	for name, tc := range map[string]struct {
+		current, baseline []DeviceExperienceDevice
+		reasons           map[string]string
+		notes             []string
+	}{
+		"swapped": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, y, mini), iPadOf("B", 1, x, pro)},
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("B", 1, y, mini)},
+			map[string]string{"A": model(y, mini, pro), "B": model(x, pro, mini)},
+			[]string{
+				"Run baseline: group A ran on another iPad in the baseline (model iPad14,1 in the current run, iPad16,3 in the baseline): " + label(y) + " instead of " + label(x) + ".",
+				"Run baseline: group B ran on another iPad in the baseline (model iPad16,3 in the current run, iPad14,1 in the baseline): " + label(x) + " instead of " + label(y) + ".",
+			},
+		},
+		"swapped, one model": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, y, pro), iPadOf("B", 1, x, pro)},
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("B", 1, y, pro)},
+			nil,
+			[]string{
+				"Run baseline: group A ran on another iPad in the baseline: " + label(y) + " instead of " + label(x) + ".",
+				"Run baseline: group B ran on another iPad in the baseline: " + label(x) + " instead of " + label(y) + ".",
+			},
+		},
+		"moved and replaced": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, z, pro), iPadOf("B", 1, x, pro)},
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("B", 1, y, mini)},
+			map[string]string{"B": model(x, pro, mini)},
+			[]string{
+				"Run baseline: group A ran on another iPad in the baseline: " + label(z) + " instead of " + label(x) + ".",
+				"Run baseline: group B ran on another iPad in the baseline (model iPad16,3 in the current run, iPad14,1 in the baseline): " + label(x) + " instead of " + label(y) + ".",
+			},
+		},
+		"list in another order": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, y, mini), iPadOf("A", 2, x, pro)},
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("A", 2, y, mini)},
+			nil, nil,
+		},
+		"one more, alike": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("A", 2, z, pro)},
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro)},
+			nil,
+			[]string{"Run baseline: group A did not have the same devices in both runs: " + label(z) + " in the current run only."},
+		},
+		"one less, another model": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro)},
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("A", 2, y, mini)},
+			map[string]string{"A": "Device conditions differ: " + label(y) + " in the baseline only: model iPad16,3 in the current run, iPad14,1 in the baseline"},
+			[]string{"Run baseline: group A did not have the same devices in both runs: " + label(y) + " in the baseline only."},
+		},
+		"one device of two VUsers": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro), iPadOf("A", 2, x, pro)},
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro)},
+			nil, nil,
+		},
+		"replaced, model not known": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro)},
+			[]DeviceExperienceDevice{iPadOf("A", 1, y, "")},
+			map[string]string{"A": "Device conditions differ: " + label(x) + ": " + unknown},
+			[]string{"Run baseline: another device in the baseline: " + label(x) + " instead of " + label(y) + "."},
+		},
+		"replaced since an old archive": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro)},
+			[]DeviceExperienceDevice{changed(iPadOf("A", 1, y, "iPad"), func(d *DeviceExperienceDevice) { d.DeviceKind = "" })},
+			map[string]string{"A": "Device conditions differ: " + label(x) + " in the current run only: " + unknown + "; and 1 more device of the group"},
+			[]string{"Run baseline: group A did not have the same devices in both runs: " + label(x) + " in the current run only; " + label(y) + " in the baseline only."},
+		},
+		"no tag in one run": {
+			[]DeviceExperienceDevice{iPadOf("A", 1, x, pro)},
+			[]DeviceExperienceDevice{changed(iPadOf("A", 2, x, pro), untagged)},
+			nil, nil,
+		},
+		"new simulator": {
+			[]DeviceExperienceDevice{changed(iPadOf("A", 1, x, ""), simulator)},
+			[]DeviceExperienceDevice{changed(iPadOf("A", 1, y, ""), simulator)},
+			nil,
+			[]string{"Run baseline: another iPad in the baseline: " + label(x) + " instead of " + label(y) + "."},
+		},
+		"Android": {
+			[]DeviceExperienceDevice{android(iPadOf("A", 1, y, "Pixel 8")), android(iPadOf("B", 1, x, "Pixel 9"))},
+			[]DeviceExperienceDevice{android(iPadOf("A", 1, x, "Pixel 9")), android(iPadOf("B", 1, y, "Pixel 8"))},
+			nil, nil,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := compareBaselineRuns(iPadGroupsRun("current", 900, tc.current...), []*baselineComparisonRun{iPadGroupsRun("baseline", 600, tc.baseline...)}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, Population: "transaction"}, defaultBaselineComparisonPolicy())
+			groups := map[string]string{}
+			for _, row := range out.Transactions {
+				groups[row.ID] = row.Group
+			}
+			seen := 0
+			for _, evidence := range out.Verdict.Evidence {
+				if evidence.Metric != "successful_p95" {
+					continue
+				}
+				seen++
+				reason := tc.reasons[groups[evidence.RowID]]
+				if evidence.Reason != reason || (evidence.Status == "regressed") != (reason == "") {
+					t.Errorf("group %s: %+v, want %q", groups[evidence.RowID], evidence, reason)
+				}
+			}
+			if seen != 3 {
+				t.Errorf("%d groups judged", seen)
+			}
+			notes := slices.DeleteFunc(slices.Clone(out.DeviceNotes), func(note string) bool { return strings.Contains(note, "imulator") })
+			if !slices.Equal(notes, tc.notes) {
+				t.Errorf("notes %q, want %q", notes, tc.notes)
+			}
+		})
+	}
+}
+
+// The note on a replaced device calls it what the baseline had.
+func TestAnotherDeviceIsNamedByTheBaselinesModel(t *testing.T) {
+	for _, tc := range []struct{ now, before, want string }{
+		{"iPad15,3", "iPad14,1", "another iPad"},
+		{"iPhone17,1", "iPad15,3", "an iPad"},
+		{"iPad15,3", "iPhone17,1", "an iPhone"},
+		{"", "iPhone17,1", "another device"},
+		{"iPhone17,1", "", "another device"},
+		{"", "", "another device"},
+	} {
+		notes := baselineDeviceNotes(iPadGroupsRun("current", 600, iPadOf("A", 1, "0a1b2c", tc.now)), []*baselineComparisonRun{iPadGroupsRun("baseline", 600, iPadOf("A", 1, "9f8e7d", tc.before))})
+		if len(notes) != 1 || !strings.HasPrefix(notes[0], "Run baseline: "+tc.want+" in the baseline") {
+			t.Errorf("%q after %q: %q", tc.now, tc.before, notes)
+		}
+	}
+}
+
+// The devices' conditions take one place in the report's findings, behind the
+// critical gaps in the evidence and before the other ones.
+func TestDeviceConditionsTakeOnePlaceInTheFindings(t *testing.T) {
+	finding := func(dimension, severity string) RunArchiveCompletenessFinding {
+		return RunArchiveCompletenessFinding{Dimension: dimension, Severity: severity, Message: "About " + dimension + "."}
+	}
+	report := &RunArchiveReport{ErrorPatterns: []RunArchiveErrorPattern{{Sample: "a", Count: 2}, {Sample: "b", Count: 1}}}
+	report.Overview.ThroughputMissedIntervals = 2
+	report.Completeness.Findings = []RunArchiveCompletenessFinding{
+		finding(completenessDimensionDeviceSimulator, "warning"), finding(completenessDimensionDeviceNotConfirmed, "warning"), finding(completenessDimensionDeviceHot, "warning"),
+		finding("source_coverage", "warning"), finding("archive_writer", "critical"),
+	}
+	titles := func() (out []string) {
+		for _, finding := range deriveReportFindings(report) {
+			out = append(out, finding.Title)
+		}
+		return out
+	}
+	coverage := func(dimension string) string { return "Evidence coverage: " + completenessDimensionLabel(dimension) }
+	want := []string{"Recurring error pattern", "Recurring error pattern", coverage("archive_writer"), deviceConditionsTitle, coverage("source_coverage"), "Throughput below target"}
+	if got := titles(); !slices.Equal(got, want) {
+		t.Fatalf("findings %q, want %q", got, want)
+	}
+	if got, want := deriveReportFindings(report)[3], "About device_simulator. About device_not_confirmed. About device_hot."; got.Observed != want || got.Severity != "minor" {
+		t.Errorf("devices' finding %+v", got)
+	}
+	// One condition keeps its own title.
+	report.Completeness.Findings = report.Completeness.Findings[2:]
+	if got := titles(); got[3] != deviceFindingTitles[completenessDimensionDeviceHot] {
+		t.Errorf("findings %q", got)
+	}
+}
+
+// The dashboard tells the devices' findings by their titles
+// (findingsModel.ts), to link them to the device section.
+func TestDashboardKnowsTheDeviceFindingTitles(t *testing.T) {
+	source, err := os.ReadFile("../../dashboard/src/components/runReport/findingsModel.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(source), "const DEVICE_FINDING_TITLES")
+	list, _, _ := strings.Cut(after, "\n])")
+	var known []string
+	for _, line := range strings.Split(list, "\n")[1:] {
+		known = append(known, strings.Trim(strings.TrimSuffix(strings.TrimSpace(line), ","), "'\""))
+	}
+	want := append(slices.Collect(maps.Values(deviceFindingTitles)), deviceConditionsTitle)
+	slices.Sort(known)
+	slices.Sort(want)
+	if !slices.Equal(known, want) {
+		t.Fatalf("the dashboard knows %q, the server writes %q", known, want)
+	}
+}
+
+// A report states a device's condition beside the verdict and as a finding, and
+// not again in the comment on the risks or in the run context. The run context
+// keeps it where no verdict section says it.
+func TestDeviceConditionIsNotRepeated(t *testing.T) {
+	report := deviceRunReport(t, map[string]any{"provider": "local", "platform": "iOS", "platform_version": "27.3", "device_tag": "0a1b2c", "device_label": "iOS 27.3 · 0a1b2c", "model": "iPad", "device_kind": "simulator"})
+	const statement = "Simulator, not iPad performance: iOS 27.3 · 0a1b2c."
+	if risks := defaultRiskComment(report); strings.Contains(risks, "imulator") || risks == "" {
+		t.Errorf("risks %q", risks)
+	}
+	render := func(profile RunArchiveReportProfile) map[string]string {
+		data := buildRunArchiveReportRenderData(report, profile, nil, nil)
+		section := reportSectionRegistry["run_context"]
+		page, err := section.HTML(&data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pdf, rows []string
+		section.PDF(&data, &pdf)
+		if err := section.CSV(&data, func(_, _, _, value string) error { rows = append(rows, value); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return map[string]string{"HTML": html.UnescapeString(string(page)), "PDF": strings.Join(pdf, "\n"), "CSV": strings.Join(rows, "\n")}
+	}
+	executive, _ := lookupRunArchiveReportProfile("executive")
+	for _, tc := range []struct {
+		sections []string
+		stated   bool
+	}{{executive.IncludedSections, false}, {[]string{"official_outcome", "run_context"}, false}, {[]string{"run_context", "risk_summary"}, true}} {
+		profile := executive
+		profile.IncludedSections, profile.SectionOrder = tc.sections, tc.sections
+		for format, text := range render(profile) {
+			if strings.Contains(text, statement) != tc.stated {
+				t.Errorf("%s of %v: %q", format, tc.sections, text)
+			}
+		}
+	}
+
+	// The light page shows the verdict's note, but not beside an analyst's own
+	// verdict, and a composed page may have no verdict.
+	light := func(annotations *ReportAnnotations, definition *ReportDefinition) string {
+		payload := buildLightDashboardPayload(report, executive, annotations, nil, lightDashboardRenderOptions{Definition: definition})
+		for _, block := range payload.Blocks {
+			if block.BlockType == "section.run_context" {
+				return strings.Join(block.SectionLines, "\n")
+			}
+		}
+		t.Fatal("no run context")
+		return ""
+	}
+	if text := light(nil, nil); strings.Contains(text, statement) {
+		t.Errorf("light page %q", text)
+	}
+	if !strings.Contains(lightDashboardScript, "if (v.note) box.appendChild(") {
+		t.Error("the light page does not show the verdict's note")
+	}
+	if text := light(&ReportAnnotations{VerdictOverride: "Pass"}, nil); !strings.Contains(text, statement) {
+		t.Errorf("light page with an analyst's verdict %q", text)
+	}
+	if text := light(nil, &ReportDefinition{Blocks: []ReportBlockRef{{Block: "section.run_context"}}}); !strings.Contains(text, statement) {
+		t.Errorf("composed light page %q", text)
+	}
+}
+
+// The fixed Confluence page has no device section: the note beside its verdict
+// says what the times came from.
+func TestConfluencePageStatesTheVerdictNote(t *testing.T) {
+	report := &RunArchiveReport{Manifest: &RunArchiveManifest{}, Verdict: &ReportVerdict{Status: "Pass", Explanation: "Met.", Note: "Simulator, not iPad performance: A & B."}}
+	if page := confluencePageBody(report, ""); !strings.Contains(page, "Met.</p><p><strong>Note:</strong> Simulator, not iPad performance: A &amp; B.</p>") {
+		t.Errorf("page %s", page)
+	}
+	report.Verdict.Note = ""
+	if page := confluencePageBody(report, ""); strings.Contains(page, "Note:") {
+		t.Errorf("page %s", page)
 	}
 }

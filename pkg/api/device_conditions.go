@@ -100,6 +100,15 @@ var deviceFindingTitles = map[string]string{
 	completenessDimensionDeviceHot:          "Device was hot during the run",
 }
 
+// deviceConditionsTitle is the title of the one report finding that stands for
+// several findings on the devices' conditions.
+const deviceConditionsTitle = "Device conditions limit the results"
+
+// isDeviceCondition reports a finding of deviceConditionFindings.
+func isDeviceCondition(finding RunArchiveCompletenessFinding) bool {
+	return finding.Dimension != completenessDimensionDeviceTiming && deviceFindingTitles[finding.Dimension] != ""
+}
+
 // deviceConditionFindings say, once for all devices it concerns, what a run's
 // device figures must not be read as. The statement comes before the names, so
 // a format that cuts a long line cuts names only.
@@ -148,11 +157,21 @@ func deviceConditionNotes(devices []DeviceExperienceDevice) []string {
 func reportDeviceConditions(report *RunArchiveReport) []string {
 	var notes []string
 	for _, finding := range report.Completeness.Findings {
-		if finding.Dimension != completenessDimensionDeviceTiming && deviceFindingTitles[finding.Dimension] != "" {
+		if isDeviceCondition(finding) {
 			notes = append(notes, finding.Message)
 		}
 	}
 	return notes
+}
+
+// runContextDeviceConditions are the texts that a report's run context shows:
+// none that the note in its verdict section already states.
+func runContextDeviceConditions(d *runArchiveHTMLReportData) []string {
+	notes := reportDeviceConditions(d.Report)
+	if d.keepDeviceConditions || !slices.ContainsFunc(d.Profile.IncludedSections, func(id string) bool { return id == "verdict" || id == "official_outcome" }) {
+		return notes
+	}
+	return slices.DeleteFunc(notes, func(note string) bool { return strings.Contains(d.Verdict.Note, note) })
 }
 
 func deviceConditionNames(names []string) string {
@@ -203,8 +222,7 @@ func deviceConditionDifferences(current, baseline DeviceExperienceDevice) (limit
 		return ""
 	}
 	limiting = append(limiting, differ("it was", kind(current), kind(baseline))...)
-	// "iPad" alone, all that a simulator says, names no model.
-	if strings.ContainsAny(current.Model, "0123456789") && strings.ContainsAny(baseline.Model, "0123456789") {
+	if deviceModelKnown(current) && deviceModelKnown(baseline) {
 		limiting = append(limiting, differ("model", current.Model, baseline.Model)...)
 	}
 	version := func(device DeviceExperienceDevice) string {
@@ -233,6 +251,12 @@ func deviceConditionDifferences(current, baseline DeviceExperienceDevice) (limit
 	return limiting, minor
 }
 
+// deviceModelKnown reports a hardware model ("iPad15,3"): "iPad" alone, all
+// that a simulator says, is none.
+func deviceModelKnown(device DeviceExperienceDevice) bool {
+	return strings.ContainsAny(device.Model, "0123456789")
+}
+
 // sameVersionAsFarAsKnown compares the parts both versions have: a session
 // that iPadOS did not answer has the version of its capabilities, which
 // Appium cuts to two parts ("27.3" for 27.3.1).
@@ -254,26 +278,28 @@ func baselineDeviceConditionsQualification(current, baseline DeviceExperienceDev
 }
 
 // baselineGroupConditions are the qualifications of the transaction rows of
-// each group with an iPad that was not in comparable conditions in the two
-// runs: the group's transactions hold its steps.
+// each group whose iPads were not the same, or not in comparable conditions, in
+// the two runs: the group's transactions hold its steps.
 func baselineGroupConditions(current, baseline *baselineComparisonRun) map[string]string {
-	devices := map[string][]string{}
-	for _, pair := range pairIOSDevices(current.devices, baseline.devices) {
-		limiting, _ := deviceConditionDifferences(pair.current.device, pair.baseline.device)
-		if len(limiting) == 0 {
+	out := map[string]string{}
+	for _, group := range iosDevicesByGroup(current.devices, baseline.devices) {
+		var texts []string
+		for _, pair := range group.pairs {
+			if limiting := pair.limiting(); len(limiting) > 0 {
+				texts = append(texts, pair.current.device.Name+": "+strings.Join(limiting, "; "))
+			}
+		}
+		for _, only := range group.inOneRunOnly() {
+			if len(only.limiting) > 0 {
+				texts = append(texts, only.name+": "+strings.Join(only.limiting, "; "))
+			}
+		}
+		if len(texts) == 0 {
 			continue
 		}
-		text := pair.current.device.Name + ": " + strings.Join(limiting, "; ")
-		devices[pair.current.group] = append(devices[pair.current.group], text)
-		if pair.baseline.group != pair.current.group {
-			devices[pair.baseline.group] = append(devices[pair.baseline.group], text)
-		}
-	}
-	out := map[string]string{}
-	for group, texts := range devices {
-		out[group] = baselineDeviceConditionsDiffer + ": " + texts[0]
+		out[group.name] = baselineDeviceConditionsDiffer + ": " + texts[0]
 		if more := int64(len(texts) - 1); more > 0 {
-			out[group] += "; and " + reportCountNoun(more, "more device", "more devices") + " of the group"
+			out[group.name] += "; and " + reportCountNoun(more, "more device", "more devices") + " of the group"
 		}
 	}
 	return out
@@ -281,7 +307,9 @@ func baselineGroupConditions(current, baseline *baselineComparisonRun) map[strin
 
 // baselineDeviceNotes are each compared run's notes on its iOS devices, then
 // how the devices' conditions differ from a baseline's: one note for all
-// devices with the same differences, the limiting ones first.
+// devices with the same differences, the limiting ones first. A group that had
+// other iPads is named when its devices' own notes do not say so: the iPad may
+// have moved to another group.
 func baselineDeviceNotes(current *baselineComparisonRun, baselines []*baselineComparisonRun) []string {
 	var notes []string
 	for _, note := range current.deviceNotes {
@@ -293,27 +321,41 @@ func baselineDeviceNotes(current *baselineComparisonRun, baselines []*baselineCo
 		}
 		var first, last []string
 		names := map[string][]string{}
-		for _, pair := range pairIOSDevices(current.devices, baseline.devices) {
-			limiting, minor := deviceConditionDifferences(pair.current.device, pair.baseline.device)
-			differences := strings.Join(slices.Concat(limiting, minor), "; ")
-			statement, name := "not in the same conditions in both runs", pair.current.device.Name
-			if pair.another {
-				statement = "another " + deviceNoun(pair.current.device.Model) + " in the baseline"
-				name += " instead of " + pair.baseline.device.Name
-			} else if differences == "" {
-				continue
-			}
+		add := func(statement, differences, name string, isFirst bool) {
 			if differences != "" {
 				statement += " (" + differences + ")"
 			}
 			if len(names[statement]) == 0 {
-				if pair.another || len(limiting) > 0 {
+				if isFirst {
 					first = append(first, statement)
 				} else {
 					last = append(last, statement)
 				}
 			}
 			names[statement] = append(names[statement], name)
+		}
+		type sessions struct{ current, baseline string }
+		replaced := map[sessions]bool{}
+		for _, pair := range pairIOSDevices(current.devices, baseline.devices) {
+			limiting, minor := deviceConditionDifferences(pair.current.device, pair.baseline.device)
+			differences := strings.Join(slices.Concat(limiting, minor), "; ")
+			if pair.another {
+				replaced[sessions{pair.current.device.SessionKey, pair.baseline.device.SessionKey}] = true
+				add(pair.baselineNoun()+" in the baseline", differences, pair.replacement(), true)
+			} else if differences != "" {
+				add("not in the same conditions in both runs", differences, pair.current.device.Name, len(limiting) > 0)
+			}
+		}
+		for _, group := range iosDevicesByGroup(current.devices, baseline.devices) {
+			for _, pair := range group.pairs {
+				if pair.another && !replaced[sessions{pair.current.device.SessionKey, pair.baseline.device.SessionKey}] {
+					limiting, minor := deviceConditionDifferences(pair.current.device, pair.baseline.device)
+					add("group "+group.name+" ran on "+pair.baselineNoun()+" in the baseline", strings.Join(slices.Concat(limiting, minor), "; "), pair.replacement(), true)
+				}
+			}
+			for _, only := range group.inOneRunOnly() {
+				add("group "+group.name+" did not have the same devices in both runs", "", only.name, true)
+			}
 		}
 		more := 0
 		for i, statement := range slices.Concat(first, last) {
@@ -337,20 +379,128 @@ type iosDevicePair struct {
 	another           bool
 }
 
-// pairIOSDevices pairs two runs' iOS devices by their tag, first where the
-// same VUser had them, and the rest by group and VUser. The tag stays when the
-// device's label changes with its iPadOS version. An archive that did not
-// record the device's kind pairs by the tag only.
-func pairIOSDevices(current, baseline []baselineDeviceEntry) []iosDevicePair {
-	// Only the whole-run entries: one per device.
-	devices := func(entries []baselineDeviceEntry) []baselineDeviceEntry {
-		return slices.DeleteFunc(slices.Clone(entries), func(entry baselineDeviceEntry) bool {
-			return entry.step != "" || !ownIOSDevice(entry.device)
-		})
+// limiting are the differences that keep a group's times from being judged:
+// the devices' own, and another device of which nothing shows that it is the
+// same model. A simulator never says a model, and may be made anew for a run.
+func (p iosDevicePair) limiting() []string {
+	now, before := p.current.device, p.baseline.device
+	limiting, _ := deviceConditionDifferences(now, before)
+	simulator := string(deviceprovider.DeviceKindSimulator)
+	if p.another && !(deviceModelKnown(now) && deviceModelKnown(before)) && !(now.DeviceKind == simulator && before.DeviceKind == simulator) {
+		limiting = append(limiting, "another device, and its model is not known in both runs")
 	}
-	now, before := devices(current), devices(baseline)
+	return limiting
+}
+
+// baselineNoun is what a note calls the baseline's device of a replaced one:
+// "another iPad", or "an iPhone" where the current run had an iPad.
+func (p iosDevicePair) baselineNoun() string {
+	now, before := deviceNoun(p.current.device.Model), deviceNoun(p.baseline.device.Model)
+	switch {
+	case now == before:
+		return "another " + before
+	case now == "device" || before == "device":
+		return "another device"
+	}
+	return "an " + before
+}
+
+func (p iosDevicePair) replacement() string {
+	return p.current.device.Name + " instead of " + p.baseline.device.Name
+}
+
+// iosDevices are a run's iOS devices: only the whole-run entries, one per
+// device.
+func iosDevices(entries []baselineDeviceEntry) []baselineDeviceEntry {
+	return slices.DeleteFunc(slices.Clone(entries), func(entry baselineDeviceEntry) bool {
+		return entry.step != "" || !ownIOSDevice(entry.device)
+	})
+}
+
+// iosGroupDevices are the iOS devices of one group that had some in both runs:
+// all of them, how they pair within the group, and those without a partner.
+type iosGroupDevices struct {
+	name                      string
+	current, baseline         []baselineDeviceEntry
+	pairs                     []iosDevicePair
+	currentOnly, baselineOnly []baselineDeviceEntry
+}
+
+// iosDevicesByGroup pairs two runs' iOS devices within each group. The group's
+// times come from the devices it had, wherever else those ran in the other run.
+func iosDevicesByGroup(current, baseline []baselineDeviceEntry) []iosGroupDevices {
+	now, before := iosDevices(current), iosDevices(baseline)
+	of := func(entries []baselineDeviceEntry, group string) []baselineDeviceEntry {
+		return slices.DeleteFunc(slices.Clone(entries), func(entry baselineDeviceEntry) bool { return entry.group != group })
+	}
+	var groups []iosGroupDevices
+	seen := map[string]bool{}
+	for _, entry := range now {
+		if seen[entry.group] {
+			continue
+		}
+		seen[entry.group] = true
+		group := iosGroupDevices{name: entry.group, current: of(now, entry.group), baseline: of(before, entry.group)}
+		if len(group.baseline) == 0 {
+			continue
+		}
+		group.pairs, group.currentOnly, group.baselineOnly = matchIOSDevices(group.current, group.baseline)
+		groups = append(groups, group)
+	}
+	return groups
+}
+
+// iosDeviceInOneRun is a device that its group had in one run only, and what
+// keeps the group's times from being judged for it.
+type iosDeviceInOneRun struct {
+	name     string
+	limiting []string
+}
+
+// inOneRunOnly are the devices that the group had in one run only. They limit
+// its times unless they are like every device it had in the other run. With an
+// untagged device left over nothing is known: it may be the one missing.
+func (g iosGroupDevices) inOneRunOnly() []iosDeviceInOneRun {
+	if slices.ContainsFunc(slices.Concat(g.currentOnly, g.baselineOnly), func(entry baselineDeviceEntry) bool { return entry.device.DeviceTag == "" }) {
+		return nil
+	}
+	var out []iosDeviceInOneRun
+	find := func(left, others []baselineDeviceEntry, where string, pair func(entry, other baselineDeviceEntry) iosDevicePair) {
+		for _, entry := range left {
+			if slices.ContainsFunc(others, func(other baselineDeviceEntry) bool { return other.device.DeviceTag == entry.device.DeviceTag }) {
+				continue // two VUsers shared the device
+			}
+			only := iosDeviceInOneRun{name: entry.device.Name + " in the " + where + " only"}
+			for _, other := range others {
+				if only.limiting = pair(entry, other).limiting(); len(only.limiting) > 0 {
+					break
+				}
+			}
+			out = append(out, only)
+		}
+	}
+	find(g.currentOnly, g.baseline, "current run", func(entry, other baselineDeviceEntry) iosDevicePair {
+		return iosDevicePair{current: entry, baseline: other, another: true}
+	})
+	find(g.baselineOnly, g.current, "baseline", func(entry, other baselineDeviceEntry) iosDevicePair {
+		return iosDevicePair{current: other, baseline: entry, another: true}
+	})
+	return out
+}
+
+// pairIOSDevices pairs two runs' iOS devices, whichever group had them.
+func pairIOSDevices(current, baseline []baselineDeviceEntry) []iosDevicePair {
+	pairs, _, _ := matchIOSDevices(iosDevices(current), iosDevices(baseline))
+	return pairs
+}
+
+// matchIOSDevices pairs iOS devices by their tag, first where the same VUser
+// had them, and the rest by group and VUser; left are those without a partner.
+// The tag stays when the device's label changes with its iPadOS version. An
+// archive that did not record the device's kind pairs by the tag only.
+func matchIOSDevices(current, baseline []baselineDeviceEntry) (pairs []iosDevicePair, currentLeft, baselineLeft []baselineDeviceEntry) {
+	now, before := slices.Clone(current), baseline
 	used := make([]bool, len(before))
-	pairs := make([]iosDevicePair, 0, len(now))
 	pair := func(same func(a, b baselineDeviceEntry) bool) {
 		now = slices.DeleteFunc(now, func(entry baselineDeviceEntry) bool {
 			for i, other := range before {
@@ -373,7 +523,12 @@ func pairIOSDevices(current, baseline []baselineDeviceEntry) []iosDevicePair {
 	pair(func(a, b baselineDeviceEntry) bool {
 		return sameUser(a, b) && a.device.DeviceKind != "" && b.device.DeviceKind != ""
 	})
-	return pairs
+	for i, entry := range before {
+		if !used[i] {
+			baselineLeft = append(baselineLeft, entry)
+		}
+	}
+	return pairs, now, baselineLeft
 }
 
 // baselineDevicesByTag are each run's device entries with an iOS device under

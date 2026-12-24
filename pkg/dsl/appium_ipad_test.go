@@ -140,27 +140,22 @@ func TestIOSPauseBeyondTheSessionTimeoutWarns(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, warnings, test.want)
 		}
 	}
-	// The device metrics are commands too, but sampling can stop.
+	// Device metrics change nothing: a simulator has none, an iPad's can stop.
 	on, off := true, false
 	for name, test := range map[string]struct {
 		provider string
 		metrics  AppiumMetricsConfig
-		busy     bool
 	}{
-		"local":             {"local", AppiumMetricsConfig{}, true},
-		"local, off":        {"local", AppiumMetricsConfig{Enabled: &off}, false},
-		"local, too seldom": {"local", AppiumMetricsConfig{IntervalMs: 300_000}, false},
-		"generic":           {"", AppiumMetricsConfig{}, false},
-		"generic, on":       {"", AppiumMetricsConfig{Enabled: &on, IntervalMs: 299_000}, true},
+		"local":       {"local", AppiumMetricsConfig{}},
+		"local, off":  {"local", AppiumMetricsConfig{Enabled: &off}},
+		"generic":     {"", AppiumMetricsConfig{}},
+		"generic, on": {"", AppiumMetricsConfig{Enabled: &on, IntervalMs: 5_000}},
 	} {
 		script := ipadScript(test.provider, map[string]any{"appium:udid": testIPad})
 		script.Config.Appium.Metrics = test.metrics
 		script.Config.Pacing = PacingConfig{Type: "fixed_interval", IntervalMs: 600_000}
-		want := "10m0s between iterations (config.pacing), but Appium ends the session after 300 seconds"
-		if test.busy {
-			want = "10m0s between iterations (config.pacing). Device metrics normally keep the session busy, but if they stop, Appium ends it after 300 seconds"
-		}
-		if warnings := AppiumIOSWarnings(script); len(warnings) != 1 || !strings.Contains(warnings[0], want) || !strings.Contains(warnings[0], "more than 600 seconds") {
+		want := "The script can pause for 10m0s between iterations (config.pacing), but Appium ends the session after 300 seconds without a command. Set appium:newCommandTimeout to more than 600 seconds."
+		if warnings := AppiumIOSWarnings(script); len(warnings) != 1 || warnings[0] != want {
 			t.Errorf("%s: %q, want %q", name, warnings, want)
 		}
 	}

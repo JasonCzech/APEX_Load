@@ -146,6 +146,9 @@ func confluencePageBodyWithOptions(report *RunArchiveReport, reportURL, lightHTM
 	}
 	if report.Verdict != nil {
 		fmt.Fprintf(&b, "<p><strong>Verdict:</strong> %s — %s</p>", e(report.Verdict.Status), e(report.Verdict.Explanation))
+		if note := strings.TrimSpace(report.Verdict.Note); note != "" {
+			fmt.Fprintf(&b, "<p><strong>Note:</strong> %s</p>", e(note))
+		}
 	}
 	twoDecimals := func(unit string) func(float64) string {
 		return func(value float64) string { return fmt.Sprintf("%.2f", value) + unit }

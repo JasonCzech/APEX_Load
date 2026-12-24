@@ -1062,7 +1062,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			} else {
 				*lines = append(*lines, "Runtime overrides: none")
 			}
-			*lines = append(*lines, reportDeviceConditions(d.Report)...)
+			*lines = append(*lines, runContextDeviceConditions(d)...)
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
@@ -1072,7 +1072,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if err := write("run_context", "", "completeness_status", d.Report.Completeness.Status); err != nil {
 				return err
 			}
-			for _, note := range reportDeviceConditions(d.Report) {
+			for _, note := range runContextDeviceConditions(d) {
 				if err := write("run_context", "", "device_condition", note); err != nil {
 					return err
 				}

@@ -82,6 +82,9 @@ type runArchiveHTMLReportData struct {
 	// renders (report_view_window.go); nil otherwise.
 	blockView   *ReportBlockView
 	blockWindow *reportResolvedWindow
+	// keepDeviceConditions: the output may not show the verdict's note, so
+	// the run context states what the devices were as well.
+	keepDeviceConditions bool
 }
 
 // HeaderUnit returns the custom masthead unit text, defaulting to
@@ -114,7 +117,7 @@ var profileHTMLFuncMap = template.FuncMap{
 	"reportRunName":            reportRunName,
 	"identityName":             identityName,
 	"reportEnvironment":        reportEnvironment,
-	"deviceConditions":         reportDeviceConditions,
+	"deviceConditions":         runContextDeviceConditions,
 	"reportScripts":            reportScriptLabels,
 	"reportScenario":           reportScenarioLabel,
 	"populationRate": func(rate *float64) string {

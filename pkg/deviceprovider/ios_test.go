@@ -147,6 +147,23 @@ func TestGenericIOSWithoutUDIDWarns(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
+	// "auto" beside a udid is another matter: the script does name its iPad.
+	for name, capabilities := range map[string]map[string]any{
+		"auto inside":     with(named, map[string]any{"appium:options": map[string]any{"udid": "auto"}}),
+		"auto outside":    with(xcuitest, map[string]any{"appium:udid": "AUTO", "appium:options": map[string]any{"udid": iPadUDID}}),
+		"beside a secret": with(xcuitest, map[string]any{"appium:udid": "{{secret.IPAD}}", "udid": "auto"}),
+	} {
+		got := UnnamedIOSDevice(Generic, nil, capabilities)
+		if !strings.Contains(got, `holds both a udid and "auto"`) || strings.Contains(got, iPadUDID) {
+			t.Errorf("%s: %q", name, got)
+		}
+		if issues := ValidateIOSDevice(Generic, nil, capabilities); len(issues) > 0 {
+			t.Errorf("%s is refused: %v", name, issues)
+		}
+	}
+	if got := UnnamedIOSDevice(Generic, nil, with(named, map[string]any{"appium:options": map[string]any{"udid": " "}})); got != "" {
+		t.Errorf("a blank udid beside one: %q", got)
+	}
 }
 
 func TestAppWithoutNoResetWarns(t *testing.T) {

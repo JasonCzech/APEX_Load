@@ -1224,6 +1224,7 @@ const lightDashboardScript = `(function () {
       row.appendChild(makeBadge(v.status || 'UNKNOWN', vTone));
       row.appendChild(el('span', '', v.explanation || (!payload.verdict ? 'Verdict was not evaluated for this view.' : '')));
       box.appendChild(row);
+      if (v.note) box.appendChild(el('p', 'light-note', v.note));
       if (payload.annotations && payload.annotations.verdict_override) {
         var ovLine = 'Analyst assessment: ' + payload.annotations.verdict_override;
         if (payload.annotations.verdict_explanation) ovLine += ' — ' + payload.annotations.verdict_explanation;

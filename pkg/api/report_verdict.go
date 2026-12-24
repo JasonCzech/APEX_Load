@@ -281,7 +281,8 @@ func reportConditionalConcerns(report *RunArchiveReport) []string {
 // deriveReportFindings synthesizes a first-pass F-01… findings list from the
 // available run signals: SLA detail messages, the most frequent error
 // patterns, completeness findings, and throughput shortfalls. The result is
-// capped at reportMaxAutoFindings and IDs are assigned sequentially.
+// capped at reportMaxAutoFindings and IDs are assigned sequentially. What the
+// devices were takes one place, after the critical completeness findings.
 func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 	if report == nil {
 		return nil
@@ -335,17 +336,30 @@ func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 		})
 	}
 
+	var devices, others []ReportFinding
 	for _, finding := range report.Completeness.Findings {
 		title := "Evidence coverage: " + completenessDimensionLabel(finding.Dimension)
 		if own := deviceFindingTitles[finding.Dimension]; own != "" {
 			title = own
 		}
-		findings = append(findings, ReportFinding{
+		derived := ReportFinding{
 			Title:    title,
 			Severity: completenessSeverityToFinding(finding.Severity),
 			Observed: finding.Message,
-		})
+		}
+		switch {
+		case isDeviceCondition(finding) && len(devices) > 0:
+			devices[0].Title = deviceConditionsTitle
+			devices[0].Observed += " " + finding.Message
+		case isDeviceCondition(finding):
+			devices = append(devices, derived)
+		case derived.Severity == "major":
+			findings = append(findings, derived)
+		default:
+			others = append(others, derived)
+		}
 	}
+	findings = append(append(findings, devices...), others...)
 
 	if attainment := report.Overview.GoalAttainment; attainment != nil {
 		if attainment.OverWindows+attainment.UnderWindows > 0 {

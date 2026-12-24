@@ -2294,13 +2294,14 @@ Generic providers). What you write yourself always wins.
 
 - **The right device.** With Local, a script for iOS must name the device by its udid,
   and `auto` is refused: Appium could otherwise open a simulator. With Generic a missing
-  udid or `auto` is a warning, and a simulator that the script did not name is refused
-  when the session opens. If a lost session on a real iPad is renewed on such a simulator,
+  udid or `auto` is a warning, also when the script holds `auto` beside a udid: Appium may
+  then open another iPad. A simulator that the script did not name is refused when the
+  session opens. If a lost session on a real iPad is renewed on such a simulator,
   APEX refuses that too but keeps trying, because the iPad may come back.
 - **Long pauses.** APEX sets `appium:newCommandTimeout` to 300 seconds, and warns when a
   think time or the pacing can be longer. Appium ends a session that gets no command for
-  that long. Device metrics normally keep the session busy, but they can stop during a
-  run, so the warning stays.
+  that long. Do not count on the device metrics: on an iPad only the battery reading is a
+  command, and it can stop during a run. A simulator has none.
 - **The sign-in.** APEX warns when `appium:app` is set without `appium:noReset` true, and
   when `appium:fullReset` is on. With `appium:enforceAppInstall` false the iPad normally
   keeps the app and its data, but not always, so APEX still warns.
@@ -2312,8 +2313,10 @@ Generic providers). What you write yourself always wins.
   blocks the launch.
 - **Several iPads on one Mac.** Each session gets its own WebDriverAgent port on the Mac.
   The first session without a device list keeps Appium's default, 8100. Every other
-  session, of a list or of another group, gets one from 8110 to 8199. When all of those
-  are in use, APEX sends no port: the host is then a hub with many Macs behind it.
+  session, of a list or of another group, gets one from 8110 to 8199. When Appium says
+  that another program has the port, 8100 too, APEX tries the next free one, up to three
+  ports in all. When the whole range is in use, APEX sends no port: the host is then a hub
+  with many Macs behind it.
 - **Several load generators on one Mac.** They cannot see each other's ports: write a
   different `appium:wdaLocalPort` in each script, outside 8100 and 8110 to 8199. In a
   script with a device list it is the first of as many ports as the list has devices: with
@@ -2686,8 +2689,10 @@ iPad had another iPadOS version, window size or orientation, or was hot in one r
 is marked **Device conditions differ** and gets no verdict. That holds too when the other
 run did not record its thermal state. A smaller thermal difference, such as nominal
 against fair, is only listed. The transaction rows of that iPad's group are marked the
-same way: their response times get no verdict, their throughput and error rate do. Other
-groups are judged as usual. Another iPad, or a simulator instead of the iPad, has another
+same way: their response times get no verdict, their throughput and error rate do. So are
+those of a group that had another iPad in the other run, when the model differs or is not
+known in both runs, also when the iPads only changed places between two groups. When the
+models are the same, the change is only listed. Other groups are judged as usual. Another iPad, or a simulator instead of the iPad, has another
 tag: its steps are listed as absent from one run, and the list above the table names both
 devices and what differs between them. On an iPad, a
 transaction row's samples leave out the runs whose screen was already there. Its
