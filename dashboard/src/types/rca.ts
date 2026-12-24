@@ -222,6 +222,9 @@ export interface RcaHypothesis {
   score: number
   confidence: RcaConfidence
   confidence_reasons: string[]
+  // The one of symptoms the confidence and its reasons are for; absent in older
+  // analyses.
+  confidence_symptom?: string
   // How likely one that scored like this is right, by the assessment's
   // confidence_model; absent without one.
   probability?: number

@@ -36749,6 +36749,7 @@ export interface operations {
                   "window"?: (Record<string, unknown>) | null;
                 }) | null;
                 "confidence_reasons": Array<string>;
+                "confidence_symptom"?: string;
                 "contradicting": Array<Record<string, unknown>>;
                 "explains_basis"?: string;
                 "explains_pct"?: (number) | null;
@@ -95299,6 +95300,7 @@ export interface operations {
                   "window"?: (Record<string, unknown>) | null;
                 }) | null;
                 "confidence_reasons": Array<string>;
+                "confidence_symptom"?: string;
                 "contradicting": Array<Record<string, unknown>>;
                 "explains_basis"?: string;
                 "explains_pct"?: (number) | null;
@@ -96024,6 +96026,7 @@ export interface operations {
                   "window"?: (Record<string, unknown>) | null;
                 }) | null;
                 "confidence_reasons": Array<string>;
+                "confidence_symptom"?: string;
                 "contradicting": Array<Record<string, unknown>>;
                 "explains_basis"?: string;
                 "explains_pct"?: (number) | null;
@@ -96761,6 +96764,7 @@ export interface operations {
                   "window"?: (Record<string, unknown>) | null;
                 }) | null;
                 "confidence_reasons": Array<string>;
+                "confidence_symptom"?: string;
                 "contradicting": Array<Record<string, unknown>>;
                 "explains_basis"?: string;
                 "explains_pct"?: (number) | null;

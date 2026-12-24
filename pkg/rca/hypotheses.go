@@ -1482,6 +1482,7 @@ func decidingSeries(r signatures.Result) (support, connected []string) {
 // seen both over time and against the baseline, is one hypothesis, as
 // strong as its strongest instance.
 func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.Result) string {
+	h.ConfidenceSymptom, h.confidenceScore = h.Symptoms[0], h.Score
 	support, connected := decidingSeries(r)
 	identity := []string{h.Signature, strings.Join(support, ",")}
 	h.decisive, h.connected = support, len(connected) > 0
@@ -1504,14 +1505,28 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 	if h.Score > existing.Score {
 		existing.Score = h.Score
 	}
-	if better := confidenceOrder(h.Confidence) - confidenceOrder(existing.Confidence); better < 0 || better == 0 && existing.ConfidenceCap != nil && h.ConfidenceCap == nil {
+	if h.surerThan(*existing) {
 		existing.Confidence, existing.ConfidenceReasons, existing.ConfidenceCap = h.Confidence, h.ConfidenceReasons, h.ConfidenceCap
+		existing.ConfidenceSymptom, existing.confidenceScore = h.ConfidenceSymptom, h.confidenceScore
 	}
 	if confidenceOrder(h.earned) < confidenceOrder(existing.earned) {
 		existing.earned = h.earned
 	}
 	existing.doubted = existing.doubted && h.doubted
 	return existing.ID
+}
+
+// surerThan reports whether one symptom's instance, rather than what was merged
+// before it, decides the confidence: the more confident, then the one the run's
+// validity does not cap, then the higher score.
+func (h Hypothesis) surerThan(existing Hypothesis) bool {
+	if a, b := confidenceOrder(h.Confidence), confidenceOrder(existing.Confidence); a != b {
+		return a < b
+	}
+	if capped := h.ConfidenceCap != nil; capped != (existing.ConfidenceCap != nil) {
+		return !capped
+	}
+	return h.confidenceScore > existing.confidenceScore
 }
 
 // fold adds what another hypothesis of the signature explains and rests on.

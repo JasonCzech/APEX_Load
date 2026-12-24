@@ -1657,6 +1657,11 @@ errors, or falling throughput, on a transaction or action series.
   Hypotheses of one signature that overlap in time and share at least half of
   their series (of all that either has, `ClusterOverlap`) are one: the best
   ranked stays, takes in what the others explain, and lists them as `variants`.
+  `confidence_symptom` is the symptom a hypothesis's confidence and reasons are
+  for, as the evidence may earn less for its others (a thin percentile, or a
+  symptom in a suspect window): the most confident one, then one that validity
+  does not cap, then the highest scored. The reports' one-line summary names it,
+  and names no symptom for an older analysis that lacks it and has several.
 - **What follows from what.** A signature declares those it leads to:
   `database_wait` to `pool_exhaustion` to `retries`, `rebalance` to
   `consumer_lag`, `kv_cache_saturation` and `gpu_compute_saturation` to

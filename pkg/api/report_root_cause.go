@@ -1163,26 +1163,13 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 	return &out
 }
 
-// rcaStrongestSymptom is the symptom a hypothesis's evidence supports it for the
-// most, which its confidence comes from: the first one where no verdict says.
-func rcaStrongestSymptom(a *rca.Assessment, h rca.Hypothesis) string {
-	best, score := "", 0.0
-	for _, id := range h.Symptoms {
-		if best == "" {
-			best = id
-		}
-		for _, verdicts := range a.Verdicts {
-			if verdicts.Symptom != id {
-				continue
-			}
-			for _, v := range verdicts.Signatures {
-				if v.HypothesisID == h.ID && v.Score > score {
-					best, score = id, v.Score
-				}
-			}
-		}
+// rcaConfidenceSymptom is the symptom a hypothesis's confidence is for. An
+// analysis from before the engine recorded it tells only when there is one.
+func rcaConfidenceSymptom(h rca.Hypothesis) string {
+	if h.ConfidenceSymptom == "" && len(h.Symptoms) == 1 {
+		return h.Symptoms[0]
 	}
-	return best
+	return h.ConfidenceSymptom
 }
 
 // rcaAssessmentSummary is the assessment's one-line answer.
@@ -1205,7 +1192,7 @@ func rcaAssessmentSummary(a *rca.Assessment, label func(string) string) string {
 	}
 	top := a.Hypotheses[0]
 	subject := ""
-	if symptom := rcaStrongestSymptom(a, top); symptom != "" {
+	if symptom := rcaConfidenceSymptom(top); symptom != "" {
 		subject = " for " + label(symptom)
 	}
 	text := fmt.Sprintf("%s is the leading hypothesis%s (%s confidence).", rcaSignatureTitle(top.Signature), subject, top.Confidence)

@@ -317,6 +317,9 @@ type Hypothesis struct {
 	Score             float64  `json:"score"`
 	Confidence        string   `json:"confidence"`
 	ConfidenceReasons []string `json:"confidence_reasons"`
+	// ConfidenceSymptom is the one of Symptoms that Confidence and its reasons
+	// were judged for; the evidence may earn less for the others.
+	ConfidenceSymptom string `json:"confidence_symptom,omitempty"`
 	// Probability is how likely one that scored like this is right, by the
 	// ConfidenceModel; absent without one.
 	Probability   *float64      `json:"probability,omitempty"`
@@ -370,6 +373,8 @@ type Hypothesis struct {
 	// were in trouble during every symptom.
 	earned  string
 	doubted bool
+	// confidenceScore is the score of ConfidenceSymptom's own instance.
+	confidenceScore float64
 }
 
 // ChainStep is one link in a hypothesis's causal chain: from a change behind it

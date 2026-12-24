@@ -586899,6 +586899,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            confidence_symptom:
+                              type: string
                             contradicting:
                               type: array
                               items:
@@ -589240,6 +589242,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            confidence_symptom:
+                              type: string
                             contradicting:
                               type: array
                               items:
@@ -591109,6 +591113,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            confidence_symptom:
+                              type: string
                             contradicting:
                               type: array
                               items:
@@ -593860,6 +593866,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            confidence_symptom:
+                              type: string
                             contradicting:
                               type: array
                               items:

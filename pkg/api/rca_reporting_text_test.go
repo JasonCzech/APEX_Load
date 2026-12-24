@@ -375,25 +375,31 @@ func TestCIValidityGateErrorNamesItsReasonsInWords(t *testing.T) {
 }
 
 // The confidence is what the evidence earns for one symptom, so the summary
-// names that one, not the first by ID.
+// names that one, not the first by ID or the one with the highest score.
 func TestRCASummaryNamesTheSymptomItsConfidenceIsFor(t *testing.T) {
-	a := &rca.Assessment{
-		Outcome:   rca.OutcomeSupported,
-		Anomalies: []rca.Anomaly{{ID: "a", Series: "transaction/checkout/p95_ms"}, {ID: "b", Series: "transaction/browse/p95_ms"}},
-		Hypotheses: []rca.Hypothesis{{
-			ID: "h", Rank: 1, Signature: "resource_pressure", Confidence: rca.ConfidenceHigh, Symptoms: []string{"a", "b"},
-		}},
-	}
-	if got := reportRootCauseFromV2(a, nil).Summary; got != "Resource pressure is the leading hypothesis for checkout · p95 latency (high confidence)." {
-		t.Errorf("without verdicts: %s", got)
-	}
-	for symptom, score := range map[string]float64{"a": 1.5, "b": 2.5} {
-		a.Verdicts = append(a.Verdicts, rca.SymptomVerdicts{Symptom: symptom, Signatures: []rca.SignatureVerdict{
-			{Signature: "resource_pressure", HypothesisID: "h", Score: score}, {Signature: "pool_exhaustion", HypothesisID: "other", Score: 9},
-		}})
-	}
-	if got := reportRootCauseFromV2(a, nil).Summary; got != "Resource pressure is the leading hypothesis for browse · p95 latency (high confidence)." {
-		t.Errorf("with verdicts: %s", got)
+	for name, tc := range map[string]struct {
+		symptoms []string
+		recorded string
+		want     string
+	}{
+		"recorded":                {[]string{"a", "b"}, "b", " for browse · p95 latency"},
+		"older, with one symptom": {[]string{"a"}, "", " for checkout · p95 latency"},
+		"older, with several":     {[]string{"a", "b"}, "", ""},
+	} {
+		a := &rca.Assessment{
+			Outcome:   rca.OutcomeSupported,
+			Anomalies: []rca.Anomaly{{ID: "a", Series: "transaction/checkout/p95_ms"}, {ID: "b", Series: "transaction/browse/p95_ms"}},
+			Hypotheses: []rca.Hypothesis{{
+				ID: "h", Rank: 1, Signature: "resource_pressure", Confidence: rca.ConfidenceHigh, Symptoms: tc.symptoms, ConfidenceSymptom: tc.recorded,
+			}},
+			Verdicts: []rca.SymptomVerdicts{
+				{Symptom: "a", Signatures: []rca.SignatureVerdict{{Signature: "resource_pressure", HypothesisID: "h", Score: 2.5}}},
+				{Symptom: "b", Signatures: []rca.SignatureVerdict{{Signature: "resource_pressure", HypothesisID: "h", Score: 1.5}}},
+			},
+		}
+		if got := reportRootCauseFromV2(a, nil).Summary; got != "Resource pressure is the leading hypothesis"+tc.want+" (high confidence)." {
+			t.Errorf("%s: %s", name, got)
+		}
 	}
 }
 

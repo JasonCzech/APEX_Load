@@ -250,6 +250,65 @@ func TestAConnectedCauseDoesNotTakeInUnconnectedSymptoms(t *testing.T) {
 	}
 }
 
+// Two symptoms of one transaction share a cause, but one is a thin percentile
+// that caps its own confidence at medium: the hypothesis says which of them its
+// high confidence is for, in either order and whatever the scores.
+func TestAMergedHypothesisSaysWhichSymptomItsConfidenceIsFor(t *testing.T) {
+	for _, thin := range []string{"aaa", "zzz"} {
+		anomalies, series, graph := chainWorld(false, map[string]time.Duration{"search": 21 * minute},
+			[]chainCause{{kind: signatures.KindCPU, entity: "SEARCH", from: 17 * minute, to: 30 * minute}})
+		at := slices.IndexFunc(anomalies, func(a Anomaly) bool { return a.ID == "search" })
+		of := slices.IndexFunc(series, func(s Series) bool { return s.ID == anomalies[at].Series })
+		other, sparse := anomalies[at], series[of]
+		sparse.ID, sparse.Thin = "transaction/search/p50_ms", true
+		other.ID, other.Series = thin, sparse.ID
+		series = append(series, sparse)
+		for _, in := range [][]Anomaly{append(slices.Clone(anomalies), other), append([]Anomaly{other}, anomalies...)} {
+			hypotheses, _, _ := Hypothesize(in, series, allJudged(series), graph, oneLevel(360), DefaultDetectParams)
+			h := hypothesisFor(hypotheses, "resource_pressure")
+			if h == nil || len(hypotheses) != 1 || h.Confidence != ConfidenceHigh || len(h.Symptoms) != 2 || h.ConfidenceSymptom != "search" || slices.Contains(h.ConfidenceReasons, thinReason(sparse)) {
+				t.Errorf("thin %s: %+v", thin, hypotheses)
+			}
+		}
+	}
+}
+
+// What decides a merged hypothesis's confidence is never the score alone.
+func TestTheSurestInstanceDecidesTheConfidence(t *testing.T) {
+	capped := &ConfidenceCap{}
+	of := func(symptom, confidence string, score float64, limit *ConfidenceCap) Hypothesis {
+		return Hypothesis{Signature: "retries", Symptoms: []string{symptom}, Confidence: confidence, Score: score, ConfidenceCap: limit, ConfidenceReasons: []string{symptom}}
+	}
+	for name, tc := range map[string]struct {
+		in   []Hypothesis
+		want string
+	}{
+		"more confident with a lower score": {[]Hypothesis{of("a", ConfidenceMedium, 3, capped), of("b", ConfidenceHigh, 1, nil)}, "b"},
+		"not capped with a lower score":     {[]Hypothesis{of("a", ConfidenceMedium, 3, capped), of("b", ConfidenceMedium, 1, nil)}, "b"},
+		"as confident with a higher score":  {[]Hypothesis{of("a", ConfidenceHigh, 1, nil), of("b", ConfidenceHigh, 2, nil)}, "b"},
+		"past a less confident higher one":  {[]Hypothesis{of("a", ConfidenceHigh, 1, nil), of("c", ConfidenceMedium, 3, nil), of("b", ConfidenceHigh, 2, nil)}, "b"},
+		"alike":                             {[]Hypothesis{of("b", ConfidenceHigh, 1, nil), of("a", ConfidenceHigh, 1, nil)}, "b"},
+	} {
+		for _, reversed := range []bool{false, true} {
+			if reversed {
+				if name == "alike" {
+					continue
+				}
+				slices.Reverse(tc.in)
+			}
+			merged := map[string]*Hypothesis{}
+			for _, h := range tc.in {
+				mergeHypothesis(merged, h, signatures.Result{Supporting: []signatures.Observation{{Series: "x", Connected: true}}})
+			}
+			for _, h := range merged {
+				if len(merged) != 1 || h.ConfidenceSymptom != tc.want || !slices.Equal(h.ConfidenceReasons, []string{tc.want}) {
+					t.Errorf("%s, reversed %v: %+v", name, reversed, h)
+				}
+			}
+		}
+	}
+}
+
 func hypothesisExplaining(hypotheses []Hypothesis, symptom string) string {
 	for _, h := range hypotheses {
 		if slices.Contains(h.Symptoms, symptom) {
