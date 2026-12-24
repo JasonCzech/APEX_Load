@@ -430,3 +430,18 @@ func TestReportReasonsNameSignatures(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+// The report tells what ordered a cause whose onset did not.
+func TestReportRootCauseTellsTemporalEvidence(t *testing.T) {
+	step := rca.ChainStep{From: "cpu", To: "p95", Relation: rca.RelationPrecedesByLag, Temporal: &rca.Temporal{
+		OrderBasis: rca.OrderByLag, Lag: &rca.TemporalLag{Seconds: 40, LowSeconds: 25, HighSeconds: 55, Correlation: 0.9, Pairs: 40}, Dose: 0.8, CoRecovered: true}}
+	label := func(id string) string { return id }
+	if got := rcaChainLines([]rca.ChainStep{step}, nil, label); len(got) != 1 || got[0] != "cpu changed ahead of p95 (by 25 to 55 s; larger at the same times; ended together)" {
+		t.Fatalf("%q", got)
+	}
+	// A lag that did not settle the order is not told as one.
+	step.Relation, step.Temporal = rca.RelationUnordered, &rca.Temporal{OrderBasis: rca.OrderUnknown, Lag: step.Temporal.Lag}
+	if got := rcaChainLines([]rca.ChainStep{step}, nil, label); len(got) != 1 || got[0] != "cpu began at about the same time as p95" {
+		t.Fatalf("%q", got)
+	}
+}

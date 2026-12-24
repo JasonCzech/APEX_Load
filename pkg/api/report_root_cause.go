@@ -1161,8 +1161,8 @@ func rcaCollapseLabels(labels []string) []string {
 // relation, naming every symptom it reaches, instead of one line per step.
 func rcaChainLines(chain []rca.ChainStep, anomalies map[string]rca.Anomaly, label func(string) string) []string {
 	type group struct {
-		cause, relation string
-		targets         []string
+		cause, relation, detail string
+		targets                 []string
 	}
 	var groups []*group
 	byKey := map[string]*group{}
@@ -1171,10 +1171,11 @@ func rcaChainLines(chain []rca.ChainStep, anomalies map[string]rca.Anomaly, labe
 		if anomaly, ok := anomalies[step.From]; ok {
 			cause += " (" + rcaEffectText(anomaly) + ")"
 		}
-		key := cause + "\x00" + step.Relation
+		detail := rcaTemporalText(step.Temporal)
+		key := cause + "\x00" + step.Relation + "\x00" + detail
 		g, ok := byKey[key]
 		if !ok {
-			g = &group{cause: cause, relation: step.Relation}
+			g = &group{cause: cause, relation: step.Relation, detail: detail}
 			byKey[key] = g
 			groups = append(groups, g)
 		}
@@ -1182,7 +1183,7 @@ func rcaChainLines(chain []rca.ChainStep, anomalies map[string]rca.Anomaly, labe
 	}
 	lines := make([]string, 0, len(groups))
 	for _, g := range groups {
-		lines = append(lines, g.cause+" "+rcaRelationText(g.relation)+" "+strings.Join(rcaCollapseLabels(g.targets), ", "))
+		lines = append(lines, g.cause+" "+rcaRelationText(g.relation)+" "+strings.Join(rcaCollapseLabels(g.targets), ", ")+g.detail)
 	}
 	return lines
 }
@@ -1224,10 +1225,34 @@ func rcaSentence(text string) string {
 	return strings.ToUpper(text[:1]) + text[1:]
 }
 
+// rcaTemporalText is what else a cause and its symptom show of their order, in
+// parentheses, "" when that is nothing.
+func rcaTemporalText(t *rca.Temporal) string {
+	if t == nil {
+		return ""
+	}
+	var parts []string
+	if t.OrderBasis == rca.OrderByLag && t.Lag != nil {
+		parts = append(parts, fmt.Sprintf("by %.0f to %.0f s", t.Lag.LowSeconds, t.Lag.HighSeconds))
+	}
+	if t.Dose > 0 {
+		parts = append(parts, "larger at the same times")
+	}
+	if t.CoRecovered {
+		parts = append(parts, "ended together")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, "; ") + ")"
+}
+
 func rcaRelationText(relation string) string {
 	switch relation {
 	case rca.RelationPrecedes:
 		return "began before"
+	case rca.RelationPrecedesByLag:
+		return "changed ahead of"
 	case rca.RelationUnordered:
 		return "began at about the same time as"
 	case rca.RelationLoadCoincident:

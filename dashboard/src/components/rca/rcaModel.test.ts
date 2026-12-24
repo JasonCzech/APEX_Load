@@ -24,6 +24,7 @@ import {
   rcaSeriesLabel,
   rcaSeriesPopulation,
   rcaStateLines,
+  rcaTemporalText,
   rcaSummaryLine,
   rcaSymptomLabel,
   rcaUnexplainedTargetCount,
@@ -240,5 +241,15 @@ describe('rcaModel', () => {
     ] } as unknown as RunArchiveReport
     expect(rcaErrorPatterns(report, ['Checkout'], window).map(p => p.signature)).toEqual(['inside', 'spanning'])
     expect(rcaErrorPatterns(report, ['Checkout'], null).map(p => p.signature)).toEqual(['inside', 'spanning', 'before'])
+  })
+})
+
+describe('rcaTemporalText', () => {
+  it('says what orders a cause whose onset does not', () => {
+    const lag = { seconds: 40, low_seconds: 25, high_seconds: 55, correlation: 0.9, pairs: 40 }
+    expect(rcaTemporalText({ order_basis: 'lag', lag, dose: 0.8, co_recovered: true })).toBe(' (by 25 to 55 s; larger at the same times; ended together)')
+    // A lag that did not settle the order is not told as one.
+    expect(rcaTemporalText({ order_basis: 'unknown', lag })).toBe('')
+    expect(rcaTemporalText(undefined)).toBe('')
   })
 })

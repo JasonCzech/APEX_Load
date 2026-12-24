@@ -69,8 +69,11 @@ const (
 
 // Chain relations between a cause's onset and its symptom's.
 const (
-	RelationPrecedes       = signatures.Precedes
-	RelationUnordered      = signatures.Unordered
+	RelationPrecedes  = signatures.Precedes
+	RelationUnordered = signatures.Unordered
+	// RelationPrecedesByLag: the onsets are unordered, and through the run the
+	// symptom's changes follow the cause's.
+	RelationPrecedesByLag  = "precedes_by_lag"
 	RelationLoadCoincident = "load_coincident"
 )
 
@@ -507,7 +510,7 @@ func HypothesizeWithPhases(anomalies []Anomaly, series []Series, judged JudgedSe
 // each symptom. changes are what the steps say of the symptoms' own calls,
 // and validity whether the load generators could carry the run, nil when it
 // was not judged. states are how near their limits the run's resources stayed,
-// and its breaches without an onset.
+// its breaches without an onset, and what orders causes whose onsets do not.
 func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution, changes map[string]*stepChange, validity *Validity, states runStates) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
 	shifts, shiftRefs := phaseShifts(attributions)
 	streamed := streamedTransactions(series)
@@ -517,6 +520,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	for _, s := range series {
 		byID[s.ID] = s
 	}
+	if states.temporal == nil {
+		states.temporal = newTemporalJudge(anomalies, series, levels, nil)
+	}
+	uncompared, unfinished := 0, false
 	walker := newGraphWalker(graph)
 	walks := map[string]symptomWalk{}
 	// measuredBy are, per scope and evidence kind, the dependencies with a
@@ -807,6 +814,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				o.Beside = beside(s, signatures.KindCPU, series, moved, graph)
 			}
 		}
+		temporal, left, stopped := states.temporal.grade(symptom, ctx.Observations, causes)
+		uncompared, unfinished = uncompared+left, unfinished || stopped
 		results := make(map[string]signatures.Result, len(all))
 		var supported []string
 		for _, sig := range all {
@@ -835,7 +844,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		became := map[string]string{}
 		for _, sig := range all {
 			if r := results[sig.Name]; r.Verdict == signatures.Supported {
-				h := buildHypothesis(sig, r, symptom, causes, causeNodes, results, supported, phaseRef, fits, walk, ctx.Available)
+				h := buildHypothesis(sig, r, symptom, causes, causeNodes, results, supported, phaseRef, fits, temporal, walk, ctx.Available)
 				if best := strongestConnected(r.Supporting); best != nil {
 					h.Path = walk.path(causeNodes[best.AnomalyID])
 				}
@@ -997,6 +1006,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	for i := range hypotheses {
 		hypotheses[i].Rank = i + 1
 	}
+	if uncompared > 0 {
+		limitations = append(limitations, Limitation{Code: LimitationTemporalPairsCapped, Detail: fmt.Sprintf("%d causes that began at about the same time as their symptom were not compared with it over the run: at most %d for a symptom and %d in all are, connected ones and then the strongest first", uncompared, MaxTemporalCauses, MaxTemporalPairs)})
+	}
+	if unfinished {
+		limitations = append(limitations, Limitation{Code: LimitationStageSkipped, Detail: "temporal evidence: the analysis budget ran out before every symptom was compared with its causes"})
+	}
 	if limitation, capped := validityCapLimitation(hypotheses); capped {
 		limitations = append(limitations, limitation)
 	}
@@ -1048,26 +1063,30 @@ func (h *Hypothesis) compete(sig signatures.Signature, results map[string]signat
 // hypothesis: its chain of onsets, the evidence for and against it, the
 // hypotheses competing with it and how confident the evidence allows it to
 // be.
-func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anomaly, causes map[string]Anomaly, causeNodes map[string][]string, results map[string]signatures.Result, supported []string, phaseRef *EvidenceRef, fits map[string]dependencyFit, walk symptomWalk, available map[string]signatures.Availability) Hypothesis {
+func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anomaly, causes map[string]Anomaly, causeNodes map[string][]string, results map[string]signatures.Result, supported []string, phaseRef *EvidenceRef, fits map[string]dependencyFit, temporal map[string]*Temporal, walk symptomWalk, available map[string]signatures.Availability) Hypothesis {
 	h := newHypothesis(sig, r, symptom.ID)
 	for _, state := range r.States {
 		h.States = append(h.States, state.ID)
 	}
 	connected, precedes, allFollow := false, false, len(r.Supporting) > 0
 	// qualifying is the strongest observation that is itself both connected
-	// and preceding: only one series that is both allows high confidence.
-	// ceiling is the most any connected observation's size allows.
+	// and first, by its onset or by the lag through the run: only one series
+	// that is both allows high confidence. ceiling is the most any connected
+	// observation's size allows.
 	var qualifying *signatures.Observation
 	ceiling := ConfidenceLow
-	var sized, noted []string
+	var sized, noted, lagged []string
 	for _, o := range r.Supporting {
 		allFollow = allFollow && o.Order == signatures.Follows
 		h.Nodes = append(h.Nodes, causeNodes[o.AnomalyID]...)
 		relation := o.Order
-		if o.LoadCoincident {
+		if o.Order == signatures.Unordered && o.Lagged {
+			relation = RelationPrecedesByLag
+			lagged = append(lagged, lagReason(o, temporal[o.AnomalyID]))
+		} else if o.LoadCoincident {
 			relation = RelationLoadCoincident
 		}
-		h.Chain = append(h.Chain, ChainStep{From: o.AnomalyID, To: symptom.ID, Relation: relation})
+		h.Chain = append(h.Chain, ChainStep{From: o.AnomalyID, To: symptom.ID, Relation: relation, Temporal: temporal[o.AnomalyID]})
 		h.Supporting = append(h.Supporting, causes[o.AnomalyID].Evidence...)
 		connected = connected || o.Connected
 		precedes = precedes || o.Order == signatures.Precedes
@@ -1086,7 +1105,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		if fit.ceiling != "" && fit.ceiling != ConfidenceHigh {
 			continue
 		}
-		if o.Connected && o.Order == signatures.Precedes && (qualifying == nil || signatures.Weight(o) > signatures.Weight(*qualifying) ||
+		if o.Connected && o.First() && (qualifying == nil || signatures.Weight(o) > signatures.Weight(*qualifying) ||
 			signatures.Weight(o) == signatures.Weight(*qualifying) && o.Series < qualifying.Series) {
 			qualifying = &o
 		}
@@ -1122,7 +1141,9 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		h.Confidence = sig.Ceiling
 		h.ConfidenceReasons = append(h.ConfidenceReasons, sig.CeilingReason)
 	}
-	if qualifying != nil {
+	if qualifying != nil && qualifying.Order != signatures.Precedes {
+		h.ConfidenceReasons = append(h.ConfidenceReasons, qualifying.Series+" is connected to the symptom through the run's graph", lagReason(*qualifying, temporal[qualifying.AnomalyID]))
+	} else if qualifying != nil {
 		h.ConfidenceReasons = append(h.ConfidenceReasons, qualifying.Series+" is connected to the symptom through the run's graph and began before the symptom by more than both onsets' uncertainty")
 	} else {
 		if connected {
@@ -1141,6 +1162,8 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence began before the symptom by more than both onsets' uncertainty")
 		case allFollow:
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence began after the symptom, while it was under way")
+		case len(lagged) > 0:
+			h.ConfidenceReasons = append(h.ConfidenceReasons, uniqueSorted(lagged)...)
 		default:
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence and the symptom began within their onsets' uncertainty, so their order is unknown")
 		}
@@ -1157,6 +1180,11 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		h.Limitations = append(h.Limitations, strings.Join(r.Partial, ", ")+" partly cut in the symptom's window: detection dropped some of its series' events there")
 	}
 	return h
+}
+
+// lagReason says what orders an observation whose onset does not.
+func lagReason(o signatures.Observation, t *Temporal) string {
+	return "the symptom's changes follow those of " + o.Series + " by " + t.lagText() + " through the run, though the two began too close together to order"
 }
 
 // citeNewConnections adds to a network hypothesis the dependencies behind it

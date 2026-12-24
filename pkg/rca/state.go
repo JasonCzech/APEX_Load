@@ -97,6 +97,8 @@ type runStates struct {
 	symptoms []StateSymptom
 	// load is how everything answered the load as it grew.
 	load loadResponses
+	// temporal compares causes with symptoms over the run.
+	temporal *temporalJudge
 }
 
 // judgeStates judges the level of every series that may be a cause and whose

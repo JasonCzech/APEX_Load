@@ -4,6 +4,7 @@ import { formatDateTime, formatTimeOfDay } from '../../utils/dateTime'
 import type {
   RcaAnomaly,
   RcaAssessment,
+  RcaChainStep,
   RcaContribution,
   RcaConfidence,
   RcaEvidenceRef,
@@ -615,6 +616,30 @@ const SUCCESS_SHIFT_TEXT: Record<string, string> = {
 export function rcaReasonText(reason: string): string {
   return rcaSentence(reason.replace(/^(a supported cause lies behind this dependency: )(.+)$/,
     (_match, lead: string, names: string) => lead + names.split(', ').map(name => rcaSignatureLabel(name).toLowerCase()).join(', ')))
+}
+
+const RELATION_LABELS: Record<string, string> = {
+  precedes: 'began before',
+  precedes_by_lag: 'changed ahead of',
+  unordered: 'began at about the same time as',
+  load_coincident: 'began with a load step, as did',
+}
+
+// rcaRelationText says how a cause began beside its symptom (Go
+// rcaRelationText).
+export function rcaRelationText(relation: string): string {
+  return RELATION_LABELS[relation] || relation.replace(/_/g, ' ')
+}
+
+// rcaTemporalText is what else a cause and its symptom show of their order, in
+// parentheses, or empty (Go rcaTemporalText).
+export function rcaTemporalText(t: RcaChainStep['temporal']): string {
+  const parts = !t ? [] : [
+    ...(t.order_basis === 'lag' && t.lag ? [`by ${t.lag.low_seconds.toFixed(0)} to ${t.lag.high_seconds.toFixed(0)} s`] : []),
+    ...((t.dose ?? 0) > 0 ? ['larger at the same times'] : []),
+    ...(t.co_recovered ? ['ended together'] : []),
+  ]
+  return parts.length ? ` (${parts.join('; ')})` : ''
 }
 
 const SHAPE_TEXT: Record<string, string> = {

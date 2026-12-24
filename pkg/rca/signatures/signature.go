@@ -34,7 +34,9 @@ import (
 // cause of a symptom that was there throughout (JudgeState), adds to one a
 // change supports, and room left is a reason against one. It adds
 // capacity_limit, for what bends as the load grows (JudgeBend), and
-// change_introduced, for what only the way the run was set up explains.
+// change_introduced, for what only the way the run was set up explains. An
+// observation whose onset is unordered with the symptom's weighs more for
+// each other sign that it came first.
 const Version = "signatures.v8"
 
 // Evidence kinds: what a series measures.
@@ -170,6 +172,10 @@ type Observation struct {
 	PeakZ     float64
 	// Order is the onset's order against the symptom.
 	Order string
+	// For an unordered one, what else speaks for its coming first: Lagged, that
+	// the symptom's changes follow its own through the run; Dose, that the two
+	// were larger together; CoRecovered, that they ended together.
+	Lagged, Dose, CoRecovered bool
 	// LoadCoincident means the onset fell at a load step.
 	LoadCoincident bool
 	// Connected means the series was reached through the run's graph from
@@ -352,11 +358,14 @@ type Result struct {
 
 // Weights: an observation the graph connects counts fully, one it does not
 // counts half; one that precedes the symptom counts fully, one that is
-// unordered with it 0.6. An indicator that was measured on the symptom's
+// unordered with it 0.6, and more for each other sign of its coming first. An indicator that was measured on the symptom's
 // path and stayed in band contradicts with weight 1.
 const (
 	weightUnconnected = 0.5
 	weightUnordered   = 0.6
+	bonusLagged       = 0.25
+	bonusDose         = 0.1
+	bonusCoRecovered  = 0.1
 	penaltyFollows    = 0.5
 	penaltyFlat       = 1.0
 	penaltyFlatLoose  = 0.25
@@ -627,10 +636,24 @@ func Weight(o Observation) float64 {
 		w *= weightUnconnected
 	}
 	if o.Order == Unordered {
-		w *= weightUnordered
+		order := weightUnordered
+		if o.Lagged {
+			order += bonusLagged
+		}
+		if o.Dose {
+			order += bonusDose
+		}
+		if o.CoRecovered {
+			order += bonusCoRecovered
+		}
+		w *= math.Min(order, 1)
 	}
 	return w
 }
+
+// First reports whether the observation is known to have come before the
+// symptom: by its onset, or by the lag the two show through the run.
+func (o Observation) First() bool { return o.Order == Precedes || o.Order == Unordered && o.Lagged }
 
 func uniqueSorted(values []string) []string {
 	sort.Strings(values)

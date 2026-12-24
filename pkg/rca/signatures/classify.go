@@ -363,7 +363,7 @@ func Fingerprint() string {
 	for _, c := range classifiers {
 		table = append(table, keywords{c.kind, c.tokens, c.phrases})
 	}
-	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, penaltyAgainst, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass, penaltyHealthyGenerators, replicasReadyLong.Seconds(), weightState, weightStateBeside}
+	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, penaltyAgainst, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass, penaltyHealthyGenerators, replicasReadyLong.Seconds(), weightState, weightStateBeside, bonusLagged, bonusDose, bonusCoRecovered}
 	body, _ := json.Marshal(struct {
 		Version     string
 		Signatures  []described

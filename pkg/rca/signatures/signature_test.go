@@ -1,6 +1,7 @@
 package signatures
 
 import (
+	"math"
 	"slices"
 	"testing"
 )
@@ -240,5 +241,33 @@ func TestDeviceAppCrashSignatureFires(t *testing.T) {
 	}
 	if !slices.ContainsFunc(All(), func(s Signature) bool { return s.Name == "device_app_crash" }) || Version != "signatures.v8" {
 		t.Fatalf("device_app_crash is not in the set %s", Version)
+	}
+}
+
+func TestUnorderedWeightGrowsWithEachSignOfComingFirst(t *testing.T) {
+	first := Weight(Observation{PeakZ: 10, Connected: true, Order: Precedes})
+	for _, tc := range []struct {
+		o    Observation
+		want float64
+	}{
+		{Observation{}, 0.6},
+		{Observation{Lagged: true}, 0.85},
+		{Observation{Dose: true}, 0.7},
+		{Observation{Dose: true, CoRecovered: true}, 0.8},
+		{Observation{Lagged: true, Dose: true, CoRecovered: true}, 1},
+	} {
+		o := tc.o
+		o.PeakZ, o.Connected, o.Order = 10, true, Unordered
+		if got := Weight(o) / first; math.Abs(got-tc.want) > 1e-9 {
+			t.Errorf("%+v: %v, want %v", tc.o, got, tc.want)
+		}
+		if o.First() != tc.o.Lagged {
+			t.Errorf("%+v first: %v", tc.o, o.First())
+		}
+		// A confirmed order is never changed.
+		o.Order = Follows
+		if o.First() {
+			t.Error("a later onset came first")
+		}
 	}
 }

@@ -60,6 +60,7 @@ func EngineVersion() string {
 		Targets    []any
 		Shape      []any
 		Baselines  []any
+		Temporal   []any
 		Browser    BrowserBaselineParams
 		Metrics    string
 	}{
@@ -79,6 +80,7 @@ func EngineVersion() string {
 		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
 		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, RollingRuns, RollingMinRuns, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
+		[]any{LagMinPairs, LagMinCorrelation, LagMinSigmas, LagPeakWidth, LagMaxShifts, LagMinCoverage, CoRecoveryBuckets, MaxTemporalCauses, MaxTemporalPairs},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
 	})
@@ -287,6 +289,9 @@ type ChainStep struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
 	Relation string `json:"relation"`
+	// Temporal is what else the two show of their order, when their onsets
+	// alone do not say.
+	Temporal *Temporal `json:"temporal,omitempty"`
 }
 
 // EvidenceRef points at the evidence a claim rests on. Kind is archive_row,
@@ -453,6 +458,7 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "hypotheses: the analysis budget ran out first"})
 	default:
 		var limitations []Limitation
+		states.temporal = newTemporalJudge(out.Anomalies, input.Detection.Series, out.Detection.Levels, budgeter)
 		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases, changes, &out.Validity, states)
 		out.Limitations = append(out.Limitations, limitations...)
 		if len(out.Verdicts) > 0 {

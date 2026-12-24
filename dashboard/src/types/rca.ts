@@ -160,7 +160,19 @@ export interface RcaContribution {
 export interface RcaChainStep {
   from: string
   to: string
-  relation: 'precedes' | 'unordered' | 'load_coincident' | string
+  relation: 'precedes' | 'precedes_by_lag' | 'unordered' | 'load_coincident' | string
+  // What else the two show of their order, when their onsets do not say.
+  temporal?: RcaTemporal
+}
+
+export interface RcaTemporal {
+  // lag when the symptom's changes follow the cause's through the run.
+  order_basis: 'lag' | 'unknown' | string
+  // How far they follow; negative when they lead.
+  lag?: { seconds: number; low_seconds: number; high_seconds: number; correlation: number; pairs: number }
+  // Rank correlation of the two changes' sizes while both lasted.
+  dose?: number
+  co_recovered?: boolean
 }
 
 export interface RcaHypothesis {

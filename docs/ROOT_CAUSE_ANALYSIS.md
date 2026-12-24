@@ -1172,6 +1172,39 @@ errors, or falling throughput, on a transaction or action series.
   by more than both onsets' uncertainty; otherwise they are unordered, and a
   cause that began later by more than that contradicts. An onset within its
   uncertainty of a level's settle period is `load_coincident`.
+- **Order beyond the onsets** (`pkg/rca/temporal.go`). A cause polled every
+  60 s must begin more than 70 s before a symptom on 10 s buckets for their
+  onsets to tell. Where they do not, the two series are compared over all the
+  run's steady levels, and each chain step's `temporal` says what that showed:
+  - `lag`: how far the symptom's changes follow the cause's. Each load level's
+    median is taken out first, and so is the change itself (its buckets are
+    measured from their own median), so two series that only stepped with the
+    load, or only once, share nothing: when the step came is what the onsets
+    already say. What is left is ranked. The coarser series keeps its buckets
+    and the finer one is averaged over their width at shifts of its own bucket,
+    up to 5 minutes either way. The best shift needs a correlation of at least
+    0.6 in the direction the two changes went, 8 independent pairs (pairs that
+    repeat those before them in both series count for less), and three standard
+    errors, since the best of many shifts is tried. The lag is every shift
+    within 0.05 of the best, give or take half a step; one that reaches the
+    furthest shift tried is not used. A snapshot's value may describe the time
+    before it, so its lag may be half a bucket more.
+  - `order_basis` is `lag` when all of the lag is above both series' clock
+    uncertainty and it fits what the onsets allow. The step then reads
+    `precedes_by_lag`, and the cause counts as earlier for `high` confidence,
+    if that same series is connected. Otherwise it is `unknown`.
+  - `dose`: the rank correlation, at least 0.6 over 8 independent pairs, of how
+    large the two were while both lasted. Load levels are not compared: the
+    load moves both.
+  - `co_recovered`: both ended, the cause at most 3 of the wider buckets and
+    the clock uncertainty after the symptom and at most 5 minutes before it.
+
+  A cause that began later than its symptom is never compared, nor are discrete
+  events. At most 32 causes of a symptom, connected ones and then the strongest
+  first, and 2,000 pairs in all are (`temporal_pairs_capped`). On synthetic
+  60-minute runs a 60 s cause leading by 40 s earned the order in all of 200
+  trials; causes that moved with or after the symptom did in none, and
+  unrelated ones that wander slowly in at most one.
 - **Signatures.** `resource_pressure`, `garbage_collection`,
   `pool_exhaustion`, `consumer_lag`, `rebalance`, `dead_letters`, `retries`,
   `cold_start`, `database_wait`, `network_phase`, `kv_cache_saturation`,
@@ -1206,7 +1239,8 @@ errors, or falling throughput, on a transaction or action series.
   evidence, and one that cannot explain the symptom's kind is not
   applicable. Each indicator that moved the right way no later than the
   symptom adds weight: more for a strong anomaly, half when unconnected, 0.6
-  when unordered. One that followed the symptom subtracts 0.5. When nothing
+  when unordered, plus 0.25 for a lag that orders it, 0.1 for `dose` and 0.1 for
+  `co_recovered`, up to the full weight. One that followed the symptom subtracts 0.5. When nothing
   supports the signature, each indicator measured on the path that stayed flat
   subtracts 1 (0.25 off the path). A signature is supported with any
   support and a positive score. Support counts once per entity, the strongest

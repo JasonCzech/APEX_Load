@@ -2,14 +2,7 @@ import { request } from '../../hooks/apiClient'
 import type { ReportAnnotations, ReportAnnotationsInput, ReportAnnotationsResponse, ReportFinding } from '../../types'
 import type { RcaAssessment, RcaHypothesis } from '../../types/rca'
 import { expectedVerdictRevision } from '../runReport/verdictRevision'
-import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaHypothesisTargets, rcaSeriesLabel, rcaSignatureLabel, rcaStateLines, rcaSymptomLabel, rcaTargetText } from './rcaModel'
-
-// The relation words of a hypothesis chain, as the panel prints them.
-const RELATIONS: Record<string, string> = {
-  precedes: 'began before',
-  unordered: 'began at about the same time as',
-  load_coincident: 'began with a load step, as did',
-}
+import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaHypothesisTargets, rcaRelationText, rcaSeriesLabel, rcaSignatureLabel, rcaStateLines, rcaSymptomLabel, rcaTargetText, rcaTemporalText } from './rcaModel'
 
 // rcaHypothesisSentence is a hypothesis in one sentence: its signature, its
 // confidence and what it explains.
@@ -29,7 +22,7 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
   const label = (id: string) => rcaSymptomLabel(assessment, id)
   const chain = h.chain.map(step => {
     const cause = byId.get(step.from)
-    return `${label(step.from)}${cause ? ` (${formatRcaEffect(cause)})` : ''} ${RELATIONS[step.relation] || step.relation.replace(/_/g, ' ')} ${label(step.to)}`
+    return `${label(step.from)}${cause ? ` (${formatRcaEffect(cause)})` : ''} ${rcaRelationText(step.relation)} ${label(step.to)}${rcaTemporalText(step.temporal)}`
   })
   const locators = h.supporting.map(ref => ref.locator).filter(Boolean)
   return {

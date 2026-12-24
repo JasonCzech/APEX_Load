@@ -51,6 +51,8 @@ import {
   rcaScopeText,
   sameRcaWindow,
   type RcaWindow,
+  rcaRelationText,
+  rcaTemporalText,
 } from './rcaModel'
 import { useRcaPhases } from './useRcaPhases'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
@@ -102,12 +104,6 @@ export interface RcaHypothesisActions {
 }
 
 const RcaMappings = lazy(() => import('./RcaMappings'))
-
-const RELATION_LABELS: Record<string, string> = {
-  precedes: 'began before',
-  unordered: 'began at about the same time as',
-  load_coincident: 'began with a load step, as did',
-}
 
 function Badge({ tone, children }: { tone: string; children: React.ReactNode }) {
   return <span className={`rca-badge rca-badge-${tone}`}>{children}</span>
@@ -168,20 +164,21 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
   const title = rcaSignatureLabel(hypothesis.signature)
   // One line per cause and relation: a cause that preceded several changes
   // (or the same series' changes at different onsets) is read once.
-  const chainGroups = new Map<string, { cause: string; relation: string; effects: string[] }>()
+  const chainGroups = new Map<string, { cause: string; relation: string; detail: string; effects: string[] }>()
   for (const step of hypothesis.chain) {
     const cause = anomaly(step.from)
     const causeText = `${label(step.from)}${cause ? ` (${formatRcaEffect(cause)})` : ''}`
-    const relation = RELATION_LABELS[step.relation] || step.relation.replace(/_/g, ' ')
-    const key = `${causeText}\u0000${relation}`
-    const group = chainGroups.get(key) || { cause: causeText, relation, effects: [] }
+    const relation = rcaRelationText(step.relation)
+    const detail = rcaTemporalText(step.temporal)
+    const key = `${causeText}\u0000${relation}\u0000${detail}`
+    const group = chainGroups.get(key) || { cause: causeText, relation, detail, effects: [] }
     group.effects.push(label(step.to))
     chainGroups.set(key, group)
   }
   const path = rcaHypothesisPath(assessment, hypothesis)
   const events = hypothesis.supporting.filter(ref => ref.title)
   const chain = [
-    ...[...chainGroups].map(([key, g]) => ({ key, text: `${g.cause} ${g.relation} ${rcaCollapseLabels(g.effects).join(', ')}` })),
+    ...[...chainGroups].map(([key, g]) => ({ key, text: `${g.cause} ${g.relation} ${rcaCollapseLabels(g.effects).join(', ')}${g.detail}` })),
     ...rcaStateLines(hypothesis, assessment).map(text => ({ key: text, text })),
   ]
   return (
