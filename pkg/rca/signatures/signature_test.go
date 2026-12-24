@@ -58,7 +58,7 @@ func TestJudgeBend(t *testing.T) {
 		"unconnected and unmoved":  {Levels{Unsettled: []string{"no resource connected"}}, true, MissingEvidence},
 		"nothing that can run out": {Levels{}, false, MissingEvidence},
 	} {
-		r := CapacityLimit.JudgeBend(tc.levels, tc.measured)
+		r := CapacityLimit.JudgeBend(DefaultWeights, tc.levels, tc.measured)
 		if r.Verdict != tc.want || (r.Score > 0) != (tc.want == Supported) || (r.Score < 0) != (tc.want == Contradicted) || (len(r.Missing) > 0) == tc.measured {
 			t.Errorf("%s: %+v", name, r)
 		}
@@ -245,7 +245,7 @@ func TestDeviceAppCrashSignatureFires(t *testing.T) {
 }
 
 func TestUnorderedWeightGrowsWithEachSignOfComingFirst(t *testing.T) {
-	first := Weight(Observation{PeakZ: 10, Connected: true, Order: Precedes})
+	first := DefaultWeights.Of(Observation{PeakZ: 10, Connected: true, Order: Precedes})
 	for _, tc := range []struct {
 		o    Observation
 		want float64
@@ -258,7 +258,7 @@ func TestUnorderedWeightGrowsWithEachSignOfComingFirst(t *testing.T) {
 	} {
 		o := tc.o
 		o.PeakZ, o.Connected, o.Order = 10, true, Unordered
-		if got := Weight(o) / first; math.Abs(got-tc.want) > 1e-9 {
+		if got := DefaultWeights.Of(o) / first; math.Abs(got-tc.want) > 1e-9 {
 			t.Errorf("%+v: %v, want %v", tc.o, got, tc.want)
 		}
 		if o.First() != tc.o.Lagged {

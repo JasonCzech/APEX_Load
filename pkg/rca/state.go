@@ -109,8 +109,8 @@ type runStates struct {
 
 // judgeStates judges the level of every series that may be a cause and whose
 // kind has a limit, at each load. It is linear in the points.
-func judgeStates(series []Series, levels []LoadLevel) map[string]heldLevels {
-	groups := levelGroups(levels, DefaultDetectParams.LevelTolerance)
+func judgeStates(series []Series, levels []LoadLevel, params DetectParams) map[string]heldLevels {
+	groups := levelGroups(levels, params.LevelTolerance)
 	limitSeries := map[[2]string][]Series{}
 	for _, s := range series {
 		if s.Measured != nil && s.Semantics.Metric != "" && s.Observation != ObservationCumulative {
@@ -453,7 +453,7 @@ type steadySymptom struct {
 // depended on the load held at the loads past its limit or, where the series
 // does not tell those, nearer its worst than its best; throughput that was too
 // low held where more load gave no more of it (heldBack).
-func (s StateSymptom) steady(series map[string]Series, levels []LoadLevel, groups [][]int) (steadySymptom, bool) {
+func (s StateSymptom) steady(series map[string]Series, levels []LoadLevel, groups [][]int, params DetectParams) (steadySymptom, bool) {
 	of, ok := series[s.Target.SeriesID]
 	if !ok || len(levels) == 0 {
 		return steadySymptom{}, false
@@ -480,21 +480,21 @@ func (s StateSymptom) steady(series map[string]Series, levels []LoadLevel, group
 		for _, measured := range s.Target.measuredBy() {
 			of := series[measured.ID]
 			if limitedByLoad(of, measured.Worsens) {
-				at, better := heldBack(of, levels, groups)
+				at, better := heldBack(of, levels, groups, params)
 				if len(at) == 0 {
 					continue
 				}
 				out.at, out.better = at, better
 				break
 			}
-			usual := usualByLoad(of, levels, groups)
+			usual := usualByLoad(of, levels, groups, params)
 			if past := s.Target.past(of, usual); len(past) > 0 {
 				for g := range usual {
 					out.at[g], out.better[g] = past[g], !past[g]
 				}
 				break
 			}
-			if !apartByLoad(of, measured.Worsens, usual) {
+			if !apartByLoad(of, measured.Worsens, usual, params) {
 				continue
 			}
 			lowest, highest := spread(usual)

@@ -95,7 +95,7 @@ func TestTargetBounds(t *testing.T) {
 	judged := JudgedSeries{}
 	judged.mark(ScopeTime, "transaction/b/p95_ms")
 	judged.cut = map[string][]timeSpan{}
-	states, limitations := linkTargets(anomalies, targets, judged, nil, nil)
+	states, limitations := linkTargets(anomalies, targets, judged, nil, nil, DefaultDetectParams)
 	if len(anomalies[0].Targets) != MaxAnomalyTargets || anomalies[0].Targets[9].ID != "a149" || len(states) != MaxStateSymptoms || states[0].Target.ID != "b140" || states[0].State != StateNoOnset || states[10].Target.Status != TargetWarning {
 		t.Fatalf("%+v %+v", anomalies, states[:2])
 	}
@@ -104,7 +104,7 @@ func TestTargetBounds(t *testing.T) {
 	}
 	// Detection dropped a change of the series: it may have been the breach.
 	judged.cut["transaction/b/p95_ms"] = []timeSpan{{}}
-	if states, _ = linkTargets(nil, targets[1:2], judged, nil, nil); states[0].State != StateNotJudged {
+	if states, _ = linkTargets(nil, targets[1:2], judged, nil, nil, DefaultDetectParams); states[0].State != StateNotJudged {
 		t.Errorf("%+v", states)
 	}
 	if kept := KeepTargets(anomalies, 1); len(kept[0].Targets) != 1 || len(anomalies[0].Targets) != MaxAnomalyTargets {
@@ -190,7 +190,7 @@ func TestTargetsBreachedByTheLoad(t *testing.T) {
 	}
 	// A change of any of its series that is for the worse breaches it.
 	anomalies := []Anomaly{{ID: "e", Series: "errors", Direction: DirectionIncrease}, {ID: "t", Series: "rate", Direction: DirectionIncrease}}
-	if states, _ := linkTargets(anomalies, []Target{target("tps", "rate", "gte", TargetSeries{"errors", DirectionIncrease})}, JudgedSeries{}, nil, nil); len(states) > 0 || len(anomalies[0].Targets) != 1 || len(anomalies[1].Targets) != 0 {
+	if states, _ := linkTargets(anomalies, []Target{target("tps", "rate", "gte", TargetSeries{"errors", DirectionIncrease})}, JudgedSeries{}, nil, nil, DefaultDetectParams); len(states) > 0 || len(anomalies[0].Targets) != 1 || len(anomalies[1].Targets) != 0 {
 		t.Errorf("%+v %+v", states, anomalies)
 	}
 }

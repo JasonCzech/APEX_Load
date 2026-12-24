@@ -72,17 +72,10 @@ type Levels struct {
 	Clear, Unsettled []string
 }
 
-// Weights of a state. It explains a symptom that was there throughout. Beside
-// a change that explains one that began it only adds to it: what was the same
-// before cannot explain a change by itself.
-const (
-	weightState       = 0.6
-	weightStateBeside = 0.3
-)
-
-func (s State) contribution(weight float64) contribution {
+// contributionOfState is what a state adds, weight before its connection counts.
+func (w Weights) contributionOfState(s State, weight float64) contribution {
 	if !s.Connected {
-		weight *= weightUnconnected
+		weight *= w.Unconnected
 	}
 	entity := s.Entity
 	if entity == "" {
@@ -107,7 +100,7 @@ func (s Signature) heldKinds() []string {
 // from the levels of what it is evidenced by: supported when one stayed at its
 // limit, contradicted when all had room. A signature none of whose evidence has
 // a limit is not applicable: only another run could show it.
-func (s Signature) JudgeState(symptom string, levels map[string]Levels) Result {
+func (s Signature) JudgeState(w Weights, symptom string, levels map[string]Levels) Result {
 	r := Result{Signature: s.Name}
 	kinds := s.heldKinds()
 	if len(kinds) == 0 || len(s.Symptoms) > 0 && !slices.Contains(s.Symptoms, symptom) {
@@ -116,7 +109,7 @@ func (s Signature) JudgeState(symptom string, levels map[string]Levels) Result {
 	}
 	var support []contribution
 	var clear, unsettled []string
-	penalty, measured := penaltyFlatLoose, false
+	penalty, measured := w.PenaltyFlatLoose, false
 	for _, kind := range kinds {
 		l, ok := levels[kind]
 		if !ok {
@@ -126,10 +119,10 @@ func (s Signature) JudgeState(symptom string, levels map[string]Levels) Result {
 		measured = true
 		for _, state := range l.Saturated {
 			r.States = append(r.States, state)
-			support = append(support, state.contribution(weightState))
+			support = append(support, w.contributionOfState(state, w.State))
 		}
 		if l.Connected {
-			penalty = penaltyFlat
+			penalty = w.PenaltyFlat
 		}
 		clear, unsettled = append(clear, l.Clear...), append(unsettled, l.Unsettled...)
 	}
@@ -138,7 +131,7 @@ func (s Signature) JudgeState(symptom string, levels map[string]Levels) Result {
 		r.Verdict = MissingEvidence
 		return r
 	case len(r.States) > 0:
-		r.Verdict, r.Score = Supported, grouped(support)
+		r.Verdict, r.Score = Supported, w.grouped(support)
 	case len(unsettled) > 0:
 		r.Verdict, r.Reasons = MissingEvidence, uniqueSorted(unsettled)
 	default:
@@ -150,11 +143,11 @@ func (s Signature) JudgeState(symptom string, levels map[string]Levels) Result {
 
 // addStates strengthens a signature a change supports by what else stayed at
 // its limit meanwhile, apart from what changed.
-func (s Signature) addStates(states []State, r *Result) {
+func (s Signature) addStates(w Weights, states []State, r *Result) {
 	kinds := s.heldKinds()
 	var beside []contribution
 	for _, state := range states {
-		c := state.contribution(weightStateBeside)
+		c := w.contributionOfState(state, w.StateBeside)
 		if !slices.Contains(kinds, state.Kind) || slices.ContainsFunc(r.Supporting, func(o Observation) bool {
 			changed := contributionOf(o, 0)
 			return changed.kind == c.kind && (changed.entity == c.entity || o.Series == state.Series)
@@ -164,7 +157,7 @@ func (s Signature) addStates(states []State, r *Result) {
 		r.States = append(r.States, state)
 		beside = append(beside, c)
 	}
-	r.Score += grouped(beside)
+	r.Score += w.grouped(beside)
 }
 
 // Excess is how far a use, as a part of its limit, is past where a kind has

@@ -40,6 +40,11 @@ const LimitationAssessmentTrimmed = "assessment_trimmed"
 // versions and a fingerprint of every value that shapes an assessment.
 const EngineVersionBase = "apexload.rca.engine.v14"
 
+// ArchiveAdapterVersion names how pkg/api reads an archive into the engine's
+// inputs (rcaArchiveAdapterVersion there says what each version reads). The
+// controller appends it to EngineVersion in what it stores.
+const ArchiveAdapterVersion = "archive.16"
+
 // EngineVersion identifies everything that decides an assessment from frozen
 // inputs: what decides its scores, and the confidence model when there is one.
 func EngineVersion() string {
@@ -57,7 +62,10 @@ func EngineVersion() string {
 // changes it, so identical requests are not answered with an analysis
 // computed under different behaviour; a change to a stage's logic bumps
 // EngineVersionBase.
-func ScoringFingerprint() string {
+func ScoringFingerprint() string { return DefaultParams.ScoringFingerprint() }
+
+// ScoringFingerprint is that of an analysis with these parameters.
+func (p Params) ScoringFingerprint() string {
 	body, _ := json.Marshal(struct {
 		Budget     Budget
 		Detect     DetectParams
@@ -81,12 +89,12 @@ func ScoringFingerprint() string {
 		Browser    BrowserBaselineParams
 		Metrics    string
 	}{
-		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
-		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
+		DefaultBudget, p.Detect, p.Validity,
+		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
 			eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
-			GeneratorMetrics, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare},
+			generatorMetrics(p.Validity), GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
-		[]any{KneeSlopeRatio, MinKneeLevels, KneeMinImprovement, KneeLevelError, KneeMinRise, KneeStrongLevels, MaxLoadResponses, MaxCapacityResources, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
+		[]any{p.KneeSlopeRatio, MinKneeLevels, KneeMinImprovement, KneeLevelError, KneeMinRise, KneeStrongLevels, MaxLoadResponses, MaxCapacityResources, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities, MaxCoverageGuidance, MaxCoverageSuggestions},
 		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, RowWindowMinShare, RatePoolRequests, RatePoolBaselineShare, MaxRowSeriesPoints, MaxRowDetailPoints, RowWindowRoom, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
@@ -100,13 +108,13 @@ func ScoringFingerprint() string {
 		[]any{LagMinPairs, LagMinCorrelation, LagMinSigmas, LagPeakWidth, LagMinSideShare, LagStretches, MaxLevelShifts, LagMaxShifts, LagMinCoverage, CoRecoveryBuckets, MaxTemporalCauses, MaxTemporalPairs},
 		[]any{AttributionTailShare, AttributionMinTail, AttributionMinErrors, MaxAttributions, MaxAttributionComponents, MaxAttributedTransactions, MaxAttributedCalls},
 		[]any{MaxChainHops, SecondaryFactor, ClusterOverlap, MaxChainEvidence, MaxChainComparisons, MaxUnexplainedSymptoms},
-		[]any{minChance, spreadFreedom, tailSuspect, maxCurveWeight, nullTableDigest()},
+		[]any{minChance, spreadFreedom, tailSuspect, maxCurveWeight, p.nullTableDigest()},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
 	})
 	sum := sha256.Sum256(body)
 	return EngineVersionBase + "+" + ValidityRulesVersion + "+" + DetectParamsVersion + "+" + BrowserBaselineVersion + "+" + GraphSchemaVersion + "+" + signatures.Version +
-		"+" + hex.EncodeToString(sum[:6]) + "." + signatures.Fingerprint()
+		"+" + hex.EncodeToString(sum[:6]) + "." + p.Signatures.Fingerprint()
 }
 
 // Coverage statuses.
@@ -454,10 +462,15 @@ type AnalysisInput struct {
 // what changed since the baseline where nothing else explains a difference. Each stage starts only within the wall-time and heap
 // budget; a skipped stage is listed.
 func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
-	return analyze(input, budgeter, embeddedConfidence())
+	return AnalyzeWith(input, DefaultParams, budgeter)
 }
 
-func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceModel) Assessment {
+// AnalyzeWith is Analyze with other parameters, for calibration to compare.
+func AnalyzeWith(input AnalysisInput, params Params, budgeter *Budgeter) Assessment {
+	return analyze(input, params, budgeter, embeddedConfidence())
+}
+
+func analyze(input AnalysisInput, params Params, budgeter *Budgeter, confidence *ConfidenceModel) Assessment {
 	if budgeter == nil {
 		budgeter = NewBudgeter(DefaultBudget, nil, nil)
 	}
@@ -473,24 +486,25 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 		out.Acceptance.Details = []string{}
 	}
 	if budgeter.Exhausted() {
-		out.Validity = Validity{RulesVersion: ValidityRulesVersion, Rules: DefaultValidityRules, Verdict: ValidityUnknown, Reasons: []string{}, Windows: []ValidityWindow{}, Anomalies: []ValidityAnomaly{}, Limitations: []string{LimitationBudgetTruncated}}
+		out.Validity = Validity{RulesVersion: ValidityRulesVersion, Rules: params.Validity, Verdict: ValidityUnknown, Reasons: []string{}, Windows: []ValidityWindow{}, Anomalies: []ValidityAnomaly{}, Limitations: []string{LimitationBudgetTruncated}}
 	} else {
-		out.Validity = AssessValidity(input.Validity, DefaultValidityRules)
+		out.Validity = AssessValidity(input.Validity, params.Validity)
 	}
 	var changes map[string]*stepChange
 	var chance []Anomaly
 	if budgeter.Exhausted() {
-		out.Detection = Detection{Status: DetectionSkipped, ParamsVersion: DetectParamsVersion, Params: DefaultDetectParams, Levels: []LoadLevel{}, Spikes: []Spike{}, JudgedSeriesSeconds: []JudgedSeconds{}}
+		out.Detection = Detection{Status: DetectionSkipped, ParamsVersion: DetectParamsVersion, Params: params.Detect, Levels: []LoadLevel{}, Spikes: []Spike{}, JudgedSeriesSeconds: []JudgedSeconds{}}
 		out.Limitations = append(out.Limitations, input.Detection.Limitations...)
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "detection: the analysis budget ran out first"})
 	} else {
 		var limitations []Limitation
 		if input.BrowserSymptoms {
-			input.Detection.Series, limitations = browserSymptoms(input.Detection, DefaultDetectParams)
+			input.Detection.Series, limitations = browserSymptoms(input.Detection, params.Detect)
 			out.Limitations = append(out.Limitations, limitations...)
 		}
 		input.Detection.percentiles, input.Detection.baselinePercentiles, input.Detection.targets = input.Percentiles, input.BaselinePercentiles, input.Targets
-		out.Anomalies, out.Detection, limitations = Detect(input.Detection, DefaultDetectParams, budgeter)
+		input.Detection.lead, input.Detection.null = params.LeadMargin, params.nullTable()
+		out.Anomalies, out.Detection, limitations = Detect(input.Detection, params.Detect, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 		// No later stage reads what chance explains.
 		out.Anomalies, chance = splitChance(out.Anomalies)
@@ -498,12 +512,12 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 		changes, limitations = contribute(out.Anomalies, out.Detection.references, input.Steps, input.BaselineSteps, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 		// Which phases and calls the added time was spent in.
-		out.Attributions, limitations = attribute(out.Anomalies, out.Detection.references, input.Instances, input.BaselineInstances, budgeter)
+		out.Attributions, limitations = attribute(out.Anomalies, out.Detection.references, input.Instances, input.BaselineInstances, params.LeadMargin, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 		// What kind of failures rose, and whether successes slowed too.
 		out.Limitations = append(out.Limitations, describeErrors(out.Anomalies, out.Detection.references, input.Errors, input.BaselineErrors, budgeter)...)
 		// Whether everyone slowed, or only the slowest.
-		out.Limitations = append(out.Limitations, describeShapes(out.Anomalies, out.Detection.references, input.Percentiles, input.BaselinePercentiles, DefaultDetectParams, budgeter)...)
+		out.Limitations = append(out.Limitations, describeShapes(out.Anomalies, out.Detection.references, input.Percentiles, input.BaselinePercentiles, params.Detect, budgeter)...)
 		// Browser document cohorts against the baseline run's: advisory,
 		// apart from onsets and hypotheses.
 		out.BrowserBaseline = DetectBrowserBaseline(input.Detection, BrowserBaselineParamsFor(input.Detection.BrowserPolicy))
@@ -515,8 +529,8 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 	} else {
 		var limitations []Limitation
 		var bends []Anomaly
-		states.series = judgeStates(input.Detection.Series, out.Detection.Levels)
-		states.load, bends, limitations = respond(input.Detection.Series, out.Detection.Levels, states.series, &out.Detection.Judged, DefaultDetectParams, budgeter)
+		states.series = judgeStates(input.Detection.Series, out.Detection.Levels, params.Detect)
+		states.load, bends, limitations = respond(input.Detection.Series, out.Detection.Levels, states.series, &out.Detection.Judged, params, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 		if len(bends) > 0 {
 			out.Anomalies = append(out.Anomalies, bends...)
@@ -526,7 +540,7 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 	// Which limits each change breached, and which were breached without one.
 	{
 		var limitations []Limitation
-		out.StateSymptoms, limitations = linkTargets(out.Anomalies, input.Targets, out.Detection.Judged, input.Detection.Series, input.Detection.Levels)
+		out.StateSymptoms, limitations = linkTargets(out.Anomalies, input.Targets, out.Detection.Judged, input.Detection.Series, input.Detection.Levels, params.Detect)
 		out.Limitations = append(out.Limitations, limitations...)
 	}
 	if budgeter.Exhausted() {
@@ -539,7 +553,7 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 		out.Limitations = append(out.Limitations, limitations...)
 	}
 	states.symptoms, states.attributions = out.StateSymptoms, attributionsBySymptom(out.Attributions)
-	states.confidence = confidence.inEffect()
+	states.confidence = confidence.inEffect(params)
 	out.ConfidenceModel = states.confidence
 	hypothesized := false
 	switch {
@@ -552,8 +566,8 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 	default:
 		hypothesized = true
 		var limitations []Limitation
-		states.temporal = newTemporalJudge(out.Anomalies, input.Detection.Series, out.Detection.Levels, budgeter)
-		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases, changes, &out.Validity, states)
+		states.temporal = newTemporalJudge(out.Anomalies, input.Detection.Series, out.Detection.Levels, params.LeadMargin, budgeter)
+		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, params, input.Phases, changes, &out.Validity, states)
 		out.Limitations = append(out.Limitations, limitations...)
 		if len(out.Verdicts) > 0 {
 			if limitation, ok := unknownLimits(states.series); ok {
@@ -575,7 +589,7 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 	// decision: what else the budget allows comes first.
 	if out.Detection.Status != DetectionUnavailable && out.Detection.Status != DetectionSkipped {
 		var limitations []Limitation
-		out.MappingOpportunities, limitations = mappingImpact(&out, input, changes, states, budgeter)
+		out.MappingOpportunities, limitations = mappingImpact(&out, input, params, changes, states, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 	}
 	// What else changed is asked only once nothing in the run explains it.
@@ -585,7 +599,7 @@ func analyze(input AnalysisInput, budgeter *Budgeter, confidence *ConfidenceMode
 			out.introduce(input.Detection.Series)
 		}
 	}
-	if limitation, unmeasured := confidence.unmeasuredConfidence(out.Hypotheses); unmeasured {
+	if limitation, unmeasured := confidence.unmeasuredConfidence(params, out.Hypotheses); unmeasured {
 		out.Limitations = append(out.Limitations, limitation)
 	}
 	if hypothesized {

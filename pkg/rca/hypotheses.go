@@ -503,7 +503,9 @@ func Hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 // where each symptom transaction's extra time went corroborates or weakens
 // the signatures its other evidence judges, and is cited with them.
 func HypothesizeWithPhases(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution) ([]Hypothesis, string, []Limitation) {
-	hypotheses, _, outcome, limitations := hypothesize(anomalies, series, judged, graph, levels, params, attributions, nil, nil, runStates{})
+	tuned := DefaultParams
+	tuned.Detect = params
+	hypotheses, _, outcome, limitations := hypothesize(anomalies, series, judged, graph, levels, tuned, attributions, nil, nil, runStates{})
 	return hypotheses, outcome, limitations
 }
 
@@ -512,7 +514,8 @@ func HypothesizeWithPhases(anomalies []Anomaly, series []Series, judged JudgedSe
 // and validity whether the load generators could carry the run, nil when it
 // was not judged. states are how near their limits the run's resources stayed,
 // its breaches without an onset, and what orders causes whose onsets do not.
-func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution, changes map[string]*stepChange, validity *Validity, states runStates) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
+func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, tuned Params, attributions []PhaseAttribution, changes map[string]*stepChange, validity *Validity, states runStates) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
+	params := tuned.Detect
 	shifts, shiftRefs := phaseShifts(attributions)
 	streamed := streamedTransactions(series)
 	var transfer []string
@@ -522,7 +525,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		byID[s.ID] = s
 	}
 	if states.temporal == nil {
-		states.temporal = newTemporalJudge(anomalies, series, levels, nil)
+		states.temporal = newTemporalJudge(anomalies, series, levels, tuned.LeadMargin, nil)
 	}
 	uncompared, unfinished := 0, false
 	walker := newGraphWalker(graph)
@@ -581,6 +584,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		ctx := signatures.Context{
 			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle)},
 			Available: map[string]signatures.Availability{},
+			Weights:   &tuned.Signatures,
 		}
 		if kind == signatures.KindErrors {
 			ctx.ErrorClass = dominantErrorClass(symptom.Errors)
@@ -596,7 +600,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			ref := shiftRefs[node]
 			phaseRef = &ref
 		}
-		windowStart := symptom.Onset.Add(-LeadMargin)
+		windowStart := symptom.Onset.Add(-tuned.LeadMargin)
 		loadGroup := levelGroupAt(levels, groups, symptom.Onset)
 		symptomGroup := groupAt(levels, groups, symptom.Onset)
 		held := map[string]*kindLevels{}
@@ -754,13 +758,13 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				fits[a.ID] = fit
 			}
-			if note := queueFull(a, symptom, s, evidence); note != "" && observed(a, s) == DirectionIncrease {
+			if note := queueFull(a, symptom, s, evidence, params.ConfirmBuckets); note != "" && observed(a, s) == DirectionIncrease {
 				fit := fits[a.ID]
 				fit.note = note
 				fits[a.ID] = fit
 			}
 			if evidence == signatures.KindThreads && observed(a, s) == DirectionIncrease {
-				fit := threadFit(a, symptom, s)
+				fit := threadFit(a, symptom, s, params.ConfirmBuckets)
 				if fit.slight {
 					available := ctx.Available[evidence]
 					available.Slight = append(available.Slight, fit.reason)
@@ -770,12 +774,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				fits[a.ID] = fit
 			}
 			if observed(a, s) == DirectionIncrease {
-				if ceiling, reason := saturationFit(a, symptom, s, evidence); ceiling != "" {
+				if ceiling, reason := saturationFit(a, symptom, s, evidence, params.ConfirmBuckets); ceiling != "" {
 					fits[a.ID] = fits[a.ID].capped(ceiling, reason)
 				}
 			}
 			if pressure {
-				fit, dated, early := generatorFit(a, symptom, s, kind, walker.generators, windowStart)
+				fit, dated, early := generatorFit(a, symptom, s, kind, walker.generators, windowStart, tuned)
 				if fit.slight {
 					if available := ctx.Available[evidence]; len(available.Slight) < maxSlightGenerators {
 						available.Slight = append(available.Slight, fit.reason)
@@ -848,8 +852,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		became := map[string]string{}
 		for _, sig := range all {
 			if r := results[sig.Name]; r.Verdict == signatures.Supported {
-				h := buildHypothesis(sig, r, symptom, causes, causeNodes, results, supported, phaseRef, fits, temporal, walk, ctx.Available)
-				if best := strongestConnected(r.Supporting); best != nil {
+				h := buildHypothesis(sig, r, symptom, causes, causeNodes, results, supported, phaseRef, fits, temporal, walk, ctx.Available, tuned.Signatures)
+				if best := strongestConnected(r.Supporting, tuned.Signatures); best != nil {
 					h.Path = walk.path(causeNodes[best.AnomalyID])
 				}
 				if sig.Name == signatures.ProviderEvent.Name && len(corroborated.absorbed) > 0 {
@@ -893,7 +897,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			walks[symptom.Series] = walk
 		}
 		found, said := states.load.near(symptom, byID, walker, walk, named)
-		r := signatures.CapacityLimit.JudgeBend(said, len(states.load.resources) > 0)
+		r := signatures.CapacityLimit.JudgeBend(tuned.Signatures, said, len(states.load.resources) > 0)
 		if r.Verdict != signatures.MissingEvidence {
 			measured++
 		}
@@ -913,7 +917,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	}
 	breached := breachedSymptoms(anomalies)
 	for _, s := range states.symptoms {
-		symptom, ok := s.steady(byID, levels, groups)
+		symptom, ok := s.steady(byID, levels, groups, params)
 		if !ok {
 			continue
 		}
@@ -956,7 +960,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		results := make(map[string]signatures.Result, len(all))
 		var supported []string
 		for _, sig := range all {
-			r := sig.JudgeState(symptom.kind, said)
+			r := sig.JudgeState(tuned.Signatures, symptom.kind, said)
 			results[sig.Name] = r
 			if r.Verdict == signatures.Supported || r.Verdict == signatures.Contradicted {
 				measured++
@@ -1013,7 +1017,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		return a.ID < b.ID
 	})
 	// Which of them are one, and which follow from another.
-	linker := newChainLinker(anomalies, byID, graph, states)
+	linker := newChainLinker(anomalies, byID, graph, states, tuned.LeadMargin)
 	hypotheses, taken := linker.cluster(hypotheses)
 	linker.link(hypotheses[:min(len(hypotheses), MaxHypotheses)])
 	limitations = append(limitations, linker.limitations()...)
@@ -1092,7 +1096,7 @@ func (h *Hypothesis) compete(sig signatures.Signature, results map[string]signat
 // hypothesis: its chain of onsets, the evidence for and against it, the
 // hypotheses competing with it and how confident the evidence allows it to
 // be.
-func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anomaly, causes map[string]Anomaly, causeNodes map[string][]string, results map[string]signatures.Result, supported []string, phaseRef *EvidenceRef, fits map[string]dependencyFit, temporal map[string]*Temporal, walk symptomWalk, available map[string]signatures.Availability) Hypothesis {
+func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anomaly, causes map[string]Anomaly, causeNodes map[string][]string, results map[string]signatures.Result, supported []string, phaseRef *EvidenceRef, fits map[string]dependencyFit, temporal map[string]*Temporal, walk symptomWalk, available map[string]signatures.Availability, weights signatures.Weights) Hypothesis {
 	h := newHypothesis(sig, r, symptom.ID)
 	for _, state := range r.States {
 		h.States = append(h.States, state.ID)
@@ -1134,8 +1138,8 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		if fit.ceiling != "" && fit.ceiling != ConfidenceHigh {
 			continue
 		}
-		if o.Connected && o.First() && (qualifying == nil || signatures.Weight(o) > signatures.Weight(*qualifying) ||
-			signatures.Weight(o) == signatures.Weight(*qualifying) && o.Series < qualifying.Series) {
+		if o.Connected && o.First() && (qualifying == nil || weights.Of(o) > weights.Of(*qualifying) ||
+			weights.Of(o) == weights.Of(*qualifying) && o.Series < qualifying.Series) {
 			qualifying = &o
 		}
 	}
@@ -1245,11 +1249,11 @@ func citeNewConnections(h *Hypothesis, supporting []signatures.Observation, bySe
 
 // strongestConnected is the heaviest supporting observation the graph
 // connects to the symptom, or nil.
-func strongestConnected(supporting []signatures.Observation) *signatures.Observation {
+func strongestConnected(supporting []signatures.Observation, weights signatures.Weights) *signatures.Observation {
 	var best *signatures.Observation
 	for i := range supporting {
 		o := &supporting[i]
-		if o.Connected && (best == nil || signatures.Weight(*o) > signatures.Weight(*best) || signatures.Weight(*o) == signatures.Weight(*best) && o.Series < best.Series) {
+		if o.Connected && (best == nil || weights.Of(*o) > weights.Of(*best) || weights.Of(*o) == weights.Of(*best) && o.Series < best.Series) {
 			best = o
 		}
 	}

@@ -24,11 +24,7 @@ var LoadGenerator = Signature{
 		}
 		r.Reasons = append(r.Reasons, "the generators were within their limits during the run's "+strings.Join(anomaly.Names, " and "))
 		if len(r.Supporting) > 0 {
-			r.Score -= penaltyHealthyGenerators
+			r.Score -= ctx.weights().PenaltyHealthyGenerators
 		}
 	},
 }
-
-// penaltyHealthyGenerators weakens load_generator when validity found the
-// run's slowdown, or its missed arrivals, while the generators were healthy.
-const penaltyHealthyGenerators = 0.5

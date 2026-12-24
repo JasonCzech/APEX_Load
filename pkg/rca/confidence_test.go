@@ -119,12 +119,12 @@ func TestAnalyzeWithAConfidenceModel(t *testing.T) {
 		model *ConfidenceModel
 		code  string
 	}{{"none", nil, LimitationConfidenceUncalibrated}, {"stale", stale, LimitationConfidenceModelStale}} {
-		a := analyze(r.input(), nil, tc.model)
+		a := analyze(r.input(), DefaultParams, nil, tc.model)
 		if !slices.Equal(words(a), words(rules)) || a.ConfidenceModel != nil || a.Hypotheses[0].Probability != nil || !hasLimitation(a.Limitations, tc.code) {
 			t.Errorf("%s: %v %+v", tc.name, words(a), a.Limitations)
 		}
 	}
-	a := analyze(r.input(), nil, strict)
+	a := analyze(r.input(), DefaultParams, nil, strict)
 	if a.ConfidenceModel != strict || len(a.Hypotheses) != len(rules.Hypotheses) || hasLimitation(a.Limitations, LimitationConfidenceUncalibrated) || hasLimitation(a.Limitations, LimitationConfidenceModelStale) || hasLimitation(a.Limitations, LimitationValidityCapsConfidence) {
 		t.Fatalf("%v %+v", words(a), a.Limitations)
 	}
@@ -134,7 +134,7 @@ func TestAnalyzeWithAConfidenceModel(t *testing.T) {
 		}
 	}
 	// A word that claims nothing needs no caveat.
-	if _, said := (*ConfidenceModel)(nil).unmeasuredConfidence(a.Hypotheses); said {
+	if _, said := (*ConfidenceModel)(nil).unmeasuredConfidence(DefaultParams, a.Hypotheses); said {
 		t.Fatal("low confidence was said to be uncalibrated")
 	}
 }

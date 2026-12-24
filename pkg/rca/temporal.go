@@ -89,6 +89,8 @@ func (t *Temporal) lagText() string {
 // temporalJudge compares causes with symptoms over the run, each pair once
 // however many graphs the hypotheses are judged on.
 type temporalJudge struct {
+	// lead is Params.LeadMargin.
+	lead     time.Duration
 	levels   []LoadLevel
 	budgeter *Budgeter
 	series   map[string]Series
@@ -105,12 +107,12 @@ type temporalPair struct {
 	onset, end     int64
 }
 
-func newTemporalJudge(anomalies []Anomaly, all []Series, levels []LoadLevel, budgeter *Budgeter) *temporalJudge {
+func newTemporalJudge(anomalies []Anomaly, all []Series, levels []LoadLevel, lead time.Duration, budgeter *Budgeter) *temporalJudge {
 	series := make(map[string]Series, len(all))
 	for _, s := range all {
 		series[s.ID] = s
 	}
-	j := &temporalJudge{levels: levels, budgeter: budgeter, series: series, bounded: map[string]Series{}, allowed: map[string]int{}, judged: map[temporalPair]*Temporal{}}
+	j := &temporalJudge{lead: lead, levels: levels, budgeter: budgeter, series: series, bounded: map[string]Series{}, allowed: map[string]int{}, judged: map[temporalPair]*Temporal{}}
 	var symptoms, causes []Anomaly
 	for _, a := range anomalies {
 		if s := series[a.Series]; a.Scope == ScopeLevel {
@@ -194,7 +196,7 @@ func (j *temporalJudge) compare(cause, symptom Anomaly, track **lagTrack) (*Temp
 	if *track == nil {
 		*track = j.track(symptom)
 	}
-	found := compareOverTime(cause, symptom, j.track(cause), *track)
+	found := compareOverTime(cause, symptom, j.track(cause), *track, j.lead)
 	j.judged[key] = found
 	return found, true
 }
@@ -384,12 +386,12 @@ func (p lagPairs) independent() float64 {
 
 // compareOverTime says what a cause and a symptom show of their order over the
 // run, nil when that is nothing.
-func compareOverTime(cause, symptom Anomaly, of, on *lagTrack) *Temporal {
+func compareOverTime(cause, symptom Anomaly, of, on *lagTrack, lead time.Duration) *Temporal {
 	sign := 1.0
 	if cause.Direction != symptom.Direction {
 		sign = -1
 	}
-	out := Temporal{OrderBasis: OrderUnknown, CoRecovered: coRecovered(cause, symptom, max(of.width, on.width), of.clock+on.clock)}
+	out := Temporal{OrderBasis: OrderUnknown, CoRecovered: coRecovered(cause, symptom, max(of.width, on.width), of.clock+on.clock, lead)}
 	// The wider buckets stay as they are and the finer series is measured over
 	// their width, shifted by its own bucket: that tells lags well below the
 	// wide one apart. toLag turns a shift of the finer into the symptom's lag.
@@ -398,7 +400,7 @@ func compareOverTime(cause, symptom Anomaly, of, on *lagTrack) *Temporal {
 		coarse, fine, toLag = on, of, -1.0
 	}
 	var shift time.Duration
-	if lag, at, firm := measureLag(coarse, fine, sign, toLag); lag != nil {
+	if lag, at, firm := measureLag(coarse, fine, sign, toLag, lead); lag != nil {
 		out.Lag = lag
 		// A snapshot's value, a rate over a window above all, describes the
 		// time before it.
@@ -422,15 +424,15 @@ func compareOverTime(cause, symptom Anomaly, of, on *lagTrack) *Temporal {
 // the best ends was not seen. What the two do again after every step of the load
 // (stepResponse) is the load's doing and is taken off. firm says the lag holds
 // for the whole of what they share, not only part of it (holdsThroughout).
-func measureLag(coarse, fine *lagTrack, sign, toLag float64) (lag *TemporalLag, shift time.Duration, firm bool) {
+func measureLag(coarse, fine *lagTrack, sign, toLag float64, lead time.Duration) (lag *TemporalLag, shift time.Duration, firm bool) {
 	if fine.width <= 0 {
 		return nil, 0, false
 	}
 	step := fine.width
-	if least := 2 * LeadMargin / LagMaxShifts; step < least {
+	if least := 2 * lead / LagMaxShifts; step < least {
 		step *= (least + step - 1) / step
 	}
-	reach := int(LeadMargin / step)
+	reach := int(lead / step)
 	if reach < 1 {
 		return nil, 0, false
 	}
@@ -604,8 +606,8 @@ func dose(pairs lagPairs, sign float64, from, to time.Time) float64 {
 // coRecovered reports whether both changes ended and the cause's end fits the
 // symptom's: no later than detection could place it, and no longer before than
 // a cause may begin before its symptom.
-func coRecovered(cause, symptom Anomaly, bucket, clock time.Duration) bool {
-	return cause.Recovered && symptom.Recovered && !cause.End.After(symptom.End.Add(CoRecoveryBuckets*bucket+clock)) && !cause.End.Before(symptom.End.Add(-LeadMargin))
+func coRecovered(cause, symptom Anomaly, bucket, clock, lead time.Duration) bool {
+	return cause.Recovered && symptom.Recovered && !cause.End.After(symptom.End.Add(CoRecoveryBuckets*bucket+clock)) && !cause.End.Before(symptom.End.Add(-lead))
 }
 
 func absInt(n int) int {

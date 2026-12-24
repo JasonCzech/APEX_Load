@@ -114,7 +114,7 @@ func TestDetailAnomaliesYieldToSymptomsAndCauses(t *testing.T) {
 		return Anomaly{ID: id, Series: id, Onset: detectStart.Add(time.Minute), PeakZ: z}
 	}
 	isDetail := func(a Anomaly) bool { return a.Series == "detail" }
-	kept, _, _ := keepAnomalies([]Anomaly{at("detail", 90), at("symptom", 5), at("cause", 6)}, 2, nil, isDetail)
+	kept, _, _ := keepAnomalies([]Anomaly{at("detail", 90), at("symptom", 5), at("cause", 6)}, 2, nil, isDetail, LeadMargin)
 	if len(kept) != 2 || slices.ContainsFunc(kept, isDetail) {
 		t.Fatalf("%+v", kept)
 	}

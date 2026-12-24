@@ -10,7 +10,7 @@ var SlowQuery = Signature{
 	Competing:     []string{"database_wait", "disk_io_saturation"},
 	Falsification: "This is wrong if statement time matches the baseline.",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
-	Extra: func(_ Context, r *Result) {
+	Extra: func(ctx Context, r *Result) {
 		// Statement time includes what the statement waited for, so the waits
 		// of that database decide, not another's.
 		var rose, unknown, counted bool
@@ -26,7 +26,7 @@ var SlowQuery = Signature{
 		}
 		switch {
 		case rose:
-			r.Score -= penaltyAgainst
+			r.Score -= ctx.weights().PenaltyAgainst
 			r.Reasons = append(r.Reasons, "database waits rose too, so the statements may have waited rather than worked")
 		case unknown:
 			r.Reasons = append(r.Reasons, "that database's waits were not measured through the symptom's window, so this cannot be told apart from database_wait")

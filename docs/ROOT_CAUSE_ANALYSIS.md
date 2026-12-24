@@ -1777,16 +1777,30 @@ attribution ≤ 5%) and the corpus minimums (8 fault classes × 20 trials, 100
 controls). `--replay` first re-analyzes each trial's frozen archive with the
 controller's current engine, and fails when a run is gone, its archive no longer
 matches its own hashes, or its evidence digest is not the one the trial pins; `--require-bars`, held-out split only, fails
-unless the corpus is ready and every bar is met. The default split is calibration, so held-out
+unless the corpus is ready and every bar is met. Without held-out trials it fails
+with `no corpus`. Each bar states its count and Wilson 95% interval. Every scoring of held-out trials is
+logged in the corpus's `ledger.json`, once for each engine version: a second,
+different result is refused. `--gate` judges the committed assessments without
+changing anything, and also fails unless they are logged and of this build's engine;
+the weekly workflow `rca-accuracy.yml` runs it. The default split is calibration, so held-out
 labels are scored only when asked for. `apexctl rca trial add` records a finished
 run as a trial, labelled from a trial plan and the lab's fault journal and never
 from an analysis, and `scripts/rca-lab/collect.py` runs a whole plan. The digest
 they pin is the analysis's `inputs.archive`, which `GET
 /api/v1/tests/{id}/archive/verify` also states as `evidence_digest`, with what
 engines that read less of the archive took it to be
-(`earlier_evidence_digests`). No corpus has been collected yet, so
-the detection, signature and capacity parameters above remain the plan's
-starting values.
+(`earlier_evidence_digests`).
+
+What the engine is tuned by is `rca.Params`: the detection parameters, validity
+rules, signature weights, lead margin and knee ratio. `rca.Analyze` takes
+`rca.DefaultParams`, and the engine version's fingerprint covers them all.
+`rca.AnalyzeWith` takes others, for the opt-in `TestRCACalibration` in `pkg/api`,
+which compares candidates over the calibration trials' archives, refuses held-out
+trials, and only reports. How evidence is pooled into series and load levels before
+the analysis always follows the defaults. `TestAssessmentsOfAnEngineVersionStay`
+fails when the assessments of fixed inputs change and the engine version does not.
+No corpus has been collected yet, so nothing has been calibrated: the detection,
+signature and capacity parameters above remain the plan's starting values.
 
 ## Root-cause analysis service
 

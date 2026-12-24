@@ -372,7 +372,7 @@ func TestDeviceRoomGoesToSymptomsFirst(t *testing.T) {
 	early := Anomaly{ID: "early", Series: deviceCrashSeries, Onset: detectStart.Add(19 * detectBucket), End: detectStart.Add(20 * detectBucket), Scope: ScopeTime, Direction: DirectionIncrease, PeakZ: 10}
 	late := Anomaly{ID: "late", Series: deviceCrashSeries, Onset: detectStart.Add(98 * detectBucket), End: detectStart.Add(99 * detectBucket), Scope: ScopeTime, Direction: DirectionIncrease, PeakZ: 10}
 	isSymptom := func(a Anomaly) bool { return a.ID == "symptom" }
-	kept, _, cutDevice := keepAnomalies([]Anomaly{cause, symptom, early, late}, 3, isSymptom, nil)
+	kept, _, cutDevice := keepAnomalies([]Anomaly{cause, symptom, early, late}, 3, isSymptom, nil, LeadMargin)
 	ids := map[string]bool{}
 	for _, a := range kept {
 		ids[a.ID] = true
@@ -381,7 +381,7 @@ func TestDeviceRoomGoesToSymptomsFirst(t *testing.T) {
 		t.Fatalf("kept %v, cut %v", ids, cutDevice)
 	}
 	// Without the predicate the stronger cause's burst would have won.
-	kept, _, _ = keepAnomalies([]Anomaly{cause, symptom, early, late}, 3, nil, nil)
+	kept, _, _ = keepAnomalies([]Anomaly{cause, symptom, early, late}, 3, nil, nil, LeadMargin)
 	if !slices.ContainsFunc(kept, func(a Anomaly) bool { return a.ID == "early" }) {
 		t.Fatalf("control: %+v", kept)
 	}

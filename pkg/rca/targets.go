@@ -151,7 +151,7 @@ func failuresFirst(a, b Target) int {
 // has. Where a series bends with the load is not the onset of a breach that the
 // loads before it had too. It reads no evidence, so it runs whatever is left of the budget: a
 // breach must not go unsaid.
-func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, series []Series, levels []LoadLevel) ([]StateSymptom, []Limitation) {
+func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, series []Series, levels []LoadLevel, params DetectParams) ([]StateSymptom, []Limitation) {
 	type link struct {
 		target  Target
 		worsens string
@@ -174,7 +174,7 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, ser
 		}
 	}
 	matched, cut := map[string]bool{}, 0
-	groups := levelGroups(levels, DefaultDetectParams.LevelTolerance)
+	groups := levelGroups(levels, params.LevelTolerance)
 	for i := range anomalies {
 		a := &anomalies[i]
 		for _, l := range bySeries[a.Series] {
@@ -182,7 +182,7 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, ser
 				continue
 			}
 			t := l.target
-			if a.Scope == ScopeLevel && t.breachedBefore(byID[a.Series], a.Onset, levels, groups) {
+			if a.Scope == ScopeLevel && t.breachedBefore(byID[a.Series], a.Onset, levels, groups, params) {
 				// It was in breach before the load bent it, too.
 				continue
 			}
@@ -211,7 +211,7 @@ func linkTargets(anomalies []Anomaly, targets []Target, judged JudgedSeries, ser
 		state := StateNotJudged
 		switch {
 		case !quiet:
-		case slices.ContainsFunc(measured, func(s TargetSeries) bool { return worseAtOneLoad(byID[s.ID], s.Worsens, levels) }):
+		case slices.ContainsFunc(measured, func(s TargetSeries) bool { return worseAtOneLoad(byID[s.ID], s.Worsens, levels, params) }):
 			state = StateLoadDependent
 		case !t.Proxy:
 			state = StateNoOnset
@@ -251,8 +251,8 @@ func (t Target) past(s Series, usual map[int]float64) map[int]bool {
 
 // breachedBefore reports whether every load the run held before a time was past
 // the target's threshold already.
-func (t Target) breachedBefore(s Series, at time.Time, levels []LoadLevel, groups [][]int) bool {
-	usual := usualByLoad(s, levels, groups)
+func (t Target) breachedBefore(s Series, at time.Time, levels []LoadLevel, groups [][]int, params DetectParams) bool {
+	usual := usualByLoad(s, levels, groups, params)
 	maps.DeleteFunc(usual, func(g int, _ float64) bool { return !levels[groups[g][0]].Start.Before(at) })
 	return len(usual) > 0 && len(t.past(s, usual)) == len(usual)
 }
@@ -268,16 +268,16 @@ func limitedByLoad(s Series, worsens string) bool {
 // the load, and free those from which more load still gave it: what held it back
 // was not yet felt there. The last load before it stopped is neither. Both are
 // empty when it kept up throughout or no one unit tells the loads apart.
-func heldBack(s Series, levels []LoadLevel, groups [][]int) (at, free map[int]bool) {
+func heldBack(s Series, levels []LoadLevel, groups [][]int, params DetectParams) (at, free map[int]bool) {
 	at, free = map[int]bool{}, map[int]bool{}
 	if len(levels) == 0 {
 		return at, free
 	}
-	axis, ok := axisOf(levels, DefaultDetectParams.LevelTolerance)
+	axis, ok := axisOf(levels, params.LevelTolerance)
 	if !ok {
 		return at, free
 	}
-	usual := usualByLoad(s, levels, groups)
+	usual := usualByLoad(s, levels, groups, params)
 	before, best, most := -1, 0.0, 0.0
 	for i, g := range axis.groups {
 		value, known := usual[g]
@@ -303,17 +303,18 @@ func heldBack(s Series, levels []LoadLevel, groups [][]int) (at, free map[int]bo
 
 // worseAtOneLoad reports whether a series was, over all of one load's levels,
 // much worse than over another's.
-func worseAtOneLoad(s Series, worsens string, levels []LoadLevel) bool {
+func worseAtOneLoad(s Series, worsens string, levels []LoadLevel, params DetectParams) bool {
+	groups := levelGroups(levels, params.LevelTolerance)
 	if limitedByLoad(s, worsens) {
-		at, free := heldBack(s, levels, levelGroups(levels, DefaultDetectParams.LevelTolerance))
+		at, free := heldBack(s, levels, groups, params)
 		return len(at) > 0 && len(free) > 0
 	}
-	return apartByLoad(s, worsens, usualByLoad(s, levels, levelGroups(levels, DefaultDetectParams.LevelTolerance)))
+	return apartByLoad(s, worsens, usualByLoad(s, levels, groups, params), params)
 }
 
 // usualByLoad is a series' median at each load level group with enough
 // buckets for one.
-func usualByLoad(s Series, levels []LoadLevel, groups [][]int) map[int]float64 {
+func usualByLoad(s Series, levels []LoadLevel, groups [][]int, params DetectParams) map[int]float64 {
 	usual := map[int]float64{}
 	spans := segments(s, levels)
 	for g, group := range groups {
@@ -325,7 +326,7 @@ func usualByLoad(s Series, levels []LoadLevel, groups [][]int) map[int]float64 {
 				}
 			}
 		}
-		if len(values) >= DefaultDetectParams.MinBaselineBucketsFloor {
+		if len(values) >= params.MinBaselineBucketsFloor {
 			usual[g] = medianOf(values)
 		}
 	}
@@ -343,7 +344,7 @@ func spread(usual map[int]float64) (lowest, highest float64) {
 
 // apartByLoad reports whether a series' usual values at its loads differ by
 // more than TargetLoadChange of the best.
-func apartByLoad(s Series, worsens string, usual map[int]float64) bool {
+func apartByLoad(s Series, worsens string, usual map[int]float64, params DetectParams) bool {
 	if len(usual) < 2 {
 		return false
 	}
@@ -352,7 +353,7 @@ func apartByLoad(s Series, worsens string, usual map[int]float64) bool {
 	if worsens == DirectionDecrease {
 		best = highest
 	}
-	return highest-lowest >= max(best*TargetLoadChange, unitFloor(s, DefaultDetectParams))
+	return highest-lowest >= max(best*TargetLoadChange, unitFloor(s, params))
 }
 
 // breachingWays tells whether a change breaches one of the breached limits of

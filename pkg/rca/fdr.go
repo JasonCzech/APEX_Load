@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"cmp"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -115,7 +116,7 @@ func (t levelTest) chance(null *nullTable) float64 {
 // tests of a family that hold at most a share FDRLevel of chance ones. A
 // symptom that breached a limit matters whatever its chance.
 func (o *detectOutput) controlDiscoveries(series []Series, targets []Target) ([]DetectionTests, *Limitation) {
-	null := nullScores()
+	null := cmp.Or(o.null, nullScores())
 	if stale := null.stale(o.params); stale || o.params.FDRLevel <= 0 {
 		return nil, &Limitation{Code: LimitationFDRNotApplied, Detail: "the chance of a change this large is not known for these detection parameters, so none was set aside as chance"}
 	}

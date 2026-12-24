@@ -158,8 +158,8 @@ func TestStateOfALoadDependentBreach(t *testing.T) {
 			input := stateRun(step(200, 900), TargetFail, levels, stateSeries(signatures.KindPool, "%", 100, step(tc.low, tc.high)))
 			a := Assessment{StateSymptoms: []StateSymptom{{Target: input.Targets[0], State: StateLoadDependent}}}
 			graph, _ := BuildGraph(input.Graph, nil)
-			held := judgeStates(input.Detection.Series, levels)
-			hypotheses, _, _, _ := hypothesize(nil, input.Detection.Series, allJudged(input.Detection.Series), graph, levels, DefaultDetectParams, nil, nil, nil, runStates{series: held, symptoms: a.StateSymptoms})
+			held := judgeStates(input.Detection.Series, levels, DefaultDetectParams)
+			hypotheses, _, _, _ := hypothesize(nil, input.Detection.Series, allJudged(input.Detection.Series), graph, levels, DefaultParams, nil, nil, nil, runStates{series: held, symptoms: a.StateSymptoms})
 			h := hypothesisFor(hypotheses, "pool_exhaustion")
 			if tc.confidence == "" {
 				if h != nil {
@@ -257,7 +257,7 @@ func TestJudgeStates(t *testing.T) {
 		"what waits needs no limit": {series: append(limited(limit("max", "p1", always(20))), waiting), state: StateSaturated, use: 0.95},
 	} {
 		t.Run(name, func(t *testing.T) {
-			held := judgeStates(tc.series, oneLevel(stateBuckets))
+			held := judgeStates(tc.series, oneLevel(stateBuckets), DefaultDetectParams)
 			got := held[tc.series[0].ID]
 			if got.noLimit != tc.unknown || (tc.state == "") != (len(got.levels) == 0) || held["waiting"].noLimit {
 				t.Fatalf("%+v", held)
@@ -319,7 +319,7 @@ func judgeHeld(t *testing.T, series ...Series) (*Hypothesis, SignatureVerdict) {
 	}
 	graph, _ := BuildGraph(stateRun(always(1), TargetFail, nil).Graph, nil)
 	all := append(base[:1:1], series...)
-	hypotheses, verdicts, _, _ := hypothesize(append(anomalies[:1:1], found...), all, allJudged(all), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil, runStates{series: judgeStates(all, oneLevel(200))})
+	hypotheses, verdicts, _, _ := hypothesize(append(anomalies[:1:1], found...), all, allJudged(all), graph, oneLevel(200), DefaultParams, nil, nil, nil, runStates{series: judgeStates(all, oneLevel(200), DefaultDetectParams)})
 	i := slices.IndexFunc(verdicts[0].Signatures, func(v SignatureVerdict) bool { return v.Signature == "pool_exhaustion" })
 	return hypothesisFor(hypotheses, "pool_exhaustion"), verdicts[0].Signatures[i]
 }
@@ -396,10 +396,10 @@ func TestAPartOfAThingIsNotItsLimit(t *testing.T) {
 		return s
 	}
 	user, idle := part("user", .62, 0, signatures.HigherIsWorse), part("idle", .02, 0, signatures.LowerIsWorse)
-	if held := judgeStates([]Series{user}, oneLevel(stateBuckets)); !held[user.ID].noLimit {
+	if held := judgeStates([]Series{user}, oneLevel(stateBuckets), DefaultDetectParams); !held[user.ID].noLimit {
 		t.Fatalf("%+v", held)
 	}
-	held := judgeStates([]Series{user, idle}, oneLevel(stateBuckets))
+	held := judgeStates([]Series{user, idle}, oneLevel(stateBuckets), DefaultDetectParams)
 	if _, said := held[user.ID]; said || len(held[idle.ID].levels) != 1 || held[idle.ID].levels[0].State != StateSaturated {
 		t.Fatalf("%+v", held)
 	}

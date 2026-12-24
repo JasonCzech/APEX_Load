@@ -9,7 +9,7 @@ by that manifest.
 
 ## Active workflow inventory
 
-All twelve checked-in workflows under `.github/workflows` have distinct scopes and trust boundaries:
+All thirteen checked-in workflows under `.github/workflows` have distinct scopes and trust boundaries:
 
 | Workflow | Trigger | Runner profile | Purpose |
 | --- | --- | --- | --- |
@@ -18,6 +18,7 @@ All twelve checked-in workflows under `.github/workflows` have distinct scopes a
 | `desktop.yml` (`Build Client Packages`) | `pull_request` (desktop/record-agent/native-OS paths, every `*_windows*.go` file, and every package its legs test except `pkg/api`), `push` (`main`), `merge_group`, `workflow_dispatch` | GitHub-hosted `matrix.os` (Linux/macOS/Windows) + `macos-latest` | Unsigned CI verification builds for Wails desktop packages and standalone recording-agent bundles (signed release artifacts come only from `release.yml`). |
 | `monitoring-adapters.yml` (`Restricted monitoring adapters`) | `pull_request` (`pkg/collectoragent/**`, `runners/monitor-java/**`), `workflow_dispatch` | `ubuntu-latest` (Temurin JDK 17) | Packages `bin/apexload-monitor-helper.jar` and verifies authenticated TLS JMX collection for restricted Java monitoring packs. |
 | `flake-hunt.yml` (`Flake hunt`) | Daily `schedule` (`0 4 * * *`), `workflow_dispatch` | `ubuntu-latest` | Non-blocking repeated `-race -count=N` Go suite runs to surface non-deterministic tests outside the PR merge path. |
+| `rca-accuracy.yml` (`Root-cause accuracy`) | Weekly `schedule` (`0 6 * * 1`), `workflow_dispatch` | `ubuntu-latest` | Scores the committed held-out assessments in `docs/qa/rca-eval` against the root-cause release bars (`apexctl rca eval --gate`). Fails closed, with `no corpus` until trials are collected. Not a pull-request gate. |
 | `security.yml` (`Scheduled Security`) | Weekly `schedule` (`0 7 * * 1`), `workflow_dispatch` (restricted to `refs/heads/main`) | `SECURITY_RUNNER_LABELS` (default `["ubuntu-24.04"]`) | Scheduled `govulncheck` Go reachability scan and full-graph `npm audit --audit-level=high` dashboard dependency audit on `main`. |
 | `protocol-integration.yml` (`Protected Protocol Integration`) | Weekly `schedule` (`0 5 * * 0`), `repository_dispatch` (`protocol-integration`, `refs/heads/main`) | `PROTOCOL_RUNNER_LABELS` (default `["ubuntu-24.04"]`) | Live broker/service protocol integration suites on `main`. |
 | `release.yml` (`Release`) | `repository_dispatch` (`apexload-release`) | `RELEASE_*_RUNNER_LABELS` (defaults to `ubuntu-24.04`, macOS, Windows) | Verifies signed annotated semantic tag, runs reusable `CI`, builds `apexctl`, signed desktop clients, App Service zip, Helm chart, and all six container image lanes (`amd64`/`arm64`), emits SBOMs and OpenSSL/Cosign signatures, and publishes immutable Release + moving `v1` tag. |
@@ -471,7 +472,7 @@ next row due for removal.
 
 | Capability | GitHub.com | GHES profile |
 | --- | --- | --- |
-| Actions runners | Authoritative CI (`ci.yml`) and `recording-e2e.yml` use the hard-coded GitHub-hosted `ubuntu-24.04` image (`monitoring-adapters.yml` and `flake-hunt.yml` use `ubuntu-latest`; `desktop.yml` uses hosted Linux/macOS/Windows matrix runners). | Authoritative CI and `recording-e2e.yml` use only dedicated ephemeral runners carrying the hard-coded `apexload-ci-unprivileged` label. Auxiliary workflows (`monitoring-adapters.yml`, `flake-hunt.yml`, `desktop.yml`) target GitHub.com-hosted labels unless adapted internally; trusted release/deployment runners use separate groups and labels. |
+| Actions runners | Authoritative CI (`ci.yml`) and `recording-e2e.yml` use the hard-coded GitHub-hosted `ubuntu-24.04` image (`monitoring-adapters.yml`, `flake-hunt.yml` and `rca-accuracy.yml` use `ubuntu-latest`; `desktop.yml` uses hosted Linux/macOS/Windows matrix runners). | Authoritative CI and `recording-e2e.yml` use only dedicated ephemeral runners carrying the hard-coded `apexload-ci-unprivileged` label. Auxiliary workflows (`monitoring-adapters.yml`, `flake-hunt.yml`, `rca-accuracy.yml`, `desktop.yml`) target GitHub.com-hosted labels unless adapted internally; trusted release/deployment runners use separate groups and labels. |
 | Repository/server API | `GITHUB_SERVER_URL` and `GITHUB_API_URL` | Derive both from runtime variables; never hard-code `github.com` or `api.github.com`. |
 | Controller OIDC issuer | GitHub.com Actions issuer | Trust the configured `https://HOSTNAME/_services/token` issuer and exact audience. Validate individual repository, ref, workflow, environment, runner, expiry, and run claims. |
 | Controller auth fallback | Scoped API key only when explicitly selected | Expiring `ci_runner` API key when the GHES release/installation cannot provide usable OIDC. The controller verifies the exact workflow run through its GitHub App; policies requiring job environment or runner claims remain OIDC-only. |

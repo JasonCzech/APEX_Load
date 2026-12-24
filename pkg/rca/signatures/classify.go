@@ -342,7 +342,10 @@ func classifyTables(n tokenized) string {
 // classifier exactly, so a change to any value changes every analysis's
 // frozen inputs even when Version is not bumped. A change to the judging
 // logic itself still bumps Version.
-func Fingerprint() string {
+func Fingerprint() string { return DefaultWeights.Fingerprint() }
+
+// Fingerprint is that of the signature set scored by these weights.
+func (w Weights) Fingerprint() string {
 	type described struct {
 		Name, Falsification string
 		Required, Competing []string
@@ -369,7 +372,7 @@ func Fingerprint() string {
 	for _, c := range classifiers {
 		table = append(table, keywords{c.kind, c.tokens, c.phrases})
 	}
-	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, penaltyAgainst, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass, penaltyHealthyGenerators, replicasReadyLong.Seconds(), weightState, weightStateBeside, bonusLagged, bonusDose, bonusCoRecovered}
+	weights := []float64{w.Unconnected, w.Unordered, w.PenaltyFollows, w.PenaltyFlat, w.PenaltyFlatLoose, w.PenaltyAgainst, w.BonusLoadStep, w.BonusPhase, w.PenaltyPhase, w.FollowsInWindow, w.SupportDecay, w.ZCap, w.BonusErrorClass, w.PenaltyHealthyGenerators, replicasReadyLong.Seconds(), w.State, w.StateBeside, w.BonusLagged, w.BonusDose, w.BonusCoRecovered}
 	body, _ := json.Marshal(struct {
 		Version     string
 		Signatures  []described

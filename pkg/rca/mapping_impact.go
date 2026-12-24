@@ -93,7 +93,7 @@ func (g Graph) approving(o mappingOffer) Graph {
 // by itself, says what that changes, and names on each hypothesis the mappings
 // that would help it. One that leads to nothing judged changes nothing and is
 // listed without being judged.
-func mappingImpact(a *Assessment, input AnalysisInput, changes map[string]*stepChange, states runStates, budgeter *Budgeter) ([]MappingOpportunity, []Limitation) {
+func mappingImpact(a *Assessment, input AnalysisInput, params Params, changes map[string]*stepChange, states runStates, budgeter *Budgeter) ([]MappingOpportunity, []Limitation) {
 	if a.Graph.walk == nil || len(a.Graph.walk.offers) == 0 {
 		return nil, nil
 	}
@@ -155,7 +155,7 @@ func mappingImpact(a *Assessment, input AnalysisInput, changes map[string]*stepC
 				limitations = append(limitations, Limitation{Code: LimitationStageSkipped, Detail: fmt.Sprintf("mapping impact: the analysis budget ran out after %d of %d mappings", i, len(offers))})
 				break
 			}
-			after, _, _, _ := hypothesize(a.Anomalies, input.Detection.Series, a.Detection.Judged, a.Graph.approving(o.mappingOffer), a.Detection.Levels, DefaultDetectParams, input.Phases, changes, &a.Validity, states)
+			after, _, _, _ := hypothesize(a.Anomalies, input.Detection.Series, a.Detection.Judged, a.Graph.approving(o.mappingOffer), a.Detection.Levels, params, input.Phases, changes, &a.Validity, states)
 			opportunity.Impact = compareHypotheses(before, a.Hypotheses, after)
 			for _, impact := range opportunity.Impact {
 				opportunity.Gain = max(opportunity.Gain, impact.gain())

@@ -281,6 +281,15 @@ type Context struct {
 	// ErrorClass is the kind of failure behind most of an error symptom's
 	// rise, or "" when none dominates or it is not known.
 	ErrorClass string
+	// Weights score what is found; nil is DefaultWeights.
+	Weights *Weights
+}
+
+func (c Context) weights() Weights {
+	if c.Weights == nil {
+		return DefaultWeights
+	}
+	return *c.Weights
 }
 
 // Indicator is an evidence kind and the direction that supports a
@@ -359,38 +368,6 @@ type Result struct {
 	PhaseExplained bool
 }
 
-// Weights: an observation the graph connects counts fully, one it does not
-// counts half; one that precedes the symptom counts fully, one that is
-// unordered with it 0.6, and more for each other sign of its coming first. An indicator that was measured on the symptom's
-// path and stayed in band contradicts with weight 1.
-const (
-	weightUnconnected = 0.5
-	weightUnordered   = 0.6
-	bonusLagged       = 0.25
-	bonusDose         = 0.1
-	bonusCoRecovered  = 0.1
-	penaltyFollows    = 0.5
-	penaltyFlat       = 1.0
-	penaltyFlatLoose  = 0.25
-	// penaltyAgainst is what a signature's own check that speaks against it
-	// costs.
-	penaltyAgainst = 0.5
-	// weightFollowsInWindow scales an InWindow indicator that followed the
-	// symptom's onset: weaker than an unordered one (0.6). Their sum is
-	// capped at one unordered observation's weight.
-	weightFollowsInWindow = 0.3
-	// supportDecay scales each further entity of one evidence kind: the
-	// i-th strongest counts supportDecay^i of its weight, so a kind adds
-	// under twice its strongest however many entities show it.
-	supportDecay = 0.5
-	// weightZCap is the peak z at which a stronger anomaly stops counting
-	// for more.
-	weightZCap = 20
-	// bonusErrorClass is added to an already supported signature when the
-	// kind of failure that rose most is one it explains.
-	bonusErrorClass = 0.5
-)
-
 // NoteUnderWay explains support from an InWindow indicator that began after
 // the symptom.
 const NoteUnderWay = "it happened during a symptom already under way: it began after its onset, so it is weak evidence of its cause"
@@ -400,7 +377,7 @@ const NoteUnderWay = "it happened during a symptom already under way: it began a
 // right direction no later than the symptom and outweigh what contradicts
 // it; contradicted otherwise.
 func (s Signature) Judge(ctx Context) Result {
-	r := Result{Signature: s.Name}
+	r, w := Result{Signature: s.Name}, ctx.weights()
 	if len(s.Symptoms) > 0 && !slices.Contains(s.Symptoms, ctx.Symptom.Kind) {
 		r.Verdict = NotApplicable
 		return r
@@ -450,10 +427,10 @@ func (s Signature) Judge(ctx Context) Result {
 		}
 		if o.Order == Follows && s.InWindow {
 			r.Supporting = append(r.Supporting, o)
-			underWay += Weight(o) * weightFollowsInWindow
+			underWay += w.Of(o) * w.FollowsInWindow
 			unordered := o
 			unordered.Order = Unordered
-			underWayCap = math.Max(underWayCap, Weight(unordered))
+			underWayCap = math.Max(underWayCap, w.Of(unordered))
 			r.Notes = append(r.Notes, NoteUnderWay)
 			continue
 		}
@@ -467,16 +444,16 @@ func (s Signature) Judge(ctx Context) Result {
 		}
 		if o.Order == Follows {
 			r.Contradicting = append(r.Contradicting, o)
-			late = append(late, contributionOf(o, penaltyFollows))
+			late = append(late, contributionOf(o, w.PenaltyFollows))
 			continue
 		}
 		r.Supporting = append(r.Supporting, o)
-		support = append(support, contributionOf(o, Weight(o)))
+		support = append(support, contributionOf(o, w.Of(o)))
 	}
-	r.Score += grouped(support) - grouped(late)
+	r.Score += w.grouped(support) - w.grouped(late)
 	r.Score += math.Min(underWay, underWayCap)
 	if len(support) > 0 && r.Score > 0 {
-		s.addStates(ctx.States, &r)
+		s.addStates(w, ctx.States, &r)
 	}
 	// An indicator that stayed flat contradicts, unless another of the
 	// signature's indicators supports it: CPU pressure needs no memory
@@ -527,9 +504,9 @@ func (s Signature) Judge(ctx Context) Result {
 		default:
 			explained = true
 			if available.Connected && !available.NoLimit {
-				r.Score -= penaltyFlat
+				r.Score -= w.PenaltyFlat
 			} else {
-				r.Score -= penaltyFlatLoose
+				r.Score -= w.PenaltyFlatLoose
 			}
 			r.Reasons = append(r.Reasons, cmp.Or(available.Room, indicator.Kind+" stayed within its baseline"))
 		}
@@ -540,12 +517,12 @@ func (s Signature) Judge(ctx Context) Result {
 	// Like a phase, the kind of failure never turns a contradicted signature
 	// into a hypothesis.
 	if slices.Contains(s.ErrorClasses, ctx.ErrorClass) && len(r.Supporting) > 0 && r.Score > 0 {
-		r.Score += bonusErrorClass
+		r.Score += w.BonusErrorClass
 		r.Notes = append(r.Notes, "most of the added failures are "+errorLabels[ctx.ErrorClass])
 	}
 	// Phase attribution only strengthens a signature the rest of its
 	// evidence already supports, so it is applied last.
-	s.judgePhases(ctx.Phase, &r)
+	s.judgePhases(w, ctx.Phase, &r)
 	r.Reasons, r.Notes, r.Unjudged = uniqueSorted(r.Reasons), uniqueSorted(r.Notes), uniqueSorted(r.Unjudged)
 	switch {
 	case len(r.Supporting) > 0 && r.Score > 0:
@@ -603,8 +580,8 @@ func contributionOf(o Observation, weight float64) contribution {
 
 // grouped sums contributions with diminishing returns: the strongest per
 // (kind, entity), then within a kind the i-th strongest entity scaled by
-// supportDecay^i, and the kinds added together.
-func grouped(items []contribution) float64 {
+// SupportDecay^i, and the kinds added together.
+func (w Weights) grouped(items []contribution) float64 {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if a.kind != b.kind {
@@ -627,31 +604,31 @@ func grouped(items []contribution) float64 {
 		}
 		seen[c.entity] = true
 		total += c.weight * scale
-		scale *= supportDecay
+		scale *= w.SupportDecay
 	}
 	return total
 }
 
-// Weight scores one supporting observation, larger for stronger anomalies.
-func Weight(o Observation) float64 {
-	w := 1 + math.Min(math.Abs(o.PeakZ), weightZCap)/weightZCap
+// Of scores one supporting observation, larger for stronger anomalies.
+func (w Weights) Of(o Observation) float64 {
+	score := 1 + math.Min(math.Abs(o.PeakZ), w.ZCap)/w.ZCap
 	if !o.Connected {
-		w *= weightUnconnected
+		score *= w.Unconnected
 	}
 	if o.Order == Unordered {
-		order := weightUnordered
+		order := w.Unordered
 		if o.Lagged {
-			order += bonusLagged
+			order += w.BonusLagged
 		}
 		if o.Dose {
-			order += bonusDose
+			order += w.BonusDose
 		}
 		if o.CoRecovered {
-			order += bonusCoRecovered
+			order += w.BonusCoRecovered
 		}
-		w *= math.Min(order, 1)
+		score *= math.Min(order, 1)
 	}
-	return w
+	return score
 }
 
 // First reports whether the observation is known to have come before the

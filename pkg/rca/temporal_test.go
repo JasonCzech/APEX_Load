@@ -99,8 +99,8 @@ func (f temporalFixture) build(seed int64) (Anomaly, Anomaly, []Series, []LoadLe
 
 func (f temporalFixture) compare(seed int64) *Temporal {
 	cause, symptom, series, levels := f.build(seed)
-	j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, nil)
-	return compareOverTime(cause, symptom, j.track(cause), j.track(symptom))
+	j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, LeadMargin, nil)
+	return compareOverTime(cause, symptom, j.track(cause), j.track(symptom), LeadMargin)
 }
 
 func TestLagOrdersWhatOnsetsCannot(t *testing.T) {
@@ -236,7 +236,7 @@ func TestCoRecovery(t *testing.T) {
 		{name: "cause never ended", always: true},
 	} {
 		cause, symptom := Anomaly{End: end.Add(tc.cause), Recovered: !tc.always}, Anomaly{End: end, Recovered: !tc.still}
-		if got := coRecovered(cause, symptom, time.Minute, 0); got != tc.want {
+		if got := coRecovered(cause, symptom, time.Minute, 0, LeadMargin); got != tc.want {
 			t.Errorf("%s: %v", tc.name, got)
 		}
 	}
@@ -280,8 +280,8 @@ func BenchmarkCompareOverTime(b *testing.B) {
 	levels := []LoadLevel{{Start: detectStart, End: detectStart.Add(MaxSeriesPoints * time.Second), VUsers: 1}}
 	x, y := Anomaly{ID: "x", Series: cause.ID, Onset: detectStart.Add(time.Hour), End: levels[0].End}, Anomaly{ID: "y", Series: symptom.ID, Onset: detectStart.Add(time.Hour), End: levels[0].End}
 	for b.Loop() {
-		j := newTemporalJudge(nil, []Series{cause, symptom}, levels, nil)
-		compareOverTime(x, y, j.track(x), j.track(y))
+		j := newTemporalJudge(nil, []Series{cause, symptom}, levels, LeadMargin, nil)
+		compareOverTime(x, y, j.track(x), j.track(y), LeadMargin)
 	}
 }
 
@@ -390,8 +390,8 @@ func TestLagIsOfTheWholeOfWhatTwoSeriesShare(t *testing.T) {
 				onset, end := detectStart.Add(20*time.Minute), detectStart.Add(30*time.Minute)
 				a := Anomaly{ID: "cpu", Series: cpuSeries, Onset: onset, End: end, OnsetUncertainty: tc.bucket, Scope: ScopeTime, Direction: DirectionIncrease}
 				b := Anomaly{ID: "symptom", Series: symptomSeries, Onset: onset, End: end, OnsetUncertainty: detectBucket, Scope: ScopeTime, Direction: DirectionIncrease}
-				j := newTemporalJudge([]Anomaly{a, b}, []Series{detectSeries(symptomSeries, symptom), cause}, temporalLevels(tc.levels), nil)
-				if got := compareOverTime(a, b, j.track(a), j.track(b)); got != nil && got.OrderBasis == OrderByLag {
+				j := newTemporalJudge([]Anomaly{a, b}, []Series{detectSeries(symptomSeries, symptom), cause}, temporalLevels(tc.levels), LeadMargin, nil)
+				if got := compareOverTime(a, b, j.track(a), j.track(b), LeadMargin); got != nil && got.OrderBasis == OrderByLag {
 					earned++
 				}
 			}
@@ -427,8 +427,8 @@ func TestReadingsOnABucketsEdgeHaveNoLag(t *testing.T) {
 		earned := 0
 		for seed := range int64(100) {
 			cause, symptom, series, levels := readAt(seed, 0, step, 0)
-			j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, nil)
-			if got := compareOverTime(cause, symptom, j.track(cause), j.track(symptom)); got != nil && got.OrderBasis == OrderByLag {
+			j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, LeadMargin, nil)
+			if got := compareOverTime(cause, symptom, j.track(cause), j.track(symptom), LeadMargin); got != nil && got.OrderBasis == OrderByLag {
 				earned++
 			}
 		}
@@ -453,8 +453,8 @@ func TestAClockThatIsOffOrdersNothing(t *testing.T) {
 		cause, symptom, series, levels := readAt(1, 0, 1, time.Minute)
 		tc.change(&series[1])
 		cause.OnsetUncertainty = 2 * time.Minute
-		j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, nil)
-		if got := compareOverTime(cause, symptom, j.track(cause), j.track(symptom)); got == nil || got.OrderBasis != tc.order {
+		j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, LeadMargin, nil)
+		if got := compareOverTime(cause, symptom, j.track(cause), j.track(symptom), LeadMargin); got == nil || got.OrderBasis != tc.order {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
@@ -463,8 +463,8 @@ func TestAClockThatIsOffOrdersNothing(t *testing.T) {
 	effect.OnsetUncertainty = 2 * time.Minute
 	for window, order := range map[time.Duration]string{0: OrderByLag, 5 * time.Minute: OrderUnknown} {
 		series[0].Observation, series[0].Window = ObservationSnapshot, window
-		j := newTemporalJudge([]Anomaly{cause, effect}, series, levels, nil)
-		if got := compareOverTime(cause, effect, j.track(cause), j.track(effect)); got == nil || got.OrderBasis != order {
+		j := newTemporalJudge([]Anomaly{cause, effect}, series, levels, LeadMargin, nil)
+		if got := compareOverTime(cause, effect, j.track(cause), j.track(effect), LeadMargin); got == nil || got.OrderBasis != order {
 			t.Errorf("a window of %s: %+v", window, got)
 		}
 	}

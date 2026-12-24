@@ -260,7 +260,7 @@ func TestAnOverlapAddsTimeAsItFalls(t *testing.T) {
 	anomalies := []Anomaly{at(PhaseOverlap, DirectionIncrease, 9), at(PhaseOverlap, DirectionDecrease, 10), at("server", DirectionDecrease, 9), at("server", DirectionIncrease, 11)}
 	symptom := Anomaly{Scope: ScopeTime, Onset: detectStart.Add(10 * time.Minute), End: detectStart.Add(20 * time.Minute)}
 	for phase, want := range map[string]int{PhaseOverlap: 10, "server": 11} {
-		if got := phaseOnset(anomalies, "checkout", phase, symptom); got == nil || !got.Equal(detectStart.Add(time.Duration(want)*time.Minute)) {
+		if got := phaseOnset(anomalies, "checkout", phase, symptom, LeadMargin); got == nil || !got.Equal(detectStart.Add(time.Duration(want)*time.Minute)) {
 			t.Errorf("%s: %v", phase, got)
 		}
 	}

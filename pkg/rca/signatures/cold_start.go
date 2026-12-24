@@ -1,8 +1,5 @@
 package signatures
 
-// bonusLoadStep is what a symptom at a load step adds to a cold start.
-const bonusLoadStep = 0.5
-
 // ColdStart: instances were added, restarted or killed, and new instances
 // served requests before they warmed up. A symptom that begins at a load
 // step fits it better.
@@ -16,7 +13,7 @@ var ColdStart = Signature{
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 	Extra: func(ctx Context, r *Result) {
 		if len(r.Supporting) > 0 && ctx.Symptom.LoadCoincident {
-			r.Score += bonusLoadStep
+			r.Score += ctx.weights().BonusLoadStep
 			r.Notes = append(r.Notes, "the symptom began at a load step")
 		}
 	},

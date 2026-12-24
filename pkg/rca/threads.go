@@ -14,7 +14,7 @@ const ThreadsNearBound = 0.9
 // threadFit is how far more threads in use explain a symptom: they do near
 // their bound, not while idle ones remained, and without a known bound they
 // are only weak evidence. A use counts by what it was as the symptom began.
-func threadFit(a, symptom Anomaly, s Series) dependencyFit {
+func threadFit(a, symptom Anomaly, s Series, confirm int) dependencyFit {
 	reached, bound := a.from+a.Effect, s.Semantics.Bound
 	if s.Semantics.Polarity == signatures.LowerIsWorse {
 		// What is left: idle threads, down to none.
@@ -26,7 +26,7 @@ func threadFit(a, symptom Anomaly, s Series) dependencyFit {
 		}
 		return dependencyFit{}
 	}
-	if use, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty); known {
+	if use, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty, confirm); known {
 		reached = use
 	}
 	if bound.Source == "" || bound.Value <= 0 {

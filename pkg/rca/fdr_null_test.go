@@ -62,8 +62,7 @@ func nullTest(rng *rand.Rand, scope string, baseline, length int, correlation fl
 	return o.tests[len(o.tests)-1]
 }
 
-func simulateNullCell(cell, simulations int, scope string, baseline, length int, correlation float64) nullRow {
-	params := DefaultDetectParams
+func simulateNullCell(params DetectParams, cell, simulations int, scope string, baseline, length int, correlation float64) nullRow {
 	params.SpreadWindow = 0 // patterns have their own chances
 	rng := rand.New(rand.NewSource(int64(cell) + 1))
 	scores := make([]float64, simulations)
@@ -116,10 +115,24 @@ func eachNullCell(visit func(cell int, scope string, baseline, length int, corre
 //
 //	APEXLOAD_RCA_NULL_TABLE=write go test ./pkg/rca -run TestNullTable -timeout 60m
 //
+// Calibration tries other alarm thresholds, each of which needs a table of its
+// own: APEXLOAD_RCA_NULL_TABLE_H names one, and its table is written to the file
+// APEXLOAD_RCA_NULL_TABLE_OUT names instead.
+//
 // Otherwise it simulates a few cells again and compares them.
 func TestNullTable(t *testing.T) {
 	if os.Getenv("APEXLOAD_RCA_NULL_TABLE") == "write" {
-		table := nullAxes
+		table, params, path := nullAxes, DefaultDetectParams, "fdr_null.json"
+		if h := os.Getenv("APEXLOAD_RCA_NULL_TABLE_H"); h != "" {
+			var err error
+			if params.H, err = strconv.ParseFloat(h, 64); err != nil {
+				t.Fatal(err)
+			}
+			if path = os.Getenv("APEXLOAD_RCA_NULL_TABLE_OUT"); path == "" {
+				t.Fatal("APEXLOAD_RCA_NULL_TABLE_OUT must name the file for another alarm threshold")
+			}
+			table.Params = nullParams(params)
+		}
 		table.Scopes = map[string][]nullRow{ScopeTime: nil, ScopeLoad: nil}
 		var work sync.WaitGroup
 		slots := make(chan struct{}, runtime.GOMAXPROCS(0))
@@ -132,7 +145,7 @@ func TestNullTable(t *testing.T) {
 			work.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
-				*into = simulateNullCell(cell, nullSimulations, scope, baseline, length, correlation)
+				*into = simulateNullCell(params, cell, nullSimulations, scope, baseline, length, correlation)
 			})
 		})
 		work.Wait()
@@ -141,7 +154,7 @@ func TestNullTable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile("fdr_null.json", append(body, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(path, append(body, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -155,7 +168,7 @@ func TestNullTable(t *testing.T) {
 			return
 		}
 		want := table.Scopes[scope][cell%len(table.Scopes[scope])]
-		got := simulateNullCell(cell, 4000, scope, baseline, length, correlation)
+		got := simulateNullCell(DefaultDetectParams, cell, 4000, scope, baseline, length, correlation)
 		for i := range nullShares {
 			if math.Abs(got.Reached[i]-want.Reached[i]) > .25*want.Reached[i]+.3 {
 				t.Errorf("%s: %+v, table %+v", fmt.Sprint(scope, baseline, length, correlation), got, want)

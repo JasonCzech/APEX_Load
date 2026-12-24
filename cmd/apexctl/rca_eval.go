@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,13 +28,18 @@ const (
 // executeRCAEval scores a labelled corpus's assessments:
 //
 //	apexctl rca eval --corpus DIR [--split calibration|held_out|all]
-//	    [--replay --api URL] [--out FILE] [--require-bars]
+//	    [--replay --api URL] [--out FILE] [--require-bars | --gate]
 //
 // With --replay it first re-analyzes each trial's frozen run archive with
 // the controller's current engine and saves the assessments in the corpus. A
 // run that is gone, or whose evidence is not what the trial pins, fails it.
 // The default split is calibration; held-out labels are scored only when
-// asked for.
+// asked for, and each time is logged in the corpus's ledger.json before the
+// scores are shown: once for each engine version.
+//
+// --gate judges the committed held-out assessments as --require-bars does, and
+// also fails unless they are of this build's engine and in the ledger. It
+// changes nothing in the corpus.
 func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("rca eval", flag.ContinueOnError)
 	flags.SetOutput(out)
@@ -43,6 +50,7 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 	timeout := flags.Duration("timeout", 10*time.Minute, "how long one trial's replay may take")
 	outFile := flags.String("out", "", "also write the scores to this file")
 	requireBars := flags.Bool("require-bars", false, "fail unless the corpus is ready and every release bar is met")
+	gate := flags.Bool("gate", false, "as --split held_out --require-bars, for the corpus as it is committed: also fail unless its assessments are of this build's engine and logged; changes nothing")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -50,7 +58,7 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if *corpus == "" || flags.NArg() != 0 {
-		return errors.New("usage: apexctl rca eval --corpus DIR [--split calibration|held_out|all] [--replay --api URL] [--out FILE] [--require-bars]")
+		return errors.New("usage: apexctl rca eval --corpus DIR [--split calibration|held_out|all] [--replay --api URL] [--out FILE] [--require-bars | --gate]")
 	}
 	manifest, err := readRCAEvalManifest(*corpus)
 	if err != nil {
@@ -59,11 +67,20 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 	if *split != rca.SplitCalibration && *split != rca.SplitHeldOut && *split != rca.SplitAll {
 		return errors.New("--split must be calibration, held_out or all")
 	}
+	if *gate {
+		if *replay || *split != rca.SplitCalibration && *split != rca.SplitHeldOut {
+			return errors.New("--gate judges the committed held-out assessments; it takes no --replay and no other --split")
+		}
+		*requireBars, *split = true, rca.SplitHeldOut
+	}
 	if *requireBars && *split != rca.SplitHeldOut {
 		// The release gate is judged on trials the parameters never saw.
 		return errors.New("--require-bars needs --split held_out")
 	}
 	trials := manifest.TrialsIn(*split)
+	if *requireBars && len(trials) == 0 {
+		return &verdictError{exitCodeTestFailure, "no corpus: the manifest has no held-out trials, so nothing was judged"}
+	}
 	if *replay {
 		client := NewApiClient(*endpoint)
 		client.Client.Timeout = rcaTrialRequestTimeout
@@ -85,6 +102,9 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := checkRCALedger(*corpus, manifest, assessments, *split, *gate); err != nil {
+		return err
+	}
 	body, err := json.MarshalIndent(scores, "", "  ")
 	if err != nil {
 		return err
@@ -102,14 +122,69 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 		var unmet []string
 		for _, bar := range scores.Bars {
 			if !bar.Met {
-				unmet = append(unmet, bar.Name)
+				unmet = append(unmet, describeRCABar(bar))
 			}
 		}
 		if !scores.CorpusReady || len(unmet) > 0 {
-			return &verdictError{exitCodeTestFailure, fmt.Sprintf("release bars not met: corpus ready %v, unmet %s", scores.CorpusReady, strings.Join(unmet, ", "))}
+			return &verdictError{exitCodeTestFailure, fmt.Sprintf("release bars not met: corpus ready %v, unmet: %s", scores.CorpusReady, cmp.Or(strings.Join(unmet, "; "), "none"))}
 		}
 	}
 	return nil
+}
+
+// describeRCABar states a bar's result beside its interval.
+func describeRCABar(bar rca.BarResult) string {
+	if bar.Rate == nil {
+		return bar.Name + " not measured (bar " + bar.Bar + ")"
+	}
+	return fmt.Sprintf("%s %d of %d, 95%% interval %.1f%% to %.1f%% (bar %s)", bar.Name, bar.Rate.Successes, bar.Rate.Total, 100*bar.Rate.Low, 100*bar.Rate.High, bar.Bar)
+}
+
+// rcaBuildEngine is what a controller of this build stores as its engine.
+func rcaBuildEngine() string { return rca.EngineVersion() + "+" + rca.ArchiveAdapterVersion }
+
+// checkRCALedger logs a scoring that includes held-out trials, or with gate
+// checks that it is logged and of this build's engine.
+func checkRCALedger(corpus string, manifest rca.EvalManifest, assessments map[string]rca.Assessment, split string, gate bool) error {
+	if split == rca.SplitCalibration || len(manifest.TrialsIn(rca.SplitHeldOut)) == 0 {
+		return nil
+	}
+	scores, err := rca.ScoreEvaluation(manifest, assessments, rca.SplitHeldOut)
+	if err != nil {
+		return err
+	}
+	evaluation, err := rca.NewHeldOutEvaluation(manifest, scores, time.Now())
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(corpus, "ledger.json")
+	ledger := rca.EvalLedger{Schema: rca.EvalLedgerSchema}
+	data, err := readBounded(path, maxRCAEvalManifestBytes)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		if err := errors.Join(decodeStrictly(data, &ledger), ledger.Validate()); err != nil {
+			return fmt.Errorf("ledger.json: %w", err)
+		}
+	}
+	added, err := ledger.Record(evaluation)
+	switch {
+	case gate && evaluation.Engine != rcaBuildEngine():
+		return &verdictError{exitCodeTestFailure, fmt.Sprintf("the held-out assessments are of engine %s, and this build's is %s: replay them on the lab's controller", evaluation.Engine, rcaBuildEngine())}
+	case err != nil:
+		return err
+	case !added:
+		return nil
+	case gate:
+		return &verdictError{exitCodeTestFailure, "the held-out assessments are not in ledger.json: score them with --split held_out, and commit it with them"}
+	}
+	body, err := json.MarshalIndent(ledger, "", "  ")
+	if err != nil {
+		return err
+	}
+	return replaceFile(path, append(body, '\n'))
 }
 
 func readRCAEvalManifest(corpus string) (rca.EvalManifest, error) {

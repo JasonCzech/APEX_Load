@@ -1,0 +1,77 @@
+name: Root-cause accuracy
+
+# Scores the committed held-out assessments of the root-cause engine's
+# evaluation corpus (docs/qa/rca-eval) against the release bars, each week and on
+# request. It fails closed: without a corpus, with assessments of another engine
+# version than main's, or with an evaluation that ledger.json does not have, it
+# is red and says which. It stays red ("no corpus") until trials are collected.
+#
+# It replays nothing. The run archives are on the lab host only; replaying them
+# (apexctl rca eval --replay) and calibrating (TestRCACalibration) happen there.
+
+on:
+  schedule:
+    # 06:00 UTC on Mondays, before the weekly security scan.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rca-accuracy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Held-out release bars
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Judge the committed assessments
+        run: |
+          set -euo pipefail
+          mkdir -p rca-accuracy
+          go build -o "$RUNNER_TEMP/apexctl" ./cmd/apexctl
+          status=0
+          "$RUNNER_TEMP/apexctl" rca eval --corpus docs/qa/rca-eval --gate --out rca-accuracy/scores.json \
+            > /dev/null 2> rca-accuracy/verdict.txt || status=$?
+          cat rca-accuracy/verdict.txt
+          {
+            echo "## Root-cause accuracy"
+            echo
+            if [ "$status" -eq 0 ]; then
+              echo "Every release bar is met on the held-out trials."
+            else
+              echo "**The gate failed.**"
+              echo
+              echo '```'
+              cat rca-accuracy/verdict.txt
+              echo '```'
+            fi
+            if [ -f rca-accuracy/scores.json ]; then
+              echo
+              echo "| Bar | Required | Result | 95% interval | Met |"
+              echo "| --- | --- | --- | --- | --- |"
+              jq -r 'def pct: . * 1000 | round / 10; .bars[] | if .rate then "| \(.name) | \(.bar) | \(.rate.successes) of \(.rate.total) | \(.rate.low | pct)% to \(.rate.high | pct)% | \(.met) |" else "| \(.name) | \(.bar) | not measured | | \(.met) |" end' rca-accuracy/scores.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the scores
+        if: always()
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: rca-accuracy
+          path: rca-accuracy/
+          if-no-files-found: warn
+          retention-days: 90

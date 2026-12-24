@@ -73,6 +73,6 @@ func judgePayloadTime(ctx Context, r *Result) {
 		r.Reasons = append(r.Reasons, fmt.Sprintf("the larger responses account for about %.0f ms of the %.0f ms added to %s's download time: other downloads grew, or each byte took longer", added, download.DeltaMs, ctx.Phase.Transaction))
 	}
 	if r.PhaseContradicted {
-		r.Score -= penaltyPhase
+		r.Score -= ctx.weights().PenaltyPhase
 	}
 }

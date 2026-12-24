@@ -32,7 +32,7 @@ var AutoscalingLag = Signature{
 		}
 		return "", false
 	},
-	Extra: func(_ Context, r *Result) {
+	Extra: func(ctx Context, r *Result) {
 		for _, o := range r.Supporting {
 			if o.Replicas.ReadyFor <= replicasReadyLong {
 				return
@@ -40,7 +40,7 @@ var AutoscalingLag = Signature{
 		}
 		if len(r.Supporting) > 0 {
 			o := r.Supporting[0]
-			r.Score -= penaltyAgainst
+			r.Score -= ctx.weights().PenaltyAgainst
 			r.Reasons = append(r.Reasons, fmt.Sprintf("the symptom lasted another %s once the replicas %s wanted were ready", o.Replicas.ReadyFor.Round(time.Second), o.Series))
 		}
 	},

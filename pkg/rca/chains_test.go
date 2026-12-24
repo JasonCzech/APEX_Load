@@ -278,7 +278,7 @@ func TestAVariantsChangesMustFollowTheCauseToo(t *testing.T) {
 			h.decisive = uniqueSorted(h.decisive)
 			return h
 		}
-		l := newChainLinker(anomalies, byID, graph, runStates{})
+		l := newChainLinker(anomalies, byID, graph, runStates{}, LeadMargin)
 		kept, _ := l.cluster([]Hypothesis{
 			of("pool", "pool_exhaustion", "checkout", anomalies[0]),
 			of("both pools", "pool_exhaustion", "browse", anomalies[0], anomalies[1]),
@@ -294,7 +294,7 @@ func TestAVariantsChangesMustFollowTheCauseToo(t *testing.T) {
 func TestLongChainsAreCut(t *testing.T) {
 	anomalies, series, graph := chainWorld(true, nil, []chainCause{{kind: signatures.KindPool, entity: "ORDERS", from: 0, to: 60 * minute}})
 	byID := map[string]Series{series[0].ID: series[0]}
-	l := newChainLinker(anomalies, byID, graph, runStates{})
+	l := newChainLinker(anomalies, byID, graph, runStates{}, LeadMargin)
 	var hypotheses []Hypothesis
 	l.leads = map[string][]string{}
 	names := []string{"a", "b", "c", "d", "e", "f", "g"}
@@ -390,7 +390,7 @@ func TestLagOrdersTwoCauses(t *testing.T) {
 		if onsetOrder(cause, effect) != signatures.Unordered {
 			t.Fatalf("%s: the onsets say", name)
 		}
-		linker := newChainLinker([]Anomaly{cause, effect}, byID, graph, runStates{temporal: newTemporalJudge([]Anomaly{cause, effect}, series, levels, nil)})
+		linker := newChainLinker([]Anomaly{cause, effect}, byID, graph, runStates{temporal: newTemporalJudge([]Anomaly{cause, effect}, series, levels, LeadMargin, nil)}, LeadMargin)
 		steps, all := linker.follows([]evidencePiece{{cause.Series, &cause, cause.Onset, cause.End}}, []evidencePiece{{effect.Series, &effect, effect.Onset, effect.End}})
 		if all != tc.want || steps == nil || tc.want && (len(steps) != 1 || steps[0].Temporal == nil || steps[0].Relation != RelationLeadsTo) {
 			t.Fatalf("%s: %+v %v", name, steps, all)

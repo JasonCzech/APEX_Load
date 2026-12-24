@@ -79,14 +79,16 @@ type chainLinker struct {
 	series   map[string]Series
 	graph    *chainGraph
 	temporal *temporalJudge
+	// lead is Params.LeadMargin.
+	lead time.Duration
 
 	compared, uncompared int
 	unfinished           bool
 	tooFar               int
 }
 
-func newChainLinker(anomalies []Anomaly, series map[string]Series, graph Graph, states runStates) *chainLinker {
-	l := &chainLinker{leads: map[string][]string{}, changes: make(map[string]Anomaly, len(anomalies)), levels: map[string]StateEvidence{}, series: series, graph: newChainGraph(graph), temporal: states.temporal}
+func newChainLinker(anomalies []Anomaly, series map[string]Series, graph Graph, states runStates, lead time.Duration) *chainLinker {
+	l := &chainLinker{leads: map[string][]string{}, changes: make(map[string]Anomaly, len(anomalies)), levels: map[string]StateEvidence{}, series: series, graph: newChainGraph(graph), temporal: states.temporal, lead: lead}
 	for _, sig := range signatures.All() {
 		l.leads[sig.Name] = sig.LeadsTo
 	}
@@ -242,7 +244,7 @@ func (l *chainLinker) link(ranked []Hypothesis) {
 
 // follows compares what is behind two hypotheses. All of the effect's must have
 // begun after something of the cause's that was still under way, or had begun at
-// most LeadMargin earlier, and that the graph puts behind it or in front of it;
+// most Params.LeadMargin earlier, and that the graph puts behind it or in front of it;
 // the steps say which. Where only some did, or which came first or whether they
 // are related is not known, all is false and the steps are not nil.
 func (l *chainLinker) follows(causes, effects []evidencePiece) (steps []ChainStep, all bool) {
@@ -260,7 +262,7 @@ func (l *chainLinker) follows(causes, effects []evidencePiece) (steps []ChainSte
 			if tie == notTied {
 				continue
 			}
-			switch order := pieceOrder(cause, effect); {
+			switch order := l.pieceOrder(cause, effect); {
 			case order == signatures.Precedes && tie == firmlyTied:
 				if first == nil {
 					first = &ChainStep{From: cause.change.ID, To: effect.change.ID, Relation: RelationLeadsTo}
@@ -300,11 +302,11 @@ func (l *chainLinker) follows(causes, effects []evidencePiece) (steps []ChainSte
 
 // pieceOrder orders a cause's evidence against an effect's. One that had ended,
 // and begun longer ago than a cause may, is no cause: it reads as following.
-func pieceOrder(cause, effect evidencePiece) string {
+func (l *chainLinker) pieceOrder(cause, effect evidencePiece) string {
 	if cause.change == nil || effect.change == nil {
 		return signatures.Unordered
 	}
-	if cause.start.Before(effect.start.Add(-LeadMargin)) && !cause.end.After(effect.start) {
+	if cause.start.Before(effect.start.Add(-l.lead)) && !cause.end.After(effect.start) {
 		return signatures.Follows
 	}
 	return onsetOrder(*cause.change, *effect.change)

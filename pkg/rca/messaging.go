@@ -69,13 +69,13 @@ const QueueNearBound = 0.9
 
 // queueFull says that a queue was at or near the most messages it can hold as
 // the symptom began, when its senders are refused, or "".
-func queueFull(a, symptom Anomaly, s Series, evidence string) string {
+func queueFull(a, symptom Anomaly, s Series, evidence string, confirm int) string {
 	bound := s.Semantics.Bound
 	if evidence != signatures.KindQueueDepth || bound.Source == "" || bound.Value <= 0 {
 		return ""
 	}
 	reached := a.from + a.Effect
-	if use, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty); known {
+	if use, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty, confirm); known {
 		reached = max(reached, use)
 	}
 	if reached < QueueNearBound*bound.Value {

@@ -117,10 +117,15 @@ func RampUp(loads []float64, tolerance float64) int {
 // computation: the archive's report, the capacity sweep and the assessment all
 // call it.
 func FitLoadResponse(levels []ResponseLevel, saturates bool, floor float64) LoadFit {
+	return fitLoadResponse(levels, saturates, floor, KneeSlopeRatio)
+}
+
+// fitLoadResponse is FitLoadResponse with Params.KneeSlopeRatio.
+func fitLoadResponse(levels []ResponseLevel, saturates bool, floor, ratio float64) LoadFit {
 	levels = slices.Clone(levels)
 	slices.SortStableFunc(levels, func(a, b ResponseLevel) int { return cmp.Compare(a.Load, b.Load) })
 	levels = slices.CompactFunc(levels, func(a, b ResponseLevel) bool { return a.Load == b.Load })
-	fit, at := bendOf(levels, saturates, floor)
+	fit, at := bendOf(levels, saturates, floor, ratio)
 	if at < 0 {
 		return fit
 	}
@@ -128,7 +133,7 @@ func FitLoadResponse(levels []ResponseLevel, saturates bool, floor float64) Load
 	if len(levels) >= KneeStrongLevels {
 		fit.Quality = KneeStrong
 		for i := range levels {
-			_, without := bendOf(slices.Delete(slices.Clone(levels), i, i+1), saturates, floor)
+			_, without := bendOf(slices.Delete(slices.Clone(levels), i, i+1), saturates, floor, ratio)
 			if without >= i {
 				without++
 			}
@@ -143,7 +148,7 @@ func FitLoadResponse(levels []ResponseLevel, saturates bool, floor float64) Load
 
 // bendOf is the fit without its quality, and the index of the last good level,
 // -1 for none. The loads are distinct and in order.
-func bendOf(levels []ResponseLevel, saturates bool, floor float64) (LoadFit, int) {
+func bendOf(levels []ResponseLevel, saturates bool, floor, ratio float64) (LoadFit, int) {
 	points := weigh(levels)
 	slope, straight := fitLine(points)
 	out := LoadFit{SlopeBefore: slope, SlopeAfter: slope}
@@ -158,7 +163,7 @@ func bendOf(levels []ResponseLevel, saturates bool, floor float64) (LoadFit, int
 		span := points[last].x - points[b].x
 		expected := level + before*span
 		switch {
-		case saturates && after > before/KneeSlopeRatio, !saturates && (after <= 0 || after < KneeSlopeRatio*before):
+		case saturates && after > before/ratio, !saturates && (after <= 0 || after < ratio*before):
 			continue
 		case math.Abs(after-before)*span <= math.Max(floor, KneeMinRise*math.Abs(expected)), straight-squared < KneeMinImprovement, squared >= best:
 			continue
@@ -167,9 +172,9 @@ func bendOf(levels []ResponseLevel, saturates bool, floor float64) (LoadFit, int
 		out.SlopeBefore, out.SlopeAfter, out.strength, out.expected = before, after, straight-squared, expected
 	}
 	if at < 0 {
-		out.Reason = fmt.Sprintf("no load level past which it clearly grows at least %g times as fast", KneeSlopeRatio)
+		out.Reason = fmt.Sprintf("no load level past which it clearly grows at least %g times as fast", ratio)
 		if saturates {
-			out.Reason = fmt.Sprintf("no load level past which it clearly gains at most 1/%g as much per added load", KneeSlopeRatio)
+			out.Reason = fmt.Sprintf("no load level past which it clearly gains at most 1/%g as much per added load", ratio)
 		}
 		return out, -1
 	}
@@ -338,8 +343,8 @@ type loadResponses struct {
 
 // respond fits every symptom and cause at the loads of the run's ramp up, and
 // gives each that bends an anomaly. held are how near their limits they stayed.
-func respond(series []Series, levels []LoadLevel, held map[string]heldLevels, judged *JudgedSeries, params DetectParams, budgeter *Budgeter) (loadResponses, []Anomaly, []Limitation) {
-	out := loadResponses{bySeries: map[string]*LoadResponse{}}
+func respond(series []Series, levels []LoadLevel, held map[string]heldLevels, judged *JudgedSeries, tuned Params, budgeter *Budgeter) (loadResponses, []Anomaly, []Limitation) {
+	out, params := loadResponses{bySeries: map[string]*LoadResponse{}}, tuned.Detect
 	if groups := len(levelGroups(levels, params.LevelTolerance)); groups < 2 {
 		return out, nil, nil
 	}
@@ -363,7 +368,7 @@ func respond(series []Series, levels []LoadLevel, held map[string]heldLevels, ju
 			continue
 		}
 		s = inOrder(s)
-		r := axis.fit(s, levels, held[s.ID], params)
+		r := axis.fit(s, levels, held[s.ID], tuned)
 		if r == nil {
 			continue
 		}
@@ -401,7 +406,8 @@ func worsensDown(s Series) bool { return s.Semantics.Polarity == signatures.Lowe
 
 // fit is how one series answered the loads, nil when too few of them have
 // enough buckets.
-func (x loadAxis) fit(s Series, levels []LoadLevel, held heldLevels, params DetectParams) *LoadResponse {
+func (x loadAxis) fit(s Series, levels []LoadLevel, held heldLevels, tuned Params) *LoadResponse {
+	params := tuned.Detect
 	r := &LoadResponse{Series: s.ID, Role: s.role(), Kind: measures(s), Unit: s.Unit, LoadUnit: x.unit, Levels: []ResponseLevel{}, bent: -1, bound: -1}
 	spans := segments(s, levels)
 	for i, group := range x.members {
@@ -435,7 +441,7 @@ func (x loadAxis) fit(s Series, levels []LoadLevel, held heldLevels, params Dete
 		}
 	}
 	saturates := r.Role == RoleSymptom && r.Kind == signatures.KindThroughput
-	if r.LoadFit = FitLoadResponse(fitted, saturates, unitFloor(s, params)); worsensDown(s) {
+	if r.LoadFit = fitLoadResponse(fitted, saturates, unitFloor(s, params), tuned.KneeSlopeRatio); worsensDown(s) {
 		r.SlopeBefore, r.SlopeAfter, r.expected = -r.SlopeBefore, -r.SlopeAfter, -r.expected
 	}
 	if r.FirstDegradedLoad != nil {

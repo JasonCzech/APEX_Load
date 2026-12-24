@@ -18,28 +18,23 @@ var CapacityLimit = Signature{
 	Falsification: "the bend stays at the same load once the named resource is given more, or the resource has room at that load when it is measured again",
 }
 
-// weightBend is a resource that bends with the symptom, or reaches its limit
-// there. The load moves both, so no more is known of their order than of what
-// was at its limit throughout.
-const weightBend = weightState
-
 // JudgeBend decides it for one symptom's bend: supported by what ran out or
 // bends with it, contradicted when what the symptom depends on did neither,
 // and otherwise without evidence.
-func (s Signature) JudgeBend(l Levels, measured bool) Result {
+func (s Signature) JudgeBend(w Weights, l Levels, measured bool) Result {
 	r := Result{Signature: s.Name, Verdict: MissingEvidence}
 	var support []contribution
 	for _, state := range l.Saturated {
 		r.States = append(r.States, state)
-		support = append(support, state.contribution(weightBend))
+		support = append(support, w.contributionOfState(state, w.State))
 	}
 	switch {
 	case len(support) > 0:
-		r.Verdict, r.Score = Supported, grouped(support)
+		r.Verdict, r.Score = Supported, w.grouped(support)
 	case !measured:
 		r.Missing = append(r.Missing, s.Required...)
 	case l.Connected:
-		r.Verdict, r.Score, r.Reasons = Contradicted, -penaltyFlat, l.Clear
+		r.Verdict, r.Score, r.Reasons = Contradicted, -w.PenaltyFlat, l.Clear
 	default:
 		r.Reasons = l.Unsettled
 	}

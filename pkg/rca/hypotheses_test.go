@@ -244,7 +244,7 @@ func TestNoDetectionIsInsufficientEvidence(t *testing.T) {
 func TestValidityCapsHypothesisConfidence(t *testing.T) {
 	anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
 	for verdict, want := range map[string]string{ValidityValid: ConfidenceHigh, ValiditySuspect: ConfidenceMedium, ValidityUnknown: ConfidenceMedium, ValidityInvalid: ConfidenceLow} {
-		hypotheses, _, _, limitations := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil, &Validity{Verdict: verdict, Reasons: []string{"generator_cpu"}}, runStates{})
+		hypotheses, _, _, limitations := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultParams, nil, nil, &Validity{Verdict: verdict, Reasons: []string{"generator_cpu"}}, runStates{})
 		h := hypothesisFor(hypotheses, "resource_pressure")
 		if h.Confidence != want || (h.ConfidenceCap != nil) != (verdict != ValidityValid) || hasLimitation(limitations, LimitationValidityCapsConfidence) != (verdict != ValidityValid) {
 			t.Errorf("%s: %s capped by %v", verdict, h.Confidence, h.ConfidenceCap)
@@ -275,10 +275,10 @@ func TestOneCauseAtBothScopesIsOneHypothesis(t *testing.T) {
 
 func TestEngineVersionFollowsItsParameters(t *testing.T) {
 	before := EngineVersion()
-	previous := DefaultDetectParams
-	DefaultDetectParams.MaxBaselineBuckets++
+	previous := DefaultParams
+	DefaultParams.Detect.MaxBaselineBuckets++
 	after := EngineVersion()
-	DefaultDetectParams = previous
+	DefaultParams = previous
 	if before == after || EngineVersion() != before || !strings.HasPrefix(before, EngineVersionBase+"+") {
 		t.Fatalf("%s -> %s", before, after)
 	}

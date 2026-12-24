@@ -74,17 +74,19 @@ type GeneratorMetric struct {
 }
 
 // GeneratorMetrics are the uses read from a generator's samples.
-var GeneratorMetrics = func() []GeneratorMetric {
+var GeneratorMetrics = generatorMetrics(DefaultValidityRules)
+
+// generatorMetrics are those with the limits validity rules set.
+func generatorMetrics(r ValidityRules) []GeneratorMetric {
 	limited := func(name string, limit float64) GeneratorMetric {
 		return GeneratorMetric{Name: name, Unit: "%", Limit: limit, Pressing: limit * GeneratorPressureShare}
 	}
-	r := DefaultValidityRules
 	return []GeneratorMetric{
 		limited("cpu_pct", r.CPUPct), limited("memory_pct", r.MemoryPct), limited("gc_pause_pct", r.GCPausePct), limited("ephemeral_port_pct", r.PortPct),
 		limited("steal_pct", r.StealPct), limited("throttled_pct", r.ThrottledFraction*100),
 		{Name: "net_drops", Unit: "1/s", Pressing: GeneratorPacketRate, Shared: true}, {Name: "retransmits", Unit: "1/s", Pressing: GeneratorPacketRate, Shared: true},
 	}
-}()
+}
 
 // generatorFit is how far a change on the load generators can explain a
 // symptom, of a run that generators of them drove. A generator that is short
@@ -93,7 +95,7 @@ var GeneratorMetrics = func() []GeneratorMetric {
 // returns the change as dated by when the use got that high: the anomaly's own
 // onset, unless it began before windowStart, which is then too early unless
 // the use only passed the level since.
-func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, windowStart time.Time) (_ dependencyFit, dated Anomaly, early bool) {
+func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, windowStart time.Time, params Params) (_ dependencyFit, dated Anomaly, early bool) {
 	dated, early = a, a.Onset.Before(windowStart)
 	fit := func(f dependencyFit) (dependencyFit, Anomaly, bool) { return f, dated, early }
 	if s.Kind == SeriesEvent {
@@ -102,7 +104,7 @@ func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, win
 	if a.End.Before(symptom.Onset.Add(-a.OnsetUncertainty - symptom.OnsetUncertainty)) {
 		return fit(dependencyFit{slight: true, reason: fmt.Sprintf("%s was back to normal %s before the symptom began", s.ID, symptom.Onset.Sub(a.End).Round(time.Second))})
 	}
-	reached, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty)
+	reached, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty, params.Detect.ConfirmBuckets)
 	if !known {
 		reached = a.from + a.Effect
 	}
@@ -115,16 +117,17 @@ func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, win
 	if i := strings.LastIndex(name, "/"); i >= 0 {
 		target, metric = name[:i], name[i+1:]
 	}
-	i := slices.IndexFunc(GeneratorMetrics, func(m GeneratorMetric) bool { return m.Name == metric })
+	metrics := generatorMetrics(params.Validity)
+	i := slices.IndexFunc(metrics, func(m GeneratorMetric) bool { return m.Name == metric })
 	if i < 0 {
 		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: s.ID + " has no known limit"})
 	}
-	m := GeneratorMetrics[i]
+	m := metrics[i]
 	if reached < m.Pressing {
 		return fit(dependencyFit{slight: true, reason: fmt.Sprintf("%s of %s was only at %s when the symptom began, below the %s that can slow a run", metric, target, amount(reached, m.Unit), amount(m.Pressing, m.Unit))})
 	}
 	if early {
-		before, known := useBefore(s, windowStart)
+		before, known := useBefore(s, windowStart, params.Detect.ConfirmBuckets)
 		level := m.Pressing
 		if before >= level && m.Limit > 0 && reached >= m.Limit {
 			level = m.Limit
@@ -134,11 +137,11 @@ func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, win
 			return fit(dependencyFit{})
 		case before < level && reached-before >= m.Pressing*GeneratorRiseShare:
 			early = false
-			dated.Onset = passed(s, level, windowStart, symptom.Onset)
+			dated.Onset = passed(s, level, windowStart, symptom.Onset, params.Detect.ConfirmBuckets)
 		case m.Limit > 0 && reached >= m.Limit:
 			// It went on at its limit, or came to it very slowly.
 			early = false
-			return fit(dependencyFit{ceiling: ConfidenceLow, reason: fmt.Sprintf("%s of %s was at %s when the symptom began, over its limit of %s, but already near it %s earlier", metric, target, amount(reached, m.Unit), amount(m.Limit, m.Unit), LeadMargin)})
+			return fit(dependencyFit{ceiling: ConfidenceLow, reason: fmt.Sprintf("%s of %s was at %s when the symptom began, over its limit of %s, but already near it %s earlier", metric, target, amount(reached, m.Unit), amount(m.Limit, m.Unit), params.LeadMargin)})
 		default:
 			return fit(dependencyFit{})
 		}
@@ -212,10 +215,9 @@ func refusedShare(classes []ErrorClassShare) (refused, unnamed float64, known bo
 	return refused / total, unnamed / total, true
 }
 
-// useAround is the highest use a series held for DetectParams.ConfirmBuckets
+// useAround is the highest use a series held for n (DetectParams.ConfirmBuckets)
 // buckets around a time that is uncertain by within.
-func useAround(s Series, at time.Time, within time.Duration) (float64, bool) {
-	n := DefaultDetectParams.ConfirmBuckets
+func useAround(s Series, at time.Time, within time.Duration, n int) (float64, bool) {
 	around := within + time.Duration(n)*s.Bucket
 	points := usableBetween(s, at.Add(-around), at.Add(around))
 	highest, known := 0.0, false
@@ -228,8 +230,8 @@ func useAround(s Series, at time.Time, within time.Duration) (float64, bool) {
 }
 
 // useBefore is a series' usual use just before a time.
-func useBefore(s Series, at time.Time) (float64, bool) {
-	back := max(GeneratorUseLookback, time.Duration(DefaultDetectParams.ConfirmBuckets)*s.Bucket)
+func useBefore(s Series, at time.Time, n int) (float64, bool) {
+	back := max(GeneratorUseLookback, time.Duration(n)*s.Bucket)
 	points := usableBetween(s, at.Add(-back), at)
 	if len(points) == 0 {
 		return 0, false
@@ -239,8 +241,7 @@ func useBefore(s Series, at time.Time) (float64, bool) {
 
 // passed is when a series first held a level between two times, or the later
 // one.
-func passed(s Series, level float64, from, to time.Time) time.Time {
-	n := DefaultDetectParams.ConfirmBuckets
+func passed(s Series, level float64, from, to time.Time, n int) time.Time {
 	points := usableBetween(s, from, to)
 	for i := n; i <= len(points); i++ {
 		if medianOf(pointValues(points[i-n:i])) >= level {

@@ -15,6 +15,7 @@ and fault injection described in [Collecting trials](#collecting-trials).
 | `manifest.json` | `apexload.rca_eval_manifest.v2`: one entry per trial |
 | `assessments/<trial>.json` | The trial's assessment: bare, or an analysis or bundle response |
 | `discards.jsonl` | One line for each attempt the collector threw away, and why |
+| `ledger.json` | `apexload.rca_eval_ledger.v1`: every time the held-out trials were scored ([Held-out ledger](#held-out-ledger)) |
 | `scores/<date>-<split>.json` | `apexload.rca_eval_scores.v2` results worth keeping |
 
 Run archives stay in the data directory of the controller that ran them. The
@@ -193,7 +194,7 @@ assessments state one.
 
 ## Running the harness
 
-Score saved assessments:
+Score saved assessments of the calibration split:
 
 ```bash
 apexctl rca eval --corpus docs/qa/rca-eval --split calibration
@@ -214,7 +215,106 @@ archive no longer matches the hashes its manifest records, or when its evidence
 digest is not the pinned one. A pin made under an earlier engine still holds: the
 controller also states what earlier engines took the digest to be. The project's
 mapping and metric-kind decisions are not pinned, and a replay reads today's.
-Scores list each engine version they came from; a mix of versions is a corpus gap.
+Scores list each engine version they came from; a mix of versions is a corpus gap,
+and held-out assessments of more than one are not scored at all.
+
+Each bar states what was counted (`rate`) with its Wilson 95% interval, and a
+failed gate prints it beside the result. Read it: no wrong high-confidence
+conclusion in 70 trials still allows a true rate of about 5%.
+
+### Held-out ledger
+
+The held-out trials are a fair test only while nobody tunes by them, so an engine
+version is judged by them once. `--split held_out` and `--split all` write the
+engine version, time, digests of the held-out labels and of their scores, and the
+bars to `ledger.json` before they show anything. The same result again changes
+nothing. Another result of an engine version that is listed is refused, whether the
+assessments or the held-out trials changed: it needs a new version, which any change
+of the engine or its parameters makes. Collect the whole corpus before the first
+evaluation. Commit the ledger with the assessments. Calibration trials may be scored
+as often as wanted, and added later.
+
+The ledger keeps honest people honest. Nothing stops anyone from deleting an entry,
+which the file's history shows.
+
+### Accuracy gate
+
+`.github/workflows/rca-accuracy.yml` runs each Monday and on request:
+
+```bash
+apexctl rca eval --corpus docs/qa/rca-eval --gate
+```
+
+It scores the committed held-out assessments and changes nothing. It fails when:
+
+- there are no held-out trials (`no corpus`), which is so today and stays so until
+  trials are collected;
+- the corpus is not ready or a bar is not met;
+- the assessments are of another engine version than the build's, archive adapter
+  included: replay them on the lab host after each change of the engine;
+- the evaluation is not in `ledger.json`, or is there with another result.
+
+It replays nothing, because the run archives are on the lab host only.
+
+## Calibrating
+
+`TestRCACalibration` in `pkg/api` compares engine parameters (`rca.Params`) over the
+archives of the calibration trials. It runs on the lab host, with the lab's
+controller stopped:
+
+```bash
+APEXLOAD_RCA_CALIBRATION=docs/qa/rca-eval \
+APEXLOAD_RCA_CALIBRATION_DB=/lab/apexload.db \
+APEXLOAD_RCA_CALIBRATION_NULL_TABLES=/lab/null-tables \
+APEXLOAD_RCA_CALIBRATION_OUT=/lab/calibration.json \
+go test ./pkg/api -run '^TestRCACalibration$' -count=1 -timeout 24h -v
+```
+
+It fails with `no corpus` when the manifest has no calibration trials, and refuses to
+read a held-out one. It works on a copy of the database and only reads the archives,
+which must be whole and hold the evidence the trials pin. Set
+`APEXLOAD_RCA_CALIBRATION_WORKDIR` to the directory the controller ran in when its
+archive directory was a relative path. All calibration evidence is held in memory.
+
+It tries one group of parameters after another, each from what the groups before it
+chose:
+
+| Order | Parameters | Tried |
+| --- | --- | --- |
+| 1 | Alarm threshold (`cusum_h`) | 5, 6, 8 |
+| 2 | Effect floors, together | 0.5, 1 and 2 times |
+| 3 | Lead margin | 2, 5 and 10 minutes |
+| 4 | Validity: the room left below the CPU, memory and port limits, then the time lost to steal, throttling and collection | 0.5, 1 and 2 times each |
+| 5 | Knee ratio | 2, 3, 4 |
+| 6 | Each signature weight | 0.75, 1 and 1.25 times its default |
+
+The candidate with the fewest false onsets per series-hour is chosen, provided it
+misses no more than 2 points more of the symptom onsets, or of the cause onsets, than
+the defaults do, and leaves no more trials unscorable. Between equals, fewer wrong
+high-confidence conclusions decide, then less false attribution, then better validity
+agreement, top-1 and top-3; else nothing changes. Lead margin, validity, knee ratio
+and weights do not change what detection finds, so only those later measures tell
+their candidates apart. The trials need `symptom` and `cause` targets, or
+the test fails: missed onsets could not be judged.
+
+An alarm threshold needs a table of what chance gives at it
+(`pkg/rca/fdr_null.json` is the default's), or no change is set aside as chance.
+Make those for 5 and 6 first:
+
+```bash
+APEXLOAD_RCA_NULL_TABLE=write APEXLOAD_RCA_NULL_TABLE_H=6 \
+APEXLOAD_RCA_NULL_TABLE_OUT=/lab/null-tables/fdr_null_h6.json \
+go test ./pkg/rca -run TestNullTable -timeout 60m
+```
+
+The result is a report, and no parameter changes. With few trials the best of many
+candidates is partly luck, so weigh its interval before adopting it. To adopt
+values, change the defaults (`DefaultDetectParams`, `DefaultValidityRules`,
+`DefaultWeights`, `LeadMargin`, `KneeSlopeRatio`) and the version that names them
+(`DetectParamsVersion`, `ValidityRulesVersion`, `signatures.Version` or
+`EngineVersionBase`), and write the null table and
+`pkg/rca/testdata/assessments.golden.json` again. Then replay the corpus, and score
+the held-out split once.
 
 ## Collecting trials
 

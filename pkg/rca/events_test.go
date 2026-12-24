@@ -107,7 +107,7 @@ func eventHypotheses(t *testing.T, withCPU bool, events ...Series) ([]Hypothesis
 	}
 	found, _, _ := detect(t, DetectionInput{Levels: oneLevel(200), Series: events})
 	series = append(series, events...)
-	return hypothesize(append(anomalies, found...), series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil, runStates{})
+	return hypothesize(append(anomalies, found...), series, allJudged(series), graph, oneLevel(200), DefaultParams, nil, nil, nil, runStates{})
 }
 
 func TestProviderEventHypothesis(t *testing.T) {
@@ -319,7 +319,7 @@ func TestRecurringEventsGiveWayFirst(t *testing.T) {
 		return Anomaly{ID: series, Series: series, Scope: ScopeTime, Onset: detectStart, PeakZ: z, Recurring: recurring}
 	}
 	isDetail := func(a Anomaly) bool { return a.Series == "detail" }
-	kept, cut, cutEvents := keepAnomalies([]Anomaly{at("event/a/b/error_log", 90, true), at("detail", 5, false), at("event/a/c/error_log", 6, false)}, 2, nil, isDetail)
+	kept, cut, cutEvents := keepAnomalies([]Anomaly{at("event/a/b/error_log", 90, true), at("detail", 5, false), at("event/a/c/error_log", 6, false)}, 2, nil, isDetail, LeadMargin)
 	if cut != 1 || len(cutEvents) != 1 || len(kept) != 2 || slices.ContainsFunc(kept, func(a Anomaly) bool { return a.Recurring }) {
 		t.Fatalf("kept %+v, cut %+v", kept, cutEvents)
 	}
@@ -344,7 +344,7 @@ func TestNeededRecurringEventsGiveWayToo(t *testing.T) {
 		}
 	}
 	const limit = 109
-	kept, cut, _ := keepAnomalies(all, limit, isSymptom, isDetail)
+	kept, cut, _ := keepAnomalies(all, limit, isSymptom, isDetail, LeadMargin)
 	if len(kept) != limit || cut != len(all)-limit {
 		t.Fatalf("kept %d, cut %d", len(kept), cut)
 	}

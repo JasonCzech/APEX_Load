@@ -72,16 +72,6 @@ type PhaseIndicator struct {
 	NeedsHandshakes bool
 }
 
-// Phase scoring: a symptom transaction whose extra time grew in one of a
-// signature's phases adds bonusPhase to a signature its other evidence
-// already supports; one whose extra time was dominated by a phase the
-// signature cannot explain costs it penaltyPhase. Attribution alone never
-// supports a signature: it has no onset and no graph path.
-const (
-	bonusPhase   = 0.5
-	penaltyPhase = 0.5
-)
-
 // phaseLabels name the phases in notes and reasons.
 var phaseLabels = map[string]string{PhaseDNS: "DNS", PhaseConnect: "connect", PhaseTLS: "TLS", PhaseServer: "server", PhaseDownload: "download"}
 
@@ -112,7 +102,7 @@ func signedMs(v float64) string {
 // it, whatever else grew. Otherwise growth in one of its phases strengthens
 // it, but only when it is already supported. It runs after every other
 // score change, just before the verdict.
-func (s Signature) judgePhases(shift *PhaseShift, r *Result) {
+func (s Signature) judgePhases(w Weights, shift *PhaseShift, r *Result) {
 	if shift == nil || len(s.Phases) == 0 || r.PhaseContradicted {
 		return
 	}
@@ -122,7 +112,7 @@ func (s Signature) judgePhases(shift *PhaseShift, r *Result) {
 				if g.Phase != shift.Dominant {
 					continue
 				}
-				r.Score -= penaltyPhase
+				r.Score -= w.PenaltyPhase
 				r.PhaseContradicted = true
 				names := make([]string, 0, len(s.Phases))
 				for _, i := range s.Phases {
@@ -151,7 +141,7 @@ func (s Signature) judgePhases(shift *PhaseShift, r *Result) {
 		if len(r.Supporting) == 0 || r.Score <= 0 {
 			return
 		}
-		r.Score += bonusPhase
+		r.Score += w.BonusPhase
 		r.PhaseSupported = true
 		note := shift.describe(g)
 		if indicator.NeedsHandshakes {

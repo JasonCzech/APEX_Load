@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -335,6 +336,10 @@ type DetectionInput struct {
 	// and the limits whose breach is never set aside as chance.
 	percentiles, baselinePercentiles *PercentileEvidence
 	targets                          []Target
+	// lead is Params.LeadMargin and null the null table; unset they are the
+	// defaults.
+	lead time.Duration
+	null *nullTable
 }
 
 // JudgedSeries records, per scope, the series detection compared with a
@@ -546,7 +551,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		}
 	}
 	tails, baselineTails := tailsOf(input.percentiles), tailsOf(input.baselinePercentiles)
-	out := &detectOutput{params: params, judged: JudgedSeries{}, insufficient: map[string]bool{}, references: map[string][]timeSpan{}}
+	out := &detectOutput{params: params, lead: cmp.Or(input.lead, LeadMargin), null: cmp.Or(input.null, nullScores()), judged: JudgedSeries{}, insufficient: map[string]bool{}, references: map[string][]timeSpan{}}
 	// matched counts the series compared with the baseline's: those that can
 	// be a symptom apart from the rest, as only they start an analysis.
 	matched, symptomSeries, symptomsMatched := 0, 0, 0
@@ -647,7 +652,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	}
 	out.boundDeviceBursts(isDevice, isSymptom)
 	found, chance := splitChance(out.anomalies)
-	anomalies, cut, _ := keepAnomalies(found, params.MaxAnomalies, isSymptom, isDetail)
+	anomalies, cut, _ := keepAnomalies(found, params.MaxAnomalies, isSymptom, isDetail, out.lead)
 	// What chance explains fills only the room all the rest leaves.
 	if room := params.MaxAnomalies - len(anomalies); room > 0 || params.MaxAnomalies <= 0 {
 		kept, left := strongest(chance, room, func(a Anomaly) float64 { return math.Abs(a.PeakZ) }, func(a Anomaly) string { return a.ID })
@@ -840,7 +845,7 @@ func sortedPoints(points []SeriesPoint) []SeriesPoint {
 // would use (relevantBursts), then the strongest others. Recurring bursts,
 // needed ones first, get only the room all the rest leaves. It returns the
 // device bursts it cut, whose series say nothing over their time.
-func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly) bool) ([]Anomaly, int, []Anomaly) {
+func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly) bool, lead time.Duration) ([]Anomaly, int, []Anomaly) {
 	if n <= 0 || len(anomalies) <= n {
 		return anomalies, 0, nil
 	}
@@ -877,7 +882,7 @@ func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly)
 		}
 		var needed []Anomaly
 		taken := map[string]bool{}
-		for _, a := range slices.Concat(relevantBursts(symptoms, device), relevantBursts(causes, device)) {
+		for _, a := range slices.Concat(relevantBursts(symptoms, device, lead), relevantBursts(causes, device, lead)) {
 			switch {
 			case taken[a.ID]:
 				continue
@@ -937,9 +942,9 @@ func dropped(all, kept []Anomaly) []Anomaly {
 
 // relevantBursts are, for each primary anomaly (the strongest first) and
 // each device series, the burst a hypothesis about it would use: in
-// [onset − LeadMargin, End], the strongest at or before its onset, else the
+// [onset − lead, End], the strongest at or before its onset, else the
 // strongest after it (betterDeviceBurst). Each burst once.
-func relevantBursts(primary, device []Anomaly) []Anomaly {
+func relevantBursts(primary, device []Anomaly, lead time.Duration) []Anomaly {
 	bySeries := map[string][]Anomaly{}
 	var names []string
 	for _, a := range device {
@@ -963,7 +968,7 @@ func relevantBursts(primary, device []Anomaly) []Anomaly {
 	seen := map[string]bool{}
 	var out []Anomaly
 	for _, p := range ordered {
-		from := p.Onset.Add(-LeadMargin)
+		from := p.Onset.Add(-lead)
 		for _, name := range names {
 			bursts := bySeries[name]
 			var best *Anomaly
@@ -997,8 +1002,12 @@ func strongest[T any](items []T, n int, score func(T) float64, key func(T) strin
 }
 
 type detectOutput struct {
-	judged    JudgedSeries
-	params    DetectParams
+	judged JudgedSeries
+	params DetectParams
+	// lead is Params.LeadMargin.
+	lead time.Duration
+	// null is the null table; nil is the embedded one.
+	null      *nullTable
 	anomalies []Anomaly
 	spikes    []Spike
 	// insufficient names the series that lacked baseline at some level, in
@@ -1450,7 +1459,7 @@ func (o *detectOutput) boundDeviceBursts(isDevice, isSymptom func(Anomaly) bool)
 		}
 		sort.SliceStable(bursts, func(i, j int) bool { return bursts[i].Onset.Before(bursts[j].Onset) })
 		keep := map[string]bool{bursts[0].ID: true, bursts[len(bursts)-1].ID: true}
-		for _, a := range relevantBursts(symptoms, bursts) {
+		for _, a := range relevantBursts(symptoms, bursts, o.lead) {
 			keep[a.ID] = true
 		}
 		var fresh, recurring []Anomaly

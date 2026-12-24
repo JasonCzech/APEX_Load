@@ -21,7 +21,7 @@ const (
 // saturationFit is the confidence a rise of a saturation measure allows: low
 // while the resource was still far from running out as the symptom began, and
 // medium when how far is not known; "" for no limit.
-func saturationFit(a, symptom Anomaly, s Series, evidence string) (ceiling, reason string) {
+func saturationFit(a, symptom Anomaly, s Series, evidence string, confirm int) (ceiling, reason string) {
 	var part float64
 	switch evidence {
 	case signatures.KindDiskBusy:
@@ -36,7 +36,7 @@ func saturationFit(a, symptom Anomaly, s Series, evidence string) (ceiling, reas
 		return "", ""
 	}
 	reached := a.from + a.Effect
-	if use, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty); known {
+	if use, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty, confirm); known {
 		reached = use
 	}
 	if part == 0 {

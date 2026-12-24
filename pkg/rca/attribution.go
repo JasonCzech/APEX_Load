@@ -401,7 +401,7 @@ func KeepAttributionComponents(attributions []Attribution, n int) []Attribution 
 // attribute divides the time added to each transaction whose p95 rose: its
 // window against the buckets detection used as its baseline. It costs one pass
 // over a transaction's instances per change.
-func attribute(anomalies []Anomaly, references map[string][]timeSpan, run, baseline *InstanceEvidence, budgeter *Budgeter) ([]Attribution, []Limitation) {
+func attribute(anomalies []Anomaly, references map[string][]timeSpan, run, baseline *InstanceEvidence, lead time.Duration, budgeter *Budgeter) ([]Attribution, []Limitation) {
 	if run == nil {
 		return nil, nil
 	}
@@ -444,7 +444,7 @@ func attribute(anomalies []Anomaly, references map[string][]timeSpan, run, basel
 		}
 		for i := range found.Phases {
 			if found.Phases[i].DeltaMs > 0 {
-				found.Phases[i].Onset = phaseOnset(anomalies, name, found.Phases[i].Phase, *a)
+				found.Phases[i].Onset = phaseOnset(anomalies, name, found.Phases[i].Phase, *a, lead)
 			}
 		}
 		out = append(out, *found)
@@ -465,16 +465,17 @@ func PhaseSeriesID(transaction, phase string) string {
 	return NodeTransaction + "/" + transaction + "/phase_" + phase + "_ms"
 }
 
-// phaseOnset is when a phase first began to add time around a symptom, nil when
+// phaseOnset is when a phase first began to add time around a symptom, or up to
+// lead before it, nil when
 // it did not. Calls that ran side by side add it as their overlap falls.
-func phaseOnset(anomalies []Anomaly, transaction, phase string, symptom Anomaly) *time.Time {
+func phaseOnset(anomalies []Anomaly, transaction, phase string, symptom Anomaly, lead time.Duration) *time.Time {
 	var first *time.Time
 	series, way := PhaseSeriesID(transaction, phase), DirectionIncrease
 	if phase == PhaseOverlap {
 		way = DirectionDecrease
 	}
 	for _, a := range anomalies {
-		if a.Series == series && a.Scope == symptom.Scope && a.Direction == way && !a.Onset.Before(symptom.Onset.Add(-LeadMargin)) && !a.Onset.After(symptom.End) &&
+		if a.Series == series && a.Scope == symptom.Scope && a.Direction == way && !a.Onset.Before(symptom.Onset.Add(-lead)) && !a.Onset.After(symptom.End) &&
 			(first == nil || a.Onset.Before(*first)) {
 			at := a.Onset
 			first = &at

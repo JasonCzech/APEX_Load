@@ -364,7 +364,7 @@ func TestAnomalyCapKeepsCausesBeforeJointSlices(t *testing.T) {
 		{ID: "cpu", Series: "monitor/prometheus/cpu", PeakZ: 15},
 		{ID: "tx", Series: "transaction/checkout", PeakZ: 20},
 	}
-	kept, cut, _ := keepAnomalies(anomalies, 3, nil, nil)
+	kept, cut, _ := keepAnomalies(anomalies, 3, nil, nil, LeadMargin)
 	ids := map[string]bool{}
 	for _, anomaly := range kept {
 		ids[anomaly.ID] = true
@@ -372,7 +372,7 @@ func TestAnomalyCapKeepsCausesBeforeJointSlices(t *testing.T) {
 	if cut != 1 || len(kept) != 3 || !ids["cpu"] || !ids["tx"] || !ids["j1"] || ids["j2"] {
 		t.Fatalf("kept %+v cut %d", kept, cut)
 	}
-	if kept, cut, _ := keepAnomalies(anomalies, 10, nil, nil); cut != 0 || len(kept) != 4 {
+	if kept, cut, _ := keepAnomalies(anomalies, 10, nil, nil, LeadMargin); cut != 0 || len(kept) != 4 {
 		t.Fatal("cut within the cap")
 	}
 }

@@ -1,0 +1,12 @@
+{
+  "engine": "apexload.rca.engine.v14+validity.v4+detect.v7+browser_baseline.v1+apexload.rca_graph.v2+signatures.v8+a4ffb5666200.2e1ff945537f",
+  "assessments": {
+    "baseline": "0759aec0b4bdfa44",
+    "bend": "89817eee745468bf",
+    "calls": "f5567d7dbb17a601",
+    "chance": "7cd55dc89cfbc347",
+    "events": "e9ddd88071d050ff",
+    "generators": "53defd503c953038",
+    "held": "a3157273fd87572e"
+  }
+}

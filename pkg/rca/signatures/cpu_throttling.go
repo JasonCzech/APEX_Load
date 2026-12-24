@@ -12,13 +12,13 @@ var CPUThrottling = Signature{
 	Competing:     []string{"resource_pressure", "autoscaling_lag"},
 	Falsification: "This is wrong if raising the CPU limit leaves latency unchanged.",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
-	Extra: func(_ Context, r *Result) {
+	Extra: func(ctx Context, r *Result) {
 		// A limit is reached by using CPU: throttling beside less use of it by
 		// the same container is of something else, or of short bursts. Another
 		// host's CPU, which may idle because of the throttling, says nothing.
 		throttled := r.decisive()
 		if len(throttled) > 0 && !slices.ContainsFunc(throttled, func(o Observation) bool { return !o.Beside.Any || !o.Beside.Down || o.Beside.Up }) {
-			r.Score -= penaltyAgainst
+			r.Score -= ctx.weights().PenaltyAgainst
 			r.Reasons = append(r.Reasons, "CPU use fell while throttling rose, which a CPU limit being reached does not explain")
 		}
 	},

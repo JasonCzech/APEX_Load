@@ -401,7 +401,10 @@ type BarResult struct {
 	Name  string   `json:"name"`
 	Bar   string   `json:"bar"`
 	Value *float64 `json:"value,omitempty"`
-	Met   bool     `json:"met"`
+	// Rate is what was counted, with its 95% interval: none wrong in 70 trials
+	// still allows a true rate of 5%.
+	Rate *Rate `json:"rate,omitempty"`
+	Met  bool  `json:"met"`
 }
 
 // EvalMeasures are what is measured of a set of trials. A rate is absent when
@@ -732,13 +735,13 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 		if rate == nil {
 			return BarResult{Name: name, Bar: bar}
 		}
-		return BarResult{Name: name, Bar: bar, Value: &rate.Value, Met: met(rate.Value)}
+		return BarResult{Name: name, Bar: bar, Value: &rate.Value, Rate: rate, Met: met(rate.Value)}
 	}
 	wrongHigh := float64(all.wrongHigh)
 	scores.Bars = []BarResult{
 		bar("top1_recovery", ">= 0.80", scores.Top1, func(v float64) bool { return v >= BarTop1 }),
 		bar("top3_recovery", ">= 0.90", scores.Top3, func(v float64) bool { return v >= BarTop3 }),
-		{Name: "unsupported_high_confidence", Bar: "0", Value: &wrongHigh, Met: all.wrongHigh == 0},
+		{Name: "unsupported_high_confidence", Bar: "0", Value: &wrongHigh, Rate: scores.UnsupportedHighConfidence, Met: scores.UnsupportedHighConfidence != nil && all.wrongHigh == 0},
 		bar("false_attribution", "<= 0.05", scores.FalseAttribution, func(v float64) bool { return v <= BarFalseAttribution }),
 	}
 	if len(scores.Engines) > 1 {

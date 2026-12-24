@@ -12,7 +12,7 @@ import (
 
 // capacitiesOf are the capacity results of a run at these levels.
 func capacitiesOf(levels []LoadLevel, series ...Series) []Capacity {
-	responses, _, _ := respond(series, levels, nil, &JudgedSeries{}, DefaultDetectParams, NewBudgeter(DefaultBudget, nil, nil))
+	responses, _, _ := respond(series, levels, nil, &JudgedSeries{}, DefaultParams, NewBudgeter(DefaultBudget, nil, nil))
 	return responses.capacities(series)
 }
 

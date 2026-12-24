@@ -156,8 +156,8 @@ func (m *ConfidenceModel) judge(h *Hypothesis) {
 
 // inEffect is the model when it was fitted to scores like this engine's, else
 // nil.
-func (m *ConfidenceModel) inEffect() *ConfidenceModel {
-	if m == nil || m.ScoringFingerprint != ScoringFingerprint() {
+func (m *ConfidenceModel) inEffect(params Params) *ConfidenceModel {
+	if m == nil || m.ScoringFingerprint != params.ScoringFingerprint() {
 		return nil
 	}
 	return m
@@ -165,8 +165,8 @@ func (m *ConfidenceModel) inEffect() *ConfidenceModel {
 
 // unmeasuredConfidence says that no model, or a stale one, stands behind the
 // words. It is only news where a word claims something: low does not.
-func (m *ConfidenceModel) unmeasuredConfidence(hypotheses []Hypothesis) (Limitation, bool) {
-	if m.inEffect() != nil || !slices.ContainsFunc(hypotheses, func(h Hypothesis) bool { return h.Confidence != ConfidenceLow }) {
+func (m *ConfidenceModel) unmeasuredConfidence(params Params, hypotheses []Hypothesis) (Limitation, bool) {
+	if m.inEffect(params) != nil || !slices.ContainsFunc(hypotheses, func(h Hypothesis) bool { return h.Confidence != ConfidenceLow }) {
 		return Limitation{}, false
 	}
 	if m != nil {
