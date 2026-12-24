@@ -179,6 +179,10 @@ func TestRCAGuidanceOnAPollThatFailedWhole(t *testing.T) {
 	row := func(status string, minute int) monitorprovider.Coverage {
 		return monitorprovider.Coverage{Status: status, From: start, To: start.Add(time.Duration(minute) * time.Minute)}
 	}
+	cut := func(c monitorprovider.Coverage) monitorprovider.Coverage {
+		c.Truncated = true
+		return c
+	}
 	type rows = map[string]monitorprovider.Coverage
 	both, alerts := &dynatrace.Selection{Problems: true, Events: true}, &prometheus.Selection{Alerts: true}
 	logs := &ElasticMonitoringMetadata{Signals: []string{"error"}}
@@ -195,6 +199,10 @@ func TestRCAGuidanceOnAPollThatFailedWhole(t *testing.T) {
 		"asked again, and refused":     {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"executor": row("unavailable", 5), "events": row("complete", 60), "problems": row("permission_denied", 60)}}, true},
 		"logs never read":              {RunMonitorCoverage{Pack: "elastic", Elastic: logs, ProviderCoverage: rows{"collection": row("unavailable", 60), "retention": row("truncated", 60)}}, true},
 		"logs read again":              {RunMonitorCoverage{Pack: "elastic", Elastic: logs, ProviderCoverage: rows{"collection": row("unavailable", 5), "6f1e": row("empty", 60)}}, false},
+		"logs refused since":           {RunMonitorCoverage{Pack: "elastic", Elastic: logs, ProviderCoverage: rows{"collection": row("unavailable", 5), "6f1e": row("forbidden", 60)}}, true},
+		"logs refused, or health":      {RunMonitorCoverage{Pack: "elastic", Elastic: logs, ProviderCoverage: rows{"collection": row("unavailable", 5), "6f1e": row("forbidden", 60), "a07c": row("complete", 60)}}, true},
+		"events never finished":        {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"executor": row("unavailable", 60), "events": row("pending", 60), "problems": row("complete", 60)}}, true},
+		"more events than are kept":    {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"executor": row("unavailable", 5), "events": cut(row("partial", 60)), "problems": row("complete", 60)}}, false},
 		"alerts never read":            {RunMonitorCoverage{Pack: "prometheus-query", PrometheusSelection: alerts, ProviderCoverage: rows{"query": row("unavailable", 60), "alerts_polling": row("partial", 60)}}, true},
 		"alerts read again":            {RunMonitorCoverage{Pack: "prometheus-query", PrometheusSelection: alerts, ProviderCoverage: rows{"query": row("unavailable", 5), "alerts": row("complete", 59)}}, false},
 		// Alerts are not read once the load ended.

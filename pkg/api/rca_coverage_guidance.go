@@ -200,23 +200,36 @@ func (s guidanceSource) polled(key string) bool {
 	return s.ProviderCoverage[key+"_polling"].Status == "complete"
 }
 
-// recovered reports whether the reads reached the end of the window a failed
-// poll was to read. A window is left only once it was read, so reaching its
-// end is reading all of it.
+// recovered reports whether the reads finished one that reached the end of
+// the window a failed poll was to read. A refused or unfinished read names the
+// window's end too. Where the reads are not known, one that reached it
+// unfinished may have been them.
 func (s guidanceSource) recovered(failure monitorprovider.Coverage, reads []string) bool {
 	reached := func(key string) bool {
 		read, has := s.ProviderCoverage[key]
 		return s.polled(key) || has && !read.To.Before(failure.To)
 	}
-	if len(reads) > 0 {
-		return !slices.ContainsFunc(reads, func(key string) bool { return !reached(key) })
-	}
-	for key := range s.ProviderCoverage {
-		if key != "retention" && key != "archive" && !slices.Contains(wholePollReads, key) && reached(key) {
+	finished := func(key string) bool {
+		switch read := s.ProviderCoverage[key]; read.Status {
+		case "complete", "no_data", "empty", "truncated":
 			return true
+		default:
+			return s.polled(key) || read.Status == "partial" && read.Truncated
 		}
 	}
-	return false
+	if len(reads) > 0 {
+		return !slices.ContainsFunc(reads, func(key string) bool { return !reached(key) || !finished(key) })
+	}
+	read := false
+	for key := range s.ProviderCoverage {
+		if key != "retention" && key != "archive" && !slices.Contains(wholePollReads, key) && reached(key) {
+			if !finished(key) {
+				return false
+			}
+			read = true
+		}
+	}
+	return read
 }
 
 // unwatchedNodes reports whether a kubernetes source leaves out the namespace
