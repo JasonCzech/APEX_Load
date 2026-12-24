@@ -303,4 +303,16 @@ func TestRCAEnrichmentWindows(t *testing.T) {
 	if got = enrichmentWindows(a); len(got) != rcaEnrichmentMaxWindows || !got[0].From.Equal(want[0].From) {
 		t.Fatalf("%v", got)
 	}
+
+	// A batch job's bursts are larger than the new change, and still last.
+	a.Anomalies = []rca.Anomaly{anomaly("led", rca.RoleSymptom, 1000, 1060, 4), anomaly("cpu", rca.RoleCause, 9000, 9060, 12)}
+	for i := range 6 {
+		burst := anomaly(fmt.Sprint("batch", i), rca.RoleCause, float64(20000+2400*i), float64(20060+2400*i), 200)
+		burst.Recurring = true
+		a.Anomalies = append(a.Anomalies, burst)
+	}
+	got = enrichmentWindows(a)
+	if len(got) != rcaEnrichmentMaxWindows || !got[0].From.Equal(eventAt(1000-120)) || !got[1].From.Equal(eventAt(9000-120)) {
+		t.Fatalf("%v", got)
+	}
 }

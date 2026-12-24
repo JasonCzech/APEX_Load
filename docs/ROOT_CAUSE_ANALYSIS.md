@@ -569,8 +569,8 @@ evidence.
   marked too from the third on. A recurring burst is weak evidence: alone it
   supports a hypothesis at most at low confidence, which says why; beside a
   metric it is cited without raising the score; a burst that does not recur is
-  preferred to it; past the anomaly limit, its series' burst limit or the
-  stored size it gives way first; and the largest changes list it last.
+  preferred to it; past the anomaly limit, its series' burst limit, the
+  stored size or the times enrichment asks about it gives way first; and the largest changes list it last.
   Events are counted in buckets of the run's interval, at least 10 s, wider
   on long runs. At most 200 series (error logs giving way first) and 5,000
   problems, alerts and changes are kept, and 200,000 counts of error logs
@@ -1532,7 +1532,8 @@ returning v1.
 - **Enrichment.** When a project has `auto_enrich` on, or a request sets
   `enrich`, a completed analysis that found changes is followed by one more.
   That one first asks the run's monitor sources what they recorded about the
-  times of the five leading changes (each with two minutes around it), with at
+  times of the five leading changes (each with two minutes around it; recurring
+  bursts that are no hypothesis's symptom last), with at
   most 20 requests in 60 seconds, freezes the answers in a new evidence revision
   (`inputs.enrichment` is their digest) and then judges the same archive with
   them. The first analysis is complete before any provider is asked and is never

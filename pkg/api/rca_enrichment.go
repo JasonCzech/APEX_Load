@@ -149,7 +149,8 @@ func enrichmentPuller(job storage.RunMonitorJob) func(*Server, context.Context, 
 
 // enrichmentWindows are the times to ask about: those of the symptoms the
 // hypotheses explain, the best first, then the largest other symptoms and
-// changes. Windows that overlap are one.
+// changes, those that keep coming back last: however large, they are no news.
+// Windows that overlap are one.
 func enrichmentWindows(assessment *rca.Assessment) []rcaEnrichmentWindow {
 	if assessment == nil {
 		return nil
@@ -167,7 +168,10 @@ func enrichmentWindows(assessment *rca.Assessment) []rcaEnrichmentWindow {
 		if i, ok := rank[a.ID]; ok {
 			return i
 		}
-		if a.Role == rca.RoleSymptom {
+		switch {
+		case a.Recurring:
+			return len(assessment.Hypotheses) + 2
+		case a.Role == rca.RoleSymptom:
 			return len(assessment.Hypotheses)
 		}
 		return len(assessment.Hypotheses) + 1
