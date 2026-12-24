@@ -63,6 +63,11 @@ type fakeXCUITest struct {
 	// app answers for the app's state and for WebDriverAgent
 	// (app_state_test.go).
 	app fakeIOSApp
+	// syslog is the device's log (ios_stop_reason_test.go).
+	syslog fakeSyslog
+	// freeze is the app's main thread and WebDriverAgent's check of it
+	// (ios_freeze_test.go).
+	freeze fakeFreeze
 	// device answers the questions about the device (ios_device_test.go).
 	device fakeIOSDevice
 	// recorder is WebDriverAgent's screen recorder (ios_video_test.go).
@@ -87,7 +92,7 @@ func (f *fakeAppium) answerXCUITest(method, path string, body map[string]any, re
 	if script != "" {
 		x.scripts = append(x.scripts, script)
 	}
-	if f.answerIOSDevice(method, path, script, reply) || f.answerIOSApp(method, path, script, body, reply) || f.answerRecorder(script, body, reply) {
+	if f.answerIOSDevice(method, path, script, reply) || f.answerSyslog(path, script, body, reply) || f.answerIOSApp(method, path, script, body, reply) || f.answerRecorder(script, body, reply) || f.answerFreeze(path, script, body, reply) {
 		return true
 	}
 	switch {

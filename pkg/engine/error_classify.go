@@ -28,7 +28,8 @@ const (
 	// found not running after a failed step).
 	ErrorClassAppCrash = "app_crash"
 	// ErrorClassAppNotResponding is a device step during or after which the
-	// app stopped responding (an Android ANR).
+	// app stopped responding (an Android ANR, or a freeze the iOS check
+	// found).
 	ErrorClassAppNotResponding = "app_not_responding"
 	ErrorClassOther            = "other"
 )

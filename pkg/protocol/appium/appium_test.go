@@ -180,6 +180,7 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.xcui.syslog.stampDate(w.Header())
 		metric := ""
 		if r.Method == http.MethodPost && path == "/session/s1/execute/sync" {
 			if key := metricKey(body); f.metrics[key] != nil {

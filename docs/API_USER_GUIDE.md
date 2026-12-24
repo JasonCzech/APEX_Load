@@ -509,7 +509,8 @@ may be empty when the collector reports none) or `device` (a device observer's s
 `device_label`: `app_crashes` and `app_not_responding` in `count`, `mem_pss_mb` and
 `mem_pss_growth_mb` in `MiB`, `cpu_pct`, `battery_drop_pct` and `janky_frames_pct` in `percent`;
 `avg` or `max` only, default minimum coverage 60; `app_not_responding` is never a pass on an
-iOS device, where a frozen app is not detected: a scenario's own SLA is `not_evaluated`
+iOS device unless the script turned the freeze check on
+(`appium:settings[accessibilityDeadline]`): a scenario's own SLA is `not_evaluated`
 there). `statistic` is `avg`, `min` or `max`;
 `comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`; `severity` is `fail` or
 `warning`. `dimensions` filters series: a series matches when it carries every pair.

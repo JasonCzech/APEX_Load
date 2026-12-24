@@ -280,10 +280,11 @@ func hangGate(id string) analysis.MetricSLA {
 	return deviceSLA(id, analysis.DeviceSLAMetricAppNotResponding, "max", "eq", 0)
 }
 
-// iOS does not tell a frozen app: a not-responding SLA is not measured
-// there, never 0 and never a pass, while the crash gate is still judged.
+// Without the freeze check iOS does not tell a frozen app: a not-responding
+// SLA is not measured there, never 0 and never a pass, while the crash gate
+// is still judged.
 func TestNotRespondingSLAIsNotMeasuredOnIOS(t *testing.T) {
-	const want = "not measured on iOS"
+	const want = "not measured on iOS: nothing in this session could show a frozen app"
 	atMostFive := deviceSLA("at-most-five", analysis.DeviceSLAMetricAppNotResponding, "max", "lte", 5)
 	warn := hangGate("warn")
 	warn.Severity = analysis.MetricSLASeverityWarning
@@ -323,7 +324,7 @@ func TestNotRespondingSLAIsNotMeasuredOnIOS(t *testing.T) {
 	if got := results[0]; got.Status != "not_evaluated" || got.SeriesEvaluated != 1 || got.SeriesNotEvaluated != 1 || !strings.Contains(got.Message, want) {
 		t.Fatalf("own SLA over both devices: %+v", got)
 	}
-	if got := results[2]; got.Status != "pass" || len(got.Series) != 1 || !strings.Contains(got.Message, "1 device left out: "+want) {
+	if got := results[2]; got.Status != "pass" || len(got.Series) != 1 || !strings.Contains(got.Message, "1 device left out: "+protocol.DeviceNotRespondingNotMeasured) {
 		t.Fatalf("default over both devices: %+v", got)
 	}
 	// An event counted under such a label fails the gate, and one within
@@ -337,6 +338,31 @@ func TestNotRespondingSLAIsNotMeasuredOnIOS(t *testing.T) {
 	})
 	if results[0].Status != "fail" || results[3].Status != "not_evaluated" {
 		t.Fatalf("a counted event: %+v / %+v", results[0], results[3])
+	}
+}
+
+// A session with the freeze check on carries no mark: its zero passes.
+func TestNotRespondingZeroPassesWhenMeasuredOnIOS(t *testing.T) {
+	archive := newMetricSLAArchive(t, 10*time.Minute, resolved(hangGate("own"), "scenario"))
+	archive.deviceRows(everyTenSeconds(func(_ int, at time.Time) metricSLADeviceRow {
+		return deviceIntervalRow(at, deviceLabel{label: "iPad Air", watch: true})
+	})...)
+	if got := archive.evaluate()[0]; got.Status != "pass" || got.Observed == nil || *got.Observed != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// One session that could not check, even one that says so only as it ends,
+// keeps the zero of all sessions on that device unmeasured.
+func TestOneUnmeasuredSessionKeepsLabelUnmeasured(t *testing.T) {
+	archive := newMetricSLAArchive(t, 10*time.Minute, resolved(hangGate("own"), "scenario"))
+	rows := everyTenSeconds(func(i int, at time.Time) metricSLADeviceRow {
+		return deviceIntervalRow(at, deviceLabel{label: "iPad Air", watch: true}, deviceLabel{label: "iPad mini", watch: true})
+	})
+	rows[len(rows)-1].Device.Devices["iPad Air"].NoHangWatch = true
+	archive.deviceRows(rows...)
+	if got := archive.evaluate()[0]; got.Status != "not_evaluated" || got.SeriesEvaluated != 1 || got.SeriesNotEvaluated != 1 {
+		t.Fatalf("%+v", got)
 	}
 }
 
@@ -563,7 +589,7 @@ func TestPreviewDeviceMetricSLA(t *testing.T) {
 	if got := previewDeviceMetricSLA(memory, deviceObserverPresent); !strings.Contains(got.Message, "samples only battery") || !strings.Contains(got.Message, "Inconclusive") {
 		t.Fatalf("a sampled metric: %+v", got)
 	}
-	if got := previewDeviceMetricSLA(resolved(hangGate("no-hangs"), analysis.MetricSLAProvenanceScenario), deviceObserverPresent); !strings.Contains(got.Message, "never passes for an iOS device") {
+	if got := previewDeviceMetricSLA(resolved(hangGate("no-hangs"), analysis.MetricSLAProvenanceScenario), deviceObserverPresent); !strings.Contains(got.Message, "when the script turns the freeze check on (see the guide)") {
 		t.Fatalf("a not-responding gate: %+v", got)
 	}
 	if got := previewDeviceMetricSLA(def, deviceObserverUnknown); got.Applicability != metricSLAApplicabilityUnknown {

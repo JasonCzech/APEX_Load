@@ -167,6 +167,9 @@ type stepTiming struct {
 	// and none missed it, so it may have been there. The step is timed only
 	// when a look after the command is answered that the element is missing.
 	readyUnknown bool
+	// inDoubt: the app refused a look during the step, so when its screen
+	// came is not known (ios_freeze.go).
+	inDoubt bool
 	// launch is what a launch step did (launch.go); nil for other steps.
 	launch *launchOutcome
 }
@@ -177,10 +180,11 @@ type stepTiming struct {
 // after one the screen refused (an overlay, an element redrawn) reads it
 // again, since what was on screen then may be gone. Then the idle wait is
 // switched off, so the first read after the command is not held until the
-// screen has been quiet.
-func (a *Appium) prepare(t *stepTiming) {
+// screen has been quiet. An error is a look at a frozen app: the command is
+// not sent.
+func (a *Appium) prepare(t *stepTiming) error {
 	if t.mode == SettleNone {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(t.ctx, defaultCommandTimeout)
 	defer cancel()
@@ -200,18 +204,21 @@ func (a *Appium) prepare(t *stepTiming) {
 		if err != nil {
 			screen, err = a.fallBackToFullRead(ctx, err)
 		}
+		if appFrozen(err) {
+			return err
+		}
 		if err == nil {
 			t.baseline, t.hasBaseline = sha256.Sum256([]byte(screen)), true
 			t.hadIndicator = a.readsLean() && maybeTurning(screen)
 		}
 	}
 	if a.xcuitest() {
-		a.prepareXCUITest(ctx, t)
-		return
+		return a.prepareXCUITest(ctx, t)
 	}
 	if t.restore == nil {
 		t.restore = a.suspendIdleWait(ctx)
 	}
+	return nil
 }
 
 func (t *stepTiming) command(run func() error) error {
@@ -276,10 +283,11 @@ type settled struct {
 
 // transientObservation reports a failed screen read worth reading again
 // before the step's wait runs out: not one that ends the session, not one
-// that says the app is not running, and not the step's own context ending.
+// that says the app is not running or frozen, and not the step's own context
+// ending.
 func transientObservation(ctx context.Context, err error) bool {
 	var failure *webdriverError
-	return ctx.Err() == nil && !isSessionGone(err) && !(errors.As(err, &failure) && failure.appNotRunning())
+	return ctx.Err() == nil && !isSessionGone(err) && !appFrozen(err) && !(errors.As(err, &failure) && failure.appNotRunning())
 }
 
 // settle observes the screen after the step's command until it is settled
@@ -381,7 +389,7 @@ func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadl
 			}
 			return settled{}, fmt.Errorf("%s the next screen was not ready: no element matched %s %q within %s of the %s", timeoutPrefix, using, target, timeout, action.Type)
 		}
-		if err := a.pauseWatching(ctx, settlePollPause); err != nil {
+		if err := a.pauseAfterMiss(ctx, settlePollPause); err != nil {
 			return settled{}, err
 		}
 	}

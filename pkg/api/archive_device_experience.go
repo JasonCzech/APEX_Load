@@ -188,7 +188,7 @@ type DeviceExperienceDevice struct {
 	// Crashes and NotResponding are the app crashes and not-responding
 	// events crash detection found; CrashesUnavailable says why there are
 	// no counts (detection was off), NotRespondingUnavailable why only
-	// NotResponding is missing (iOS does not tell a frozen app).
+	// NotResponding is missing (an iOS session without a freeze check).
 	// CrashesFromMetrics and
 	// NotRespondingFromMetrics are the part of them no step named (found
 	// after the last step or between sessions), taken from the device
@@ -425,7 +425,7 @@ type deviceExperienceSessionAcc struct {
 	first, last   time.Time
 	networks      []string
 	crashWatch    bool
-	// noHangWatch is set when an observer of the VUser cannot detect a
+	// noHangWatch is set when an observer of the VUser could not detect a
 	// frozen app: zero not-responding events are then not measured.
 	noHangWatch bool
 	// crashes and notResponding count the events of each of the VUser's
@@ -1066,7 +1066,7 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 	out.DeviceNotes = deviceConditionNotes(out.Devices)
 	out.UnattributedCrashes = reconcileDeviceExperienceCrashes(out.Devices, in.metrics, a.usedByUnlisted)
 	for i := range out.Devices {
-		if device := &out.Devices[i]; device.noHangWatch && device.NotResponding != nil && *device.NotResponding == 0 {
+		if device := &out.Devices[i]; device.NotResponding != nil && *device.NotResponding == 0 && (device.noHangWatch || deviceExperienceHangUnmeasured(*device, in.metrics)) {
 			device.NotResponding, device.NotRespondingUnavailable = nil, protocol.DeviceNotRespondingNotMeasured
 		}
 	}
@@ -1120,6 +1120,27 @@ func (s *deviceExperienceSessionAcc) otherLabels(latest string) (renewed, parall
 	return renewed, parallel
 }
 
+// deviceExperienceHangUnmeasured reports that the device metrics say of one
+// of the row's devices that a frozen app could not be detected. A session can
+// find that only as it ends, after its last step.
+func deviceExperienceHangUnmeasured(device DeviceExperienceDevice, metrics *protocol.DeviceSummary) bool {
+	return metrics != nil && slices.ContainsFunc(deviceExperienceLabels(device), func(label string) bool {
+		summary := metrics.Devices[label]
+		return summary != nil && summary.NoHangWatch
+	})
+}
+
+// deviceExperienceLabels are the device labels of a row, each once.
+func deviceExperienceLabels(device DeviceExperienceDevice) []string {
+	var labels []string
+	for _, label := range append(append([]string{device.DeviceLabel}, device.OtherLabels...), device.ParallelLabels...) {
+		if label != "" && !slices.Contains(labels, label) {
+			labels = append(labels, label)
+		}
+	}
+	return labels
+}
+
 // reconcileDeviceExperienceCrashes adds to each device the crashes and
 // not-responding events the device metrics count on its devices beyond
 // what the steps named (found after the last step, or between sessions):
@@ -1135,21 +1156,12 @@ func reconcileDeviceExperienceCrashes(devices []DeviceExperienceDevice, metrics 
 	if usedByUnlisted == nil {
 		usedByUnlisted = func(string) bool { return false }
 	}
-	labelsOf := func(device DeviceExperienceDevice) []string {
-		var labels []string
-		for _, label := range append(append([]string{device.DeviceLabel}, device.OtherLabels...), device.ParallelLabels...) {
-			if label != "" && !slices.Contains(labels, label) {
-				labels = append(labels, label)
-			}
-		}
-		return labels
-	}
 	users := map[string][]int{}
 	for i, device := range devices {
 		if !device.Started || device.Crashes == nil {
 			continue
 		}
-		for _, label := range labelsOf(device) {
+		for _, label := range deviceExperienceLabels(device) {
 			users[label] = append(users[label], i)
 		}
 	}
@@ -1167,7 +1179,7 @@ func reconcileDeviceExperienceCrashes(devices []DeviceExperienceDevice, metrics 
 		}
 		var crashes, notResponding int64
 		exclusive := true
-		for _, label := range labelsOf(*device) {
+		for _, label := range deviceExperienceLabels(*device) {
 			if len(users[label]) != 1 || usedByUnlisted(label) {
 				exclusive = false
 				break
@@ -1178,7 +1190,7 @@ func reconcileDeviceExperienceCrashes(devices []DeviceExperienceDevice, metrics 
 			}
 		}
 		if !exclusive {
-			for _, label := range labelsOf(*device) {
+			for _, label := range deviceExperienceLabels(*device) {
 				shared[label] = struct{}{}
 			}
 			continue
@@ -1212,7 +1224,7 @@ func reconcileDeviceExperienceCrashes(devices []DeviceExperienceDevice, metrics 
 			case device.labelCrashes != nil:
 				named.crashes += device.labelCrashes[label].crashes
 				named.notResponding += device.labelCrashes[label].notResponding
-			case len(labelsOf(device)) == 1:
+			case len(deviceExperienceLabels(device)) == 1:
 				named.crashes += *device.Crashes
 				named.notResponding += *device.NotResponding
 			}

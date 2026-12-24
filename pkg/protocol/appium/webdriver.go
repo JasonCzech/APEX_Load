@@ -44,6 +44,10 @@ type webdriverError struct {
 	message string
 	// masked, when set, is the error's text with the device's own hidden.
 	masked string
+	// refused is set where WebDriverAgent refused to look at an app that did
+	// not become idle (ios_freeze.go). code is then only what Appium called
+	// that: no element was missed or stale.
+	refused *refusedLook
 }
 
 func (e *webdriverError) Error() string {
@@ -57,7 +61,7 @@ func (e *webdriverError) Error() string {
 }
 
 func (e *webdriverError) Is(target error) bool {
-	return (target == errNoSuchElement || target == errStaleElement) && e.code == target.Error()
+	return e.refused == nil && (target == errNoSuchElement || target == errStaleElement) && e.code == target.Error()
 }
 
 // elementNotReady reports a W3C error for an element that is present but
@@ -69,7 +73,7 @@ func elementNotReady(err error) bool {
 	if !errors.As(err, &failure) {
 		return false
 	}
-	if failure.appNotRunning() {
+	if failure.appNotRunning() || appFrozen(err) {
 		return false
 	}
 	switch failure.code {
@@ -89,6 +93,8 @@ type webdriver struct {
 	answered atomic.Int64
 	// exchanges is what became of the commands sent through call.
 	exchanges exchangeLog
+	// looks is what they said of the app's screen (ios_freeze.go).
+	looks lookLog
 	// hidden is what no error may repeat of the server's own text; group
 	// adds the udids hidden in every error of the virtual user's group.
 	hidden deviceText
@@ -191,6 +197,9 @@ func (l *exchangeLog) noAnswerSince(before exchangeState, start time.Time, hungA
 // for a command that ran and failed too, so only its connection texts count.
 // "could not proxy command" is its text for a dead WebDriverAgent on iOS.
 func (e *webdriverError) deviceUnreachable() bool {
+	if e.refused != nil {
+		return false
+	}
 	if e.code == "error" {
 		return true
 	}
@@ -255,6 +264,7 @@ func (d *webdriver) call(ctx context.Context, method, path string, body any, out
 	sent := time.Now()
 	answered, err := d.exchange(ctx, method, path, body, out)
 	d.exchanges.note(sent, answered, err)
+	d.looks.note(path, body, sent, answered, err)
 	return err
 }
 
@@ -286,6 +296,10 @@ func (d *webdriver) exchange(ctx context.Context, method, path string, body any,
 	}
 	d.answered.Add(1)
 	defer resp.Body.Close()
+	if log, ok := out.(*hostLog); ok {
+		log.noteHostTime(resp.Header)
+		out = &log.entries
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxWebDriverResponseBytes+1))
 	if err != nil {
 		return false, fmt.Errorf("appium %s %s: read response: %w", method, path, err)
@@ -329,6 +343,9 @@ func (d *webdriver) exchange(ctx context.Context, method, path string, body any,
 // answeredError is the server's error answer. The device's own texts go
 // before the message is cut, or part of one could be left.
 func (d *webdriver) answeredError(status int, code, message string) *webdriverError {
+	if refused := d.looks.refusal(message); refused != nil {
+		return &webdriverError{status: status, code: code, message: notIdleText, masked: notIdleText, refused: refused}
+	}
 	failure := &webdriverError{status: status, code: code, message: firstLine(message)}
 	if shownCode, shown := d.mask(code), d.mask(message); shownCode != code || shown != message {
 		failure.masked = (&webdriverError{status: status, code: shownCode, message: firstLine(shown)}).Error()
@@ -424,7 +441,7 @@ func (d *webdriver) waitForElement(ctx context.Context, session, using, value st
 func (d *webdriver) waitForElementUntil(ctx context.Context, session, using, value string, deadline time.Time, timeout, poll time.Duration, wait func(context.Context, time.Duration) error) (string, error) {
 	for {
 		id, err := d.findElement(ctx, session, using, value)
-		if err == nil || !errors.Is(err, errNoSuchElement) {
+		if err == nil || !errors.Is(err, errNoSuchElement) && (!lookRefused(err) || appFrozen(err)) {
 			return id, err
 		}
 		if time.Now().Add(poll).After(deadline) {
@@ -511,7 +528,7 @@ func (d *webdriver) readLog(ctx context.Context, session, path, logType string) 
 // unknownCommand reports a server that does not implement a command.
 func unknownCommand(err error) bool {
 	var failure *webdriverError
-	if !errors.As(err, &failure) {
+	if !errors.As(err, &failure) || failure.refused != nil {
 		return false
 	}
 	switch failure.code {

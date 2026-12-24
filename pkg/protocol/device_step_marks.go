@@ -9,6 +9,13 @@ const (
 	// nothing was timed. The step passes, has no ui_ms, and is judged against
 	// no target.
 	DeviceStepReadyBeforeTapKey = "ready_before_tap"
+	// DeviceStepReadyCheckUnavailableKey: a look for the element the step
+	// waits for got no answer, so when the element came is not known. Beside
+	// DeviceStepReadyBeforeTapKey it was the look before the command. Alone,
+	// the app refused a look during the step (iOS, with the freeze check on),
+	// and a look that missed the element may have been refused too. Either way
+	// the step has no ui_ms and is judged against no target.
+	DeviceStepReadyCheckUnavailableKey = "ready_check_unavailable"
 	// DeviceStepReadyAtFirstLookKey: the first look after the command that
 	// was answered found the element (looks that failed may have come before
 	// it), so the screen came at some moment between the command and that

@@ -89,6 +89,7 @@ func (a *Appium) onIOS() bool {
 // answer without them is asked for once more.
 func (a *Appium) readXCUIWaits(ctx context.Context) {
 	a.xcui = xcuiSession{}
+	a.resetFreezeCheck()
 	for range 2 {
 		probeCtx, cancel := context.WithTimeout(ctx, hubProbeTimeout)
 		var settings map[string]any
@@ -101,6 +102,7 @@ func (a *Appium) readXCUIWaits(ctx context.Context) {
 					a.xcui.waits[name] = settings[name]
 				}
 			}
+			a.noteFreezeSetting(settings)
 			return
 		}
 		if ctx.Err() != nil || unknownCommand(err) {
@@ -211,39 +213,45 @@ func (a *Appium) noteIdleWait(result *protocol.Result, t *stepTiming) {
 // already. That look comes last, so little can change before the command. It
 // counts only when a second one, readyConfirmPause later, finds the element
 // too. When either got no answer, the looks after the command tell (see
-// readyUnknown).
-func (a *Appium) prepareXCUITest(ctx context.Context, t *stepTiming) {
+// readyUnknown). The error is a look at a frozen app.
+func (a *Appium) prepareXCUITest(ctx context.Context, t *stepTiming) error {
 	if !t.waitsOff {
 		t.waitsOff, t.restore = a.suspendXCUIWaits(ctx)
+		a.driver.looks.commandsMayWait(!t.waitsOff)
 	}
 	t.readyBefore, t.readyUnknown = false, false
 	if t.mode != SettleReady || t.launch != nil {
-		return
+		return nil
 	}
 	using, target := readyElement(t.action)
 	if strings.TrimSpace(target) == "" {
-		return
+		return nil
 	}
-	there, answered := a.lookBefore(ctx, using, target)
+	there, err := a.lookBefore(ctx, using, target)
 	if there {
-		if pause(ctx, readyConfirmPause) == nil {
-			there, answered = a.lookBefore(ctx, using, target)
-		} else {
-			there, answered = false, false
+		if there, err = false, pause(ctx, readyConfirmPause); err == nil {
+			there, err = a.lookBefore(ctx, using, target)
 		}
 	}
-	t.readyBefore, t.readyUnknown = there, !answered
+	if appFrozen(err) {
+		return err
+	}
+	t.readyBefore, t.readyUnknown = there, err != nil
+	return nil
 }
 
 // lookBefore looks for an element before a command, once more when the look
-// failed. answered is false when that failed too: only "no such element"
+// failed. The error is that of a look that failed too: only "no such element"
 // shows that the element is missing.
-func (a *Appium) lookBefore(ctx context.Context, using, target string) (there, answered bool) {
-	_, err := a.driver.findElement(ctx, a.session, using, target)
+func (a *Appium) lookBefore(ctx context.Context, using, target string) (there bool, err error) {
+	_, err = a.driver.findElement(ctx, a.session, using, target)
 	if err != nil && !errors.Is(err, errNoSuchElement) && transientObservation(ctx, err) && pause(ctx, settlePollPause) == nil {
 		_, err = a.driver.findElement(ctx, a.session, using, target)
 	}
-	return err == nil, err == nil || errors.Is(err, errNoSuchElement)
+	if errors.Is(err, errNoSuchElement) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // awaitAppOpening waits, after a command on XCUITest that brought an app to
@@ -307,9 +315,10 @@ func (a *Appium) readXCUIScreen(ctx context.Context) (string, error) {
 // command failed with cause: a server that never answered the lean read
 // but answers the plain one does not take it, and the session reads whole
 // screens from here on. It is decided only here, before a command, so the
-// reads of one step always compare the same form.
+// reads of one step always compare the same form. A read the app refused
+// shows that the server knows it.
 func (a *Appium) fallBackToFullRead(ctx context.Context, cause error) (string, error) {
-	if !a.xcuitest() || a.timing.probe != ProbeSource || a.xcui.leanRead || a.xcui.fullRead || !transientObservation(ctx, cause) {
+	if !a.xcuitest() || a.timing.probe != ProbeSource || a.xcui.leanRead || a.xcui.fullRead || lookRefused(cause) || !transientObservation(ctx, cause) {
 		return "", cause
 	}
 	screen, err := a.driver.pageSource(ctx, a.session)
@@ -399,19 +408,22 @@ func (a *Appium) confirmNotLoading(ctx context.Context, screen string) (loading 
 }
 
 // applyNotTimed records a step whose ready element was there before its
-// command, or may have been (readyUnknown): it has no UI time, and its
-// duration is the command's own. The engine judges it against no target.
+// command, or may have been (readyUnknown), or came at a time not known
+// (inDoubt): it has no UI time, and its duration is the command's own. The
+// engine judges it against no target.
 func (a *Appium) applyNotTimed(result *protocol.Result, timing stepTiming, wall time.Duration) {
 	command := timing.answered.Sub(timing.sent)
 	result.Duration = command
 	result.ExcludedTime = max(0, wall-command)
 	evidence := map[string]any{
-		"settle":                             timing.mode,
-		"command_ms":                         milliseconds(command),
-		protocol.DeviceStepReadyBeforeTapKey: true,
+		"settle":     timing.mode,
+		"command_ms": milliseconds(command),
 	}
-	if timing.readyUnknown {
-		evidence["ready_check_unavailable"] = true
+	if timing.readyBefore {
+		evidence[protocol.DeviceStepReadyBeforeTapKey] = true
+	}
+	if timing.readyUnknown || timing.inDoubt {
+		evidence[protocol.DeviceStepReadyCheckUnavailableKey] = true
 	}
 	a.attachStepEvidence(result, evidence)
 }

@@ -1,0 +1,239 @@
+package appium
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Why an iOS app stopped. The app's state shows that it did (app_state.go);
+// iOS logs why, within a second, in an entry of SpringBoard's. On the
+// script's own Appium server that log is read, but only once a stop was
+// found and at most twice: each read moves up to several hundred kilobytes
+// of the whole device's log to the generator. Only a fixed sentence leaves
+// this file, never a line, a pid or a time.
+const (
+	// maxStopReasonReads bounds the reads of the log for one stop, and
+	// stopReasonPause is the time between two: the entry can come after the
+	// state that shows the stop.
+	maxStopReasonReads = 2
+	stopReasonPause    = time.Second
+	// frontAnswerLag is how long before a question that was answered "in
+	// front" the app may have stopped all the same: iOS answers so for a
+	// moment after a crash.
+	frontAnswerLag = time.Second
+	// hostClockStep is how far the time in an HTTP answer's Date header can
+	// be behind the clock it was taken from: it has whole seconds.
+	hostClockStep = time.Second
+
+	iosLogType = "syslog"
+	// maxExitWord bounds a name iOS gives an exit's domain or code.
+	maxExitWord = 32
+)
+
+// What a stop's text says when the log named no reason.
+const (
+	stopNotAsked       = "iOS does not say why"
+	stopNotLogged      = "the device's log does not say why"
+	stopLogCut         = "the device's log did not reach back far enough to say why"
+	stopLogEmpty       = "the device's log was empty, so the reason is not known"
+	stopLogUnread      = "the device's log could not be read, so the reason is not known"
+	stopInUnknownWords = "iOS logged that the app ended, in a form APEX Load does not know yet"
+)
+
+// readsStopReason reports a session whose device log is read for the reason
+// of a stop: XCUITest on the script's own Appium server.
+func (a *Appium) readsStopReason() bool { return a.ownIOS && a.xcuitest() }
+
+// addStopReason puts what iOS logged about a stop just found into its text.
+// The stop counts whatever the log says, and also when it cannot be read.
+func (a *Appium) addStopReason(ctx context.Context, event *crashEvent) {
+	if a.readsStopReason() {
+		event.note = a.stopReason(ctx, event.app, a.expectedApp().aliveFrom)
+	}
+}
+
+// stopReason looks for the exit of an app that was still running at
+// aliveFrom: an older one is not this stop.
+func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time) string {
+	unread, empty, cut := false, true, false
+	for read := range maxStopReasonReads {
+		if read > 0 && pause(ctx, stopReasonPause) != nil {
+			unread = true
+			break
+		}
+		log, err := a.readHostLog(ctx)
+		if err != nil || log.hostTime.IsZero() {
+			unread = true
+			continue
+		}
+		if reason := log.lastExit(app, aliveFrom); reason != "" {
+			return reason
+		}
+		if len(log.entries) > 0 {
+			empty = false
+			cut = cut || read == 0 && len(log.entries) >= serverLogBufferEntries && log.earliest(log.entries[0]).After(aliveFrom)
+		}
+	}
+	switch {
+	case unread:
+		return stopLogUnread
+	case empty:
+		return stopLogEmpty
+	case cut:
+		return stopLogCut
+	}
+	return stopNotLogged
+}
+
+// readHostLog reads what the device logged since the last read. The error
+// may quote a line, so it goes nowhere.
+func (a *Appium) readHostLog(ctx context.Context) (hostLog, error) {
+	readCtx, cancel := context.WithTimeout(ctx, crashLogReadTimeout)
+	defer cancel()
+	var log hostLog
+	err := a.driver.call(readCtx, http.MethodPost, "/session/"+url.PathEscape(a.session)+logPaths[0], map[string]string{"type": iosLogType}, &log)
+	return log, err
+}
+
+// hostLog is a log read with the server's clock beside the generator's: the
+// server stamps each entry with its own.
+type hostLog struct {
+	entries []logEntry
+	// hostTime is the time in the answer's Date header (zero: none), and
+	// answered when that header came back.
+	hostTime, answered time.Time
+}
+
+// noteHostTime reads the clock of the server that answered.
+func (l *hostLog) noteHostTime(header http.Header) {
+	l.answered = time.Now()
+	if at, err := http.ParseTime(header.Get("Date")); err == nil {
+		l.hostTime = at
+	}
+}
+
+// latest and earliest are when an entry was logged, on the generator's
+// clock: the header leaves a second open between them.
+func (l hostLog) latest(entry logEntry) time.Time {
+	return l.answered.Add(entry.at().Sub(l.hostTime))
+}
+
+func (l hostLog) earliest(entry logEntry) time.Time { return l.latest(entry).Add(-hostClockStep) }
+
+// lastExit is the reason of the app's last exit after aliveFrom, "" when
+// there is none. An app closed from outside must surely have ended after
+// it: the script may have closed the app itself just before.
+func (l hostLog) lastExit(app string, aliveFrom time.Time) string {
+	for i := len(l.entries) - 1; i >= 0; i-- {
+		exit, found := parseAppExit(l.entries[i].Message, app)
+		if !found {
+			continue
+		}
+		at := l.latest(l.entries[i])
+		if exit.fromOutside {
+			at = l.earliest(l.entries[i])
+		}
+		if at.After(aliveFrom) {
+			return exit.reason
+		}
+	}
+	return ""
+}
+
+// appExit is what an entry says about the end of an app. fromOutside:
+// something else closed it.
+type appExit struct {
+	reason      string
+	fromOutside bool
+}
+
+const exitWords = "Process exited: "
+
+// exitStatus is the domain and code of an exit: "domain:signal(2)
+// code:SIGTRAP(5)", "code:0" or "code:force-quit(0xfbfbfbfb)".
+var exitStatus = regexp.MustCompile(`\bdomain:([A-Za-z][^\s()<>]*)\((\d{1,10})\) code:(?:([A-Za-z][^\s()<>]*)\()?(0x[0-9A-Fa-f]{1,8}|\d{1,10})\)?(?:[\s>,;]|$)`)
+
+// Domains and codes seen in the lab, by number.
+const (
+	exitDomainSignal       = "2"
+	exitDomainFrontBoard   = "10"
+	exitDomainRunningBoard = "15"
+	exitCodeForceQuit      = 0xfbfbfbfb
+)
+
+// parseAppExit reads an entry that says that the app's process ended. It
+// names the app as app<BUNDLE> or app<BUNDLE(…)>, before or after the words.
+func parseAppExit(message, app string) (appExit, bool) {
+	_, said, found := strings.Cut(message, exitWords)
+	if !found || !namesApp(message, app) {
+		return appExit{}, false
+	}
+	if strings.Contains(said, "RBSProcessExitContext| voluntary") {
+		return appExit{reason: "iOS says the app ended itself"}, true
+	}
+	unknown := appExit{reason: stopInUnknownWords}
+	match := exitStatus.FindStringSubmatch(said)
+	if match == nil {
+		return unknown, true
+	}
+	domain, number, name, code := exitWord(match[1]), match[2], exitWord(match[3]), match[4]
+	value, err := strconv.ParseUint(code, 0, 64)
+	if err != nil || domain == "" {
+		return unknown, true
+	}
+	switch {
+	case number == exitDomainSignal && value == 5:
+		return appExit{reason: "iOS says it crashed: SIGTRAP (its own code stopped on an error)"}, true
+	case number == exitDomainSignal && value == 6:
+		return appExit{reason: "iOS says it crashed: SIGABRT (it gave up after an error)"}, true
+	case number == exitDomainSignal && value == 11:
+		return appExit{reason: "iOS says it crashed: SIGSEGV (it used memory it may not use)"}, true
+	case number == exitDomainSignal:
+		if name == "" {
+			name = code
+		}
+		return appExit{reason: fmt.Sprintf("iOS says a signal ended it (%s)", name)}, true
+	case number == exitDomainRunningBoard && value == 0:
+		return appExit{reason: "iOS says it was closed on request; no step of this script did that", fromOutside: true}, true
+	case number == exitDomainFrontBoard && value == exitCodeForceQuit:
+		return appExit{reason: "iOS says it was force-quit; no step of this script did that", fromOutside: true}, true
+	}
+	if name != "" {
+		code = name + "(" + code + ")"
+	}
+	return appExit{reason: fmt.Sprintf("iOS gives a reason APEX Load does not know yet: %s(%s), %s", domain, number, code)}, true
+}
+
+// namesApp reports an entry about this app: not one whose bundle id only
+// starts with it, as a widget's does.
+func namesApp(message, app string) bool {
+	for {
+		_, rest, found := strings.Cut(message, "app<"+app)
+		if !found {
+			return false
+		}
+		if strings.HasPrefix(rest, ">") || strings.HasPrefix(rest, "(") {
+			return true
+		}
+		message = rest
+	}
+}
+
+// exitWord is a name of iOS's with nothing in it but letters, digits, "-"
+// and "_".
+func exitWord(name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			return r
+		}
+		return -1
+	}, name)
+	return name[:min(len(name), maxExitWord)]
+}

@@ -225,7 +225,7 @@ func TestIOSCrashEndsAWaitForAnElement(t *testing.T) {
 			device := startShop(t, fake, nil)
 			setStates(fake, appStateForeground, appStateNotRunning)
 			result, wall := timedRun(t, device, action)
-			if !isCrash(result) || result.DeviceTransition || wall > 5*time.Second || device.crash.crashes != 1 {
+			if !isCrash(result) || result.DeviceTransition || wall-device.crashCheckTook > 5*time.Second || device.crash.crashes != 1 {
 				t.Fatalf("after %s: %q, %d crashes", wall, result.ErrorMessage, device.crash.crashes)
 			}
 			if fake.xcui.app.asks != 3 {
@@ -901,7 +901,7 @@ func TestIOSRefusedStateReasonStays(t *testing.T) {
 }
 
 // An iOS session on another driver is checked, and marked, as one on
-// XCUITest: no log is read there either.
+// XCUITest, but no log is read there for the reason.
 func TestIOSSessionOnAnotherDriver(t *testing.T) {
 	fake := &fakeAppium{}
 	device, err := startAppiumWith(t, fake, map[string]any{"platformName": "iOS", "appium:automationName": "FlutterIntegration", "appium:bundleId": shopApp}, noHubCorrection)
@@ -912,8 +912,8 @@ func TestIOSSessionOnAnotherDriver(t *testing.T) {
 		t.Fatalf("%+v", result.ClientMetrics)
 	}
 	setStates(fake, appStateNotRunning)
-	if result := run(t, device, snap()); !isCrash(result) || result.ClientMetrics.Device.AppCrashes != 1 {
-		t.Fatalf("%q, %+v", result.ErrorMessage, result.ClientMetrics)
+	if result := run(t, device, snap()); !isCrash(result) || result.ClientMetrics.Device.AppCrashes != 1 || stopNote(t, result) != stopNotAsked || logReads(fake) != 0 {
+		t.Fatalf("%q, %+v, %d log reads", result.ErrorMessage, result.ClientMetrics, logReads(fake))
 	}
 }
 
@@ -1010,15 +1010,17 @@ func TestAndroidSessionGetsNoStateCheck(t *testing.T) {
 			t.Fatalf("%+v", metrics.Device)
 		}
 	}
-	if fake.appStateRead != 0 || device.crash.crashes != 0 {
-		t.Fatalf("%d state reads, %d crashes", fake.appStateRead, device.crash.crashes)
+	if fake.appStateRead != 0 || device.crash.crashes != 0 || logReads(fake) != 0 {
+		t.Fatalf("%d state reads, %d crashes, %d syslog reads", fake.appStateRead, device.crash.crashes, logReads(fake))
 	}
 }
 
 // No step of an Android session sends a command only XCUITest has.
 func TestAndroidSessionGetsNoIOSCommand(t *testing.T) {
 	fake := &fakeAppium{launch: &fakeLaunch{state: appStateForeground, current: contactsPackage}, logBatches: [][]logEntry{nil, logFixture(t, "android_logcat_crash.json")}}
-	device, err := startAppiumWith(t, fake, contactsCapabilities(false), noHubCorrection)
+	capabilities := contactsCapabilities(false)
+	capabilities["appium:settings[accessibilityDeadline]"] = 5.0
+	device, err := startAppiumWith(t, fake, capabilities, noHubCorrection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1037,8 +1039,8 @@ func TestAndroidSessionGetsNoIOSCommand(t *testing.T) {
 		crashed = isCrash(run(t, device, action)) || crashed
 	}
 	device.FlushDeviceSamples()
-	if !crashed || device.crash.crashes != 1 {
-		t.Fatalf("crash found %v, %d counted", crashed, device.crash.crashes)
+	if !crashed || device.crash.crashes != 1 || logReads(fake) != 0 {
+		t.Fatalf("crash found %v, %d counted, %d syslog reads", crashed, device.crash.crashes, logReads(fake))
 	}
 	allowed := append([]string{"mobile: shell"}, fakeLaunchScripts...)
 	for _, script := range fake.xcui.scripts {
@@ -1048,6 +1050,11 @@ func TestAndroidSessionGetsNoIOSCommand(t *testing.T) {
 	}
 	if slices.ContainsFunc(fake.commands, func(command string) bool { return strings.Contains(command, "queryAppState") }) || !slices.Contains(fake.xcui.scripts, "mobile: terminateApp") {
 		t.Fatalf("commands %v, scripts %v", fake.commands, fake.xcui.scripts)
+	}
+	if fake.capabilities["appium:settings[accessibilityDeadline]"] != 5.0 || slices.ContainsFunc(fake.commands, func(command string) bool {
+		return strings.HasPrefix(command, "POST") && strings.Contains(command, "settings")
+	}) {
+		t.Fatalf("capabilities %v, commands %v", fake.capabilities, fake.commands)
 	}
 }
 

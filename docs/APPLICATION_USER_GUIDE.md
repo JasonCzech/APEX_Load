@@ -1814,18 +1814,26 @@ unanswered, which device SLAs read).
   device session's whole log, from every process, in the run archive (see
   **Device logs** below).
 
-**App stopped or frozen on an iPad.** iOS gives APEX no device log to read, so on an
-iPad or iPhone APEX asks the device where the app is: after every step, before a
-step that waits for a still screen ends, about every 2 seconds while a step waits,
-and between iterations. The check after a step is not part of the step's time.
+**App stopped or frozen on an iPad.** On an iPad or iPhone APEX asks the device
+where the app is and, after a stop, reads the device's log to find the reason. It
+asks after every step, before a step that waits for a still screen ends, about every
+2 seconds while a step waits, and between iterations. Neither the check after a step
+nor the reading of the log is part of the step's time.
 
 - **What counts as stopped.** The app was in front, the script did not close it, and
   two answers at least 300 ms apart say it is not running. The step ends at once
   instead of waiting out its time, fails with `app_crash:` and counts as an app
   crash, also when its own tap had passed. The text says that the app *stopped*, and
-  when it was last seen in front. It does not say why: a crash, a memory limit and an
-  app that quit by itself look the same. The crash reports on the iPad may tell. The
-  next step starts the app again, as on Android.
+  when it was last seen in front. The next step starts the app again, as on Android.
+- **Why it stopped.** The text ends with the reason iOS logged, such as "iOS says it
+  crashed: SIGSEGV". If the log has none, or a reason APEX does not know yet, the text
+  says that. An app somebody else closed also counts, and the text says it was closed.
+  APEX does not keep the log. Appium's own log file on the Mac can contain a short
+  piece of it, and with a remote Appium server the log also crosses the network to the
+  load generator. With `appium:skipLogCapture` on, the log cannot be read. On a device
+  cloud APEX does not read it, and the text says that iOS does not say why. The crash
+  reports on the iPad may tell more. The reasons were checked on a simulated iPad, not
+  on a real one yet.
 - **What does not count.** An app that the script closed. An app that never ran in the
   session, such as one that is not installed. An app that iPadOS ended while it was in
   the background, which it does normally to free memory: the step's detail then says
@@ -1833,11 +1841,36 @@ and between iterations. The check after a step is not part of the step's time.
 - **The app left the front.** When another app or the Home screen is in front after a
   step, such as a browser that a link opened, the step's detail says "The app left
   the front". The step does not fail for that.
-- **A freeze is not detected.** A frozen app still answers that it runs in front. APEX
-  shows its not-responding count as "not measured on iOS", never as 0, in the run
-  report, in a baseline comparison and in SLAs, and an SLA on `app_not_responding`
-  never passes for that device. A step on a frozen app fails when its wait runs out,
-  as on a slow backend; the failure screenshot and the step's video may help you tell
+- **Noticing a freeze (off by default).** On your own Appium server with XCUITest driver
+  12.22.4 or later, add the capability `appium:settings[accessibilityDeadline]` with the
+  value `5`. A step then fails with `app_not_responding:` when the app does not become
+  idle for about 5 seconds while the step looks at the screen. The app is frozen, or so
+  busy that it never pauses. A slow backend alone normally does not cause this, but an app
+  that waits for its backend on the main thread does freeze. APEX keeps the check off
+  while an app opens and turns it on once the app answers; the time this takes is not part
+  of any step.
+- **It changes your numbers.** Without the check, a step with a 6-second freeze passes with
+  a long time. With it, the step fails and has no UI time, so percentiles can look better
+  while the app got worse. Always read the failed steps beside the times, and compare only
+  runs that both had the check on or both off. A step also gets no UI time when the check
+  itself failed for a moment and hid the screen; it then passes as not timed.
+- **After a freeze.** The next step waits up to 20 seconds until the app answers again. APEX
+  does not close a frozen app. Only an **appium_launch_app** step in `cold` mode helps:
+  opening the app again without closing it does not wake it. Closing a frozen app can take
+  more than a minute, which is not part of the launch time.
+- **Which freezes are not noticed.** A freeze between two steps, while the app is opening,
+  or in a web page inside the app. A freeze shorter than about 5 seconds, counted from the
+  look at the screen. A sign-in sheet or a system dialog that hangs is not counted as your
+  app. APEX cannot say how long a freeze lasted.
+- **When freezes are not measured.** The count reads "not measured on iOS", never 0, in the
+  run report, in a baseline comparison and in SLAs, and an SLA on `app_not_responding` never
+  passes for that device. This is so without the check, with a value above 5, with the
+  screenshot probe, on device clouds, with an older driver, and when any session of the run
+  on that device could not check. It is also so when a tap or typing took about 5 seconds
+  while Appium waited for the app to be still: a freeze can hide behind that wait. If you
+  bring your own WebDriverAgent, do not use the check with versions 16.8.0 to 16.14.0: it
+  can crash web pages. Without the check, a step on a frozen app fails when its wait runs
+  out, as on a slow backend; the failure screenshot and the step's video may help you tell
   them apart.
 - **The helper app stopped.** Appium drives the device through WebDriverAgent, a
   helper app that it installs there. When two answers at least one second apart say it
@@ -1972,10 +2005,9 @@ video of each device session in the run archive.
   secret reached the device. Neither provider has been run on a live account
   yet.
 
-- **Limits.** iOS logs are not read yet, so
-  only the check of the app's state applies there (**App stopped or frozen on an
-  iPad**). If an Android
-  device cloud blocks the log command, the session record says the log is
+- **Limits.** An iPad's or iPhone's log does not show APEX that the app stopped;
+  only the check of the app's state does (**App stopped or frozen on an iPad**). If an
+  Android device cloud blocks the log command, the session record says the log is
   unavailable and only the app-state check applies. A crash that takes the
   Appium session down with it is reported as a lost session, not counted as a
   crash. A session with no known app to watch watches nothing: this is common
@@ -1995,7 +2027,7 @@ whole device log in the run archive. The generator needs feature
   virtual user ends), so keeping it adds no command to a step and no time
   to it. Lines the device logged just before the session was asked for
   (the app starting) are kept, only when the device clock offset was
-  measured; older ones are not. Only Android's logcat is read for now: an
+  measured; older ones are not. Only Android's logcat is kept for now: an
   iOS session keeps no log, and its device evidence counts the log as not
   kept (`log_unreadable`, with the session record's reason).
 - **Clock.** As each session opens, the device's time is read once,
@@ -2616,7 +2648,7 @@ The metrics:
 | Metric | Unit | What it judges |
 | --- | --- | --- |
 | `app_crashes` | count | App crashes found by crash detection, as a running total from the start of the SLA window |
-| `app_not_responding` | count | Not-responding (ANR) events, as a running total. Not measured on an iPad or iPhone (see **App stopped or frozen on an iPad**) |
+| `app_not_responding` | count | Not-responding (ANR) events, as a running total. Not measured on an iPad or iPhone unless the freeze check is on (see **App stopped or frozen on an iPad**) |
 | `mem_pss_mb` | MiB | The app's memory (PSS) |
 | `mem_pss_growth_mb` | MiB | Memory growth: each reporting interval's memory minus the device's base level, the lower of the average and the last sample of its first interval in the window (the lower sample, when the interval held two) |
 | `cpu_pct` | percent | The app's CPU use, as a share of the whole device (100 = every core busy) |
@@ -2674,11 +2706,12 @@ the run is **Inconclusive**. The cases:
   an iOS device samples only battery): a scenario's own **Fail the run** SLA counts that
   device as unjudged; a warning or a default leaves the device out (**Not applicable**
   when no device has the metric).
-- `app_not_responding` on an iPad or iPhone. A frozen app is not detected there, so no
-  events does not mean no freeze: the SLA reads "not measured on iOS" and never passes for
-  that device. A scenario's own **Fail the run** SLA counts the device as unjudged, so the
-  run is **Inconclusive**; a warning or a default leaves it out. In a scenario with both
-  kinds of device, name an Android device in the `device_label` filter. Results
+- `app_not_responding` on an iPad or iPhone, unless the freeze check is on (**App stopped
+  or frozen on an iPad**). Without it, no events does not mean no freeze: the SLA reads
+  "not measured on iOS" and never passes for that device. A scenario's own **Fail the
+  run** SLA counts the device as unjudged, so the run is **Inconclusive**; a warning or a
+  default leaves it out. In a scenario with both kinds of device, name a measured device
+  in the `device_label` filter. Results
   recorded before APEX marked such devices keep the answer they had.
 - A filter naming a device label that never reported: a scenario's own SLA is not
   evaluated; a default is **Not applicable**.

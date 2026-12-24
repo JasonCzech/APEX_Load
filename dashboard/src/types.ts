@@ -3262,7 +3262,7 @@ export interface DeviceExperienceDevice {
   crashes?: number
   not_responding?: number
   crashes_unavailable?: string
-  /** Why only not_responding is missing (iOS does not tell a frozen app). */
+  /** Why only not_responding is missing (an iOS session without a freeze check). */
   not_responding_unavailable?: string
   /** The part of the counts no step named, taken from the device metrics. */
   crashes_from_metrics?: number
@@ -3475,7 +3475,8 @@ export interface DeviceStepRow {
   success: boolean
   error?: string
   // The engine's device_transition tag: 'true' for a step timed to its next
-  // screen, 'not_timed' for one whose screen was already there.
+  // screen, 'not_timed' for one whose screen was already there or came at a
+  // time not known.
   transition?: string
   network_profile?: string
   screenshot?: string
@@ -3612,7 +3613,8 @@ export interface DeviceLabelSummary {
   crash_watch?: boolean
   app_crashes?: number
   app_not_responding?: number
-  // no_hang_watch: a frozen app cannot be detected on the device (iOS), so
+  // no_hang_watch: a frozen app could not be detected on the device (iOS
+  // without the freeze check), so
   // no not-responding events means not measured, not 0.
   no_hang_watch?: boolean
   last_at?: string

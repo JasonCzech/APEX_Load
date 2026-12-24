@@ -352,7 +352,7 @@ func previewDeviceMetricSLA(sla analysis.ResolvedMetricSLA, observers int) Scena
 			preview.Message += fmt.Sprintf(" A device %s (%s) is not judged.", unjudged, example)
 		}
 		if sla.Metric == analysis.DeviceSLAMetricAppNotResponding {
-			preview.Message += " A frozen app is not detected on iOS, so this SLA never passes for an iOS device."
+			preview.Message += " On an iPad or iPhone this counts only on your own Appium server, when the script turns the freeze check on (see the guide). Zero then means that no freeze of about 5 s was seen while a step looked. Otherwise it is not measured and never passes."
 		}
 	case deviceObserverAbsent:
 		preview.Applicability = metricSLAApplicabilityNotApplicable

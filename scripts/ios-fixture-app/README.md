@@ -28,7 +28,14 @@ between two taps of the same button, or the result is already there.
 | `calm` | `calmed` | The square stops |
 | `nothing` | none | The tap changes nothing |
 | `freeze8` | `thawed` | The main thread stops for 8 s |
-| `crash` | none | The app crashes |
+| `freeze3` | `thawed3` | The main thread stops for 3 s |
+| `freezeforever` | none | The main thread stops for good. Only closing the app ends it, which took over a minute on the simulator |
+| `busy` | `busydone` | The main thread is blocked for 100 ms at a time, without a pause, for 8 s |
+| `busy90` | `busy90done` | The same with a pause of 10 ms between two blocks |
+| `crash` | none | The app crashes (SIGTRAP) |
+| `abort` | none | The app crashes (SIGABRT) |
+| `segv` | none | The app crashes (SIGSEGV) |
+| `exit0` | none | The app ends itself |
 | `reset` | `idle` | The result label is put back |
 | `work` | `worked` | A fixed amount of work on the main thread, in 200 slices. The label shows how long it took. Compare that time with nothing watching and with a step waiting: the difference is what watching costs |
 | `twoindicators` | `oneleft` | One indicator turns for 3 s beside one that is stopped. Both stay on the screen afterwards, stopped |
@@ -36,6 +43,16 @@ between two taps of the same button, or the result is already there.
 | `fetch` | `fetched` or `fetchfailed` | Requests the address in the field `url` and shows the status. Plain HTTP is allowed |
 | `push` | `detail` | A second screen slides in, as in an app with a navigation controller. It has the label `detail` and the button `back` |
 | `back` (second screen) | `list` | The second screen slides out. The label `list` is always on the first screen |
+| `signin` | none | Opens the address in the field `url` in a web sign-in sheet, or `http://127.0.0.1:8080/` when the field holds no web address. iPadOS asks first whether the app may use it to sign in |
+| `dialog` | none | iPadOS asks whether the app may send notifications. It asks once per installation |
+
+Two launch arguments change how the app starts (`arguments` of
+`mobile: launchApp`):
+
+| Argument | What happens |
+| --- | --- |
+| `-launchBlock 6` | The main thread stops for 6 s before the first screen |
+| `-launchCrash 0.5` | The app crashes 0.5 s after its start |
 
 While a screen slides, the elements of both screens are in the app's view
 hierarchy. To check that APEX does not take the screen sliding away for the

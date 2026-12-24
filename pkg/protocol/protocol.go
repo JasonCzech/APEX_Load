@@ -1075,7 +1075,8 @@ type Result struct {
 	// (DeviceTransitionSingle); two or more is DeviceTransitionMultiple.
 	DeviceTransitions int `json:"-"`
 	// DeviceNotTimed marks a device step whose next screen was already
-	// there before its command (DeviceStepReadyBeforeTapKey), and a
+	// there before its command (DeviceStepReadyBeforeTapKey) or came at a
+	// time not known (DeviceStepReadyCheckUnavailableKey), and a
 	// transaction holding one: its time says nothing about the screen. Set
 	// by the engine, which tags the row DeviceTransitionNotTimed.
 	DeviceNotTimed bool `json:"-"`

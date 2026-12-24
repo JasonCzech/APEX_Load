@@ -227,7 +227,8 @@ evidence.
   gives each device label it watched for crashes two `device` series:
   `device/<label>/app_crashes` and `device/<label>/app_not_responding`, the
   app's crashes and not-responding events counted in each interval (the
-  second only where a frozen app can be detected, so not on iOS; unit
+  second only where a frozen app can be detected, so on iOS only with the
+  freeze check on; unit
   `events`, evidence `interval_summaries.jsonl#device=<label>`), merged
   across generators. These are event series: a healthy run counts 0
   throughout, which robust statistics cannot scale, so detection skips the

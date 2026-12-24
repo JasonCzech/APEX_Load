@@ -1,10 +1,14 @@
+import AuthenticationServices
 import UIKit
+import UserNotifications
 
 // APEX lab fixture: each button shows its result after a known delay, so a
 // measured step time can be compared with the truth.
-final class Home: UIViewController {
+final class Home: UIViewController, ASWebAuthenticationPresentationContextProviding {
     let stack = UIStackView()
     let more = UIStackView()
+    let ends = UIStackView()
+    var signIn: ASWebAuthenticationSession?
     let result = UILabel()
     let spinner = UIActivityIndicatorView(style: .large)
     let box = UIView()
@@ -15,7 +19,7 @@ final class Home: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        for (column, x) in [(stack, 40), (more, 280)] {
+        for (column, x) in [(stack, 40), (more, 280), (ends, 690)] {
             column.axis = .vertical
             column.spacing = 12
             column.alignment = .leading
@@ -46,6 +50,56 @@ final class Home: UIViewController {
         box.backgroundColor = .systemOrange
         view.addSubview(box)
         addMore()
+        addEnds()
+    }
+
+    /// The third column: ways an app ends or stops answering, and screens of
+    /// other processes in front of it.
+    func addEnds() {
+        add("abort", to: ends) { abort() }
+        add("exit0", to: ends) { exit(0) }
+        add("segv", to: ends) { UnsafeMutablePointer<Int>(bitPattern: 8)!.pointee = 1 }
+        add("freeze3", to: ends) { [weak self] in
+            Thread.sleep(forTimeInterval: 3)
+            self?.show("thawed3", after: 0)
+        }
+        add("freezeforever", to: ends) { while true { Thread.sleep(forTimeInterval: 60) } }
+        add("busy", to: ends) { [weak self] in self?.busy("busydone", pause: 0) }
+        add("busy90", to: ends) { [weak self] in self?.busy("busy90done", pause: 10) }
+        add("signin", to: ends) { [weak self] in self?.openSignIn() }
+        add("dialog", to: ends) { UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in } }
+    }
+
+    /// Opens the address in the url field in a web sign-in sheet. Such a sheet
+    /// takes web addresses only.
+    func openSignIn() {
+        view.endEditing(true)
+        var address = URL(string: "http://127.0.0.1:8080/")!
+        if let typed = URL(string: url.text ?? ""), ["http", "https"].contains(typed.scheme?.lowercased()) { address = typed }
+        let session = ASWebAuthenticationSession(url: address, callbackURLScheme: "apexfixture") { _, _ in }
+        session.presentationContextProvider = self
+        signIn = session
+        session.start()
+    }
+
+    func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor { view.window! }
+
+    /// Blocks the main thread for 100 ms at a time during 8 s, with a pause of
+    /// so many milliseconds between two blocks.
+    func busy(_ id: String, pause: Int) {
+        let tapped = Date()
+        func block() {
+            Thread.sleep(forTimeInterval: 0.1)
+            if Date().timeIntervalSince(tapped) >= 8 {
+                set(id, text: id)
+                log(id, since: tapped)
+            } else if pause == 0 {
+                DispatchQueue.main.async { block() }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(pause)) { block() }
+            }
+        }
+        block()
     }
 
     /// The second column: work on the main thread, a stopped indicator beside
@@ -227,5 +281,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return conf
     }
 }
+
+// Launch arguments or defaults: -launchBlock 6 stops the main thread for 6 s
+// before the first screen, -launchCrash 0.5 crashes that long after the start.
+let launchCrash = UserDefaults.standard.double(forKey: "launchCrash")
+if launchCrash > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + launchCrash) { fatalError("fixture crash at launch") } }
+Thread.sleep(forTimeInterval: UserDefaults.standard.double(forKey: "launchBlock"))
 
 UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))

@@ -15,7 +15,7 @@ app="$out/ApexFixture.app"
 mkdir -p "$app"
 cp "$source_dir/Info.plist" "$app/Info.plist"
 xcrun --sdk iphonesimulator swiftc -O -target "$(uname -m)-apple-ios17.0-simulator" \
-  -o "$app/ApexFixture" "$source_dir/main.swift"
+  -swift-version 5 -o "$app/ApexFixture" "$source_dir/main.swift"
 codesign --force --sign - "$app"
 echo "built $app"
 

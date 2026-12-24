@@ -12,17 +12,19 @@ import (
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
-// The app-state checks of an iOS session. Its device log is not read,
-// so the app's state (mobile: queryAppState) is what shows that the app
-// stopped, and the same command shows that WebDriverAgent did, which a
-// lookup hides: the driver answers any failed lookup as "no such element".
+// The app-state checks of an iOS session. Its device log is read only once
+// the app stopped, for the reason (ios_stop_reason.go), so the app's state
+// (mobile: queryAppState) is what shows that the app stopped, and the same
+// command shows that WebDriverAgent did, which a lookup hides: the driver
+// answers any failed lookup as "no such element".
 //
 // The state is asked after every step, before a stable step settles, and
 // about every 2 s while a step waits. A check during a wait runs inside the
 // pause between two looks, so it holds the next look back only when it
 // takes longer than the pause, and one that gets no answer leaves the wait
 // the time to look again; the others run after the step's time is taken. A
-// frozen app still answers "in front": no check finds it.
+// frozen app still answers "in front": only the freeze check finds it, which
+// the script has to ask for (ios_freeze.go).
 const (
 	// appStateEvery is the time between two checks while a step waits; a
 	// slow answer makes it longer, so checks take a tenth of a wait at most.
@@ -70,6 +72,10 @@ type iosApp struct {
 	// frontAt is when the app was last seen in front, closedAt when the
 	// script closed it (zero once it runs again).
 	frontAt, closedAt time.Time
+	// aliveFrom is the latest time the app surely had not stopped yet: when
+	// the last command that opened it was sent or, if later, just before it
+	// was last seen in front. An exit logged before that is an older one.
+	aliveFrom time.Time
 	// ended: it stopped while it was in the background.
 	ended bool
 	// goneAt is a first "not running" that a second answer has to confirm;
@@ -80,10 +86,16 @@ type iosApp struct {
 	due time.Time
 	// stopped is a stop found and not yet counted.
 	stopped *crashEvent
+	// pid is the app's process as the freeze check went on (0: not known), and
+	// frozenAt when a freeze of it was counted (ios_freeze.go). Neither
+	// outlives the app's process, and the pid never leaves the memory.
+	pid      int
+	frozenAt time.Time
 }
 
-func (s *iosApp) opened() {
-	*s = iosApp{name: s.name, state: appStateForeground, frontAt: time.Now()}
+// opened notes that a command sent at sent opened the app.
+func (s *iosApp) opened(sent time.Time) {
+	*s = iosApp{name: s.name, state: appStateForeground, frontAt: time.Now(), aliveFrom: sent}
 }
 
 func (s *iosApp) closed() {
@@ -132,7 +144,7 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 	state, err := a.appState(askCtx, app)
 	cancel()
 	now := time.Now()
-	s.due = now.Add(max(appStateEvery, 10*now.Sub(asked)))
+	s.due = now.Add(a.betweenAppChecks(now.Sub(asked)))
 	s.answered = false
 	if w := a.crash; s.name != "" && !w.seenInFront {
 		// The session claims its crash count from here on, or says why not.
@@ -170,7 +182,7 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 	if s.name == "" {
 		return false, nil
 	}
-	again, err = s.note(state, now)
+	again, err = s.note(state, asked, now)
 	if s.stopped != nil {
 		// It ran, though too briefly to be seen.
 		a.crash.seenInFront = true
@@ -178,8 +190,8 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 	return again, err
 }
 
-// note judges one answered state.
-func (s *iosApp) note(state int, now time.Time) (again bool, err error) {
+// note judges one state, asked for at asked and answered at now.
+func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 	s.answered = state >= appStateNotRunning
 	running := state >= appStateSuspended
 	if state != appStateNotRunning {
@@ -192,9 +204,16 @@ func (s *iosApp) note(state int, now time.Time) (again bool, err error) {
 	case running && !s.closedAt.IsZero() && now.Sub(s.closedAt) < closingApp:
 		return false, nil
 	case running:
+		if s.state == appStateNotRunning {
+			// Something else started it again: a new process.
+			s.pid, s.frozenAt = 0, time.Time{}
+		}
 		s.state, s.closedAt, s.ended = state, time.Time{}, false
 		if state == appStateForeground {
 			s.frontAt = now
+			if alive := asked.Add(-frontAnswerLag); alive.After(s.aliveFrom) {
+				s.aliveFrom = alive
+			}
 		}
 		return false, nil
 	case s.state < appStateSuspended:
@@ -217,7 +236,7 @@ func (s *iosApp) note(state int, now time.Time) (again bool, err error) {
 		return false, nil
 	}
 	s.stopped = &crashEvent{kind: crashKindCrash, app: s.name, at: now.UTC(), source: crashSourceAppState, lastFront: s.frontAt,
-		note: "iOS does not say why"}
+		note: stopNotAsked}
 	return false, errAppStopped
 }
 
@@ -259,7 +278,7 @@ func (a *Appium) deferAppCheck(sent time.Time) {
 	if !a.checksAppState() {
 		return
 	}
-	if s, first := a.expectedApp(), sent.Add(appStateLag); s.due.Before(first) {
+	if s, first := a.expectedApp(), sent.Add(min(appStateLag, a.betweenAppChecks(0))); s.due.Before(first) {
 		s.due = first
 	}
 }
@@ -272,6 +291,23 @@ func (a *Appium) pauseWatching(ctx context.Context, d time.Duration) error {
 		return err
 	}
 	return pause(ctx, time.Until(until))
+}
+
+// pauseAfterMiss is pauseWatching after a look that missed. With the freeze
+// check on, the screen is read once after each check of the state, as a
+// lookup answers for a frozen app that the element is missing.
+func (a *Appium) pauseAfterMiss(ctx context.Context, d time.Duration) error {
+	if a.driver == nil || !a.driver.looks.now().on || !a.checksAppState() || time.Now().Before(a.expectedApp().due) {
+		return a.pauseWatching(ctx, d)
+	}
+	started := time.Now()
+	if err := a.checkAppIfDue(ctx); err != nil {
+		return err
+	}
+	if err := a.lookDuringWait(ctx); err != nil {
+		return err
+	}
+	return pause(ctx, time.Until(started.Add(d)))
 }
 
 // appStopped returns the stop of the app that a wait found, or that a check
@@ -311,7 +347,8 @@ func (a *Appium) noteAppState(result *protocol.Result) {
 
 // followAppControl notes, before the step settles, that its command opened,
 // closed or hid the app: an app the script closed has not stopped by itself.
-func (a *Appium) followAppControl(action *protocol.Action, commandErr error, launch *launchOutcome) {
+// sent is when the command was sent.
+func (a *Appium) followAppControl(action *protocol.Action, commandErr error, launch *launchOutcome, sent time.Time) {
 	if action == nil || !a.checksAppState() {
 		return
 	}
@@ -320,7 +357,8 @@ func (a *Appium) followAppControl(action *protocol.Action, commandErr error, lau
 	switch {
 	case s.name == "":
 	case brought == s.name:
-		s.opened()
+		s.opened(sent)
+		a.forgetRefusedLooks()
 	case brought != "" || hidesApp(action):
 		if s.state == appStateForeground {
 			s.state = appStateBackground
@@ -329,6 +367,7 @@ func (a *Appium) followAppControl(action *protocol.Action, commandErr error, lau
 		// Also when the command failed: its answer may be lost. An app it
 		// left running is seen running again.
 		s.closed()
+		a.forgetRefusedLooks()
 	}
 }
 

@@ -622,6 +622,29 @@ func TestDeviceExperienceNotRespondingNotMeasuredOnIOS(t *testing.T) {
 	}
 }
 
+// A session can find only as it ends that it could not have seen a frozen
+// app. No step says so then, only the device metrics.
+func TestDeviceExperienceZeroWithdrawnAtTheSessionsEnd(t *testing.T) {
+	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	acc := newArchiveDeviceExperienceAccumulator([]TestGroup{{Name: "Mobile", Protocol: "appium"}}, nil)
+	metrics := &protocol.DeviceSummary{}
+	var sessions []DeviceSession
+	for vuser, label := range []string{"iPad Air", "iPad mini"} {
+		row := deviceExperienceStep(vuser, "Open", at, true, nil, &protocol.DeviceMetrics{DeviceLabel: label, CrashWatch: true})
+		acc.merge(&row)
+		sessions = append(sessions, DeviceSession{Group: "Mobile", VUserID: vuser, Provider: "local", DeviceLabel: label})
+		metrics.AddCrashCounts(label, true, false, 0, 0)
+	}
+	metrics.AddCrashCounts("iPad Air", true, true, 0, 0)
+	out := acc.result(deviceExperienceInputs{sessions: sessions, metrics: metrics})
+	if air := out.Devices[0]; air.Crashes == nil || air.NotResponding != nil || air.NotRespondingUnavailable != "not measured on iOS" {
+		t.Fatalf("withdrawn: %+v", air)
+	}
+	if mini := out.Devices[1]; mini.NotResponding == nil || *mini.NotResponding != 0 || mini.NotRespondingUnavailable != "" {
+		t.Fatalf("measured: %+v", mini)
+	}
+}
+
 // A stretch with no step is a gap in every format: the SVG breaks its line
 // there (a point alone is a dot), never drawing 0 ms, and the PNG draws
 // the same dot.

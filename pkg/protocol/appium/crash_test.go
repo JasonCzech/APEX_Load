@@ -649,15 +649,15 @@ func TestNotRespondingContinuationStopsAtAnotherApp(t *testing.T) {
 	}
 }
 
-// iOS logs are not read (no syslog parser has been checked): no detection,
-// and no log command after the steps.
+// An iOS log is not read for crashes: no detection, and no log command
+// after the steps.
 func TestUnknownLogFormatDetectsNothing(t *testing.T) {
 	fake := &fakeAppium{logTypes: []string{"syslog", "crashlog"}, logBatches: [][]logEntry{nil, logFixture(t, "android_logcat_crash.json")}}
 	device, err := startAppiumWith(t, fake, map[string]any{"platformName": "iOS", "appium:bundleId": contactsPackage}, noHubCorrection)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if device.crash.logType != "" || !strings.Contains(device.record.CrashLogUnavailable, "iOS") {
+	if device.crash.logType != "" || !strings.Contains(device.record.CrashLogUnavailable, "only after the app stopped") {
 		t.Fatalf("log type %q, record %+v", device.crash.logType, device.record)
 	}
 	if result := run(t, device, protocol.Action{Name: "Open search", Type: "appium_tap", Target: "Search"}); !result.Success {
@@ -672,7 +672,7 @@ func TestUnknownLogFormatDetectsNothing(t *testing.T) {
 }
 
 // crash_watch is claimed only while something can detect a crash. An iOS
-// session (its log is never read) whose app is named has the app-state
+// session (its log shows no crash) whose app is named has the app-state
 // check, so it is watched; an iOS session with no
 // known app, and an Android session that found none, have neither
 // detection, so their results claim no crash_watch (their zero is no

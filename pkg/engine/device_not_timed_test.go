@@ -12,12 +12,16 @@ import (
 // readyBeforeProtocol is deviceTimingProtocol whose step with
 // params.ready_before found its screen already there: it passes, reports its
 // command's time and carries the evidence mark, as the Appium protocol does.
+// params.in_doubt is a step whose looks may have missed its screen falsely.
 type readyBeforeProtocol struct{ deviceTimingProtocol }
 
 func (p readyBeforeProtocol) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
 	result, err := p.deviceTimingProtocol.Execute(ctx, action)
 	if before, _ := action.Params["ready_before"].(bool); before && result != nil {
 		result.ProtocolEvidence = map[string]any{"device_step": map[string]any{"settle": "ready", protocol.DeviceStepReadyBeforeTapKey: true}}
+	}
+	if doubt, _ := action.Params["in_doubt"].(bool); doubt && result != nil {
+		result.ProtocolEvidence = map[string]any{"device_step": map[string]any{"settle": "ready", protocol.DeviceStepReadyCheckUnavailableKey: true}}
 	}
 	return result, err
 }
@@ -39,6 +43,21 @@ func runReadyBefore(t *testing.T, autoTransactions string, actions ...dsl.Action
 	vu.ActionBoundaryCtx = ctx
 	vu.Run(ctx)
 	return sink
+}
+
+// A step that cannot say when its screen came is not timed either.
+func TestReadyCheckUnavailableIsNotTimed(t *testing.T) {
+	step := readyBeforeStep("Open")
+	step.Params = map[string]any{"in_doubt": true}
+	sink := runReadyBefore(t, "per_action", step)
+	if len(sink.results) != 1 || len(sink.transactions) != 1 {
+		t.Fatalf("%d results, %d transactions", len(sink.results), len(sink.transactions))
+	}
+	for _, row := range append(sink.results, sink.transactions...) {
+		if got := row.PropertyDimensions[protocol.DeviceTransitionDimension]; got != protocol.DeviceTransitionNotTimed {
+			t.Fatalf("%s is tagged %q", row.ActionName, got)
+		}
+	}
 }
 
 // A step whose screen was already there is tagged not timed, on its own row,

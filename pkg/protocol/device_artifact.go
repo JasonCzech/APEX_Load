@@ -111,9 +111,10 @@ const (
 	DeviceEvidenceOmittedSessionLimit = "session_limit"
 	// DeviceEvidenceOmittedLogUnreadable: the device session's log was
 	// asked for (config.appium.evidence.device_log) but never read: an iOS
-	// session (its syslog is not read yet), an unknown platform, or a
-	// server whose log could not be read while the session lasted. The
-	// session record's crash_log_unavailable says why.
+	// session (its syslog is read only for the reason of a stop and not
+	// kept), an unknown platform, or a server whose log could not be read
+	// while the session lasted. The session record's crash_log_unavailable
+	// says why.
 	DeviceEvidenceOmittedLogUnreadable = "log_unreadable"
 )
 

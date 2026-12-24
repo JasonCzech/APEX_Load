@@ -21,8 +21,9 @@ import (
 // scrubs it before the run archive keeps it. The log is read where crash
 // detection already reads it, in the gaps between steps (after each step,
 // at an iteration's start and as the virtual user ends), so keeping it adds
-// no command to a step. Only Android's logcat is read: crash detection
-// does not read the iOS syslog, so an iOS session keeps no log.
+// no command to a step. Only Android's logcat is kept: the iOS syslog is
+// read only for the reason of a stop (ios_stop_reason.go), so an iOS session
+// keeps no log.
 
 // FeatureDeviceLogV1 is the runtime feature of a generator that keeps the
 // whole device log (config.appium.evidence.device_log).

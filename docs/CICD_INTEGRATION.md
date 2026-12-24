@@ -123,8 +123,9 @@ matches no default is ignored without an error, so a mistyped id changes nothing
   `mem_pss_growth_mb` (`MiB`), `cpu_pct`, `battery_drop_pct` and `janky_frames_pct`
   (`percent`). It uses `avg` or `max` only, cannot carry `source_id` or `pack`, may
   filter only on `device_label`, and needs no monitoring. `app_not_responding` is not
-  measured on iOS: a `fail` SLA on it is not evaluated for an iPad or iPhone, which ends
-  the run `sla_incomplete`.
+  measured on iOS unless the script turned the freeze check on
+  (`appium:settings[accessibilityDeadline]`): a `fail` SLA on it is then not evaluated for
+  an iPad or iPhone, which ends the run `sla_incomplete`.
 - Optional fields are `name`, `source_id` (one attached monitor), `pack`,
   `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95, or 60 for a
   `device` SLA),

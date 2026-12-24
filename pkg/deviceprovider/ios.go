@@ -305,6 +305,35 @@ func CapabilityNumber(capabilities map[string]any, name string) (number float64,
 	return 0, false
 }
 
+// TakeAppiumSetting takes one of Appium's settings out of the capabilities,
+// for a session that writes it itself: Appium reads it from a settings map and
+// from settings[name], each also with the appium: prefix, and the last of
+// these counts. value is what the script wrote, nil for nothing. The script's
+// own maps are not written to.
+func TakeAppiumSetting(capabilities map[string]any, name string) (rest map[string]any, value any) {
+	rest = maps.Clone(capabilities)
+	for _, key := range []string{"appium:settings", "settings"} {
+		settings, _ := rest[key].(map[string]any)
+		written, ok := settings[name]
+		if !ok {
+			continue
+		}
+		value = written
+		settings = maps.Clone(settings)
+		delete(settings, name)
+		if rest[key] = settings; len(settings) == 0 {
+			delete(rest, key)
+		}
+	}
+	for _, key := range []string{"appium:settings[" + name + "]", "settings[" + name + "]"} {
+		if written, ok := rest[key]; ok {
+			value = written
+			delete(rest, key)
+		}
+	}
+	return rest, value
+}
+
 // IOSNewCommandTimeout is after how many seconds without a command Appium
 // ends the script's iOS session: what the script wrote, or the default. 0 is
 // never. ok is false for a script it does not concern, or one whose value only

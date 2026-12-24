@@ -133,7 +133,8 @@ type DeviceMetrics struct {
 	AppCrashes       int  `json:"app_crashes,omitempty"`
 	AppNotResponding int  `json:"app_not_responding,omitempty"`
 	// NoHangWatch says the observer cannot detect a frozen app on this
-	// device (iOS: XCUITest reports a frozen app as running in front), so
+	// device (iOS: XCUITest reports a frozen app as running in front, and the
+	// freeze check was off or could not tell), so
 	// AppNotResponding is not measured, whatever CrashWatch says. Set only
 	// with CrashWatch. A result without it, an older generator's included,
 	// keeps CrashWatch's meaning for both counts.

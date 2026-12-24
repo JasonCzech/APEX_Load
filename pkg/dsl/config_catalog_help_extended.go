@@ -694,7 +694,7 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	{
 		Path:         "config.appium.evidence.device_log",
 		WhatItDoes:   "Keeps each device session's whole log (Android logcat: every process's lines, not only the app's) in the run archive, scrubbed like the rest of the run's evidence, and measures the device clock's offset from the load generator's so the log lines up with the session's steps.",
-		Implications: "The log is read in the gaps between steps, where crash detection already reads it, so keeping it adds no command to a step. Each session keeps at most 16 MiB: past it the start and the end are kept and a line marks what was left out. A renewed session starts a new log. Device logs can hold personal data, so reading one in the run report or downloading it needs editor access, it is never exported, and it is kept for archive_retention.device_evidence_retention_days (7 by default) like video. iOS sessions keep no log yet (their syslog is not read). Needs a generator with device_log_v1.",
+		Implications: "The log is read in the gaps between steps, where crash detection already reads it, so keeping it adds no command to a step. Each session keeps at most 16 MiB: past it the start and the end are kept and a line marks what was left out. A renewed session starts a new log. Device logs can hold personal data, so reading one in the run report or downloading it needs editor access, it is never exported, and it is kept for archive_retention.device_evidence_retention_days (7 by default) like video. iOS sessions keep no log yet (it is read only after the app stopped, for the reason). Needs a generator with device_log_v1.",
 	},
 	{
 		Path:         "config.appium.element_timeout_ms",

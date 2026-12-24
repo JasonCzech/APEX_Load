@@ -134,6 +134,9 @@ type Appium struct {
 	// xcui is what settle timing knows of an XCUITest session
 	// (xcuitest.go).
 	xcui xcuiSession
+	// freeze is what the adapter knows of the session's freeze check
+	// (ios_freeze.go).
+	freeze freezeCheck
 	// busy serializes the session: a WebDriver session takes one command
 	// at a time, so a step, an iteration start and a renewal hold it for
 	// their whole length, and a sample round (metrics.go) takes it only
@@ -275,6 +278,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
 	if err := a.takeWDAPort(); err != nil {
 		return err
 	}
+	a.takeFreezeLimit()
 	a.sessionTimeout = configDuration(config, "appium_session_timeout_ms", defaultSessionTimeout)
 	a.elementTimeout = configDuration(config, "appium_element_timeout_ms", defaultElementTimeout)
 	a.launchSteps, _ = config["appium_launch_steps"].(bool)
@@ -541,18 +545,24 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	waited += a.takeOwedRound(ctx)
 	// After a crash the app is started again before the step's clock
 	// starts; like the wait, it is left out of the transactions around it.
-	relaunched, relaunch := a.relaunchAfterCrash(ctx, action)
+	// So are the wait for a frozen app and the switching of the freeze check.
+	relaunched := a.awaitThaw(ctx, action)
+	took, relaunch := a.relaunchAfterCrash(ctx, action)
+	relaunched += took
 	// An unavailable log is probed again before the command, so the backlog
 	// it discards ends before this step's own lines.
 	relaunched += a.reprobeLog(ctx, action)
+	relaunched += a.watchFreezes(ctx, action)
 	// The recording is cut, and a step that sends a secret withholds the
 	// pixels, before the step's clock starts.
 	relaunched += a.beforeStep(ctx, action)
 	var answeredBefore int64
 	var exchangesBefore exchangeState
+	var looksBefore lookState
 	if a.driver != nil {
 		answeredBefore = a.driver.answered.Load()
 		exchangesBefore = a.driver.exchanges.snapshot()
+		looksBefore = a.driver.looks.now()
 	}
 	start := time.Now()
 	result := &protocol.Result{
@@ -570,7 +580,7 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// activated was started.
 	commandErr := err
 	a.step = nil
-	a.followAppControl(action, commandErr, timing.launch)
+	a.followAppControl(action, commandErr, timing.launch, timing.sent)
 	// ended is when the step's own work stopped: the command's answer, or
 	// the settle giving up; a failed launch is timed to it.
 	ended := time.Now()
@@ -590,6 +600,8 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			// nothing shows that the screen changed.
 			timing.readyBefore = true
 			a.applyNotTimed(result, timing, time.Since(start))
+		} else if timing.inDoubt = err == nil && a.looksInDoubt(looksBefore); timing.inDoubt {
+			a.applyNotTimed(result, timing, time.Since(start))
 		} else if err == nil {
 			a.applySettledTiming(result, mode, timing, outcome, time.Since(start))
 			if timing.launch != nil {
@@ -608,6 +620,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		}
 	} else if err == nil {
 		a.applyCommandTiming(result, timing)
+		if strings.EqualFold(strings.TrimSpace(action.Type), "appium_wait") && a.looksInDoubt(looksBefore) {
+			mergeStepEvidence(result, protocol.DeviceStepReadyCheckUnavailableKey, true)
+		}
 	} else if timing.reached {
 		// The command failed without an answer after it was sent (the
 		// connection dropped, or no answer came in time): the device may
@@ -668,8 +683,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// nothing, and is not one; nor is one the run stopped (its command or
 	// its settle cut short), which says nothing about the screen. An app
 	// launch is not one: it is counted as a launch (result.DeviceLaunch).
-	// Nor is a step whose screen was there before its command.
-	result.DeviceTransition = mode != SettleNone && !(timing.readyBefore && err == nil) && !strings.EqualFold(strings.TrimSpace(action.Type), launchStep) && timing.reached && (err == nil || ctx.Err() == nil)
+	// Nor is a step whose screen was there before its command, or came at a
+	// time not known.
+	result.DeviceTransition = mode != SettleNone && !((timing.readyBefore || timing.inDoubt) && err == nil) && !strings.EqualFold(strings.TrimSpace(action.Type), launchStep) && timing.reached && (err == nil || ctx.Err() == nil)
 	if (commandErr == nil || timing.reached) && opensApp(action) && !errors.Is(err, errAppStopped) && !isSessionGone(err) {
 		// Also when the answer was lost or the wait for its screen failed:
 		// the next step may run all the same.
@@ -757,8 +773,14 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 		}
 		return fmt.Errorf("the appium session is not open")
 	}
-	commandCtx, cancel := context.WithTimeout(ctx, defaultCommandTimeout+a.waitTimeout(action))
+	limit := defaultCommandTimeout + a.waitTimeout(action)
+	if a.closesFrozenApp(action) {
+		limit += frozenCloseTimeout
+	}
+	commandCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	a.driver.looks.commandsMayWait(a.idleWaitIncluded(&stepTiming{}))
+	defer a.driver.looks.commandsMayWait(false)
 	switch strings.ToLower(strings.TrimSpace(action.Type)) {
 	case "appium_tap":
 		return a.onElement(commandCtx, action, func(element string) error {
@@ -831,7 +853,9 @@ func (a *Appium) command(run func() error) error {
 	if a.step == nil {
 		return run()
 	}
-	a.prepare(a.step)
+	if err := a.prepare(a.step); err != nil {
+		return err
+	}
 	return a.step.command(run)
 }
 
@@ -851,6 +875,9 @@ func (a *Appium) waitForText(ctx context.Context, action *protocol.Action) (stri
 		if err == nil && (want == "" || strings.Contains(text, want)) {
 			return text, nil
 		}
+		if appFrozen(err) {
+			return text, err
+		}
 		if err != nil && waitCtx.Err() != nil && ctx.Err() == nil && !isSessionGone(err) {
 			// The wait ran out during a command: say what it waited for.
 			if pending == nil && strings.HasPrefix(err.Error(), timeoutPrefix) {
@@ -865,7 +892,7 @@ func (a *Appium) waitForText(ctx context.Context, action *protocol.Action) (stri
 			}
 			return text, pending
 		}
-		if err != nil && !errors.Is(err, errStaleElement) {
+		if err != nil && !errors.Is(err, errStaleElement) && !lookRefused(err) {
 			return text, err
 		}
 		pending = err
@@ -965,7 +992,7 @@ func (a *Appium) findUntil(ctx context.Context, action *protocol.Action, deadlin
 	if err != nil {
 		return "", err
 	}
-	return a.driver.waitForElementUntil(ctx, a.session, using, action.Target, deadline, timeout, elementPollInterval, a.pauseWatching)
+	return a.driver.waitForElementUntil(ctx, a.session, using, action.Target, deadline, timeout, elementPollInterval, a.pauseAfterMiss)
 }
 
 // markSessionLost forgets a session the server ended. It is not deleted: the

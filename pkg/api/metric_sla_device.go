@@ -345,13 +345,13 @@ type metricSLADeviceEvidence struct {
 const metricSLADeviceCrashWatch = "\x00crash_watch"
 
 // metricSLADeviceNoHangWatch is the sourced key of the labels whose
-// observer cannot detect a frozen app (protocol.DeviceLabelSummary
+// observer could not detect a frozen app (protocol.DeviceLabelSummary
 // NoHangWatch): their not-responding count is not measured.
 const metricSLADeviceNoHangWatch = "\x00no_hang_watch"
 
 // metricSLADeviceHangNotMeasured is an unjudged not-responding series of
 // such a label.
-const metricSLADeviceHangNotMeasured = protocol.DeviceNotRespondingNotMeasured + ": a frozen app is not detected there, so zero events prove nothing; limit the SLA to an Android device with device_label"
+const metricSLADeviceHangNotMeasured = protocol.DeviceNotRespondingNotMeasured + ": nothing in this session could show a frozen app, so zero events prove nothing; see \"App stopped or frozen on an iPad\" in the guide, or limit the SLA to another device with device_label"
 
 // metricSLADeviceLabelBound bounds the device labels the reader remembers
 // (a summary keeps 64 plus the overflow label; renewals onto other devices
