@@ -297,8 +297,9 @@ func TestCloudTestParityCatalogIsCompleteAndUsesControlledVocabulary(t *testing.
 			t.Errorf("capability %q has invalid implementation status %q", capability.ID, capability.ImplementationStatus)
 		}
 	}
-	if got := byID["native_mobile"].APEXStatus; got != "non_goal" {
-		t.Fatalf("native_mobile status = %q, want non_goal", got)
+	// Native mobile is supported as a device observer only, not as mobile UI load.
+	if got := byID["native_mobile"].APEXStatus; got != "partial" {
+		t.Fatalf("native_mobile status = %q, want partial", got)
 	}
 	if got := byID["live_ramp_preview"].APEXStatus; got != "supported" {
 		t.Fatalf("live_ramp_preview status = %q, want supported", got)

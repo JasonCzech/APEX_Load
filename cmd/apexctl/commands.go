@@ -134,7 +134,7 @@ func statusCmd() {
 			fmt.Printf("  - %s / %s: %s\n", result.Rule.Transaction, ruleMetricLabel(result.Rule.Phase, result.Rule.Metric), result.Status)
 		}
 		for _, row := range report.TransactionResponseTimeSLAResults {
-			fmt.Printf("  - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+			fmt.Printf("  - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, responseTimeSLAStatus(row))
 		}
 		if lines := metricSLAResultLines(report.MetricSLAResults); len(lines) > 0 && report.MetricSLAProvisional != nil {
 			fmt.Println("Metric SLAs so far (provisional; the verdict is given when the run ends):")
@@ -269,7 +269,7 @@ func waitCmd() {
 				fmt.Printf("    - %s / %s: %s\n", rule.Rule.Transaction, ruleMetricLabel(rule.Rule.Phase, rule.Rule.Metric), rule.Status)
 			}
 			for _, row := range sla.TransactionResponseTimeSLAResults {
-				fmt.Printf("    - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+				fmt.Printf("    - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, responseTimeSLAStatus(row))
 			}
 			for _, line := range metricSLAResultLines(sla.MetricSLAResults) {
 				fmt.Printf("    - %s\n", line)

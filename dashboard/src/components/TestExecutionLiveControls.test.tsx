@@ -51,6 +51,59 @@ describe('TestExecutionLiveControls', () => {
     vi.clearAllMocks()
   })
 
+  it('shows a group with a device list without VUser controls', async () => {
+    const base = buildRunningTest()
+    const render = (run: Partial<typeof base>) => act(async () => {
+      root.render(
+        <TestExecutionLiveControls
+          showControls
+          onToggleControls={vi.fn()}
+          test={{ ...base, groups: [{ ...base.groups[0], protocol: 'appium', device_count: 3, vusers: 3 }], ...run }}
+          vuserTargets={{ Checkout: 3 }}
+          onVuserTargetChange={vi.fn()}
+          vuserGroupActions={{ Checkout: 'run' }}
+          onVuserGroupActionChange={vi.fn()}
+          vuserRampEnabled={false}
+          onVuserRampEnabledChange={vi.fn()}
+          vuserRampDuration="1m"
+          onVuserRampDurationChange={vi.fn()}
+          onScaleVUsers={vi.fn()}
+          onPauseAllVUsers={vi.fn()}
+          durationInput="10m"
+          onDurationInputChange={vi.fn()}
+          onAdjustDuration={vi.fn()}
+          isRunning
+          isPaused={false}
+          isStopping={false}
+          onPause={vi.fn()}
+          onResume={vi.fn()}
+          onStop={vi.fn()}
+          onAbort={vi.fn()}
+          liveControlPreview={{ points: [], currentTotal: 3, projectedTotal: 3, remainingSeconds: 600, projectedDurationSeconds: 600, vuserTransitionSeconds: 30, isGradualVuserChange: false, hasActiveVuserRamp: false, hasPendingChanges: false }}
+          controlFeedback=""
+          groupColors={['#00a3ff']}
+        />,
+      )
+    })
+    await render({})
+    expect(container.querySelector('.vuser-control-fixed')?.textContent).toContain('one VUser per listed device')
+    expect(container.querySelector('[aria-label="Checkout VUser action"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Checkout VUser target value"]')).toBeNull()
+    // Nothing is left that Pause VUsers could pause.
+    const pause = toolbarButtonByText('Pause VUsers')
+    expect(pause?.hasAttribute('disabled')).toBe(true)
+    expect(document.getElementById(pause?.getAttribute('aria-describedby') ?? '')?.textContent).toContain('Only groups with a device list are running')
+    // The duration field beside it is the whole run's, so the note names the dialog that ends one group.
+    expect(container.querySelector('#live-controls-panel .vuser-control-fixed')?.textContent).toContain('use Adjust run')
+    // With a fixed duration that dialog cannot end it either.
+    for (const fixed of [{ stop_at: '2026-12-22T00:00:00Z' }, { termination_mode: 'iterations' as const }]) {
+      await render(fixed)
+      const note = container.querySelector('#live-controls-panel .vuser-control-fixed')?.textContent
+      expect(note).toContain('one VUser per listed device')
+      expect(note).not.toContain('Adjust run')
+    }
+  })
+
   it('renders per-group VUser action choices and disables the target controls for pause', async () => {
     const onVuserGroupActionChange = vi.fn()
     const onPauseAllVUsers = vi.fn()

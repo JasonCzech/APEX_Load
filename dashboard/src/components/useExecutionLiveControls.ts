@@ -4,6 +4,7 @@ import { useApi } from '../hooks/useApi'
 import { TestSummary } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 import { buildLiveControlPreview, LiveControlPreview, VUserGroupAction } from './testExecutionLiveControlModel'
+import { deviceGroupLiveControlNote, runningDeviceGroupNames } from './deviceGroupModel'
 import { clampVUsersForRole, maxVUsersForRole } from './observerGroupModel'
 
 interface ExecutionLiveControlsModel {
@@ -83,6 +84,7 @@ export function useExecutionLiveControls(
         const syncedTarget = clampVUsersForRole(
           test.vuser_ramps?.[group.name]?.target_vusers ?? group.vusers,
           group.role,
+          group.protocol,
         )
         const previousValue = isNewTest ? undefined : prev[group.name]
         const previousSyncedValue = isNewTest ? undefined : syncedVuserTargetsRef.current[group.name]
@@ -112,8 +114,13 @@ export function useExecutionLiveControls(
     const configuredTarget = vuserTargets[groupName]
     if (action === 'run' && (configuredTarget === undefined || configuredTarget < 0)) return
     const group = test?.groups?.find(candidate => candidate.name === groupName)
-    if (action === 'run' && configuredTarget > maxVUsersForRole(group?.role)) {
-      showControlFeedback(`Error: ${groupName} cannot exceed ${maxVUsersForRole(group?.role)} VUsers`)
+    if (group?.device_count) {
+      showControlFeedback(`Error: ${groupName}: ${deviceGroupLiveControlNote(test?.termination_mode === 'iterations' || Boolean(test?.stop_at))}`)
+      return
+    }
+    const maximum = maxVUsersForRole(group?.role, group?.protocol)
+    if (action === 'run' && configuredTarget > maximum) {
+      showControlFeedback(`Error: ${groupName} cannot exceed ${maximum} VUsers`)
       return
     }
     const target = action === 'run' ? configuredTarget : 0
@@ -137,12 +144,14 @@ export function useExecutionLiveControls(
     } catch (error: unknown) {
       showControlFeedback(`Error: ${getErrorMessage(error, 'Unable to scale VUsers')}`)
     }
-  }, [api, showControlFeedback, test?.groups, testId, vuserGroupActions, vuserRampDuration, vuserRampEnabled, vuserTargets])
+  }, [api, showControlFeedback, test?.groups, test?.stop_at, test?.termination_mode, testId, vuserGroupActions, vuserRampDuration, vuserRampEnabled, vuserTargets])
 
   const onPauseAllVUsers = useCallback(async () => {
     if (!test?.groups?.length) return
 
+    // The controller refuses to change a device group's VUsers, so pausing leaves it running.
     const activeGroups = test.groups.filter((group) => {
+      if (group.device_count) return false
       const currentVUsers = test.live_metrics?.groups?.[group.name]?.vusers ?? group.vusers
       return currentVUsers > 0 || (test.vuser_ramps?.[group.name]?.target_vusers ?? 0) > 0
     })
@@ -164,9 +173,11 @@ export function useExecutionLiveControls(
         })
         return next
       })
+      const deviceGroups = runningDeviceGroupNames(test)
+      const except = deviceGroups.length > 0 ? ` except ${deviceGroups.join(', ')} (device list)` : ''
       showControlFeedback(rampDuration
-        ? `Pausing all VUsers over ${rampDuration}`
-        : 'Paused all VUsers')
+        ? `Pausing all VUsers${except} over ${rampDuration}`
+        : `Paused all VUsers${except}`)
     } catch (error: unknown) {
       showControlFeedback(`Error: ${getErrorMessage(error, 'Unable to pause VUsers')}`)
     }
@@ -200,8 +211,8 @@ export function useExecutionLiveControls(
   }, [])
 
   const onVuserTargetChange = useCallback((groupName: string, value: number) => {
-    const role = test?.groups?.find(group => group.name === groupName)?.role
-    setVuserTargets((prev) => ({ ...prev, [groupName]: clampVUsersForRole(value, role) }))
+    const group = test?.groups?.find(candidate => candidate.name === groupName)
+    setVuserTargets((prev) => ({ ...prev, [groupName]: clampVUsersForRole(value, group?.role, group?.protocol) }))
   }, [test?.groups])
 
   const onVuserGroupActionChange = useCallback((groupName: string, value: VUserGroupAction) => {

@@ -54,6 +54,35 @@ describe('CreateTestGroupsEditor', () => {
     return select as HTMLSelectElement
   }
 
+  it('shows the count of a group with a device list, which its list sets', async () => {
+    const onUpdateGroup = vi.fn()
+    await act(async () => {
+      root.render(
+        <CreateTestGroupsEditor
+          scenarioMode="vuser_driven"
+          groups={[draftGroup({ scriptId: 'script-appium', role: 'observer', vusers: 3, deviceCount: 3 })]}
+          scripts={scripts}
+          onAddGroup={vi.fn()}
+          onUpdateGroup={onUpdateGroup}
+          onRemoveGroup={vi.fn()}
+        />,
+      )
+    })
+    const count = Array.from(container.querySelectorAll('input')).find(input => input.value === '3 devices, 3 VUsers')
+    expect(count?.readOnly).toBe(true)
+    expect(Array.from(container.querySelectorAll('label')).some(label => label.textContent?.startsWith('VUsers') && label.querySelector('input[type="number"]'))).toBe(false)
+    expect(Array.from(container.querySelectorAll('option')).find(option => option.value === 'at_once')?.disabled).toBe(true)
+    expect(container.textContent).not.toContain('Observer canaries are capped')
+  })
+
+  it('leaves the count editable, with a note, when only the run knows whether its script lists devices', async () => {
+    await act(async () => root.render(
+      <CreateTestGroupsEditor scenarioMode="vuser_driven" groups={[draftGroup({ scriptId: 'script-appium', role: 'observer', vusers: 2, deviceCountUnknown: true })]} scripts={scripts} onAddGroup={vi.fn()} onUpdateGroup={vi.fn()} onRemoveGroup={vi.fn()} />,
+    ))
+    expect(container.querySelector<HTMLInputElement>('input[type="number"][max="20"]')?.value).toBe('2')
+    expect(container.textContent).toContain('If it does, VUsers must equal their number.')
+  })
+
   it('gates the observer role to browser and Appium scripts', async () => {
     const onUpdateGroup = vi.fn()
     await act(async () => {
@@ -281,14 +310,14 @@ describe('CreateTestGroupsEditor', () => {
         expect(patch.role).toBe('observer')
         // Whether the editor emits a vusers patch or leaves the value alone, the
         // group it hands back must satisfy the shared observer envelope.
-        expect(patch.vusers ?? vusers).toBe(clampVUsersForRole(vusers, 'observer', 1))
+        expect(patch.vusers ?? vusers).toBe(clampVUsersForRole(vusers, 'observer', 'browser', 1))
         // A staged group's peak demand is its stage targets, so those must be
         // clamped by the same helper or the draft becomes unsaveable here.
         expect((patch.stages ?? stages)?.map(stage => stage.target_vusers)).toEqual(
           stages?.map(stage => (
             stage.target_vusers === undefined
               ? undefined
-              : clampVUsersForRole(stage.target_vusers, 'observer')
+              : clampVUsersForRole(stage.target_vusers, 'observer', 'browser')
           )),
         )
       }

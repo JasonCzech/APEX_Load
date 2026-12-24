@@ -120,6 +120,10 @@ message PreparationCheckRequest {
   bool renew_staging = 5;
   // Exact immutable claims for every resource-backed prepared group.
   map<string, RuntimeResourceClaim> expected_runtime_resources = 6;
+  // check_device_hubs also asks the Appium server of every prepared device
+  // list group whether it answers; no session is opened. Send only to
+  // device_matrix_v1 peers.
+  bool check_device_hubs = 7;
 }
 
 message CapacityVector {
@@ -301,6 +305,17 @@ message WorkAssignment {
   // throughput_cap_v1 peers with throughput_cap_enabled; zero or omission
   // assumes one transaction per iteration.
   double throughput_cap_initial_cost = 55;
+  // The controller's stored response-time SLA policy for the group has the
+  // Appium device-transition built-in (2 s per transition). A generator
+  // derives the built-in only when this is set; an older controller never
+  // sets it and archives no built-in, so its runs are not judged by it live.
+  bool device_transition_sla_builtin = 56;
+  // The parameter_offset at which the group's first shard starts, for a group
+  // with a device list (config.appium.devices) only: a VUser takes the list's
+  // entry at parameter_offset - device_base_offset + its local index. Unset
+  // for any other group, which is not zero. Send only to device_matrix_v1
+  // peers.
+  optional uint32 device_base_offset = 57;
 }
 
 message BrowserAuthoredDefinition {
@@ -757,6 +772,12 @@ message MetricsBatch {
   optional int64 sla_eligible = 47;
   optional int64 sla_missed = 48;
   uint32 transaction_sla_counts_version = 49;
+  // The window's device observer samples per device label
+  // (protocol.DeviceSummary JSON) and its version
+  // (protocol.DeviceSummaryVersion). Older generators send neither; an
+  // older controller ignores both. A summary of another version is unknown.
+  string device_summary_json = 50;
+  uint32 device_summary_version = 51;
 }
 
 message BrowserAuthoredStep {
@@ -846,6 +867,11 @@ message GroupMetric {
   // completed is set when this group finished execution on this generator while
   // other groups on the same generator remain active.
   bool completed = 9;
+  // devices_opened is how many device sessions a group with a device list
+  // has opened so far in the run on this generator (a running total). Unset
+  // for any other group and from a generator that predates it, which is not
+  // zero.
+  optional int32 devices_opened = 10;
 }
 
 // HTTPVersionMix counts HTTP actions by negotiated version (1.1, 2, 3,
@@ -958,6 +984,12 @@ message MetricAggregate {
   PhaseSketches phase_sketches = 28;
   optional int64 sla_eligible = 29;
   optional int64 sla_missed = 30;
+  // Samples holding a device step that was not timed, and the failed ones.
+  // They are in count and errors only: the averages, percentiles, phases and
+  // distributions above cover count - not_timed samples. A generator that
+  // predates them sends none.
+  int64 not_timed = 31;
+  int64 not_timed_errors = 32;
 }
 
 // Version 1 network-phase sketches. An unset phase had no sample in it.
@@ -1295,6 +1327,8 @@ message TransactionMetric {
   string hierarchy = 22;
   string phase = 23;
   string page_name = 24;
+  // The row holds a device step that was not timed: it has no response time.
+  bool not_timed = 26;
 }
 
 message GeneratorStats {

@@ -37,7 +37,7 @@ func javaReviewTestServer(t *testing.T, protected bool, store storage.Store) *Se
 func javaReviewTestAsset(t *testing.T, server *Server, projectID, entry, content string) dsl.JavaClasspathAsset {
 	t.Helper()
 	payload := append(append([]byte(nil), jarLocalFileHeaderSignature...), []byte(content)...)
-	digest, size, stored, err := streamJavaClasspathJar(bytes.NewReader(payload), server.importAssetDir, projectID, "java-review-test", defaultJavaClasspathUploadMaxBytes)
+	digest, size, stored, err := streamImportArchive(bytes.NewReader(payload), server.importAssetDir, projectID, "java-review-test", "jar", defaultJavaClasspathUploadMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

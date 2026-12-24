@@ -778,6 +778,8 @@ const ERROR_CLASS_LABELS: Record<string, string> = {
   http_5xx: 'HTTP 5xx',
   resource_limit: 'resource limit',
   session_lost: 'session lost',
+  app_crash: 'app crash',
+  app_not_responding: 'app not responding',
 }
 const UNINFORMATIVE_ERROR_CLASSES = new Set(['', 'other', 'error', 'unknown'])
 

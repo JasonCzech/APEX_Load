@@ -73,6 +73,7 @@ var reportSLAStatusVocabulary = []reportSLAStatusVocabularyEntry{
 	{Status: slaRowKindWarn, Kind: slaRowKindWarn, Label: "Pass — near limit", Detail: "Pass — near limit ({pct}%)"},
 	{Status: slaRowStatusWarningOnly, Kind: slaRowKindWarn, Label: "Missed — warning only"},
 	{Status: slaRowKindPass, Kind: slaRowKindPass, Label: "Pass"},
+	{Status: slaRowKindNotTimed, Kind: slaRowKindNotTimed, Label: slaRowLabelNotTimed},
 	{Status: slaRowKindNotObserved, Kind: slaRowKindNotObserved, Label: slaRowLabelNotObserved},
 	{Status: slaRowKindNoSLA, Kind: slaRowKindNoSLA, Label: slaRowLabelNoSLA},
 }

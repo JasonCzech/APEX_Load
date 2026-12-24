@@ -363,3 +363,35 @@ func TestRuntimeOverrideListCredentialRefusalNamesTheElementAndTheFix(t *testing
 		t.Fatalf("list refusal echoes the value: %q", message)
 	}
 }
+
+// An override that sets or names keep_pixels_after_sensitive_input is
+// accepted but never applied (D-K8): the write response names it among the
+// ignored runtime fields.
+func TestAuthorOnlyPixelsOverrideIsNamedAsIgnored(t *testing.T) {
+	keep := true
+	cases := []struct {
+		name  string
+		root  *RuntimeSettingsOverride
+		group *RuntimeSettingsOverride
+		want  []string
+	}{
+		{name: "no appium value", root: &RuntimeSettingsOverride{BaseURL: "https://other.test"}},
+		{name: "v1 row sets it", root: &RuntimeSettingsOverride{Appium: &dsl.AppiumConfig{Evidence: dsl.AppiumEvidenceConfig{KeepPixelsAfterSecret: &keep}}},
+			want: []string{"runtime_settings." + authorOnlyPixelsOverridePath}},
+		{name: "partial row lists it", group: &RuntimeSettingsOverride{Appium: &dsl.AppiumConfig{Evidence: dsl.AppiumEvidenceConfig{KeepPixelsAfterSecret: &keep}}, OverrideFields: []string{"config." + authorOnlyPixelsOverridePath}},
+			want: []string{"groups[0].runtime_settings." + authorOnlyPixelsOverridePath}},
+		{name: "partial row holds it unlisted", root: &RuntimeSettingsOverride{BaseURL: "https://other.test", Appium: &dsl.AppiumConfig{Evidence: dsl.AppiumEvidenceConfig{KeepPixelsAfterSecret: &keep}}, OverrideFields: []string{"base_url"}},
+			want: []string{"runtime_settings." + authorOnlyPixelsOverridePath}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var groups []CreateGroupEntry
+			if tc.group != nil {
+				groups = []CreateGroupEntry{{Name: "Mobile", RuntimeSettings: tc.group}}
+			}
+			if got := ignoredRuntimeFieldsForRequest(tc.root, groups); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("ignored = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

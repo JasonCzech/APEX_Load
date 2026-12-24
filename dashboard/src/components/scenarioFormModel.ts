@@ -85,13 +85,19 @@ export function scenarioScriptConflict(
   return currentGroups.some((group, index) => Boolean(group.script_id) && incomingGroups[index]?.script_id !== group.script_id)
 }
 
+// The controller's defaults for a group whose count was not given. A stored 0
+// is a device group's (its list sizes it), and shows once the list is gone.
+export function storedGroupVUsers(group: { vusers?: number; role?: 'load' | 'observer' }): number {
+  return Number(group.vusers) || (group.role === 'observer' ? 2 : 10)
+}
+
 export function ensureScenarioGroups(groups: ScenarioFormGroup[]): ScenarioFormGroup[] {
   const nextGroups = groups.length > 0 ? groups : [emptyScenarioGroup()]
   return nextGroups.map((group, index) => ({
     ...group,
     name: group.name || (index === 0 ? '' : `Group ${index + 1}`),
     script_id: group.script_id || '',
-    vusers: Number(group.vusers) || 10,
+    vusers: storedGroupVUsers(group),
     ramp_up: group.ramp_up || '',
 		ramp_down: group.ramp_down || '',
 		start_offset: group.start_offset || '',
@@ -227,13 +233,14 @@ export function mergeCloneWithScriptSelections(current: ScenarioFormState, clone
 export function reseedScenarioGroups(
   seedGroups: ScenarioSeed['groups'],
   previousGroups: ScenarioFormGroup[],
+  protocolOf?: (group: ScenarioFormGroup) => string | undefined,
 ): ScenarioFormGroup[] {
   const groups = seedGroups && seedGroups.length > 0 ? seedGroups : [{ name: '', vusers: DEFAULT_GROUP_VUSERS }]
   const seededGroups = groups.map((group, index) => {
     const previous = previousGroups[index]
     // An observer keeps its own size: a shape's seed sizes the load. It
     // follows the seed's timeline, capped at that size.
-    const observerSize = previous?.role === 'observer' ? observerShapeSize(previous.vusers) : 0
+    const observerSize = previous?.role === 'observer' ? observerShapeSize(previous.vusers, protocolOf?.(previous)) : 0
     const observer = observerSize && group.stages?.length ? observerWithinShape(structuredClone(group.stages), observerSize) : undefined
     return {
       name: group.name || previous?.name || (index === 0 ? '' : `Group ${index + 1}`),

@@ -1,13 +1,14 @@
 import type { RunAnalysisPolicySelections } from './analysisPolicies/runPolicySelection'
 import type { MonitorBinding } from '../types/runMonitoring'
-import type { GoalConfig, LoadStageDraft, ScenarioDraft, ScenarioDraftGroup, StoredScenario } from '../types'
+import type { GoalConfig, LoadStageDraft, ScenarioDraft, ScenarioDraftGroup, StoredScenario, StoredScript } from '../types'
 import type { ScenarioFormGroup, ScenarioFormState } from '../types/scenarioAuthoring'
 import type { CompositionTimelineGroup } from './ScenarioCompositionTimeline'
-import { assignmentFromForm, runtimeSettingsFromForm, scenarioFormStateFromStoredScenario } from './scenarioFormModel'
+import { assignmentFromForm, runtimeSettingsFromForm, scenarioFormStateFromStoredScenario, storedGroupVUsers } from './scenarioFormModel'
 import { buildCreateTestPayload, buildScenarioUpsertPayload, type CreateTestPayload, type ScenarioUpsertPayload } from './scenarioPayloadUtils'
 import { buildRunLoadProfilePreview, type RunLoadProfilePreview, type ScenarioScriptGroup } from './newTestRunModel'
 import { scenarioDraftReducer } from './scenarioDraftUtils'
 import { maxStageVUsers } from './workloadStages'
+import { resolveDeviceGroup } from './deviceGroupModel'
 
 // Scenario assembly (A6). ScenarioDraft is the one owner of an authored
 // scenario: every surface that creates or edits one (CreateTestModal, the
@@ -44,6 +45,7 @@ export function scenarioDraftGroupFromForm(group: ScenarioFormGroup): ScenarioDr
     scriptId: group.script_id,
     role: group.role,
     vusers: maxStageVUsers(group.stages) || Number(group.vusers) || 10,
+    ...(group.deviceCount ? { deviceCount: group.deviceCount } : {}),
     rampUp: group.ramp_up,
     rampDown: group.ramp_down,
     startOffset: group.start_offset,
@@ -110,6 +112,75 @@ export function scenarioDraftFromForm(form: ScenarioFormState): ScenarioDraft {
 export function scenarioDraftFromStoredScenario(scenario: StoredScenario, options: { fallbackScriptId?: string } = {}): ScenarioDraft {
   const draft = scenarioDraftFromForm(scenarioFormStateFromStoredScenario(scenario, options.fallbackScriptId || ''))
   return scenario.scripts?.length ? draft : { ...draft, groups: [] }
+}
+
+// ---- Device groups ---------------------------------------------------------
+
+/** Finds a group's script; undefined while it is not loaded. */
+export type ScriptLookup = (scriptId: string) => Pick<StoredScript, 'protocol' | 'script'> | undefined
+
+function everyUnchanged<T>(next: T[], previous: T[]): boolean {
+  return next.every((group, index) => group === previous[index])
+}
+
+/** A form's groups as they run (resolveDeviceGroup); the same array when it has no device group. */
+export function formGroupsAsRun(form: ScenarioFormState, scriptOf: ScriptLookup, shapeId = ''): ScenarioFormGroup[] {
+  const scenario = runtimeSettingsFromForm(form)
+  const shaped = Boolean(shapeId || form.goal_config?.workload_shape_config)
+  const groups = form.groups.map(group => {
+    const script = scriptOf(group.script_id)
+    return resolveDeviceGroup(group, { protocol: script?.protocol, group: group.runtimeSettings, scenario, script: script?.script?.config, shaped })
+  })
+  return everyUnchanged(groups, form.groups) ? form.groups : groups
+}
+
+/** A draft with its groups as they run (resolveDeviceGroup); the same draft when it has no device group. */
+export function draftAsRun(draft: ScenarioDraft, scriptOf: ScriptLookup): ScenarioDraft {
+  const shaped = Boolean(draft.goalConfig.workload_shape_config)
+  const groups = draft.groups.map(group => {
+    const script = scriptOf(group.scriptId)
+    // A group of a source run keeps that run's script snapshot, not the
+    // library's script: the count the run reported speaks for it.
+    const fromRun = group.revisionSourceGroupIndex !== undefined
+    return resolveDeviceGroup(group, {
+      protocol: fromRun && group.deviceCount ? 'appium' : script?.protocol,
+      group: group.runtimeSettings,
+      scenario: draft.runtimeSettings,
+      script: fromRun ? undefined : script?.script?.config,
+      shaped,
+    })
+  })
+  return everyUnchanged(groups, draft.groups) ? draft : { ...draft, groups }
+}
+
+type StoredGroup = StoredScenario['scripts'][number]
+type ScenarioDraftSize = Pick<ScenarioDraftGroup, 'role' | 'vusers' | 'stages' | 'deviceCount'>
+
+/**
+ * A saved scenario with its device groups sized by their lists: a stored one
+ * has 0 VUsers. rows replaces the override rows a run changed.
+ */
+export function storedScenarioAsRun(
+  scenario: StoredScenario,
+  scriptOf: ScriptLookup,
+  rows: { group?: (ref: StoredGroup) => StoredGroup['runtime_settings']; scenario?: StoredScenario['runtime_settings'] } = {},
+): StoredScenario {
+  if (!scenario.scripts?.length) return scenario
+  const shaped = Boolean(scenario.workload_shape_id || scenario.goal_config?.workload_shape_config)
+  const scripts = scenario.scripts.map(ref => {
+    const script = scriptOf(ref.script_id)
+    const sized = resolveDeviceGroup<ScenarioDraftSize>({ role: ref.role, vusers: ref.vusers ?? 0, stages: ref.stages }, {
+      protocol: script?.protocol ?? ref.protocol,
+      group: rows.group ? rows.group(ref) : ref.runtime_settings,
+      scenario: rows.scenario ?? scenario.runtime_settings,
+      script: script?.script?.config,
+      shaped,
+    })
+    if (sized.deviceCount) return { ...ref, role: sized.role, vusers: sized.vusers, stages: sized.stages, device_count: sized.deviceCount }
+    // Saved with a device list that is gone since: the controller's default count.
+    return script?.protocol === 'appium' && ref.vusers === 0 && !ref.stages?.length ? { ...ref, vusers: storedGroupVUsers(ref) } : ref
+  })
+  return everyUnchanged(scripts, scenario.scripts) ? scenario : { ...scenario, scripts }
 }
 
 // ---- Group identity --------------------------------------------------------
@@ -233,6 +304,7 @@ export function scenarioTimelineGroups(groups: ScenarioDraftGroup[]): Compositio
     ...(group.rampUp ? { ramp_up: group.rampUp } : {}),
     ...(group.rampDown ? { ramp_down: group.rampDown } : {}),
     vusers: group.vusers,
+    ...(group.deviceCount ? { device_count: group.deviceCount } : {}),
     ...(group.stages?.length ? { stages: group.stages } : {}),
     ...(group.role ? { role: group.role } : {}),
   }))

@@ -12,7 +12,7 @@ Complete the remaining Event Hubs, messaging, browser evidence, browser intellig
 
 Reuse the existing engine, collectors, DSL catalog, protobuf, archive manifests, storage interfaces, dashboard definitions, baseline comparison, incident delivery and authoring workflows. Keep the seven areas independently releasable. IBM MQ remains a very low priority final release and does not delay the other tracks. Its requirements remain part of this specification. The operator's 10 GB import benchmark waiver remains in force; smaller measured acceptance does not certify 10 GB operation.
 
-Streaming media, native mobile/desktop automation, new compute providers, arbitrary Java ObjectMessage deserialization, arbitrary SQL/formulas and unapproved external LLMs are separate scope. CloudTest and TruClient source fidelity requires fixtures before exact migration support can be claimed; authoring cleanup preserves those gates.
+Streaming media, native mobile measurement (supported outside this specification as an [Appium device observer](PROTOCOL_SUPPORT.md#mobile-device-observer-appium)), native desktop automation, new compute providers, arbitrary Java ObjectMessage deserialization, arbitrary SQL/formulas and unapproved external LLMs are separate scope. CloudTest and TruClient source fidelity requires fixtures before exact migration support can be claimed; authoring cleanup preserves those gates.
 
 ## 2. Evaluation of the current implementation
 

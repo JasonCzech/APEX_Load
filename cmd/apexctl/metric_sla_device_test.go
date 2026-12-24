@@ -1,0 +1,76 @@
+package main
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
+)
+
+const deviceCrashGateSLA = `{"id":"no-crashes","family":"device","metric":"app_crashes","unit":"count","statistic":"max","comparator":"eq","threshold":0,"severity":"fail","enabled":true,"provenance":"scenario"}`
+
+func deviceSLAStatusServer(t *testing.T, body string) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/tests/t1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"t1","status":"COMPLETE"}`))
+	})
+	mux.HandleFunc("/api/v1/tests/t1/sla-status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestWaitForTestFailsBreachedDeviceSLA(t *testing.T) {
+	server := deviceSLAStatusServer(t, `{"test_id":"t1","status":"COMPLETE","sla_evaluated":true,"sla_breached":true,"details":["Metric SLA no-crashes breached"],"metric_sla_results":[{"sla":`+deviceCrashGateSLA+`,"status":"fail","observed":1,"unit":"count","series_evaluated":2,"series_breached":1,"series_not_evaluated":0,"coverage_pct":100,"series":[{"dimensions":{"device_label":"pixel-7"},"status":"fail","observed":1,"samples":60,"coverage_pct":100}]}]}`)
+	result, err := NewApiClient(server.URL).WaitForTest("t1", "json", 10*time.Second)
+	if err != nil {
+		t.Fatalf("err = %v: a breach is reported on the result", err)
+	}
+	if result == nil || result.SLASummary == nil || !result.SLASummary.Breached || len(result.SLASummary.MetricSLAResults) != 1 {
+		t.Fatalf("result = %#v", result)
+	}
+	if code := testRunExitCode(true, "COMPLETE", result.SLASummary.Breached, err); code != exitCodeTestFailure {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	lines := metricSLAResultLines(result.SLASummary.MetricSLAResults)
+	if len(lines) == 0 || !strings.Contains(lines[0], "device app crashes") {
+		t.Fatalf("lines = %q, want the device metric named", lines)
+	}
+}
+
+func TestWaitForTestFailsIncompleteDeviceSLA(t *testing.T) {
+	server := deviceSLAStatusServer(t, `{"test_id":"t1","status":"COMPLETE","sla_evaluated":true,"sla_incomplete":true,"metric_sla_results":[{"sla":`+deviceCrashGateSLA+`,"status":"not_evaluated","unit":"count","series_evaluated":0,"series_breached":0,"series_not_evaluated":1,"message":"no device reported device metrics or crash counts in this run: the device session never opened, or the observer's device metrics and crash detection were off"}]}`)
+	result, err := NewApiClient(server.URL).WaitForTest("t1", "json", 10*time.Second)
+	var incomplete *slaIncompleteError
+	if !errors.As(err, &incomplete) || result == nil || result.SLASummary == nil || !result.SLASummary.Incomplete {
+		t.Fatalf("result=%#v err=%v, want an incomplete SLA failure", result, err)
+	}
+	if code := testRunExitCode(true, "COMPLETE", false, err); code != exitCodeTestFailure {
+		t.Fatalf("exit %d, want 1 (no new exit code)", code)
+	}
+}
+
+// A gate on not-responding events, which iOS does not tell, prints why it
+// was not judged, and never a zero.
+func TestNotRespondingSLALineSaysNotMeasured(t *testing.T) {
+	sla := analysis.MetricSLA{ID: "no-hangs", Family: analysis.MetricSLAFamilyDevice, Metric: analysis.DeviceSLAMetricAppNotResponding, Unit: "count", Statistic: "max", Comparator: "eq", Severity: "fail", Enabled: true}
+	result := analysis.MetricSLAResult{SLA: analysis.ResolvedMetricSLA{MetricSLA: sla}, Unit: "count", Status: analysis.MetricSLAStatusNotEvaluated, SeriesNotEvaluated: 1, Message: "1 device: not measured on iOS"}
+	lines := metricSLAResultLines([]analysis.MetricSLAResult{result})
+	if len(lines) != 1 || !strings.Contains(lines[0], "observed n/a") || !strings.HasSuffix(lines[0], "[not evaluated]: 1 device: not measured on iOS") {
+		t.Fatalf("lines = %q", lines)
+	}
+}
+
+func TestMetricSLASentenceNamesDeviceMetrics(t *testing.T) {
+	sla := analysis.MetricSLA{ID: "memory", Family: analysis.MetricSLAFamilyDevice, Metric: analysis.DeviceSLAMetricMemPSS, Unit: "MiB", Statistic: "max", Comparator: "lte", Threshold: 400, Severity: "fail", Enabled: true, Dimensions: map[string]string{analysis.DeviceMetricSLADimension: "pixel-7"}}
+	if got := metricSLASentence(sla); !strings.Contains(got, "device app memory (PSS)") {
+		t.Fatalf("sentence = %q", got)
+	}
+}

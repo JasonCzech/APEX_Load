@@ -2,6 +2,7 @@ import type { GoalConfig, RunArchiveSLARow, TransactionResponseTimeSLAResult } f
 import type { ArchiveLatencyDistribution, LatencyDistributionItemMeta, LatencyHeatmap, LatencyHistogram, LatencyPercentilePoint } from '../../../types/latencyDistribution'
 import { isTransactionSlaDisabledInGroups, resolveTransactionSlaAgreement, type TransactionSlaPolicyMap } from '../../testExecutionChartModel'
 import { shortAutomaticName } from '../transactionCollapseModel'
+import { timedCount } from '../../../utils/responseTime'
 import { round } from './chartGeometry'
 
 /** The lowest value a log axis draws: the route's own bin floor. */
@@ -397,7 +398,8 @@ export function resolveHistogramSeries(
   const byKeyIndex = new Map<string, number>()
   const out: ResolvedHistogramSeries[] = []
   histogram.series.forEach(raw => {
-    if (!raw || raw.count <= 0 || !Array.isArray(raw.counts) || raw.counts.length !== binCount) return
+    const count = raw ? timedCount(raw.count, raw.not_timed) : 0
+    if (!raw || count <= 0 || !Array.isArray(raw.counts) || raw.counts.length !== binCount) return
     const isOther = Boolean(raw.is_other) || raw.name === '__other__'
     const key = isOther ? '__other__' : raw.name
     const rawOverSla = typeof raw.over_sla_count === 'number' && Number.isFinite(raw.over_sla_count) && raw.over_sla_count >= 0
@@ -408,7 +410,7 @@ export function resolveHistogramSeries(
       const prev = out[existingIdx]
       out[existingIdx] = {
         ...prev,
-        count: prev.count + raw.count,
+        count: prev.count + count,
         errors: prev.errors + (raw.errors ?? 0),
         overSlaCount: prev.overSlaCount !== undefined && rawOverSla !== undefined ? prev.overSlaCount + rawOverSla : undefined,
         p50Ms: undefined,
@@ -437,7 +439,7 @@ export function resolveHistogramSeries(
       fullLabel,
       isOther,
       color,
-      count: raw.count,
+      count,
       errors: raw.errors ?? 0,
       overSlaCount: rawOverSla,
       slaMs: typeof meta?.slaMs === 'number' && Number.isFinite(meta.slaMs) && meta.slaMs > 0 ? meta.slaMs : undefined,
@@ -558,6 +560,20 @@ export function tooltipPlacement(anchorX: number, anchorY: number, containerWidt
       ? { right: Math.max(6, round(containerWidth - anchorX + 12)) }
       : { left: Math.max(6, round(anchorX + 12)) }),
   }
+}
+
+/** How many of the counted samples the distribution holds; the others were not timed. */
+export function latencyTimedCount(data: Pick<ArchiveLatencyDistribution, 'count' | 'not_timed'>): number {
+  return timedCount(data.count, data.not_timed)
+}
+
+/** Says which samples the distribution leaves out because they have no response time. */
+export function latencyNotTimedText(data: Pick<ArchiveLatencyDistribution, 'count' | 'not_timed'>): string | null {
+  const notTimed = data.not_timed ?? 0
+  if (notTimed <= 0) return null
+  const samples = `${data.count.toLocaleString()} sample${data.count === 1 ? '' : 's'}`
+  if (latencyTimedCount(data) === 0) return `Not timed: none of the ${samples} in this scope and window has a response time. The screens were already there before the commands or came at an unknown time.`
+  return `${notTimed.toLocaleString()} of ${samples} not timed: the screen was already there before the command or came at an unknown time. The distribution leaves ${notTimed === 1 ? 'it' : 'them'} out.`
 }
 
 /** "Covers 97% of the run's 19,523 samples …" when the archive lost some interval evidence. */

@@ -134,6 +134,11 @@ func buildRuntimeSettingsScenarioReview(groups []TestGroup, engineGroups []engin
 			review.Findings = append(review.Findings,
 				scheduleIterationOverrideFinding("scenario", overridden, overridden.scheduleOverriddenScriptIterations))
 		}
+		if index < len(groups) && groups[index].deviceStagesDropped {
+			finding := deviceStagesDroppedFinding("scenario", groups[index])
+			review.Findings = append(review.Findings, finding)
+			review.Warnings = append(review.Warnings, finding.Summary)
+		}
 		review.Findings = append(review.Findings, groupReview.Findings...)
 		review.BlockingFindings = append(review.BlockingFindings, groupReview.BlockingFindings...)
 		review.Warnings = append(review.Warnings, groupReview.Warnings...)

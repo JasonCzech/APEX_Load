@@ -10,13 +10,27 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/invopop/jsonschema"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
 )
 
 const schemaID = "https://github.com/jasonczech/apexload/docs/dsl.schema.json"
+
+// enumFoldKeyword marks (jsonschema_extras tag) a reflected config enum the
+// runtime reads trimmed and case-folded. The schema then accepts any case
+// and surrounding ASCII space (enumFoldSpace), instead of the exact-case
+// enum.
+const enumFoldKeyword = "x-apex-enum-fold"
+
+// enumFoldSpace is the space a marked enum may carry around its value: the
+// characters deviceprovider.Lookup trims. It is spelled out because `\s`
+// means more in an ECMA-262 validator (vertical tab, no-break space) than in
+// Go's regexp.
+const enumFoldSpace = `[ \t\n\f\r]`
 
 // GenerateSchema renders the JSON Schema (draft 2020-12) for a Script
 // document. The config sections are reflected from the typed structs; the
@@ -57,6 +71,7 @@ func GenerateSchema() ([]byte, error) {
 	delete(defs, "BrunoConfig")
 	delete(defs, "BrunoRuntimeConfig")
 	delete(defs, "BrunoRuntimeLimits")
+	foldMarkedEnums(defs)
 
 	// Struct tags without omitempty are not a statement of requiredness —
 	// the catalog and the Go validator are. Drop every reflected required
@@ -86,6 +101,25 @@ func GenerateSchema() ([]byte, error) {
 			}
 		}
 	}
+	// A struct tag cannot say "0 (the default) or 10 to 170", so the
+	// segment length's bounds are set here: the validator's, from the
+	// protocol constants it checks against.
+	if evidence, ok := defs["AppiumEvidenceConfig"].(map[string]any); ok {
+		if properties, ok := evidence["properties"].(map[string]any); ok {
+			if _, ok := properties["video_segment_seconds"]; !ok {
+				return nil, fmt.Errorf("reflected schema has no video_segment_seconds")
+			}
+			properties["video_segment_seconds"] = map[string]any{
+				"type":    "integer",
+				"minimum": 0,
+				"maximum": int(appiumprotocol.MaxVideoSegment / time.Second),
+				"anyOf": []any{
+					map[string]any{"const": 0},
+					map[string]any{"minimum": int(appiumprotocol.MinVideoSegment / time.Second)},
+				},
+			}
+		}
+	}
 	action, ok := defs["Action"].(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("reflected schema has no Action definition")
@@ -101,6 +135,32 @@ func GenerateSchema() ([]byte, error) {
 	}
 
 	return json.MarshalIndent(doc, "", "  ")
+}
+
+// foldMarkedEnums replaces the enum of every property marked with
+// enumFoldKeyword by the case-folding pattern over the same values that
+// allows enumFoldSpace around them, and drops the marker.
+func foldMarkedEnums(defs map[string]any) {
+	for _, def := range defs {
+		typed, _ := def.(map[string]any)
+		properties, _ := typed["properties"].(map[string]any)
+		for _, property := range properties {
+			prop, _ := property.(map[string]any)
+			if _, marked := prop[enumFoldKeyword]; !marked {
+				continue
+			}
+			delete(prop, enumFoldKeyword)
+			enum, _ := prop["enum"].([]any)
+			values := make([]string, 0, len(enum))
+			for _, value := range enum {
+				if text, ok := value.(string); ok {
+					values = append(values, text)
+				}
+			}
+			delete(prop, "enum")
+			prop["pattern"] = enumPattern(values, true, enumFoldSpace)
+		}
+	}
 }
 
 // actionTypeClauses builds one if/then clause per catalog spec so the schema
@@ -257,10 +317,20 @@ func fieldSchema(field dsl.FieldSpec) map[string]any {
 }
 
 func normalizedEnumPattern(values []string, caseFold, trimSpace bool) string {
+	space := ""
+	if trimSpace {
+		space = `\s`
+	}
+	return enumPattern(values, caseFold, space)
+}
+
+// enumPattern matches one of values, in any ASCII case when caseFold is
+// set, with any run of the space class around it when space is not empty.
+func enumPattern(values []string, caseFold bool, space string) string {
 	var pattern strings.Builder
 	pattern.WriteByte('^')
-	if trimSpace {
-		pattern.WriteString(`\s*`)
+	if space != "" {
+		pattern.WriteString(space + "*")
 	}
 	pattern.WriteString("(?:")
 	for valueIndex, value := range values {
@@ -290,8 +360,8 @@ func normalizedEnumPattern(values []string, caseFold, trimSpace bool) string {
 		}
 	}
 	pattern.WriteByte(')')
-	if trimSpace {
-		pattern.WriteString(`\s*`)
+	if space != "" {
+		pattern.WriteString(space + "*")
 	}
 	pattern.WriteByte('$')
 	return pattern.String()

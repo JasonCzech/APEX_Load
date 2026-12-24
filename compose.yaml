@@ -88,6 +88,8 @@ services:
         COMMIT: ${APEXLOAD_COMMIT:-}
         BUILD_TIME: ${APEXLOAD_BUILD_TIME:-}
     image: apexload-generator:local
+    # A generator that is told to end can take about 45 seconds.
+    stop_grace_period: 60s
     init: true
     user: "65532:65532"
     restart: unless-stopped

@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { comparisonMagnitude, comparisonRequestSignature, defaultPolicy, difference, measurementValue, metricSlaComparisonLimit, metricSlaComparisonRows, number, resourceMeanLabel, resourceProviderLabel, type ComparisonRequest, type ComparisonRow, type Measurement, type MetricSlaComparison, type MetricSlaComparisonSide, type RunIdentity } from './model'
+import { comparisonMagnitude, comparisonRequestSignature, defaultPolicy, deviceMeasurementText, difference, measurementValue, metricSlaComparisonLimit, metricSlaComparisonRows, number, resourceMeanLabel, resourceProviderLabel, type ComparisonRequest, type ComparisonRow, type Measurement, type MetricSlaComparison, type MetricSlaComparisonSide, type RunIdentity } from './model'
 
 describe('baseline comparison presentation', () => {
+  it('says how many of a step\'s times may include the idle wait', () => {
+    const measurement = (idle?: number) => ({ device: { device: 'iPad', step: 'Open list', ui_samples: 120, ui_p90_ms: 900, idle_wait_samples: idle } }) as Measurement
+    expect(deviceMeasurementText(measurement())).toBe('UI P90 900 ms · 120 samples')
+    expect(deviceMeasurementText(measurement(7))).toBe('UI P90 900 ms · 120 samples · 7 may include the driver\'s idle wait')
+  })
+
   it('does not invent a percentage for zero or missing baselines', () => {
     expect(difference(10, 0)).toBe('+10 · baseline zero')
     expect(difference(10, undefined)).toBe('Unavailable')

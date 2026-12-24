@@ -108,7 +108,8 @@ export default function DesktopApiResourceLink({
         await downloadBlob(blob, resolvedName)
       }
     } catch (cause: unknown) {
-      const message = cause instanceof Error ? cause.message : 'The desktop API resource could not be downloaded.'
+      // The native bridge rejects with a string (the Go error's text).
+      const message = cause instanceof Error ? cause.message : typeof cause === 'string' && cause.trim() ? cause.trim() : 'The desktop API resource could not be downloaded.'
       setError(message)
       onError?.(message)
     } finally {

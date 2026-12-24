@@ -39,7 +39,8 @@ export const EMPTY_SCRIPT: ScriptDefinition = {
     base_url: '',
     think_time: { type: 'fixed', mean_ms: 1000 },
     pacing: { type: 'none' },
-    run_logic: { iterations: 0, auto_transactions: 'none' },
+    // auto_transactions stays out, see createBaseDraft.
+    run_logic: { iterations: 0 },
     error_handling: {},
     log: { level: 'standard' },
   },

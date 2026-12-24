@@ -248,11 +248,14 @@ func (h *libraryImportClaimHandle) prepare(item LibraryBundleItem, localItemID s
 // add quadratic serialization cost without adding a recovery boundary.
 // libraryImportClaimScenarioCopy is the scenario copy a claim keeps for
 // rollback: literal credentials are masked, and secret references (project
-// and controller-reserved) are kept, since they are names. A rollback then
-// restores a binding the import removed instead of finding a mask with no
-// saved value behind it (libraryScenarioRollbackRequest).
+// and controller-reserved) are kept, since they are names. Device lists are
+// kept too, udids included. A rollback then restores a binding or a device the
+// import removed instead of finding a mask with no saved value behind it
+// (libraryScenarioRollbackRequest).
 func libraryImportClaimScenarioCopy(scenario *StoredScenario) *StoredScenario {
-	return maskStoredScenarioKeepingReferences(cloneStoredScenarioForRead(scenario))
+	return maskStoredScenarioWith(cloneStoredScenarioForRead(scenario), func(row *RuntimeSettingsOverride) *RuntimeSettingsOverride {
+		return keepAppiumDevices(maskRuntimeSettingsKeepingReferences(row), row)
+	})
 }
 
 func (h *libraryImportClaimHandle) prepareDirectCreates(items []LibraryBundleItem) error {
@@ -1160,6 +1163,10 @@ func (s *Server) libraryScenarioRequestRecoveryHashWith(req CreateScenarioReques
 		if s != nil && s.runner != nil {
 			if script, exists := s.runner.getScriptIncludingPending(group.ScriptID); exists && script != nil {
 				protocol = script.Protocol
+				// As a save stores a device group.
+				if devices := effectiveAppiumDevices(script.Script, req.RuntimeSettings, group.RuntimeSettings); len(devices) > 0 {
+					group.Role, group.VUsers = deviceGroupRole(group.Role, devices), 0
+				}
 			}
 		}
 		if role, err := normalizeGroupRole(group.Role, protocol, index); err == nil {

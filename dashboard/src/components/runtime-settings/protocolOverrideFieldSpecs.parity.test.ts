@@ -41,7 +41,14 @@ const JAVA_ENV_EDITOR_FIELDS = new Set([
 // Catalog fields the override editor deliberately leaves out. jms.provider: the
 // script protocol (jms-solace, jms-servicebus, jms-ibmmq) fixes the provider, and
 // run creation refuses any other value, so an override could only restate it.
-const NOT_OFFERED_AS_OVERRIDE = new Set(['jms.provider'])
+// appium.evidence.keep_pixels_after_sensitive_input: only the script's author
+// may keep pixels after a secret (D-K8); runtime overrides never change it.
+// appium.app.file.*: a file is picked in the script editor; a run overrides the
+// app by reference.
+const NOT_OFFERED_AS_OVERRIDE = new Set([
+  'jms.provider', 'appium.evidence.keep_pixels_after_sensitive_input',
+  'appium.app.file.file_name', 'appium.app.file.storage_ref', 'appium.app.file.sha256', 'appium.app.file.size_bytes',
+])
 
 // The standing database-driver rule: the editor offers SQLite and PostgreSQL (pgx) only.
 const RESTRICTED_OPTIONS: Record<string, string[]> = { 'database.driver': ['sqlite', 'postgres'] }
@@ -90,6 +97,7 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
       string_list: ['list', 'brokers'],
       key_value_map: ['map', 'capabilities'],
       object: ['capabilities'],
+      object_list: ['devices'],
     }
     const catalog = new Map((await loadCatalog()).map(entry => [entry.path, entry]))
     const mismatches: string[] = []

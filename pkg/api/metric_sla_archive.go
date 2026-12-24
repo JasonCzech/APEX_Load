@@ -80,13 +80,17 @@ func evaluateRunMetricSLAs(ctx context.Context, record *storage.RunArchiveRecord
 		}
 		return results, nil
 	}
-	var latencyIdx, monitorIdx []int
-	var latencySLAs, monitorSLAs []analysis.ResolvedMetricSLA
+	var latencyIdx, monitorIdx, deviceIdx []int
+	var latencySLAs, monitorSLAs, deviceSLAs []analysis.ResolvedMetricSLA
 	for i, sla := range slas {
-		if sla.Family == analysis.MetricSLAFamilyNetworkLatency {
+		switch sla.Family {
+		case analysis.MetricSLAFamilyNetworkLatency:
 			latencyIdx = append(latencyIdx, i)
 			latencySLAs = append(latencySLAs, sla)
-		} else {
+		case analysis.MetricSLAFamilyDevice:
+			deviceIdx = append(deviceIdx, i)
+			deviceSLAs = append(deviceSLAs, sla)
+		default:
 			monitorIdx = append(monitorIdx, i)
 			monitorSLAs = append(monitorSLAs, sla)
 		}
@@ -118,7 +122,38 @@ func evaluateRunMetricSLAs(ctx context.Context, record *storage.RunArchiveRecord
 			results[monitorIdx[j]] = result
 		}
 	}
+	if len(deviceSLAs) > 0 {
+		groups := manifestRunGroups(manifest)
+		evidence := newMetricSLADeviceEvidence(deviceSLAs, runHasDeviceObserver(groups), start, end, metricSLADeviceBucket(metricSLAManifestMetricsInterval(manifest)))
+		// A run without a device observer has no device series: nothing is
+		// read, and its SLAs are decided by provenance alone.
+		if archivePath != "" && evidence.observers {
+			if evidence.needsSessions() {
+				evidence.sessions = newMetricSLADeviceSessions(groups)
+			}
+			if err := readMetricSLADeviceEvidence(ctx, archivePath, manifest, evidence); err != nil {
+				return nil, fmt.Errorf("read device evidence for metric SLAs: %w", err)
+			}
+			if evidence.sessions != nil && evidence.fault == "" {
+				if err := readMetricSLADeviceSessions(ctx, archivePath, manifest, evidence.sessions); err != nil {
+					return nil, fmt.Errorf("read device sessions for metric SLAs: %w", err)
+				}
+			}
+		}
+		for j, result := range evidence.results(budget) {
+			results[deviceIdx[j]] = result
+		}
+	}
 	return results, nil
+}
+
+// manifestRunGroups are the groups the run executed with: its admission
+// receipt's when present.
+func manifestRunGroups(manifest *RunArchiveManifest) []TestGroup {
+	if manifest.InitialProvenance != nil && len(manifest.InitialProvenance.Groups) > 0 {
+		return manifest.InitialProvenance.Groups
+	}
+	return manifest.Provenance.Groups
 }
 
 // applyMetricSLAResults records results on the manifest. A failed SLA breaches

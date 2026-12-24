@@ -16,6 +16,7 @@ kept for planning or audit context only.
 | [REPORT_BUILDER_GUIDE.md](REPORT_BUILDER_GUIDE.md) | Current | Run report builder: captured vs server-rendered blocks, drafts, project templates, HTML/PDF/Word/PowerPoint exports, `apexctl report`, run-end generation, limits and permissions |
 | [Browser intelligence workflows](guides/BROWSER_INTELLIGENCE_WORKFLOWS.md) | Current | Consolidated browser document/resource/interaction evidence, HAR downloads/exports, findings, scores, journeys, heatmaps, CLI and MCP |
 | [HTTP/3 and QUIC](guides/HTTP3_AND_QUIC.md) | Preview | Version policies, QUIC settings, import mapping, results, operator enablement, egress and UDP buffers |
+| [Device provider capabilities](guides/DEVICE_PROVIDER_CAPABILITIES.md) | Reference | What BrowserStack, Kobiton and AWS Device Farm document for Appium device observers, the two unverified adapters, and what a live account must confirm |
 | [Telemetry budget policy receipts](guides/TELEMETRY_POLICY_RECEIPTS.md) | Current | Immutable run budgets, multi-segment transitions, digest verification, live/archive inspection and diagnostic limits |
 | [Scenario and queued-run authoring fidelity](guides/AUTHORING_SCENARIO_FIDELITY.md) | Current | Whole-section settings, `ETag`/`If-Match` CAS, Contract v2 receipts, `ScenarioValidationContext`, and revised queued copies |
 | [ADMIN_USER_GUIDE.md](ADMIN_USER_GUIDE.md) | Current | Administrator tasks, library assignments, and project secrets |

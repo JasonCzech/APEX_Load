@@ -182,8 +182,8 @@ func writeReleaseTrendSummaryCSVRows(write reportCSVWriteFunc, trend *RunArchive
 			value  string
 		}{
 			{"error_pct_delta", formatCSVFloat(trend.Deltas.ErrorPctDelta)},
-			{"avg_response_ms_delta", formatCSVFloat(trend.Deltas.AvgResponseMsDelta)},
-			{"avg_response_pct_delta", formatCSVFloat(trend.Deltas.AvgResponsePctDelta)},
+			{"avg_response_ms_delta", csvResponseTime(trend.responsePair(), trend.Deltas.AvgResponseMsDelta)},
+			{"avg_response_pct_delta", csvResponseTime(trend.responsePair(), trend.Deltas.AvgResponsePctDelta)},
 			{"peak_tps_delta", formatCSVFloat(trend.Deltas.PeakTPSDelta)},
 			{"completeness_delta", formatCSVFloat(trend.Deltas.CompletenessDelta)},
 		}
@@ -204,7 +204,7 @@ func writeReleaseTrendPointCSVRows(write reportCSVWriteFunc, key string, point R
 		{"run_id", point.RunID},
 		{"run_name", point.RunName},
 		{"error_pct", formatCSVFloat(point.ErrorPct)},
-		{"avg_response_ms", formatCSVFloat(point.AvgResponseMs)},
+		{"avg_response_ms", csvResponseTime(point, point.AvgResponseMs)},
 		{"peak_tps", formatCSVFloat(point.PeakTPS)},
 		{"completeness_pct", formatCSVFloat(point.CompletenessPct)},
 		{"sla_breached", strconv.FormatBool(point.SLABreached)},
@@ -353,14 +353,14 @@ func writeArchiveReportStatsCSVRows(write reportCSVWriteFunc, section string, ke
 		{"transactions", formatCSVInt(stats.Transactions)},
 		{"errors", formatCSVInt(stats.Errors)},
 		{"error_pct", formatCSVFloat(stats.ErrorPct)},
-		{"avg_response_ms", formatCSVFloat(stats.AvgResponseMs)},
+		{"avg_response_ms", csvResponseTime(stats, stats.AvgResponseMs)},
 		{"peak_tps", formatCSVFloat(stats.PeakTPS)},
-		{"min_response_ms", formatCSVFloat(stats.MinResponseMs)},
-		{"max_response_ms", formatCSVFloat(stats.MaxResponseMs)},
-		{"p50_ms", formatCSVFloat(stats.P50Ms)},
-		{"p90_ms", formatCSVFloat(stats.P90Ms)},
-		{"p95_ms", formatCSVFloat(stats.P95Ms)},
-		{"p99_ms", formatCSVFloat(stats.P99Ms)},
+		{"min_response_ms", csvResponseTime(stats, stats.MinResponseMs)},
+		{"max_response_ms", csvResponseTime(stats, stats.MaxResponseMs)},
+		{"p50_ms", csvResponseTime(stats, stats.P50Ms)},
+		{"p90_ms", csvResponseTime(stats, stats.P90Ms)},
+		{"p95_ms", csvResponseTime(stats, stats.P95Ms)},
+		{"p99_ms", csvResponseTime(stats, stats.P99Ms)},
 	}
 	for _, row := range rows {
 		if err := write(section, key, row.metric, row.value); err != nil {
