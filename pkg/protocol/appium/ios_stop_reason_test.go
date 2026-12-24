@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -577,6 +578,12 @@ func TestUnreadableLogKeepsTheCrash(t *testing.T) {
 	}
 }
 
+// holdsNumber reports a number in a text that is not a part of a longer one, of
+// a time or of an id.
+func holdsNumber(text, number string) bool {
+	return regexp.MustCompile(`(^|[^0-9a-f.])` + number + `($|[^0-9a-f])`).MatchString(text)
+}
+
 func TestNoLogLinePidOrUDIDInResult(t *testing.T) {
 	private := []string{
 		"backboardd[77:1] connected " + realUDID + " " + personalName, "BankApp[4711:1] [com.example.bank:Login] user signed in",
@@ -597,14 +604,20 @@ func TestNoLogLinePidOrUDIDInResult(t *testing.T) {
 		setStates(fake, appStateNotRunning)
 		result := run(t, device, snap())
 		stopNote(t, result)
+		result.DependencyTarget = "" // the test server's port
 		kept, err := json.Marshal(map[string]any{"result": result, "record": device.SessionRecord()})
 		if err != nil {
 			t.Fatal(err)
 		}
 		noDeviceText(t, name, string(kept))
-		for _, raw := range []string{"54548", "4711", "9119", "v81F2", "SpringBoard", "RBSProcess", "Process exited", "bank", "105f3c200", "2026-12-23 18:53"} {
+		for _, raw := range []string{"v81F2", "SpringBoard", "RBSProcess", "Process exited", "bank", "105f3c200", "2026-12-23 18:53"} {
 			if strings.Contains(string(kept), raw) {
 				t.Errorf("%s: the result holds %q: %s", name, raw, kept)
+			}
+		}
+		for _, pid := range []string{"54548", "4711", "9119"} {
+			if holdsNumber(string(kept), pid) {
+				t.Errorf("%s: the result holds %q: %s", name, pid, kept)
 			}
 		}
 	}

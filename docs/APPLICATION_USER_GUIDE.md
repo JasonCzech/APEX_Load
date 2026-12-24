@@ -1849,14 +1849,15 @@ nor the reading of the log is part of the step's time.
   value `5`. A step then fails with `app_not_responding:` when the app does not become
   idle for about 5 seconds while the step looks at the screen. The app is frozen, or so
   busy that it never pauses. A slow backend alone normally does not cause this, but an app
-  that waits for its backend on the main thread does freeze. Use 5: a value below 3 or above
+  that waits for its backend on the main thread does freeze. Use 5: a value below 5 or above
   600 leaves the check off.
-- **After the app opens.** APEX keeps the check off while an app opens, also from the Home
-  screen, and turns it on before a later step, once the app answers. Turning it on is not
-  part of any step. It would make a wait look shorter than it was, so when the first step
-  after an opening is an **appium_wait**, or a tap or typing that is not timed to its next
-  screen, that step runs without the check. In a script that opens the app in every
-  iteration, the first wait after each opening is therefore not checked for a freeze.
+- **When the check starts.** APEX keeps the check off while an app opens, also from the
+  Home screen. It starts with the first tap or typing after that which is timed to its next
+  screen, and stays on until the app is opened again. Turning it on is not part of any step.
+  All steps before that tap run without the check, such as each **appium_wait**, because
+  turning it on would make a wait look shorter than it was. A script that opens the app in
+  every iteration needs such a tap after each opening. A script without one is never
+  checked.
 - **It changes your numbers.** Without the check, a step with a 6-second freeze passes with
   a long time. With it, the step fails and has no UI time, so percentiles can look better
   while the app got worse. Always read the failed steps beside the times, and compare only
@@ -1865,9 +1866,10 @@ nor the reading of the log is part of the step's time.
 - **After a freeze.** The next step waits up to 20 seconds until the app answers again. APEX
   does not close a frozen app. Only an **appium_launch_app** step in `cold` mode helps:
   opening the app again without closing it does not wake it. Closing a frozen app can take
-  more than a minute, which is not part of the launch time.
+  more than a minute, which is not part of the launch time. Teardown steps do not wait for
+  the app, and all of them together have 30 seconds, so they cannot close a frozen app.
 - **Which freezes are not noticed.** A freeze between two steps, while the app is
-  opening, in the first wait after that, or in a web page inside the app. A freeze
+  opening, in the steps before the check starts, or in a web page inside the app. A freeze
   shorter than about 5 seconds, counted from the look at the screen. A sign-in sheet or
   a system dialog that hangs is not counted as your app. APEX cannot say how long a
   freeze lasted.
@@ -1879,7 +1881,7 @@ nor the reading of the log is part of the step's time.
   APEX could not tell for a moment: the app did not answer a look at its screen, or
   refused one in a way that shows no freeze of your app; or a freeze can hide behind
   something that took about 5 seconds, such as a tap while Appium waited for the app to
-  be still, or the look before the check goes on. If you bring your own WebDriverAgent,
+  be still, or a look in a step before the check started. If you bring your own WebDriverAgent,
   do not use the check with versions 16.8.0 to 16.14.0: it can crash web pages. Without
   the check, a step on a frozen app fails when its wait runs out, as on a slow backend;
   the failure screenshot and the step's video may help you tell them apart.

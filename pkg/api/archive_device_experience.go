@@ -264,6 +264,10 @@ const deviceExperienceCommandOnly = "no run settled on a screen (a command-only 
 const (
 	deviceExperienceReadyBefore       = "its screen was already there before the command"
 	deviceExperienceReadyBeforeTarget = "no run was judged (" + deviceExperienceReadyBefore + ")"
+	// deviceExperienceNotTimedTarget is the same where a run was left in
+	// doubt, so that when its screen came is not known (the reason why it has
+	// no UI time is dsl.TransactionSLANotTimedReason).
+	deviceExperienceNotTimedTarget = "no run was judged (" + dsl.TransactionSLANotTimedReason + ")"
 )
 
 // DeviceExperienceTiming is one device and step: its UI times and the share
@@ -275,8 +279,9 @@ type DeviceExperienceTiming struct {
 	// Count is the step's runs, Failed the failed ones among them; NoUITime
 	// the successful runs with no UI time (a command-only step, one that did
 	// not settle on a screen, a launch whose time was not measured, a
-	// screen already there before the command). ReadyBeforeTap is how many
-	// of the NoUITime runs are of that last kind.
+	// screen that came at an unknown time, one already there before the
+	// command). ReadyBeforeTap is how many of the NoUITime runs are of that
+	// last kind.
 	Count          int64 `json:"count"`
 	Failed         int64 `json:"failed"`
 	NoUITime       int64 `json:"no_ui_time,omitempty"`
@@ -390,6 +395,8 @@ type deviceExperienceTimingAcc struct {
 	// readyBefore counts the successful runs whose screen was already
 	// there before the command.
 	readyBefore int64
+	// inDoubt counts those whose screen came at an unknown time.
+	inDoubt int64
 	// idleWait counts the runs in ui whose time may include the driver's
 	// idle wait.
 	idleWait int64
@@ -674,6 +681,8 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 		}
 		if row.ReadyBeforeTap {
 			timing.readyBefore++
+		} else if row.Settle != "" && row.Settle != "none" && protocol.DeviceStepMark(tx.ProtocolEvidence, protocol.DeviceStepReadyCheckUnavailableKey) {
+			timing.inDoubt++
 		}
 		return
 	}
@@ -1351,6 +1360,8 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 				row.UIUnavailable = "no run of the step succeeded"
 			case acc.readyBefore == acc.noUI:
 				row.UIUnavailable = deviceExperienceReadyBefore
+			case acc.readyBefore+acc.inDoubt == acc.noUI:
+				row.UIUnavailable = dsl.TransactionSLANotTimedReason
 			case acc.unmeasured == acc.noUI:
 				row.UIUnavailable = "no launch time was measured (" + acc.unmeasuredWhy + ")"
 			default:
@@ -1373,6 +1384,8 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 			row.TargetUnavailable = "no response-time target applies"
 		case acc.readyBefore > 0 && acc.readyBefore == acc.count-acc.failed:
 			row.TargetUnavailable = deviceExperienceReadyBeforeTarget
+		case acc.inDoubt > 0 && acc.readyBefore+acc.inDoubt == acc.count-acc.failed:
+			row.TargetUnavailable = deviceExperienceNotTimedTarget
 		case judge.TargetForIsTransitionsOnly(key.step):
 			row.TargetUnavailable = "no run was judged (the target judges successful single screen transitions)"
 		default:
@@ -1387,12 +1400,16 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 // may include the driver's idle wait.
 func (a *archiveDeviceExperienceAccumulator) timingNotes() []string {
 	var notes []string
-	var readyBefore int64
+	var readyBefore, inDoubt int64
 	for _, timing := range a.timings {
 		readyBefore += timing.readyBefore
+		inDoubt += timing.inDoubt
 	}
 	if readyBefore > 0 {
 		notes = append(notes, fmt.Sprintf("%s not timed: the screen was already there before the command. Such a run has no UI time and is judged against no target. If a step often shows this, name an element in params.ready that only the next screen has.", reportCountNoun(readyBefore, "step run was", "step runs were")))
+	}
+	if inDoubt > 0 {
+		notes = append(notes, fmt.Sprintf("%s not timed: the freeze check failed for a moment and hid the screen, so when it came is not known. Such a run has no UI time and is judged against no target.", reportCountNoun(inDoubt, "step run was", "step runs were")))
 	}
 	notes = append(notes, a.idleWaitWarnings()...)
 	if a.idleCommands > 0 {

@@ -127,6 +127,67 @@ func TestDeviceExperienceCountsStepsThatWereNotTimed(t *testing.T) {
 	}
 }
 
+// A step that was timed to its next screen but left in doubt by the freeze
+// check is not called a command-only step. A wait has no next screen: it is one.
+func TestDeviceExperienceNamesStepsLeftInDoubt(t *testing.T) {
+	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	doubt := func(settle string) map[string]any {
+		step := map[string]any{"command_ms": 400.0, "ready_check_unavailable": true}
+		if settle != "" {
+			step["settle"] = settle
+		}
+		return step
+	}
+	before := map[string]any{"settle": "ready", "command_ms": 400.0, "ready_before_tap": true}
+	bothMarks := map[string]any{"settle": "ready", "command_ms": 400.0, "ready_before_tap": true, "ready_check_unavailable": true}
+	timed := map[string]any{"settle": "ready", "ui_ms": 1500.0}
+	acc := newArchiveDeviceExperienceAccumulator([]TestGroup{{Name: "Mobile", Protocol: "appium"}}, map[string]*dsl.TransactionSLAJudge{"Mobile": dsl.NewTransactionSLAJudgeFromScriptConfig(nil, 2000)})
+	for i, step := range []struct {
+		name   string
+		timing map[string]any
+	}{
+		{"In doubt", doubt("ready")}, {"In doubt", doubt("stable")},
+		{"Mixed", before}, {"Mixed", doubt("ready")},
+		{"Before", before}, {"Before", bothMarks},
+		{"Some timed", timed}, {"Some timed", doubt("ready")},
+		{"Wait", doubt("")}, {"Plain tap", doubt("none")},
+	} {
+		moment := at.Add(time.Duration(i) * time.Second)
+		row := deviceExperienceStep(1, step.name, moment, true, step.timing, nil)
+		acc.merge(&row)
+		mirror := notTimedMirror(1, step.name, moment)
+		if step.timing["ui_ms"] != nil {
+			mirror = deviceExperienceMirror(1, step.name, moment, 1500)
+		}
+		acc.merge(&mirror)
+	}
+	out := acc.result(deviceExperienceInputs{sessions: []DeviceSession{{Group: "Mobile", VUserID: 1, DeviceLabel: "iPad"}}})
+	reasons := map[string][2]string{
+		"In doubt":   {dsl.TransactionSLANotTimedReason, deviceExperienceNotTimedTarget},
+		"Mixed":      {dsl.TransactionSLANotTimedReason, deviceExperienceNotTimedTarget},
+		"Before":     {deviceExperienceReadyBefore, deviceExperienceReadyBeforeTarget},
+		"Some timed": {"", ""},
+		"Wait":       {deviceExperienceCommandOnly, "no run was judged (no transaction row named after the step was judged)"},
+		"Plain tap":  {deviceExperienceCommandOnly, "no run was judged (no transaction row named after the step was judged)"},
+	}
+	if len(out.Timings) != len(reasons) {
+		t.Fatalf("timings %+v", out.Timings)
+	}
+	view := buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: out})
+	for _, row := range out.Timings {
+		want := reasons[row.Step]
+		if row.UIUnavailable != want[0] || row.TargetUnavailable != want[1] {
+			t.Errorf("%s: %q, target %q", row.Step, row.UIUnavailable, row.TargetUnavailable)
+		}
+		if want[0] != "" && !slices.Contains(view.CSV, [4]string{"device_experience_timing", "iPad / " + row.Step, "ui_p95_ms", deviceExperienceNotAvailable(want[0])}) {
+			t.Errorf("%s: csv %v", row.Step, view.CSV)
+		}
+	}
+	if notes := strings.Join(out.TimingNotes, "\n"); !strings.Contains(notes, "3 step runs were not timed: the screen was already there") || !strings.Contains(notes, "4 step runs were not timed: the freeze check failed") {
+		t.Fatalf("notes: %q", out.TimingNotes)
+	}
+}
+
 // Neither the response-time SLA nor a transaction rule judges a row that was
 // not timed, on the finished archive as during the run.
 func TestArchiveSLAsLeaveOutStepsThatWereNotTimed(t *testing.T) {
