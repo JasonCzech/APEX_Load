@@ -342,7 +342,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
             </select>
           </label>
           <span className="device-lanes-legend" aria-hidden="true">
-            <i className="device-step-passed" /> Passed <i className="device-step-failed" /> Failed <i className="device-step-crashed" /> Crashed <i className="device-event-mark device-event-launch" /> Launch
+            <i className="device-step-passed" /> Passed <i className="device-step-failed" /> Failed <i className="device-step-crashed" /> Crashed or not responding <i className="device-event-mark device-event-launch" /> Launch
           </span>
           {evidenceError && <span className="run-report-muted" role="note">{evidenceError}</span>}
         </div>

@@ -783,9 +783,9 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 	}
 	limit := defaultCommandTimeout + a.waitTimeout(action)
 	frozen := a.closesFrozenApp(action)
-	if frozen {
+	if frozen != nil {
 		limit += frozenCloseTimeout
-		a.freeze.closedPID = a.ios.pid
+		a.freeze.closedPID = frozen.pid
 	}
 	commandCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -824,8 +824,8 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 		}
 		// iOS names the app bundleId, Android appId; each ignores the other.
 		return a.command(func() error {
-			if frozen {
-				return a.closeFrozenApp(commandCtx)
+			if frozen != nil {
+				return a.closeFrozenApp(commandCtx, frozen)
 			}
 			return a.driver.execute(commandCtx, a.session, script, []any{map[string]any{"bundleId": bundle, "appId": bundle}}, nil)
 		})
@@ -842,8 +842,8 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 		}
 		var out any
 		if err := a.command(func() error {
-			if _, app := executedAppControl(action); frozen && app != "" && mobileCommand(script) == "mobile: terminateApp" {
-				return a.closeFrozenApp(commandCtx)
+			if _, app := executedAppControl(action); frozen != nil && app != "" && mobileCommand(script) == "mobile: terminateApp" {
+				return a.closeFrozenApp(commandCtx, frozen)
 			}
 			return a.driver.execute(commandCtx, a.session, script, args, &out)
 		}); err != nil {

@@ -183,7 +183,7 @@ func TestDeviceExperienceNamesStepsLeftInDoubt(t *testing.T) {
 			t.Errorf("%s: csv %v", row.Step, view.CSV)
 		}
 	}
-	if notes := strings.Join(out.TimingNotes, "\n"); !strings.Contains(notes, "3 step runs were not timed: the screen was already there") || !strings.Contains(notes, "4 step runs were not timed: the freeze check failed") {
+	if notes := strings.Join(out.TimingNotes, "\n"); !strings.Contains(notes, "3 step runs were not timed: the screen was already there") || !strings.Contains(notes, "4 step runs were not timed: the freeze check may have hidden the screen for a moment (a check failed, or a look at the screen was slow)") {
 		t.Fatalf("notes: %q", out.TimingNotes)
 	}
 }

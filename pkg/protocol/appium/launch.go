@@ -407,9 +407,9 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 	switch mode {
 	case LaunchCold:
 		// A frozen app may run although its state says that it does not.
-		if frozen := a.closesFrozenApp(action); frozen || state != appStateNotRunning {
-			if frozen {
-				err = a.closeFrozenApp(ctx)
+		if frozen := a.closesFrozenApp(action); frozen != nil || state != appStateNotRunning {
+			if frozen != nil {
+				err = a.closeFrozenApp(ctx, frozen)
 			} else {
 				err = a.driver.execute(ctx, a.session, "mobile: terminateApp", appArgs(outcome.bundle), nil)
 			}

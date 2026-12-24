@@ -140,6 +140,78 @@ func TestFrozenAppIsClosedWithoutAKill(t *testing.T) {
 	wantControls(t, fake, killed, closed, opened)
 }
 
+// An iPad answers a kill before the process is gone. The close waits until it
+// is, so that XCTest does not wait for it, but not long for an app that
+// survives the kill.
+func TestKillThatTakesAMomentIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	fake, device := frozenShop(t, fakeFreeze{realDevice: true, killLag: closeTook, givenUp: true, closeHold: closeTook})
+	device.freeze.closeTimes.givenUp, device.launchStateLimit = closeTook/2, 20*time.Second
+	launchedCold(t, run(t, device, launchAction(LaunchCold)))
+	wantControls(t, fake, killed, closed, opened)
+
+	fake, device = frozenShop(t, fakeFreeze{realDevice: true, killLag: time.Hour})
+	device.launchStateLimit = closeTook
+	launchedCold(t, run(t, device, launchAction(LaunchCold)))
+	wantControls(t, fake, killed, closed, opened)
+}
+
+// A frozen app that the script left for another one is still killed when a step
+// closes it, whatever the other one answered since.
+func TestFrozenAppBehindAnotherIsKilled(t *testing.T) {
+	t.Parallel()
+	activateMaps := protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": mapsApp}}
+	leave := func(t *testing.T, freeze fakeFreeze) (*fakeAppium, *Appium) {
+		t.Helper()
+		fake, device := frozenShop(t, freeze)
+		for _, action := range []protocol.Action{activateMaps, wait("Search", 20*time.Second), tap(nil)} {
+			if result := run(t, device, action); !result.Success {
+				t.Fatalf("%s: %q", action.Type, result.ErrorMessage)
+			}
+		}
+		if looks := device.driver.looks.now(); !looks.on || !looks.goodAt.After(device.freeze.behind.frozenAt) || device.ios.name != mapsApp {
+			t.Fatalf("%+v", looks)
+		}
+		wantControls(t, fake, opened)
+		return fake, device
+	}
+	for _, step := range []protocol.Action{launchAction(LaunchCold), terminateShop, executeClose} {
+		fake, device := leave(t, fakeFreeze{killHold: closeTook})
+		if result := run(t, device, step); !result.Success || device.freeze.closedPID != shopPID {
+			t.Fatalf("%s: %q", step.Type, result.ErrorMessage)
+		}
+		sent := controls(fake)
+		if !slices.Equal(sent[:3], []string{killed, simctl, closed}) {
+			t.Fatalf("%s: commands %v", step.Type, sent)
+		}
+		// It is closed, so the next step that closes it is as any other.
+		if run(t, device, terminateShop); device.crash.crashes != 0 {
+			t.Fatalf("%d crashes", device.crash.crashes)
+		}
+		wantControls(t, fake, closed)
+	}
+	// A close that is given up stays in doubt, and the other app stays the one
+	// in front.
+	fake, device := leave(t, fakeFreeze{killFails: true, givenUp: true, closeHold: closeTook})
+	device.freeze.closeTimes.givenUp = closeTook / 2
+	notClosed(t, device, run(t, device, launchAction(LaunchCold)))
+	wantControls(t, fake, killed, simctl, closed)
+	if !device.freeze.behind.closeInDoubt() || device.ios.name != mapsApp || device.ios.closeInDoubt() {
+		t.Fatalf("%s is in front, in doubt %v", device.ios.name, device.freeze.behind.closeInDoubt())
+	}
+	notClosed(t, device, run(t, device, launchAction(LaunchCold)))
+	wantControls(t, fake, killed, simctl, closed)
+	logged(fake, 0, boardExit(shopApp, closedExit))
+	fake.onFreeze(func(z *fakeFreeze) { z.until = time.Time{} })
+	launchedCold(t, run(t, device, launchAction(LaunchCold)))
+	// Once the script opened it again, it is any app.
+	fake, device = leave(t, fakeFreeze{})
+	fake.onFreeze(func(z *fakeFreeze) { z.until = time.Time{} })
+	run(t, device, activateShop)
+	launchedCold(t, run(t, device, launchAction(LaunchCold)))
+	wantControls(t, fake, opened, closed, opened)
+}
+
 // A close that took too long, or was cut off, fails the step and nothing opens
 // the app. The next step that closes it kills it.
 func TestCloseThatIsGivenUpFailsTheStep(t *testing.T) {
@@ -247,6 +319,31 @@ func TestExitOfTheClosedProcessIsNoLaterStop(t *testing.T) {
 				t.Fatalf("%q", note)
 			}
 		})
+	}
+}
+
+// But that of an app that outlived the step that was to close it is: it was not
+// closed.
+func TestCrashAfterACloseThatFailedHasItsReason(t *testing.T) {
+	t.Parallel()
+	fake, device := frozenShop(t, fakeFreeze{})
+	if result := run(t, device, mobile(killed, map[string]any{"bundleId": shopApp})); result.Success || device.freeze.closedPID != shopPID {
+		t.Fatalf("%q", result.ErrorMessage)
+	}
+	fake.onFreeze(func(z *fakeFreeze) { z.until = time.Time{} })
+	device.ios.closedAt = time.Now().Add(-time.Minute)
+	for _, action := range []protocol.Action{wait("Search", 20*time.Second), tap(nil)} {
+		if result := run(t, device, action); !result.Success {
+			t.Fatalf("%q", result.ErrorMessage)
+		}
+	}
+	time.Sleep(hostClockStep + 100*time.Millisecond)
+	logged(fake, 0, boardExit(shopApp, trapExit))
+	fake.mu.Lock()
+	fake.launch.state = appStateNotRunning
+	fake.mu.Unlock()
+	if note := stopNote(t, run(t, device, snap())); !strings.Contains(note, "SIGTRAP") {
+		t.Fatalf("%q", note)
 	}
 }
 
@@ -372,6 +469,41 @@ func TestTeardownStepOnlyKills(t *testing.T) {
 	}
 }
 
+// One that closes a frozen app that ended meanwhile passes, but not while a
+// close of it is in doubt.
+func TestTeardownStepClosesAnAppThatEnded(t *testing.T) {
+	t.Parallel()
+	ended := func(fake *fakeAppium) {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		fake.xcui.freeze.until, fake.launch.state = time.Time{}, appStateNotRunning
+	}
+	fake, device := frozenShop(t, fakeFreeze{})
+	ended(fake)
+	device.BeginTeardownSteps()
+	if result := run(t, device, terminateShop); !result.Success || device.frozen() {
+		t.Fatalf("%q", result.ErrorMessage)
+	}
+	wantControls(t, fake, killed, simctl, closed)
+	// Once its stop was counted it is not frozen any more.
+	fake, device = frozenShop(t, fakeFreeze{})
+	ended(fake)
+	// The step does not wait for the app, so it is not started again before it.
+	device.freeze.gaveUpAt = time.Now()
+	if run(t, device, snap()); device.crash.crashes != 1 {
+		t.Fatalf("%d crashes", device.crash.crashes)
+	}
+	device.BeginTeardownSteps()
+	if result := run(t, device, terminateShop); !result.Success {
+		t.Fatalf("%q", result.ErrorMessage)
+	}
+	wantControls(t, fake, closed)
+	fake, device = givenUpShop(t)
+	device.BeginTeardownSteps()
+	notClosed(t, device, run(t, device, terminateShop))
+	wantControls(t, fake, killed, simctl)
+}
+
 // The freeze check is not switched on for a teardown step, which would wait
 // for a frozen app; one that is on stays on.
 func TestTeardownDoesNotSwitchTheCheckOn(t *testing.T) {
@@ -401,5 +533,10 @@ func TestCloseTimes(t *testing.T) {
 	device.resetFreezeCheck()
 	if times := device.freeze.closeTimes; times != frozenCloseTimes || times.givenUp >= 90*time.Second || times.terminate <= 90*time.Second || 2*times.kill+times.terminate > frozenCloseTimeout {
 		t.Fatalf("%+v", times)
+	}
+	// The longest close of the lab ended the app 237 s after the freeze. A doubt
+	// that lasts longer fails cold launches of an app that is long gone.
+	if closeDoubtLimit < 4*time.Minute || closeDoubtLimit > 5*time.Minute {
+		t.Fatalf("%s", closeDoubtLimit)
 	}
 }

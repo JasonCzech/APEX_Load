@@ -121,8 +121,11 @@ type lookState struct {
 	// between them; a refusal right after it is part of the same wait.
 	slowSent, slowEnded time.Time
 	// hiddenAt is when the last lookup missed that took about the whole limit
-	// with it on: it may have been refused.
-	hiddenAt time.Time
+	// with it on: it may have been refused. hiddenLate: it took so much longer
+	// that the refusal can be refusalTime older than the miss, as one by XPath,
+	// which XCTest tries again for that long.
+	hiddenAt   time.Time
+	hiddenLate bool
 	// goodAt is when the last answered look came back. needsLook: the app
 	// refused one since; unanswered: one got no answer since.
 	goodAt                time.Time
@@ -140,7 +143,8 @@ func (l *lookLog) tookLong(d time.Duration) bool { return l.limit > 0 && d >= l.
 
 // remembers is how long after a refusal a look is refused too if it is sent by
 // then: 3 s with the limit of 5 s, as a refusal is final only after refusalTime
-// (a longer limit is remembered longer than this).
+// (a longer limit is remembered longer than this). It holds from the miss on
+// only if that came at once after the refusal (hiddenLate).
 func (l *lookLog) remembers() time.Duration { return l.limit * 3 / 5 }
 
 func (l *lookLog) now() lookState {
@@ -204,9 +208,9 @@ func (l *lookLog) note(path string, body any, sent, now time.Time, answered bool
 		s.needsLook, s.unanswered, s.hiddenAt = true, false, time.Time{}
 	case look && err == nil:
 		remembers := l.remembers()
-		if s.mayWait {
-			// The look may have waited 2 s for a still screen first, which
-			// leaves 1 s of the 3.
+		if s.mayWait || s.hiddenLate {
+			// The look may have waited 2 s for a still screen first, or the
+			// refusal is up to 2 s older than the miss: 1 s of the 3 is left.
 			remembers /= 3
 		}
 		if !s.hiddenAt.IsZero() && sent.Sub(s.hiddenAt) >= remembers {
@@ -228,7 +232,7 @@ func (l *lookLog) note(path string, body any, sent, now time.Time, answered bool
 		}
 		s.slowEnded = now
 		if look && refused == nil && s.on && tookLong(sent) {
-			s.hiddenAt = now
+			s.hiddenAt, s.hiddenLate = now, now.Sub(sent) >= l.limit+refusalTime
 		}
 	case err == nil && !look && s.mayWait && (s.on || !s.exempt) && tookLong(sent):
 		s.blocked = true
@@ -251,21 +255,28 @@ type freezeCheck struct {
 	// (ios_close.go).
 	closedPID  int
 	closeTimes closeTimes
+	// behind is what was known of a frozen app as the script brought another
+	// one to the front. It counts as frozen until it is opened or closed, as
+	// the looks after that are at the other app.
+	behind iosApp
 	// wait, when set, replaces thawWait (tests).
 	wait time.Duration
 }
 
 // takeFreezeLimit takes the script's limit out of the session's request and
 // keeps it: the session opens the app, and the server's settings show whether
-// it knows the limit only when it was not asked for it.
+// it knows the limit only when it was not asked for it. On a device cloud there
+// is no check, and the limit alone would hide screens and lengthen steps.
 func (a *Appium) takeFreezeLimit() {
 	a.freeze = freezeCheck{closeTimes: frozenCloseTimes}
-	a.driver.looks.watched = a.ownIOS && a.xcuitest()
-	if !a.driver.looks.watched {
+	if !a.xcuitest() {
 		return
 	}
 	var written any
 	a.capabilities, written = deviceprovider.TakeAppiumSetting(a.capabilities, freezeSetting)
+	if a.driver.looks.watched = a.ownIOS; !a.ownIOS {
+		return
+	}
 	seconds, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(written)), 64)
 	if err == nil && seconds >= minFreezeLimit.Seconds() && seconds <= maxElementTimeout.Seconds() {
 		a.driver.looks.limit = time.Duration(seconds * float64(time.Second))
@@ -362,6 +373,10 @@ func (a *Appium) freezeCheckOn(ctx context.Context, s *iosApp) bool {
 	// held WebDriverAgent for 37 s.
 	if s.pid = a.appProcess(ctx, s.name); s.pid == 0 {
 		return false
+	}
+	if s.pid == a.freeze.closedPID {
+		// The step that was to close it did not.
+		a.freeze.closedPID = 0
 	}
 	if a.driver.looks.now().on {
 		return true
@@ -514,16 +529,24 @@ func (a *Appium) frozen() bool {
 	return a.ios.closeInDoubt() || !at.IsZero() && a.driver != nil && !a.driver.looks.now().goodAt.After(at)
 }
 
-// closesFrozenApp reports a step that closes the app while it is frozen,
-// which takes longer than a command may.
-func (a *Appium) closesFrozenApp(action *protocol.Action) bool {
-	if !a.frozen() {
-		return false
+// closesFrozenApp is the app that a step closes while it is frozen, which
+// takes longer than a command may; nil for none.
+func (a *Appium) closesFrozenApp(action *protocol.Action) *iosApp {
+	front, behind := a.frozen(), !a.freeze.behind.frozenAt.IsZero()
+	if !front && !behind {
+		return nil
 	}
-	if strings.EqualFold(strings.TrimSpace(action.Type), launchStep) {
-		return strings.EqualFold(strings.TrimSpace(stringParam(action, "mode")), LaunchCold) && a.launchBundle(action) == a.ios.name
+	app := a.closesApp(action, nil)
+	if strings.EqualFold(strings.TrimSpace(action.Type), launchStep) && strings.EqualFold(strings.TrimSpace(stringParam(action, "mode")), LaunchCold) {
+		app = a.launchBundle(action)
 	}
-	return a.closesApp(action, nil) == a.ios.name
+	switch {
+	case front && app == a.ios.name:
+		return &a.ios
+	case behind && app == a.freeze.behind.name:
+		return &a.freeze.behind
+	}
+	return nil
 }
 
 // awaitThaw waits, before a step that needs no other app state, until the app

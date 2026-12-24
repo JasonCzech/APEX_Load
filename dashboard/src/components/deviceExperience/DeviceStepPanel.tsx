@@ -1,6 +1,6 @@
 import type { DeviceStepRow } from '../../types'
 import { reportTime } from '../runReport/metricVocabulary'
-import { stepStartedAt, type PlacedStep, type VideoSeek } from './deviceLaneModel'
+import { outcomeText, stepStartedAt, type PlacedStep, type VideoSeek } from './deviceLaneModel'
 import { useDeviceArtifactSource } from './useDeviceArtifactSource'
 
 interface Props {
@@ -98,7 +98,7 @@ function seekNote(seek: VideoSeek): string {
 export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock = false, canDownload, expired = false, evidenceUnavailable = false, evidenceLoading = false, seek, onPlayFromHere, onClose }: Props) {
   const { row } = step
   const crash = row.crash
-  const outcome = step.outcome === 'crashed' ? 'Crashed' : step.outcome === 'failed' ? 'Failed' : 'Passed'
+  const outcome = outcomeText(step)
   const playable = Boolean(seek && canDownload && !expired && !evidenceUnavailable && !evidenceLoading)
   return (
     <aside className="device-step-panel run-report-panel" aria-label={`Step ${row.name}`} data-testid="device-step-panel">
@@ -113,7 +113,7 @@ export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock
         </div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
       </div>
-      <p className={`device-step-outcome device-step-outcome-${step.outcome}`}>{outcome}{row.error ? `: ${row.error}` : ''}</p>
+      <p className={`device-step-outcome device-step-outcome-${step.outcome}`}>{outcome.charAt(0).toUpperCase() + outcome.slice(1)}{row.error ? `: ${row.error}` : ''}</p>
       <dl className="device-step-timings">
         {timings(row).map(([label, value]) => (
           <div key={label}><dt>{label}</dt><dd>{value}</dd></div>

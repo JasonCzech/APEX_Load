@@ -23,8 +23,8 @@ var frozenCloseTimes = closeTimes{kill: 20 * time.Second, terminate: 110 * time.
 
 // closeDoubtLimit ends the doubt about a close that XCTest gave up: the app
 // ends once XCTest is through (under 4 minutes in the lab), and when the
-// device's log cannot be read, nothing else shows it.
-const closeDoubtLimit = 10 * time.Minute
+// device's log cannot be read, or no longer holds that, nothing else shows it.
+const closeDoubtLimit = 5 * time.Minute
 
 var errNotClosed = errors.New("the frozen app could not be closed; a later cold launch tries again")
 
@@ -34,13 +34,21 @@ func (s *iosApp) closeInDoubt() bool {
 	return !s.givenUpAt.IsZero() && time.Since(s.givenUpAt) < closeDoubtLimit
 }
 
-// closeFrozenApp closes the frozen app. Without an error its process ended.
-func (a *Appium) closeFrozenApp(ctx context.Context) error {
-	s, times := &a.ios, a.freeze.closeTimes
+// closeFrozenApp closes the frozen app s (closesFrozenApp). Without an error
+// its process ended.
+func (a *Appium) closeFrozenApp(ctx context.Context, s *iosApp) error {
+	times := a.freeze.closeTimes
 	killed := a.killFrozenApp(ctx, s.name, times.kill)
-	if a.tearingDown && !killed {
-		// All teardown steps together have half a minute.
-		return errNotClosed
+	if killed {
+		// An iPad answers before the process is gone, and XCTest would wait
+		// for one that it still sees running.
+		_, _ = a.waitAppState(ctx, s.name, func(state int) bool { return state == appStateNotRunning })
+	} else if a.tearingDown {
+		// All teardown steps together have half a minute, so only an app that
+		// ended already goes on to terminateApp, which then answers at once.
+		if state, err := a.launchState(ctx, s.name); err != nil || state != appStateNotRunning || s.closeInDoubt() {
+			return errNotClosed
+		}
 	}
 	// Also after a kill: WebDriverAgent then no longer expects the app to run.
 	closeCtx, cancel := context.WithTimeout(ctx, times.terminate)
@@ -88,7 +96,12 @@ func (a *Appium) takeOwnExit(entries []logEntry) {
 	pid := ">:" + strconv.Itoa(a.freeze.closedPID)
 	for i, entry := range entries {
 		if strings.Contains(entry.Message, exitWords) && (strings.Contains(entry.Message, pid+"]") || strings.Contains(entry.Message, pid+"(")) {
-			entries[i].Message, a.ios.givenUpAt = "", time.Time{}
+			entries[i].Message = ""
+			for _, s := range []*iosApp{&a.ios, &a.freeze.behind} {
+				if s.pid == a.freeze.closedPID {
+					s.givenUpAt = time.Time{}
+				}
+			}
 		}
 	}
 }

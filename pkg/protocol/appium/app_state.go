@@ -113,6 +113,11 @@ func (a *Appium) checksAppState() bool {
 // expectedApp is what the checks know of the app expected in front now.
 func (a *Appium) expectedApp() *iosApp {
 	if a.ios.name != a.crash.app {
+		if a.frozen() {
+			a.freeze.behind = a.ios
+		} else if a.freeze.behind.name == a.crash.app {
+			a.freeze.behind = iosApp{}
+		}
 		a.ios = iosApp{name: a.crash.app, state: appStateUnknown}
 	}
 	return &a.ios
@@ -238,7 +243,7 @@ func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 	}
 	s.goneAt = time.Time{}
 	front := s.state == appStateForeground
-	s.state = appStateNotRunning
+	s.state, s.pid, s.frozenAt = appStateNotRunning, 0, time.Time{}
 	if !front {
 		// iPadOS ends apps in the background as it needs their memory.
 		s.ended = true

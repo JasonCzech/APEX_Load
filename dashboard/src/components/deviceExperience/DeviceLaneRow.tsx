@@ -15,6 +15,7 @@ import {
   laneSamplesEmptyText,
   laneTrackItems,
   networkSegments,
+  outcomeText,
   trackPosition,
   type DeviceLane,
   type LaneMetricView,
@@ -36,11 +37,9 @@ const PLOT_RIGHT_PX = 24
 /** Markers drawn on the sparkline at most; past it the track's own marks remain. */
 const MAX_CHART_MARKS = 200
 
-const OUTCOME_TEXT = { passed: 'passed', failed: 'failed', crashed: 'crashed' } as const
-
 function stepLabel(step: PlacedStep): string {
   const time = step.row.ready_before_tap ? 'not timed (its screen was already there)' : step.row.transition === 'not_timed' ? 'not timed' : `${Math.round(step.lengthMs).toLocaleString()} ms`
-  return `${step.row.name || 'Step'}, ${time}, ${OUTCOME_TEXT[step.outcome]}`
+  return `${step.row.name || 'Step'}, ${time}, ${outcomeText(step)}`
 }
 
 interface Props {
@@ -135,7 +134,7 @@ function DeviceLaneRow({ lane, state, videoNotes, points, from, to, origin, cloc
                   const { block } = item
                   const position = trackPosition(block.start, block.end, from, to)
                   const outcome = block.crashed ? 'crashed' : block.failed ? 'failed' : 'passed'
-                  const problems = [block.failed ? `${block.failed} failed` : '', block.crashed ? `${block.crashed} crashed` : ''].filter(Boolean).join(', ')
+                  const problems = [block.failed ? `${block.failed} failed` : '', block.crashed ? `${block.crashed} crashed or not responding` : ''].filter(Boolean).join(', ')
                   return (
                     <button
                       key={`iteration-${block.iteration}-${block.start}`}

@@ -1409,7 +1409,7 @@ func (a *archiveDeviceExperienceAccumulator) timingNotes() []string {
 		notes = append(notes, fmt.Sprintf("%s not timed: the screen was already there before the command. Such a run has no UI time and is judged against no target. If a step often shows this, name an element in params.ready that only the next screen has.", reportCountNoun(readyBefore, "step run was", "step runs were")))
 	}
 	if inDoubt > 0 {
-		notes = append(notes, fmt.Sprintf("%s not timed: the freeze check failed for a moment and hid the screen, so when it came is not known. Such a run has no UI time and is judged against no target.", reportCountNoun(inDoubt, "step run was", "step runs were")))
+		notes = append(notes, fmt.Sprintf("%s not timed: the freeze check may have hidden the screen for a moment (a check failed, or a look at the screen was slow), so when it came is not known. Such a run has no UI time and is judged against no target.", reportCountNoun(inDoubt, "step run was", "step runs were")))
 	}
 	notes = append(notes, a.idleWaitWarnings()...)
 	if a.idleCommands > 0 {

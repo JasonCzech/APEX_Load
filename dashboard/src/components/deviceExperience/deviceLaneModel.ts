@@ -175,6 +175,16 @@ export function stepOutcome(row: DeviceStepRow): StepOutcome {
   return row.success ? 'passed' : 'failed'
 }
 
+/**
+ * The outcome in words. A frozen app is drawn as a crashed one, but it did not
+ * crash; without the excerpt the step's error says which it was.
+ */
+export function outcomeText(step: Pick<PlacedStep, 'row' | 'outcome'>): string {
+  const { row, outcome } = step
+  const notResponding = row.crash ? row.crash.kind === 'app_not_responding' : row.error?.startsWith('app_not_responding:')
+  return outcome === 'crashed' && notResponding ? 'not responding' : outcome
+}
+
 /** A step's start time in ms, or undefined when it has none (absent, unparseable or the zero time). */
 export function stepStartedAt(row: Pick<DeviceStepRow, 'started_at'>): number | undefined {
   const start = Date.parse(row.started_at ?? '')

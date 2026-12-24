@@ -58,6 +58,19 @@ describe('DeviceStepPanel timing notes', () => {
     expect(shown).not.toContain('After the step')
   })
 
+  it('calls a step that met a frozen app not responding, not crashed', async () => {
+    const outcome = async (extra: Partial<DeviceStepRow>) => {
+      await text({ success: false, has_crash: true, ...extra })
+      return container.querySelector('.device-step-outcome')?.textContent
+    }
+    const error = 'app_not_responding: com.example.shop stopped responding'
+    expect(await outcome({ error, crash: { kind: 'app_not_responding', source: 'app_state' } })).toBe(`Not responding: ${error}`)
+    // The response left the excerpt out.
+    expect(await outcome({ error })).toBe(`Not responding: ${error}`)
+    expect(await outcome({ error: 'app_crash: com.example.shop crashed', crash: { kind: 'app_crash' } })).toBe('Crashed: app_crash: com.example.shop crashed')
+    expect(await outcome({ has_crash: false, error: 'timeout' })).toBe('Failed: timeout')
+  })
+
   it('adds no note to an ordinary step', async () => {
     await text({ ui_ms: 900 })
     expect(container.querySelectorAll('[data-testid="device-step-timing-note"]')).toHaveLength(0)

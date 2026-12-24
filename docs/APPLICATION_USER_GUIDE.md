@@ -1560,7 +1560,9 @@ built-in 2-second target below also needs generators that advertise
   column of **Step timings**. No response-time target judges it, not the built-in one and not one of your
   own, nor does a transaction rule on the duration, and a baseline comparison leaves its
   time out. The same goes for a transaction block that contains such a step, since its
-  time leaves that screen out. Both carry `device_transition: not_timed`. Tables,
+  time leaves that screen out, and for a step whose screen the freeze check may have
+  hidden (**It changes your numbers** in **App stopped or frozen on an iPad**), except
+  that its detail does not say "already there". All carry `device_transition: not_timed`. Tables,
   charts and exports count such a run as an attempt, but leave its time out of every
   average and percentile. A step, or an interval of a chart, without a timed run has no
   response time: it shows a gap or **Not timed**, never the time its command took. A
@@ -1620,8 +1622,8 @@ first judged transition. For a CI run with **require SLA**, the built-in counts 
   (`config.transaction_sla.default_threshold_ms` in the script, or a scenario or group
   runtime-settings override, or the scenario's transaction SLA): an authored default
   replaces the built-in everywhere and judges every named transaction, as for any other
-  protocol, except, on an iPad, a sample whose screen was already there before the
-  command (see **Timing on an iPad**). To leave one step out, disable it:
+  protocol, except, on an iPad, a sample that was not timed (see **Timing on an
+  iPad**). To leave one step out, disable it:
   `config.transaction_sla.transactions["Open cart"].disabled: true`. Clearing the
   default target in a scenario or group override (the field listed with no value)
   does not turn the built-in off: it removes an authored default, so the built-in
@@ -1629,12 +1631,12 @@ first judged transition. For a CI run with **require SLA**, the built-in counts 
 - **A slow launch.** Launching an app commonly takes longer than 2 seconds. Give launch
   transactions an explicit target (`config.transaction_sla.transactions["Launch"].threshold_ms: 8000`);
   a transaction with its own target is judged on every sample, settled or not (except,
-  on an iPad, a sample whose screen was already there before the command, see **Timing on
-  an iPad**), while every other transition keeps the built-in 2 seconds.
+  on an iPad, a sample that was not timed, see **Timing on an iPad**), while every other
+  transition keeps the built-in 2 seconds.
 - **Nothing to judge on an iPad.** Every response-time goal (the run's P95 goal, a
   target of your own, a transaction rule on the duration) leaves out the samples whose
   screen was already there, or came at a time that is not known because the freeze check
-  hid the screen for a moment. They still count as attempts, and a failed one still
+  may have hidden the screen for a moment. They still count as attempts, and a failed one still
   counts as an error. When no successful sample of a transaction was timed, the P95 goal
   shows **Not timed** for it, and a target or rule of your own shows `not_evaluated`
   with the reason "its screen was already there before the command or came at an
@@ -1850,7 +1852,8 @@ nor the reading of the log is part of the step's time.
   idle for about 5 seconds while the step looks at the screen. The app is frozen, or so
   busy that it never pauses. A slow backend alone normally does not cause this, but an app
   that waits for its backend on the main thread does freeze. Use 5: a value below 5 or above
-  600 leaves the check off.
+  600 leaves the check off. On a device cloud APEX does not check, and leaves the
+  capability out of the session.
 - **When the check starts.** APEX keeps the check off while an app opens, also from the
   Home screen. It starts with the first tap or typing after that which is timed to its next
   screen, and stays on until the app is opened again. Turning it on is not part of any step.
@@ -1862,23 +1865,26 @@ nor the reading of the log is part of the step's time.
   a long time. With it, the step fails and has no UI time, so percentiles can look better
   while the app got worse. Always read the failed steps beside the times, and compare only
   runs that both had the check on or both off. A step also gets no UI time when the check
-  itself failed for a moment and hid the screen; it then passes as not timed. On a simulator,
-  steps took about 15 to 25 ms longer with the check on.
-- **After a freeze.** The next step waits up to 20 seconds until the app answers again. APEX
+  may have hidden the screen for a moment, because it failed or a look at the screen was
+  slow; it then passes as not timed. On a simulator, steps took about 15 to 25 ms longer
+  with the check on.
+- **After a freeze.** One freeze counts once as not responding, however many steps fail on
+  it; the error breakdown counts each of those steps.
+  The next step waits up to 20 seconds until the app answers again. APEX
   does not close a frozen app by itself. If the app stays frozen, only an
   **appium_launch_app** step in `cold` mode helps: opening the app again without closing it
   does not wake it. The step ends the frozen app directly and then opens it. Ending it takes
   less than a second on a simulator. On a real iPad this has not been tried yet.
   Closing the app is not part of the launch time and does not count as a crash. An
   **appium_terminate_app** step, or **appium_execute** with `mobile: terminateApp`, closes a
-  frozen app in the same way.
+  frozen app in the same way, also when the script opened another app since.
 - **If a frozen app cannot be closed.** The step fails after about two minutes with "the frozen
   app could not be closed". APEX does not open the app then, because that would block the
   Appium session for minutes. The session goes on, and the next cold launch tries again. It
-  can fail with the same text, for up to 10 minutes, until the app has ended.
+  can fail with the same text, for up to 5 minutes, until the app has ended.
 - **Teardown steps and a frozen app.** They do not wait for the app to answer, and do not
   turn the check on. All of them together have 30 seconds, so a step that cannot end the
-  frozen app directly fails at once.
+  frozen app directly fails at once, unless the app has ended already.
 - **Which freezes are not noticed.** A freeze between two steps, while the app is
   opening, in the steps before the check starts, or in a web page inside the app. A freeze
   shorter than about 5 seconds, counted from the look at the screen. A sign-in sheet or
@@ -2830,7 +2836,7 @@ known in both runs, also when the iPads only changed places between two groups. 
 models are the same, the change is only listed. Other groups are judged as usual. Another iPad, or a simulator instead of the iPad, has another
 tag: its steps are listed as absent from one run, and the list above the table names both
 devices and what differs between them. On an iPad, a
-transaction row's samples leave out the runs whose screen was already there. Its
+transaction row's samples leave out the runs that were not timed. Its
 throughput and error rate count every attempt and need 100 attempts on each side; its
 response times need 100 timed ones. The comparison's CSV and the report's
 baseline section list the device rows too. A device observer that runs one iteration a

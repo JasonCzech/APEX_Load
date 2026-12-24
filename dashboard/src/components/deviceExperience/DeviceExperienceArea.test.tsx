@@ -163,6 +163,21 @@ describe('DeviceExperienceArea', () => {
     expect(button('open list, not timed, passed')).toBeTruthy()
   })
 
+  it('calls a step that met a frozen app not responding, also in the legend and in an iteration’s block', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    const frozen = { event_id: 'f', name: 'tap', iteration: 1, started_at: iso(7000), duration_ms: 600, recording, step: 2, success: false, has_crash: true, crash: { kind: 'app_not_responding', app: 'com.example' } }
+    api.steps.mockResolvedValue({ ...steps, steps: [steps.steps[0], frozen] })
+    await renderArea()
+    expect(button('tap, 600 ms, not responding')).toBeTruthy()
+    expect(container.querySelector('.device-lanes-legend')?.textContent).toContain('Crashed or not responding')
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    const many = Array.from({ length: 301 }, (_, i) => ({ ...frozen, event_id: `f${i}`, success: i > 1, has_crash: i <= 1, crash: i <= 1 ? frozen.crash : undefined }))
+    api.steps.mockResolvedValue({ ...steps, total: many.length, steps: many })
+    await renderArea()
+    expect(button('Iteration 1: 301 steps, 2 crashed or not responding. Show its steps')?.title).toBe('Iteration 1: 301 steps, 2 crashed or not responding')
+  })
+
   it('opens a step’s timings and crash excerpt, and plays the video from the step', async () => {
     api.sessions.mockResolvedValue(evidence(true))
     await renderArea()
