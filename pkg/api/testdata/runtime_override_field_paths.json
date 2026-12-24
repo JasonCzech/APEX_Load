@@ -17,6 +17,8 @@
     {"raw": "java_http.response_mapping.Status_Code", "want": "java_http.response_mapping.Status_Code"},
     {"raw": "SOAP.Namespaces.NS1", "want": "soap.namespaces.NS1"},
     {"raw": "appium.Capabilities.appium:unlockKey", "want": "appium.capabilities.appium:unlockKey"},
+    {"raw": "appium.Provider.Options.OS_Version", "want": "appium.provider.options.OS_Version"},
+    {"raw": "Appium.App.Ref", "want": "appium.app.ref"},
     {"raw": "JMS.Properties.Solace_JMS_Password", "want": "jms.properties.Solace_JMS_Password"},
     {"raw": "Kafka.Properties.SSL.Key.Password", "want": "kafka.properties.SSL.Key.Password"},
     {"raw": "Transaction_SLA.Default_Threshold_Ms", "want": "transaction_sla.default_threshold_ms"},

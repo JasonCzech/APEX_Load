@@ -103,6 +103,7 @@ type executionPlanTestState struct {
 	duration  time.Duration
 	vusers    int
 	stoppedBy string
+	provider  string // runDeviceProvider
 }
 
 func (tr *TestRunner) executionPlanTestStates(runs []*storage.ExecutionPlanRun) map[string]executionPlanTestState {
@@ -130,6 +131,7 @@ func (tr *TestRunner) executionPlanTestStates(runs []*storage.ExecutionPlanRun) 
 				duration:  test.Duration,
 				vusers:    test.TotalVUsers,
 				stoppedBy: test.StoppedBySubject,
+				provider:  runDeviceProvider(test.Groups),
 			}
 		}
 	}
@@ -187,10 +189,12 @@ func (tr *TestRunner) buildExecutionPlanRunView(run *storage.ExecutionPlanRun, s
 		if masked, changed := maskExecutionPlanRuntimeOverridesRow(entry.RuntimeOverrides); changed {
 			entryView.RuntimeOverrides = masked
 		}
+		state, known := states[strings.TrimSpace(entry.TestID)]
+		// A plan run is a run output: unlike the plan, it shows no udid.
+		entryView.RuntimeOverrides = maskExecutionPlanRowDevices(entryView.RuntimeOverrides, state.provider)
 		if entry.Stopped {
 			stopped = true
 		}
-		state, known := states[strings.TrimSpace(entry.TestID)]
 		if known {
 			entryView.TestStatus = state.status
 			entryView.TestRefKey = state.refKey

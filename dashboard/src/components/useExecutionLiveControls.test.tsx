@@ -158,6 +158,53 @@ describe('useExecutionLiveControls', () => {
     expect(apiMock.scaleVUsers).toHaveBeenCalledWith('test-1', 'Checkout', 5, { action: 'run' })
   })
 
+  it('leaves a group with a device list alone: no scaling, and pause all skips it', async () => {
+    apiMock.scaleVUsers.mockResolvedValue(undefined)
+    const base = buildRunningTest()
+    const phones = { ...base.groups[0], name: 'Phones', protocol: 'appium', role: 'observer' as const, vusers: 3, device_count: 3 }
+
+    await act(async () => {
+      root.render(<LiveControlsHarness test={{ ...base, groups: [base.groups[0], phones] }} />)
+    })
+    await click('pause-all')
+    expect(apiMock.scaleVUsers.mock.calls.map(call => call[1])).toEqual(['Checkout'])
+    expect(showControlFeedback).toHaveBeenCalledWith('Paused all VUsers except Phones (device list)')
+
+    // One that has ended is no exception to report.
+    await act(async () => {
+      root.render(<LiveControlsHarness test={{ ...base, groups: [base.groups[0], { ...phones, vusers: 0 }] }} />)
+    })
+    await click('pause-all')
+    expect(showControlFeedback).toHaveBeenLastCalledWith('Paused all VUsers')
+
+    apiMock.scaleVUsers.mockClear()
+    await act(async () => {
+      root.render(<LiveControlsHarness test={{ ...base, groups: [{ ...phones, name: 'Checkout' }] }} />)
+    })
+    await click('scale')
+    await click('pause-all')
+    expect(apiMock.scaleVUsers).not.toHaveBeenCalled()
+    expect(showControlFeedback).toHaveBeenLastCalledWith(expect.stringContaining('use Adjust run and shorten its duration'))
+    // With a fixed stop time or an iteration count no duration can be shortened.
+    for (const fixed of [{ stop_at: '2026-12-22T00:00:00Z' }, { termination_mode: 'iterations' as const }]) {
+      showControlFeedback.mockClear()
+      await act(async () => {
+        root.render(<LiveControlsHarness test={{ ...base, ...fixed, groups: [{ ...phones, name: 'Checkout' }] }} />)
+      })
+      await click('scale')
+      expect(showControlFeedback).toHaveBeenLastCalledWith(expect.stringMatching(/cannot change during a run\.$/))
+    }
+  })
+
+  it('caps an Appium observer at twenty VUsers', async () => {
+    const base = buildRunningTest()
+    await act(async () => {
+      root.render(<LiveControlsHarness test={{ ...base, groups: [{ ...base.groups[0], protocol: 'appium', role: 'observer' }] }} />)
+    })
+    await click('set-target')
+    expect(readTestId('target')).toBe('20')
+  })
+
   it('passes gradual VUser ramp options through the api bridge', async () => {
     apiMock.scaleVUsers.mockResolvedValue(undefined)
 

@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
@@ -15,6 +16,7 @@ const (
 type intervalTransactionAccumulator struct {
 	count           int64
 	errors          int64
+	notTimed        int64 // in count, not in totalDurationMs
 	totalDurationMs float64
 	// sourceTPS is the additive successful transaction rate already normalized
 	// by each contributing generator's own effective publication window.
@@ -58,6 +60,7 @@ func intervalTransactionsFromLive(metrics map[string]*TxMetrics) map[string]*Int
 			Count:       metric.Count,
 			Errors:      metric.Errors,
 			AvgMs:       metric.AvgMs,
+			NotTimed:    metric.NotTimed,
 			SLAEligible: slaEligible,
 			SLAMissed:   slaMissed,
 		})
@@ -90,11 +93,12 @@ func intervalTransactionsFromAccumulators(metrics map[string]*intervalTransactio
 			Name:        txName,
 			Count:       attempts,
 			Errors:      metric.errors,
+			NotTimed:    metric.notTimed,
 			SLAEligible: slaEligible,
 			SLAMissed:   slaMissed,
 		}
-		if attempts > 0 {
-			item.AvgMs = metric.totalDurationMs / float64(attempts)
+		if timed := engine.TimedCount(attempts, metric.notTimed); timed > 0 {
+			item.AvgMs = metric.totalDurationMs / float64(timed)
 		}
 		if metric.sourceWindows > 0 {
 			item.TPS = metric.sourceTPS
@@ -165,9 +169,11 @@ func mergeIntervalTransactionMetricWithMode(destination map[string]*IntervalTran
 		return
 	}
 	combinedCount := current.Count + incoming.Count
-	if combinedCount > 0 {
-		current.AvgMs = (current.AvgMs*float64(current.Count) + incoming.AvgMs*float64(incoming.Count)) / float64(combinedCount)
+	currentTimed, incomingTimed := engine.TimedCount(current.Count, current.NotTimed), engine.TimedCount(incoming.Count, incoming.NotTimed)
+	if timed := currentTimed + incomingTimed; timed > 0 {
+		current.AvgMs = (current.AvgMs*float64(currentTimed) + incoming.AvgMs*float64(incomingTimed)) / float64(timed)
 	}
+	current.NotTimed += incoming.NotTimed
 	current.Name = name
 	current.TPS += incoming.TPS
 	current.Count = combinedCount

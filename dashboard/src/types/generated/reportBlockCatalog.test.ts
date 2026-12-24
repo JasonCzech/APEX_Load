@@ -53,7 +53,7 @@ describe('generated report block catalog', () => {
       const base = REPORT_SLA_STATUS_VOCABULARY.find(status => status.status === kind)
       expect(base?.label, kind).toBe(slaStatusLabel(kind))
     }
-    expect(REPORT_SLA_STATUS_VOCABULARY.map(status => status.status)).toEqual(['fail', 'fail_error_rate', 'warn', 'warn_warning_only', 'pass', 'not_observed', 'no_sla'])
+    expect(REPORT_SLA_STATUS_VOCABULARY.map(status => status.status)).toEqual(['fail', 'fail_error_rate', 'warn', 'warn_warning_only', 'pass', 'not_timed', 'not_observed', 'no_sla'])
     const warn = REPORT_SLA_STATUS_VOCABULARY.find(status => status.status === 'warn')
     expect(warn && 'detail' in warn ? warn.detail.replace('{pct}', '94') : '').toBe(slaStatusLabel('warn', { nearLimitPct: 94 }))
     expect(REPORT_SLA_STATUS_VOCABULARY.find(status => status.status === 'warn_warning_only')?.label).toBe(slaStatusLabel('warn', { warningOnly: true }))

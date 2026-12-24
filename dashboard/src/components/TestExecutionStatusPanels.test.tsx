@@ -478,6 +478,7 @@ describe('TestExecutionStatusPanels', () => {
             by_region: {
               'us-east': { name: 'us-east', count: 120, errors: 2, avg_ms: 100, p50_ms: 90, p90_ms: 130, p95_ms: 150, p99_ms: 180 },
               'eu-west': { name: 'eu-west', count: 80, errors: 0, avg_ms: 120, p50_ms: 100, p90_ms: 160, p95_ms: 175, p99_ms: 210 },
+              'ap-south': { name: 'ap-south', count: 3, errors: 0, not_timed: 3, percentile_quality: 'unavailable', avg_ms: Number.NaN, p50_ms: Number.NaN, p90_ms: Number.NaN, p95_ms: Number.NaN, p99_ms: Number.NaN },
             },
           }}
           isMultiGroup={false}
@@ -490,6 +491,8 @@ describe('TestExecutionStatusPanels', () => {
     expect(container.textContent).toContain('us-east')
     expect(container.textContent).toContain('120 tx · 2 errors · 150.0 ms p95')
     expect(container.querySelector('[aria-label="eu-west activity 80 transactions"]')).toBeTruthy()
+    expect(container.textContent).toContain('3 tx · 0 errors')
+    expect(container.textContent).not.toContain('NaN')
   })
 
   it.each([null, 0, false, 'bad', []])('renders malformed live device %j as unavailable without losing its source key', async raw => {

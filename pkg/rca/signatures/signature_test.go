@@ -1,6 +1,9 @@
 package signatures
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func latencySymptom() Observation {
 	return Observation{AnomalyID: "symptom", Series: "transaction/checkout/p95_ms", Kind: KindLatency, Direction: Increase, PeakZ: 9}
@@ -128,6 +131,11 @@ func TestClassify(t *testing.T) {
 		"DCGM_FI_PROF_PIPE_TENSOR_ACTIVE":                 KindGPUCompute,
 		"azure_openai_provisioned_managed_utilization_v2": KindRateLimit,
 		"http_429_throttled_total":                        KindRateLimit,
+		"device/Pixel 8/app_crashes":                      KindAppCrash,
+		"device/Pixel 8/app_not_responding":               KindAppCrash,
+		"firebase_crashlytics_crash_count":                KindAppCrash,
+		"android_anr_rate":                                KindAppCrash,
+		"kube_pod_container_restarts_crashed":             KindScaling,
 		"http_request_rate":                               "",
 		"builtin:service.response.time":                   "",
 		"flag_count":                                      "",
@@ -156,5 +164,52 @@ func TestFingerprintFollowsTheWeightsAndSignatures(t *testing.T) {
 	ColdStart.Falsification = previous
 	if before == changed || Fingerprint() != before {
 		t.Fatal("a signature's declaration does not change the fingerprint")
+	}
+	DeviceAppCrash.InWindow = false
+	changed = Fingerprint()
+	DeviceAppCrash.InWindow = true
+	if before == changed || Fingerprint() != before {
+		t.Fatal("InWindow does not change the fingerprint")
+	}
+}
+
+// A device's crash count rising before the symptom supports
+// device_app_crash; one that stays flat contradicts it; a run with no
+// device observer lacks its evidence.
+func TestDeviceAppCrashSignatureFires(t *testing.T) {
+	errorsSymptom := Observation{AnomalyID: "symptom", Series: "transaction/Search/error_rate", Kind: KindErrors, Direction: Increase, PeakZ: 12}
+	available := map[string]Availability{KindAppCrash: {Any: true}}
+	crash := Observation{AnomalyID: "crash", Series: "device/Pixel 8/app_crashes", Kind: KindAppCrash, Direction: Increase, PeakZ: 10, Order: Unordered}
+	if r := DeviceAppCrash.Judge(Context{Symptom: errorsSymptom, Available: available, Observations: []Observation{crash}}); r.Verdict != Supported || len(r.Supporting) != 1 || r.Score <= 0 {
+		t.Fatalf("a crash at the symptom: %+v", r)
+	}
+	crash.Order = Precedes
+	if r := DeviceAppCrash.Judge(Context{Symptom: latencySymptom(), Available: available, Observations: []Observation{crash}}); r.Verdict != Supported {
+		t.Fatalf("a crash before a latency symptom: %+v", r)
+	}
+	// A crash after the symptom's onset, inside its window, feeds a
+	// symptom under way: weak support, its order kept, with a note saying
+	// so; weaker than the same crash unordered with the onset.
+	unordered := crash
+	unordered.Order = Unordered
+	under := DeviceAppCrash.Judge(Context{Symptom: errorsSymptom, Available: available, Observations: []Observation{unordered}})
+	crash.Order = Follows
+	r := DeviceAppCrash.Judge(Context{Symptom: errorsSymptom, Available: available, Observations: []Observation{crash}})
+	if r.Verdict != Supported || r.Supporting[0].Order != Follows || !slices.Contains(r.Notes, NoteUnderWay) || r.Score >= under.Score {
+		t.Fatalf("a crash during the symptom: %+v (unordered %v)", r, under.Score)
+	}
+	// A count that fell is no crash.
+	crash.Direction = Decrease
+	if r := DeviceAppCrash.Judge(Context{Symptom: errorsSymptom, Available: available, Observations: []Observation{crash}}); r.Verdict != Contradicted {
+		t.Fatalf("a falling count: %+v", r)
+	}
+	if r := DeviceAppCrash.Judge(Context{Symptom: errorsSymptom, Available: available}); r.Verdict != Contradicted || len(r.Reasons) == 0 {
+		t.Fatalf("a flat count: %+v", r)
+	}
+	if r := DeviceAppCrash.Judge(Context{Symptom: errorsSymptom, Available: map[string]Availability{}}); r.Verdict != MissingEvidence {
+		t.Fatalf("no device observer: %+v", r)
+	}
+	if !slices.ContainsFunc(All(), func(s Signature) bool { return s.Name == "device_app_crash" }) || Version != "signatures.v4" {
+		t.Fatalf("device_app_crash is not in the set %s", Version)
 	}
 }

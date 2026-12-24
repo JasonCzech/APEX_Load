@@ -217,7 +217,6 @@ cmd=("$apexctl" ci run
   --release-id "${APEXLOAD_INPUT_RELEASE_ID:-}"
   --test-name "${APEXLOAD_INPUT_TEST_NAME:-}"
   --auth-mode "${APEXLOAD_INPUT_AUTH_MODE:-oidc}"
-  --vusers "${APEXLOAD_INPUT_VUSERS:-10}"
   --duration "${APEXLOAD_INPUT_DURATION:-1m}"
   --ramp-up "${APEXLOAD_INPUT_RAMP_UP:-0s}"
   --base-url "${APEXLOAD_INPUT_BASE_URL:-}"
@@ -228,6 +227,9 @@ cmd=("$apexctl" ci run
   --abort-on-cancel="${APEXLOAD_INPUT_ABORT_ON_CANCEL:-true}"
   --publish-check="$publish_check")
 
+# Without the flag apexctl runs a script's device list with one virtual user
+# per device, and every other script with 10.
+[[ -n "${APEXLOAD_INPUT_VUSERS:-}" ]] && cmd+=(--vusers "$APEXLOAD_INPUT_VUSERS")
 [[ -n "${APEXLOAD_INPUT_P95_LATENCY_MS:-}" ]] && cmd+=(--p95-latency-ms "$APEXLOAD_INPUT_P95_LATENCY_MS")
 [[ -n "${APEXLOAD_INPUT_MAX_ERROR_PCT:-}" ]] && cmd+=(--max-error-pct "$APEXLOAD_INPUT_MAX_ERROR_PCT")
 [[ -n "${APEXLOAD_INPUT_MAX_AVG_SERVER_PROCESSING_MS:-}" ]] && cmd+=(--max-avg-server-processing-ms "$APEXLOAD_INPUT_MAX_AVG_SERVER_PROCESSING_MS")

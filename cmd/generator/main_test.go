@@ -79,25 +79,57 @@ func TestGracefulStopWithTimeoutCompletesGracefully(t *testing.T) {
 	}
 }
 
+// The service gets the drain it runs with, an iPad's hard grace, and then
+// time for the archives. With the longest drain it accepts, all of it still
+// fits the pod's termination.
 func TestShutdownPhasesLeavePodTerminationSafetyMargin(t *testing.T) {
-	used := activeVUserDrainTimeout + serviceShutdownTimeout + 2*grpcShutdownTimeout
-	if used+shutdownSafetyMargin != generatorTerminationBudget {
-		t.Fatalf("shutdown budget = used:%v margin:%v total:%v, want %v", used, shutdownSafetyMargin, used+shutdownSafetyMargin, generatorTerminationBudget)
+	const longest = "10s"
+	if _, err := generatorrpc.RunSupervisionConfigFromEnv(drainEnv("10.001s")); err == nil {
+		t.Fatalf("a generator accepts a longer drain than %s", longest)
 	}
-	if shutdownSafetyMargin <= 0 {
-		t.Fatal("generator shutdown has no scheduling margin before Kubernetes SIGKILL")
+	for _, configured := range []string{"", "0s", longest} {
+		config, err := generatorrpc.RunSupervisionConfigFromEnv(drainEnv(configured))
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := &recordingGeneratorShutdownService{}
+		shutdownGeneratorRuntime(service, nil, nil, nil, config.Drain, true)
+		if archives := service.limit - config.Drain - generatorrpc.RunSupervisionHardGrace; archives > archiveShutdownMargin || archives < archiveShutdownMargin-2*time.Second {
+			t.Errorf("drain %q: %v left for the archives, want %v", configured, archives, archiveShutdownMargin)
+		}
+		used := serviceShutdownTimeout(config.Drain) + browserShutdownTimeout + 2*grpcShutdownTimeout
+		if used+shutdownSafetyMargin > generatorTerminationBudget {
+			t.Errorf("drain %q: shutdown uses %v of %v and leaves less than %v", configured, used, generatorTerminationBudget, shutdownSafetyMargin)
+		}
+	}
+	if archiveShutdownMargin < 10*time.Second || shutdownSafetyMargin <= 0 {
+		t.Fatal("generator shutdown has no time for the archives or no scheduling margin before Kubernetes SIGKILL")
+	}
+}
+
+func drainEnv(drain string) func(string) string {
+	return func(name string) string {
+		if name == "APEXLOAD_GENERATOR_ABANDON_DRAIN" {
+			return drain
+		}
+		return ""
 	}
 }
 
 type recordingGeneratorShutdownService struct {
 	draining bool
 	stopped  bool
+	// limit is how long the shutdown was given.
+	limit time.Duration
 }
 
 func (s *recordingGeneratorShutdownService) SetDraining(draining bool) { s.draining = draining }
 func (*recordingGeneratorShutdownService) ActiveVUsers() int32         { return 7 }
-func (s *recordingGeneratorShutdownService) Shutdown(context.Context) error {
+func (s *recordingGeneratorShutdownService) Shutdown(ctx context.Context) error {
 	s.stopped = true
+	if deadline, ok := ctx.Deadline(); ok {
+		s.limit = time.Until(deadline)
+	}
 	return nil
 }
 
@@ -109,7 +141,7 @@ func TestFatalServerPathUsesArchiveSafeShutdownWithoutNaturalDrain(t *testing.T)
 
 	// A Serve failure passes false: active work is canceled/finalized immediately
 	// because the generator can no longer provide a complete control surface.
-	shutdownGeneratorRuntime(service, health, controlServer, healthServer, false)
+	shutdownGeneratorRuntime(service, health, controlServer, healthServer, 0, false)
 
 	if !service.draining || !service.stopped {
 		t.Fatalf("fatal shutdown state = draining:%v stopped:%v, want true/true", service.draining, service.stopped)

@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { Area, AreaChart, CartesianGrid, Legend, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
 import { TestGroup, TestSummary } from '../types'
@@ -6,6 +7,7 @@ import { formatTimeLong, isValidDurationInput } from '../utils/timeUtils'
 import { formatDateTime } from '../utils/dateTime'
 import { chartTooltipContentStyle, chartTooltipLabelStyle, preserveChartItemOrder } from './chartTooltipTheme'
 import DurationField from './DurationField'
+import { deviceGroupLiveControlNote, runningDeviceGroupNames } from './deviceGroupModel'
 import { clampVUsersForRole, maxVUsersForRole } from './observerGroupModel'
 
 interface Props {
@@ -68,9 +70,14 @@ export default function TestExecutionLiveControls({
   groupColors,
 }: Props) {
   const hasActiveVUsers = (test.groups || []).some((group) => {
+    if (group.device_count) return false
     const currentVUsers = test.live_metrics?.groups?.[group.name]?.vusers ?? group.vusers
     return currentVUsers > 0 || (test.vuser_ramps?.[group.name]?.target_vusers ?? 0) > 0
   })
+  const pauseNote = !hasActiveVUsers && runningDeviceGroupNames(test).length > 0
+    ? 'Only groups with a device list are running. Their VUsers cannot be paused.'
+    : ''
+  const pauseNoteId = useId()
   const rampInputMissing = vuserRampEnabled && !isValidDurationInput(vuserRampDuration)
   const durationInputInvalid = !isValidDurationInput(durationInput)
   const hasStopAt = Boolean(test.stop_at)
@@ -102,9 +109,10 @@ export default function TestExecutionLiveControls({
                 Pause
               </button>
             )}
-            <button type="button" className="btn btn-sm btn-secondary" onClick={onPauseAllVUsers} disabled={!hasActiveVUsers || rampInputMissing || isStopping}>
+            <button type="button" className="btn btn-sm btn-secondary" onClick={onPauseAllVUsers} disabled={!hasActiveVUsers || rampInputMissing || isStopping} aria-describedby={pauseNote ? pauseNoteId : undefined}>
               Pause VUsers
             </button>
+            {pauseNote && <small id={pauseNoteId} className="vuser-pause-note">{pauseNote}</small>}
             <button type="button" className="btn btn-sm btn-secondary" onClick={onStop} disabled={isStopping}>
               Stop run
             </button>
@@ -128,7 +136,17 @@ export default function TestExecutionLiveControls({
                 const isActiveRampTarget = activeRampTarget !== undefined && effectiveTargetVusers === activeRampTarget
                 const isNoChange = effectiveTargetVusers === currentVusers && activeRampTarget === undefined
                 const isApplyDisabled = isNoChange || isActiveRampTarget || rampInputMissing
-                const maxTargetVusers = maxVUsersForRole(group.role)
+                const maxTargetVusers = maxVUsersForRole(group.role, group.protocol)
+
+                if (group.device_count) {
+                  return (
+                    <div key={group.name} className="vuser-control-row">
+                      <span className="control-label">{group.name}</span>
+                      <span className="control-current">Current: {currentVusers}</span>
+                      <span className="vuser-control-fixed">{deviceGroupLiveControlNote(durationAdjustmentDisabled)}</span>
+                    </div>
+                  )
+                }
 
                 return (
                   <div key={group.name} className="vuser-control-row">
@@ -158,7 +176,7 @@ export default function TestExecutionLiveControls({
                       aria-label={`${group.name} VUser target`}
                       onChange={(e) => onVuserTargetChange(
                         group.name,
-                        clampVUsersForRole(parseInt(e.target.value, 10), group.role),
+                        clampVUsersForRole(parseInt(e.target.value, 10), group.role, group.protocol),
                       )}
                     />
                     <input
@@ -171,7 +189,7 @@ export default function TestExecutionLiveControls({
                       aria-label={`${group.name} VUser target value`}
                       onChange={(e) => onVuserTargetChange(
                         group.name,
-                        clampVUsersForRole(parseInt(e.target.value, 10) || 0, group.role),
+                        clampVUsersForRole(parseInt(e.target.value, 10) || 0, group.role, group.protocol),
                       )}
                     />
                     <button

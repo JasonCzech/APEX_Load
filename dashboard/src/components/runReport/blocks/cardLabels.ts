@@ -23,6 +23,7 @@ export const CARD_LABELS: Readonly<Record<CardBlockId, string>> = {
   'card.browser_findings': 'Browser findings',
   'card.interaction_map': 'Interaction patterns',
   'card.journey_risk': 'Journey risk',
+  'card.device_experience': 'Device experience',
   'card.imported_dashboards': 'Imported dashboards',
   'card.planned_observed_load': 'Planned and observed load',
   'card.setup': 'Test setup',

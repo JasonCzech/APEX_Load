@@ -127,7 +127,7 @@ import {
   type RunRuntimeOverrideDraft,
   type ScenarioScriptGroup,
 } from './newTestRunModel'
-import { scenarioDraftFromStoredScenario, scenarioLoadPreview } from './scenarioAssembly'
+import { scenarioDraftFromStoredScenario, scenarioLoadPreview, storedScenarioAsRun } from './scenarioAssembly'
 import './CreateTestModal.css'
 import './NewTestWorkspace.css'
 import { ScenarioScriptDetailsProvider } from './useScenarioScriptDetails'
@@ -142,6 +142,7 @@ import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } fr
 import { useModalDialog } from '../hooks/useModalDialog'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
+import { deviceCountText, deviceGroupsProblem } from './deviceGroupModel'
 import { effectiveGroupVUsers, maxVUsersForRole, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
 import { trafficProfileMappingForGroup, trafficProfilePeak } from './trafficProfilePreviewModel'
 import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, runtimeRowCoversPath, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
@@ -434,12 +435,24 @@ function scenarioPeakVUsers(scenario?: StoredScenario | null): number | undefine
   return Math.round(trafficProfilePeak(profile)) + staticVUsers
 }
 
+/** A device group whose script, and so its list's length, is not loaded: the controller sizes it. */
+function sizedByUnloadedList(group: ScenarioScriptGroup) {
+  return group.protocol === 'appium' && !group.device_count && effectiveGroupVUsers(group) === 0
+}
+
+function groupLoadText(group: ScenarioScriptGroup) {
+  if (sizedByUnloadedList(group)) return 'One VUser per listed device'
+  return group.device_count ? deviceCountText(group.device_count) : `${group.vusers} VUsers`
+}
+
 /** "20 VUsers", or a profile's peak in its own unit. */
 function formatScenarioLoad(scenario: StoredScenario) {
   const profile = scenarioTrafficProfile(scenario)
   if (profile?.runtime_target === 'tps') return `peak ${formatProfileTps(trafficProfilePeak(profile))} TPS`
   const vusers = scenarioPeakVUsers(scenario) ?? 0
-  return `${profile ? 'peak ' : ''}${vusers.toLocaleString()} VUser${vusers === 1 ? '' : 's'}`
+  const listed = scenario.scripts.some(sizedByUnloadedList)
+  if (listed && vusers === 0) return 'one VUser per listed device'
+  return `${profile ? 'peak ' : ''}${vusers.toLocaleString()} VUser${vusers === 1 ? '' : 's'}${listed ? ' plus one per listed device' : ''}`
 }
 
 function totalGroupVUsers(groups: ScenarioScriptGroup[]) {
@@ -456,12 +469,19 @@ function validateRunSetup(scenario: StoredScenario | undefined, effectiveGroups:
   for (let index = 0; index < effectiveGroups.length; index += 1) {
     const group = effectiveGroups[index]
     const label = group.name || group.script_name || `Group ${index + 1}`
-    const envelopeError = validateGroupExecutionEnvelope({ role: group.role, protocol: group.protocol, vusers: effectiveGroupVUsers(group), label })
+    const envelopeError = validateGroupExecutionEnvelope({ role: group.role, protocol: group.protocol, vusers: sizedByUnloadedList(group) ? 1 : effectiveGroupVUsers(group), label })
     if (envelopeError) return envelopeError
     const assignmentError = validateGeneratorAssignment(group.assignment, 'group', label)
     if (assignmentError) return assignmentError
   }
-  return ''
+  return deviceGroupsProblem(effectiveGroups.map(group => ({ ...group, scriptName: group.script_name, deviceCount: group.device_count })), {
+    scenarioMode: scenario?.scenario_mode,
+    targetTps: scenario?.goal_config?.target_average_tps,
+    trafficProfile: scenario?.traffic_profile,
+    capacitySweep: scenario?.goal_config?.workload_shape_config?.capacity_sweep,
+    shapeId: scenario?.workload_shape_id,
+    shaped: Boolean(scenario?.workload_shape_id || scenario?.goal_config?.workload_shape_config),
+  })
 }
 
 function scenarioProtocolList(scenario?: StoredScenario | null) {
@@ -1368,6 +1388,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   }, [api, inventoryRefresh])
 
   const scenario = useMemo(() => scenarios.find(item => item.id === scenarioId), [scenarios, scenarioId])
+  const scriptsById = useMemo(() => new Map(assignmentScripts.map(script => [script.id, script])), [assignmentScripts])
+  const storedLoad = useCallback((item: StoredScenario) => storedScenarioAsRun(item, id => scriptsById.get(id)), [scriptsById])
   const scenarioListOpen = !scenario || scenario.id !== chosenScenarioId || changingScenario
   // A scenario without its own assignment takes its application and releases
   // from its scripts' assignments, unknown until they load (or fail to).
@@ -1493,7 +1515,15 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const release = useMemo(() => releases.find(item => item.id === releaseId), [releases, releaseId])
   const effectiveRunDuration = useMemo(() => getEffectiveRunDuration(scenario, runDefaultOverrides), [scenario, runDefaultOverrides])
   const effectiveResourceBaseline = useMemo(() => getEffectiveResourceBaseline(scenario, runDefaultOverrides), [scenario, runDefaultOverrides])
-  const effectiveScenarioGroups = useMemo(() => buildEffectiveScenarioGroups(scenario, groupRunOverrides), [groupRunOverrides, scenario])
+  // The scenario with each device group sized by its list, this run's own runtime overrides included.
+  const scenarioForRun = useCallback((defaults: RunDefaultOverrides, overrides: Record<string, GroupRunOverride>) => (
+    scenario && storedScenarioAsRun(scenario, id => scriptsById.get(id), {
+      group: ref => mergeRuntimeSettingsForRun(ref.runtime_settings, overrides[groupOverrideKey(ref)]?.runtime_settings),
+      scenario: runLevelRuntimeSettings(scenario, defaults),
+    })
+  ), [scenario, scriptsById])
+  const runScenario = useMemo(() => scenarioForRun(runDefaultOverrides, groupRunOverrides), [groupRunOverrides, runDefaultOverrides, scenarioForRun])
+  const effectiveScenarioGroups = useMemo(() => buildEffectiveScenarioGroups(runScenario, groupRunOverrides), [groupRunOverrides, runScenario])
   const immediateStopAtTiming = useMemo(
     () => computeStopAtRunTiming({
       stopAtLocal,
@@ -1596,8 +1626,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     [defaultEditBaseline, defaultEditDraft],
   )
   const editingGroup = useMemo(
-    () => scenario?.scripts.find(group => groupOverrideKey(group) === editingGroupKey),
-    [editingGroupKey, scenario],
+    () => runScenario?.scripts.find(group => groupOverrideKey(group) === editingGroupKey),
+    [editingGroupKey, runScenario],
   )
   useEffect(() => {
     if (!editingGroupKey) setGroupRuntimeEditorOpen(false)
@@ -1845,14 +1875,14 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     [groupEditChanges],
   )
   const groupEditEnvelopeError = useMemo(() => {
-    if (!editingGroup) return ''
+    if (!editingGroup || editingGroup.device_count || (sizedByUnloadedList(editingGroup) && !groupEditChanges.vusers)) return ''
     return validateGroupExecutionEnvelope({
       role: editingGroup.role,
       protocol: editingGroup.protocol,
       vusers: editingGroupStagePeak ?? Number(groupEditDraft.vusers),
       label: editingGroup.name || editingGroup.script_name || 'Script group',
     }) || ''
-  }, [editingGroup, editingGroupStagePeak, groupEditDraft.vusers])
+  }, [editingGroup, editingGroupStagePeak, groupEditChanges.vusers, groupEditDraft.vusers])
   const generatorByTarget = useMemo(() => new Map(generatorInventory.map(generator => [generator.target, generator])), [generatorInventory])
   const availableLabels = useMemo(() => {
     const labels = new Map<string, Set<string>>()
@@ -1898,7 +1928,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const sortedScenarios = useMemo(() => {
     const valueFor = (item: StoredScenario): string | number => {
       if (scenarioSortField === 'last_run_at') return new Date(item.last_run_at || 0).getTime()
-      if (scenarioSortField === 'vusers') return scenarioPeakVUsers(item) ?? -1
+      if (scenarioSortField === 'vusers') return scenarioPeakVUsers(storedLoad(item)) ?? -1
       if (scenarioSortField === 'duration') return parseDurationToSeconds(item.duration)
       if (scenarioSortField === 'groups') return item.scripts.length
       if (scenarioSortField === 'releases') return formatScenarioReleaseSummary(item).toLowerCase()
@@ -1911,7 +1941,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       const result = leftValue < rightValue ? -1 : leftValue > rightValue ? 1 : left.name.localeCompare(right.name)
       return scenarioSortDirection === 'asc' ? result : -result
     })
-  }, [filteredScenarios, scenarioSortDirection, scenarioSortField])
+  }, [filteredScenarios, scenarioSortDirection, scenarioSortField, storedLoad])
   const refreshSchedules = useCallback(async (currentScenarioId: string) => {
     const projectID = activeProjectID
     const scope = {
@@ -2163,7 +2193,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     if (!scenario || !activeApplication) return null
     if (stopAtEnabled && !parsedStopAtISO) return null
     const runtimeSettings = buildRuntimeSettingsForRun(scenario, currentRunDefaults)
-    const groupPayloads = buildGroupsForRunPayload(scenario, currentGroupOverrides)
+    const groupPayloads = buildGroupsForRunPayload(scenarioForRun(currentRunDefaults, currentGroupOverrides), currentGroupOverrides)
     const runBindingsPayload = runDataBindingsPayload(currentRunDataPools)
     const duration = stopAtEnabled ? '' : getEffectiveRunDuration(scenario, currentRunDefaults)
     return {
@@ -2190,7 +2220,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       // A whole-layer replacement: a field left undefined is absent from the request, which clears it for this run.
       ...(metricSlaDraft !== undefined ? { goal_config: { ...scenario.goal_config, metric_slas: normalizeMetricSlaConfig(metricSlaDraft.metric_slas), monitor_rules: metricSlaDraft.monitor_rules?.length ? metricSlaDraft.monitor_rules : undefined } } : {}),
     }
-  }, [activeApplication, activeProject?.id, calibrationOverride, dynatraceConnectionId, elkConnectionId, monitorBindings, metricSlaDraft, parsedStopAtISO, releaseId, runName, scenario, stopAtEnabled, traceContext, analysisPolicySelections])
+  }, [activeApplication, activeProject?.id, calibrationOverride, dynatraceConnectionId, elkConnectionId, monitorBindings, metricSlaDraft, parsedStopAtISO, releaseId, runName, scenario, scenarioForRun, stopAtEnabled, traceContext, analysisPolicySelections])
   const runCreatePayload = useMemo(
     () => buildCurrentRunCreatePayload(runDefaultOverrides, groupRunOverrides, runDataPools),
     [buildCurrentRunCreatePayload, groupRunOverrides, runDataPools, runDefaultOverrides],
@@ -2428,7 +2458,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     const currentGroupOverrides = groupRunOverridesRef.current
     const currentRunDataPools = runDataPoolsRef.current
     const currentRunCreatePayload = buildCurrentRunCreatePayload(currentRunDefaults, currentGroupOverrides, currentRunDataPools)
-    const currentEffectiveGroups = buildEffectiveScenarioGroups(scenario, currentGroupOverrides)
+    const currentEffectiveGroups = buildEffectiveScenarioGroups(scenarioForRun(currentRunDefaults, currentGroupOverrides), currentGroupOverrides)
     const currentRunSetupValidationError = timeslotValidationError || validateRunSetup(scenario, currentEffectiveGroups)
     if (!canManageTests) {
       setError('Current session cannot create, reserve, or start test runs for this project.')
@@ -3133,7 +3163,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const openGroupEditor = (group: ScenarioScriptGroup) => {
     if (!scenario) return
     const key = groupOverrideKey(group)
-    setGroupEditDraft(buildGroupEditDraft(group, scenario, runDefaultOverrides, groupRunOverrides[key]))
+    const runGroup = runScenario?.scripts.find(item => groupOverrideKey(item) === key) ?? group
+    setGroupEditDraft(buildGroupEditDraft(runGroup, scenario, runDefaultOverrides, groupRunOverrides[key]))
     setEditingGroupKey(key)
   }
 
@@ -3171,7 +3202,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     const stagedPeak = stagedGroupPeakVUsers(editingGroup)
     const vusers = stagedPeak ?? Number(groupEditDraft.vusers)
     if (groupEditEnvelopeError) return false
-    if (stagedPeak !== undefined) delete nextOverride.vusers
+    if (stagedPeak !== undefined || editingGroup.device_count) delete nextOverride.vusers
     else if (groupEditChanges.vusers) nextOverride.vusers = vusers
     const rampUp = groupEditDraft.ramp_up.trim()
     const rampDown = groupEditDraft.ramp_down.trim()
@@ -3359,7 +3390,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     groupRunOverridesRef.current = next
     setGroupRunOverrides(next)
     // The quick controls re-read the saved row, so they show what the full editor applied.
-    setGroupEditDraft(buildGroupEditDraft(editingGroup, scenario, runDefaultOverridesRef.current, nextOverride))
+    const appliedGroup = scenarioForRun(runDefaultOverridesRef.current, next)?.scripts.find(item => groupOverrideKey(item) === editingGroupKey) ?? editingGroup
+    setGroupEditDraft(buildGroupEditDraft(appliedGroup, scenario, runDefaultOverridesRef.current, nextOverride))
     setGroupSaveNotice('Saved script settings for this run only. Scenario defaults were not changed.')
     setGroupRuntimeEditorOpen(false)
   }
@@ -3884,7 +3916,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                     })
                   }}>
                     <option value="">Select scenario</option>
-                    {[...scenarios].sort((a, b) => scenarioIdentity(a).localeCompare(scenarioIdentity(b))).filter(item => item.id === scenarioId || scenarioSearchText(item).includes(scheduleQuery.toLowerCase())).map(item => <option key={item.id} value={item.id}>{scenarioIdentity(item)} · {item.duration} · {formatScenarioLoad(item)}</option>)}
+                    {[...scenarios].sort((a, b) => scenarioIdentity(a).localeCompare(scenarioIdentity(b))).filter(item => item.id === scenarioId || scenarioSearchText(item).includes(scheduleQuery.toLowerCase())).map(item => <option key={item.id} value={item.id}>{scenarioIdentity(item)} · {item.duration} · {formatScenarioLoad(storedLoad(item))}</option>)}
                   </select>
                 </div>
                 <div className="setting-row">
@@ -3957,7 +3989,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   <p>Source: {editingScheduleId ? 'saved schedule' : 'system scheduling defaults'}. These policies are submitted with this schedule.</p>
                   <dl><dt>Approval</dt><dd>{formatScheduleToken(scheduleDraft.approval_policy)}</dd><dt>Missed runs</dt><dd>{formatScheduleToken(scheduleDraft.missed_run_policy)}</dd></dl>
                   <p>To change defaults, review scheduling settings with your administrator.</p>
-                  {scenario && <p>Stored workload: <strong>{scenarioIdentity(scenario)}</strong> · {formatScenarioLoad(scenario)} · {scenario.duration} · {scenario.scripts.length} groups. Run-only overrides do not apply.</p>}
+                  {scenario && <p>Stored workload: <strong>{scenarioIdentity(scenario)}</strong> · {formatScenarioLoad(storedLoad(scenario))} · {scenario.duration} · {scenario.scripts.length} groups. Run-only overrides do not apply.</p>}
                 </section>
                 <details className="schedule-policy-details"><summary>Optional schedule windows and pauses</summary>
                 <ScheduleWindowListEditor
@@ -4265,7 +4297,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <div className="new-test-selected-header">
                 <div>
                   <h3 ref={selectedScenarioHeadingRef} tabIndex={-1}>{scenarioIdentity(scenario)} <span className={scenarioModeChipClass(scenario)}>{formatScenarioModeShort(scenario)}</span></h3>
-                  <p className="new-test-selected-meta">{formatScenarioWorkloadSummary(scenario)} · {scenario.termination_mode === 'iterations' ? 'All iterations' : scenario.duration || 'Duration not set'} · Results release: {release?.name || 'Select a release'}</p>
+                  <p className="new-test-selected-meta">{formatScenarioWorkloadSummary(storedLoad(scenario))} · {scenario.termination_mode === 'iterations' ? 'All iterations' : scenario.duration || 'Duration not set'} · Results release: {release?.name || 'Select a release'}</p>
                   <p className="new-test-selected-meta">{scenario.associated_releases?.length ? `Previously run in ${formatScenarioReleaseSummary(scenario)}` : 'Not run in a release yet'} · Most recent run: {formatDate(scenario.last_run_at)}</p>
                 </div>
                 <div className="new-test-selected-actions">
@@ -4317,7 +4349,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                             </td>
           <td>
                               <div className="new-test-workload-stack">
-                                <strong>{group.vusers} VUsers</strong>
+                                <strong>{groupLoadText(group)}</strong>
                                 <span>{group.ramp_up || 'No ramp up'} / {group.ramp_down || 'No ramp down'}</span>
                                 <span>{group.initialization === 'at_once' ? 'Init at once' : 'Init at runtime'}</span>
                               </div>
@@ -4415,7 +4447,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                                       </button>
                                       <span className={scenarioModeChipClass(item)}>{formatScenarioModeShort(item)}</span>
                                     </div>
-                                    <div className="new-test-scenario-card-meta">{formatScenarioWorkloadSummary(item)}</div>
+                                    <div className="new-test-scenario-card-meta">{formatScenarioWorkloadSummary(storedLoad(item))}</div>
                                   </td>
                                   <td>
                                     <div className="new-test-release-token-list">
@@ -4426,7 +4458,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                                     </div>
                                   </td>
                                   <td className="cell-muted">{formatDate(item.last_run_at)}</td>
-                                  <td>{scenarioPeakVUsers(item)?.toLocaleString() ?? <span className="cell-muted" title="Set at runtime by the traffic profile's TPS targets">Adaptive</span>}</td>
+                                  <td>{scenarioPeakVUsers(storedLoad(item))?.toLocaleString() ?? <span className="cell-muted" title="Set at runtime by the traffic profile's TPS targets">Adaptive</span>}</td>
                                   <td>{item.termination_mode === 'iterations' ? 'All iterations' : item.duration || 'Not set'}</td>
                                   <td>{item.scripts.length}</td>
                                   <td>
@@ -4906,37 +4938,41 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
               <p className="new-test-default-editor-note">Changes apply only to the run created from this page. The scenario default remains unchanged.</p>
               <div className="new-test-default-current">
                 <span>Scenario defaults</span>
-                <strong>{editingGroupStagePeak ?? editingGroup.vusers} VUsers · {editingGroup.ramp_up || 'No ramp up'} / {editingGroup.ramp_down || 'No ramp down'}</strong>
+                <strong>{groupLoadText({ ...editingGroup, vusers: editingGroupStagePeak ?? editingGroup.vusers })} · {editingGroup.ramp_up || 'No ramp up'} / {editingGroup.ramp_down || 'No ramp down'}</strong>
               </div>
               <div className="new-test-group-editor-sections">
                 <section>
                   <h4>Workload</h4>
                   <div className="new-test-default-editor-grid">
-                    <label className={changedFieldClass(groupEditChanges.vusers)}>
+                    {editingGroup.device_count ? <label>
+                      <span>VUsers</span>
+                      <input className="settings-input" type="text" value={deviceCountText(editingGroup.device_count)} readOnly />
+                      <small>The device list sets this group’s VUsers: one per device.</small>
+                    </label> : <label className={changedFieldClass(groupEditChanges.vusers)}>
                       <span>{editingGroupStagePeak === undefined ? 'VUsers' : 'Peak VUsers (stage-derived)'} <ChangedBadge changed={groupEditChanges.vusers} /></span>
                       <input
                         className="settings-input"
                         type="number"
                         min="1"
-                        max={maxVUsersForRole(editingGroup.role)}
+                        max={maxVUsersForRole(editingGroup.role, editingGroup.protocol)}
                         value={groupEditDraft.vusers}
                         disabled={editingGroupStagePeak !== undefined}
                         aria-invalid={Boolean(groupEditEnvelopeError)}
                         aria-describedby={groupEditEnvelopeError ? 'new-test-group-vusers-error' : undefined}
                         onChange={event => setGroupEditDraft(prev => ({ ...prev, vusers: event.target.value }))}
                       />
-                    </label>
+                    </label>}
                     {groupEditEnvelopeError && (
                       <p id="new-test-group-vusers-error" className="new-test-group-field-error" role="alert">{groupEditEnvelopeError}</p>
                     )}
-                    {editingGroupStagePeak !== undefined && (
+                    {editingGroupStagePeak !== undefined && !editingGroup.device_count && (
                       <p className="new-test-inline-note">This staged group is fixed at its peak stage target of {editingGroupStagePeak} VUsers. Edit the scenario stages to change it.</p>
                     )}
                     <label className={changedFieldClass(groupEditChanges.initialization)}>
                       <span>Initialization <ChangedBadge changed={groupEditChanges.initialization} /></span>
                       <select className="settings-input" value={groupEditDraft.initialization} onChange={event => setGroupEditDraft(prev => ({ ...prev, initialization: event.target.value as 'at_runtime' | 'at_once' }))}>
                         <option value="at_runtime">At runtime</option>
-                        <option value="at_once">At once</option>
+                        <option value="at_once" disabled={Boolean(editingGroup.device_count)}>At once{editingGroup.device_count ? ' (not with a device list)' : ''}</option>
                       </select>
                     </label>
                     <div className={changedFieldClass(groupEditChanges.ramp_up)}>

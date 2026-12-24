@@ -1290,24 +1290,31 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		test.remoteRunSupervisionToken = runSupervisionToken
 	}
 	clearDistributedRunSecretSnapshotsLocked(test)
-	if test.StopAt != nil && !test.StopAt.IsZero() {
-		if snap, stopErr := recomputeManagedTestDurationForStopAtLocked(test, atMicrosecond(time.Now().UTC())); stopErr != nil {
-			tr.mu.Unlock()
-			tr.failTestBeforeRunAndLog(test, stopErr.Error())
-			return
-		} else if snap.applied && test.Duration != snap.duration {
-			if saveErr := tr.saveManagedTestRecord(test); saveErr != nil {
-				restoreManagedTestDurationSnapshotLocked(test, snap)
-				tr.mu.Unlock()
-				tr.failTestBeforeRunAndLog(test, fmt.Sprintf("persist stop_at duration before provenance capture: %v", saveErr))
-				return
-			}
-		}
-	}
 	calibrationParent := test.executionCtx
 	tr.mu.Unlock()
 	if calibrationParent == nil {
 		calibrationParent = context.Background()
+	}
+
+	// The run's app files go to their device clouds before anything is
+	// staged: the generators get the reference, not the file.
+	uploadCtx, releaseUpload := tr.executionOperationContext(calibrationParent)
+	uploadErr := tr.uploadDeviceApps(uploadCtx, test)
+	releaseUpload()
+	if uploadErr != nil {
+		tr.failTestBeforeRunAndLog(test, "device app: "+uploadErr.Error())
+		return
+	}
+	devicesCtx, releaseDevices := tr.executionOperationContext(calibrationParent)
+	devicesErr := tr.checkRunDevices(devicesCtx, test)
+	releaseDevices()
+	if devicesErr != nil {
+		tr.failTestBeforeRunAndLog(test, devicesErr.Error())
+		return
+	}
+	if err := tr.settleStopAtDuration(test, "provenance capture"); err != nil {
+		tr.failTestBeforeRunAndLog(test, err.Error())
+		return
 	}
 
 	// Goal calibration probes each group from the controller before anything
@@ -1700,8 +1707,8 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		for _, shard := range peakGroupShards[group.Name] {
 			allocationUsers[i] += shard.VUsers
 		}
-		if group.stageDriven && engine.HasAllocatedParameters(group.script) {
-			failStartup("stage-driven rescaling cannot preserve unique parameter cursors or observer identities; use a fixed population with a planned ramp")
+		if group.stageDriven && (isDeviceGroup(group) || engine.HasAllocatedParameters(group.script)) {
+			failStartup("stage-driven rescaling cannot preserve a device list, unique parameter cursors or observer identities; use a fixed population with a planned ramp")
 			return
 		}
 	}
@@ -1843,7 +1850,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 			return
 		}
 
-		scriptContent, contentHash, dataFiles, err := generatorrpc.PrepareDistributedScript(group.script)
+		scriptContent, contentHash, dataFiles, err := generatorrpc.PrepareDistributedScript(group.shippedScript())
 		if err != nil {
 			failStartup(fmt.Sprintf("stage script %q: %v", group.ScriptName, err))
 			return
@@ -1936,6 +1943,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 				GroupName:                         group.Name,
 				ParameterPopulation:               uint32(allocationByGroup[group.Name].Population),
 				ParameterOffset:                   uint32(allocationByGroup[group.Name].Offset),
+				DeviceBaseOffset:                  deviceBaseOffset(group, allocationByGroup[group.Name]),
 				TargetDuration:                    test.Duration,
 				StartOffset:                       groupStartOffsetDuration(group),
 				ScriptID:                          stagedScriptID,
@@ -1958,6 +1966,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 					threshold, _ := effectiveTransactionResponseTimeSLAForTestGroup(test, group.Name)
 					return threshold
 				}(),
+				DeviceTransitionSLABuiltin: transactionSLADeviceTransitionBuiltinForTestGroup(test, group.Name),
 			},
 			group.ScriptName,
 			func() bool { return distributedRunStartable(tr, test) },
@@ -2094,6 +2103,14 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 	}
 	if err := tr.awaitPreparedStart(test); err != nil {
+		failStartup(err.Error())
+		return
+	}
+	if err := tr.recheckPreparedDevices(executionCtx, test); err != nil {
+		failStartup(err.Error())
+		return
+	}
+	if err := b.checkPreparedDeviceHubs(executionCtx, tr, test); err != nil {
 		failStartup(err.Error())
 		return
 	}
@@ -2271,7 +2288,7 @@ func distributedGroupStagedScriptID(groups []TestGroup, groupName, scriptID, con
 		if group.script == nil {
 			return "", fmt.Errorf("group %q has no compiled script", group.Name)
 		}
-		_, hash, _, err := generatorrpc.PrepareDistributedScript(group.script)
+		_, hash, _, err := generatorrpc.PrepareDistributedScript(group.shippedScript())
 		if err != nil {
 			return "", fmt.Errorf("prepare the compiled script of group %q: %w", group.Name, err)
 		}
@@ -2344,6 +2361,9 @@ func (b *distributedExecutionBackend) assignDistributedGroupTargets(ctx context.
 	// A script whose observers check their sessions makes each generator open
 	// them inside AssignWork, unless the stage is traffic-free.
 	sessionPreflight := parsed && !template.PrepareOnly && engine.HasBrowserSessionPreflight(&parsedScript)
+	// Likewise the generator asks a device group's Appium servers whether they
+	// answer.
+	deviceHubCheck := template.DeviceBaseOffset != nil && !template.PrepareOnly
 	runPlan := func(index int) {
 		plan := plans[index]
 		outcome := distributedTargetAssignmentOutcome{target: plan.target, results: make([]generatorrpc.AssignmentResult, len(plan.shards))}
@@ -2425,6 +2445,9 @@ func (b *distributedExecutionBackend) assignDistributedGroupTargets(ctx context.
 			}
 			if sessionPreflight {
 				assignmentTimeout = max(assignmentTimeout, b.timeout+engine.BrowserSessionPreflightTimeout)
+			}
+			if deviceHubCheck {
+				assignmentTimeout = max(assignmentTimeout, b.timeout+engine.DeviceHubPreflightTimeout)
 			}
 			rpcCtx, rpcCancel := context.WithTimeout(ctx, assignmentTimeout)
 			result, assignErr := plan.client.AssignWork(rpcCtx, assignment)
@@ -3062,6 +3085,9 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 	singleTarget := firstNonEmpty(groupTarget, remoteTarget)
 	singleTargetDone := len(shards) == 0 && singleTarget != "" && remoteTargetStateDone(test.remoteTargetStates[singleTarget])
 	tr.mu.RUnlock()
+	if isDeviceGroup(scaleGroup) && targetVUsers == 0 {
+		return b.endDeviceGroup(tr, test, groupName, singleTarget, shards, clientsByTarget, single, executionCtx, executionGeneration, runSupervisionToken)
+	}
 	if singleTargetDone && !hadShardsKey && len(rawShards) == 0 {
 		retired := false
 		tr.mu.Lock()

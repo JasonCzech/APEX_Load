@@ -179,6 +179,21 @@ const GRAFANA_HELP_BY_TAB: Record<GraphGroupTabId, WorkspaceHelpTopic> = {
     docsHref: MONITORING_RUN_DOCS,
     docsLabel: 'Open live run guide',
   },
+  device: {
+    id: 'grafana-device',
+    eyebrow: 'Graph Wall · Device',
+    title: 'Watch each observed device under the load',
+    summary:
+      'Follow the CPU and memory (PSS) of each device observer, one line per device, on the same time axis as the load.',
+    points: [
+      'A device line climbing with the VUser count shows the app itself working harder as the back end slows.',
+      'Each line is one device label: model, OS version and a short device tag. Device serials are never shown.',
+      'The tab appears once a device reports a CPU or memory sample and stays for the run, whatever time range is shown.',
+      'After the run, the report\u2019s Device area places every step under the load curves with its UI time, screenshot and video.',
+    ],
+    docsHref: MONITORING_RUN_DOCS,
+    docsLabel: 'Open live run guide',
+  },
   prometheus: {
     id: 'grafana-prometheus',
     eyebrow: 'Graph Wall · Prometheus',

@@ -79,7 +79,18 @@ interface Candidate extends RankedFinding {
   aliases: string[]
 }
 
-type GeneratedKind = 'sla-breach' | 'error-patterns' | 'throughput' | 'evidence' | 'config'
+type GeneratedKind = 'sla-breach' | 'error-patterns' | 'throughput' | 'evidence' | 'device' | 'config'
+
+// The titles of the server's findings about the devices of a run: its
+// deviceFindingTitles and deviceConditionsTitle (pkg/api/device_conditions.go).
+// A Go test keeps this list in step with them.
+const DEVICE_FINDING_TITLES: ReadonlySet<string> = new Set([
+  "Device step times may include the driver's idle wait",
+  'Device results are from a simulator',
+  'Device not confirmed to be a real one',
+  'Device was hot during the run',
+  'Device conditions limit the results',
+])
 
 // The server's generated findings (report.generated_findings) by kind, from
 // their titles: their ids are positional (F-01…), so the title says what each is.
@@ -89,6 +100,7 @@ function generatedKind(finding: ReportFinding): GeneratedKind {
   if (title === 'Recurring error pattern') return 'error-patterns'
   if (title.startsWith('Throughput ')) return 'throughput'
   if (title.startsWith('Evidence coverage')) return 'evidence'
+  if (DEVICE_FINDING_TITLES.has(title)) return 'device'
   return 'config'
 }
 
@@ -153,8 +165,8 @@ function throughputSentence(report: RunArchiveReport, generated?: ReportFinding)
  * rankFindings is the run's one findings list, each item once, in a fixed
  * order: the SLA breach (in the verdict's own words), metric SLAs, error
  * patterns, the server's major insights, stage throughput misses, the
- * time-anatomy headline, the other insights, evidence and telemetry, then
- * configuration conflicts. Evidence coverage is an item only
+ * time-anatomy headline, the other insights, evidence, telemetry and what the
+ * devices were, then configuration conflicts. Evidence coverage is an item only
  * when Confidence is low; the header's chip carries it otherwise. When an
  * analyst saved curated findings, each replaces the generated item it was
  * copied from (same id) and keeps that item's rank and link; the rest follow.
@@ -254,6 +266,14 @@ export function rankFindings(report: RunArchiveReport | null | undefined, annota
       id: 'telemetry', severity: 'minor', aliases: [],
       sentence: 'Telemetry stage health reported budget breaches during capture.',
       jump: { section: 'setup', focus: 'telemetry', label: 'Review telemetry health' },
+    })
+  }
+
+  for (const finding of ofKind('device')) {
+    candidates.push({
+      id: slug(finding.title), severity: finding.severity, aliases: finding.id ? [finding.id] : [],
+      sentence: finding.observed ? `${finding.title}: ${finding.observed}` : finding.title,
+      jump: { section: 'device', label: 'Review device results' },
     })
   }
 

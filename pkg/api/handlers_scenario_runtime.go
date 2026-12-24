@@ -918,6 +918,9 @@ func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScen
 			InitStrategy:    ref.Initialization,
 			RuntimeSettings: cloneRuntimeSettings(ref.RuntimeSettings),
 			Assignment:      cloneGeneratorAssignmentSettings(ref.Assignment),
+
+			storedVUserCount:    true,
+			stagesFromLoadShape: scenarioHasLoadShape(scenario.WorkloadShapeID, scenario.GoalConfig),
 		})
 	}
 	groups, err := normalizeCreateTestGroups(CreateTestRequest{Groups: entries})
@@ -940,6 +943,9 @@ func (tr *TestRunner) validateScenarioRuntimeMutationLocked(scenario *StoredScen
 		projectQuotas...,
 	)
 	if err != nil {
+		return err
+	}
+	if err := validateDeviceGroups(scenario.TrafficProfile, scenario.GoalConfig, scenario.ScenarioMode, testGroups); err != nil {
 		return err
 	}
 	if err := validateIterationEngineGroups(scenario.TerminationMode, engineGroups); err != nil {

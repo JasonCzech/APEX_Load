@@ -6,7 +6,7 @@ const sensitiveCredentialNames = new Set([
   'auth', 'authentication', 'authorization', 'basicauth',
   'clientsecret', 'connectionstring', 'cookie', 'credential', 'credentials', 'csrf',
   'csrftoken', 'deliverytag', 'dsn', 'idsecret', 'idtoken',
-  'jmssettlementtoken', 'locktoken', 'password', 'pass', 'passcode', 'passphrase', 'passwd',
+  'jmssettlementtoken', 'locktoken', 'password', 'pass', 'passcode', 'passcodekey', 'unlockkey', 'passphrase', 'passwd',
   'privatekey', 'proxyauthorization', 'pw', 'pwd', 'receipthandle',
   'refreshtoken', 'sas', 'saskey', 'sassignature', 'secret',
   'secretaccesskey', 'sharedaccesskey', 'sharedaccesssignature',

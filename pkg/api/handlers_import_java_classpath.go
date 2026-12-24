@@ -23,8 +23,8 @@ import (
 // fragile substring matching. Everything not wrapped in one of these is a
 // client-input error (400).
 var (
-	errClasspathUploadTooLarge = errors.New("uploaded jar exceeds the size limit")
-	errClasspathUploadInternal = errors.New("failed to store uploaded jar")
+	errClasspathUploadTooLarge = errors.New("uploaded file exceeds the size limit")
+	errClasspathUploadInternal = errors.New("failed to store uploaded file")
 )
 
 // jarLocalFileHeaderSignature is the ZIP local-file-header magic that begins
@@ -75,6 +75,29 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, "java classpath upload is not enabled")
 		return
 	}
+	upload, ok := s.receiveImportArchive(w, r, importArchiveKind{
+		noun: "jar", defaultName: "dependency.jar", contentType: "application/java-archive", maxBytes: javaClasspathUploadMaxBytes(),
+	})
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusCreated, upload)
+}
+
+// importArchiveKind is what tells one streamed archive upload from another.
+type importArchiveKind struct {
+	// noun names the file in error messages.
+	noun                     string
+	defaultName, contentType string
+	maxBytes                 int64
+	// checkName refuses a file by its name, before its bytes are read.
+	checkName func(fileName string) error
+}
+
+// receiveImportArchive streams one ZIP-based file (a Java library, a mobile
+// app) of a multipart request to the project-fenced import asset store. It
+// answers the request itself when it returns false.
+func (s *Server) receiveImportArchive(w http.ResponseWriter, r *http.Request, kind importArchiveKind) (javaClasspathAssetUploadResponse, bool) {
 	clearArchiveWriteDeadline(w)
 
 	// Resolve the project without consuming the streamed body: r.FormValue would
@@ -94,16 +117,15 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 	}
 	if projectID == "" {
 		writeError(w, http.StatusBadRequest, "project_id query parameter or leading multipart field is required")
-		return
+		return javaClasspathAssetUploadResponse{}, false
 	}
 
 	reader, err := r.MultipartReader()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid multipart upload: "+err.Error())
-		return
+		return javaClasspathAssetUploadResponse{}, false
 	}
 
-	maxBytes := javaClasspathUploadMaxBytes()
 	var (
 		entry       string
 		fileName    string
@@ -127,7 +149,7 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			cleanup()
 			writeError(w, http.StatusBadRequest, "invalid multipart upload: "+err.Error())
-			return
+			return javaClasspathAssetUploadResponse{}, false
 		}
 		switch part.FormName() {
 		case "entry":
@@ -136,7 +158,7 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 			if err != nil {
 				cleanup()
 				writeError(w, http.StatusBadRequest, "invalid entry field: "+err.Error())
-				return
+				return javaClasspathAssetUploadResponse{}, false
 			}
 			entry = strings.TrimSpace(string(value))
 		case "project_id":
@@ -148,40 +170,46 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 			if err != nil {
 				cleanup()
 				writeError(w, http.StatusBadRequest, "invalid project_id field: "+err.Error())
-				return
+				return javaClasspathAssetUploadResponse{}, false
 			}
 			formProject := strings.TrimSpace(string(value))
 			if formProject != "" && formProject != projectID {
 				cleanup()
 				writeError(w, http.StatusForbidden, "project_id form field does not match the authorized project_id")
-				return
+				return javaClasspathAssetUploadResponse{}, false
 			}
 		case "file":
 			if fileSeen {
 				_ = part.Close()
 				cleanup()
 				writeError(w, http.StatusBadRequest, "duplicate file part")
-				return
+				return javaClasspathAssetUploadResponse{}, false
 			}
 			fileSeen = true
-			fileName = sanitizeFilename(firstNonEmpty(part.FileName(), "dependency.jar"))
-			contentType = firstNonEmpty(strings.TrimSpace(part.Header.Get("Content-Type")), "application/java-archive")
-			digest, size, storedPath, err = streamJavaClasspathJar(part, s.importAssetDir, projectID, r.PathValue("id"), maxBytes)
+			fileName = sanitizeFilename(firstNonEmpty(part.FileName(), kind.defaultName))
+			contentType = firstNonEmpty(strings.TrimSpace(part.Header.Get("Content-Type")), kind.contentType)
+			err = nil
+			if kind.checkName != nil {
+				err = kind.checkName(fileName)
+			}
+			if err == nil {
+				digest, size, storedPath, err = streamImportArchive(part, s.importAssetDir, projectID, r.PathValue("id"), kind.noun, kind.maxBytes)
+			}
 			_ = part.Close()
 			if err != nil {
 				cleanup()
 				storedPath = ""
 				switch {
 				case errors.Is(err, errClasspathUploadTooLarge):
-					writeError(w, http.StatusRequestEntityTooLarge, "uploaded jar exceeds the size limit")
+					writeError(w, http.StatusRequestEntityTooLarge, "uploaded "+kind.noun+" exceeds the size limit")
 				case errors.Is(err, errClasspathUploadInternal):
 					// Internal I/O detail may include a server temp path; do not echo it.
-					writeError(w, http.StatusInternalServerError, "failed to store uploaded jar")
+					writeError(w, http.StatusInternalServerError, "failed to store uploaded "+kind.noun)
 				default:
 					// Client-input errors carry static, value-free messages.
 					writeError(w, http.StatusBadRequest, err.Error())
 				}
-				return
+				return javaClasspathAssetUploadResponse{}, false
 			}
 		default:
 			_ = part.Close()
@@ -191,16 +219,16 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 	if !fileSeen {
 		cleanup()
 		writeError(w, http.StatusBadRequest, "file field is required")
-		return
+		return javaClasspathAssetUploadResponse{}, false
 	}
 
 	if repErr := s.replicateJavaClasspathCapabilityFile(r.Context(), projectID, storedPath, ""); repErr != nil {
 		cleanup()
-		writeError(w, http.StatusInternalServerError, "failed to store uploaded jar")
-		return
+		writeError(w, http.StatusInternalServerError, "failed to store uploaded "+kind.noun)
+		return javaClasspathAssetUploadResponse{}, false
 	}
 	storageRef := (&url.URL{Scheme: "file", Path: storedPath}).String()
-	writeJSON(w, http.StatusCreated, javaClasspathAssetUploadResponse{
+	return javaClasspathAssetUploadResponse{
 		ImportID:    safeImportAssetSegment(firstNonEmpty(r.PathValue("id"), "import")),
 		Entry:       entry,
 		FileName:    fileName,
@@ -209,19 +237,19 @@ func (s *Server) handleUploadJavaClasspathJar(w http.ResponseWriter, r *http.Req
 		SHA256:      digest,
 		StorageRef:  storageRef,
 		UploadedAt:  time.Now().UTC(),
-	})
+	}, true
 }
 
-// streamJavaClasspathJar streams a JAR part to a temp file (bounded, hashed),
-// verifies the ZIP magic, then copies it into the content-addressed capability
-// store. It never buffers the whole JAR in memory. Returns the hex digest, the
+// streamImportArchive streams a JAR or app part to a temp file (bounded,
+// hashed), verifies the ZIP magic, then copies it into the content-addressed
+// capability store. It never buffers the whole file in memory. Returns the hex digest, the
 // byte size, and the stored path.
-func streamJavaClasspathJar(part io.Reader, root, projectID, importID string, maxBytes int64) (string, int64, string, error) {
+func streamImportArchive(part io.Reader, root, projectID, importID, noun string, maxBytes int64) (string, int64, string, error) {
 	if err := fileasset.RegisterProjectRoot(root); err != nil {
 		return "", 0, "", fmt.Errorf("%w: register store: %v", errClasspathUploadInternal, err)
 	}
 
-	tmp, err := os.CreateTemp("", "apexload-java-classpath-*.jar")
+	tmp, err := os.CreateTemp("", "apexload-import-archive-*")
 	if err != nil {
 		return "", 0, "", fmt.Errorf("%w: stage upload: %v", errClasspathUploadInternal, err)
 	}
@@ -243,9 +271,9 @@ func streamJavaClasspathJar(part io.Reader, root, projectID, importID string, ma
 		return "", 0, "", fmt.Errorf("%w: copy upload: %v", errClasspathUploadInternal, err)
 	}
 	if size == 0 {
-		return "", 0, "", fmt.Errorf("uploaded jar is empty")
+		return "", 0, "", fmt.Errorf("uploaded %s is empty", noun)
 	}
-	if err := verifyJarMagic(tmpPath); err != nil {
+	if err := verifyJarMagic(tmpPath, noun); err != nil {
 		return "", 0, "", err
 	}
 	digest := hex.EncodeToString(hasher.Sum(nil))
@@ -263,7 +291,7 @@ func streamJavaClasspathJar(part io.Reader, root, projectID, importID string, ma
 // verifyJarMagic returns a client-input error (unwrapped -> 400) when the bytes
 // are not a ZIP/JAR, and an internal error (500) only when the temp file cannot
 // be reopened.
-func verifyJarMagic(path string) error {
+func verifyJarMagic(path, noun string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("%w: inspect upload: %v", errClasspathUploadInternal, err)
@@ -271,11 +299,11 @@ func verifyJarMagic(path string) error {
 	defer f.Close()
 	header := make([]byte, len(jarLocalFileHeaderSignature))
 	if _, err := io.ReadFull(f, header); err != nil {
-		return fmt.Errorf("uploaded file is not a valid jar archive")
+		return fmt.Errorf("uploaded file is not a valid %s archive", noun)
 	}
 	for i := range jarLocalFileHeaderSignature {
 		if header[i] != jarLocalFileHeaderSignature[i] {
-			return fmt.Errorf("uploaded file is not a valid jar archive")
+			return fmt.Errorf("uploaded file is not a valid %s archive", noun)
 		}
 	}
 	return nil
