@@ -1,5 +1,6 @@
 import { apiFetch, request } from '../../hooks/apiClient'
 import type { MessagingSummary, TransactionResponseTimeSLAResult } from '../../types'
+import { appBuildText } from '../deviceAppText'
 import { formatMetricSlaValue, metricSlaComparatorText, metricSlaStatisticLabel } from '../metricSlaModel'
 
 export interface ComparisonPolicy {
@@ -20,7 +21,16 @@ export interface ResourceMapping {
 }
 export interface RunIdentity {
   id: string; name: string; release_id: string; release_name: string; scenario_id: string
+  /** The app build the run's devices measured (MP1.2); several builds are listed in app_version. */
+  app_version?: string; app_build?: string
   status: string; vusers: number; peak_vusers: number; completed_at?: string; pinned: boolean; archive_available: boolean
+  /** Why a run with a device observer has no device rows here (its run report could not be read). */
+  devices_unavailable?: string
+}
+/** " · app 4.2.0 (120)" after a run's name; nothing when no app build is known. */
+export function runAppSuffix(run: Pick<RunIdentity, 'app_version' | 'app_build'> | undefined): string {
+  const build = appBuildText(run?.app_version, run?.app_build)
+  return build ? ` · app ${build}` : ''
 }
 export interface MeasurementWindow { start_seconds: number; end_seconds: number }
 export interface LoadWindow extends MeasurementWindow { load: number; total_load: number; group: string; direction: string; mix: Record<string, number> }
@@ -29,17 +39,35 @@ export interface Measurement {
   mean_statistic?: 'evaluation_grid_mean'
   available_statistics?: string[]
   messaging?: MessagingSummary
+  /** Every attempt, timed or not: set when some were not timed, which samples and successes leave out. Throughput and error rate cover them all. */
+  attempts?: number
+  /** Samples whose time may include the mobile driver's wait for a still app. */
+  idle_wait_samples?: number
   samples: number; successes: number; errors: number; mean: number; min: number; max: number
   p50: number; p90: number; p95: number; p99: number; throughput: number; successful_throughput: number
   error_pct: number; coverage_pct: number; instances: number
   points?: { seconds: number; value: number; load: number }[]
   sla?: TransactionResponseTimeSLAResult[]
+  /** A device observer row's measures (snapshot `devices` rows only). */
+  device?: DeviceMeasurement
+}
+// One device and step of a run (no step: the device's whole run), from its run report's device experience (MP7.2).
+export interface DeviceMeasurement {
+  device: string; device_label?: string; group?: string; vuser_id?: number; step?: string; runs?: number; failed?: number
+  /** UI times (launch times on a launch step) behind the P90; a regression verdict needs 100 on each side. */
+  ui_samples?: number; idle_wait_samples?: number; launch?: boolean; ui_p90_ms?: number; launch_p90_ms?: number
+  /** The launches behind the P90, by the mode that happened. */
+  launch_cold?: number; launch_warm?: number
+  /** memory_label_shared: several device observer VUsers used the label, so the maximum is over all of them. */
+  memory_max_mb?: number; memory_label_shared?: boolean; crashes?: number; not_responding?: number; not_responding_unavailable?: string; unavailable?: string
 }
 export interface ComparisonCell { measurement?: Measurement; window?: LoadWindow; qualification: string[]; approximate: boolean; delta?: number; delta_pct?: number }
 export interface ComparisonRow {
   provider?: { name: 'prometheus'; backend_profile: string; query_id: string; definition_hash: string; statistic: string; evaluation_step_seconds: number; dimensions: Record<string, string>; entity_ids: Record<string, string>; display_labels?: Record<string, string> }
   id: string; name: string; group: string; protocol?: string; source: string; unit: string
   current?: Measurement; window?: LoadWindow; baselines: Record<string, ComparisonCell>
+  /** Device rows only: the device (its label, with group and VUser when a compared run shares it); `group` is then the device observer group. */
+  device?: string
 }
 export interface ComparisonRequest { regression_identities?: string[]; regression_metrics?: string[]; regression_protocols?: string[]; regression_groups?: string[]; minimum_load?: number; maximum_load?: number; baseline_ids: string[]; policy?: ComparisonPolicy; windows?: Record<string, MeasurementWindow>; population: 'transaction' | 'action' | 'unknown'; allow_other_scenarios: boolean }
 export interface TelemetryEvidence {
@@ -86,6 +114,8 @@ export interface ComparisonSnapshot {
  browser_documents?: BrowserDocumentComparison[]
  browser_soft_navigation?: 'unsupported'
  metric_slas?: MetricSlaComparison[]
+ /** Device observer rows: per device and step, plus one whole-run row per device. Not windowed; paired by device and step name. */
+ devices?: ComparisonRow[]
   verdict?: { status: 'passed' | 'regressed' | 'not_evaluated'; evaluated: number; unavailable: number; metrics: string[]; evidence: { row_id: string; baseline_id: string; metric: string; status: string; reason?: string }[] }
   id: string; project_id: string; current: RunIdentity; baselines: RunIdentity[]; created_at: string; rule_version: string
   request: ComparisonRequest; policy: ComparisonPolicy; transactions: ComparisonRow[]; resources: ComparisonRow[]
@@ -167,24 +197,76 @@ export function difference(current?: number, baseline?: number, unit?: string): 
 // verdictBlockers say why a comparison evaluated no acceptance metric: the
 // runs that did not complete, the setup that differs or could not be
 // verified, and the comparability caveats most rows carry (Go
-// evaluateBaselineRegression treats each of these as unavailable).
+// evaluateBaselineRegression treats each of these as unavailable). Transaction
+// rows and device step rows each count only when one of their metrics was
+// asked for, and a device row only where the verdict held it back; a baseline
+// no device step could be compared with is named too.
 export function verdictBlockers(snapshot: ComparisonSnapshot): string[] {
   const out: string[] = []
   const incomplete = [snapshot.current, ...snapshot.baselines].filter(run => run.status !== 'COMPLETE').map(run => run.name || run.id)
   if (incomplete.length) out.push(`Not completed: ${incomplete.join(', ')}. Only completed runs are evaluated.`)
   const setup = [...new Set(snapshot.setup.filter(diff => diff.status !== 'match').map(diff => diff.field))]
   if (setup.length) out.push(`Setup differs or could not be verified: ${setup.join(', ')}. See Setup differences.`)
-  const caveats = new Map<string, number>()
-  for (const row of snapshot.transactions) {
-    for (const cell of Object.values(row.baselines)) {
-      for (const reason of cell?.qualification || []) {
-        if (reason !== 'Fewer than 100 successful transaction samples') caveats.set(reason, (caveats.get(reason) || 0) + 1)
+  const requested = requestedMetricKinds(snapshot)
+  const caveats = (rows: ComparisonRow[], counted: (row: ComparisonRow, baselineId: string) => boolean = () => true) => {
+    const counts = new Map<string, number>()
+    for (const row of rows) {
+      for (const [baselineId, cell] of Object.entries(row.baselines)) {
+        if (!counted(row, baselineId)) continue
+        for (const reason of cell?.qualification || []) {
+          if (reason !== 'Fewer than 100 successful transaction samples') counts.set(reason, (counts.get(reason) || 0) + 1)
+        }
       }
     }
+    const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 3)
+    return top.map(([reason, count]) => `${reason} (${count.toLocaleString()} ${count === 1 ? 'row' : 'rows'})`).join('; ')
   }
-  const top = [...caveats].sort((a, b) => b[1] - a[1]).slice(0, 3)
-  if (top.length) out.push(`Comparability caveats: ${top.map(([reason, count]) => `${reason} (${count.toLocaleString()} ${count === 1 ? 'row' : 'rows'})`).join('; ')}.`)
+  const transactions = requested.transaction ? caveats(snapshot.transactions) : ''
+  if (transactions) out.push(`Comparability caveats: ${transactions}.`)
+  if (requested.device) {
+    // The evidence holds only the rows the metrics and the acceptance filters selected.
+    const held = heldDevicePairs(snapshot)
+    const devices = caveats(snapshot.devices ?? [], (row, baselineId) => held.has(devicePair(row.id, baselineId)))
+    if (devices) out.push(`Device steps: ${devices}.`)
+    const missing = heldDeviceEvidence(snapshot).filter(entry => !entry.row_id && entry.reason)
+    for (const text of new Set(missing.map(entry => {
+      const run = snapshot.baselines.find(item => item.id === entry.baseline_id)
+      return `${entry.metric.replace(/_/g, ' ')}${run ? ` against ${run.name || run.id}` : ''}: ${entry.reason}.`
+    }))) out.push(text)
+  }
   return out
+}
+
+/** Which rows the requested acceptance metrics judge; none requested means the transaction defaults. */
+function requestedMetricKinds(snapshot: ComparisonSnapshot): { transaction: boolean; device: boolean } {
+  const metrics = snapshot.request.regression_metrics?.length ? snapshot.request.regression_metrics : snapshot.verdict?.metrics ?? []
+  return { transaction: !metrics.length || metrics.some(metric => !isDeviceRegressionMetric(metric)), device: metrics.some(isDeviceRegressionMetric) }
+}
+
+/** The device checks that gave no verdict. */
+function heldDeviceEvidence(snapshot: ComparisonSnapshot) {
+  return (snapshot.verdict?.evidence ?? []).filter(entry => isDeviceRegressionMetric(entry.metric) && entry.status === 'not_evaluated')
+}
+
+const devicePair = (rowId: string, baselineId: string) => `${rowId}\n${baselineId}`
+
+/** The device rows and baselines those checks were about. */
+function heldDevicePairs(snapshot: ComparisonSnapshot): Set<string> {
+  return new Set(heldDeviceEvidence(snapshot).map(entry => devicePair(entry.row_id, entry.baseline_id)))
+}
+
+/** What to change when no acceptance metric could be evaluated, for the kinds of metric that were asked for. */
+export function verdictAdvice(snapshot: ComparisonSnapshot): string {
+  const requested = requestedMetricKinds(snapshot)
+  const out = ['Choose a baseline whose run completed with the same setup, or confirm the setup differences, then apply the comparison again.']
+  if (requested.transaction) out.push('Latency checks also need 100 successful samples with a response time (1,000 for P99) in both runs; throughput and error-rate checks need 100 attempts.')
+  if (requested.device) out.push('Device UI and launch P90 need the same device and step in both runs, with 100 UI times (launch times) of the step in each: a short device observer run has too few, so run it for longer or for more iterations.')
+  // The evidence names one reason per row (too few samples first), so the mix is read from the held rows themselves.
+  const held = heldDevicePairs(snapshot)
+  if ((snapshot.devices ?? []).some(row => Object.entries(row.baselines).some(([baselineId, cell]) => held.has(devicePair(row.id, baselineId)) && cell?.qualification?.some(reason => reason.startsWith('Launch times mix'))))) {
+    out.push('A launch step that mixes cold and warm launches needs at least 95% of them in one mode, the same one in both runs. Set the same params.mode in both: cold when the system often ends the app in the background, warm for an app the system keeps alive.')
+  }
+  return out.join(' ')
 }
 
 // metricUnit is the unit of a transaction comparison metric.
@@ -254,4 +336,43 @@ export function comparisonMagnitude(row: ComparisonRow, metric: Metric, resource
     if (baseline === undefined || !Number.isFinite(baseline) || (resource && cell.delta === undefined)) return 0
     return Math.abs(current - baseline) / (Math.abs(baseline) || 1)
   }))
+}
+
+/** The device regression metrics the comparison accepts (pkg/api baselineRegressionMetrics). */
+export const DEVICE_REGRESSION_METRICS = ['device_ui_p90', 'device_launch_p90'] as const
+
+function isDeviceRegressionMetric(metric: string): boolean {
+  return (DEVICE_REGRESSION_METRICS as readonly string[]).includes(metric)
+}
+
+/** The element id of a device row in the Devices table, which a device finding's "View evidence" scrolls to. */
+export function deviceRowElementId(rowId: string): string {
+  return `bc-device-row-${rowId.replace(/[^A-Za-z0-9_-]/g, '-')}`
+}
+
+/** Device rows grouped by device, whole-run row first, as the server sorts them. */
+export function deviceComparisonRows(snapshot: Pick<ComparisonSnapshot, 'devices'> | null | undefined): ComparisonRow[] {
+  return snapshot?.devices ?? []
+}
+
+/** A device row's headline figure: launch or UI P90 on a step row, memory and crashes (or why there are none) on the whole-run row. */
+export function deviceMeasurementText(measurement: Measurement | undefined, run?: RunIdentity): string {
+  const device = measurement?.device
+  if (!device) return run?.devices_unavailable ? 'Not available' : 'Not in this run'
+  if (!device.step) {
+    const parts: string[] = []
+    if (device.memory_max_mb !== undefined) parts.push(`memory max ${device.memory_max_mb.toFixed(1)} MiB${device.memory_label_shared ? ' (over every VUser on this device label)' : ''}`)
+    if (device.crashes !== undefined) parts.push(`${device.crashes} crash${device.crashes === 1 ? '' : 'es'}`)
+    if (device.not_responding !== undefined) parts.push(`${device.not_responding} not responding`)
+    else if (device.not_responding_unavailable) parts.push(`not responding ${device.not_responding_unavailable}`)
+    if (!parts.length) return device.unavailable || 'No figures'
+    if (device.crashes === undefined && device.unavailable) parts.push(`crashes not available: ${device.unavailable}`)
+    return parts.join(' · ')
+  }
+  const p90 = device.launch ? device.launch_p90_ms : device.ui_p90_ms
+  if (p90 === undefined) return device.unavailable || 'No UI time'
+  const cold = device.launch_cold ?? 0
+  const warm = device.launch_warm ?? 0
+  const modes = device.launch && cold + warm > 0 ? ` (${cold} cold, ${warm} warm)` : ''
+  return `${device.launch ? 'launch' : 'UI'} P90 ${Math.round(p90)} ms · ${device.ui_samples ?? 0} samples${modes}${device.idle_wait_samples ? ` · ${device.idle_wait_samples} may include the driver's idle wait` : ''}`
 }

@@ -413,6 +413,73 @@ describe('CreateTestModal', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('observer canaries must use between 1 and 5 VUsers')
   })
 
+  it('sends a device group with a count of 0, and refuses a load-role one at a target TPS', async () => {
+    const phones = { id: 'script-phones', name: 'Phones', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: { devices: [{ name: 'Pixel 8' }, { name: 'Pixel 7' }] } } } } as never
+    const http = { id: 'script-1', name: 'Checkout', protocol: 'http', created_at: '' } as never
+    const draft = (role: 'observer' | 'load', patch: Partial<ScenarioDraft> = {}): ScenarioDraft => ({
+      ...weightedScenarioDraft(),
+      assignment: { mode: 'auto' },
+      groups: [weightedScenarioDraft().groups[0], { ...weightedScenarioDraft().groups[0], name: 'Phones', scriptId: 'script-phones', role, vusers: 1 }],
+      ...patch,
+    })
+    await act(async () => root.render(<CreateTestModal scripts={[http, phones]} initialScenario={draft('observer')} onClose={vi.fn()} onCreated={vi.fn()} />))
+    expect(Array.from(container.querySelectorAll('input')).some(input => input.value === '2 devices, 2 VUsers')).toBe(true)
+    await click('Create queued run')
+    expect(apiMock.createTest.mock.calls[0][0].groups.map((group: { vusers: number }) => group.vusers)).toEqual([10, 0])
+
+    apiMock.createTest.mockClear()
+    await act(async () => root.render(<CreateTestModal key="goal" scripts={[http, phones]} initialScenario={draft('load', { scenarioMode: 'goal_oriented', goalConfig: { target_average_tps: 20 } })} onClose={vi.fn()} onCreated={vi.fn()} />))
+    await act(async () => {
+      container.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.createTest).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Phones: a target TPS')
+  })
+
+  it.each(['script', 'role'] as const)('gives a load group its VUsers back after a device list, by %s', async way => {
+    const phones = { id: 'script-phones', name: 'Phones', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: { devices: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] } } } } as never
+    const plain = { id: 'script-plain', name: 'Plain phone', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: {} } } } as never
+    const http = { id: 'script-1', name: 'Checkout', protocol: 'http', created_at: '' } as never
+    const draft: ScenarioDraft = { ...weightedScenarioDraft(), assignment: { mode: 'auto' }, groups: [{ ...weightedScenarioDraft().groups[0], vusers: 10 }] }
+    await act(async () => root.render(<CreateTestModal scripts={[http, phones, plain]} initialScenario={draft} onClose={vi.fn()} onCreated={vi.fn()} />))
+    const pick = (option: string, value: string) => act(async () => {
+      const select = Array.from(container.querySelectorAll<HTMLSelectElement>('.group-row select')).find(item => Array.from(item.options).some(entry => entry.value === option))!
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await pick('script-phones', 'script-phones')
+    expect(Array.from(container.querySelectorAll('input')).some(input => input.value === '3 devices, 3 VUsers')).toBe(true)
+    if (way === 'role') {
+      await pick('observer', 'load')
+      await pick('script-plain', 'script-plain')
+    } else {
+      await pick('script-1', 'script-1')
+    }
+    expect(container.querySelector<HTMLInputElement>('.group-row input[type="number"]')?.value).toBe('10')
+  })
+
+  it.each([
+    ['traffic profile', 'iPad Search: a traffic profile cannot drive a group with a device list'],
+    ['capacity sweep', 'iPad Search: a capacity sweep cannot change the VUsers of a group with a device list'],
+  ])('finds a %s set for the name an unnamed device group runs under', async (kind, problem) => {
+    const phones = { id: 'script-phones', name: 'iPad Search', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: { devices: [{ name: 'A' }] } } } } as never
+    const draft: ScenarioDraft = {
+      ...weightedScenarioDraft(), assignment: { mode: 'auto' },
+      groups: [{ ...weightedScenarioDraft().groups[0], name: '', scriptId: 'script-phones', role: 'observer' }],
+      ...(kind === 'capacity sweep' ? { goalConfig: { workload_shape_config: { capacity_sweep: { group: 'iPad Search', levels: [2, 4], measure_duration: '1m' } } } } : {
+        trafficProfile: { version: 1, runtime_target: 'vusers', mappings: [{ series_key: 'a', group_name: 'iPad Search', peak_target: 2, points: [{ offset_ms: 0, target: 2 }] }] } as never,
+      }),
+    }
+    await act(async () => root.render(<CreateTestModal scripts={[phones]} initialScenario={draft} onClose={vi.fn()} onCreated={vi.fn()} />))
+    await act(async () => {
+      container.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    expect(apiMock.createTest).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(problem)
+  })
+
   it('blocks aggregate staged demand above the backend one-million VUser limit', async () => {
     const initialScenario: ScenarioDraft = {
       ...weightedScenarioDraft(),

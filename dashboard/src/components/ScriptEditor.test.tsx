@@ -6,12 +6,12 @@ import { LIVE_TABLE_SPEC } from './catalogActionFormFixture'
 import type { ScriptSaveOptions, StoredScript } from '../types/storedContent'
 // @vitest-environment jsdom
 
-import { act, Suspense, useState, type ComponentProps, type ReactNode } from 'react'
+import { act, StrictMode, Suspense, useState, type ComponentProps, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
+import type { AppiumAppConfig, ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import type { ScriptDebugConcurrencySummary } from '../types/replay'
 import { parseInlineData } from './inlineDataCodec'
 import { ApiError } from '../hooks/apiClient'
@@ -31314,5 +31314,208 @@ describe('ScriptEditor', () => {
     await act(async () => { overviewBtn.click() })
     expect(overviewBtn.getAttribute('aria-pressed')).toBe('true')
     expect(container.querySelector('.editor-utility-sidebar [data-testid="contextual-help-focused-item"]')).toBeNull()
+  })
+
+  describe('app file upload of a device script', () => {
+    const deviceScript: ScriptDefinition = {
+      ...initialScript, id: 'script-1', name: 'Shop app', protocol: 'appium', project_id: 'project-1',
+      config: { base_url: '', appium: { provider: { name: 'browserstack' }, app: { ref: 'bs://old', version: '4.1.0', build: '7' } } },
+      actions: [{ name: 'Launch', type: 'appium_launch_app', target: 'com.example.shop' }],
+    }
+    const stored = { file_name: 'shop.apk', storage_ref: 'file:///assets/shop.apk', sha256: 'ab', size_bytes: 1 }
+    let answer: (response: Response) => void
+    const onSave = vi.fn()
+    const onClose = vi.fn()
+
+    beforeEach(() => {
+      vi.stubGlobal('fetch', vi.fn((url: string) => String(url).includes('/device-app/upload')
+        ? new Promise<Response>(resolve => { answer = resolve })
+        : Promise.reject(new Error(`unexpected request ${url}`))))
+    })
+    afterEach(() => { vi.unstubAllGlobals() })
+
+    const open = async (script = deviceScript, scriptId = 'script-1') => {
+      await act(async () => {
+        root.render(<NavigationGuardProvider><ScriptEditor scriptId={scriptId} initialScript={script} initialFocusedSection="runtime" projectId="project-1" onSave={onSave} onClose={onClose} /></NavigationGuardProvider>)
+      })
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+    }
+    const picker = () => container.querySelector<HTMLInputElement>('[data-catalog-path="config.appium.app.file.file_name"] input[type="file"]')
+    const startUpload = async () => {
+      if (!picker()) {
+        await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('.section-toggle')).find(toggle => toggle.textContent?.includes('Appium device'))?.click() })
+      }
+      Object.defineProperty(picker()!, 'files', { configurable: true, value: [new File(['x'], 'shop.apk')] })
+      await act(async () => { picker()!.dispatchEvent(new Event('change', { bubbles: true })) })
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/device-app/upload?project_id=project-1'), expect.anything()))
+    }
+    const endUpload = async () => {
+      await act(async () => { answer(new Response(JSON.stringify(stored), { status: 201, headers: { 'Content-Type': 'application/json' } })) })
+      await flushReact()
+    }
+    const editSource = async (change: (script: ScriptDefinition) => ScriptDefinition) => {
+      await act(async () => { findCenterTab(container, 'DSL')!.click() })
+      await act(async () => { findButtonByText(container, 'Full Script JSON')?.click() })
+      await act(async () => { findButtonByText(container, 'Edit JSON')?.click() })
+      const area = container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!
+      await act(async () => { changeTextareaValue(area, JSON.stringify({ script: change(deviceScript) }, null, 2)) })
+    }
+    const save = async () => {
+      await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('Save Script'))!.click() })
+      await flushReact()
+    }
+    const savedAppium = () => (apiMock.updateScript.mock.calls[apiMock.updateScript.mock.calls.length - 1][1] as ScriptDefinition).config.appium
+
+    it('adds the file to the script as it is when the upload ends, as one edit', async () => {
+      await open()
+      await startUpload()
+      // The settings are on an inactive tab, which does not render, while
+      // the Source changes what they show.
+      await editSource(script => ({ ...script, config: { ...script.config, appium: { ...script.config.appium, session_timeout_ms: 90000, app: { ...script.config.appium!.app, id: 'com.example.shop' } } } }))
+      await act(async () => { findButtonByText(container, 'Apply changes')!.click() })
+      await flushReact()
+      await endUpload()
+      await save()
+      expect(savedAppium()).toEqual({ provider: { name: 'browserstack' }, session_timeout_ms: 90000, app: { id: 'com.example.shop', file: stored } })
+
+      await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Undo document change"]')!.click() })
+      await save()
+      expect(savedAppium()).toEqual({ provider: { name: 'browserstack' }, session_timeout_ms: 90000, app: { id: 'com.example.shop', ref: 'bs://old', version: '4.1.0', build: '7' } })
+    })
+
+    it('says so when unapplied Source edits keep the file out', async () => {
+      await open()
+      await startUpload()
+      await editSource(script => ({ ...script, name: 'Renamed' }))
+      await endUpload()
+      expect(container.textContent).toContain('shop.apk was uploaded but not added to the script. Apply or reset your Source changes, then choose the file again.')
+      expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value).toContain('Renamed')
+      expect(container.querySelector<HTMLTextAreaElement>('.script-code-pane textarea')!.value).not.toContain('assets/shop.apk')
+    })
+
+    it('keeps the file out of another script and says so', async () => {
+      await open()
+      await startUpload()
+      await open({ ...deviceScript, id: 'script-2', name: 'Other app' }, 'script-2')
+      expect(container.textContent).not.toContain('Uploading shop.apk')
+      await endUpload()
+      expect(container.textContent).toContain('shop.apk was uploaded after its script was closed, so that script does not have it.')
+      await act(async () => { changeInputValue(container.querySelector<HTMLInputElement>('.side-panel-script-name input[placeholder="My_Test_Script"]')!, 'Other app 2') })
+      await save()
+      expect(savedAppium()?.app).toEqual(deviceScript.config.appium!.app)
+    })
+
+    it.each(['when the saved script is open', 'before it is open', 'with edits made during the save'])('adds the file to a new script saved during the upload, %s', async when => {
+      const draft: ScriptDefinition = { ...deviceScript, id: undefined, project_id: undefined }
+      const saved = savedAuthoringFixture({ ...draft, id: 'created-script' }, 'created-script')
+      let complete!: (stored: typeof saved) => void
+      apiMock.createScript.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+      let openSaved = () => {}
+      function Surface() {
+        const [ack, setAck] = useState<{ saved: StoredScript; options?: ScriptSaveOptions } | null>(null)
+        const pair = ack ? { projection: ack.saved.authoring_projection!, etag: `"script-authoring-v1:${ack.saved.content_revision}"` } : null
+        return <NavigationGuardProvider><Suspense fallback={<div>Loading editor</div>}><ScriptsAuthoringSurface subView={ack ? 'edit' : 'create'}
+          draftScript={draft} draftInitiallyDirty={true} draftEditorFocus={{ targetSection: 'runtime' }} draftReturnTarget={null} authoringNotice={null}
+          editingId={ack?.saved.id || null} editingScript={pair?.projection.script || null} editingAuthoring={pair}
+          editingRetainedDraft={ack?.options?.retainedDraft} projectId="project-1"
+          onSaved={(stored, options) => { onSave(stored, options); openSaved = () => setAck({ saved: stored, options }); if (when !== 'before it is open') openSaved() }}
+          onOpenLibrary={vi.fn()} onOpenCreateOptions={vi.fn()} onImported={vi.fn()} onEditDraft={vi.fn()} onReturnToDraftSource={vi.fn()} /></Suspense></NavigationGuardProvider>
+      }
+      await act(async () => { root.render(<StrictMode><Surface /></StrictMode>) })
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+      await startUpload()
+      await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.click() })
+      if (when === 'with edits made during the save') {
+        await act(async () => { changeInputValue(container.querySelector<HTMLInputElement>('.side-panel-script-name input')!, 'Shop app 2') })
+      }
+      await act(async () => { complete(saved) })
+      await flushReact()
+      expect(onSave).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ keepAuthoringOpen: true }))
+      if (when === 'before it is open') {
+        await endUpload()
+        await act(async () => { openSaved() })
+        await flushReact()
+      } else {
+        await endUpload()
+      }
+      await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Save script"]')!.click() })
+      await flushReact()
+      expect(savedAppium()).toEqual({ provider: { name: 'browserstack' }, app: { file: stored } })
+      expect(apiMock.createScript).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['before', 'after'])('drops the upload of a new script left with a save, when it ends %s the script is opened again', async when => {
+      const draft: ScriptDefinition = { ...deviceScript, id: undefined, project_id: undefined }
+      const saved = savedAuthoringFixture({ ...draft, id: 'left-script' }, 'left-script')
+      apiMock.createScript.mockResolvedValueOnce(saved)
+      let show!: (view: 'new' | 'saved' | 'library') => void
+      function Page() {
+        const [view, setView] = useState<'new' | 'saved' | 'library'>('new')
+        show = setView
+        return <NavigationGuardProvider>{view !== 'library' && <ScriptEditor key={view} scriptId={view === 'saved' ? 'left-script' : undefined}
+          initialScript={view === 'saved' ? saved.authoring_projection!.script : draft} initiallyDirty={view === 'new'} initialFocusedSection="runtime" projectId="project-1"
+          onSave={() => setView('saved')} onClose={() => setView('library')} />}</NavigationGuardProvider>
+      }
+      await act(async () => { root.render(<Page />) })
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flushReact()
+      await startUpload()
+      await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Close script editor"]')!.click() })
+      expect(container.textContent).toContain('if you leave now, the script does not get it.')
+      // The page leaves before it renders the saved script's editor.
+      await act(async () => { findButtonByText(container, 'Save changes')!.click() })
+      await flushReact()
+      expect(apiMock.createScript).toHaveBeenCalledTimes(1)
+      expect(container.querySelector('.side-panel-script-name')).toBeNull()
+
+      if (when === 'before') await endUpload()
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+      await act(async () => { show('saved') })
+      await flushReact()
+      expect(container.textContent).not.toContain('Uploading shop.apk')
+      if (when === 'after') await endUpload()
+      await act(async () => { changeInputValue(container.querySelector<HTMLInputElement>('.side-panel-script-name input[placeholder="My_Test_Script"]')!, 'Shop app 2') })
+      await save()
+      expect(savedAppium()?.app).toEqual(deviceScript.config.appium!.app)
+    })
+
+    it('keeps a version typed during the upload only for the app it was typed for', async () => {
+      const app = (change: Partial<AppiumAppConfig>) => editSource(script => ({ ...script, config: { ...script.config, appium: { ...script.config.appium, app: { ...script.config.appium!.app, ...change } } } }))
+      await open()
+      await startUpload()
+      await app({ version: '4.2.0', build: '8' })
+      await act(async () => { findButtonByText(container, 'Apply changes')!.click() })
+      await endUpload()
+      await save()
+      expect(savedAppium()?.app).toEqual({ file: stored, version: '4.2.0', build: '8' })
+    })
+
+    it('drops a version typed for another reference during the upload', async () => {
+      await open()
+      await startUpload()
+      await editSource(script => ({ ...script, config: { ...script.config, appium: { ...script.config.appium, app: { ref: 'bs://other', version: '5.0.0', build: '9' } } } }))
+      await act(async () => { findButtonByText(container, 'Apply changes')!.click() })
+      await endUpload()
+      await save()
+      expect(savedAppium()?.app).toEqual({ file: stored })
+    })
+
+    it('asks before the editor closes, and a save keeps it open', async () => {
+      await open()
+      await startUpload()
+      await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Close script editor"]')!.click() })
+      expect(onClose).not.toHaveBeenCalled()
+      expect(container.textContent).toContain('Edit script has no unsaved changes. shop.apk is still being uploaded: if you leave now, the script does not get it.')
+      await act(async () => { findButtonByText(container, 'Keep editing')!.click() })
+
+      await act(async () => { changeInputValue(container.querySelector<HTMLInputElement>('.side-panel-script-name input[placeholder="My_Test_Script"]')!, 'Shop app 2') })
+      await save()
+      expect(onSave).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ keepAuthoringOpen: true }))
+      await endUpload()
+      await save()
+      expect(savedAppium()?.app).toEqual({ file: stored })
+    })
   })
 })

@@ -266,19 +266,7 @@ func eventPopulation(population string, businessTransaction bool, dependencyType
 }
 
 func (a *archivePopulationAccumulator) add(tx TransactionEvent) {
-	a.stats.Transactions++
-	if !tx.Success {
-		a.stats.Errors++
-	}
-	a.total += tx.DurationMs
-	a.digest.Add(tx.DurationMs)
-	if a.stats.Transactions == 1 || tx.DurationMs < a.stats.MinResponseMs {
-		a.stats.MinResponseMs = tx.DurationMs
-	}
-	if tx.DurationMs > a.stats.MaxResponseMs {
-		a.stats.MaxResponseMs = tx.DurationMs
-	}
-
+	a.stats.observe(tx, &a.total, &a.digest)
 }
 
 // merge adds another accumulator's events, as if each had been added here.
@@ -286,14 +274,16 @@ func (a *archivePopulationAccumulator) merge(other *archivePopulationAccumulator
 	if other == nil || other.stats.Transactions == 0 {
 		return
 	}
-	if a.stats.Transactions == 0 || other.stats.MinResponseMs < a.stats.MinResponseMs {
+	if other.stats.timed() > 0 && (a.stats.timed() == 0 || other.stats.MinResponseMs < a.stats.MinResponseMs) {
 		a.stats.MinResponseMs = other.stats.MinResponseMs
-	}
-	if other.stats.MaxResponseMs > a.stats.MaxResponseMs {
-		a.stats.MaxResponseMs = other.stats.MaxResponseMs
 	}
 	a.stats.Transactions += other.stats.Transactions
 	a.stats.Errors += other.stats.Errors
+	a.stats.NotTimed += other.stats.NotTimed
+	a.stats.NotTimedErrors += other.stats.NotTimedErrors
+	if other.stats.MaxResponseMs > a.stats.MaxResponseMs {
+		a.stats.MaxResponseMs = other.stats.MaxResponseMs
+	}
 	a.total += other.total
 	a.digest.merge(&other.digest)
 }
@@ -307,8 +297,12 @@ func (a *archivePopulationAccumulator) finish(window time.Duration) ArchiveMetri
 	if a.stats.Transactions == 0 {
 		return result
 	}
-	result.AvgResponseMs = a.total / float64(a.stats.Transactions)
 	result.ErrorPct = 100 * float64(a.stats.Errors) / float64(a.stats.Transactions)
+	if a.stats.timed() == 0 {
+		result.PercentileQuality = archivePercentileQualityUnavailable
+		return result
+	}
+	result.AvgResponseMs = a.total / float64(a.stats.timed())
 	result.P50Ms, result.P90Ms = a.digest.Quantile(.5), a.digest.Quantile(.9)
 	result.P95Ms, result.P99Ms = a.digest.Quantile(.95), a.digest.Quantile(.99)
 	result.PercentileQuality = a.digest.PercentileQuality()

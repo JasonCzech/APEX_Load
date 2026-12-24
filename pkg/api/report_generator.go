@@ -108,6 +108,8 @@ func reportTokenLabel(value string) string {
 var profileHTMLFuncMap = template.FuncMap{
 	"liveTableObservations":    boundedLiveTableObservations,
 	"tokenLabel":               reportTokenLabel,
+	"responseTimeSLAStatus":    responseTimeSLAStatusText,
+	"transactionRuleStatus":    transactionRuleStatusText,
 	"legacyBrowserSummaryNote": func() string { return legacyBrowserSummaryNote },
 	"reportRunName":            reportRunName,
 	"identityName":             identityName,
@@ -207,6 +209,15 @@ var profileHTMLFuncMap = template.FuncMap{
 	// unit: one decimal below 100 ms, whole and grouped from there.
 	"msValue": func(value float64) string {
 		return strings.TrimSuffix(formatReportMs(value), " ms")
+	},
+	// notTimed marks a row that has no response time; f0Time and msTime are
+	// f0 and msValue for a response time of the row.
+	"notTimed": func(of responseTimed) bool { return of.noResponseTime() },
+	"f0Time": func(of responseTimed, value float64) string {
+		return reportResponseTime(of, value, func(value float64) string { return groupThousands(fmt.Sprintf("%.0f", value)) })
+	},
+	"msTime": func(of responseTimed, value float64) string {
+		return strings.TrimSuffix(reportResponseTime(of, value, formatReportMs), " ms")
 	},
 	"join": func(values []string) string {
 		return strings.Join(values, ", ")

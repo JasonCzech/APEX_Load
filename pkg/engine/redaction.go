@@ -382,6 +382,127 @@ func (c *RedactionConfig) publicationUnavailable() bool {
 	return false
 }
 
+// ContainsPlatformSecretValue reports whether value holds a
+// platform-managed runtime secret: a secret-store value or one a protocol
+// minted at runtime, never a script-sourced value (an imported literal, a
+// credential the script authored). A config whose runtime publication is
+// unavailable cannot tell, so it answers true (fail closed). The device
+// observer tests every value it sends to a device screen with it.
+func (c *RedactionConfig) ContainsPlatformSecretValue(value string) bool {
+	return c.containsPlatformSecretValue(value, nil)
+}
+
+// deviceSecretVariantCache keeps each secret's encoded spellings the device
+// probe matches, so a probe does not derive them again for every value it
+// tests. A virtual user owns one; it is dropped with the virtual user. It
+// holds at most maxDeviceSecretVariantCacheBytes of secrets and spellings;
+// a secret larger than maxDeviceSecretVariantCachedSecretBytes is never
+// cached (its spellings are derived on each probe).
+type deviceSecretVariantCache struct {
+	mu       sync.Mutex
+	variants map[string][]string
+	bytes    int
+}
+
+const (
+	maxDeviceSecretVariantCacheBytes        = 8 << 20
+	maxDeviceSecretVariantCachedSecretBytes = 64 << 10
+)
+
+func newDeviceSecretVariantCache() *deviceSecretVariantCache {
+	return &deviceSecretVariantCache{variants: map[string][]string{}}
+}
+
+// deviceProbeVariants are the encoded spellings of secret the device probe
+// matches: those the redactor derives, each at least
+// minDerivedRuntimeSecretBytes long (a shorter encoded fragment is too
+// likely to occur in an unrelated value). The secret itself is matched at
+// any length, as the redactor does.
+func deviceProbeVariants(secret string, cache *deviceSecretVariantCache) []string {
+	if len(secret) > maxDeviceSecretVariantCachedSecretBytes {
+		cache = nil
+	}
+	if cache != nil {
+		cache.mu.Lock()
+		cached, ok := cache.variants[secret]
+		cache.mu.Unlock()
+		if ok {
+			return cached
+		}
+	}
+	var variants []string
+	for _, variant := range runtimeSecretRedactionVariants(secret) {
+		if variant != secret && len(variant) >= minDerivedRuntimeSecretBytes {
+			variants = append(variants, variant)
+		}
+	}
+	if cache != nil {
+		size := len(secret)
+		for _, variant := range variants {
+			size += len(variant)
+		}
+		cache.mu.Lock()
+		if _, ok := cache.variants[secret]; !ok && cache.bytes+size <= maxDeviceSecretVariantCacheBytes {
+			cache.variants[secret] = variants
+			cache.bytes += size
+		}
+		cache.mu.Unlock()
+	}
+	return variants
+}
+
+func (c *RedactionConfig) containsPlatformSecretValue(value string, cache *deviceSecretVariantCache) bool {
+	if value == "" || c == nil {
+		return false
+	}
+	if c.publicationUnavailable() {
+		return true
+	}
+	// A value reaches the device in the spellings the redactor knows too:
+	// URL-escaped in a deep link, base64 in a clipboard, and so on.
+	holds := func(secret string) bool {
+		if secret == "" {
+			return false
+		}
+		if strings.Contains(value, secret) {
+			return true
+		}
+		for _, variant := range deviceProbeVariants(secret, cache) {
+			if strings.Contains(value, variant) {
+				return true
+			}
+		}
+		return false
+	}
+	if dyn := c.dynamicOverlay(); dyn != nil {
+		for secret := range dyn.runtimeSecretValues {
+			if holds(secret) {
+				return true
+			}
+		}
+	}
+	for depth := 0; c != nil && depth < maxRuntimeSecretRedactionLayers; depth++ {
+		for secret := range c.runtimeSecretValues {
+			if _, scriptSourced := c.runtimeScriptSourcedValues[secret]; scriptSourced {
+				continue
+			}
+			if holds(secret) {
+				return true
+			}
+		}
+		c = c.runtimeParent
+	}
+	return false
+}
+
+// devicePixelsSafe reports an Appium result whose protocol vouches that no
+// secret-store value reached its device's screen (protocol.Result
+// DevicePixelsSafe). Only the Appium protocol tracks what it sends to a
+// screen, so the mark counts for its results alone.
+func devicePixelsSafe(result *protocol.Result) bool {
+	return result != nil && result.DevicePixelsSafe && strings.EqualFold(strings.TrimSpace(result.DependencyType), "appium")
+}
+
 func (c *RedactionConfig) HasRuntimeSecretMaterial() bool {
 	if c.publicationUnavailable() {
 		return true
@@ -1262,10 +1383,12 @@ func scrubSensitiveResultWithOptions(result *protocol.Result, config *RedactionC
 	result.DOMSummary = scrubSensitiveDOMSummary(result.DOMSummary, config)
 	result.Extractions = scrubSensitiveExtractions(result.Extractions, config)
 	result.ProtocolEvidence = scrubSensitiveProtocolEvidence(result.ProtocolEvidence, config)
-	if config.HasRuntimeSecretMaterial() {
+	if config.HasRuntimeSecretMaterial() && !devicePixelsSafe(result) {
 		// Screenshots are opaque pixels/base64. Exact text replacement cannot
 		// prove the rendered secret is gone, so governed runtime material makes
-		// screenshot retention fail closed.
+		// screenshot retention fail closed. A device observer's result is the
+		// exception when its protocol vouches no secret-store value reached
+		// the screen (a hub URL credential never does).
 		result.ScreenshotBase64 = ""
 		result.ScreenshotOmitted = false
 	}
@@ -1323,7 +1446,7 @@ func scrubSensitiveResultWithOptions(result *protocol.Result, config *RedactionC
 	result.Snapshot.ConsoleEntries = scrubSensitiveConsoleEntries(result.Snapshot.ConsoleEntries, config)
 	result.Snapshot.NetworkEntries = scrubSensitiveNetworkEntries(result.Snapshot.NetworkEntries, config)
 	result.Snapshot.DOMSummary = scrubSensitiveDOMSummary(result.Snapshot.DOMSummary, config)
-	if config.HasRuntimeSecretMaterial() {
+	if config.HasRuntimeSecretMaterial() && !devicePixelsSafe(result) {
 		result.Snapshot.ScreenshotBase64 = ""
 		result.Snapshot.ScreenshotOmitted = false
 	}

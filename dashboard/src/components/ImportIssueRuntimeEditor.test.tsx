@@ -38,6 +38,22 @@ it('edits runtime differences in place with a selection-sensitive preview before
  } finally { await act(async () => root.unmount()); mock.request.mockReset() }
 })
 
+it('previews a device list change without a udid or its mask', async () => {
+ const row = { status: 'partial', parity_id: 'devices', fields: ['config.appium.devices'] }
+ const script = { name: 'Draft', version: '1', protocol: 'appium', config: { base_url: '', appium: { devices: [{ udid: '[REDACTED:a1b2c3]' }, { udid: 'R5CT20ABCDE' }] } }, actions: [], metadata: { import: { preserved: { runtime_files: { 'default.cfg': { Mobile: { Devices: '2' } } }, runtime_setting_dispositions: { 'default.cfg': { Mobile: { Devices: row } } }, runtime_settings_parity: [{ id: 'devices', area: 'Mobile', concept: 'Devices', status: 'partial', fields: row.fields, notes: 'Devices differ' }] } } } } as unknown as ScriptDefinition
+ const container = document.createElement('div'); const root = createRoot(container)
+ const button = (label: RegExp) => [...container.querySelectorAll('button')].find(b => label.test(b.getAttribute('aria-label') ?? b.textContent ?? ''))!
+ try {
+  await act(async () => root.render(<ImportSettingsProvider script={script} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={script} migrationPending={false} /></ImportSettingsProvider>))
+  await act(async () => button(/^Edit .* here$/).click())
+  await act(async () => button(/^Remove Device 2$/).click())
+  await act(async () => button(/^Preview .* changes$/).click())
+  const preview = container.querySelector('[aria-label$="change preview"]')
+  expect(preview?.textContent).toContain('1. device a1b2c3 (kept); 2. udid set → 1. device a1b2c3 (kept)')
+  expect(preview?.textContent).not.toMatch(/REDACTED|R5CT/)
+ } finally { await act(async () => root.unmount()) }
+})
+
 const httpVersionDraft = (): ScriptDefinition => ({ name: 'Draft', version: '1', protocol: 'http', config: { base_url: 'https://example.test', http: { version: '1.1' } }, actions: [], metadata: { import: { preserved: { runtime_files: { 'default.cfg': { HTTP: { EnableHTTP2: '0' } } }, runtime_setting_dispositions: { 'default.cfg': { HTTP: { EnableHTTP2: { status: 'partial', parity_id: 'version', fields: ['config.http.version'] } } } }, runtime_settings_parity: [{ id: 'version', area: 'HTTP', concept: 'HTTP version', status: 'partial', fields: ['config.http.version'], notes: 'Version negotiation differs' }] } } } } as ScriptDefinition)
 
 it('offers the served field options, as the Runtime tab does', async () => {

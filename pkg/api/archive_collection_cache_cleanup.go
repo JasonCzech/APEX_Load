@@ -760,7 +760,7 @@ func (tr *TestRunner) confirmCollectionCachePublication(ctx context.Context, ver
 		return nil, nil
 	}
 	if localRoot != nil {
-		if err := validateOrphanArchiveArtifacts(ctx, localRoot, manifest, int64(len(data))); err != nil {
+		if err := validateOrphanArchiveArtifacts(ctx, localRoot, manifest, int64(len(data)), currentArchiveBackend().Backend); err != nil {
 			return nil, err
 		}
 	}

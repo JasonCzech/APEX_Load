@@ -1638,6 +1638,7 @@ func (tr *TestRunner) installRunAdoptionHandlesLocked(b *distributedExecutionBac
 		test.GeneratorShards = flattenGroupShards(shards)
 	}
 	test.remoteTargetStates = make(map[string]string)
+	resetRemoteLoadEndedLocked(&test.distributedTestRuntime)
 	return nil
 }
 
@@ -2489,6 +2490,7 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 	test.remoteMetricsStream = streams[first]
 	test.remoteMetricsStreamsByTarget = cloneMetricsStreamMap(streams)
 	test.remoteMetricsBatchesByTarget = make(map[string]generatorrpc.MetricsBatch)
+	test.remoteDevicePendingByTarget = nil
 	installAdoptedRunTotalsLocked(test, runTotals)
 	stopping := test.Status == "STOPPING"
 	stopAtTriggeredAtResume := test.stopAtTriggered
@@ -2550,6 +2552,14 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 	test.remoteControlGeneration++
 	bumpRemoteScaleTopologyEpochLocked(test)
 	syncGen := test.executionGeneration
+	if !stopping {
+		for index := range test.Groups {
+			// The lost controller had begun to end it; its deadline does so again.
+			if test.Groups[index].RuntimeState == "stopping" {
+				test.Groups[index].RuntimeState = "running"
+			}
+		}
+	}
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
 
@@ -2590,6 +2600,7 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 		}()
 	} else if !stopping {
 		tr.armStopAtSupervisor(executionCtx, test)
+		tr.scheduleAdoptedGroupDeadlines(eventSnapshot)
 		go b.observeGeneratorClocks(lifecycleCtx, tr, test)
 		preBaseline, _ := testexec.ResourceBaselineWindows(test.ResourceBaseline)
 		preBaseline += testexec.StartDelayWindow(test.StartDelay)

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { WSMessage } from '../types'
+import { parseServerJSON } from '../utils/responseTime'
 import { readDevPreviewContext, wsUrl } from './apiClient'
 import { bridgeWsUrl, type BrowserRecorderBridgeConnection } from './api/browserRecorderBridge'
 import { useDevView } from './useDevView'
@@ -112,7 +113,7 @@ export function useWebSocket({ testId, debugSessionId, projectId, enabled = true
     ws.onmessage = (event) => {
       if (!isCurrentConnection()) return
       try {
-        const msg: WSMessage = JSON.parse(event.data)
+        const msg = parseServerJSON(event.data) as WSMessage
         onMessageRef.current?.(msg)
       } catch {
         // ignore malformed messages

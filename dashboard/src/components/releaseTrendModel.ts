@@ -17,6 +17,8 @@ export interface TrendMeasurement {
   stats?: RunArchiveActionStats
   latency?: number
   successfulRate?: number
+  /** No success behind the latency was timed: it is the time the commands took. */
+  latencyNotTimed?: boolean
   population: TrendPopulation
 }
 export interface TrendComparison {
@@ -28,6 +30,8 @@ export interface TrendComparison {
   throughputDelta?: number
   regressions: string[]
   reason?: string
+  /** Why the response time is not judged, or what to know when it is. */
+  latencyNote?: string
 }
 export function trendStats(
   report: RunArchiveReport | null | undefined,
@@ -69,7 +73,7 @@ export function trendMeasurement(
           transactions: point.transactions,
           errors: (point.transactions * point.error_pct) / 100,
           error_pct: point.error_pct,
-          avg_response_ms: point.avg_response_ms,
+          avg_response_ms: point.response_not_timed ? Number.NaN : point.avg_response_ms,
           min_response_ms: 0,
           max_response_ms: 0,
         }
@@ -96,8 +100,37 @@ export function trendMeasurement(
     population,
     stats,
     latency: finite(latency) ? latency : undefined,
+    latencyNotTimed: transaction
+      ? population === 'transaction' && report?.sla_rows?.[transaction]?.latency_not_timed === true
+      : population === point.metric_population && point.response_not_timed === true,
     successfulRate,
   }
+}
+
+/**
+ * Whether two runs' response times compare, as the server's release trend
+ * decides it (pkg/api trendResponseNote): not when a run timed no success,
+ * nor when only one run's times may include the mobile driver's idle wait.
+ */
+function latencyComparability(current: TrendMeasurement, baseline: TrendMeasurement): { note?: string; judged: boolean } {
+  if (current.latencyNotTimed || baseline.latencyNotTimed)
+    return {
+      note: `Latency is not judged: no success of ${current.latencyNotTimed ? 'this run' : 'the baseline'} was timed (its screen was already there before the command).`,
+      judged: false,
+    }
+  const currentWait = (current.point.idle_wait_steps ?? 0) > 0
+  const baselineWait = (baseline.point.idle_wait_steps ?? 0) > 0
+  if (currentWait && baselineWait)
+    return {
+      note: "Latency of both runs may include the mobile driver's wait for the app to be still.",
+      judged: true,
+    }
+  if (currentWait || baselineWait)
+    return {
+      note: `Latency is not judged: only the times of ${currentWait ? 'this run' : 'the baseline'} may include the mobile driver's wait for the app to be still.`,
+      judged: false,
+    }
+  return { judged: true }
 }
 
 export function compareTrendMeasurements(
@@ -167,7 +200,9 @@ export function compareTrendMeasurements(
   result.errorDelta = current.stats.error_pct - baseline.stats.error_pct
   if (finite(current.successfulRate) && finite(baseline.successfulRate))
     result.throughputDelta = current.successfulRate - baseline.successfulRate
-  if (finite(result.latencyPct) && result.latencyPct > thresholds.latencyPct)
+  const { note, judged } = latencyComparability(current, baseline)
+  if (note) result.latencyNote = note
+  if (judged && finite(result.latencyPct) && result.latencyPct > thresholds.latencyPct)
     result.regressions.push(
       `Latency +${result.latencyPct.toFixed(1)}% exceeds ${thresholds.latencyPct}% rule`,
     )

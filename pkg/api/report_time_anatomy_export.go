@@ -279,7 +279,7 @@ func timeAnatomyCSV(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error
 	for _, tx := range anatomy.Transactions {
 		rows := [][2]string{
 			{"instances", strconv.FormatInt(tx.Instances, 10)},
-			{"p95_ms", formatCSVFloat(tx.Duration.P95Ms)},
+			{"p95_ms", csvResponseTime(tx, tx.Duration.P95Ms)},
 		}
 		if tx.Tail != nil {
 			rows = append(rows, [2]string{"tail_status", tx.Tail.Status})

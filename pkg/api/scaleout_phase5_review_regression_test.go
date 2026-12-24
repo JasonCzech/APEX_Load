@@ -967,6 +967,7 @@ func TestPhase5Rev3M6ImportRoutePrimaryAndCrossPodJavaClasspath(t *testing.T) {
 		"POST /api/v1/scripts/import/enterprise-script-archive/save",
 		"POST /api/v1/scripts/import/{id}/java-compile",
 		"POST /api/v1/scripts/import/{id}/java-classpath/upload",
+		"POST /api/v1/scripts/import/{id}/device-app/upload",
 	} {
 		m, p, _ := splitMethodPath(key)
 		spec, ok := classifyRoute(m, p)
@@ -6959,6 +6960,7 @@ func TestPhase5Round17ReviewRegressions(t *testing.T) {
 			{path: "/api/v1/scripts/import/har", pattern: "POST /api/v1/scripts/import/har"},
 			{path: "/api/v1/scripts/import/salesforce", pattern: "POST /api/v1/scripts/import/salesforce"},
 			{path: "/api/v1/scripts/import/imp-123/java-classpath/upload", pattern: "POST /api/v1/scripts/import/{id}/java-classpath/upload"},
+			{path: "/api/v1/scripts/import/imp-123/device-app/upload", pattern: "POST /api/v1/scripts/import/{id}/device-app/upload"},
 		} {
 			if !isLongForwardedSyncRouteForMethod(http.MethodPost, tc.path) {
 				t.Fatalf("isLongForwardedSyncRouteForMethod(POST, %q) = false, want true", tc.path)

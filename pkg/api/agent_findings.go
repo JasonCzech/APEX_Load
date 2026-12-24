@@ -159,7 +159,7 @@ func agentSLARowFindings(runID string, report *RunArchiveReport) []AgentFinding 
 		}
 		evidence := []AgentEvidenceRef{{Ref: "transactions", URI: agentTestPath(runID, "/archive/transactions")}}
 		// A row fails on its p95 or its error rate; each is its own finding.
-		if row.HasSLA && row.SLAMs > 0 && (row.P95Ms > row.SLAMs || row.ResultKind == "warn") {
+		if row.HasSLA && !row.LatencyNotTimed && row.SLAMs > 0 && (row.P95Ms > row.SLAMs || row.ResultKind == "warn") {
 			severity := agentSeverityBlocker
 			title := fmt.Sprintf("p95 of %s is %s vs SLA %s", agentSafeName(name), agentFormatNumber(row.P95Ms, "ms"), agentFormatNumber(row.SLAMs, "ms"))
 			if row.P95Ms <= row.SLAMs {
@@ -232,7 +232,7 @@ func agentRegressionUnit(metric string) string {
 		return ""
 	case strings.Contains(metric, "throughput"), strings.HasSuffix(metric, "_rate"):
 		return "per_s"
-	case strings.HasSuffix(metric, "_ms"), strings.HasSuffix(metric, "_mean"), strings.HasSuffix(metric, "_p95"), strings.HasSuffix(metric, "_p99"):
+	case strings.HasSuffix(metric, "_ms"), strings.HasSuffix(metric, "_mean"), strings.HasSuffix(metric, "_p90"), strings.HasSuffix(metric, "_p95"), strings.HasSuffix(metric, "_p99"):
 		return "ms"
 	}
 	// Lags, pending writes and other counts.
@@ -244,8 +244,28 @@ func agentRegressionFindings(runID string, comparison *BaselineComparisonSnapsho
 		return nil
 	}
 	rows := map[string]BaselineComparisonRow{}
-	for _, row := range append(append([]BaselineComparisonRow(nil), comparison.Transactions...), comparison.Resources...) {
-		rows[row.ID] = row
+	for _, compared := range [][]BaselineComparisonRow{comparison.Transactions, comparison.Resources, comparison.Devices} {
+		for _, row := range compared {
+			rows[row.ID] = row
+		}
+	}
+	// A device is named by its label in a finding's ID, so the ID does not
+	// depend on what else was compared; when the current run itself has the
+	// label on several VUsers, the row's name (with group and VUser) is.
+	type vuser struct {
+		group string
+		id    int
+	}
+	labelUsers := map[string]map[vuser]bool{}
+	for _, row := range comparison.Devices {
+		if row.Current == nil || row.Current.Device == nil {
+			continue
+		}
+		d := row.Current.Device
+		if labelUsers[d.DeviceLabel] == nil {
+			labelUsers[d.DeviceLabel] = map[vuser]bool{}
+		}
+		labelUsers[d.DeviceLabel][vuser{d.Group, d.VUserID}] = true
 	}
 	var findings []AgentFinding
 	for _, evidence := range comparison.Verdict.Evidence {
@@ -253,7 +273,18 @@ func agentRegressionFindings(runID string, comparison *BaselineComparisonSnapsho
 			continue
 		}
 		row := rows[evidence.RowID]
-		name := firstNonEmpty(row.Name, evidence.RowID)
+		transaction := firstNonEmpty(row.Name, evidence.RowID)
+		name, key := transaction, transaction
+		if row.Device != "" {
+			// Two devices run the same step: the device tells them apart.
+			name = row.Device + " / " + row.Name
+			key = name
+			if row.Current != nil && row.Current.Device != nil {
+				if label := row.Current.Device.DeviceLabel; label != "" && len(labelUsers[label]) == 1 {
+					key = label + " / " + row.Name
+				}
+			}
+		}
 		unit := agentRegressionUnit(evidence.Metric)
 		metric := &AgentFindingMetric{Name: evidence.Metric, Unit: unit, Observed: evidence.Current, Baseline: evidence.Baseline}
 		observed, base := "unmeasured", "unmeasured"
@@ -266,11 +297,11 @@ func agentRegressionFindings(runID string, comparison *BaselineComparisonSnapsho
 				metric.DeltaPct = agentFloat((*evidence.Current - *evidence.Baseline) / *evidence.Baseline * 100)
 			}
 		}
-		id := agentFindingID(agentKindRegression, row.Group, name, evidence.Metric)
+		id := agentFindingID(agentKindRegression, row.Group, key, evidence.Metric)
 		findings = append(findings, AgentFinding{
 			ID: id, Kind: agentKindRegression, Severity: agentSeverityMajor, Confidence: agentConfidenceHigh,
 			Title:    fmt.Sprintf("%s of %s regressed to %s from baseline %s", evidence.Metric, agentSafeName(name), observed, base),
-			Scope:    AgentScope{Transaction: name, Group: row.Group},
+			Scope:    AgentScope{Transaction: transaction, Group: row.Group},
 			Metric:   metric,
 			Sources:  []string{"baseline_regression"},
 			Evidence: []AgentEvidenceRef{{Ref: "baseline_comparison", URI: agentTestPath(runID, "/baseline-comparisons/"+url.PathEscape(comparison.ID))}},
@@ -329,6 +360,18 @@ func agentCompletenessFindings(runID string, report *RunArchiveReport) []AgentFi
 		case "major", "minor", "info":
 		default:
 			severity = agentSeverityMinor
+		}
+		// Step times that may be too long are not missing evidence, and the
+		// message is the controller's own.
+		if gap.Dimension == completenessDimensionDeviceTiming {
+			findings = append(findings, AgentFinding{
+				ID: agentFindingID(agentKindDeviceTiming, "idle_wait"), Kind: agentKindDeviceTiming, Severity: severity, Confidence: agentConfidenceHigh,
+				Title:    deviceTimingFindingTitle,
+				Detail:   gap.Message,
+				Sources:  []string{"device_timing"},
+				Evidence: []AgentEvidenceRef{{Ref: "report", URI: agentTestPath(runID, "/archive/report")}},
+			})
+			continue
 		}
 		// A completeness message can quote the run's error, which may come
 		// from the system under test, so it is kept as untrusted text.

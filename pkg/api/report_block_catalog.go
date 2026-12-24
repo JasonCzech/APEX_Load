@@ -156,6 +156,7 @@ func reportCardBlocks() []reportBlockSpec {
 		card("browser_findings", "Browser findings", sections("browser_findings"), nil, tabular),
 		card("interaction_map", "Interaction patterns", sections("interaction_map"), nil, all),
 		card("journey_risk", "Journey risk", sections("journey_risk"), nil, tabular),
+		card("device_experience", "Device experience", sections(reportSectionDeviceExperience), nil, all),
 		card("imported_dashboards", "Imported dashboards", sections("dashboard_panels"), nil, all),
 		card("planned_observed_load", "Planned and observed load", sections("test_setup"), nil, all),
 		card("setup", "Test setup", sections("test_setup"), nil, tabular),

@@ -590,27 +590,31 @@ func (m *ScriptDebugManager) StartChecked(scriptID string, script *dsl.Script, r
 		defer releaseExecutionContext()
 		defer cancel()
 		continueOnError := session.ContinueOnError
-		report, err := engine.ReplayScript(ctx, script, engine.ReplayOptions{
-			LiveTableSeeds:  req.LiveTableSeeds,
-			ReplaySessionID: sessionID,
-			GroupName:       groupName,
-			ScriptRevision:  session.resolvedContentRevision,
-			RuntimeProfile:  &session.RuntimeProfile,
-			Variables:       req.Variables,
-			RedactionRules:  req.RedactionRules,
-			SecretResolver:  req.SecretResolver,
-			IgnoreThinkTime: ignoreThinkTime,
-			Iterations:      req.Iterations,
-			RunID:           session.RunID,
-			ContinueOnError: &continueOnError,
-			DebugController: scriptDebugController{manager: m, session: session},
-			UnredactedDebug: true,
-			// Native captures are retired; debug HAR exports use retained observations.
-			DiscardHAR: retireReplayHARArtifacts,
-			OnProgress: func(event engine.ReplayProgressEvent) {
-				m.handleReplayProgress(ctx, session, event)
-			},
-		})
+		var report *engine.ReplayReport
+		executable, err := m.uploadDeviceApp(ctx, session, script, req.SecretResolver)
+		if err == nil {
+			report, err = engine.ReplayScript(ctx, executable, engine.ReplayOptions{
+				LiveTableSeeds:  req.LiveTableSeeds,
+				ReplaySessionID: sessionID,
+				GroupName:       groupName,
+				ScriptRevision:  session.resolvedContentRevision,
+				RuntimeProfile:  &session.RuntimeProfile,
+				Variables:       req.Variables,
+				RedactionRules:  req.RedactionRules,
+				SecretResolver:  req.SecretResolver,
+				IgnoreThinkTime: ignoreThinkTime,
+				Iterations:      req.Iterations,
+				RunID:           session.RunID,
+				ContinueOnError: &continueOnError,
+				DebugController: scriptDebugController{manager: m, session: session},
+				UnredactedDebug: true,
+				// Native captures are retired; debug HAR exports use retained observations.
+				DiscardHAR: retireReplayHARArtifacts,
+				OnProgress: func(event engine.ReplayProgressEvent) {
+					m.handleReplayProgress(ctx, session, event)
+				},
+			})
+		}
 		if report != nil {
 			retireReplayHARArtifacts(report.TakeHARArtifacts())
 		}
@@ -1092,6 +1096,56 @@ func (m *ScriptDebugManager) abandonUnresponsiveWorker(session *ScriptDebugSessi
 
 func sessionRetentionSortTime(startedAt *time.Time, terminalAt *time.Time, lastActivityAt time.Time) time.Time {
 	return recordbridge.SessionRetentionSortTime(startedAt, terminalAt, lastActivityAt)
+}
+
+// debugUploadActivityInterval is how often an app upload marks its session
+// active.
+var debugUploadActivityInterval = 10 * time.Second
+
+// uploadDeviceApp uploads the session's app file, if it opens one, before
+// its first action. The log says so, and the session counts as active: an
+// upload can take longer than an idle session is kept.
+func (m *ScriptDebugManager) uploadDeviceApp(ctx context.Context, session *ScriptDebugSession, script *dsl.Script, resolver engine.SecretResolver) (*dsl.Script, error) {
+	file, has := deviceAppFile(script)
+	if !has {
+		return script, nil
+	}
+	note := func(message string) {
+		m.withCurrentSession(session, func() {
+			session.mu.Lock()
+			defer session.mu.Unlock()
+			if session.workerAbandoned {
+				return
+			}
+			session.lastActivityAt = m.retention.clock()
+			if message != "" {
+				session.appendLogLocked("info", "session", message, "", nil)
+			}
+		})
+	}
+	started := time.Now()
+	note(fmt.Sprintf("Uploading the app %s to %s", file.FileName, deviceAppProvider(script)))
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(debugUploadActivityInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				note("")
+			}
+		}
+	}()
+	executable, err := deviceAppScriptForDebug(ctx, script, resolver)
+	close(done)
+	<-stopped
+	if err == nil {
+		note(fmt.Sprintf("The app %s is at %s (%s)", file.FileName, deviceAppProvider(script), time.Since(started).Round(time.Second)))
+	}
+	return executable, err
 }
 
 func (m *ScriptDebugManager) handleReplayProgress(ctx context.Context, session *ScriptDebugSession, event engine.ReplayProgressEvent) {

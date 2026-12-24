@@ -176,26 +176,17 @@ func buildPlanEntryCreateRequest(planName, projectID string, planTimeslot *strin
 		ScenarioID: entry.ScenarioID,
 		ProjectID:  projectID,
 	}
-	if len(entry.RuntimeOverrides) > 0 {
-		var parsed *RuntimeSettingsOverride
-		if err := json.Unmarshal(entry.RuntimeOverrides, &parsed); err != nil {
-			return CreateTestRequest{}, fmt.Errorf("decode runtime overrides for scenario %s: %w", entry.ScenarioID, err)
-		}
-		dropped, err := prepareExecutionPlanEntryRuntimeOverrides(parsed, entry.RuntimeOverridesSchema)
-		if err != nil {
-			return CreateTestRequest{}, fmt.Errorf("runtime overrides for scenario %s: %w", entry.ScenarioID, err)
-		}
-		if len(dropped) > 0 {
-			slog.Warn("execution plan entry runtime overrides were saved without the schema marker; settings that marker introduced are not applied (save the plan again to apply them)",
-				"plan", planName, "scenario", entry.ScenarioID, "entry_order", entry.Order, "dropped", strings.Join(dropped, ", "))
-		}
-		// An entry row layers over the scenario's runtime defaults (a partial row
-		// per listed path, a v1 row per whole section); a row that sets nothing
-		// ({} or null) is no override at all.
-		if !runtimeSettingsOverrideEmpty(parsed) {
-			req.RuntimeSettings = parsed
-			req.runtimeLayersOverScenario = true
-		}
+	overrides, dropped, err := executionPlanEntryRuntimeSettings(entry)
+	if err != nil {
+		return CreateTestRequest{}, err
+	}
+	if len(dropped) > 0 {
+		slog.Warn("execution plan entry runtime overrides were saved without the schema marker; settings that marker introduced are not applied (save the plan again to apply them)",
+			"plan", planName, "scenario", entry.ScenarioID, "entry_order", entry.Order, "dropped", strings.Join(dropped, ", "))
+	}
+	if overrides != nil {
+		req.RuntimeSettings = overrides
+		req.runtimeLayersOverScenario = true
 	}
 	// Whether the row or the scenario supplies the run's root settings, a
 	// plan run keeps plain usernames literal; its restore (linked to the
@@ -218,6 +209,26 @@ func buildPlanEntryCreateRequest(planName, projectID string, planTimeslot *strin
 		req.creationActor = normalizeTestCreationActor(actors[0])
 	}
 	return req, nil
+}
+
+// executionPlanEntryRuntimeSettings decodes an entry's runtime row, which
+// layers over the scenario's runtime defaults (a partial row per listed path,
+// a v1 row per whole section). A row that sets nothing ({} or null) is no
+// override at all. dropped is prepareExecutionPlanEntryRuntimeOverrides'.
+func executionPlanEntryRuntimeSettings(entry storage.ExecutionPlanEntry) (overrides *RuntimeSettingsOverride, dropped []string, err error) {
+	if len(entry.RuntimeOverrides) == 0 {
+		return nil, nil, nil
+	}
+	if err := json.Unmarshal(entry.RuntimeOverrides, &overrides); err != nil {
+		return nil, nil, fmt.Errorf("decode runtime overrides for scenario %s: %w", entry.ScenarioID, err)
+	}
+	if dropped, err = prepareExecutionPlanEntryRuntimeOverrides(overrides, entry.RuntimeOverridesSchema); err != nil {
+		return nil, nil, fmt.Errorf("runtime overrides for scenario %s: %w", entry.ScenarioID, err)
+	}
+	if runtimeSettingsOverrideEmpty(overrides) {
+		return nil, dropped, nil
+	}
+	return overrides, dropped, nil
 }
 
 func trimPtr(s *string) string {

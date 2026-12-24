@@ -288,6 +288,18 @@ describe('useWebSocket', () => {
     expect(onOpen).toHaveBeenCalledTimes(2)
   })
 
+  it('makes live response times unknown where no attempt was timed', async () => {
+    const onMessage = vi.fn()
+    await act(async () => {
+      root.render(<ResyncHarness onOpen={vi.fn()} onMessage={onMessage} />)
+    })
+    await openSocket()
+    await act(async () => {
+      MockWebSocket.instances[0]?.onmessage?.(new MessageEvent('message', { data: '{"type":"metrics","data":{"tps":2,"avg_response_ms":0,"not_timed":2,"percentile_quality":"unavailable"}}' }))
+    })
+    expect(onMessage.mock.calls[0][0].data).toMatchObject({ tps: 2, avg_response_ms: Number.NaN })
+  })
+
   it('useResyncingWebSocket prefers onResync and runs a resync the socket cut short after the reconnect backfill', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.5)
     const calls: string[] = []

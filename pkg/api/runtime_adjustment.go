@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/api/testexec"
+	"github.com/jasonczech/apexload/pkg/engine"
 )
 
 type RuntimeAdjustmentGroupRequest struct {
@@ -152,8 +153,11 @@ func applyRuntimeAdjustmentRequest(test *ManagedTest, req RuntimeAdjustmentReque
 				if *change.TargetVUsers < 0 || *change.TargetVUsers > maxManagedTestVUsers {
 					return nil, nil, fmt.Errorf("group %q target_vusers is outside the supported range", group.Name)
 				}
-				if group.Role == GroupRoleObserver && *change.TargetVUsers > observerMaxVUsers {
-					return nil, nil, fmt.Errorf("observer group %q cannot exceed %d VUsers", group.Name, observerMaxVUsers)
+				if limit := observerVUserCap(group.Protocol); group.Role == GroupRoleObserver && *change.TargetVUsers > limit {
+					return nil, nil, fmt.Errorf("observer group %q cannot exceed %d VUsers", group.Name, limit)
+				}
+				if isDeviceGroup(*group) && *change.TargetVUsers != currentVUsers {
+					return nil, nil, deviceGroupResizeError(group.Name, currentVUsers)
 				}
 				targetVUsers = *change.TargetVUsers
 				if group.stageDriven {
@@ -165,6 +169,9 @@ func applyRuntimeAdjustmentRequest(test *ManagedTest, req RuntimeAdjustmentReque
 			if change.TargetTPS != nil {
 				if test.ScenarioMode != "goal_oriented" || *change.TargetTPS <= 0 || math.IsNaN(*change.TargetTPS) || math.IsInf(*change.TargetTPS, 0) {
 					return nil, nil, fmt.Errorf("group %q target_tps is invalid for this scenario", group.Name)
+				}
+				if err := liveTargetTPSDeviceGroupError(test, group.Name); err != nil {
+					return nil, nil, err
 				}
 				value := *change.TargetTPS
 				targetTPS = &value
@@ -602,6 +609,10 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 				continue
 			}
 			test.Groups[index].TargetDuration = result.TargetDuration
+			test.Groups[index].earlyEnd = 0
+			if end := effectiveGroupDuration(test.Groups[index], test.Duration); end < test.Duration {
+				test.Groups[index].earlyEnd = end
+			}
 			if test.Groups[index].RuntimeState == "" {
 				test.Groups[index].RuntimeState = "running"
 			}
@@ -723,6 +734,7 @@ func (tr *TestRunner) rollbackRuntimeAdjustmentWithWindowState(id string, durati
 				for idx := range test.Groups {
 					if prev, ok := oldByName[test.Groups[idx].Name]; ok {
 						test.Groups[idx].TargetDuration = prev.TargetDuration
+						test.Groups[idx].earlyEnd = prev.earlyEnd
 						test.Groups[idx].RuntimeState = prev.RuntimeState
 						test.Groups[idx].EffectiveEndAt = cloneTimePtr(prev.EffectiveEndAt)
 						test.Groups[idx].EndedAt = cloneTimePtr(prev.EndedAt)
@@ -832,12 +844,21 @@ func (tr *TestRunner) rollbackRuntimeAdjustmentWithWindowState(id string, durati
 	return cause
 }
 
+// scheduleRuntimeGroupDeadline ends the group once its target duration has
+// passed. The deadline belongs to the execution that set it: a controller that
+// loses the run and adopts it again sets a new one.
 func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, start time.Time, target time.Duration) {
+	var owner context.Context
+	tr.mu.RLock()
+	if test := tr.tests[testID]; test != nil {
+		owner = test.executionCtx
+	}
+	tr.mu.RUnlock()
 	go func() {
 		for {
 			tr.mu.RLock()
 			test := tr.tests[testID]
-			if test == nil || isTerminalTestStatus(test.Status) || test.Status == "STOPPING" {
+			if test == nil || test.executionCtx != owner || isTerminalTestStatus(test.Status) || test.Status == "STOPPING" {
 				tr.mu.RUnlock()
 				return
 			}
@@ -881,11 +902,15 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 			unlockClaimQuota := tr.lockTestScaleQuota(testID)
 			tr.mu.Lock()
 			test = tr.tests[testID]
-			if test == nil || test.Status != "RUNNING" || test.remoteFinalizing {
+			if test == nil || test.executionCtx != owner || test.Status != "RUNNING" || test.remoteFinalizing {
+				paused := test != nil && test.Status == "PAUSED"
 				tr.mu.Unlock()
 				unlockClaimQuota()
 				unlockClaimArch()
 				unlockClaimAdj()
+				if paused {
+					continue
+				}
 				return
 			}
 			currentVUsers := 0
@@ -897,6 +922,10 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 				if test.Groups[index].Name == groupName && effectiveGroupDuration(test.Groups[index], test.Duration) == target && test.Groups[index].RuntimeState != "ended" && test.Groups[index].RuntimeState != "stopping" {
 					currentVUsers = groupCurrentVUsers(test.Groups[index])
 					rampDown, _ = time.ParseDuration(test.Groups[index].RampDown)
+					if isDeviceGroup(test.Groups[index]) {
+						// Its size has no steps between all devices and none.
+						rampDown = 0
+					}
 					test.Groups[index].RuntimeState = "stopping"
 					claimSnap = tr.prepareManagedTestRecordSaveLocked(test)
 					claimedIndex = index
@@ -934,7 +963,7 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 					scaleErr = <-ramp.done
 				}
 			} else {
-				scaleErr = tr.ScaleVUsers(testID, groupName, 0)
+				scaleErr = tr.endRuntimeGroupNow(owner, testID, groupName)
 			}
 
 			unlockEndAdj := tr.lockTestRuntimeAdjustmentShared(testID)
@@ -944,7 +973,7 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 			test = tr.tests[testID]
 			failClosed := false
 			var endSnap *managedTestRecordSaveSnapshot
-			if test != nil && !isTerminalTestStatus(test.Status) && !test.remoteFinalizing {
+			if test != nil && test.executionCtx == owner && !isTerminalTestStatus(test.Status) && !test.remoteFinalizing {
 				for index := range test.Groups {
 					if test.Groups[index].Name != groupName || effectiveGroupDuration(test.Groups[index], test.Duration) != target || test.Groups[index].RuntimeState != "stopping" {
 						continue
@@ -974,6 +1003,31 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 			return
 		}
 	}()
+}
+
+// endRuntimeGroupNow scales a group whose deadline passed to 0 at once. A
+// ramp of the same engine may still be running, which refuses every scale
+// until it is over, and so does a pause until the run has resumed: wait for
+// them, as a gradual ramp-down does.
+func (tr *TestRunner) endRuntimeGroupNow(ctx context.Context, testID, groupName string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		err := tr.ScaleVUsers(testID, groupName, 0)
+		retry := false
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, engine.ErrInitialRampInProgress), errors.Is(err, errTestLoadNotReady):
+			retry = waitContextDuration(ctx, initialRampScaleRetryInterval)
+		case errors.Is(err, errTestPausedWhileScaling), tr.testExecutionStatus(testID) == "PAUSED":
+			retry = tr.waitTestRunning(ctx, testID)
+		}
+		if !retry {
+			return err
+		}
+	}
 }
 
 func runtimeGroupActiveOrigin(test *ManagedTest, start time.Time) time.Time {
@@ -1030,5 +1084,17 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadlines(test *ManagedTest) {
 			continue
 		}
 		tr.scheduleRuntimeGroupDeadline(test.ID, group.Name, start, effectiveGroupDuration(group, test.Duration))
+	}
+}
+
+// scheduleAdoptedGroupDeadlines sets the deadlines again that runtime
+// adjustments set under the controller this one adopted the run from. One
+// that passed in between ends its group at once.
+func (tr *TestRunner) scheduleAdoptedGroupDeadlines(test *ManagedTest) {
+	start := calendarTestStart(test)
+	for _, group := range test.Groups {
+		if group.earlyEnd > 0 && group.RuntimeState != "ended" {
+			tr.scheduleRuntimeGroupDeadline(test.ID, group.Name, start, group.earlyEnd)
+		}
 	}
 }

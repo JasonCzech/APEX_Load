@@ -1023,7 +1023,8 @@ func (tr *TestRunner) routeThresholdAlertNotifications(test *ManagedTest, alerts
 // run stops only after thresholds.p99_latency_stop_consecutive_samples
 // consecutive metrics evaluations above max_p99_latency_ms. Any non-breaching
 // sample (including paused/baseline windows, which report non-breaching
-// values) resets the counter. Disabled (nil/0 samples or nil P99) keeps the
+// values) resets the counter; a window of which no attempt was timed leaves it
+// as it is. Disabled (nil/0 samples or nil P99) keeps the
 // alert-only behavior and clears any prior streak.
 func (tr *TestRunner) shouldStopForSustainedP99(test *ManagedTest, live *LiveMetrics, thresholds ThresholdSettings) bool {
 	if tr == nil || test == nil || live == nil {
@@ -1038,7 +1039,7 @@ func (tr *TestRunner) shouldStopForSustainedP99(test *ManagedTest, live *LiveMet
 	}
 	if live.P99Ms > *thresholds.MaxP99LatencyMs {
 		test.p99BreachConsecutive++
-	} else {
+	} else if !live.noResponseTime() {
 		test.p99BreachConsecutive = 0
 	}
 	return test.p99BreachConsecutive >= *thresholds.P99LatencyStopConsecutiveSamples
