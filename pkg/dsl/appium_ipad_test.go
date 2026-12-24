@@ -45,6 +45,11 @@ func TestLocalIOSNeedsUDID(t *testing.T) {
 	if issues := validateAppiumScriptIssues(list); len(issues) != 1 || !strings.Contains(issues[0], "wdaLocalPort") {
 		t.Errorf("a list whose ports pass the last one: %q", issues)
 	}
+	delete(list.Config.Appium.Capabilities, "appium:wdaLocalPort")
+	list.Config.Appium.Capabilities["appium:webDriverAgentUrl"] = "http://10.0.0.7:8100"
+	if issues := validateAppiumScriptIssues(list); len(issues) != 1 || !strings.Contains(issues[0], "webDriverAgentUrl") {
+		t.Errorf("a list with one WebDriverAgent: %q", issues)
+	}
 }
 
 // A device text copied from a run's masked settings is refused once, whatever
@@ -133,6 +138,25 @@ func TestIOSPauseBeyondTheSessionTimeoutWarns(t *testing.T) {
 		warnings := AppiumIOSWarnings(script)
 		if test.want == "" && len(warnings) != 0 || test.want != "" && (len(warnings) != 1 || !strings.Contains(warnings[0], test.want)) {
 			t.Errorf("%s: %q, want %q", name, warnings, test.want)
+		}
+	}
+	// Device metrics change nothing: a simulator has none, an iPad's can stop.
+	on, off := true, false
+	for name, test := range map[string]struct {
+		provider string
+		metrics  AppiumMetricsConfig
+	}{
+		"local":       {"local", AppiumMetricsConfig{}},
+		"local, off":  {"local", AppiumMetricsConfig{Enabled: &off}},
+		"generic":     {"", AppiumMetricsConfig{}},
+		"generic, on": {"", AppiumMetricsConfig{Enabled: &on, IntervalMs: 5_000}},
+	} {
+		script := ipadScript(test.provider, map[string]any{"appium:udid": testIPad})
+		script.Config.Appium.Metrics = test.metrics
+		script.Config.Pacing = PacingConfig{Type: "fixed_interval", IntervalMs: 600_000}
+		want := "The script can pause for 10m0s between iterations (config.pacing), but Appium ends the session after 300 seconds without a command. Set appium:newCommandTimeout to more than 600 seconds."
+		if warnings := AppiumIOSWarnings(script); len(warnings) != 1 || warnings[0] != want {
+			t.Errorf("%s: %q, want %q", name, warnings, want)
 		}
 	}
 	android := ipadScript("local", nil)

@@ -18,8 +18,8 @@ import (
 // device label, so two of them still differ and one that comes back is
 // matched to the text it stands for wherever the device now is in the list.
 // The device a script without a list names in its capabilities is shown so in
-// what a run records and returns; the forms that hashes are taken over keep the
-// capabilities as they are.
+// what a run records and returns; the comparison fingerprint (rowForFingerprint)
+// and the library's hashes are taken over the capabilities as they are.
 
 // maskAppiumDevices masks a cloned section's device list. A section that
 // names no provider may run anywhere, so its names are masked too
@@ -59,6 +59,32 @@ func maskDevicesOn(masked, original *RuntimeSettingsOverride, provider string) *
 	}
 	maskAppiumCapabilities(masked.Appium, provider)
 	return masked
+}
+
+// maskRowsForComparison masks every device that a run's runtime rows name, a
+// cloud's model name too. An older archive holds the capabilities as they were
+// written and no provider of a group without a device list, so only one rule
+// for all providers gives the rows of two runs of one setup the same text.
+// Tags still tell two devices apart.
+func maskRowsForComparison(provenance RunArchiveProvenance) RunArchiveProvenance {
+	provenance.RuntimeSettings = maskRuntimeSettingsOn(provenance.RuntimeSettings, deviceprovider.Generic)
+	provenance.Groups = cloneArchiveTestGroups(provenance.Groups)
+	for i := range provenance.Groups {
+		provenance.Groups[i].RuntimeSettings = maskRuntimeSettingsOn(provenance.Groups[i].RuntimeSettings, deviceprovider.Generic)
+	}
+	return provenance
+}
+
+// rowForFingerprint is the form of a run's own row that ComparisonFingerprint
+// is taken over: a device list is masked, for provider when it is known, and
+// the capabilities are not. A stored fingerprint cannot be taken again, so the
+// form must not change.
+func rowForFingerprint(row *RuntimeSettingsOverride, provider string) *RuntimeSettingsOverride {
+	masked := maskRuntimeSettings(row)
+	if masked != nil && masked.Appium != nil && provider != "" {
+		masked.Appium.Devices = maskedDevices(row.Appium.Devices, provider)
+	}
+	return runtimeSettingsWithoutDeviceApp(masked)
 }
 
 // maskAppiumCapabilities masks the device a cloned section's capabilities

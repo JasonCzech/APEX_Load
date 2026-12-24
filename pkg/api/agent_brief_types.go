@@ -38,17 +38,18 @@ const (
 
 // Finding kinds.
 const (
-	agentKindSLABreach     = "sla_breach"
-	agentKindRegression    = "regression"
-	agentKindErrorGroup    = "error_group"
-	agentKindEvidenceGap   = "evidence_gap"
-	agentKindValidity      = "validity"
-	agentKindThroughputGap = "throughput_gap"
-	agentKindEnvironment   = "environment"
-	agentKindAnomaly       = "anomaly"
-	agentKindRCAHypothesis = "rca_hypothesis"
-	agentKindAutoStop      = "auto_stop"
-	agentKindDeviceTiming  = "device_timing"
+	agentKindSLABreach        = "sla_breach"
+	agentKindRegression       = "regression"
+	agentKindErrorGroup       = "error_group"
+	agentKindEvidenceGap      = "evidence_gap"
+	agentKindValidity         = "validity"
+	agentKindThroughputGap    = "throughput_gap"
+	agentKindEnvironment      = "environment"
+	agentKindAnomaly          = "anomaly"
+	agentKindRCAHypothesis    = "rca_hypothesis"
+	agentKindAutoStop         = "auto_stop"
+	agentKindDeviceTiming     = "device_timing"
+	agentKindDeviceConditions = "device_conditions"
 )
 
 // Severities, worst first.
@@ -260,7 +261,7 @@ type AgentMetricBaseline struct {
 // issue in another run.
 type AgentFinding struct {
 	ID         string `json:"id"`
-	Kind       string `json:"kind" jsonschema:"enum=sla_breach,enum=regression,enum=error_group,enum=evidence_gap,enum=validity,enum=throughput_gap,enum=environment,enum=anomaly,enum=rca_hypothesis,enum=auto_stop,enum=device_timing"`
+	Kind       string `json:"kind" jsonschema:"enum=sla_breach,enum=regression,enum=error_group,enum=evidence_gap,enum=validity,enum=throughput_gap,enum=environment,enum=anomaly,enum=rca_hypothesis,enum=auto_stop,enum=device_timing,enum=device_conditions"`
 	Severity   string `json:"severity" jsonschema:"enum=blocker,enum=major,enum=minor,enum=info"`
 	Confidence string `json:"confidence" jsonschema:"enum=high,enum=medium,enum=low"`
 	Title      string `json:"title"`

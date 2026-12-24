@@ -1,6 +1,7 @@
 package appium
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -221,7 +222,7 @@ func TestEndReadingFillsInTheDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := device.SessionRecord()
-	if before.DeviceKind != deviceprovider.DeviceKindUnconfirmed || before.Model != "" || before.PlatformVersion != "27" {
+	if before.DeviceKind != deviceprovider.DeviceKindUnconfirmed || before.Model != "" || before.PlatformVersion != "" {
 		t.Fatalf("record %+v", before)
 	}
 	run(t, device, tap(nil))
@@ -258,6 +259,23 @@ func TestIOSLabelDoesNotDependOnTheAnswer(t *testing.T) {
 	}
 }
 
+// Appium answers with the platformVersion the script wrote, so only the device
+// says which version it has.
+func TestWrittenPlatformVersionIsNotRecorded(t *testing.T) {
+	capabilities := withUDID(realUDID)
+	capabilities["appium:platformVersion"] = "27"
+	for want, info := range map[string]map[string]any{"": nil, "27.3": realInfo(0)} {
+		fake := &fakeAppium{answers: map[string]any{"platformVersion": "27.0"}, xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{info}}}}
+		device, err := startAppiumWith(t, fake, capabilities, local(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if record := device.SessionRecord(); record.PlatformVersion != want || !strings.Contains(record.DeviceLabel, "iOS 27.0") {
+			t.Errorf("version %q, want %q, label %q", record.PlatformVersion, want, record.DeviceLabel)
+		}
+	}
+}
+
 // Only iOS sessions on the script's own server are asked.
 func TestOtherSessionsAreNotAskedAboutTheirDevice(t *testing.T) {
 	fake := &fakeAppium{xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{simulatorInfo()}}}}
@@ -291,10 +309,18 @@ func TestGenericIOSUnnamedSimulatorIsRefused(t *testing.T) {
 			t.Errorf("%s: the refused session is kept", name)
 		}
 	}
-	// A real iPad the server chose is the script's own business.
-	fake := &fakeAppium{xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{realInfo(0)}}}}
-	if _, err := startAppiumWith(t, fake, ipad, nil); err != nil {
-		t.Fatalf("a real iPad was refused: %v", err)
+	// A real iPad the server chose is the script's own business, and "auto"
+	// names no device either.
+	auto := withUDID("auto")
+	for name, capabilities := range map[string]map[string]any{"no udid": ipad, "auto": auto} {
+		fake := &fakeAppium{xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{realInfo(0)}}}}
+		if _, err := startAppiumWith(t, fake, capabilities, nil); err != nil {
+			t.Errorf("%s: a real iPad was refused: %v", name, err)
+		}
+	}
+	fake := &fakeAppium{answers: map[string]any{"udid": simulatorUDID}, xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{simulatorInfo()}}}}
+	if device, err := startAppiumWith(t, fake, auto, nil); err == nil || !strings.Contains(err.Error(), "opened a simulator") || device.session != "" {
+		t.Errorf("auto on a simulator: %v", err)
 	}
 }
 
@@ -357,10 +383,39 @@ func TestMaskedCapabilityOpensNoSession(t *testing.T) {
 	}
 }
 
-// A renewal that lands on a simulator is refused, and no later renewal asks
-// for another session.
+// A renewal that lands on a simulator is refused. When the session before it
+// ran on a real iPad, that one may come back, so the next renewal asks again.
+func TestRealIPadComesBackAfterARefusedSimulator(t *testing.T) {
+	fake := &fakeAppium{xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{realInfo(0), simulatorInfo(), simulatorInfo(), realInfo(0)}}}}
+	device, err := startAppiumWith(t, fake, ipad, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	fake.ended = true
+	fake.mu.Unlock()
+	run(t, device, tap(nil))
+	for try := range 2 {
+		device.nextRenewal = time.Time{}
+		if err := device.RenewSession(context.Background()); err == nil || !strings.Contains(err.Error(), "simulator") {
+			t.Fatalf("renewal %d: %v", try, err)
+		}
+		if time.Until(device.nextRenewal) < time.Second {
+			t.Error("a refused renewal is not spaced")
+		}
+	}
+	device.nextRenewal = time.Time{}
+	if err := device.RenewSession(context.Background()); err != nil {
+		t.Fatalf("with the iPad back: %v", err)
+	}
+	if record := device.SessionRecord(); device.SessionLost() || record.DeviceKind != deviceprovider.DeviceKindReal {
+		t.Errorf("lost %v, record %+v", device.SessionLost(), record)
+	}
+}
+
+// Without a real iPad before it, no later renewal asks for another session.
 func TestRefusedSimulatorIsNotRenewed(t *testing.T) {
-	fake := &fakeAppium{xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{realInfo(0), simulatorInfo()}}}}
+	fake := &fakeAppium{xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{nil, simulatorInfo()}}}}
 	device, err := startAppiumWith(t, fake, ipad, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -521,7 +576,8 @@ func openIPads(t *testing.T, server string, capabilities map[string]any, udids .
 	return devices, failures
 }
 
-// portServer opens a session per request, and refuses the ports in busy.
+// portServer opens a session per request, and refuses the ports in busy; 0 is
+// the driver's default, of a session that is sent none.
 type portServer struct {
 	mu    sync.Mutex
 	asked []map[string]any
@@ -547,7 +603,7 @@ func (p *portServer) start(t *testing.T) string {
 			count := len(p.asked)
 			p.mu.Unlock()
 			if port := protocol.ConfigInt(capabilities, "appium:wdaLocalPort"); slices.Contains(p.busy, port) {
-				reply(500, map[string]any{"error": "unknown error", "message": fmt.Sprintf("Unable to launch WebDriverAgent. Original error: The port #%d is occupied by an other process. You can either quit that process or select another free port.", port)})
+				reply(500, map[string]any{"error": "unknown error", "message": fmt.Sprintf("Unable to launch WebDriverAgent. Original error: The port #%d is occupied by an other process. You can either quit that process or select another free port.", cmp.Or(port, DefaultWDAPort))})
 				return
 			}
 			reply(200, map[string]any{"sessionId": fmt.Sprintf("p%d", count), "capabilities": capabilities})
@@ -697,6 +753,69 @@ func TestWDAPortIsLeftToTheScript(t *testing.T) {
 	}
 }
 
+// Another program, such as a port forwarded by hand, can have WebDriverAgent's
+// default port: a session that was sent none then gets one of the range. A port
+// the script writes, the default too, stays.
+func TestDefaultWDAPortMovesWhenItIsInUseOnTheHost(t *testing.T) {
+	appium := &portServer{busy: []int{0, 8110}}
+	device := openOne(t, appium.start(t), withUDID("00008103-000000000000000A"))
+	if ports := appium.ports(); !slices.Equal(ports, []int{0, 8110, 8111}) || device.wdaPort.chosen != 8111 {
+		t.Errorf("ports %v, holds %+v", ports, device.wdaPort)
+	}
+	closeAll(t, []*Appium{device})
+	for name, capability := range map[string]map[string]any{
+		"port":    {"appium:wdaLocalPort": 8100.0},
+		"own wda": {"appium:webDriverAgentUrl": "http://127.0.0.1:8100"},
+	} {
+		appium := &portServer{busy: []int{0, 8100}}
+		capabilities := withUDID("00008103-000000000000000A")
+		maps.Copy(capabilities, capability)
+		config := map[string]any{"appium_server_url": appium.start(t), "appium_capabilities": capabilities, "appium_provider": "local"}
+		if err := (&Appium{}).Init(context.Background(), config); err == nil || !strings.Contains(err.Error(), "8100") || len(appium.asked) != 1 {
+			t.Errorf("%s: %v after %d requests", name, err, len(appium.asked))
+		}
+	}
+	if left := portsInUse(); left != 0 {
+		t.Errorf("%d ports are still held", left)
+	}
+}
+
+// A WebDriverAgent that a script runs itself takes its port on the Appium host,
+// so the next session is not given it. One at the iPad's own address takes none.
+func TestOwnWebDriverAgentTakesItsPort(t *testing.T) {
+	for name, test := range map[string]struct {
+		written map[string]any
+		next    int
+	}{
+		"loopback":     {map[string]any{"appium:webDriverAgentUrl": "http://127.0.0.1:8100"}, 8110},
+		"localhost":    {map[string]any{"appium:options": map[string]any{"webDriverAgentUrl": "http://localhost:8100/"}}, 8110},
+		"another port": {map[string]any{"webDriverAgentUrl": "http://[::1]:8110"}, 8100},
+		"the iPad's":   {map[string]any{"appium:webDriverAgentUrl": "http://10.0.0.7:8100"}, 8100},
+		"no address":   {map[string]any{"appium:webDriverAgentUrl": "http://127.0.0.1:x"}, 8100},
+	} {
+		server := (&portServer{}).start(t)
+		capabilities := withUDID("00008103-000000000000000A")
+		maps.Copy(capabilities, test.written)
+		own := openOne(t, server, capabilities)
+		next := openOne(t, server, withUDID("00008103-000000000000000B"))
+		if next.wdaPort.chosen != test.next {
+			t.Errorf("%s: the next session has port %d, want %d", name, next.wdaPort.chosen, test.next)
+		}
+		if name == "another port" {
+			// Nor is the port of the range given to a list.
+			listed, failures := openIPads(t, server, ipad, "00008103-000000000000000C")
+			if failures[0] != nil || listed[0].wdaPort.chosen != 8111 {
+				t.Errorf("%s: %v, the list has port %d", name, failures[0], listed[0].wdaPort.chosen)
+			}
+			closeAll(t, listed)
+		}
+		closeAll(t, []*Appium{own, next})
+		if left := portsInUse(); left != 0 {
+			t.Errorf("%s: %d ports are still held", name, left)
+		}
+	}
+}
+
 // openOne opens a session without a device list.
 func openOne(t *testing.T, server string, capabilities map[string]any) *Appium {
 	t.Helper()
@@ -757,6 +876,63 @@ func TestSessionsWithoutAListGetOwnPorts(t *testing.T) {
 	t.Cleanup(refused.Close)
 	if err := (&Appium{}).Init(context.Background(), map[string]any{"appium_server_url": refused.URL, "appium_capabilities": withUDID(realUDID), "appium_provider": "local"}); err == nil {
 		t.Fatal("the session opened")
+	}
+	if left := portsInUse(); left != 0 {
+		t.Errorf("%d ports are still held", left)
+	}
+}
+
+// Only a hub has more iPads than the range has ports, and the Macs behind it
+// have their own: a session that finds the range full is sent none.
+func TestFullWDAPortRangeSendsNoPort(t *testing.T) {
+	appium := &portServer{}
+	server := appium.start(t)
+	first := openOne(t, server, withUDID("00008103-000000000000000A"))
+	var held []int
+	for port := openWDAPorts.take("localhost", FirstWDAPort); port != 0; port = openWDAPorts.take("localhost", FirstWDAPort) {
+		held = append(held, port)
+	}
+	t.Cleanup(func() { openWDAPorts.free("localhost", held) })
+	if len(held) != LastWDAPort-FirstWDAPort+1 {
+		t.Fatalf("held %d ports", len(held))
+	}
+	single := openOne(t, server, withUDID("00008103-000000000000000B"))
+	listed, failures := openIPads(t, server, ipad, "00008103-000000000000000C", "00008103-000000000000000D")
+	if err := errors.Join(failures...); err != nil {
+		t.Fatal(err)
+	}
+	for _, capabilities := range appium.asked {
+		if port, set := capabilities["appium:wdaLocalPort"]; set {
+			t.Errorf("%v was sent port %v", capabilities["appium:udid"], port)
+		}
+	}
+	closeAll(t, append(listed, first, single))
+	if left := portsInUse() - len(held); left != 0 {
+		t.Errorf("%d ports are still held", left)
+	}
+}
+
+type panickingProvider struct{ deviceprovider.Provider }
+
+func (panickingProvider) Describe(string, map[string]any) deviceprovider.SessionRecord {
+	panic("no record")
+}
+
+// Nothing tears down a session whose Init panicked, so it frees its port
+// itself.
+func TestPanickingInitFreesItsWDAPort(t *testing.T) {
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	previous := lookupProvider
+	lookupProvider = func(string) (deviceprovider.Provider, error) { return panickingProvider{generic}, nil }
+	t.Cleanup(func() { lookupProvider = previous })
+	server := (&portServer{}).start(t)
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_ = (&Appium{}).Init(context.Background(), map[string]any{"appium_server_url": server, "appium_capabilities": withUDID(realUDID)})
+	}()
+	if recovered != "no record" {
+		t.Errorf("recovered %v", recovered)
 	}
 	if left := portsInUse(); left != 0 {
 		t.Errorf("%d ports are still held", left)

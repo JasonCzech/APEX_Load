@@ -56,6 +56,7 @@ func (a *Appium) askIOSDevice(ctx context.Context, session string) deviceprovide
 		return device
 	}
 	device, _ = a.iosDeviceInfo(ctx, session, deviceInfoTimeout)
+	device.VersionWritten = deviceprovider.CapabilityWritten(a.capabilities, "platformVersion")
 	windowCtx, cancel := context.WithTimeout(ctx, windowTimeout)
 	defer cancel()
 	path := "/session/" + url.PathEscape(session)
@@ -114,7 +115,8 @@ func (a *Appium) onNamedDevice(capabilities map[string]any) bool {
 
 // refuseSimulator closes a session on a simulator that the script did not
 // name: Appium chose it for want of an iPad, and its times are not an iPad's.
-// The next session would be the same, so none is asked for (reopenSession).
+// The next session would be the same, so none is asked for (reopenSession),
+// unless the last one ran on a real device: that one may come back.
 func (a *Appium) refuseSimulator(ctx context.Context, session string, capabilities map[string]any, device deviceprovider.IOSDevice) error {
 	if !a.ownIOS || a.onNamedDevice(capabilities) ||
 		!(deviceprovider.SessionRecord{}).WithIOSDevice(device, a.sessionUDID(capabilities), deviceprovider.SessionRecord{}).IsSimulator() {
@@ -130,8 +132,11 @@ func (a *Appium) refuseSimulator(ctx context.Context, session string, capabiliti
 	if a.device.Index > 0 {
 		where = fmt.Sprintf("the udid of device %d of the device list", a.device.Index)
 	}
-	a.refused = fmt.Errorf("Appium opened a simulator that the script does not name, so the session was closed: write the iPad's udid as %s, or the simulator's own udid to test on it", where)
-	return a.refused
+	refused := fmt.Errorf("Appium opened a simulator that the script does not name, so the session was closed: write the iPad's udid as %s, or the simulator's own udid to test on it", where)
+	if a.record.DeviceKind != deviceprovider.DeviceKindReal {
+		a.refused = refused
+	}
+	return refused
 }
 
 // explainNoSession adds the usual causes to the error of an iOS session that

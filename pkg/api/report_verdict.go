@@ -49,7 +49,8 @@ type ReportVerdict struct {
 	// them.
 	Reasons []ReportVerdictReason `json:"reasons,omitempty"`
 	// Note flags a disagreement between this verdict and the end-of-run
-	// check.
+	// check, and says when the devices behind it were simulators, not
+	// confirmed or hot.
 	Note string `json:"note,omitempty"`
 }
 
@@ -64,7 +65,12 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 		return ReportVerdict{Status: reportVerdictConditional, Conditional: true,
 			Explanation: "No archived run evidence was available to evaluate this test."}
 	}
+	verdict := assessReportVerdict(report)
+	verdict.Note = strings.TrimSpace(verdict.Note + " " + strings.Join(reportDeviceConditions(report), " "))
+	return verdict
+}
 
+func assessReportVerdict(report *RunArchiveReport) ReportVerdict {
 	scoped := isScopedReport(report)
 	sla := assessReportSLA(report)
 	rollup := sla.rollup
@@ -275,7 +281,8 @@ func reportConditionalConcerns(report *RunArchiveReport) []string {
 // deriveReportFindings synthesizes a first-pass F-01… findings list from the
 // available run signals: SLA detail messages, the most frequent error
 // patterns, completeness findings, and throughput shortfalls. The result is
-// capped at reportMaxAutoFindings and IDs are assigned sequentially.
+// capped at reportMaxAutoFindings and IDs are assigned sequentially. What the
+// devices were takes one place, after the critical completeness findings.
 func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 	if report == nil {
 		return nil
@@ -329,17 +336,30 @@ func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 		})
 	}
 
+	var devices, others []ReportFinding
 	for _, finding := range report.Completeness.Findings {
 		title := "Evidence coverage: " + completenessDimensionLabel(finding.Dimension)
-		if finding.Dimension == completenessDimensionDeviceTiming {
-			title = deviceTimingFindingTitle
+		if own := deviceFindingTitles[finding.Dimension]; own != "" {
+			title = own
 		}
-		findings = append(findings, ReportFinding{
+		derived := ReportFinding{
 			Title:    title,
 			Severity: completenessSeverityToFinding(finding.Severity),
 			Observed: finding.Message,
-		})
+		}
+		switch {
+		case isDeviceCondition(finding) && len(devices) > 0:
+			devices[0].Title = deviceConditionsTitle
+			devices[0].Observed += " " + finding.Message
+		case isDeviceCondition(finding):
+			devices = append(devices, derived)
+		case derived.Severity == "major":
+			findings = append(findings, derived)
+		default:
+			others = append(others, derived)
+		}
 	}
+	findings = append(append(findings, devices...), others...)
 
 	if attainment := report.Overview.GoalAttainment; attainment != nil {
 		if attainment.OverWindows+attainment.UnderWindows > 0 {
@@ -837,7 +857,7 @@ const (
 func completenessCoverageFindings(score RunArchiveCompletenessScore) int64 {
 	var count int64
 	for _, finding := range score.Findings {
-		if finding.Dimension != completenessDimensionDeviceTiming {
+		if deviceFindingTitles[finding.Dimension] == "" {
 			count++
 		}
 	}

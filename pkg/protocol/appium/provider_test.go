@@ -51,7 +51,7 @@ func TestAppiumCarriesTheDeviceSessionRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := run(t, device, protocol.Action{Name: "Status", Type: "appium_screenshot"})
-	if record, ok := deviceprovider.RecordFromEvidence(changed.ProtocolEvidence[deviceprovider.EvidenceKey]); !ok || record.PlatformVersion != "18.3" {
+	if record, ok := deviceprovider.RecordFromEvidence(changed.ProtocolEvidence[deviceprovider.EvidenceKey]); !ok || record.DeviceLabel != "iPad (10th generation) · iOS 18.3" {
 		t.Fatalf("changed device evidence = %#v", changed.ProtocolEvidence)
 	}
 
@@ -68,7 +68,7 @@ func TestAppiumCarriesTheDeviceSessionRecord(t *testing.T) {
 		sibling := run(t, device, protocol.Action{Name: "Status", Type: "appium_screenshot"})
 		evidence, _ := sibling.ProtocolEvidence[deviceprovider.EvidenceKey].(map[string]any)
 		record, ok := deviceprovider.RecordFromEvidence(evidence)
-		if !ok || record.Model != "iPad (10th generation)" || record.PlatformVersion != "18.3" || record.DeviceTag == "" || tags[record.DeviceTag] {
+		if !ok || record.Model != "iPad (10th generation)" || !strings.Contains(record.DeviceLabel, "iOS 18.3 · ") || record.DeviceTag == "" || tags[record.DeviceTag] {
 			t.Fatalf("sibling device evidence = %#v", sibling.ProtocolEvidence)
 		}
 		tags[record.DeviceTag] = true

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -655,7 +656,9 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	report.DeviceSessionsUnopened, report.DeviceSessionsUnopenedOmitted = deviceSessions.unopened()
 	report.DeviceExperience = buildReportDeviceExperience(record, manifest, report, deviceExperience, deviceSessions)
 	if report.DeviceExperience != nil {
-		// A warning about the evidence, not missing evidence: no penalty.
+		// Warnings about the evidence, not missing evidence: no penalty. What
+		// the devices were comes first.
+		report.Completeness.Findings = slices.Concat(deviceConditionFindings(report.DeviceExperience.Devices), report.Completeness.Findings)
 		for _, warning := range deviceExperience.idleWaitWarnings() {
 			report.Completeness.Findings = append(report.Completeness.Findings, RunArchiveCompletenessFinding{Dimension: completenessDimensionDeviceTiming, Severity: "warning", Message: warning})
 		}

@@ -208,9 +208,11 @@ var lookupProvider = deviceprovider.Lookup
 
 // Init opens the Appium session the script's capabilities describe; a device
 // cloud may take minutes to allocate a device and install the app.
-func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
+func (a *Appium) Init(ctx context.Context, config map[string]any) error {
+	opened := false
 	defer func() {
-		if err != nil {
+		// Also when it panics: nothing tears this session down.
+		if !opened {
 			a.freeWDAPort()
 		}
 	}()
@@ -296,6 +298,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
 	a.measureHubRTT(ctx)
 	a.startSampler()
 	a.startEvidenceLoop()
+	opened = true
 	return nil
 }
 

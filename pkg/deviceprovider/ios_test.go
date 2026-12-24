@@ -43,6 +43,11 @@ func TestLocalIOSNeedsUDID(t *testing.T) {
 		"list, not a port":      {Generic, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"wdaLocalPort": "any"}), "from 1 to 65534"},
 		"list, port by secret":  {Local, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"wdaLocalPort": "{{secret.PORT}}"}), ""},
 		"list of one, odd port": {Local, []DeviceSelector{{UDID: iPadUDID}}, with(xcuitest, map[string]any{"wdaLocalPort": 65536.0}), ""},
+		"list, one agent":       {Local, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"appium:webDriverAgentUrl": "http://10.0.0.7:8100"}), "to the same WebDriverAgent"},
+		"list, agent, options":  {Generic, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"appium:options": map[string]any{"webDriverAgentUrl": "{{secret.WDA}}"}}), "to the same WebDriverAgent"},
+		"list of one, agent":    {Local, []DeviceSelector{{UDID: iPadUDID}}, with(xcuitest, map[string]any{"appium:webDriverAgentUrl": "http://10.0.0.7:8100"}), ""},
+		"list, blank agent":     {Local, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"appium:webDriverAgentUrl": " "}), ""},
+		"cloud list, agent":     {Kobiton, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"appium:webDriverAgentUrl": "http://10.0.0.7:8100"}), ""},
 		"list":                  {Local, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, xcuitest, ""},
 		"list with a gap":       {Local, []DeviceSelector{{UDID: iPadUDID}, {Name: "iPad Air"}}, xcuitest, "device 2: the entry has no udid"},
 		"list of one":           {Local, []DeviceSelector{{PlatformVersion: "27"}}, xcuitest, "device 1: the entry has no udid"},
@@ -72,9 +77,16 @@ func TestLocalIOSRefusesAuto(t *testing.T) {
 			"in options": {"appium:options": map[string]any{"udid": auto}},
 			"beside one": {"udid": iPadUDID, "appium:options": map[string]any{"udid": auto}},
 		} {
-			for _, provider := range []string{Local, Generic, ""} {
-				if issues := ValidateIOSDevice(provider, nil, with(xcuitest, capabilities)); len(issues) != 1 || !strings.Contains(issues[0].Error(), `"auto"`) {
-					t.Errorf("%s %q on %q: %v", name, auto, provider, issues)
+			capabilities = with(xcuitest, capabilities)
+			if issues := ValidateIOSDevice(Local, nil, capabilities); len(issues) != 1 || !strings.Contains(issues[0].Error(), `"auto"`) {
+				t.Errorf("%s %q: %v", name, auto, issues)
+			}
+			// The generic provider only warns: Appium takes an iPad that is
+			// attached, and a simulator is refused once the session is open.
+			for _, provider := range []string{Generic, ""} {
+				issues, err := ValidateIOSDevice(provider, nil, capabilities), CheckIOSDevice(provider, SessionRequest{Capabilities: capabilities})
+				if len(issues) > 0 || err != nil {
+					t.Errorf("%s %q on %q: %v, %v", name, auto, provider, issues, err)
 				}
 			}
 		}
@@ -122,6 +134,10 @@ func TestGenericIOSWithoutUDIDWarns(t *testing.T) {
 	}{
 		"unnamed":      {"", nil, xcuitest, true},
 		"named":        {Generic, nil, named, false},
+		"auto":         {Generic, nil, with(xcuitest, map[string]any{"appium:udid": " Auto "}), true},
+		"auto inside":  {"", nil, with(xcuitest, map[string]any{"appium:options": map[string]any{"udid": "auto"}}), true},
+		"secret":       {Generic, nil, with(xcuitest, map[string]any{"udid": "{{secret.IPAD}}"}), false},
+		"refused":      {Generic, nil, with(xcuitest, map[string]any{"udid": 7.0}), false},
 		"list, a gap":  {Generic, []DeviceSelector{{UDID: iPadUDID}, {Name: "iPad"}}, xcuitest, true},
 		"list":         {Generic, []DeviceSelector{{UDID: iPadUDID}}, xcuitest, false},
 		"local":        {Local, nil, xcuitest, false},
@@ -130,6 +146,23 @@ func TestGenericIOSWithoutUDIDWarns(t *testing.T) {
 		if got := UnnamedIOSDevice(test.provider, test.devices, test.capabilities); (got != "") != test.warns {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+	// "auto" beside a udid is another matter: the script does name its iPad.
+	for name, capabilities := range map[string]map[string]any{
+		"auto inside":     with(named, map[string]any{"appium:options": map[string]any{"udid": "auto"}}),
+		"auto outside":    with(xcuitest, map[string]any{"appium:udid": "AUTO", "appium:options": map[string]any{"udid": iPadUDID}}),
+		"beside a secret": with(xcuitest, map[string]any{"appium:udid": "{{secret.IPAD}}", "udid": "auto"}),
+	} {
+		got := UnnamedIOSDevice(Generic, nil, capabilities)
+		if !strings.Contains(got, `holds both a udid and "auto"`) || strings.Contains(got, iPadUDID) {
+			t.Errorf("%s: %q", name, got)
+		}
+		if issues := ValidateIOSDevice(Generic, nil, capabilities); len(issues) > 0 {
+			t.Errorf("%s is refused: %v", name, issues)
+		}
+	}
+	if got := UnnamedIOSDevice(Generic, nil, with(named, map[string]any{"appium:options": map[string]any{"udid": " "}})); got != "" {
+		t.Errorf("a blank udid beside one: %q", got)
 	}
 }
 
@@ -226,6 +259,53 @@ func TestIOSDeviceKeepsItsLabel(t *testing.T) {
 		evidence["device_label"] = label
 		if read, _ := RecordFromEvidence(evidence); read.DeviceLabel != "iPad15,3 · iOS 27.3 · "+first.DeviceTag {
 			t.Errorf("sent label %v: %q", label, read.DeviceLabel)
+		}
+	}
+}
+
+// Appium returns the platformVersion a script writes, as major.minor and
+// without a check, so for a device that did not answer the version is unknown.
+// The label still has it.
+func TestWrittenPlatformVersionIsNoAnswer(t *testing.T) {
+	described := DescribeDevice(map[string]any{"platformName": "iOS", "platformVersion": "27.0", "udid": iPadUDID})
+	silent := described.WithIOSDevice(IOSDevice{VersionWritten: true}, iPadUDID, SessionRecord{})
+	answered := described.WithIOSDevice(IOSDevice{VersionWritten: true, Version: "27.3.1"}, iPadUDID, SessionRecord{})
+	for name, test := range map[string]struct {
+		record SessionRecord
+		want   string
+	}{
+		"no answer":            {silent, ""},
+		"answered":             {answered, "27.3.1"},
+		"answered at the end":  {silent.WithIOSDeviceAtEnd(IOSDevice{Version: "27.3.1"}), "27.3.1"},
+		"renewed, no answer":   {described.WithIOSDevice(IOSDevice{VersionWritten: true}, iPadUDID, answered), "27.3.1"},
+		"not written, no word": {described.WithIOSDevice(IOSDevice{}, iPadUDID, SessionRecord{}), "27.0"},
+	} {
+		if test.record.PlatformVersion != test.want || test.record.DeviceLabel != "iOS 27.0 · "+DeviceTag(iPadUDID) {
+			t.Errorf("%s: version %q, label %q", name, test.record.PlatformVersion, test.record.DeviceLabel)
+		}
+		test.record.Provider = Local
+		if read, ok := RecordFromEvidence(test.record.Evidence()); !ok || !reflect.DeepEqual(read, test.record) {
+			t.Errorf("%s: read back %+v, sent %+v", name, read, test.record)
+		}
+	}
+}
+
+func TestPlannedWDAPorts(t *testing.T) {
+	for name, test := range map[string]struct {
+		written any
+		count   int
+		want    []int
+	}{
+		"one":        {8101.0, 1, []int{8101}},
+		"a list":     {"8101", 3, []int{8101, 8102, 8103}},
+		"a secret":   {"{{secret.PORT}}", 2, nil},
+		"none":       {nil, 1, nil},
+		"not a port": {"any", 1, nil},
+		"past 65535": {65535.0, 2, nil},
+	} {
+		ports, known := PlannedWDAPorts(with(xcuitest, map[string]any{"appium:options": map[string]any{WDALocalPort: test.written}}), test.count)
+		if known != (test.want != nil) || known && !reflect.DeepEqual(ports, test.want) {
+			t.Errorf("%s: %v, %v", name, ports, known)
 		}
 	}
 }

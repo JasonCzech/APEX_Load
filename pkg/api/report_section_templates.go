@@ -572,6 +572,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <div class="kpi"><b>Environment</b><div class="v">{{reportEnvironment .Report}}</div></div>
   <div class="kpi"><b>Runtime overrides</b><div class="v">{{if .Report.ChangeAttribution.RuntimeOverrides}}Yes{{else}}No{{end}}</div></div>
 </div>
+{{range deviceConditions .}}<p class="section-copy">{{.}}</p>{{end}}
 {{end}}
 
 {{define "controller_failover"}}

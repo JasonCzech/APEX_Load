@@ -379,6 +379,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 	currentWorkload := comparisonWorkloadKey(current, p.GroupMappings, request.Population)
 	out.Workload = &BaselineWorkloadQualification{Current: currentWorkload, Baselines: map[string]rca.WorkloadQualification{}}
 	qualifications := map[string][]string{}
+	groupConditions := map[string]map[string]string{}
 	keys := map[baselineTransactionKey]bool{}
 	for k := range current.transactions {
 		keys[k] = true
@@ -386,6 +387,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 	for _, b := range baselines {
 		out.Baselines = append(out.Baselines, b.identity)
 		out.Telemetry = append(out.Telemetry, b.telemetry)
+		groupConditions[b.identity.ID] = baselineGroupConditions(current, b)
 		for _, warning := range b.warnings {
 			out.Warnings = append(out.Warnings, b.identity.Name+": "+warning)
 		}
@@ -451,6 +453,9 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 					if note := baselineIdleWaitOneSided(row.Current.IdleWaitSamples, cell.Measurement.IdleWaitSamples); note != "" {
 						cell.Qualification = append(cell.Qualification, note)
 					}
+					if note := groupConditions[b.identity.ID][key.group]; note != "" {
+						cell.Qualification = append(cell.Qualification, note)
+					}
 				}
 				row.Baselines[b.identity.ID] = cell
 			}
@@ -487,7 +492,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 	}
 	out.DeviceNotes = baselineDeviceNotes(current, baselines)
 	if len(out.Devices) > 0 {
-		out.Warnings = append(out.Warnings, "Device observer rows compare each whole run (not the selected load windows), pairing devices by device label (with group and VUser when a label is shared) and steps by name; a device or step only one run has, and a row whose VUser drove several devices, is listed but not judged. device_ui_p90 and device_launch_p90 need 100 UI times on each side.")
+		out.Warnings = append(out.Warnings, "Device observer rows compare each whole run (not the selected load windows), pairing devices by device label (with group and VUser when a label is shared; an iPad or iPhone by its tag) and steps by name; a device or step only one run has, and a row whose VUser drove several devices, is listed but not judged. device_ui_p90 and device_launch_p90 need 100 UI times on each side.")
 	}
 	buildBaselineFindings(out)
 	out.Verdict = evaluateBaselineRegression(out)
@@ -499,15 +504,16 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 // they can contain credential references. A runtime difference is listed with
 // the placeholder baselineRecordedSetupValue instead of its values.
 func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDifference {
-	// An older archive holds a device that its runtime rows name as it was
-	// written, so every side is compared as it is shown now.
-	currentFinal, baselineFinal := maskRunArchiveProvenance(a.manifest.Provenance), maskRunArchiveProvenance(b.manifest.Provenance)
+	masked := func(provenance RunArchiveProvenance) RunArchiveProvenance {
+		return maskRowsForComparison(maskRunArchiveProvenance(provenance))
+	}
+	currentFinal, baselineFinal := masked(a.manifest.Provenance), masked(b.manifest.Provenance)
 	left, right := currentFinal, baselineFinal
 	if a.manifest.InitialProvenance != nil {
-		left = maskRunArchiveProvenance(*a.manifest.InitialProvenance)
+		left = masked(*a.manifest.InitialProvenance)
 	}
 	if b.manifest.InitialProvenance != nil {
-		right = maskRunArchiveProvenance(*b.manifest.InitialProvenance)
+		right = masked(*b.manifest.InitialProvenance)
 	}
 	result := []BaselineSetupDifference{}
 	// Two app builds are what a comparison is for, not a setup difference.

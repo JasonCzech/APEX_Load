@@ -6,6 +6,8 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -13,14 +15,14 @@ import (
 )
 
 const (
-	// defaultWDAPort is WebDriverAgent's own local port, which the first
+	// DefaultWDAPort is WebDriverAgent's own local port, which the first
 	// session without a device list on an Appium host uses.
-	defaultWDAPort = 8100
-	// firstWDAPort and lastWDAPort are the local ports given to other
+	DefaultWDAPort = 8100
+	// FirstWDAPort and LastWDAPort are the local ports given to other
 	// sessions. They end below the ports Appium's Android drivers take (from
 	// 8200).
-	firstWDAPort = 8110
-	lastWDAPort  = 8199
+	FirstWDAPort = 8110
+	LastWDAPort  = 8199
 	// maxWDAPortTries is how many ports one session is asked for with when
 	// the Appium host has other programs on them.
 	maxWDAPortTries = 3
@@ -42,9 +44,9 @@ var openWDAPorts wdaPorts
 func (p *wdaPorts) take(host string, from int) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	const count = lastWDAPort - firstWDAPort + 1
+	const count = LastWDAPort - FirstWDAPort + 1
 	for offset := range count {
-		port := firstWDAPort + (from-firstWDAPort+offset)%count
+		port := FirstWDAPort + (from-FirstWDAPort+offset)%count
 		if p.used[host][port] == 0 {
 			p.useLocked(host, port)
 			return port
@@ -57,10 +59,10 @@ func (p *wdaPorts) take(host string, from int) int {
 func (p *wdaPorts) takeDefault(host string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.used[host][defaultWDAPort] > 0 {
+	if p.used[host][DefaultWDAPort] > 0 {
 		return false
 	}
-	p.useLocked(host, defaultWDAPort)
+	p.useLocked(host, DefaultWDAPort)
 	return true
 }
 
@@ -99,7 +101,8 @@ func (p *wdaPorts) free(host string, ports []int) {
 // wdaPort is what a virtual user holds, for all the sessions it opens: its
 // port or, of a list whose script writes the first port, the whole list's, so
 // no other session gets a port that an entry has yet to use. The zero value
-// holds none. chosen is the port APEX gave it, which may change; 0 for none.
+// holds none. chosen is the port the script leaves to APEX, the driver's
+// default included, which may change; 0 for one the script writes.
 type wdaPort struct {
 	host   string
 	ports  []int
@@ -117,18 +120,28 @@ func appiumHost(server *url.URL) string {
 }
 
 // takeWDAPort gives an iOS session its own WebDriverAgent port, unless the
-// script runs WebDriverAgent itself. The first session without a device list
+// script runs WebDriverAgent itself: the port it answers on is only noted, when
+// that is on the Appium host. The first session without a device list
 // keeps WebDriverAgent's default, which is only noted here. Any other gets one
 // from the range: entry 1 of a list asks for the first port, entry 2 for the
 // second, so a device usually gets the port of its last run back, where its
 // WebDriverAgent may still answer. A port the script writes is used as it is;
 // beside a list it is the first entry's (deviceprovider.WrittenWDAPorts).
+// With the range full the session is sent no port: no Mac has that many
+// iPads, so the host is a hub, and each Mac behind it has its own ports.
 func (a *Appium) takeWDAPort() error {
 	a.freeWDAPort()
-	if !a.ownIOS || deviceprovider.CapabilityWritten(a.capabilities, "webDriverAgentUrl") {
+	if !a.ownIOS {
 		return nil
 	}
 	host := appiumHost(a.driver.base)
+	if urls := deviceprovider.WebDriverAgentURLs(a.capabilities); len(urls) > 0 {
+		if ports := OwnWDAPorts(host, urls); len(ports) > 0 {
+			a.wdaPort = wdaPort{host: host, ports: ports}
+			openWDAPorts.use(host, ports)
+		}
+		return nil
+	}
 	if deviceprovider.CapabilityWritten(a.capabilities, deviceprovider.WDALocalPort) {
 		capabilities, ports, err := deviceprovider.WrittenWDAPorts(a.capabilities, a.device)
 		if err != nil {
@@ -139,33 +152,56 @@ func (a *Appium) takeWDAPort() error {
 		return nil
 	}
 	if a.device.Index == 0 && openWDAPorts.takeDefault(host) {
-		a.wdaPort = wdaPort{host: host, ports: []int{defaultWDAPort}}
+		a.wdaPort = wdaPort{host: host, ports: []int{DefaultWDAPort}, chosen: DefaultWDAPort}
 		return nil
 	}
-	return a.chooseWDAPort(host, firstWDAPort+max(a.device.Index, 1)-1)
+	a.chooseWDAPort(host, FirstWDAPort+max(a.device.Index, 1)-1)
+	return nil
 }
 
-func (a *Appium) chooseWDAPort(host string, from int) error {
+// OwnWDAPorts are the ports of the Appium host on which a WebDriverAgent that
+// the script runs itself answers: a loopback address there is the Appium
+// host's own. An iPad's address on the network takes none.
+func OwnWDAPorts(host string, urls []string) []int {
+	var ports []int
+	for _, text := range urls {
+		address, err := url.Parse(text)
+		if err != nil {
+			continue
+		}
+		if at := appiumHost(address); at != host && at != "localhost" {
+			continue
+		}
+		if port, err := strconv.Atoi(address.Port()); err == nil && !slices.Contains(ports, port) {
+			ports = append(ports, port)
+		}
+	}
+	return ports
+}
+
+// chooseWDAPort gives the session a free port of the range; false when there
+// is none.
+func (a *Appium) chooseWDAPort(host string, from int) bool {
 	port := openWDAPorts.take(host, from)
 	if port == 0 {
-		return fmt.Errorf("this generator already uses all the WebDriverAgent ports from %d to %d on the Appium host: run fewer iOS sessions there", firstWDAPort, lastWDAPort)
+		return false
 	}
 	a.wdaPort = wdaPort{host: host, ports: []int{port}, chosen: port}
 	// A copy: a session request that was given up on may still read the map.
 	a.capabilities = maps.Clone(a.capabilities)
 	a.capabilities["appium:"+deviceprovider.WDALocalPort] = port
-	return nil
+	return true
 }
 
-// moveWDAPort takes another port when the server says that the chosen one is
-// in use on its host, which APEX cannot see. moved is false for any other
-// error.
+// moveWDAPort takes another port when the server says that the chosen one, or
+// the default, is in use on its host, which APEX cannot see. moved is false for
+// any other error, and for a port the script writes.
 func (a *Appium) moveWDAPort(cause error) (moved bool) {
 	if a.wdaPort.chosen == 0 || !portInUse(cause, a.wdaPort.chosen) {
 		return false
 	}
 	held := a.wdaPort
-	if a.chooseWDAPort(held.host, held.chosen+1) != nil {
+	if !a.chooseWDAPort(held.host, max(held.chosen+1, FirstWDAPort)) {
 		return false
 	}
 	openWDAPorts.free(held.host, held.ports)
