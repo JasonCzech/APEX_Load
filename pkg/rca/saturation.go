@@ -101,6 +101,7 @@ func onlyCounted(waits []Series, graph Graph) bool {
 // source, may have several measured things (severalThings), so they show it
 // only when no label both series have differs. A name that several things have
 // (localhost, a pod of two clusters) shows it only within one source besides.
+// Two pods are two things whatever they share: the replicas of a workload are.
 func sameThing(a, b Series, graph Graph) bool {
 	named := func(s Series) []string {
 		var out []string
@@ -116,6 +117,9 @@ func sameThing(a, b Series, graph Graph) bool {
 	if len(of) == 0 && len(other) == 0 {
 		return oneSource && !labelsDiffer(a, b)
 	}
+	if podsDiffer(of, other) {
+		return false
+	}
 	return slices.ContainsFunc(of, func(n string) bool {
 		if !slices.Contains(other, n) {
 			return false
@@ -127,7 +131,8 @@ func sameThing(a, b Series, graph Graph) bool {
 
 // severalThings reports whether several measured things, such as two
 // databases, may be on or behind one node. Only a pod and a workload are one
-// thing by themselves, named by labels or as a provider's entity:
+// thing by themselves, named by labels or as a provider's entity, and a
+// workload only where no two pods of it are named (podsDiffer):
 //   - a host or a cluster node runs several, and its name has no port;
 //   - a service or a queue is served or read by several;
 //   - any other provider entity (a host, a service, an application, a process
@@ -139,25 +144,63 @@ func sameThing(a, b Series, graph Graph) bool {
 func severalThings(id string) bool {
 	if entity, ok := strings.CutPrefix(id, entityNodePrefix); ok {
 		_, entity, _ = strings.Cut(entity, ":")
-		return !onePlaceEntity(entity)
+		pod, workload := placeEntity(entity)
+		return !pod && !workload
 	}
 	kind, _, ok := infrastructureNode(id)
 	return !ok || kind != InfraPod && kind != InfraWorkload
 }
 
-// onePlaceEntity reports whether a provider entity's ID says it is a pod or a
+// placeEntity reports whether a provider entity's ID says it is a pod or a
 // workload, as Dynatrace's do (CLOUD_APPLICATION_INSTANCE-1A2B, K8S_POD-1A2B).
-func onePlaceEntity(id string) bool {
+func placeEntity(id string) (pod, workload bool) {
 	i := strings.LastIndex(id, "-")
 	if i <= 0 {
-		return false
+		return false, false
 	}
 	switch strings.ToUpper(id[:i]) {
-	case "CLOUD_APPLICATION_INSTANCE", "KUBERNETES_POD", "K8S_POD",
-		"CLOUD_APPLICATION", "K8S_DEPLOYMENT", "K8S_STATEFULSET", "K8S_DAEMONSET":
-		return true
+	case "CLOUD_APPLICATION_INSTANCE", "KUBERNETES_POD", "K8S_POD":
+		return true, false
+	case "CLOUD_APPLICATION", "K8S_DEPLOYMENT", "K8S_STATEFULSET", "K8S_DAEMONSET":
+		return false, true
 	}
-	return false
+	return false, false
+}
+
+// podsDiffer reports whether two series' nodes name pods and none in common.
+// Only names of one form are compared: a pod's labels and each type of a
+// provider's entity name the same pod differently. The nodes are read, not the
+// labels, whose pod may be the exporter's.
+func podsDiffer(a, b []string) bool {
+	pods := func(nodes []string) map[string][]string {
+		out := map[string][]string{}
+		for _, n := range nodes {
+			form := InfraPod
+			if entity, ok := strings.CutPrefix(n, entityNodePrefix); ok {
+				_, id, _ := strings.Cut(entity, ":")
+				if pod, _ := placeEntity(id); !pod {
+					continue
+				}
+				form = n[:strings.LastIndex(n, "-")]
+			} else if kind, _, ok := infrastructureNode(n); !ok || kind != InfraPod {
+				continue
+			}
+			out[form] = append(out[form], n)
+		}
+		return out
+	}
+	of, other := pods(a), pods(b)
+	differ := false
+	for form, names := range of {
+		if len(other[form]) == 0 {
+			continue
+		}
+		if slices.ContainsFunc(names, func(n string) bool { return slices.Contains(other[form], n) }) {
+			return false
+		}
+		differ = true
+	}
+	return differ
 }
 
 // labelsDiffer reports whether a label both series have tells what they

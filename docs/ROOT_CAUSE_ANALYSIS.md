@@ -1159,7 +1159,8 @@ errors, or falling throughput, on a transaction or action series.
     (a Dynatrace host), or in one source, so each of these shows it only when
     no label both series have differs (`instance` has the exporter's port). A
     pod or a workload, by its labels or as a Dynatrace entity, is one thing
-    whatever the other labels say. A name that several things have
+    whatever the other labels say, but two pods are two databases even where
+    they share a workload, as a StatefulSet's replicas do. A name that several things have
     (`localhost`, a pod of two clusters) shows it only within one source
     besides. Otherwise they count as not measured. When they rose too it costs
     0.5.

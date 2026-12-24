@@ -210,8 +210,8 @@ func TestWaitsOfAnotherDatabaseOnTheHostSayNothing(t *testing.T) {
 }
 
 // Whatever kind of node two databases have in common, what tells their series
-// apart does so there too. Only a pod and a workload are one thing whatever
-// their exporters are.
+// apart does so there too. Only a pod, and a workload whose pods are not named,
+// are one thing whatever their exporters are.
 func TestWaitsOfAnotherDatabaseOnACommonNodeSayNothing(t *testing.T) {
 	for node, several := range map[string]bool{
 		InfrastructureNodeID(InfraHost, "db1"):                       true,
@@ -256,6 +256,54 @@ func TestWaitsOfAnotherDatabaseOnACommonNodeSayNothing(t *testing.T) {
 			if _, v := judgePresets(t, "database_wait", deadlocks, locks); v.Verdict != waited {
 				t.Errorf("%s, waits of %s: %+v", node, port, v)
 			}
+		}
+	}
+}
+
+// The replicas of a workload are several databases: another's waits say nothing
+// of this one's, whatever node both have in common. A pod only one of them
+// names, or names in another way, tells nothing apart.
+func TestWaitsOfAnotherReplicaSayNothing(t *testing.T) {
+	workload, service := InfrastructureNodeID(InfraWorkload, "shop/db"), InfrastructureNodeID(InfraService, "db")
+	pod := func(name string) string { return InfrastructureNodeID(InfraPod, "shop/"+name) }
+	entity := func(id string) string { return EntityNodeID("dynatrace", id) }
+	const notMeasured, rose = "waits were not measured", "waits rose too"
+	for name, c := range map[string]struct {
+		statements, waits []string
+		own               bool
+	}{
+		"another replica":               {[]string{pod("db-0"), workload}, []string{pod("db-1"), workload}, false},
+		"its own":                       {[]string{pod("db-0"), workload}, []string{pod("db-0"), workload}, true},
+		"of the workload":               {[]string{pod("db-0"), workload}, []string{workload}, true},
+		"of several, its own too":       {[]string{pod("db-0"), workload}, []string{pod("db-1"), pod("db-0"), workload}, true},
+		"another behind the service":    {[]string{pod("db-0"), service}, []string{pod("db-1"), service}, false},
+		"another replica's entity":      {[]string{entity("CLOUD_APPLICATION_INSTANCE-1"), entity("CLOUD_APPLICATION-9")}, []string{entity("CLOUD_APPLICATION_INSTANCE-2"), entity("CLOUD_APPLICATION-9")}, false},
+		"another replica on the host":   {[]string{entity("K8S_POD-1"), entity("HOST-9")}, []string{entity("K8S_POD-2"), entity("HOST-9")}, false},
+		"its pod named in another way":  {[]string{pod("db-0"), workload}, []string{entity("K8S_POD-1"), workload}, true},
+		"its pod's other type of names": {[]string{entity("CLOUD_APPLICATION_INSTANCE-1"), workload}, []string{entity("K8S_POD-2"), workload}, true},
+	} {
+		preset := func(kind, unit string, from, to float64, nodes []string, instance string) Series {
+			s := presetSeries(kind, unit, "db", 0, from, to, 45)
+			s.ID += instance
+			s.Nodes = nodes
+			s.Measured = &Measured{Source: "prom", Dimensions: map[string]string{"instance": instance}}
+			return s
+		}
+		for to, own := range map[float64]string{0: "", 0.9: rose} {
+			confidence, reason := ConfidenceMedium, notMeasured
+			if c.own {
+				if reason = own; own == "" {
+					confidence = ConfidenceHigh
+				}
+			}
+			// Whichever exporter measured it.
+			h, v := judgePresets(t, "slow_query", preset(signatures.KindDBQueryTime, "ms", 4, 50, c.statements, "10.0.0.1:9187"), preset(signatures.KindDBWait, "seconds/s", 0, to, c.waits, "10.0.0.1:9104"))
+			if reasons := strings.Join(v.Reasons, "; "); confidenceOf(h) != confidence || !strings.Contains(reasons, reason) || reason == "" && reasons != "" || reason == notMeasured && strings.Contains(reasons, rose) {
+				t.Errorf("%s, waits to %v: %q %q", name, to, confidenceOf(h), reasons)
+			}
+		}
+		if _, v := judgePresets(t, "database_wait", preset(signatures.KindDBWait, "count", 0, 0, c.statements, ":9187"), preset(signatures.KindDBWait, "seconds/s", 0, 0, c.waits, ":9104")); (v.Verdict == signatures.Contradicted) != c.own {
+			t.Errorf("%s: %+v", name, v)
 		}
 	}
 }
