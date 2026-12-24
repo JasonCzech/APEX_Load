@@ -23,6 +23,7 @@ func deviceFault(session string, from, to int) DeviceFault {
 }
 
 func TestDeviceValidityRules(t *testing.T) {
+	slot := func(f DeviceFault) DeviceFault { f.Slot = 1; return f }
 	ten := func(lost ...DeviceFault) *DeviceEvidence { return &DeviceEvidence{Sessions: 10, Lost: lost} }
 	for name, tc := range map[string]struct {
 		devices *DeviceEvidence
@@ -43,6 +44,7 @@ func TestDeviceValidityRules(t *testing.T) {
 		"both lost, one after the other":       {&DeviceEvidence{Sessions: 2, Lost: []DeviceFault{deviceFault("a", 2, 0), deviceFault("b", 6, 0)}}, ValidityInvalid, RuleDeviceLost, []int{2, 6}},
 		"both lost, the first back by then":    {&DeviceEvidence{Sessions: 2, Lost: []DeviceFault{deviceFault("a", 2, 4), deviceFault("b", 6, 0)}}, ValiditySuspect, RuleDeviceLost, []int{2, 3, 6}},
 		"one of two lost twice in an interval": {&DeviceEvidence{Sessions: 2, Lost: []DeviceFault{{Session: "a", Start: validityStart.Add(2100 * time.Millisecond), End: validityStart.Add(2200 * time.Millisecond), Returned: true}, deviceFault("a", 2, 0)}}, ValiditySuspect, RuleDeviceLost, []int{2}},
+		"both of one VUser lost":               {&DeviceEvidence{Sessions: 2, Lost: []DeviceFault{deviceFault("a", 2, 0), slot(deviceFault("a", 6, 0))}}, ValidityInvalid, RuleDeviceLost, []int{2, 6}},
 		"one lost, and one never opened":       {&DeviceEvidence{Sessions: 10, Unopened: 1, Lost: []DeviceFault{deviceFault("a", 4, 0)}}, ValiditySuspect, RuleDeviceLost + " " + RuleDeviceSessionUnopened, []int{4}},
 		"too many samples missing":             {&DeviceEvidence{Sessions: 10, Samples: 80, MissingSamples: 20}, ValiditySuspect, RuleDeviceSamplesMissing, nil},
 		"no sample at all":                     {&DeviceEvidence{Sessions: 10, MissingSamples: 20}, ValiditySuspect, RuleDeviceSamplesMissing, nil},

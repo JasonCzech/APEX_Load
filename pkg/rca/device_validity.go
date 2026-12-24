@@ -43,7 +43,9 @@ type DeviceFault struct {
 	Session, Device, Host string
 	// Lifetime tells apart the VUsers that had one name after another, 0 when
 	// that is not known.
-	Lifetime   uint64
+	Lifetime uint64
+	// Slot tells apart the devices one VUser was without at the same time.
+	Slot       int
 	Start, End time.Time
 	// Returned says the device, or another in its place, answered at End.
 	// Otherwise End is when the VUser last did anything.
@@ -106,11 +108,12 @@ func (d *DeviceEvidence) judge(intervals []ValidityInterval, rules ValidityRules
 		out[RuleDeviceLost] = ValiditySuspect
 		during, gone := make([][]DeviceFault, len(intervals)), make([]int, len(intervals)+1)
 		// A device lost twice within an interval is one device.
-		type vuser struct {
-			name     string
+		type device struct {
+			vuser    string
 			lifetime uint64
+			slot     int
 		}
-		counted := map[vuser]int{}
+		counted := map[device]int{}
 		for _, f := range d.Lost {
 			first, last := f.span(intervals)
 			if first < 0 {
@@ -122,7 +125,7 @@ func (d *DeviceEvidence) judge(intervals []ValidityInterval, rules ValidityRules
 			if !f.Returned {
 				last = len(intervals) - 1
 			}
-			of := vuser{f.Session, f.Lifetime}
+			of := device{f.Session, f.Lifetime, f.Slot}
 			if first = max(first, counted[of]); first <= last {
 				gone[first]++
 				gone[last+1]--

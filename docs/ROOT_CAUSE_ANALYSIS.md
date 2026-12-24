@@ -78,7 +78,11 @@ intervals that were not valid and any limitations.
     whose VUser just finished is not lost, nor is one the run's stop cut short.
     Devices that one VUser's parallel branches drive are counted one by one, by
     the names seen in one iteration: rows do not say which branch they are of, so
-    two with the same name count as one.
+    two with the same name count as one. Nor does a failed row say it, so another
+    of a VUser's devices counts as lost only where rows cannot be of one device
+    (they name two, ran at the same time, or ended two sessions in one iteration),
+    and all of them where an iteration failed with no device answering while one
+    was lost. Anything less counts one, and leaves the run suspect.
   - `device_samples_missing`: skipped sampling ticks and dropped samples, as a
     share of all that were due over the whole run (long steps skip some, so no
     shorter stretch is judged). Never invalid. It lowers only what rests on those

@@ -639,7 +639,7 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 	}
 	if a.session == "" {
 		if a.lost {
-			return fmt.Errorf("%s the appium session ended earlier and is opened again at the next iteration: %s", protocol.SessionLostPrefix, a.lostReason)
+			return fmt.Errorf("%s %s and is opened again at the next iteration: %s", protocol.SessionLostPrefix, protocol.SessionEndedEarlier, a.lostReason)
 		}
 		return fmt.Errorf("the appium session is not open")
 	}
