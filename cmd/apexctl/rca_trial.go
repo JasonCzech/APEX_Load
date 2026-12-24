@@ -29,6 +29,7 @@ const rcaTrialUsage = `Usage:
   apexctl rca trial plan --plan FILE
   apexctl rca trial add --corpus DIR --plan FILE --trial ID --run RUN_ID
       --journal FILE [--timeout DURATION]
+  apexctl rca trial candidates --project ID --out FILE
 
 plan checks a trial plan (apexload.rca_trial_plan.v1) and prints its trials, in
 the order they are to be run. add records one finished run as a trial: it
@@ -37,6 +38,11 @@ run's final archive, has it analyzed, and appends the trial, with the digest of
 the evidence the analysis read, to the corpus manifest. Nothing the analysis
 says becomes a label. Adding a trial that is already recorded with the same run
 changes nothing.
+
+candidates writes what the project's analysts say its runs' causes were to a new
+file, each with what it lacks to be a trial. They are not trials: the file is
+refused in a corpus. It can name customers' systems and people, so it is
+refused in a Git repository too.
 
 Common flags: --api URL --api-key KEY --bearer-token TOKEN`
 
@@ -162,6 +168,9 @@ func executeRCATrialCommand(ctx context.Context, args []string, out io.Writer) e
 		return err
 	}
 	verb := args[0]
+	if verb == "candidates" {
+		return executeRCATrialCandidates(ctx, args[1:], out)
+	}
 	flags := newAnalysisCLIFlags("rca trial " + verb)
 	planFile := flags.set.String("plan", "", "trial plan")
 	var corpus, trialID, runID, journalFile string
@@ -175,7 +184,7 @@ func executeRCATrialCommand(ctx context.Context, args []string, out io.Writer) e
 		flags.set.StringVar(&journalFile, "journal", "", "the lab's fault journal")
 		flags.set.DurationVar(&timeout, "timeout", timeout, "how long the run, its archive and its analysis may take to settle")
 	default:
-		return fmt.Errorf("unknown rca trial command %q (plan or add)", verb)
+		return fmt.Errorf("unknown rca trial command %q (plan, add or candidates)", verb)
 	}
 	if done, err := flags.parse(args[1:], rcaTrialUsage, out); done || err != nil {
 		return err

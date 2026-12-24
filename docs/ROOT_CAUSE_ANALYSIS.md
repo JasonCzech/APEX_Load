@@ -2594,7 +2594,9 @@ returning v1.
 - **Clients.** `apexctl rca analyze --id RUN [--enrich] [--baseline-id RUN]`,
   `apexctl rca status --id RUN --analysis-id ID`, `apexctl rca show --id RUN`
   and `apexctl rca bundle --id RUN --analysis-id ID`, and `apexctl rca eval`
-  and `apexctl rca trial plan|add` for the evaluation corpus; `--wait DURATION` (at most 10m) on `analyze`,
+  and `apexctl rca trial plan|add` for the evaluation corpus, and `apexctl rca
+  trial candidates --project ID --out FILE` for the project's verdicts, in a file kept
+  outside it (see the [corpus README](qa/rca-eval/README.md#candidates-from-analysts-verdicts)); `--wait DURATION` (at most 10m) on `analyze`,
   `status` and `show` polls until the analysis ends (`show`: until an
   automatic analysis completes), and exits 3 (controller or transport
   failure) when a poll fails or answers with something unreadable, rather

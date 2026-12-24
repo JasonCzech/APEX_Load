@@ -352,3 +352,20 @@ which the lab has no fault for: write a fault journal for one, with the
 bottleneck verified by the generator's own measurements, and use `apexctl rca
 trial add`. Every provider the corpus uses needs a
 qualification record in [`../qualification`](../qualification).
+
+### Candidates from analysts' verdicts
+
+`apexctl rca trial candidates --project ID --out FILE` writes the verdicts analysts gave
+a project's analyses to a new local file (`apexload.rca_trial_candidates.v1`), readable by
+its owner only. It adds nothing to this corpus: it refuses a file in a corpus directory
+or in any Git repository, because customers' systems, devices and people can be named in
+it.
+
+A candidate is not a trial. Its `needs` list what it lacks: a second reviewer who judged
+on their own, evidence of the cause that is not from the analysis, the fault's start and
+end, the run's archive, and customers' names removed. `disputed` marks one that another
+analyst contradicts. Someone who has all of that writes the trial by hand, with
+`origin` `field` ([Trial labels](#trial-labels)), which counts toward no release bar. Customers' archives never enter the repository.
+
+Verdicts are of the runs somebody chose to judge, usually after reading the analysis.
+No share of them is an accuracy rate.
