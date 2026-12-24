@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApi } from '../../hooks/useApi'
 import type { RcaAnalysisResponse } from '../../types/rca'
 import { getErrorMessage } from '../../utils/errorUtils'
-import { normalizeRcaAssessment } from './rcaModel'
+import { normalizeRcaResponse } from './rcaModel'
 
 // A pending analysis is polled from every 2 s, backing off to every 15 s.
 const POLL_MS = 2000
@@ -32,10 +32,6 @@ export interface RootCauseAnalysisModel {
   // read before then still calls them pending.
   ended: RcaAnalysisResponse[]
   reload: () => void
-}
-
-function normalized(response: RcaAnalysisResponse): RcaAnalysisResponse {
-  return response.assessment ? { ...response, assessment: normalizeRcaAssessment(response.assessment) } : response
 }
 
 // useRootCauseAnalysis loads a run's root-cause analysis: the one the route
@@ -79,7 +75,7 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
     const load = async (id: string | undefined, first: boolean): Promise<void> => {
       if (first) setLoading(true)
       try {
-        const next = normalized(id
+        const next = normalizeRcaResponse(id
           ? await api.getRootCauseAnalysis(testId, id, { signal: controller.signal })
           : await api.getRootCauseAssessment(testId, { signal: controller.signal }))
         if (controller.signal.aborted) return
@@ -107,7 +103,7 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
     setRequesting(true)
     setRequestError('')
     try {
-      return normalized(await api.requestRootCauseAnalysis(testId, body))
+      return normalizeRcaResponse(await api.requestRootCauseAnalysis(testId, body))
     } catch (err) {
       setRequestError(getErrorMessage(err, 'Unable to start a root-cause analysis'))
       return null
@@ -123,7 +119,7 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
     setCancelling(true)
     setRequestError('')
     try {
-      const next = normalized(await api.cancelRootCauseAnalysis(testId, id).catch((err: unknown) => {
+      const next = normalizeRcaResponse(await api.cancelRootCauseAnalysis(testId, id).catch((err: unknown) => {
         if ((err as { status?: number } | null)?.status !== 409) throw err
         return api.getRootCauseAnalysis(testId, id)
       }))

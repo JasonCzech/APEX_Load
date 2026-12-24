@@ -211,138 +211,6 @@ func csvFindingsRows(write reportCSVWriteFunc, section string, findings []Report
 	return nil
 }
 
-// pdfRootCauseLines writes the generated root cause as text lines.
-func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []ReportRootCauseHypothesis, location *time.Location) {
-	if view == nil {
-		*lines = append(*lines, "No generated root-cause analysis is available for this run.")
-		return
-	}
-	*lines = append(*lines, "Source: "+reportRootCauseSourceLabel(view), "Outcome: "+rcaHumanize(view.Outcome), view.Summary)
-	if view.Validity != "" {
-		*lines = append(*lines, "Run validity: "+rcaHumanize(view.Validity)+reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)))
-	}
-	*lines = append(*lines, view.Notes...)
-	for _, h := range hypotheses {
-		strength := h.Confidence
-		if strength != "" {
-			strength += " confidence"
-		} else {
-			strength = h.Severity
-		}
-		*lines = append(*lines, fmt.Sprintf("#%d %s (%s)", h.Rank, h.Title, strength))
-		if len(h.Explains) > 0 {
-			*lines = append(*lines, "  Explains: "+strings.Join(h.Explains, "; "))
-		}
-		for _, relation := range h.Relation {
-			*lines = append(*lines, "  "+relation)
-		}
-		if h.AddedTime != "" {
-			*lines = append(*lines, "  "+h.AddedTime)
-		}
-		if onset := h.onsetText(location); onset != "" {
-			*lines = append(*lines, "  Onset: "+onset)
-		}
-		if h.Detail != "" {
-			*lines = append(*lines, "  "+h.Detail)
-		}
-		if len(h.Path) > 0 {
-			*lines = append(*lines, "  Path: "+strings.Join(h.Path, " > "))
-		}
-		for _, step := range h.Chain {
-			*lines = append(*lines, "  Evidence: "+step)
-		}
-		for _, reason := range h.Reasons {
-			*lines = append(*lines, "  Confidence: "+reason)
-		}
-		if view.Source == reportRootCauseV2 {
-			*lines = append(*lines, "  Contradicting evidence: "+reportListOr(h.Contradicting, "none found"))
-			*lines = append(*lines, "  Would disprove it: "+reportProvidedValue(h.Falsification))
-		}
-		for _, limitation := range h.Limitations {
-			*lines = append(*lines, "  Limitation: "+limitation)
-		}
-	}
-	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
-		*lines = append(*lines, fmt.Sprintf("%d more ranked in the Engineer report.", omitted))
-	}
-	for _, fault := range view.Faults {
-		*lines = append(*lines, "Fault: "+fault)
-	}
-	if len(view.Unexplained) > 0 {
-		*lines = append(*lines, "Not explained: "+strings.Join(view.Unexplained, "; "))
-	}
-	for _, t := range view.Targets {
-		*lines = append(*lines, "Breached target ("+t.Status+"): "+t.Target)
-		for _, finding := range t.Findings {
-			*lines = append(*lines, "  "+finding)
-		}
-	}
-	if view.MoreTargets > 0 {
-		*lines = append(*lines, fmt.Sprintf("%d more breached targets in the Engineer report.", view.MoreTargets))
-	}
-	for _, response := range view.LoadResponse {
-		*lines = append(*lines, "As the load grew: "+response)
-	}
-	for _, change := range view.Changes {
-		*lines = append(*lines, "Changed since the baseline: "+change)
-	}
-	if view.BaselineSelection != "" {
-		*lines = append(*lines, view.BaselineSelection)
-	}
-	for _, c := range view.Contributions {
-		*lines = append(*lines, "Steps behind "+c.Change)
-		for _, step := range c.Steps {
-			*lines = append(*lines, "  "+step)
-		}
-	}
-	for _, a := range view.Attributions {
-		*lines = append(*lines, "Where the added time went: "+a.Change)
-		for _, line := range a.Lines {
-			*lines = append(*lines, "  "+line)
-		}
-	}
-	for _, e := range view.Errors {
-		*lines = append(*lines, "Results behind "+e.Change)
-		for _, detail := range e.Details {
-			*lines = append(*lines, "  "+detail)
-		}
-	}
-	if view.MoreChanges > 0 {
-		*lines = append(*lines, fmt.Sprintf("%d more changes have their steps or failures in the Engineer report.", view.MoreChanges))
-	}
-	if b := view.BrowserBaseline; b != nil {
-		*lines = append(*lines, b.Summary)
-		for _, finding := range b.Findings {
-			*lines = append(*lines, "  "+finding)
-		}
-		for _, qualification := range b.Qualification {
-			*lines = append(*lines, "  "+qualification)
-		}
-		for _, limitation := range b.Limitations {
-			*lines = append(*lines, "  Limitation: "+limitation)
-		}
-	}
-	if s := view.BrowserSelection; s != nil {
-		*lines = append(*lines, s.Summary)
-		if len(s.Reasons) > 0 {
-			*lines = append(*lines, "  Reasons: "+strings.Join(s.Reasons, ", "))
-		}
-		for _, rej := range s.Rejected {
-			line := "  Rejected " + rej.TestID
-			if len(rej.Reasons) > 0 {
-				line += " (" + strings.Join(rej.Reasons, ", ") + ")"
-			}
-			if rej.Digest != "" {
-				line += " [" + rej.Digest + "]"
-			}
-			*lines = append(*lines, line)
-		}
-	}
-	for _, limitation := range view.Limitations {
-		*lines = append(*lines, "Limitation: "+limitation)
-	}
-}
-
 // csvRootCauseRows writes the generated root cause as CSV rows; each
 // hypothesis is keyed by its rank.
 func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRootCause, hypotheses []ReportRootCauseHypothesis) error {
@@ -357,7 +225,10 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		{"", "summary", view.Summary},
 		{"", "confidence", view.Confidence},
 		{"", "validity", view.Validity},
+		{"", "validity_reasons", strings.Join(rcaValidityReasonTexts(view.ValidityReasons), "; ")},
 		{"", "acceptance", view.Acceptance},
+		{"", "engine", view.Engine},
+		{"", "completed_at", reportOptionalUTC(view.CompletedAt)},
 	}
 	if view.Revision > 0 {
 		rows = append(rows, [3]string{"", "revision", fmt.Sprint(view.Revision)})
@@ -378,6 +249,12 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 				[3]string{key, "onset", reportOptionalUTC(h.Onset)}, [3]string{key, "onset_uncertainty_ms", h.onsetUncertaintyCell()},
 				[3]string{key, "window_end", reportOptionalUTC(h.WindowEnd)}, [3]string{key, "confidence_reasons", strings.Join(h.Reasons, "; ")})
 		}
+	}
+	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
+		rows = append(rows, [3]string{"", "note", fmt.Sprintf("%d more ranked in the Engineer report.", omitted)})
+	}
+	for i, action := range view.NextActions {
+		rows = append(rows, [3]string{fmt.Sprintf("next_action_%d", i+1), "text", action})
 	}
 	for i, fault := range view.Faults {
 		rows = append(rows, [3]string{fmt.Sprintf("fault_%d", i+1), "hypotheses", fault})
@@ -439,18 +316,15 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 			[3]string{"browser_selection", "reasons", strings.Join(s.Reasons, ", ")},
 		)
 		for _, rej := range s.Rejected {
-			val := rej.TestID
-			if len(rej.Reasons) > 0 {
-				val += " (" + strings.Join(rej.Reasons, ", ") + ")"
-			}
-			if rej.Digest != "" {
-				val += " [" + rej.Digest + "]"
-			}
-			rows = append(rows, [3]string{"browser_selection", "rejected_candidate", val})
+			rows = append(rows, [3]string{"browser_selection", "rejected_candidate", reportRejectedCandidate(rej)})
 		}
 	}
 	for _, c := range view.Coverage {
 		rows = append(rows, [3]string{"coverage", c.Evidence, strings.TrimSpace(c.Status + " " + c.Detail)})
+	}
+	for i, g := range view.CoverageGuidance {
+		key := fmt.Sprintf("unjudged_cause_%d", i+1)
+		rows = append(rows, [3]string{key, "cause", g.Title}, [3]string{key, "text", g.Text}, [3]string{key, "suggestions", strings.Join(g.Suggestions, "; ")})
 	}
 	for _, limitation := range view.Limitations {
 		rows = append(rows, [3]string{"", "limitation", limitation})
@@ -1065,7 +939,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	add(reportSectionRenderer{ID: "rca", Label: "Root-Cause Analysis",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("rca"))
-			pdfRootCauseLines(lines, d.RootCause, d.RootCauseHypotheses, reportTimeLocation(d.Report))
+			pdfRootCauseLines(lines, d.RootCause, d.RootCauseHypotheses, reportRootCauseBrief(d.Profile), reportTimeLocation(d.Report))
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {

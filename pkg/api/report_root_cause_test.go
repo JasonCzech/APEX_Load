@@ -100,7 +100,7 @@ func TestReportRootCauseFromV2(t *testing.T) {
 			t.Errorf("%s: %q", id, title)
 		}
 	}
-	if title := rcaSignatureTitles["broker_backlog"]; title != "Broker backlog" {
+	if title := rcaSignatureTitle("broker_backlog"); title != "Broker backlog" {
 		t.Fatal(title)
 	}
 	if title := rcaSeriesTitle("dependency/http:pay/response_bytes"); title != "http:pay · response size" {
@@ -408,7 +408,7 @@ func TestReportLimitsStepsWithItsHypotheses(t *testing.T) {
 		t.Fatalf("%d more, %+v", executive.MoreChanges, executive.Contributions)
 	}
 	var lines []string
-	pdfRootCauseLines(&lines, executive, reportRootCauseHypotheses(executive, RunArchiveReportProfile{RootCauseHypothesisLimit: 1}), time.UTC)
+	pdfRootCauseLines(&lines, executive, reportRootCauseHypotheses(executive, RunArchiveReportProfile{RootCauseHypothesisLimit: 1}), false, time.UTC)
 	if !slices.Contains(lines, "24 more changes have their steps or failures in the Engineer report.") {
 		t.Fatalf("%v", lines)
 	}
@@ -479,9 +479,9 @@ func TestReportRootCauseTellsWhatFollowsFromWhat(t *testing.T) {
 		t.Fatalf("%+v", view.Hypotheses)
 	}
 	var lines []string
-	pdfRootCauseLines(&lines, &view, view.Hypotheses, time.UTC)
+	pdfRootCauseLines(&lines, &view, view.Hypotheses, false, time.UTC)
 	text := strings.Join(lines, "\n")
-	for _, want := range []string{"  Follows from #1 " + wait, "Fault: #1 " + wait + ", with #2 " + pool, "Not explained: "} {
+	for _, want := range []string{"  Related causes: Follows from #1 " + wait, "Faults and what follows from them:\n  #1 " + wait + ", with #2 " + pool, "Not explained:\n  "} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%s", want, text)
 		}

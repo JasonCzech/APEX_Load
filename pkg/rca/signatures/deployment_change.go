@@ -4,6 +4,7 @@ package signatures
 // or rolled back as the symptom began.
 var DeploymentChange = Signature{
 	Name:          "deployment_change",
+	Title:         "Deployment",
 	Required:      []string{KindDeployEvent},
 	Indicators:    []Indicator{{KindDeployEvent, Increase}},
 	Symptoms:      symptomsOfService,

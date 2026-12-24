@@ -657,9 +657,9 @@ func TestReportSaysWhatChangedSinceTheBaseline(t *testing.T) {
 	}
 	const chosen = "Run base was chosen as the baseline: the newest valid earlier run of the scenario at this load that passed its SLA. Its levels are judged by how 3 such runs differ."
 	var printed []string
-	pdfRootCauseLines(&printed, &view, view.Hypotheses, time.UTC)
+	pdfRootCauseLines(&printed, &view, view.Hypotheses, false, time.UTC)
 	lines := strings.Join(printed, "\n")
-	if view.BaselineSelection != chosen || !strings.Contains(lines, chosen) || !strings.Contains(lines, "Changed since the baseline: Build changed") || strings.Contains(lines, "cafe") {
+	if view.BaselineSelection != chosen || !strings.Contains(lines, chosen) || !strings.Contains(lines, "Changed since the baseline:\n  Script of shop changed") || !strings.Contains(lines, "\n  Build changed\n") || strings.Contains(lines, "cafe") {
 		t.Fatalf("%q\n%s", view.BaselineSelection, lines)
 	}
 	for status, want := range map[string]string{rca.BaselineNoneQualified: "(0 listed, 0 opened)", rca.BaselineScenarioUnrecorded: "no saved scenario", rca.BaselineSelectionIncomplete: "could not be judged"} {

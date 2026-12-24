@@ -28,6 +28,7 @@ const assessment = (extra: Partial<RcaAssessment> = {}): RcaAssessment => ({
   schema_version: 'rca.v2',
   analysis_id: 'a-1',
   revision: 3,
+  series_titles: { 'transaction/Checkout/error_rate': 'Checkout · error rate', 'transaction/Checkout/p95_ms': 'Checkout · p95 latency' },
   inputs: {} as RcaAssessment['inputs'],
   acceptance: { status: 'ok', details: [] },
   validity: { verdict: 'valid', reasons: [] } as unknown as RcaAssessment['validity'],

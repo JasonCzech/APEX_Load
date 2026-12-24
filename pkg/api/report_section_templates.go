@@ -452,46 +452,22 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 
 {{define "rca"}}
 <h2>{{sectionTitle "rca"}}</h2>
-{{with .RootCause}}
-<p class="muted">Generated from archived evidence{{if ne $.Profile.ID "executive"}} · {{rootCauseSource .}}{{end}}. Analyst findings are reported separately.</p>
-<p><strong>{{rootCauseOutcome .Outcome}}.</strong> {{.Summary}}</p>
-{{if .Validity}}<p>Run validity: {{rootCauseOutcome .Validity}}{{range .ValidityReasons}} · {{validityReason .}}{{end}}</p>{{end}}
-{{range .Notes}}<p class="muted">{{.}}</p>{{end}}
-{{else}}<p class="muted">No generated root-cause analysis is available for this run.</p>{{end}}
+{{if .RootCause}}
+<p class="muted">Generated from archived evidence. Analyst findings are reported separately.</p>
+{{range .RootCauseFacts}}<p>{{if .Label}}<strong>{{.Label}}:</strong> {{end}}{{range .Values}}{{.}}{{end}}</p>
+{{end}}
 {{range .RootCauseHypotheses}}
 <div class="finding">
-  <div class="finding-head"><span class="fid">#{{.Rank}}</span><span class="ft">{{.Title}}</span>{{if .Confidence}}<span class="pill">{{.Confidence}} confidence</span>{{else if .Severity}}<span class="pill">{{rootCauseOutcome .Severity}}</span>{{end}}</div>
+  <div class="finding-head"><span class="fid">#{{.Rank}}</span><span class="ft">{{.Title}}</span>{{with .Strength}}<span class="pill">{{.}}</span>{{end}}</div>
   <div class="finding-body"><dl>
-    {{if .Explains}}<dt>Explains</dt><dd>{{join .Explains}}</dd>{{end}}
-    {{range .Relation}}<dt>Related causes</dt><dd>{{.}}</dd>{{end}}
-    {{with $.HypothesisOnset .}}<dt>Onset</dt><dd>{{.}}</dd>{{end}}
-    {{if .Detail}}<dt>Detail</dt><dd>{{.Detail}}</dd>{{end}}
-    {{if .AddedTime}}<dt>Added time</dt><dd>{{.AddedTime}}</dd>{{end}}
-    {{if .Path}}<dt>Path</dt><dd>{{range $i, $n := .Path}}{{if $i}} &rarr; {{end}}{{$n}}{{end}}</dd>{{end}}
-    {{range .Chain}}<dt>Evidence</dt><dd>{{.}}</dd>{{end}}
-    {{if .Reasons}}<dt>Confidence</dt><dd><ul>{{range .Reasons}}<li>{{.}}</li>{{end}}</ul></dd>{{end}}
-    {{if $.RootCause}}{{if eq $.RootCause.Source "v2"}}<dt>Contradicting evidence</dt><dd>{{if .Contradicting}}{{join .Contradicting}}{{else}}None found{{end}}</dd>
-    <dt>Would disprove it</dt><dd>{{if .Falsification}}{{.Falsification}}{{else}}Not provided{{end}}</dd>{{end}}{{end}}
-    {{if .Competing}}<dt>Also supported</dt><dd>{{join .Competing}}</dd>{{end}}
-    {{range .Limitations}}<dt>Limitation</dt><dd>{{.}}</dd>{{end}}
+    {{range $.HypothesisRows .}}<dt>{{.Label}}</dt><dd>{{if gt (len .Values) 1}}<ul>{{range .Values}}<li>{{.}}</li>{{end}}</ul>{{else}}{{index .Values 0}}{{end}}</dd>
+    {{end}}
   </dl></div>
 </div>
 {{end}}
-{{if .RootCause}}{{if gt (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}}<p class="muted">{{sub (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}} more ranked in the Engineer report.</p>{{end}}
-{{if .RootCause.Faults}}<h3>Faults and what follows from them</h3><ul>{{range .RootCause.Faults}}<li>{{.}}</li>{{end}}</ul>{{end}}
-{{if .RootCause.Unexplained}}<p>Not explained: {{join .RootCause.Unexplained}}</p>{{end}}
-{{if .RootCause.Targets}}<h3>Breached targets</h3>{{range .RootCause.Targets}}<div class="breached-target"><p>{{.Target}} ({{.Status}})</p><ul>{{range .Findings}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
-{{if .RootCause.MoreTargets}}<p class="muted">{{.RootCause.MoreTargets}} more breached targets in the Engineer report.</p>{{end}}
-{{if .RootCause.LoadResponse}}<h3>As the load grew</h3><ul>{{range .RootCause.LoadResponse}}<li>{{.}}</li>{{end}}</ul>{{end}}
-{{if .RootCause.Changes}}<h3>Changed since the baseline</h3><ul>{{range .RootCause.Changes}}<li>{{.}}</li>{{end}}</ul>{{end}}
-{{if .RootCause.BaselineSelection}}<p class="muted">{{.RootCause.BaselineSelection}}</p>{{end}}
-{{if .RootCause.Contributions}}<h3>Steps behind each change</h3>{{range .RootCause.Contributions}}<div class="step-contributions"><p>{{.Change}}</p><ul>{{range .Steps}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
-{{if .RootCause.Attributions}}<h3>Where the added time went</h3>{{range .RootCause.Attributions}}<div class="step-contributions"><p>{{.Change}}</p><ul>{{range .Lines}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
-{{if .RootCause.Errors}}<h3>Results behind each change</h3>{{range .RootCause.Errors}}<div class="error-structure"><p>{{.Change}}</p><ul>{{range .Details}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
-{{if .RootCause.MoreChanges}}<p class="muted">{{.RootCause.MoreChanges}} more changes have their steps or failures in the Engineer report.</p>{{end}}
-{{with .RootCause.BrowserBaseline}}<div class="browser-baseline"><p>{{.Summary}}</p>{{if .Findings}}<ul>{{range .Findings}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if .Qualification}}<p class="muted">{{range $i, $q := .Qualification}}{{if $i}}; {{end}}{{$q}}{{end}}.</p>{{end}}{{range .Limitations}}<p class="muted">Limitation: {{.}}</p>{{end}}</div>{{end}}
-{{with .RootCause.BrowserSelection}}<div class="browser-selection"><p>{{.Summary}}</p>{{if .Reasons}}<p class="muted">Reasons: {{join .Reasons}}.</p>{{end}}{{if .Rejected}}<ul>{{range .Rejected}}<li>Rejected {{.TestID}}{{if .Reasons}} ({{join .Reasons}}){{end}}{{if .Digest}} [{{.Digest}}]{{end}}</li>{{end}}</ul>{{end}}</div>{{end}}
-{{if .RootCause.Limitations}}<h3>Limitations</h3><ul>{{range .RootCause.Limitations}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+{{range .RootCauseGroups}}{{if .Title}}<h3>{{.Title}}</h3><ul>{{range .Items}}<li>{{.Text}}{{if .Details}}<ul>{{range .Details}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}</ul>{{else}}{{range .Items}}<p class="muted">{{.Text}}</p>{{end}}{{end}}
+{{end}}
+{{else}}<p class="muted">No generated root-cause analysis is available for this run.</p>{{end}}
 {{end}}
 
 {{define "root_cause"}}

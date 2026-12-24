@@ -13,52 +13,12 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
-	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
-// dashboardLabelTable reads a string table of the dashboard's rcaModel.ts.
-func dashboardLabelTable(t *testing.T, name string) map[string]string {
-	t.Helper()
-	raw, err := os.ReadFile("../../dashboard/src/components/rca/rcaModel.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, table, ok := strings.Cut(string(raw), "const "+name+": Record<string, string> = {\n")
-	if !ok {
-		t.Fatalf("rcaModel.ts has no %s table", name)
-	}
-	table, _, _ = strings.Cut(table, "\n}")
-	labels := map[string]string{}
-	for _, entry := range regexp.MustCompile(`(?m)^\s*(\w+): (?:'([^']*)'|"([^"]*)"),$`).FindAllStringSubmatch(table, -1) {
-		labels[entry[1]] = entry[2] + entry[3]
-	}
-	return labels
-}
-
-// TestRCASignatureTitlesMatchTheDashboard: every signature has its own title,
-// the same in the exports and on the page.
-func TestRCASignatureTitlesMatchTheDashboard(t *testing.T) {
-	labels := dashboardLabelTable(t, "SIGNATURE_LABELS")
-	all := signatures.All()
-	for _, signature := range all {
-		title, ok := rcaSignatureTitles[signature.Name]
-		if !ok || title == "" {
-			t.Errorf("signature %s has no title", signature.Name)
-		}
-		if labels[signature.Name] != title {
-			t.Errorf("signature %s: the dashboard says %q, the exports %q", signature.Name, labels[signature.Name], title)
-		}
-	}
-	if len(labels) != len(all) || len(rcaSignatureTitles) != len(all) {
-		t.Errorf("%d signatures, %d titles, %d dashboard labels", len(all), len(rcaSignatureTitles), len(labels))
-	}
-}
-
-// TestRCAValidityReasonTextsMatchTheDashboard: every validity rule the engine
-// declares reads as a sentence, the same on every surface.
-func TestRCAValidityReasonTextsMatchTheDashboard(t *testing.T) {
-	labels := dashboardLabelTable(t, "RCA_VALIDITY_REASON_LABELS")
+// TestRCAValidityReasonTextsAreSentences: every validity rule the engine
+// declares reads as a sentence.
+func TestRCAValidityReasonTextsAreSentences(t *testing.T) {
 	var rules []string
 	for _, file := range []string{"../rca/validity.go", "../rca/shared_data.go", "../rca/device_validity.go"} {
 		raw, err := os.ReadFile(file)
@@ -77,12 +37,12 @@ func TestRCAValidityReasonTextsMatchTheDashboard(t *testing.T) {
 		if !ok || (wording.threshold == nil) != (wording.detail == "") {
 			t.Errorf("rule %s: wording %+v", rule, wording)
 		}
-		if text := rcaValidityReasonText(rule); strings.Contains(text, "%") || labels[rule] != text {
-			t.Errorf("rule %s: the dashboard says %q, the exports %q", rule, labels[rule], text)
+		if text := rcaValidityReasonText(rule); strings.Contains(text, "%") {
+			t.Errorf("rule %s reads %q", rule, text)
 		}
 	}
-	if len(labels) != len(rules) || len(validityReasonWordings) != len(rules) {
-		t.Errorf("%d rules, %d wordings, %d dashboard labels", len(rules), len(validityReasonWordings), len(labels))
+	if len(validityReasonWordings) != len(rules) {
+		t.Errorf("%d rules, %d wordings", len(rules), len(validityReasonWordings))
 	}
 	if got := rcaValidityReasonText("some_new_rule"); got != "Some new rule" {
 		t.Errorf("an unknown reason reads %q", got)
@@ -242,10 +202,14 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows := extractLightDashboardJSON(t, light).RootCause.Hypotheses; rows[0].Onset != onset || !strings.HasPrefix(rows[0].Reasons[0], reason) {
-		t.Errorf("light html hypothesis %+v", rows[0])
+	rowOf := map[string][]string{}
+	for _, row := range extractLightDashboardJSON(t, light).RootCause.Hypotheses[0].Rows {
+		rowOf[row.Label] = row.Values
 	}
-	contains("light html script", string(light), "'Onset: ' + hy.onset", "hy.reasons.join")
+	if !slices.Equal(rowOf["Onset"], []string{onset}) || len(rowOf["Confidence"]) == 0 || !strings.HasPrefix(rowOf["Confidence"][0], reason) {
+		t.Errorf("light html hypothesis %v", rowOf)
+	}
+	contains("light html script", string(light), "rcRows(hli, hy.rows)")
 
 	var flat bytes.Buffer
 	if err := writeRunArchiveReportCSVWithProfileAndAnnotations(report, &flat, "engineer", nil, manifest); err != nil {
@@ -283,7 +247,8 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(table[0]); !slices.Equal(table[0][n-6:], append([]string{"falsification", "path"}, added...)) ||
+	// Columns are only ever added at the end.
+	if n := slices.Index(table[0], "confidence_reasons") + 1; n < 6 || !slices.Equal(table[0][n-6:n], append([]string{"falsification", "path"}, added...)) ||
 		!slices.Equal(table[1][n-4:n-1], []string{"2026-10-05T12:03:20Z", "10000", "2026-10-05T12:07:20Z"}) || !strings.HasPrefix(table[1][n-1], reason) {
 		t.Errorf("analysis zip %v", table)
 	}

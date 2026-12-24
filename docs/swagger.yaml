@@ -591998,6 +591998,10 @@ paths:
                   revision:
                     type: integer
                     format: int64
+                  series_titles:
+                    type: object
+                    additionalProperties:
+                      type: string
                   state:
                     type: string
                   telemetry_acceptance:
@@ -596522,6 +596526,10 @@ paths:
                   revision:
                     type: integer
                     format: int64
+                  series_titles:
+                    type: object
+                    additionalProperties:
+                      type: string
                   state:
                     type: string
                   telemetry_acceptance:
@@ -599433,6 +599441,10 @@ paths:
                   revision:
                     type: integer
                     format: int64
+                  series_titles:
+                    type: object
+                    additionalProperties:
+                      type: string
                   state:
                     type: string
                   telemetry_acceptance:

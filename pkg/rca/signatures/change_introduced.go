@@ -9,6 +9,7 @@ const symptomShift = "baseline_shift"
 // that, so the engine judges it by itself, after every other signature.
 var ChangeIntroduced = Signature{
 	Name:          "change_introduced",
+	Title:         "Change since the baseline",
 	Symptoms:      []string{symptomShift},
 	Competing:     []string{DeploymentChange.Name, LoadGenerator.Name},
 	Falsification: "a run with the change undone, and nothing else, differs from the baseline as much",

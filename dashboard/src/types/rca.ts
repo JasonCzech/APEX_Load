@@ -556,6 +556,8 @@ export interface RcaAssessment {
   analysis_id: string
   revision: number
   inputs: RcaInputDigests
+  // The response's titles, kept here by normalizeRcaResponse.
+  series_titles?: Record<string, string>
   acceptance: { status: string; details: string[] }
   validity: RcaValidity
   anomalies: RcaAnomaly[]
@@ -698,6 +700,9 @@ export interface RcaAnalysisResponse {
   completed_at?: string
   inputs?: RcaInputDigests
   assessment?: RcaAssessment
+  // series_titles name the assessment's series for people, by ID; the page
+  // reads them from the assessment (normalizeRcaResponse).
+  series_titles?: Record<string, string>
   // request is what the analysis was asked, for asking it again.
   request?: { enrich?: boolean; baseline_test_id?: string; browser_symptoms?: boolean }
   error?: string

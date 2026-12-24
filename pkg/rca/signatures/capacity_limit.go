@@ -8,7 +8,8 @@ const symptomBend = "load_bend"
 // the symptom depends on ran out, or itself bends, at that load or the one
 // before. JudgeBend judges it, from how each series answered the load.
 var CapacityLimit = Signature{
-	Name: "capacity_limit",
+	Name:  "capacity_limit",
+	Title: "Capacity limit",
 	// What can run out, or queue for what has. How long a dependency took, or
 	// how often it failed, is no resource: it bends because something did.
 	Required: []string{KindCPU, KindMemory, KindPool, KindThreads, KindThreadQueue, KindDBWait, KindDiskBusy, KindDiskQueue, KindCPUThrottle,

@@ -219,13 +219,9 @@ var profileHTMLFuncMap = template.FuncMap{
 	"signedPct": func(value float64) string {
 		return fmt.Sprintf("%+.2f%%", value)
 	},
-	"rootCauseSource":    reportRootCauseSourceLabel,
 	"sectionTitle":       reportSectionTitle,
 	"telemetryExclusion": telemetryExclusionText,
 	"telemetryLabel":     telemetryReportLabel,
-	"rootCauseOutcome":   rcaHumanize,
-	"validityReason":     rcaValidityReasonText,
-	"sub":                func(a, b int) int { return a - b },
 	"sevPill": func(severity string) string {
 		if strings.EqualFold(severity, "major") {
 			return "warn"

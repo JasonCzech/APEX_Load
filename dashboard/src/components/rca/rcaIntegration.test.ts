@@ -162,8 +162,11 @@ describe('reason and path text', () => {
   // The Go test TestRCAReasonsNameSeriesInWords has the same phrases.
   it('names series by their titles, in the title\'s own case', () => {
     const [cpu] = assessment().anomalies
-    const a = { ...assessment(), anomalies: [cpu, { ...cpu, id: 'slow', series: 'transaction/Add to cart/p95_ms' }] }
     const unlisted = 'monitor/dynatrace/dt-src/builtin:service.pool usage/c1520d84bec2'
+    const a = {
+      ...assessment(), anomalies: [cpu, { ...cpu, id: 'slow', series: 'transaction/Add to cart/p95_ms' }],
+      series_titles: { [cpu.series]: 'builtin:service.cpu.time · Dynatrace', [unlisted]: 'builtin:service.pool usage · Dynatrace', 'transaction/Add to cart/p95_ms': 'Add to cart · p95 latency' },
+    }
     expect(rcaSeriesInWords(a, `${cpu.series} is connected to the symptom`, rcaReasonText)).toBe('builtin:service.cpu.time · Dynatrace is connected to the symptom')
     expect(rcaSeriesInWords(a, `the symptom's changes follow those of ${cpu.series} by 10 s`, rcaReasonText)).toBe("The symptom's changes follow those of builtin:service.cpu.time · Dynatrace by 10 s")
     expect(rcaSeriesInWords(a, 'transaction/Add to cart/p95_ms bends between 10 and 20 VUsers', rcaReasonText)).toBe('Add to cart · p95 latency bends between 10 and 20 VUsers')

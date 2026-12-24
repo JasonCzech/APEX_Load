@@ -2295,16 +2295,37 @@ returning v1.
   baseline. Summary validity reasons also appear among the evidence
   limitations to review before acceptance.
 - **Reports.** The report section `rca` renders the generated root cause in
-  the dashboard's report preview, HTML, PDF, Word, CSV and the analysis ZIP
-  from one model (`root_cause_view` on the report JSON): the latest
+  the dashboard's report preview, HTML, PDF, Word, PowerPoint, CSV, light
+  HTML and the analysis ZIP from one model (`root_cause_view` on the report JSON): the latest
   completed v2 assessment where the project presents v2, otherwise the v1
   summary, with a note when v2 is presented but no analysis completed. Each
   v2 hypothesis carries its onset (its earliest symptom's), the onset's
   uncertainty and its confidence reasons in every format; the CSV and the
-  ZIP's hypotheses table add them, with the end of its window, as their last
-  rows and columns. It
+  ZIP's hypotheses table hold them, with the end of its window, and new
+  columns only follow the ones before them. HTML, PDF, Word and light HTML
+  print the same labelled rows (`pkg/api/rca_presentation.go`); PowerPoint and
+  the ZIP's `root_cause_details.csv` reuse the CSV's rows.
+  `TestRootCauseExportParity` lists every field of the model and the formats
+  that leave it out on purpose, and fails on a field nobody decided on. Left
+  out of every format: the verdict on each signature for each symptom, the
+  individual sources behind a coverage row (its detail counts them) and what
+  the server's summaries already state. Analysis and hypothesis IDs are in
+  tables only. The Executive profile shows one hypothesis in every format and
+  its documents omit coverage gaps and storage locators. Light HTML shows at
+  most six hypotheses and twelve lines a list, and says how many more there
+  are. Device log lines and screens are never exported: they are for editors
+  and expire. It
   is separate from the Findings section, which holds analyst-curated or
   derived findings, and never carries run annotations.
+- **Wording.** Titles and texts are written once, in Go: a signature's title
+  in its definition (outside the fingerprint, so rewording one is no new
+  signature set), the rest beside `reportRootCauseFromV2`. `cmd/rcacatalog`,
+  the fourth `go generate ./pkg/api` step, writes them to
+  `dashboard/src/types/generated/rcaCatalog.ts`. Series names depend on the
+  run, so a completed analysis's response carries `series_titles`, a title for
+  each series ID the assessment holds, also for those only its phrases name;
+  the dashboard reads no ID for display. The titles are made on each read and
+  are not stored, nor in the bundle.
 - **Notifications.** `rca_analysis_completed` announces a completed analysis
   of a project that presents root cause, once per analysis: its outcome as
   the status, the reports' one-line summary, the leading hypotheses and the

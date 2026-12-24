@@ -8,6 +8,7 @@ package signatures
 // symptom's window: a crash during a symptom under way feeds it too.
 var DeviceAppCrash = Signature{
 	Name:          "device_app_crash",
+	Title:         "App crash on device",
 	Required:      []string{KindAppCrash},
 	Indicators:    []Indicator{{KindAppCrash, Increase}},
 	Symptoms:      symptomsOfService,

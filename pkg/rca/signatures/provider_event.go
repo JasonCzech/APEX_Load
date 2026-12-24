@@ -8,6 +8,7 @@ package signatures
 // one instead.
 var ProviderEvent = Signature{
 	Name:          "provider_event",
+	Title:         "Provider event",
 	Required:      []string{KindProviderEvent},
 	Indicators:    []Indicator{{KindProviderEvent, Increase}},
 	Symptoms:      symptomsOfInference,

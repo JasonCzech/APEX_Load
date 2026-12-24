@@ -8,6 +8,7 @@ package signatures
 // waited for it.
 var DeviceResourcePressure = Signature{
 	Name:          "device_resource_pressure",
+	Title:         "App CPU pressure on device",
 	Required:      []string{KindDeviceCPU},
 	Indicators:    []Indicator{{KindDeviceCPU, Increase}},
 	Symptoms:      symptomsOfService,
@@ -19,6 +20,7 @@ var DeviceResourcePressure = Signature{
 // garbage collection and paging, or the system stopped it.
 var DeviceMemoryGrowth = Signature{
 	Name:          "device_memory_growth",
+	Title:         "App memory growth on device",
 	Required:      []string{KindDeviceMemory},
 	Indicators:    []Indicator{{KindDeviceMemory, Increase}},
 	Symptoms:      symptomsOfService,
@@ -31,6 +33,7 @@ var DeviceMemoryGrowth = Signature{
 // share or its slow frames must have risen beside it.
 var DeviceThermal = Signature{
 	Name:       "device_thermal",
+	Title:      "Hot device",
 	Required:   []string{KindDeviceTemperature},
 	Indicators: []Indicator{{KindDeviceTemperature, Increase}},
 	Refuses: func(o Observation) (string, bool) {
@@ -56,6 +59,7 @@ var DeviceThermal = Signature{
 // went late with the symptom are weak evidence.
 var DeviceUIJank = Signature{
 	Name:          "device_ui_jank",
+	Title:         "Late frames on device",
 	Required:      []string{KindDeviceJank},
 	Indicators:    []Indicator{{KindDeviceJank, Increase}},
 	Symptoms:      symptomsOfService,
@@ -68,6 +72,7 @@ var DeviceUIJank = Signature{
 // It names what the load was run with, not the system under test.
 var DeviceHarnessLatency = Signature{
 	Name:          "device_harness_latency",
+	Title:         "Slow device hub",
 	Required:      []string{KindDeviceHarness},
 	Indicators:    []Indicator{{KindDeviceHarness, Increase}},
 	Symptoms:      symptomsOfService,

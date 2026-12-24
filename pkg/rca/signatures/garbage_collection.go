@@ -3,6 +3,7 @@ package signatures
 // GarbageCollection: collector pauses grew before the symptom.
 var GarbageCollection = Signature{
 	Name:          "garbage_collection",
+	Title:         "Garbage collection",
 	Required:      []string{KindGC},
 	Indicators:    []Indicator{{KindGC, Increase}},
 	Symptoms:      symptomsOfService,

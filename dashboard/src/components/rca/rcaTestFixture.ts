@@ -1,5 +1,13 @@
 import type { RcaAnalysisResponse, RcaAssessment, RcaMappingCandidates, ReportRootCause, ReportRootCauseSummary } from '../../types/rca'
 
+// The titles the server sends for the series the tests use.
+export const rcaTestSeriesTitles: Record<string, string> = {
+  'monitor/dynatrace/dt-src/builtin:service.cpu.time/abcdef012345': 'builtin:service.cpu.time · Dynatrace',
+  'monitor/prometheus/prom/jvm_gc_seconds_rate/0123456789ab': 'jvm_gc_seconds_rate · Prometheus',
+  'monitor/prometheus/prom/pool_used/0123456789ab': 'pool_used · Prometheus',
+  'transaction/Checkout/p95_ms': 'Checkout · p95 latency',
+}
+
 // A completed assessment for tests: Checkout's p95 rose at 12:03:20 after the
 // cart service's CPU rose at 12:02:30, right after a load step to 20 VUsers.
 // Lists the controller leaves empty are null, as Go sends them.
@@ -8,6 +16,7 @@ export function rcaTestAssessment(): RcaAssessment {
     schema_version: 'apexload.root_cause.v2',
     analysis_id: 'rca-1',
     revision: 2,
+    series_titles: rcaTestSeriesTitles,
     inputs: { archive: 'sha256:archive', evidence_revision: 1, engine: 'apexload.rca.engine.v2+test', signature_set: 'signatures.v1' },
     acceptance: { status: 'breached', details: ['Checkout p95 3,100 ms exceeds 2,000 ms'] },
     validity: { rules_version: 'validity.v1', verdict: 'unknown', reasons: ['generator_stats_missing'], windows: [
@@ -76,7 +85,7 @@ export function rcaTestAssessment(): RcaAssessment {
 export function rcaTestResponse(overrides: Partial<RcaAnalysisResponse> = {}): RcaAnalysisResponse {
   return {
     analysis_id: 'rca-1', revision: 2, state: 'completed', created_at: '2026-10-05T12:10:00Z', completed_at: '2026-10-05T12:10:05Z',
-    presented: true, assessment: rcaTestAssessment(), ...overrides,
+    presented: true, series_titles: rcaTestSeriesTitles, assessment: rcaTestAssessment(), ...overrides,
   }
 }
 

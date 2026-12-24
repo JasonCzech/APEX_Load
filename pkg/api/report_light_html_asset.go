@@ -1417,19 +1417,45 @@ const lightDashboardScript = `(function () {
       box.appendChild(ful);
       return box;
     }
-    if ((k === 'root_cause' || k === 'rca') && payload.root_cause) {
+    if (k === 'rca' && payload.root_cause) {
       var rc = payload.root_cause;
-      box.appendChild(el('p', '', (rc.outcome ? rc.outcome + ': ' : '') + (rc.summary || '')));
+      var rcLines = function (parent, lines) {
+        if (!lines || !lines.length) return;
+        var lul = el('ul', 'light-list');
+        for (var li2 = 0; li2 < lines.length; li2++) lul.appendChild(el('li', '', lines[li2]));
+        parent.appendChild(lul);
+      };
+      var rcRows = function (parent, rows) {
+        for (var ri = 0; rows && ri < rows.length; ri++) {
+          var label = rows[ri].label ? rows[ri].label + ': ' : '';
+          if (rows[ri].values.length === 1) { parent.appendChild(el('div', '', label + rows[ri].values[0])); continue; }
+          var many = el('div', '', label);
+          rcLines(many, rows[ri].values);
+          parent.appendChild(many);
+        }
+      };
+      rcRows(box, rc.facts);
       if (rc.hypotheses && rc.hypotheses.length) {
         var hul = el('ul', 'light-list');
         for (var hi = 0; hi < rc.hypotheses.length; hi++) {
           var hy = rc.hypotheses[hi];
-          var hli = el('li', '', '#' + hy.rank + ' ' + hy.title + (hy.confidence ? ' (' + hy.confidence + ' confidence)' : '') + (hy.detail ? ' — ' + hy.detail : ''));
-          if (hy.onset) hli.appendChild(el('div', '', 'Onset: ' + hy.onset));
-          if (hy.reasons && hy.reasons.length) hli.appendChild(el('div', '', 'Confidence: ' + hy.reasons.join('; ')));
+          var hli = el('li');
+          hli.appendChild(el('strong', '', '#' + hy.rank + ' ' + hy.title + (hy.strength ? ' (' + hy.strength + ')' : '')));
+          rcRows(hli, hy.rows);
           hul.appendChild(hli);
         }
         box.appendChild(hul);
+      }
+      for (var gi = 0; rc.groups && gi < rc.groups.length; gi++) {
+        var group = rc.groups[gi];
+        if (group.title) box.appendChild(el('h4', '', group.title));
+        var gul = group.title ? el('ul', 'light-list') : box;
+        for (var ii3 = 0; ii3 < group.items.length; ii3++) {
+          var gli = el(group.title ? 'li' : 'p', group.title ? '' : 'light-muted', group.items[ii3].text);
+          rcLines(gli, group.items[ii3].details);
+          gul.appendChild(gli);
+        }
+        if (gul !== box) box.appendChild(gul);
       }
       return box;
     }

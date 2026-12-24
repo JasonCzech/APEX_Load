@@ -537,7 +537,11 @@ func (c *docxConverter) contents(out *bytes.Buffer, n *html.Node) {
 	c.spacer(out)
 }
 
-func (c *docxConverter) list(out *bytes.Buffer, n *html.Node) {
+func (c *docxConverter) list(out *bytes.Buffer, n *html.Node) { c.listAt(out, n, 500) }
+
+// listAt writes a list at an indent, and the lists inside its items one step
+// further in.
+func (c *docxConverter) listAt(out *bytes.Buffer, n *html.Node, indent int) {
 	ordered := isTag(n, "ol")
 	i := 0
 	for _, li := range elementChildren(n) {
@@ -549,10 +553,23 @@ func (c *docxConverter) list(out *bytes.Buffer, n *html.Node) {
 		if ordered {
 			marker = strconv.Itoa(i) + ".\t"
 		}
-		var runs []docxRun
-		runs = append(runs, docxRun{text: marker})
-		c.collectRuns(li, docxRunProps{}, false, "", &runs)
-		c.paragraph(out, runs, docxParaProps{after: 60, indent: 500, hang: 300})
+		runs := []docxRun{{text: marker}}
+		own := &html.Node{Type: html.ElementNode, Data: "li"}
+		var nested []*html.Node
+		for ch := li.FirstChild; ch != nil; ch = ch.NextSibling {
+			if isTag(ch, "ul", "ol") {
+				nested = append(nested, ch)
+				continue
+			}
+			clone := *ch
+			clone.Parent, clone.PrevSibling, clone.NextSibling = nil, nil, nil
+			own.AppendChild(&clone)
+		}
+		c.collectRuns(own, docxRunProps{}, false, "", &runs)
+		c.paragraph(out, runs, docxParaProps{after: 60, indent: indent, hang: 300})
+		for _, inner := range nested {
+			c.listAt(out, inner, indent+400)
+		}
 	}
 }
 
@@ -579,7 +596,11 @@ func (c *docxConverter) definitionList(out *bytes.Buffer, n *html.Node) {
 		}
 		cellXML(out, 2000, "", t.Bytes())
 		var d bytes.Buffer
-		c.inlineParagraph(&d, row[1], docxRunProps{}, docxParaProps{after: 40}, true)
+		if lists := elementChildren(row[1]); len(lists) == 1 && isTag(lists[0], "ul", "ol") {
+			c.list(&d, lists[0])
+		} else {
+			c.inlineParagraph(&d, row[1], docxRunProps{}, docxParaProps{after: 40}, true)
+		}
 		cellXML(out, 8080, "", d.Bytes())
 		out.WriteString(`</w:tr>`)
 	}

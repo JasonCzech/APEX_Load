@@ -2868,7 +2868,8 @@ root-cause section is generated: a project that presents root-cause v2 shows
 the latest completed analysis, ranked hypotheses with their confidence, the
 evidence that would contradict or disprove each, and its limitations;
 otherwise it shows the v1 summary. Every format renders it from the same
-model, and the analysis ZIP adds `root_cause_hypotheses.csv`.
+model, and the analysis ZIP adds `root_cause_hypotheses.csv` and
+`root_cause_details.csv`, which holds everything else the section says.
 
 The Executive and Engineer HTML, PDF, and Word exports include the archived
 throughput, P95 latency, error-rate, active-VUser, and action-latency charts

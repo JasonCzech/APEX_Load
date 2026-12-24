@@ -283,7 +283,7 @@ function RcaOverview({ testId, assessment, report, history, historyLoading, wind
           <span className="run-report-muted">Window: {window ? `${formatRcaTime(window.start)} to ${formatRcaTime(window.end)}` : 'Whole run'}</span>
           {changes.map(anomaly => {
             const w = rcaAnomalyWindow(anomaly)
-            return <button key={anomaly.id} type="button" className="btn btn-sm btn-ghost" aria-pressed={sameRcaWindow(window, w)} onClick={() => onWindowChange(w)}>Focus {rcaSeriesLabel(anomaly.series)} at {formatRcaClock(anomaly.onset)}</button>
+            return <button key={anomaly.id} type="button" className="btn btn-sm btn-ghost" aria-pressed={sameRcaWindow(window, w)} onClick={() => onWindowChange(w)}>Focus {rcaSeriesLabel(assessment, anomaly.series)} at {formatRcaClock(anomaly.onset)}</button>
           })}
           <button type="button" className="btn btn-sm btn-ghost" aria-pressed={!window} onClick={() => onWindowChange(null)}>Whole run</button>
         </div>}
@@ -291,7 +291,7 @@ function RcaOverview({ testId, assessment, report, history, historyLoading, wind
       {changes.length === 0
         ? <p className="run-report-muted">No series changed beyond its own spread. Coverage below lists what could not be judged.</p>
         : <p className="run-report-muted">The {changes.length === 1 ? 'change' : `${changes.length} changes`} that moved furthest from their own spread, whether or not a hypothesis explains them.</p>}
-      <RcaTimeline history={history} anomalies={involved} phases={timeline.phases} phasesInferred={timeline.inferred} validity={concerns} window={window} loading={historyLoading} />
+      <RcaTimeline assessment={assessment} history={history} anomalies={involved} phases={timeline.phases} phasesInferred={timeline.inferred} validity={concerns} window={window} loading={historyLoading} />
     </section>
   )
 }
@@ -304,7 +304,7 @@ const VERDICT_LABELS: Record<string, string> = { supported: 'Supported', contrad
 function RcaCausesConsidered({ assessment }: { assessment: RcaAssessment }) {
   const verdicts = assessment.verdicts || []
   if (verdicts.length === 0) return null
-  const label = (series: string, id: string) => { const a = assessment.anomalies.find(x => x.id === id); return rcaSeriesLabel(a?.series || series) }
+  const label = (series: string, id: string) => { const a = assessment.anomalies.find(x => x.id === id); return rcaSeriesLabel(assessment, a?.series || series) }
   return (
     <details data-report-focus="rca-causes">
       <summary>Causes considered ({verdicts.length} {verdicts.length === 1 ? 'symptom' : 'symptoms'})</summary>
@@ -462,7 +462,7 @@ export default function RootCausePanel({ testId, model, report, history, history
   const responses = assessment?.load_response || []
   const changes = assessment?.changes || []
   const chosen = rcaBaselineSelectionText(assessment?.baseline_selection)
-  const bends = responses.map(rcaLoadResponseText).filter(Boolean)
+  const bends = responses.map(r => rcaLoadResponseText(assessment!, r)).filter(Boolean)
   const breached = assessment ? rcaBreachedTargets(assessment, formatRcaTime) : []
   const failed = (assessment?.anomalies || []).filter(a => rcaErrorDetails(a, formatRcaTime).length > 0)
 
@@ -541,7 +541,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           <summary>Steps behind each change ({contributed.length})</summary>
           <p className="run-report-muted">Each step's part of the change of its transaction's mean. Steps that run in parallel can add up to more than 100%.</p>
           {contributed.map(a => <div key={a.id}>
-            <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {rcaAgainst(a)}</p>
+            <p><strong>{rcaSeriesLabel(assessment, a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {rcaAgainst(a)}</p>
             <ul>{a.contributions!.map((c, i) => <li key={i}>{rcaContributionText(a, c)}</li>)}</ul>
           </div>)}
         </details>}
@@ -556,7 +556,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         {failed.length > 0 && <details open>
           <summary>Results behind each change ({failed.length})</summary>
           {failed.map(a => <div key={a.id}>
-            <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {rcaAgainst(a)}</p>
+            <p><strong>{rcaSeriesLabel(assessment, a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {rcaAgainst(a)}</p>
             <ul>{rcaErrorDetails(a, formatRcaTime).map((line, i) => <li key={i}>{line}</li>)}</ul>
           </div>)}
         </details>}
@@ -566,7 +566,7 @@ export default function RootCausePanel({ testId, model, report, history, history
             <div className="table-viewport-wrap">
               <table className="rca-table" data-table-pagination="off">
                 <thead><tr><th scope="col">Series</th><th scope="col">Change</th><th scope="col">Onset</th><th scope="col">Scope</th><th scope="col">Recovered</th></tr></thead>
-                <tbody>{assessment.anomalies.map(a => <tr key={a.id}><th scope="row">{rcaSeriesLabel(a.series)}</th><td>{formatRcaEffect(a)}</td>
+                <tbody>{assessment.anomalies.map(a => <tr key={a.id}><th scope="row">{rcaSeriesLabel(assessment, a.series)}</th><td>{formatRcaEffect(a)}</td>
                   <td>{formatRcaTime(a.onset)}{a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}</td>
                   <td>{rcaScopeText(a)}</td><td>{a.recovered ? 'Yes' : 'No'}</td></tr>)}</tbody>
               </table>
@@ -600,7 +600,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         </details>}
         {responses.length === 0 && (assessment.capacity?.length ?? 0) > 0 && <details>
           <summary>Capacity ({assessment.capacity!.length})</summary>
-          <ul>{assessment.capacity!.map((c, i) => <li key={i}>{rcaSeriesLabel(c.series)}: {c.knee !== undefined ? `latency bends at about ${formatNumber(c.knee, 1)} ${c.load_unit}` : c.reason || 'no knee found'}</li>)}</ul>
+          <ul>{assessment.capacity!.map((c, i) => <li key={i}>{rcaSeriesLabel(assessment, c.series)}: {c.knee !== undefined ? `latency bends at about ${formatNumber(c.knee, 1)} ${c.load_unit}` : c.reason || 'no knee found'}</li>)}</ul>
         </details>}
         {response?.analysis_id && <RcaCritiques testId={testId} analysisId={response.analysis_id} />}
         <p className="rca-provenance run-report-muted">Engine {assessment.inputs.engine} · evidence revision {assessment.inputs.evidence_revision}{assessment.inputs.baseline ? ' · with baseline' : ''}{assessment.inputs.browser_selection ? ` · browser selection receipt …${assessment.inputs.browser_selection.slice(-8)}` : ''}</p>

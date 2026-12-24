@@ -15,6 +15,7 @@ const replicasReadyLong = 5 * time.Minute
 // that is weak evidence, not a contradiction.
 var AutoscalingLag = Signature{
 	Name:          "autoscaling_lag",
+	Title:         "Autoscaling lag",
 	Required:      []string{KindReplicasDesired, KindReplicasReady},
 	RequiresAll:   true,
 	Indicators:    []Indicator{{KindReplicasDesired, Increase}},

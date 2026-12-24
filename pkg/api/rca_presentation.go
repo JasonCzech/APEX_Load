@@ -1,0 +1,293 @@
+package api
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca"
+)
+
+// The generated root cause as labelled text. HTML (and Word, which is made from
+// it), PDF and light HTML render these rows and groups, so none of them can
+// leave out what another says. The CSV export writes the same fields under
+// machine keys (csvRootCauseRows), which PowerPoint and the analysis ZIP reuse.
+// TestRootCauseExportParity holds the fields each format leaves out on purpose.
+
+// reportRootCauseRow is one labelled statement; an empty label is a sentence
+// of its own.
+type reportRootCauseRow struct {
+	Label  string   `json:"label,omitempty"`
+	Values []string `json:"values"`
+}
+
+// reportRootCauseGroup is a titled list; a group without a title is a remark on
+// what came before it.
+type reportRootCauseGroup struct {
+	Title string                `json:"title,omitempty"`
+	Items []reportRootCauseItem `json:"items"`
+}
+
+// reportRootCauseItem is one entry of a group and the lines that belong to it.
+type reportRootCauseItem struct {
+	Text    string   `json:"text"`
+	Details []string `json:"details,omitempty"`
+}
+
+// reportHypothesisEvidenceRows bounds the archived evidence a document lists;
+// the CSV export has it all.
+const reportHypothesisEvidenceRows = 10
+
+// reportRootCauseBrief says a profile shows the short form: a limited number of
+// hypotheses, without where the analysis and its evidence are stored.
+func reportRootCauseBrief(profile RunArchiveReportProfile) bool {
+	return profile.RootCauseHypothesisLimit > 0
+}
+
+// reportRootCauseFacts state the analysis as a whole.
+func reportRootCauseFacts(view *ReportRootCause, brief bool, location *time.Location) []reportRootCauseRow {
+	var rows []reportRootCauseRow
+	add := func(label string, values ...string) {
+		if strings.TrimSpace(strings.Join(values, "")) != "" {
+			rows = append(rows, reportRootCauseRow{Label: label, Values: values})
+		}
+	}
+	if !brief {
+		add("Source", reportRootCauseSourceLabel(view))
+		if view.CompletedAt != nil {
+			add("Analyzed", formatReportDateTimeIn(*view.CompletedAt, location))
+		}
+	}
+	if view.Outcome != "" {
+		add("Outcome", rcaOutcomeTitle(view.Outcome))
+	}
+	add("", view.Summary)
+	if view.Confidence != "" {
+		add("Confidence", rcaHumanize(view.Confidence))
+	}
+	if view.Validity != "" {
+		add("Run validity", rcaValidityTitle(view.Validity)+reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)))
+	}
+	if view.Acceptance != "" {
+		add("Acceptance criteria", rcaHumanize(view.Acceptance))
+	}
+	for _, note := range view.Notes {
+		add("", note)
+	}
+	return rows
+}
+
+// Strength is a hypothesis's confidence and a finding's severity, whichever it
+// has.
+func (h ReportRootCauseHypothesis) Strength() string {
+	var parts []string
+	if h.Confidence != "" {
+		parts = append(parts, h.Confidence+" confidence")
+	}
+	if h.Severity != "" {
+		parts = append(parts, h.Severity)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// reportHypothesisRows state one hypothesis below its title and strength.
+func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, brief bool, location *time.Location) []reportRootCauseRow {
+	var rows []reportRootCauseRow
+	add := func(label string, values ...string) {
+		if strings.TrimSpace(strings.Join(values, "")) != "" {
+			rows = append(rows, reportRootCauseRow{Label: label, Values: values})
+		}
+	}
+	add("Explains", strings.Join(h.Explains, "; "))
+	add("Related causes", h.Relation...)
+	add("Onset", h.onsetText(location))
+	if h.WindowEnd != nil {
+		add("Last change ended", formatReportDateTimeIn(*h.WindowEnd, location))
+	}
+	add("Detail", h.Detail)
+	add("Added time", h.AddedTime)
+	add("Path", strings.Join(h.Path, " → "))
+	add("Evidence", h.Chain...)
+	add("Confidence", h.Reasons...)
+	if view.Source == reportRootCauseV2 {
+		add("Contradicting evidence", reportListOr(h.Contradicting, "none found"))
+		add("Would disprove it", reportProvidedValue(h.Falsification))
+	}
+	add("Also supported", strings.Join(h.Competing, "; "))
+	add("Limitation", h.Limitations...)
+	if !brief {
+		evidence := h.Evidence
+		if more := len(evidence) - reportHypothesisEvidenceRows; more > 0 {
+			evidence = append(append([]string{}, evidence[:reportHypothesisEvidenceRows]...), fmt.Sprintf("%d more in the CSV export", more))
+		}
+		add("Archived evidence", evidence...)
+	}
+	return rows
+}
+
+// reportRootCauseGroups state what the analysis found beside its hypotheses.
+// hypotheses are those the profile shows; the short form leaves out what could
+// not be judged.
+func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHypothesis, brief bool) []reportRootCauseGroup {
+	var groups []reportRootCauseGroup
+	add := func(title string, items ...reportRootCauseItem) {
+		if len(items) > 0 {
+			groups = append(groups, reportRootCauseGroup{Title: title, Items: items})
+		}
+	}
+	texts := func(values []string) []reportRootCauseItem {
+		var items []reportRootCauseItem
+		for _, value := range values {
+			items = append(items, reportRootCauseItem{Text: value})
+		}
+		return items
+	}
+	remark := func(text string) { add("", reportRootCauseItem{Text: text}) }
+	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
+		remark(fmt.Sprintf("%d more ranked in the Engineer report.", omitted))
+	}
+	add("Next actions", texts(view.NextActions)...)
+	add("Faults and what follows from them", texts(view.Faults)...)
+	add("Not explained", texts(view.Unexplained)...)
+	var items []reportRootCauseItem
+	for _, t := range view.Targets {
+		items = append(items, reportRootCauseItem{Text: t.Target + " (" + t.Status + ")", Details: t.Findings})
+	}
+	add("Breached targets", items...)
+	if view.MoreTargets > 0 {
+		remark(fmt.Sprintf("%d more breached targets in the Engineer report.", view.MoreTargets))
+	}
+	add("As the load grew", texts(view.LoadResponse)...)
+	add("Changed since the baseline", texts(view.Changes)...)
+	if view.BaselineSelection != "" {
+		remark(view.BaselineSelection)
+	}
+	items = nil
+	for _, c := range view.Contributions {
+		items = append(items, reportRootCauseItem{Text: c.Change, Details: c.Steps})
+	}
+	add("Steps behind each change", items...)
+	items = nil
+	for _, a := range view.Attributions {
+		items = append(items, reportRootCauseItem{Text: a.Change, Details: a.Lines})
+	}
+	add("Where the added time went", items...)
+	items = nil
+	for _, e := range view.Errors {
+		items = append(items, reportRootCauseItem{Text: e.Change, Details: e.Details})
+	}
+	add("Results behind each change", items...)
+	if view.MoreChanges > 0 {
+		remark(fmt.Sprintf("%d more changes have their steps or failures in the Engineer report.", view.MoreChanges))
+	}
+	if b := view.BrowserBaseline; b != nil {
+		item := reportRootCauseItem{Text: b.Summary, Details: append(append([]string{}, b.Findings...), b.Qualification...)}
+		for _, limitation := range b.Limitations {
+			item.Details = append(item.Details, "Limitation: "+limitation)
+		}
+		add("Browser documents against the baseline", item)
+	}
+	if s := view.BrowserSelection; s != nil {
+		item := reportRootCauseItem{Text: s.Summary}
+		if len(s.Reasons) > 0 {
+			item.Details = append(item.Details, "Reasons: "+strings.Join(s.Reasons, ", "))
+		}
+		for _, rejected := range s.Rejected {
+			item.Details = append(item.Details, "Rejected "+reportRejectedCandidate(rejected))
+		}
+		add("Browser baseline choice", item)
+	}
+	items = nil
+	for _, c := range view.Coverage {
+		if !brief && c.Status != rca.CoverageComplete && c.Status != rca.CoverageNotUsed {
+			items = append(items, reportRootCauseItem{Text: rcaHumanize(c.Evidence) + ": " + reportCoverageText(c)})
+		}
+	}
+	add("Evidence coverage gaps", items...)
+	items = nil
+	for _, g := range view.CoverageGuidance {
+		if !brief {
+			items = append(items, reportRootCauseItem{Text: g.Title + ": " + g.Text, Details: g.Suggestions})
+		}
+	}
+	add("Causes that could not be judged", items...)
+	add("Limitations", texts(view.Limitations)...)
+	return groups
+}
+
+// reportCoverageText is a coverage row's status and detail.
+func reportCoverageText(c rca.Coverage) string {
+	text := strings.ToLower(rcaHumanize(c.Status))
+	if c.Detail != "" {
+		text += ", " + c.Detail
+	}
+	return text
+}
+
+// reportRejectedCandidate names a run refused as the browser baseline, and why.
+func reportRejectedCandidate(r rca.BrowserCandidateRejection) string {
+	text := r.TestID
+	if len(r.Reasons) > 0 {
+		text += " (" + strings.Join(r.Reasons, ", ") + ")"
+	}
+	if r.Digest != "" {
+		text += " [" + r.Digest + "]"
+	}
+	return text
+}
+
+// pdfRootCauseLines writes the generated root cause as text lines.
+func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []ReportRootCauseHypothesis, brief bool, location *time.Location) {
+	if view == nil {
+		*lines = append(*lines, "No generated root-cause analysis is available for this run.")
+		return
+	}
+	labelled := func(indent string, rows []reportRootCauseRow) {
+		for _, row := range rows {
+			for _, value := range row.Values {
+				if row.Label != "" {
+					value = row.Label + ": " + value
+				}
+				*lines = append(*lines, indent+value)
+			}
+		}
+	}
+	labelled("", reportRootCauseFacts(view, brief, location))
+	for _, h := range hypotheses {
+		*lines = append(*lines, fmt.Sprintf("#%d %s (%s)", h.Rank, h.Title, h.Strength()))
+		labelled("  ", reportHypothesisRows(view, h, brief, location))
+	}
+	for _, group := range reportRootCauseGroups(view, hypotheses, brief) {
+		indent := ""
+		if group.Title != "" {
+			*lines = append(*lines, group.Title+":")
+			indent = "  "
+		}
+		for _, item := range group.Items {
+			*lines = append(*lines, indent+item.Text)
+			for _, detail := range item.Details {
+				*lines = append(*lines, indent+"  "+detail)
+			}
+		}
+	}
+}
+
+// RootCauseFacts, HypothesisRows and RootCauseGroups are the root cause as the
+// HTML report prints it.
+func (d *runArchiveHTMLReportData) RootCauseFacts() []reportRootCauseRow {
+	if d.RootCause == nil {
+		return nil
+	}
+	return reportRootCauseFacts(d.RootCause, reportRootCauseBrief(d.Profile), reportTimeLocation(d.Report))
+}
+
+func (d *runArchiveHTMLReportData) HypothesisRows(h ReportRootCauseHypothesis) []reportRootCauseRow {
+	return reportHypothesisRows(d.RootCause, h, reportRootCauseBrief(d.Profile), reportTimeLocation(d.Report))
+}
+
+func (d *runArchiveHTMLReportData) RootCauseGroups() []reportRootCauseGroup {
+	if d.RootCause == nil {
+		return nil
+	}
+	return reportRootCauseGroups(d.RootCause, d.RootCauseHypotheses, reportRootCauseBrief(d.Profile))
+}

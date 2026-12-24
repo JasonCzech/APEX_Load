@@ -4,6 +4,7 @@ package signatures
 // a lost index, more rows), rather than waiting for a lock.
 var SlowQuery = Signature{
 	Name:          "slow_query",
+	Title:         "Slow query",
 	Required:      []string{KindDBQueryTime},
 	Indicators:    []Indicator{{KindDBQueryTime, Increase}},
 	Symptoms:      symptomsOfService,

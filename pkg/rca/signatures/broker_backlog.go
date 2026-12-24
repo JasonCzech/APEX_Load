@@ -5,6 +5,7 @@ package signatures
 // or more messages arriving add to it and say nothing alone.
 var BrokerBacklog = Signature{
 	Name:          "broker_backlog",
+	Title:         "Broker backlog",
 	Required:      []string{KindQueueDepth},
 	Principal:     KindQueueDepth,
 	Indicators:    []Indicator{{KindQueueDepth, Increase}, {KindConsumerLag, Increase}, {KindArrivalRate, Increase}},

@@ -5,7 +5,7 @@ import {
   formatRcaEffect,
   formatRcaWindow,
   normalizeRcaAssessment,
-  parseRcaSeries,
+  normalizeRcaResponse,
   parseRcaWindow,
   rcaAddedTimeText,
   rcaAttributionLines,
@@ -27,6 +27,7 @@ import {
   rcaLoadSteps,
   rcaNothingChanged,
   rcaPhaseMarkers,
+  rcaSeriesInWords,
   rcaSeriesLabel,
   rcaSeriesPopulation,
   rcaStateLines,
@@ -41,7 +42,7 @@ import {
   rcaValidityConcerns,
 } from './rcaModel'
 import { rcaHypothesisNoteDraft, rcaHypothesisSentence } from './rcaActions'
-import { rcaTestAssessment, rcaTestSummary } from './rcaTestFixture'
+import { rcaTestAssessment, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
 
 describe('rcaModel', () => {
   it('gathers breached targets, failures first, with or without a change', () => {
@@ -102,31 +103,26 @@ describe('rcaModel', () => {
     expect([bare.anomalies, bare.hypotheses, bare.coverage, bare.limitations]).toEqual([[], [], [], []])
   })
 
-  it('parses and labels each kind of series', () => {
-    expect(parseRcaSeries('transaction/Cart/Add item/p95_ms')).toEqual({ dimension: 'transaction', name: 'Cart/Add item', metric: 'p95_ms' })
-    expect(rcaSeriesLabel('action/Login/error_rate')).toBe('Login · error rate')
-    expect(rcaSeriesLabel('dependency/http:api.shop.local/dns_ms')).toBe('http:api.shop.local · DNS time')
-    expect(rcaSeriesLabel('imported/0f3c2a9e-1111-2222-3333-444455556666/host.cpu.usage/abcdef012345')).toBe('host.cpu.usage · imported dataset 0f3c2a9e')
-    expect(rcaSeriesLabel('action_dimensions/["Login","fast-3g","","action"]/p95_ms')).toBe('Login · fast-3g · action · p95 latency')
-    expect(rcaSeriesLabel('browser_document/lcp/3fa9c1e0b2d4/p75')).toBe('LCP p75 · tuple 3fa9c1e0')
-    expect(rcaSeriesLabel('monitor/dynatrace/dt-src/builtin:service.cpu.time/abcdef012345')).toBe('builtin:service.cpu.time · Dynatrace')
-    expect(rcaSeriesLabel('transaction/Checkout/errors/timeout')).toBe('Checkout · timeouts')
-    expect(rcaSeriesLabel('transaction/Checkout/success_p95_ms')).toBe('Checkout · p95 latency of successes')
-    expect(rcaSeriesLabel('dependency/http:pay/response_bytes')).toBe('http:pay · response size')
-    expect(rcaSeriesLabel('event/prom/checkout/target_down')).toBe('checkout · targets down')
-    expect(rcaSeriesLabel('dependency/jms_queue:shop/orders/messaging/age_ms')).toBe('jms_queue:shop/orders · message age')
-    expect(rcaSeriesLabel('dependency/kafka_topic:orders/broker/billing/lag')).toBe('kafka_topic:orders/billing · consumer lag at the broker')
-    expect(rcaSeriesLabel('broker/bus-1/orders/depth')).toBe('bus-1/orders · queue depth')
-    expect(rcaSeriesLabel('dependency/broker/server_ms')).toBe('broker · server time')
-    expect(rcaSeriesLabel('dependency/browser:cdn.shop.local/browser/total_ms')).toBe('browser:cdn.shop.local · total time')
-    expect(rcaSeriesLabel('dependency/database:db.shop.local/database/query_ms')).toBe('database:db.shop.local · query time')
-    expect(rcaSeriesLabel('event/browser/console_error')).toBe('browser · console errors')
-    expect(rcaSeriesLabel('generator/gen-1:7070/ephemeral_port_pct')).toBe('gen-1:7070 · ephemeral ports in use')
-    expect(rcaSeriesLabel('generator/all generators/refused_requests_pct')).toBe('all generators · requests refused by the generator')
-    expect(rcaSeriesLabel('event/continuity/failover')).toBe('continuity · controller failovers')
-    expect(rcaSeriesLabel('odd')).toBe('odd')
+  it('names a series as the server titled it, in the engine\'s phrases too', () => {
+    const longer = 'transaction/Checkout/p95_ms/extra'
+    const a = { ...rcaTestAssessment(), series_titles: { 'transaction/Checkout/p95_ms': 'Checkout · p95 latency', [longer]: 'the longer one', 'action/a+b (c)/tps': 'a+b (c) · throughput' } }
+    expect(rcaSeriesLabel(a, 'transaction/Checkout/p95_ms')).toBe('Checkout · p95 latency')
+    expect(rcaSeriesLabel(a, 'odd')).toBe('odd')
+    expect(rcaSeriesLabel({}, 'odd')).toBe('odd')
+    const said = rcaSeriesInWords(a, `saw ${longer}, transaction/Checkout/p95_ms and action/a+b (c)/tps`, text => text)
+    expect(said).toContain('the longer one, Checkout · p95 latency and a+b (c) · throughput')
     expect(rcaSeriesPopulation('transaction/Checkout/p95_ms')).toEqual({ population: 'transaction', name: 'Checkout' })
+    expect(rcaSeriesPopulation('transaction/Cart/Add item/p95_ms')).toEqual({ population: 'transaction', name: 'Cart/Add item' })
+    expect(rcaSeriesPopulation('transaction/Checkout/errors/timeout')).toEqual({ population: 'transaction', name: 'Checkout' })
     expect(rcaSeriesPopulation('dependency/http:api/dns_ms')).toBeNull()
+  })
+
+  it('readies a response: its lists filled and its titles beside the series', () => {
+    const response = normalizeRcaResponse(rcaTestResponse())
+    expect(response.assessment?.capacity).toEqual([])
+    expect(response.assessment?.series_titles?.['transaction/Checkout/p95_ms']).toBe('Checkout · p95 latency')
+    const pending = rcaTestResponse({ state: 'running', assessment: undefined })
+    expect(normalizeRcaResponse(pending)).toBe(pending)
   })
 
   it('names a provider event by its title and links only to web pages', () => {
@@ -157,7 +153,6 @@ describe('rcaModel', () => {
     expect(rcaAddedTimeText({ ...where, explains_pct: 130, explains_phases: ['dns', 'connect', 'unsplit'] })).toBe('All of the added mean time was spent in the DNS, connect time of calls to http:payments')
     expect(rcaAddedTimeText({ ...where, explains_pct: -3, explains_basis: 'tail_band_mean' })).toBe('None of the time added to the slowest 5% was spent in calls to http:payments')
     expect(rcaAddedTimeText({})).toBe('')
-    expect(rcaSeriesLabel('transaction/Checkout/phase_server_ms')).toBe('Checkout · mean server time')
   })
 
   it('formats effects with their units and sign', () => {
@@ -262,9 +257,9 @@ describe('rcaModel', () => {
 
   it('says where a series ran out or bends as the load grew', () => {
     const response = { series: 'transaction/Checkout/p95_ms', role: 'symptom', kind: 'latency', class: 'bends', load_unit: 'vusers', levels: [], slope_before: 0, slope_after: 20, last_good_load: 30, first_degraded_load: 40, quality: 'strong' }
-    expect(rcaLoadResponseText(response)).toBe('Checkout · p95 latency bends between 30 and 40 VUsers (strong fit)')
-    expect(rcaLoadResponseText({ ...response, load_unit: 'rate', class: 'reaches_bound', bound_at_load: 40 })).toBe('Checkout · p95 latency reached its limit at 40 per second')
-    expect(rcaLoadResponseText({ ...response, class: 'expected_with_load', last_good_load: undefined, first_degraded_load: undefined })).toBe('')
+    expect(rcaLoadResponseText(rcaTestAssessment(), response)).toBe('Checkout · p95 latency bends between 30 and 40 VUsers (strong fit)')
+    expect(rcaLoadResponseText(rcaTestAssessment(), { ...response, load_unit: 'rate', class: 'reaches_bound', bound_at_load: 40 })).toBe('Checkout · p95 latency reached its limit at 40 per second')
+    expect(rcaLoadResponseText(rcaTestAssessment(), { ...response, class: 'expected_with_load', last_good_load: undefined, first_degraded_load: undefined })).toBe('')
     expect(rcaScopeText({ scope: 'level', level: '40 VUsers' })).toBe('As the load grew (from 40 VUsers)')
     expect((['time', 'load', 'level'] as const).map(scope => rcaAgainst({ scope }))).toEqual(['earlier intervals at the same load', 'the baseline run', 'what the lower loads predict'])
   })

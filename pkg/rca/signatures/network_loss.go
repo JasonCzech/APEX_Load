@@ -6,6 +6,7 @@ package signatures
 // first byte.
 var NetworkLoss = Signature{
 	Name:          "network_loss",
+	Title:         "Packet loss",
 	Required:      []string{KindNetLoss},
 	Indicators:    []Indicator{{KindNetLoss, Increase}},
 	Symptoms:      symptomsOfService,

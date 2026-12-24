@@ -37225,6 +37225,7 @@ export interface operations {
               "enrich": boolean;
             }) | null;
             "revision"?: number;
+            "series_titles"?: Record<string, string>;
             "state": string;
             "telemetry_acceptance"?: ({
               "criteria": Array<{
@@ -96958,6 +96959,7 @@ export interface operations {
               "enrich": boolean;
             }) | null;
             "revision"?: number;
+            "series_titles"?: Record<string, string>;
             "state": string;
             "telemetry_acceptance"?: ({
               "criteria": Array<{
@@ -97737,6 +97739,7 @@ export interface operations {
               "enrich": boolean;
             }) | null;
             "revision"?: number;
+            "series_titles"?: Record<string, string>;
             "state": string;
             "telemetry_acceptance"?: ({
               "criteria": Array<{

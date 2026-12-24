@@ -534,8 +534,7 @@ type validityReasonWording struct {
 	threshold func(rca.ValidityRules) float64
 }
 
-// validityReasonWordings describe each validity rule. The dashboard's
-// RCA_VALIDITY_REASON_LABELS holds the same texts.
+// validityReasonWordings describe each validity rule.
 var validityReasonWordings = map[string]validityReasonWording{
 	rca.RuleGeneratorCPU: {text: "a load generator held high CPU", detail: "a load generator held CPU at or above %.0f%%",
 		threshold: func(r rca.ValidityRules) float64 { return r.CPUPct }},

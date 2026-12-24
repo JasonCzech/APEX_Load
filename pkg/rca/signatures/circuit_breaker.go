@@ -4,6 +4,7 @@ package signatures
 // it failed at once without reaching it.
 var CircuitBreaker = Signature{
 	Name:          "circuit_breaker",
+	Title:         "Circuit breaker open",
 	Required:      []string{KindBreakerOpen},
 	Indicators:    []Indicator{{KindBreakerOpen, Increase}},
 	Symptoms:      []string{KindErrors},

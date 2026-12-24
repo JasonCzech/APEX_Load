@@ -4,6 +4,7 @@ package signatures
 // answer, after connection set-up, as the run's own requests measured it.
 var DownstreamSlowdown = Signature{
 	Name:          "downstream_slowdown",
+	Title:         "Slow dependency",
 	Required:      []string{KindDownstreamLatency},
 	Indicators:    []Indicator{{KindDownstreamLatency, Increase}},
 	Symptoms:      []string{KindLatency, KindThroughput},
@@ -16,6 +17,7 @@ var DownstreamSlowdown = Signature{
 // to fail.
 var DownstreamErrors = Signature{
 	Name:          "downstream_errors",
+	Title:         "Failing dependency",
 	Required:      []string{KindDownstreamErrors},
 	Indicators:    []Indicator{{KindDownstreamErrors, Increase}},
 	Symptoms:      symptomsOfService,

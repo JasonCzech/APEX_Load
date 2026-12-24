@@ -146,7 +146,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   const anomalies = snapshotTable(
     [{ label: 'Series' }, { label: 'Change' }, { label: 'Onset' }, { label: 'Scope' }, { label: 'Recovered' }],
     assessment.anomalies.map(a => [
-      rcaSeriesLabel(a.series),
+      rcaSeriesLabel(assessment, a.series),
       formatRcaEffect(a),
       `${rcaTime(a.onset)}${a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}`,
       rcaScopeText(a),
@@ -161,7 +161,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   )
   const loads = snapshotTable(
     [{ label: 'What happened' }],
-    (assessment.load_response || []).map(rcaLoadResponseText).filter(Boolean).map(text => [text]),
+    (assessment.load_response || []).map(r => rcaLoadResponseText(assessment, r)).filter(Boolean).map(text => [text]),
     { caption: 'As the load grew' },
   )
   const changes = snapshotTable(
@@ -178,7 +178,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   const contributions = snapshotTable(
     [{ label: 'Series' }, { label: 'Against' }, { label: 'Step' }],
     assessment.anomalies.flatMap(a => (a.contributions || []).map(c => [
-      rcaSeriesLabel(a.series),
+      rcaSeriesLabel(assessment, a.series),
       rcaSentence(rcaAgainst(a)),
       rcaContributionText(a, c),
     ])),
@@ -196,7 +196,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   const failures = snapshotTable(
     [{ label: 'Series' }, { label: 'Against' }, { label: 'Results' }],
     assessment.anomalies.flatMap(a => rcaErrorDetails(a, rcaTime).map(line => [
-      rcaSeriesLabel(a.series),
+      rcaSeriesLabel(assessment, a.series),
       rcaSentence(rcaAgainst(a)),
       line,
     ])),

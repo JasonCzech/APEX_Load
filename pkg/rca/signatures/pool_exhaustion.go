@@ -4,6 +4,7 @@ package signatures
 // it.
 var PoolExhaustion = Signature{
 	Name:          "pool_exhaustion",
+	Title:         "Pool exhaustion",
 	Required:      []string{KindPool},
 	Indicators:    []Indicator{{KindPool, Increase}},
 	Symptoms:      symptomsOfService,

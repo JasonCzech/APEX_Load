@@ -5,6 +5,7 @@ package signatures
 // behind it.
 var CacheMissStorm = Signature{
 	Name:          "cache_miss_storm",
+	Title:         "Cache misses",
 	Required:      []string{KindCacheHit},
 	Indicators:    []Indicator{{KindCacheHit, Increase}},
 	Symptoms:      symptomsOfService,

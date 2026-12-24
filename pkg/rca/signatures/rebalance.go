@@ -3,6 +3,7 @@ package signatures
 // Rebalance: a consumer-group rebalance paused consumption.
 var Rebalance = Signature{
 	Name:          "rebalance",
+	Title:         "Consumer rebalance",
 	Required:      []string{KindRebalance},
 	Indicators:    []Indicator{{KindRebalance, Increase}},
 	Symptoms:      symptomsOfService,

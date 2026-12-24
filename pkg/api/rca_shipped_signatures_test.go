@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -163,19 +162,6 @@ func TestRCAShippedPresetsTellASlowQueryFromAWait(t *testing.T) {
 		h := rcaHypothesis(a, "slow_query")
 		if h == nil || h.Confidence != rca.ConfidenceMedium || !strings.Contains(strings.Join(h.ConfidenceReasons, "\n"), c.reason) || signatureVerdict(a, "database_wait") != signatures.Supported {
 			t.Errorf("%s: %+v", name, h)
-		}
-	}
-}
-
-// The dashboard names signatures as the report does.
-func TestRCASignatureTitlesMatchTheDashboards(t *testing.T) {
-	source, err := os.ReadFile("../../dashboard/src/components/rca/rcaModel.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, title := range rcaSignatureTitles {
-		if !strings.Contains(string(source), fmt.Sprintf("  %s: '%s',\n", name, title)) {
-			t.Errorf("the dashboard does not call %s %q", name, title)
 		}
 	}
 }

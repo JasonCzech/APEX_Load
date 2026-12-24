@@ -24,7 +24,7 @@ import { useTestApi } from '../hooks/api/useTestApi'
 import { ApiError } from '../hooks/apiClient'
 import { useOptionalApi } from '../hooks/useApi'
 import type { RcaAnalysisResponse } from '../types/rca'
-import { normalizeRcaAssessment, rcaSummaryLine } from './rca/rcaModel'
+import { normalizeRcaResponse, rcaSummaryLine } from './rca/rcaModel'
 import { rcaSummaryWithResponse } from './rca/useRootCauseSummary'
 import { formatRunClock, parseDurationToSeconds } from '../utils/timeUtils'
 import { runActiveSeconds } from './runReport/executionPresentation'
@@ -2916,7 +2916,7 @@ function useHistoricalRootCause(testId?: string) {
     if (!api || !testId) return
     const controller = new AbortController()
     api.getRootCauseAssessment(testId, { signal: controller.signal })
-      .then(next => { if (!controller.signal.aborted) setResponse(next.assessment ? { ...next, assessment: normalizeRcaAssessment(next.assessment) } : next) })
+      .then(next => { if (!controller.signal.aborted) setResponse(normalizeRcaResponse(next)) })
       .catch(() => { if (!controller.signal.aborted) setResponse(null) })
     return () => controller.abort()
   }, [api, testId])

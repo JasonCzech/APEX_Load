@@ -5,6 +5,7 @@ package signatures
 // idle threads remained, and without one more threads are only weak evidence.
 var ThreadExhaustion = Signature{
 	Name:          "thread_exhaustion",
+	Title:         "Thread exhaustion",
 	Required:      []string{KindThreads, KindThreadQueue},
 	Indicators:    []Indicator{{KindThreads, Increase}, {KindThreadQueue, Increase}},
 	Symptoms:      symptomsOfService,

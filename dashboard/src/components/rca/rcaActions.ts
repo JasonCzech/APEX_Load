@@ -8,7 +8,7 @@ import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaHypothesisTa
 // confidence and what it explains.
 export function rcaHypothesisSentence(h: RcaHypothesis, assessment: RcaAssessment): string {
   const symptoms = [
-    ...rcaHypothesisAnomalies(h, assessment.anomalies).filter(item => item.role === 'symptom').map(item => rcaSeriesLabel(item.anomaly.series)),
+    ...rcaHypothesisAnomalies(h, assessment.anomalies).filter(item => item.role === 'symptom').map(item => rcaSeriesLabel(assessment, item.anomaly.series)),
     ...rcaHypothesisTargets(h, assessment).map(rcaTargetText),
   ]
   return `${rcaSignatureLabel(h.signature)} (${h.confidence} confidence)${symptoms.length ? ` explains ${symptoms.join('; ')}` : ''}.`
@@ -150,7 +150,7 @@ export async function createRunAnnotation(testId: string, note: { timestamp: str
 // with the link that reopens it.
 export function rcaHypothesisNoteDraft(h: RcaHypothesis, assessment: RcaAssessment, link: string): string {
   const involved = rcaHypothesisAnomalies(h, assessment.anomalies)
-  const lines = involved.map(({ anomaly, role }) => `- ${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(anomaly.series)} ${formatRcaEffect(anomaly)} from ${formatRcaTime(anomaly.onset)}`)
+  const lines = involved.map(({ anomaly, role }) => `- ${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(assessment, anomaly.series)} ${formatRcaEffect(anomaly)} from ${formatRcaTime(anomaly.onset)}`)
   lines.push(...rcaHypothesisTargets(h, assessment).map(t => `- Symptom: ${rcaTargetText(t)}`), ...rcaStateLines(h, assessment).map(text => `- Cause: ${text}`))
   return [`Root cause #${h.rank}: ${rcaHypothesisSentence(h, assessment)}`, '', ...lines, '', `Would disprove it: ${h.falsification || 'no check defined'}`, '', link].join('\n')
 }

@@ -5,6 +5,7 @@ package signatures
 // step fits it better.
 var ColdStart = Signature{
 	Name:          "cold_start",
+	Title:         "Cold start",
 	Required:      []string{KindScaling, KindReplicasDesired, KindReplicasReady},
 	Indicators:    []Indicator{{KindScaling, ""}, {KindReplicasDesired, ""}, {KindReplicasReady, ""}},
 	Symptoms:      symptomsOfService,

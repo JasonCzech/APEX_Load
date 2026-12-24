@@ -4,6 +4,7 @@ package signatures
 // out of KV-cache blocks or began preempting sequences before the symptom.
 var KVCacheSaturation = Signature{
 	Name:          "kv_cache_saturation",
+	Title:         "KV cache saturation",
 	Required:      []string{KindKVCache, KindPreemption},
 	Indicators:    []Indicator{{KindKVCache, Increase}, {KindPreemption, Increase}},
 	Symptoms:      symptomsOfInference,
@@ -16,6 +17,7 @@ var KVCacheSaturation = Signature{
 // inference accelerator before the symptom.
 var GPUComputeSaturation = Signature{
 	Name:          "gpu_compute_saturation",
+	Title:         "GPU compute saturation",
 	Required:      []string{KindGPUCompute},
 	Indicators:    []Indicator{{KindGPUCompute, Increase}},
 	Symptoms:      symptomsOfInference,
@@ -28,6 +30,7 @@ var GPUComputeSaturation = Signature{
 // queue before the symptom.
 var InferenceQueueing = Signature{
 	Name:          "inference_queueing",
+	Title:         "Inference queueing",
 	Required:      []string{KindInferenceQueue},
 	Indicators:    []Indicator{{KindInferenceQueue, Increase}},
 	Symptoms:      symptomsOfInference,
@@ -39,6 +42,7 @@ var InferenceQueueing = Signature{
 // token-rate limit, or PTU utilization saturation) before or at the symptom.
 var RateLimited = Signature{
 	Name:          "rate_limited",
+	Title:         "Rate limiting",
 	Required:      []string{KindRateLimit},
 	Indicators:    []Indicator{{KindRateLimit, Increase}},
 	Symptoms:      symptomsOfInference,

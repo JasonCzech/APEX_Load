@@ -5,6 +5,7 @@ package signatures
 // or moved. It feeds a symptom already under way too.
 var NodePressure = Signature{
 	Name:          "node_pressure",
+	Title:         "Node pressure",
 	Required:      []string{KindNodeCondition, KindEviction},
 	Indicators:    []Indicator{{KindNodeCondition, Increase}, {KindEviction, Increase}},
 	Symptoms:      symptomsOfService,

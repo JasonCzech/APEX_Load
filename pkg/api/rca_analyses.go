@@ -247,7 +247,10 @@ type RCAAnalysisResponse struct {
 	CompletedAt *time.Time        `json:"completed_at,omitempty"`
 	Inputs      *rca.InputDigests `json:"inputs,omitempty"`
 	Assessment  *rca.Assessment   `json:"assessment,omitempty"`
-	Error       string            `json:"error,omitempty"`
+	// SeriesTitles name the series the assessment holds, by ID, for people.
+	// They are made for the response and are not stored.
+	SeriesTitles map[string]string `json:"series_titles,omitempty"`
+	Error        string            `json:"error,omitempty"`
 	// Presented says whether the project presents v2 in Summary,
 	// Diagnostics and reports.
 	Presented bool `json:"presented"`
@@ -569,7 +572,7 @@ func rcaAnalysisResponse(analysis *storage.RCAAnalysis, gates AnalysisGates) RCA
 	out.AnalysisID, out.Revision, out.CreatedAt, out.CompletedAt = analysis.ID, analysis.Revision, &created, analysis.CompletedAt
 	out.Inputs, out.Request, out.Error, out.Origin = &payload.Inputs, &payload.Request, payload.Error, analysis.Origin
 	if analysis.State == storage.RCAStateCompleted {
-		out.Assessment = payload.Assessment
+		out.Assessment, out.SeriesTitles = payload.Assessment, rcaSeriesTitles(payload.Assessment)
 	}
 	return out
 }

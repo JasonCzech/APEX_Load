@@ -13,6 +13,7 @@ const payloadMinShare = 0.5
 // bytes per response, so each took longer to download.
 var PayloadGrowth = Signature{
 	Name:          "payload_growth",
+	Title:         "Larger responses",
 	Required:      []string{KindPayloadSize},
 	Indicators:    []Indicator{{KindPayloadSize, Increase}},
 	Symptoms:      []string{KindLatency, KindThroughput},

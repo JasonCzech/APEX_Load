@@ -4,6 +4,7 @@ package signatures
 // the affected dependencies slowed, as the archived request timing shows.
 var NetworkPhase = Signature{
 	Name:          "network_phase",
+	Title:         "Network phase delay",
 	Required:      []string{KindDNS, KindConnect, KindTLS},
 	Indicators:    []Indicator{{KindDNS, Increase}, {KindConnect, Increase}, {KindTLS, Increase}},
 	Symptoms:      []string{KindLatency, KindErrors},

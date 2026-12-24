@@ -4,6 +4,7 @@ package signatures
 // waited for, or did not find, what the primary already had.
 var ReplicationLag = Signature{
 	Name:          "replication_lag",
+	Title:         "Replication lag",
 	Required:      []string{KindDBReplicationLag},
 	Indicators:    []Indicator{{KindDBReplicationLag, Increase}},
 	Symptoms:      symptomsOfService,

@@ -1,7 +1,29 @@
 import type { MetricsHistoryPoint, RunArchiveActionStats, RunArchiveErrorPattern, RunArchiveReport } from '../../types'
 import type { TimelineOverlay } from '../runReport/timelineOverlays'
 import { formatDateTime, formatTimeOfDay } from '../../utils/dateTime'
+import {
+  RCA_CODE_TITLES,
+  RCA_COMPARATOR_TEXTS,
+  RCA_ERROR_CLASS_TITLES,
+  RCA_METRIC_TITLES,
+  RCA_OUTCOME_TITLES,
+  RCA_PATTERN_TEXTS,
+  RCA_PHASE_LABELS,
+  RCA_PHASE_TITLES,
+  RCA_PROVIDER_TITLES,
+  RCA_REASON_CAUSE_BEHIND,
+  RCA_RELATION_TEXTS,
+  RCA_ROLLING_MIN_RUNS,
+  RCA_SHAPE_TEXTS,
+  RCA_SIGNATURE_TITLES,
+  RCA_STATE_TEXTS,
+  RCA_SUCCESS_SHIFT_TEXTS,
+  RCA_UNCONNECTED_REASONS,
+  RCA_VALIDITY_REASON_TEXTS,
+  RCA_VALIDITY_TITLES,
+} from '../../types/generated/rcaCatalog'
 import type {
+  RcaAnalysisResponse,
   RcaAnomaly,
   RcaAssessment,
   RcaChainStep,
@@ -15,8 +37,6 @@ import type {
   RcaLoadResponse,
   RcaRunChange,
   RcaOrigin,
-  RcaOutcome,
-  RcaValidityVerdict,
   RcaValidityWindow,
   ReportRootCause,
   RcaTarget,
@@ -71,101 +91,31 @@ export function normalizeRcaAssessment(a: RcaAssessment): RcaAssessment {
   }
 }
 
-const humanize = (value: string) => {
-  if (value === 'fdr_not_applied') return 'Changes not tested against chance'
-  const text = value.replace(/_/g, ' ').trim()
-  return text ? text[0].toUpperCase() + text.slice(1) : value
+// normalizeRcaResponse readies an analysis response for the page: every list of
+// its assessment present, and the series titles beside the series they name.
+export function normalizeRcaResponse(response: RcaAnalysisResponse): RcaAnalysisResponse {
+  return response.assessment ? { ...response, assessment: { ...normalizeRcaAssessment(response.assessment), series_titles: response.series_titles } } : response
 }
 
-// Go's rcaSignatureTitles holds the same titles; a Go test compares them.
-const SIGNATURE_LABELS: Record<string, string> = {
-  autoscaling_lag: 'Autoscaling lag',
-  cache_miss_storm: 'Cache misses',
-  capacity_limit: 'Capacity limit',
-  change_introduced: 'Change since the baseline',
-  circuit_breaker: 'Circuit breaker open',
-  cold_start: 'Cold start',
-  consumer_lag: 'Consumer lag',
-  cpu_throttling: 'CPU throttling',
-  database_wait: 'Database wait',
-  dead_letters: 'Dead letters',
-  deployment_change: 'Deployment',
-  device_app_crash: 'App crash on device',
-  device_harness_latency: 'Slow device hub',
-  device_memory_growth: 'App memory growth on device',
-  device_resource_pressure: 'App CPU pressure on device',
-  device_thermal: 'Hot device',
-  device_ui_jank: 'Late frames on device',
-  disk_io_saturation: 'Disk saturation',
-  downstream_errors: 'Failing dependency',
-  downstream_slowdown: 'Slow dependency',
-  garbage_collection: 'Garbage collection',
-  network_loss: 'Packet loss',
-  gpu_compute_saturation: 'GPU compute saturation',
-  inference_queueing: 'Inference queueing',
-  kv_cache_saturation: 'KV cache saturation',
-  network_phase: 'Network phase delay',
-  node_pressure: 'Node pressure',
-  pool_exhaustion: 'Pool exhaustion',
-  provider_event: 'Provider event',
-  load_generator: 'Load generator',
-  broker_backlog: 'Broker backlog',
-  rate_limited: 'Rate limiting',
-  rebalance: 'Consumer rebalance',
-  replication_lag: 'Replication lag',
-  resource_pressure: 'Resource pressure',
-  payload_growth: 'Larger responses',
-  retries: 'Retries',
-  slow_query: 'Slow query',
-  thread_exhaustion: 'Thread exhaustion',
+// Every title and text table here is generated from Go (cmd/rcacatalog), and the
+// server names each series, so the page and the exports say the same.
+
+const humanize = (value: string) => {
+  if (RCA_CODE_TITLES[value]) return RCA_CODE_TITLES[value]
+  const text = value.replace(/_/g, ' ').trim()
+  return text ? text[0].toUpperCase() + text.slice(1) : value
 }
 
 // rcaStatusLabel sentence-cases a status or evidence code.
 export const rcaStatusLabel = (value: string) => humanize(value)
 
-export const rcaSignatureLabel = (signature: string) => SIGNATURE_LABELS[signature] || humanize(signature)
+export const rcaSignatureLabel = (signature: string) => RCA_SIGNATURE_TITLES[signature] || humanize(signature)
 
-export const RCA_OUTCOME_LABELS: Record<RcaOutcome, string> = {
-  supported: 'Supported hypotheses',
-  insufficient_evidence: 'Insufficient evidence',
-  no_supported_hypothesis: 'No supported hypothesis',
-}
-
-export const RCA_VALIDITY_LABELS: Record<RcaValidityVerdict, string> = {
-  valid: 'Valid run',
-  suspect: 'Suspect run',
-  invalid: 'Invalid run',
-  unknown: 'Validity unknown',
-}
-
-export const rcaOutcomeLabel = (outcome: string) => RCA_OUTCOME_LABELS[outcome as RcaOutcome] || humanize(outcome)
-export const rcaValidityLabel = (verdict: string) => RCA_VALIDITY_LABELS[verdict as RcaValidityVerdict] || humanize(verdict)
-
-// Go's validityReasonWordings holds the same texts; a Go test compares them.
-const RCA_VALIDITY_REASON_LABELS: Record<string, string> = {
-  generator_cpu: 'A load generator held high CPU',
-  generator_steal: 'A load generator lost CPU to steal',
-  generator_throttled: "A load generator's CPU was throttled",
-  generator_memory: 'A load generator was near its memory limit',
-  generator_ports: 'A load generator ran low on ephemeral ports',
-  generator_gc: 'A load generator was often paused for garbage collection',
-  generator_shared_with_other_runs: 'A load generator was shared with other runs',
-  generator_oom_kill: 'A load generator container was OOM-killed',
-  dropped_results: 'Results were dropped',
-  shed_arrivals: 'The open model shed arrivals',
-  data_exhausted: 'Test data ran out',
-  generator_stats_missing: 'Load generator statistics are missing',
-  evidence_incomplete: 'Run evidence is incomplete',
-  no_intervals: 'No intervals were archived',
-  device_session_unopened: 'Device sessions did not open, so their VUsers sent no load',
-  device_lost: 'Devices were lost during the run',
-  device_samples_missing: "Many of the devices' samples are missing",
-  shared_data_throttled: 'Live table capacity rejected operations',
-  shared_data_outcome_unknown: 'Live table operations have unknown outcomes',
-}
+export const rcaOutcomeLabel = (outcome: string) => RCA_OUTCOME_TITLES[outcome] || humanize(outcome)
+export const rcaValidityLabel = (verdict: string) => RCA_VALIDITY_TITLES[verdict] || humanize(verdict)
 
 // rcaValidityReasonLabel says a run-validity reason code in words.
-export const rcaValidityReasonLabel = (reason: string) => RCA_VALIDITY_REASON_LABELS[reason] || humanize(reason)
+export const rcaValidityReasonLabel = (reason: string) => RCA_VALIDITY_REASON_TEXTS[reason] || humanize(reason)
 
 // rcaRankingSentence says how the supported hypotheses are ordered (engine
 // rankDeeperFirst and rankConsequences, after the sort by confidence).
@@ -201,203 +151,25 @@ export function rcaTone(value: string): RcaTone {
 
 export const rcaConfidenceLabel = (confidence: RcaConfidence | string) => `${humanize(confidence)} confidence`
 
-// RcaSeriesRef is a parsed series ID: transaction/<name>/<metric>,
-// action/<name>/<metric>, dependency/<label>/<phase>,
-// monitor/<provider>/<source>/<metric>/<digest>, event/<source>/<entity>/<kind>,
-// imported/<dataset>/<metric>/<digest> or
-// action_dimensions/<JSON tuple>/<metric>.
-export interface RcaSeriesRef {
-  dimension: string
-  name: string
-  metric: string
-  provider?: string
-}
+export const rcaProviderLabel = (provider: string) => RCA_PROVIDER_TITLES[provider] || provider
 
-export function parseRcaSeries(id: string): RcaSeriesRef {
-  const parts = id.split('/')
-  if (parts[0] === 'monitor' && parts.length >= 5) {
-    return { dimension: 'monitor', provider: parts[1], name: parts.slice(3, -1).join('/'), metric: parts.slice(3, -1).join('/') }
-  }
-  if (parts[0] === 'imported' && parts.length >= 4) {
-    return { dimension: 'imported', provider: parts[1], name: parts.slice(2, -1).join('/'), metric: parts.slice(2, -1).join('/') }
-  }
-  // transaction/<name>/errors/<class>: one kind of a transaction's failures.
-  if ((parts[0] === 'transaction' || parts[0] === 'action') && parts.length >= 4 && parts[parts.length - 2] === 'errors' && ERROR_CLASS_LABELS[parts[parts.length - 1]]) {
-    return { dimension: parts[0], name: parts.slice(1, -2).join('/'), metric: ERROR_CLASS_LABELS[parts[parts.length - 1]] }
-  }
-  // event/<source>/<entity>/<kind>: what a provider or the run recorded as happening.
-  if (parts[0] === 'event' && parts.length >= 4) {
-    return { dimension: 'event', provider: parts[1], name: parts.slice(2, -1).join('/'), metric: parts[parts.length - 1] }
-  }
-  // dependency/<label>/messaging/<metric> and
-  // dependency/<label>/broker/<consumer group>/<metric>.
-  if (parts[0] === 'dependency' && MESSAGING_METRICS.has(parts[parts.length - 1])) {
-    const at = parts.findIndex((part, i) => i > 1 && i < parts.length - 1 && (part === 'messaging' || part === 'broker'))
-    if (at > 0) return { dimension: 'dependency', name: [...parts.slice(1, at), ...parts.slice(at + 1, -1)].join('/'), metric: parts[parts.length - 1] }
-  }
-  // dependency/<protocol>:<target>/<protocol>/<metric>.
-  const segment = parts[parts.length - 2]
-  if (parts[0] === 'dependency' && parts.length >= 4 && PROTOCOL_SEGMENTS.has(segment) && parts[1].startsWith(`${segment}:`)) {
-    return { dimension: 'dependency', name: parts.slice(1, -2).join('/'), metric: parts[parts.length - 1] }
-  }
-  if (parts.length >= 3) return { dimension: parts[0], name: parts.slice(1, -1).join('/'), metric: parts[parts.length - 1] }
-  return { dimension: '', name: id, metric: '' }
-}
-
-// Go rcaMessagingMetrics.
-const MESSAGING_METRICS = new Set(['offset_lag', 'age_ms', 'redelivery_rate', 'ack_ms', 'depth', 'lag', 'dead_letter', 'transfer_dead_letter'])
-
-// The protocols of Go protocolMeasures.
-const PROTOCOL_SEGMENTS = new Set(['database', 'grpc', 'websocket', 'java_http', 'browser'])
-
-// Go rcaErrorClassTitles.
-const ERROR_CLASS_LABELS: Record<string, string> = {
-  app_crash: 'app crashes',
-  app_not_responding: 'app not responding',
-  assertion: 'failed assertions',
-  connection: 'connection errors',
-  http_4xx: 'HTTP 4xx errors',
-  http_5xx: 'HTTP 5xx errors',
-  other: 'other errors',
-  resource_limit: 'load generator limits',
-  session_lost: 'lost sessions',
-  timeout: 'timeouts',
-}
-
-const METRIC_LABELS: Record<string, string> = {
-  success_p95_ms: 'p95 latency of successes',
-  p50_ms: 'median latency',
-  p95_ms: 'p95 latency',
-  p99_ms: 'p99 latency',
-  phase_dns_ms: 'mean DNS time',
-  phase_connect_ms: 'mean connect time',
-  phase_tls_ms: 'mean TLS time',
-  phase_server_ms: 'mean server time',
-  phase_download_ms: 'mean download time',
-  phase_unsplit_ms: 'mean request time of no known phase',
-  phase_non_request_ms: 'mean time outside requests',
-  phase_overlap_ms: 'mean overlap between requests',
-  error_rate: 'error rate',
-  throughput: 'throughput',
-  dns_ms: 'DNS time',
-  connect_ms: 'connect time',
-  tls_ms: 'TLS time',
-  server_ms: 'server time',
-  total_ms: 'total time',
-  retry_rate: 'retries',
-  throttled_rate: 'throttled attempts',
-  response_bytes: 'response size',
-  fallback_rate: 'HTTP version fallbacks',
-  new_connection_rate: 'new connections',
-  cpu_pct: 'CPU',
-  memory_pct: 'memory',
-  mem_pss_mb: 'app memory',
-  battery_temp_c: 'battery temperature',
-  janky_frames_pct: 'janky frames',
-  frame_p90_ms: 'p90 frame time',
-  ui_ms: 'UI time',
-  launch_cold_ms: 'cold launch time',
-  launch_warm_ms: 'warm launch time',
-  hub_rtt_ms: 'device hub round trip',
-  command_ms: 'device command time',
-  session_failures: 'device sessions not opened',
-  gc_pause_pct: 'garbage collection pauses',
-  ephemeral_port_pct: 'ephemeral ports in use',
-  steal_pct: 'CPU steal',
-  throttled_pct: 'CPU throttling',
-  net_drops: 'packets dropped',
-  retransmits: 'TCP retransmits',
-  failover: 'controller failovers',
-  vuser_restart: 'VUsers started again',
-  refused_requests_pct: 'requests refused by the generator',
-  offset_lag: 'consumer offset lag',
-  age_ms: 'message age',
-  redelivery_rate: 'redeliveries',
-  ack_ms: 'acknowledgement time',
-  depth: 'queue depth',
-  lag: 'consumer lag at the broker',
-  dead_letter: 'dead-lettered messages',
-  transfer_dead_letter: 'messages dead-lettered in transfer',
-  query_ms: 'query time',
-  call_ms: 'call time',
-  first_message_ms: 'time to first message',
-  deadline_exceeded_rate: 'deadlines exceeded',
-  handshake_ms: 'handshake time',
-  ping_rtt_ms: 'ping round trip',
-  write_wait_ms: 'wait to write',
-  reconnects: 'reconnections',
-  enclosing_ms: 'call time with encoding',
-  encoding_ms: 'encoding time',
-  console_error: 'console errors',
-  problem: 'problems',
-  alert: 'firing alerts',
-  alert_pending: 'pending alerts',
-  target_down: 'targets down',
-  deployment: 'deployments',
-  eviction: 'pods evicted',
-  node_condition: 'node conditions',
-  change_event: 'changes',
-  event: 'events',
-  error_log: 'error logs',
-}
-
-const PROVIDER_LABELS: Record<string, string> = {
-  dynatrace: 'Dynatrace',
-  prometheus: 'Prometheus',
-  appdynamics: 'AppDynamics',
-  elasticsearch: 'Elasticsearch',
-  kubernetes: 'Kubernetes',
-}
-
-export const rcaProviderLabel = (provider: string) => PROVIDER_LABELS[provider] || provider
-
-const DOCUMENT_METRIC_LABELS: Record<string, string> = {
-  fcp: 'FCP',
-  lcp: 'LCP',
-  cls: 'CLS',
-  inp: 'INP',
-}
-
-// jointTupleLabel reads an action-dimension tuple ([action, network
-// profile, hierarchy, phase]) as its non-empty parts.
-function jointTupleLabel(name: string): string {
-  try {
-    const tuple: unknown = JSON.parse(name)
-    if (Array.isArray(tuple)) return tuple.filter(part => typeof part === 'string' && part).join(' · ') || name
-  } catch { /* Not a tuple: shown as recorded. */ }
-  return name
-}
-
-export function rcaSeriesLabel(id: string): string {
-  const s = parseRcaSeries(id)
-  if (s.dimension === 'monitor') return `${s.name} · ${rcaProviderLabel(s.provider || '')}`
-  if (s.dimension === 'imported') return `${s.name} · imported dataset ${(s.provider || '').slice(0, 8)}`
-  if (!s.metric) return id
-  if (s.dimension === 'action_dimensions') return `${jointTupleLabel(s.name)} · ${METRIC_LABELS[s.metric] || s.metric.replace(/_/g, ' ')}`
-  if (s.dimension === 'browser_document') {
-    // browser_document/<metric>/<tuple digest>/<statistic>: one measurement
-    // tuple (engine, device profile, cohort, phase, group) of a document metric.
-    // The digest names the whole tuple, not the runtime cohort a panel's
-    // cohort filter takes, so it is labelled as a tuple.
-    const [metric, digest] = s.name.split('/')
-    return `${DOCUMENT_METRIC_LABELS[metric] || metric} ${s.metric} · tuple ${(digest || '').slice(0, 8)}`
-  }
-  return `${s.name} · ${METRIC_LABELS[s.metric] || s.metric.replace(/_/g, ' ')}`
-}
+// rcaSeriesLabel names a series as the server titled it (Go rcaSeriesTitle). An
+// ID the server did not title is shown as it is.
+export const rcaSeriesLabel = (assessment: Pick<RcaAssessment, 'series_titles'>, id: string): string => assessment.series_titles?.[id] || id
 
 // rcaSeriesPopulation is the report population a transaction or action
 // series belongs to, or null for dependency and monitor series.
 export function rcaSeriesPopulation(id: string): { population: 'transaction' | 'action'; name: string } | null {
-  const s = parseRcaSeries(id)
-  return s.dimension === 'transaction' || s.dimension === 'action' ? { population: s.dimension, name: s.name } : null
+  const parts = id.split('/')
+  if (parts.length < 3 || (parts[0] !== 'transaction' && parts[0] !== 'action')) return null
+  // <population>/<name>/errors/<class>: one kind of its failures.
+  const errors = parts.length >= 4 && parts[parts.length - 2] === 'errors' && RCA_ERROR_CLASS_TITLES[parts[parts.length - 1]]
+  return { population: parts[0], name: parts.slice(1, errors ? -2 : -1).join('/') }
 }
-
-// PATTERN_TEXT says how a change that is no step differed (Go rcaPatternTexts).
-const PATTERN_TEXT: Record<string, string> = { bursts: 'in short bursts', dispersion: 'more variable', tail: 'slowest results only' }
 
 export function formatRcaEffect({ fdr_rejected, pattern, ...anomaly }: Pick<RcaAnomaly, 'effect' | 'unit' | 'recurring' | 'pattern' | 'fdr_rejected'>): string {
   if (fdr_rejected) return `${formatRcaEffect({ ...anomaly, pattern })}, within chance`
-  if (pattern) return `${formatRcaEffect(anomaly)}, ${PATTERN_TEXT[pattern] || pattern.replace(/_/g, ' ')}`
+  if (pattern) return `${formatRcaEffect(anomaly)}, ${RCA_PATTERN_TEXTS[pattern] || pattern.replace(/_/g, ' ')}`
   if (anomaly.recurring) return `${formatRcaEffect({ effect: anomaly.effect, unit: anomaly.unit })}, recurring`
   const value = anomaly.effect
   if (!Number.isFinite(value)) return 'Not recorded'
@@ -480,18 +252,18 @@ export function rcaHypothesisTargets(h: Pick<RcaHypothesis, 'symptoms'>, assessm
 
 // rcaSymptomLabel names what a hypothesis explains: a changed series or a
 // breached target without a change.
-export function rcaSymptomLabel(assessment: Pick<RcaAssessment, 'anomalies' | 'state_symptoms'>, id: string): string {
+export function rcaSymptomLabel(assessment: Pick<RcaAssessment, 'anomalies' | 'state_symptoms' | 'series_titles'>, id: string): string {
   const anomaly = assessment.anomalies.find(a => a.id === id)
-  if (anomaly) return rcaSeriesLabel(anomaly.series)
+  if (anomaly) return rcaSeriesLabel(assessment, anomaly.series)
   const target = (assessment.state_symptoms || []).find(s => s.target.id === id)?.target
   return target ? rcaTargetText(target) : id
 }
 
 // rcaStateLines say how near their limits the resources a hypothesis rests on
 // stayed (Go rcaStateEvidenceText).
-export function rcaStateLines(h: Pick<RcaHypothesis, 'states'>, assessment: Pick<RcaAssessment, 'state_evidence'>): string[] {
+export function rcaStateLines(h: Pick<RcaHypothesis, 'states'>, assessment: Pick<RcaAssessment, 'state_evidence' | 'series_titles'>): string[] {
   return (assessment.state_evidence || []).filter(e => h.states?.includes(e.id))
-    .map(e => `${rcaSeriesLabel(e.series)} stayed at ${Math.round(e.utilization * 100)}% of its limit at ${e.level}`)
+    .map(e => `${rcaSeriesLabel(assessment, e.series)} stayed at ${Math.round(e.utilization * 100)}% of its limit at ${e.level}`)
 }
 
 // rcaHypothesisWindow spans a hypothesis's anomalies with a quarter of the
@@ -673,17 +445,6 @@ export function rcaContributionText(anomaly: Pick<RcaAnomaly, 'series'>, c: RcaC
   return `${name}: ${amount}, ${Math.round(c.share_pct)}% of the change`
 }
 
-const PHASE_LABELS: Record<string, string> = {
-  dns: 'DNS time',
-  connect: 'Connect time',
-  tls: 'TLS time',
-  server: 'Server time',
-  download: 'Download time',
-  unsplit: 'Request time of no known phase',
-  non_request: 'Time outside requests',
-  overlap: 'Overlap between parallel requests',
-}
-
 // rcaAttributionLines states where a transaction's added time went: how much it
 // is, then each phase, each call and what is left (Go rcaAttributionLines).
 export function rcaAttributionLines(x: RcaAttribution, time: (value: string) => string): string[] {
@@ -693,7 +454,7 @@ export function rcaAttributionLines(x: RcaAttribution, time: (value: string) => 
     const share = ms / x.change_ms * 100
     if (Math.abs(share) >= 0.5) lines.push(`${name}: ${effect(ms)}, ${Math.round(share)}% of the added time${more}`)
   }
-  for (const p of x.phases) add(PHASE_LABELS[p.phase] || p.phase, p.delta_ms, p.onset ? `, rising from ${time(p.onset)}` : '')
+  for (const p of x.phases) add(RCA_PHASE_TITLES[p.phase] || humanize(p.phase), p.delta_ms, p.onset ? `, rising from ${time(p.onset)}` : '')
   for (const c of x.components) {
     const calls = Math.abs(c.count_ms) >= 0.005 * Math.abs(x.change_ms) ? `; ${effect(c.count_ms)} of it from ${c.calls.toFixed(1)} calls each instead of ${c.reference_calls.toFixed(1)}` : ''
     add(c.dependency ? `${c.action} (${c.dependency})` : c.action, c.delta_ms, calls)
@@ -709,29 +470,19 @@ export function rcaAddedTimeText(h: Pick<RcaHypothesis, 'explains_pct' | 'explai
   // Beside time that fell it can be more than all.
   const share = h.explains_pct >= 99.5 ? 'All' : h.explains_pct < 0.5 ? 'None' : `${Math.round(h.explains_pct)}%`
   const added = h.explains_basis === 'tail_band_mean' ? 'the time added to the slowest 5%' : 'the added mean time'
-  const names: Record<string, string> = { dns: 'DNS', tls: 'TLS' }
-  const phases = (h.explains_phases || []).filter(phase => phase !== 'unsplit').map(phase => names[phase] || phase)
+  const phases = (h.explains_phases || []).filter(phase => phase !== 'unsplit').map(phase => RCA_PHASE_LABELS[phase] || phase)
   return `${share} of ${added} was spent in ${phases.length ? `the ${phases.join(', ')} time of ` : ''}calls to ${(h.explains_where || []).join(', ')}`
 }
 
-const SUCCESS_SHIFT_TEXT: Record<string, string> = {
-  also_slowed: 'Successful requests slowed too',
-  failures_only: 'Successful requests did not move with it: the change is in the failed ones',
-  successes_slowed: 'Successful requests slowed: the fall comes from the failed ones',
-  insufficient: 'Too few successful requests to say whether they slowed too',
-}
+const seriesPatterns = new WeakMap<RcaAssessment, RegExp | null>()
 
-const seriesPatterns = new WeakMap<RcaAssessment, RegExp>()
-
-// The series IDs an engine phrase may hold: those the assessment lists, the
-// longest first, and any other provider's or imported one, which ends in its
-// digest.
-function seriesPattern(assessment: RcaAssessment): RegExp {
+// The series IDs an engine phrase may hold, the longest first as one may begin
+// with another: the server titles every one, those only its phrases name too.
+function seriesPattern(assessment: RcaAssessment): RegExp | null {
   let pattern = seriesPatterns.get(assessment)
-  if (!pattern) {
-    const ids = new Set([...(assessment.anomalies || []), ...(assessment.state_evidence || []), ...(assessment.load_response || [])].map(x => x.series).filter(id => id.includes('/')))
-    const known = [...ids].sort((a, b) => b.length - a.length).map(id => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    pattern = new RegExp([...known, '\\b(?:monitor|imported)/[^/\\s]+/.+?/[0-9a-f]{12}\\b'].join('|'), 'g')
+  if (pattern === undefined) {
+    const ids = Object.keys(assessment.series_titles || {}).sort((a, b) => b.length - a.length).map(id => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    pattern = ids.length ? new RegExp(ids.join('|'), 'g') : null
     seriesPatterns.set(assessment, pattern)
   }
   return pattern
@@ -743,7 +494,8 @@ function seriesPattern(assessment: RcaAssessment): RegExp {
 export function rcaSeriesInWords(assessment: RcaAssessment, text: string, say: (text: string) => string): string {
   const pattern = seriesPattern(assessment)
   const trimmed = text.trim()
-  const named = trimmed.replace(pattern, id => rcaSeriesLabel(id))
+  if (!pattern) return say(trimmed)
+  const named = trimmed.replace(pattern, id => rcaSeriesLabel(assessment, id))
   if (trimmed.search(pattern) !== 0) return say(named)
   const mark = '\u0000'
   return say(mark + named).replace(mark, '')
@@ -753,23 +505,15 @@ export function rcaSeriesInWords(assessment: RcaAssessment, text: string, say: (
 // rcaLimitationText).
 export function rcaLimitationDetail(assessment: RcaAssessment, { code, detail }: { code: string; detail?: string }): string {
   if (!detail) return ''
-  const text = code === 'generator_metrics_missing' ? detail.replace(/\b[a-z]+(?:_[a-z]+)*_pct\b/g, name => METRIC_LABELS[name] || name) : detail
+  const text = code === 'generator_metrics_missing' ? detail.replace(/\b[a-z]+(?:_[a-z]+)*_pct\b/g, name => RCA_METRIC_TITLES[name] || name) : detail
   return rcaSeriesInWords(assessment, text, rcaReasonCodesInWords)
 }
 
 // rcaReasonText states an engine reason for people, naming the signatures it
 // lists by their titles (Go rcaReasonText).
 export function rcaReasonText(reason: string): string {
-  return rcaSentence(reason.replace(/^(a supported cause lies behind this dependency: )(.+)$/,
-    (_match, lead: string, names: string) => lead + names.split(', ').map(name => rcaSignatureLabel(name).toLowerCase()).join(', ')))
-}
-
-const RELATION_LABELS: Record<string, string> = {
-  precedes: 'began before',
-  precedes_by_lag: 'changed ahead of',
-  unordered: 'began at about the same time as',
-  load_coincident: 'began with a load step, as did',
-  leads_to: 'came first and can lead to',
+  if (!reason.startsWith(RCA_REASON_CAUSE_BEHIND)) return rcaSentence(reason)
+  return rcaSentence(RCA_REASON_CAUSE_BEHIND + reason.slice(RCA_REASON_CAUSE_BEHIND.length).split(', ').map(name => rcaSignatureLabel(name).toLowerCase()).join(', '))
 }
 
 const rankedName = (h: RcaHypothesis) => `#${h.rank} ${rcaSignatureLabel(h.signature)}`
@@ -807,7 +551,7 @@ export function rcaUnexplainedLabels(assessment: RcaAssessment): string[] {
 // rcaRelationText says how a cause began beside its symptom (Go
 // rcaRelationText).
 export function rcaRelationText(relation: string): string {
-  return RELATION_LABELS[relation] || relation.replace(/_/g, ' ')
+  return RCA_RELATION_TEXTS[relation] || relation.replace(/_/g, ' ')
 }
 
 // rcaTemporalText is what else a cause and its symptom show of their order, in
@@ -821,13 +565,6 @@ export function rcaTemporalText(t: RcaChainStep['temporal']): string {
   return parts.length ? ` (${parts.join('; ')})` : ''
 }
 
-const SHAPE_TEXT: Record<string, string> = {
-  whole: 'Typical results moved with the slowest',
-  tail: 'Only the slowest results moved',
-  bimodal: 'Results split into a fast and a slow group',
-  undetermined: 'Neither clearly all results moved nor only the slowest',
-}
-
 // rcaShapeText says which part of the results a latency change moved, or is
 // empty when no percentile is known (Go rcaShapeText).
 export function rcaShapeText(shape: RcaAnomaly['shape']): string {
@@ -837,14 +574,14 @@ export function rcaShapeText(shape: RcaAnomaly['shape']): string {
     const pct = Math.round(change * 100)
     return [`${name} ${pct < 0 ? '' : '+'}${pct || 0}%`]
   })
-  return changes.length ? `${SHAPE_TEXT[shape.kind] || humanize(shape.kind)}: ${changes.join(', ')} (${shape.samples} results)` : ''
+  return changes.length ? `${RCA_SHAPE_TEXTS[shape.kind] || humanize(shape.kind)}: ${changes.join(', ')} (${shape.samples} results)` : ''
 }
 
 // rcaErrorDetails states which results are behind an anomaly, and what failed,
 // one line each (Go rcaErrorDetails); formatTime names the first failure's time.
 export function rcaErrorDetails(anomaly: Pick<RcaAnomaly, 'errors' | 'first_failure' | 'success_shift' | 'shape'>, formatTime: (iso: string) => string): string[] {
   const label = (name: string) => {
-    const text = ERROR_CLASS_LABELS[name] || humanize(name)
+    const text = RCA_ERROR_CLASS_TITLES[name] || humanize(name)
     return text[0].toUpperCase() + text.slice(1)
   }
   const shape = rcaShapeText(anomaly.shape)
@@ -856,17 +593,8 @@ export function rcaErrorDetails(anomaly: Pick<RcaAnomaly, 'errors' | 'first_fail
   if (first) {
     lines.push(`First at ${formatTime(first.at)}${first.action ? ` in ${first.action}` : ''}${first.status_code ? `, HTTP ${first.status_code}` : ''}${first.signature ? `: ${first.signature}` : ''}`)
   }
-  if (anomaly.success_shift) lines.push(SUCCESS_SHIFT_TEXT[anomaly.success_shift] || humanize(anomaly.success_shift))
+  if (anomaly.success_shift) lines.push(RCA_SUCCESS_SHIFT_TEXTS[anomaly.success_shift] || humanize(anomaly.success_shift))
   return lines
-}
-
-const COMPARATOR_TEXT: Record<string, string> = { lt: '<', lte: '≤', gt: '>', gte: '≥', eq: '=', neq: '≠' }
-
-// STATE_TEXT says why a breached target has no change (Go rcaStateTexts).
-const STATE_TEXT: Record<string, string> = {
-  no_onset: 'No change found at any one steady load: it held throughout, was breached only while the load changed, or drifted too slowly to detect',
-  load_dependent: 'No change found at any one steady load, but it was much worse at one load than at another',
-  not_judged: 'Nothing that measures it was judged over time, so when it began is not known',
 }
 
 // rcaTargetAmounts writes a limit and what was observed to six digits, or as
@@ -888,7 +616,7 @@ export function rcaTargetText(t: RcaTarget): string {
   const unit = !t.unit || t.unit === '%' ? t.unit || '' : t.unit === '1/s' ? '/s' : ` ${t.unit}`
   const [limit, observed] = rcaTargetAmounts(...(t.observed === undefined ? [t.threshold] : [t.threshold, t.observed]))
   const measure = t.source === 'transaction_sla' ? 'met by' : `${t.statistic || ''} ${t.metric.replace(/_/g, ' ')}`.trim()
-  return `${t.name}: ${measure} ${COMPARATOR_TEXT[t.comparator] || t.comparator} ${limit}${unit}${t.observed === undefined ? '' : `, observed ${observed}${unit}`}`
+  return `${t.name}: ${measure} ${RCA_COMPARATOR_TEXTS[t.comparator] || t.comparator} ${limit}${unit}${t.observed === undefined ? '' : `, observed ${observed}${unit}`}`
 }
 
 // rcaTargetDevicesText names the devices that missed a target most (Go
@@ -929,7 +657,7 @@ export function rcaBaselineSelectionText(s?: RcaBaselineSelection): string {
   if (!s) return ''
   if (s.status === 'selected') {
     const runs = s.rolling?.length ?? 0
-    return `Run ${s.selected_test_id} was chosen as the baseline: the newest valid earlier run of the scenario at this load${s.acceptance === 'not_configured' ? ', none of which passed an SLA' : ' that passed its SLA'}.${runs >= 3 ? ` Its levels are judged by how ${runs} such runs differ.` : ''}`
+    return `Run ${s.selected_test_id} was chosen as the baseline: the newest valid earlier run of the scenario at this load${s.acceptance === 'not_configured' ? ', none of which passed an SLA' : ' that passed its SLA'}.${runs >= RCA_ROLLING_MIN_RUNS ? ` Its levels are judged by how ${runs} such runs differ.` : ''}`
   }
   if (s.status === 'scenario_unrecorded') return 'No baseline was chosen: the run is of no saved scenario.'
   if (s.status === 'selection_unavailable') return 'No baseline was chosen: the scenario\'s earlier runs could not be judged.'
@@ -938,12 +666,12 @@ export function rcaBaselineSelectionText(s?: RcaBaselineSelection): string {
 
 // rcaLoadResponseText says where a series ran out or bends as the load grew,
 // or is empty when it did neither (Go rcaLoadResponseText).
-export function rcaLoadResponseText(r: RcaLoadResponse): string {
+export function rcaLoadResponseText(assessment: Pick<RcaAssessment, 'series_titles'>, r: RcaLoadResponse): string {
   const unit = r.load_unit === 'rate' ? 'per second' : 'VUsers'
-  if (r.class === 'reaches_bound' && r.bound_at_load !== undefined) return `${rcaSeriesLabel(r.series)} reached its limit at ${rcaTargetAmounts(r.bound_at_load)[0]} ${unit}`
+  if (r.class === 'reaches_bound' && r.bound_at_load !== undefined) return `${rcaSeriesLabel(assessment, r.series)} reached its limit at ${rcaTargetAmounts(r.bound_at_load)[0]} ${unit}`
   if (r.last_good_load === undefined || r.first_degraded_load === undefined) return ''
   const [good, degraded] = rcaTargetAmounts(r.last_good_load, r.first_degraded_load)
-  return `${rcaSeriesLabel(r.series)} bends between ${good} and ${degraded} ${unit} (${r.quality} fit)`
+  return `${rcaSeriesLabel(assessment, r.series)} bends between ${good} and ${degraded} ${unit} (${r.quality} fit)`
 }
 
 export interface RcaBreachedTarget {
@@ -957,7 +685,7 @@ export interface RcaBreachedTarget {
 // with the devices that missed it most and the changes that breached it, or that
 // there was none (Go
 // reportBreachedTargets).
-export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' | 'state_symptoms'>, formatTime: (iso: string) => string): RcaBreachedTarget[] {
+export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' | 'state_symptoms' | 'series_titles'>, formatTime: (iso: string) => string): RcaBreachedTarget[] {
   const found = new Map<string, RcaBreachedTarget>()
   const add = (t: RcaTarget, finding: string) => {
     const known = found.get(t.id)
@@ -966,10 +694,10 @@ export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' |
   }
   for (const a of assessment.anomalies || []) {
     for (const t of a.targets || []) {
-      add(t, `${rcaSeriesLabel(a.series)} (${formatRcaEffect(a)}, against ${rcaAgainst(a)}) from ${formatTime(a.onset)}${t.ambiguous ? ', counted over every group that ran it' : ''}`)
+      add(t, `${rcaSeriesLabel(assessment, a.series)} (${formatRcaEffect(a)}, against ${rcaAgainst(a)}) from ${formatTime(a.onset)}${t.ambiguous ? ', counted over every group that ran it' : ''}`)
     }
   }
-  for (const s of assessment.state_symptoms || []) add(s.target, STATE_TEXT[s.state] || humanize(s.state))
+  for (const s of assessment.state_symptoms || []) add(s.target, RCA_STATE_TEXTS[s.state] || humanize(s.state))
   return [...found.values()].sort((a, b) => Number(a.status !== 'fail') - Number(b.status !== 'fail'))
 }
 
@@ -995,14 +723,6 @@ export function rcaHypothesisPath(assessment: RcaAssessment, hypothesis: Pick<Rc
   return path.length > 1 ? path.map(id => rcaGraphNodeLabel(assessment, id)).join(' → ') : ''
 }
 
-// The engine's reasons that say nothing connects a cause to its symptom
-// (pkg/rca Reason*).
-const UNCONNECTED_REASONS = [
-  'no used graph path connects the evidence to the symptom',
-  'the run recorded no call from the symptom to any dependency',
-  'the archive does not say which transaction made every call',
-]
-
 // rcaPathText states a hypothesis's path where one must be stated: a cause
 // measured on the symptom itself is connected without any step between them,
 // and an analysis that stored no path does not say either way.
@@ -1010,7 +730,7 @@ export function rcaPathText(assessment: RcaAssessment, hypothesis: Pick<RcaHypot
   const path = hypothesis.path || []
   if (path.length > 1) return rcaHypothesisPath(assessment, hypothesis)
   if (path.length === 1) return `${rcaGraphNodeLabel(assessment, path[0])} (measured on it directly)`
-  return hypothesis.confidence_reasons.some(reason => UNCONNECTED_REASONS.some(known => reason.startsWith(known))) ? 'Not connected' : 'Not recorded'
+  return hypothesis.confidence_reasons.some(reason => RCA_UNCONNECTED_REASONS.some(known => reason.startsWith(known))) ? 'Not connected' : 'Not recorded'
 }
 
 // rootCauseSourceLabel says where a report's generated root cause came from
@@ -1050,7 +770,7 @@ export function rcaCollapseLabels(labels: string[]): string[] {
 // held at least 70%") in words too. Stored analyses keep the engine's wording, so
 // this covers old ones too. Go's rcaValidityPhrasePattern and
 // rcaMetricPhrasePattern match the same phrases.
-export const rcaReasonCodesInWords = (text: string) => text.replace(/\b([a-z0-9]+(?:_[a-z0-9]+)+) of /g, (match, code: string) => METRIC_LABELS[code] ? `${METRIC_LABELS[code]} of ` : match).replace(/(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)/g, (_match, phrase: string, codes: string) =>
+export const rcaReasonCodesInWords = (text: string) => text.replace(/\b([a-z0-9]+(?:_[a-z0-9]+)+) of /g, (match, code: string) => RCA_METRIC_TITLES[code] ? `${RCA_METRIC_TITLES[code]} of ` : match).replace(/(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)/g, (_match, phrase: string, codes: string) =>
   // The engine writes the times of a doubt in UTC.
   `${phrase}${phrase.startsWith('the run was ') ? ' UTC' : ''} (${codes.split(', ').map(rcaValidityReasonLabel).map(label => label[0].toLowerCase() + label.slice(1)).join('; ')})`)
 
@@ -1227,14 +947,14 @@ export function rcaTimelineOverlays(assessment: RcaAssessment, phases: RcaPhaseM
       cited.add(anomaly.id)
       const w = rcaAnomalyWindow(anomaly)
       out.push({ id: `anomaly-${anomaly.id}`, kind: 'anomaly', start: Date.parse(anomaly.onset), end: w.end, tone: role === 'symptom' ? 'danger' : 'warning',
-        label: `${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(anomaly.series)} ${formatRcaEffect(anomaly)} at ${formatRcaClock(anomaly.onset)} (#${h.rank} ${rcaSignatureLabel(h.signature)})`, ref: `hypothesis:${h.id}` })
+        label: `${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(assessment, anomaly.series)} ${formatRcaEffect(anomaly)} at ${formatRcaClock(anomaly.onset)} (#${h.rank} ${rcaSignatureLabel(h.signature)})`, ref: `hypothesis:${h.id}` })
     }
   }
   const uncited = rcaLargestChanges({ ...assessment, anomalies: assessment.anomalies.filter(a => !cited.has(a.id)).map(a => ({ ...a, role: rcaAnomalyRole(assessment, a) })) }, uncitedLimit)
   for (const anomaly of uncited) {
     const w = rcaAnomalyWindow(anomaly)
     out.push({ id: `anomaly-${anomaly.id}`, kind: 'anomaly', start: Date.parse(anomaly.onset), end: w.end, tone: 'accent',
-      label: `Change: ${rcaSeriesLabel(anomaly.series)} ${formatRcaEffect(anomaly)} at ${formatRcaClock(anomaly.onset)}`, ref: `window:${formatRcaWindow(w)}` })
+      label: `Change: ${rcaSeriesLabel(assessment, anomaly.series)} ${formatRcaEffect(anomaly)} at ${formatRcaClock(anomaly.onset)}`, ref: `window:${formatRcaWindow(w)}` })
   }
   for (const concern of rcaValidityConcerns(assessment.validity.windows)) {
     const start = Date.parse(concern.start)

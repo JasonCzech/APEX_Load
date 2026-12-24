@@ -24,6 +24,8 @@ const (
 	maxLightLoadStages      = 32
 	maxLightBaselineRows    = 25
 	maxLightHypotheses      = 6
+	maxLightRootCauseItems  = 12
+	maxLightRootCauseRunes  = 480
 )
 
 type lightDashboardRenderOptions struct {
@@ -219,25 +221,18 @@ type lightFindingRow struct {
 }
 
 type lightRootCauseSummary struct {
-	Source     string                        `json:"source,omitempty"`
-	Outcome    string                        `json:"outcome,omitempty"`
-	Summary    string                        `json:"summary,omitempty"`
-	Confidence string                        `json:"confidence,omitempty"`
-	Validity   string                        `json:"validity,omitempty"`
+	Facts      []reportRootCauseRow          `json:"facts,omitempty"`
 	Hypotheses []lightRootCauseHypothesisRow `json:"hypotheses,omitempty"`
+	Groups     []reportRootCauseGroup        `json:"groups,omitempty"`
 	Next       []string                      `json:"next_actions,omitempty"`
 }
 
 type lightRootCauseHypothesisRow struct {
-	Rank       int      `json:"rank"`
-	Title      string   `json:"title"`
-	Confidence string   `json:"confidence,omitempty"`
-	Severity   string   `json:"severity,omitempty"`
-	Detail     string   `json:"detail,omitempty"`
-	Evidence   []string `json:"evidence,omitempty"`
-	// Onset states when it began and the uncertainty, in the payload's zone.
-	Onset   string   `json:"onset,omitempty"`
-	Reasons []string `json:"reasons,omitempty"`
+	Rank  int    `json:"rank"`
+	Title string `json:"title"`
+	// Strength is its confidence or severity.
+	Strength string               `json:"strength,omitempty"`
+	Rows     []reportRootCauseRow `json:"rows,omitempty"`
 }
 
 type lightTimeAnatomyRow struct {
@@ -720,7 +715,7 @@ func buildLightDashboardPayload(
 	payload.ErrorPatterns, payload.ErrorsTruncated = buildLightErrorPatterns(report.ErrorPatterns)
 	payload.Findings = buildLightFindings(report, annotations, &renderData)
 	payload.Insights = buildLightInsights(report)
-	payload.RootCause = buildLightRootCause(renderData.RootCause, loc)
+	payload.RootCause = buildLightRootCause(&renderData, loc)
 	payload.TimeAnatomy = buildLightTimeAnatomy(report.TimeAnatomy)
 	if report.NetworkPhases.Samples > 0 || report.NetworkPhases.Overall.Count > 0 {
 		netCopy := RunArchiveNetworkPhaseSummary{
@@ -1637,38 +1632,60 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 	return out
 }
 
-func buildLightRootCause(rc *ReportRootCause, loc *time.Location) *lightRootCauseSummary {
-	if rc == nil {
+// buildLightRootCause is the root cause the report's profile shows, in the rows
+// and groups the other documents print, bounded for one self-contained page.
+func buildLightRootCause(d *runArchiveHTMLReportData, loc *time.Location) *lightRootCauseSummary {
+	if d == nil || d.RootCause == nil {
 		return nil
 	}
-	out := &lightRootCauseSummary{
-		Source:     rc.Source,
-		Outcome:    rc.Outcome,
-		Summary:    rc.Summary,
-		Confidence: rc.Confidence,
-		Validity:   rc.Validity,
-		Next:       append([]string(nil), rc.NextActions...),
+	view, brief := d.RootCause, reportRootCauseBrief(d.Profile)
+	hypotheses := d.RootCauseHypotheses
+	if len(hypotheses) > maxLightHypotheses {
+		hypotheses = hypotheses[:maxLightHypotheses]
 	}
-	for i, h := range rc.Hypotheses {
-		if i >= maxLightHypotheses {
-			break
-		}
-		ev := h.Evidence
-		if len(ev) > 4 {
-			ev = ev[:4]
-		}
+	out := &lightRootCauseSummary{Facts: lightRootCauseRows(reportRootCauseFacts(view, brief, loc)), Next: append([]string(nil), view.NextActions...)}
+	for _, h := range hypotheses {
 		out.Hypotheses = append(out.Hypotheses, lightRootCauseHypothesisRow{
-			Rank:       h.Rank,
-			Title:      h.Title,
-			Confidence: h.Confidence,
-			Severity:   h.Severity,
-			Detail:     truncateLightRunes(h.Detail, 360),
-			Evidence:   append([]string(nil), ev...),
-			Onset:      h.onsetText(loc),
-			Reasons:    append([]string(nil), h.Reasons...),
+			Rank: h.Rank, Title: h.Title, Strength: h.Strength(), Rows: lightRootCauseRows(reportHypothesisRows(view, h, brief, loc)),
 		})
 	}
+	if more := len(d.RootCauseHypotheses) - len(hypotheses); more > 0 {
+		out.Groups = append(out.Groups, reportRootCauseGroup{Items: []reportRootCauseItem{{Text: lightRootCauseMore(more)}}})
+	}
+	for _, group := range reportRootCauseGroups(view, d.RootCauseHypotheses, brief) {
+		items := make([]reportRootCauseItem, 0, min(len(group.Items), maxLightRootCauseItems))
+		for _, item := range group.Items[:min(len(group.Items), maxLightRootCauseItems)] {
+			items = append(items, reportRootCauseItem{Text: truncateLightRunes(item.Text, maxLightRootCauseRunes), Details: lightRootCauseTexts(item.Details)})
+		}
+		if more := len(group.Items) - len(items); more > 0 {
+			items = append(items, reportRootCauseItem{Text: lightRootCauseMore(more)})
+		}
+		out.Groups = append(out.Groups, reportRootCauseGroup{Title: group.Title, Items: items})
+	}
 	return out
+}
+
+func lightRootCauseRows(rows []reportRootCauseRow) []reportRootCauseRow {
+	out := make([]reportRootCauseRow, len(rows))
+	for i, row := range rows {
+		out[i] = reportRootCauseRow{Label: row.Label, Values: lightRootCauseTexts(row.Values)}
+	}
+	return out
+}
+
+func lightRootCauseTexts(values []string) []string {
+	var out []string
+	for _, value := range values[:min(len(values), maxLightRootCauseItems)] {
+		out = append(out, truncateLightRunes(value, maxLightRootCauseRunes))
+	}
+	if more := len(values) - len(out); more > 0 {
+		out = append(out, lightRootCauseMore(more))
+	}
+	return out
+}
+
+func lightRootCauseMore(n int) string {
+	return fmt.Sprintf("%d more in the HTML, PDF and CSV exports.", n)
 }
 
 func buildLightTimeAnatomy(ta *RunArchiveTimeAnatomy) []lightTimeAnatomyRow {

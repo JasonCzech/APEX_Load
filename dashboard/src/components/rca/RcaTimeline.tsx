@@ -2,7 +2,7 @@ import { useId, useMemo } from 'react'
 import { CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
 import type { MetricsHistoryPoint } from '../../types'
-import type { RcaValidityWindow } from '../../types/rca'
+import type { RcaAssessment, RcaValidityWindow } from '../../types/rca'
 import { formatTimeOfDay } from '../../utils/dateTime'
 import { chartTooltipContentStyle, chartTooltipLabelStyle } from '../chartTooltipTheme'
 import {
@@ -20,6 +20,8 @@ import {
 } from './rcaModel'
 
 interface Props {
+  // assessment names the series.
+  assessment: Pick<RcaAssessment, 'series_titles'>
   history: MetricsHistoryPoint[]
   anomalies: RcaHypothesisAnomaly[]
   // phases are the run's load-phase transitions; phasesInferred says they
@@ -51,7 +53,7 @@ const roleLabel: Record<RcaAnomalyRole, string> = { symptom: 'Symptom', cause: '
 // the spans the run was not valid, over the run's throughput and P95
 // latency, each in its own titled panel. The list below the chart says the
 // same in text.
-export default function RcaTimeline({ history, anomalies, phases, phasesInferred, validity, window, loading }: Props) {
+export default function RcaTimeline({ assessment, history, anomalies, phases, phasesInferred, validity, window, loading }: Props) {
   const syncId = useId()
   const rows = useMemo(() => rcaTimelineRows(history, window), [history, window])
   const domain = useMemo<[number, number] | null>(() => {
@@ -101,7 +103,7 @@ export default function RcaTimeline({ history, anomalies, phases, phasesInferred
           {anomalies.map(({ anomaly, role }) => (
             <li key={anomaly.id} data-role={role}>
               <span className="rca-marker" aria-hidden="true" />
-              <strong>{roleLabel[role]}:</strong> {rcaSeriesLabel(anomaly.series)} {anomaly.direction === 'decrease' ? 'fell' : 'rose'} {formatRcaEffect(anomaly)} from {formatRcaTime(anomaly.onset)}
+              <strong>{roleLabel[role]}:</strong> {rcaSeriesLabel(assessment, anomaly.series)} {anomaly.direction === 'decrease' ? 'fell' : 'rose'} {formatRcaEffect(anomaly)} from {formatRcaTime(anomaly.onset)}
               {anomaly.onset_uncertainty_ns > 0 && <> ± {formatRcaDuration(anomaly.onset_uncertainty_ns)}</>}
               {anomaly.recovered ? <> and recovered by {formatRcaTime(anomaly.end)}</> : <> and had not recovered by {formatRcaTime(anomaly.end)}</>}
             </li>

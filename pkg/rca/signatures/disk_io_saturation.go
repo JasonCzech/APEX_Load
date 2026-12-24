@@ -4,6 +4,7 @@ package signatures
 // time, or requests queued for it.
 var DiskIOSaturation = Signature{
 	Name:          "disk_io_saturation",
+	Title:         "Disk saturation",
 	Required:      []string{KindDiskBusy, KindDiskQueue},
 	Indicators:    []Indicator{{KindDiskBusy, Increase}, {KindDiskQueue, Increase}},
 	Symptoms:      symptomsOfService,

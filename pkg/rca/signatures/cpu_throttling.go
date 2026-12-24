@@ -6,6 +6,7 @@ import "slices"
 // for the next scheduling period while the CPU it used looked unremarkable.
 var CPUThrottling = Signature{
 	Name:          "cpu_throttling",
+	Title:         "CPU throttling",
 	Required:      []string{KindCPUThrottle},
 	Indicators:    []Indicator{{KindCPUThrottle, Increase}},
 	Symptoms:      symptomsOfService,

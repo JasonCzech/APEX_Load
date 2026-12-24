@@ -3,6 +3,7 @@ package signatures
 // DatabaseWait: queries waited on locks, I/O or the database's own queues.
 var DatabaseWait = Signature{
 	Name:          "database_wait",
+	Title:         "Database wait",
 	Required:      []string{KindDBWait},
 	Indicators:    []Indicator{{KindDBWait, Increase}},
 	Symptoms:      symptomsOfService,

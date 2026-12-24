@@ -9,6 +9,7 @@ import "strings"
 // cause in the system.
 var LoadGenerator = Signature{
 	Name:          "load_generator",
+	Title:         "Load generator",
 	Required:      []string{KindGeneratorPressure, KindValidityAnomaly},
 	Indicators:    []Indicator{{KindGeneratorPressure, Increase}},
 	Symptoms:      symptomsOfInference,

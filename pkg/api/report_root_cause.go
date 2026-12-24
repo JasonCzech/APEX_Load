@@ -154,8 +154,7 @@ func rcaTargetRank(status string) int {
 	return 1
 }
 
-// rcaStateTexts say why a breached target has no change; the dashboard's
-// STATE_TEXT holds the same table.
+// rcaStateTexts say why a breached target has no change.
 var rcaStateTexts = map[string]string{
 	rca.StateNoOnset:       "No change found at any one steady load: it held throughout, was breached only while the load changed, or drifted too slowly to detect",
 	rca.StateLoadDependent: "No change found at any one steady load, but it was much worse at one load than at another",
@@ -488,8 +487,7 @@ func reportErrorStructure(anomalies []rca.Anomaly, ranks map[string][]int) []Rep
 	return out
 }
 
-// rcaErrorClassTitles name the engine's error taxonomy; the dashboard's
-// ERROR_CLASS_LABELS holds the same table.
+// rcaErrorClassTitles name the engine's error taxonomy.
 var rcaErrorClassTitles = map[string]string{
 	engine.ErrorClassAppCrash:         "app crashes",
 	engine.ErrorClassAppNotResponding: "app not responding",
@@ -851,11 +849,6 @@ func (h ReportRootCauseHypothesis) onsetUncertaintyCell() string {
 		return ""
 	}
 	return fmt.Sprint(h.OnsetUncertaintyMs)
-}
-
-// HypothesisOnset is a hypothesis's onset in the report's zone.
-func (d *runArchiveHTMLReportData) HypothesisOnset(h ReportRootCauseHypothesis) string {
-	return h.onsetText(reportTimeLocation(d.Report))
 }
 
 // reportOptionalUTC is a moment as the tables state it (RFC 3339, UTC), or
@@ -1293,55 +1286,9 @@ func rcaEvidenceText(ref rca.EvidenceRef) string {
 	return ref.Locator
 }
 
-var rcaSignatureTitles = map[string]string{
-	"autoscaling_lag":          "Autoscaling lag",
-	"broker_backlog":           "Broker backlog",
-	"cache_miss_storm":         "Cache misses",
-	"capacity_limit":           "Capacity limit",
-	"change_introduced":        "Change since the baseline",
-	"circuit_breaker":          "Circuit breaker open",
-	"cold_start":               "Cold start",
-	"consumer_lag":             "Consumer lag",
-	"cpu_throttling":           "CPU throttling",
-	"database_wait":            "Database wait",
-	"dead_letters":             "Dead letters",
-	"deployment_change":        "Deployment",
-	"device_app_crash":         "App crash on device",
-	"device_harness_latency":   "Slow device hub",
-	"device_memory_growth":     "App memory growth on device",
-	"device_resource_pressure": "App CPU pressure on device",
-	"device_thermal":           "Hot device",
-	"device_ui_jank":           "Late frames on device",
-	"disk_io_saturation":       "Disk saturation",
-	"downstream_errors":        "Failing dependency",
-	"downstream_slowdown":      "Slow dependency",
-	"garbage_collection":       "Garbage collection",
-	"gpu_compute_saturation":   "GPU compute saturation",
-	"inference_queueing":       "Inference queueing",
-	"kv_cache_saturation":      "KV cache saturation",
-	"load_generator":           "Load generator",
-	"network_loss":             "Packet loss",
-	"network_phase":            "Network phase delay",
-	"node_pressure":            "Node pressure",
-	"payload_growth":           "Larger responses",
-	"pool_exhaustion":          "Pool exhaustion",
-	"provider_event":           "Provider event",
-	"rate_limited":             "Rate limiting",
-	"rebalance":                "Consumer rebalance",
-	"replication_lag":          "Replication lag",
-	"resource_pressure":        "Resource pressure",
-	"retries":                  "Retries",
-	"slow_query":               "Slow query",
-	"thread_exhaustion":        "Thread exhaustion",
-}
-
-// rcaSignatureTitle names a signature for people. The dashboard's
-// rcaSignatureLabel holds the same table.
+// rcaSignatureTitle names a signature for people.
 func rcaSignatureTitle(name string) string {
-	if title, ok := rcaSignatureTitles[name]; ok {
-		return title
-	}
-	return rcaHumanize(name)
+	return firstNonEmpty(signatures.Title(name), rcaHumanize(name))
 }
 
 var rcaMetricTitles = map[string]string{
@@ -1428,19 +1375,22 @@ var rcaMessagingMetrics = map[string]struct{}{"offset_lag": {}, "age_ms": {}, "r
 // rcaSeriesTitle names a series ID (transaction/<name>/<metric>,
 // action/<name>/<metric>, dependency/<label>/<metric>,
 // event/<source>/<entity>/<kind> or
-// monitor/<provider>/<source>/<metric>/<digest>) for people, as the
-// dashboard's rcaSeriesLabel does.
+// monitor/<provider>/<source>/<metric>/<digest>) for people. It is the only
+// code that reads an ID for a name: the dashboard is sent rcaSeriesTitles.
 func rcaSeriesTitle(id string) string {
 	parts := strings.Split(id, "/")
 	if parts[0] == "imported" && len(parts) >= 4 {
 		return strings.Join(parts[2:len(parts)-1], "/") + " · imported dataset " + parts[1][:min(len(parts[1]), 8)]
 	}
 	if parts[0] == "monitor" && len(parts) >= 5 {
-		provider := parts[1]
-		if d, ok := monitorprovider.ByProviderName(provider); ok && d.Label != "" {
-			provider = d.Label
-		}
-		return strings.Join(parts[3:len(parts)-1], "/") + " · " + provider
+		return strings.Join(parts[3:len(parts)-1], "/") + " · " + rcaProviderTitle(parts[1])
+	}
+	// browser_document/<metric>/<tuple digest>/<statistic>: one measurement
+	// tuple (engine, device profile, cohort, phase, group) of a document metric.
+	// The digest names the whole tuple, not the runtime cohort a panel's cohort
+	// filter takes, so it is labelled as a tuple.
+	if parts[0] == rca.SeriesBrowserDocument && len(parts) >= 4 {
+		return firstNonEmpty(rcaDocumentMetricTitles[parts[1]], parts[1]) + " " + parts[len(parts)-1] + " · tuple " + parts[2][:min(len(parts[2]), 8)]
 	}
 	if len(parts) < 3 {
 		return id
@@ -1470,7 +1420,98 @@ func rcaSeriesTitle(id string) string {
 	} else {
 		metric = strings.ReplaceAll(metric, "_", " ")
 	}
-	return strings.Join(parts[1:len(parts)-1], "/") + " · " + metric
+	name := strings.Join(parts[1:len(parts)-1], "/")
+	if parts[0] == rcaJointDimension {
+		// action_dimensions/<JSON tuple>/<metric>, the tuple being action,
+		// network profile, hierarchy and phase.
+		var tuple []string
+		if json.Unmarshal([]byte(name), &tuple) == nil {
+			name = firstNonEmpty(strings.Join(slices.DeleteFunc(tuple, func(part string) bool { return part == "" }), " · "), name)
+		}
+	}
+	return name + " · " + metric
+}
+
+// rcaDocumentMetricTitles name the browser document metrics.
+var rcaDocumentMetricTitles = map[string]string{"cls": "CLS", "fcp": "FCP", "inp": "INP", "lcp": "LCP"}
+
+// rcaProviderTitles are the providers whose name for people is not their pack's
+// label: a series is Elasticsearch's, not the query pack's.
+var rcaProviderTitles = map[string]string{
+	monitorprovider.ProviderElasticsearch: "Elasticsearch",
+	monitorprovider.ProviderKubernetes:    "Kubernetes",
+	monitorprovider.ProviderOpenSearch:    "OpenSearch",
+}
+
+// rcaProviderTitle names a monitoring provider for people.
+func rcaProviderTitle(provider string) string {
+	if title, ok := rcaProviderTitles[provider]; ok {
+		return title
+	}
+	if d, ok := monitorprovider.ByProviderName(provider); ok && d.Label != "" {
+		return d.Label
+	}
+	return provider
+}
+
+// rcaNamedSeries are the series IDs an assessment holds, in its fields and in
+// the engine's phrases, sorted.
+func rcaNamedSeries(a *rca.Assessment) []string {
+	seen := map[string]struct{}{}
+	add := func(id string) {
+		if strings.Contains(id, "/") {
+			seen[id] = struct{}{}
+		}
+	}
+	phrases := func(texts ...string) {
+		for _, text := range texts {
+			for _, id := range rcaDigestSeriesPattern.FindAllString(text, -1) {
+				add(id)
+			}
+		}
+	}
+	for _, x := range a.Anomalies {
+		add(x.Series)
+	}
+	for _, e := range a.StateEvidence {
+		add(e.Series)
+	}
+	for _, r := range a.LoadResponse {
+		add(r.Series)
+	}
+	for _, c := range a.Capacity {
+		add(c.Series)
+	}
+	for _, symptom := range a.Verdicts {
+		add(symptom.Series)
+		for _, v := range symptom.Signatures {
+			phrases(v.Reasons...)
+		}
+	}
+	for _, h := range a.Hypotheses {
+		phrases(h.ConfidenceReasons...)
+		phrases(h.Limitations...)
+		if h.ConfidenceCap != nil {
+			phrases(h.ConfidenceCap.Reason)
+		}
+	}
+	for _, l := range a.Limitations {
+		phrases(l.Detail)
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// rcaSeriesTitles names every series an assessment holds. The dashboard gets
+// them with the assessment, so it reads no ID to name one.
+func rcaSeriesTitles(a *rca.Assessment) map[string]string {
+	if a == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, id := range rcaNamedSeries(a) {
+		out[id] = rcaSeriesTitle(id)
+	}
+	return out
 }
 
 // rcaCollapseLabels keeps each label once, in first-seen order, counting a
@@ -1555,30 +1596,23 @@ func rcaReasonText(reason string) string {
 
 // rcaSeriesWords puts the series IDs in an engine phrase in words: those the
 // assessment lists, and any other provider's or imported one, which ends in its
-// digest. The dashboard's rcaSeriesInWords does the same.
+// digest. The dashboard's rcaSeriesInWords does the same with the titles the
+// server sends.
 type rcaSeriesWords struct{ ids *regexp.Regexp }
 
 func newRCASeriesWords(a *rca.Assessment) rcaSeriesWords {
-	var ids []string
-	for _, x := range a.Anomalies {
-		ids = append(ids, x.Series)
-	}
-	for _, e := range a.StateEvidence {
-		ids = append(ids, e.Series)
-	}
-	for _, r := range a.LoadResponse {
-		ids = append(ids, r.Series)
-	}
-	ids = slices.DeleteFunc(ids, func(id string) bool { return !strings.Contains(id, "/") })
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
+	ids := rcaNamedSeries(a)
 	// One may begin with another: the longest is the one meant.
 	slices.SortStableFunc(ids, func(a, b string) int { return len(b) - len(a) })
 	for i, id := range ids {
 		ids[i] = regexp.QuoteMeta(id)
 	}
-	return rcaSeriesWords{regexp.MustCompile(strings.Join(append(ids, `\b(?:monitor|imported)/[^/\s]+/.+?/[0-9a-f]{12}\b`), "|"))}
+	return rcaSeriesWords{regexp.MustCompile(strings.Join(append(ids, rcaDigestSeriesPattern.String()), "|"))}
 }
+
+// rcaDigestSeriesPattern matches a provider's or an imported series ID inside a
+// phrase: it ends in its digest.
+var rcaDigestSeriesPattern = regexp.MustCompile(`\b(?:monitor|imported)/[^/\s]+/.+?/[0-9a-f]{12}\b`)
 
 // say presents an engine phrase with say, its series in words. A phrase that
 // begins with a series keeps that name's own first letter.
@@ -1659,19 +1693,16 @@ func rcaTemporalText(t *rca.Temporal) string {
 }
 
 func rcaRelationText(relation string) string {
-	switch relation {
-	case rca.RelationPrecedes:
-		return "began before"
-	case rca.RelationPrecedesByLag:
-		return "changed ahead of"
-	case rca.RelationUnordered:
-		return "began at about the same time as"
-	case rca.RelationLoadCoincident:
-		return "began with a load step, as did"
-	case rca.RelationLeadsTo:
-		return "came first and can lead to"
-	}
-	return strings.ReplaceAll(relation, "_", " ")
+	return firstNonEmpty(rcaRelationTexts[relation], strings.ReplaceAll(relation, "_", " "))
+}
+
+// rcaRelationTexts say how a cause began beside its symptom.
+var rcaRelationTexts = map[string]string{
+	rca.RelationPrecedes:       "began before",
+	rca.RelationPrecedesByLag:  "changed ahead of",
+	rca.RelationUnordered:      "began at about the same time as",
+	rca.RelationLoadCoincident: "began with a load step, as did",
+	rca.RelationLeadsTo:        "came first and can lead to",
 }
 
 // rcaPatternTexts say how a change that is no step differed.
@@ -1747,9 +1778,44 @@ func rcaLimitationText(l rca.Limitation) string {
 	return rcaHumanize(l.Code) + ": " + rcaReasonCodesInWords(detail)
 }
 
+// rcaCodeTitles are the codes, mostly of limitations, that their own words do
+// not say well. Any other code reads as its words.
+var rcaCodeTitles = map[string]string{
+	rca.LimitationFDRNotApplied:           "Changes not tested against chance",
+	rca.LimitationTargetUnmatched:         "SLA target unmatched",
+	rca.LimitationDeviceSLAUnjoined:       "Device SLA not joined to its devices",
+	rca.LimitationDeviceHubRTTUnavailable: "Device hub round trip not measured",
+	rca.ReasonSLANotPassed:                "SLA not passed",
+	rca.ReasonSLANotConfigured:            "SLA not configured",
+}
+
+// rcaOutcomeTitles name what an analysis concluded; v1's statuses read as their
+// words.
+var rcaOutcomeTitles = map[string]string{
+	rca.OutcomeSupported:             "Supported hypotheses",
+	rca.OutcomeInsufficientEvidence:  "Insufficient evidence",
+	rca.OutcomeNoSupportedHypothesis: "No supported hypothesis",
+}
+
+func rcaOutcomeTitle(outcome string) string {
+	return firstNonEmpty(rcaOutcomeTitles[outcome], rcaHumanize(outcome))
+}
+
+// rcaValidityTitles name a run's validity verdict.
+var rcaValidityTitles = map[string]string{
+	rca.ValidityValid:   "Valid run",
+	rca.ValiditySuspect: "Suspect run",
+	rca.ValidityInvalid: "Invalid run",
+	rca.ValidityUnknown: "Validity unknown",
+}
+
+func rcaValidityTitle(verdict string) string {
+	return firstNonEmpty(rcaValidityTitles[verdict], rcaHumanize(verdict))
+}
+
 func rcaHumanize(value string) string {
-	if value == rca.LimitationFDRNotApplied {
-		return "Changes not tested against chance"
+	if title, ok := rcaCodeTitles[value]; ok {
+		return title
 	}
 	text := strings.TrimSpace(strings.ReplaceAll(value, "_", " "))
 	if text == "" {

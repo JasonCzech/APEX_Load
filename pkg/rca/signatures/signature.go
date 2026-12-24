@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -316,6 +317,9 @@ type Indicator struct {
 // Signature is one root-cause pattern.
 type Signature struct {
 	Name string
+	// Title names the signature for people, on every surface. It is wording,
+	// so it is no part of the fingerprint: a new title re-analyzes nothing.
+	Title string
 	// Required evidence: at least one of these kinds must have been measured
 	// for the signature to be judged.
 	Required []string
@@ -673,6 +677,17 @@ func All() []Signature {
 		DeviceResourcePressure, DeviceMemoryGrowth, DeviceThermal, DeviceUIJank, DeviceHarnessLatency,
 	}
 }
+
+var titles = sync.OnceValue(func() map[string]string {
+	out := map[string]string{}
+	for _, s := range All() {
+		out[s.Name] = s.Title
+	}
+	return out
+})
+
+// Title is a signature's title, or empty for a name the set does not have.
+func Title(name string) string { return titles()[name] }
 
 // symptomsOfService are the symptoms a service-side cause explains.
 var symptomsOfService = []string{KindLatency, KindErrors, KindThroughput}
