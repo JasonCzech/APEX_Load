@@ -59,6 +59,8 @@ type deviceCollector struct {
 	// size is how many cells are held, those of VUsers whose device is not
 	// known yet included, and cut how many times were left out for the bound.
 	size, cut int
+	// refused are the sessions the hubs did not open.
+	refused refusedSessions
 }
 
 type deviceVUser struct {
@@ -149,6 +151,13 @@ func (c *deviceCollector) name(vuser *deviceVUser, label string) {
 }
 
 func (c *deviceCollector) add(tx *TransactionEvent) {
+	if deviceSessionFailure(tx) {
+		c.refused.add(tx, c.rows.index(tx))
+		return
+	}
+	if tx.ActionName == metricSLADeviceSessionAction {
+		c.refused.named++
+	}
 	device := deviceMetricsOf(tx)
 	observed := device != nil || strings.EqualFold(strings.TrimSpace(tx.DependencyType), "appium")
 	if !observed && len(c.vusers) == 0 {
@@ -287,6 +296,7 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 	origin := windows[0].start
 	cells := map[deviceMeasured][]deviceCell{}
 	folded := map[string]bool{}
+	missing := deviceSamplesMissing(summaries)
 	widths := make([]time.Duration, 0, len(windows))
 	for _, w := range windows {
 		widths = append(widths, w.end.Sub(w.start))
@@ -340,6 +350,9 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 			out = append(out, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("%d device step times were left out, to stay within the collector's memory bound", devices.cut)})
 		}
 	}
+	if devices != nil {
+		out = append(out, devices.refused.addSeries(reader, devices.rows.windows, devices.rows.base, rowsFile)...)
+	}
 	var sparse, launches, shared, unmeasured []string
 	trips := map[string]bool{}
 	for _, key := range slices.SortedFunc(maps.Keys(cells), func(a, b deviceMeasured) int {
@@ -373,6 +386,9 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 			Observation: rca.ObservationInterval, Bucket: bucket, Evidence: rca.EvidenceRef{Kind: "interval", Locator: file + "#device=" + key.of}}
 		if m.Kind == "" {
 			template.Kind, template.Role = rca.SeriesLatency, rca.RoleSymptom
+		}
+		if share := missing[key.of]; share > rca.DefaultValidityRules.DeviceSamplesMissing && m.Sampled() {
+			template.MissingShare = share
 		}
 		if key.metric == deviceUITime {
 			template.Evidence = rca.EvidenceRef{Kind: "archive_row", Locator: rowsFile + "#device=" + key.of}
@@ -413,6 +429,29 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 	}
 	if len(folded) > 0 {
 		out = append(out, rca.Limitation{Code: rca.LimitationDeviceLabelsFolded, Detail: fmt.Sprintf("samples of devices without a label, or past the %d labels an interval keeps, were not judged: they are of no single device", protocol.MaxDeviceSummaryLabels)})
+	}
+	return out
+}
+
+// deviceSamplesMissing is the part of each device label's samples that were
+// due over the run and are missing. Long steps leave some out, so no shorter
+// stretch is judged.
+func deviceSamplesMissing(summaries []IntervalSummaryRecord) map[string]float64 {
+	kept, missing := map[string]int64{}, map[string]int64{}
+	for _, summary := range summaries {
+		if summary.Device == nil {
+			continue
+		}
+		for label, device := range summary.Device.Devices {
+			if device != nil {
+				kept[label] += device.SampleCount
+				missing[label] += device.SkippedTicks + device.DroppedSamples
+			}
+		}
+	}
+	out := map[string]float64{}
+	for label, n := range missing {
+		out[label] = rca.MissingShare(kept[label], n)
 	}
 	return out
 }

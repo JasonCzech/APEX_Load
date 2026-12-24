@@ -630,7 +630,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			// A movement dropped anywhere in the look-back leaves "stayed
 			// flat" unproven, as does a window not judged through.
 			state.Unjudged = judged.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) ||
-				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged)
+				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged) || s.MissingShare > 0
 			return state
 		}
 		// screens is how the devices' own times moved, which the time to reach
@@ -662,6 +662,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				// were cut (before the onset, or within its uncertainty just
 				// after): an earlier, better one may be missing.
 				available.Partial = true
+			}
+			if _, has := bursts[s.ID]; !has && hubEvents(s) {
+				// That every session opened says nothing of how fast the hub was.
+				continue
 			}
 			available.Any = true
 			available.Connected = available.Connected || connected
@@ -819,6 +823,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					continue
 				}
 				a, fits[a.ID] = dated, fit
+			}
+			if hubEvents(s) {
+				fits[a.ID] = fits[a.ID].capped(refusedSessions(s))
 			}
 			if evidence == signatures.KindAppCrash && devices > 1 {
 				fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, deviceUnknown(devices))

@@ -92,7 +92,7 @@ func (p Params) ScoringFingerprint() string {
 		DefaultBudget, p.Detect, p.Validity,
 		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
 			EventLead, eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
-			generatorMetrics(p.Validity), GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare, DeviceMetrics, MaxDeviceTimeLabels},
+			generatorMetrics(p.Validity), maxFindingDevices, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare, DeviceMetrics, MaxDeviceTimeLabels},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{p.KneeSlopeRatio, MinKneeLevels, KneeMinImprovement, KneeLevelError, KneeMinRise, KneeStrongLevels, MaxLoadResponses, MaxCapacityResources, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities, MaxCoverageGuidance, MaxCoverageSuggestions},

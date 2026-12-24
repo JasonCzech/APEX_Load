@@ -8854,6 +8854,8 @@ export interface operations {
               "reasons"?: Array<string>;
               "rules"?: {
                 "cpu_pct"?: number;
+                "device_samples_missing_fraction"?: number;
+                "device_unopened_invalid_fraction"?: number;
                 "dropped_fraction"?: number;
                 "gc_pause_pct"?: number;
                 "memory_pct"?: number;
@@ -37097,6 +37099,8 @@ export interface operations {
                 "reasons": Array<string>;
                 "rules": {
                   "cpu_pct": number;
+                  "device_samples_missing_fraction": number;
+                  "device_unopened_invalid_fraction": number;
                   "dropped_fraction": number;
                   "gc_pause_pct": number;
                   "memory_pct": number;
@@ -96776,6 +96780,8 @@ export interface operations {
                 "reasons": Array<string>;
                 "rules": {
                   "cpu_pct": number;
+                  "device_samples_missing_fraction": number;
+                  "device_unopened_invalid_fraction": number;
                   "dropped_fraction": number;
                   "gc_pause_pct": number;
                   "memory_pct": number;
@@ -97501,6 +97507,8 @@ export interface operations {
                 "reasons": Array<string>;
                 "rules": {
                   "cpu_pct": number;
+                  "device_samples_missing_fraction": number;
+                  "device_unopened_invalid_fraction": number;
                   "dropped_fraction": number;
                   "gc_pause_pct": number;
                   "memory_pct": number;
@@ -98238,6 +98246,8 @@ export interface operations {
                 "reasons": Array<string>;
                 "rules": {
                   "cpu_pct": number;
+                  "device_samples_missing_fraction": number;
+                  "device_unopened_invalid_fraction": number;
                   "dropped_fraction": number;
                   "gc_pause_pct": number;
                   "memory_pct": number;
@@ -116206,6 +116216,8 @@ export interface operations {
               "reasons": Array<string>;
               "rules": {
                 "cpu_pct": number;
+                "device_samples_missing_fraction": number;
+                "device_unopened_invalid_fraction": number;
                 "dropped_fraction": number;
                 "gc_pause_pct": number;
                 "memory_pct": number;

@@ -115,7 +115,9 @@ const (
 // and frames and of the battery's temperature becomes a series per device, and
 // the rows say which actions each device ran. How long its launches took and its
 // steps until their screen showed are symptoms, and the time to reach the
-// devices through their hub a cause.
+// devices through their hub a cause. The rows of device sessions that did not
+// open are events of the hub, not symptoms, and validity reads which VUsers had
+// no device and how many samples are missing.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1364,7 +1366,9 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	if err := forEachArchiveTransactionContext(readCtx, record, func(tx *TransactionEvent) error {
 		counter.add(tx.Timestamp)
 		rows.add(tx)
-		calls.add(tx, rows.protocols.pageHosts...)
+		if !deviceSessionFailure(tx) {
+			calls.add(tx, rows.protocols.pageHosts...)
+		}
 		return readCtx.Err()
 	}); err != nil {
 		return nil, readErr(err)
@@ -1424,7 +1428,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	budgeter := rca.NewBudgeter(budget, nil, rca.LiveHeapBytes)
 	input := rca.AnalysisInput{
 		Acceptance:  archiveAcceptance(manifest),
-		Validity:    archiveValidityInput(manifest, counter.counted(), summaries, resources),
+		Validity:    archiveValidityInput(manifest, counter.counted(), summaries, resources, rows.validity.evidence()),
 		Phases:      phaseAttributions,
 		Steps:       rows.steps.evidence(),
 		Instances:   rows.instances.evidence(),
@@ -1936,13 +1940,13 @@ var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudg
 	// The provider_events row says these.
 	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,
-	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true}
+	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true, rca.LimitationDeviceSessionRowsExcluded: true}
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they
 // were found in.
 var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,
-	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true}
+	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true, rca.LimitationDeviceSessionRowsExcluded: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says
 // evidence was missing, cut or unreadable.

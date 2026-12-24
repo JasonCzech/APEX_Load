@@ -197,6 +197,11 @@ type Series struct {
 	// Thin marks a percentile most of whose buckets, and wider ones too, hold
 	// too few results for it: what explains it is at most medium.
 	Thin bool
+	// MissingShare is the part of a device metric's samples that were due and
+	// are known to be missing, when it is over
+	// ValidityRules.DeviceSamplesMissing: such a series shows a rise less
+	// surely, and that nothing rose not at all.
+	MissingShare float64
 }
 
 // LevelWidth is the bucket a series has inside one load level.

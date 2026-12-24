@@ -541,6 +541,9 @@ var validityRuleText = map[string]string{
 	rca.RuleGeneratorStatsMissing: "generator statistics are missing for more than %.0f%% of judged intervals",
 	rca.RuleEvidenceIncomplete:    "run evidence is incomplete",
 	rca.RuleNoIntervals:           "no intervals were archived",
+	rca.RuleDeviceSessionUnopened: "device sessions did not open, so their VUsers sent no load",
+	rca.RuleDeviceLost:            "devices were lost during the run",
+	rca.RuleDeviceSamplesMissing:  "more than %.0f%% of the devices' samples are missing",
 	rca.RuleSharedDataThrottled:   "live table capacity rejected operations",
 	rca.RuleSharedDataUnknown:     "live table operations have unknown outcomes",
 }
@@ -569,13 +572,15 @@ func validityRootCauseDetail(validity *rca.Validity) string {
 			text = fmt.Sprintf(text, validity.Rules.DroppedFraction*100)
 		case rca.RuleGeneratorStatsMissing:
 			text = fmt.Sprintf(text, validity.Rules.MissingFraction*100)
+		case rca.RuleDeviceSamplesMissing:
+			text = fmt.Sprintf(text, validity.Rules.DeviceSamplesMissing*100)
 		}
 		if text == "" {
 			text = reason
 		}
 		parts = append(parts, text)
 	}
-	if validity.Rules.SustainIntervals > 1 && validity.Verdict == rca.ValiditySuspect && !slices.Contains(validity.Reasons, rca.RuleSharedDataThrottled) && !slices.Contains(validity.Reasons, rca.RuleSharedDataUnknown) {
+	if validity.Rules.SustainIntervals > 1 && validity.Verdict == rca.ValiditySuspect && !slices.ContainsFunc(validity.Reasons, rca.DeviceRule) && !slices.Contains(validity.Reasons, rca.RuleSharedDataThrottled) && !slices.Contains(validity.Reasons, rca.RuleSharedDataUnknown) {
 		return fmt.Sprintf("%s for %d or more consecutive intervals at a steady load (%d interval(s) flagged).", capitalizeFirst(strings.Join(parts, "; ")), validity.Rules.SustainIntervals, len(validity.Windows))
 	}
 	return capitalizeFirst(strings.Join(parts, "; ")) + "."

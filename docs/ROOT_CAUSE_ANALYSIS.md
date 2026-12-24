@@ -33,15 +33,15 @@ association as proof of cause. Missing and bounded-scan coverage are visible.
 
 ## Run validity
 
-Every archived run report carries `validity` (rules `validity.v4`): whether the
+Every archived run report carries `validity` (rules `validity.v5`): whether the
 load generators and telemetry could carry the load the run reports. It is one
 of `valid`, `suspect`, `invalid` or `unknown`, with the rules behind it, the
 intervals that were not valid and any limitations.
 
 | Verdict | Rule (first values, recalibrated by the evaluation corpus) |
 | --- | --- |
-| `suspect` | A generator held CPU at or above 85%, lost 10% or more to steal, was throttled in 10% or more of its CFS periods, used 90% of its container's memory limit or 80% of its ephemeral ports, or was paused for garbage collection for 10% of the time, for three consecutive intervals |
-| `invalid` | A generator container was OOM-killed, more than 0.1% of an interval's results were dropped, an open model shed arrivals, or test data ran out |
+| `suspect` | A generator held CPU at or above 85%, lost 10% or more to steal, was throttled in 10% or more of its CFS periods, used 90% of its container's memory limit or 80% of its ephemeral ports, or was paused for garbage collection for 10% of the time, for three consecutive intervals; a mobile device's session did not open, a device was lost, or over 10% of the devices' samples are missing |
+| `invalid` | A generator container was OOM-killed, more than 0.1% of an interval's results were dropped, an open model shed arrivals, test data ran out, at least half of the device sessions did not open, or every device was lost |
 | `unknown` | Generator statistics are missing for more than 10% of judged intervals, a generator's archive was not collected, or no intervals were archived |
 
 - **Dropped results** are counted per protocol result, so their share is
@@ -59,6 +59,25 @@ intervals that were not valid and any limitations.
   arrival rate for an open model, and both for a mixed run. With no steady
   level, every interval is judged and `no_steady_level` is listed. Saturation
   must be sustained within judged intervals, so a ramp does not count.
+- **Mobile devices** (`pkg/rca/device_validity.go`). Three rules read the VUsers
+  of Appium groups. All are about what the load was run with, never the system
+  under test, and none has been calibrated with physical devices. They count
+  whether or not the load was steady, and their findings name the hub (`host`)
+  and up to five `devices`.
+  - `device_session_unopened`: a VUser never got a device, as the run report
+    lists them (those past its 256 included). The window is when it failed.
+    From half of the sessions on, the whole run is invalid.
+  - `device_lost`: a step ended its session or got no usable answer from the
+    device server (as the device SLAs read it). The window is from that step
+    until the device, or another in its place, answered, or else until the
+    VUser's last row. It is invalid where every device that had opened was gone
+    at once, so a one-device run is invalid as soon as it loses it. A device
+    whose VUser just finished is not lost, nor is one the run's stop cut short.
+  - `device_samples_missing`: skipped sampling ticks and dropped samples, as a
+    share of all that were due over the whole run (long steps skip some, so no
+    shorter stretch is judged). Never invalid. It lowers only what rests on those
+    samples: the metric series of a device over that share support `medium` at
+    most, and that one did not move is no evidence against a cause.
 - **Generators.** CPU is the higher of process CPU against allocated cores and
   container CPU against its limit. Distributed archives name each resource
   sample's generator (its target) when generator archives merge, so the rules
@@ -588,6 +607,16 @@ evidence.
   took. Where no step recorded one often enough, the commands' time stands in
   for it (`device_hub_rtt_unavailable`). Only steps timed until their screen was
   ready, with the hub correction on, record it.
+- **Device sessions that did not open.** The engine writes a failed `Device
+  session` row for each. Known by its init phase, action name and `appium`
+  dependency together, it is no symptom of the system: it is in no transaction,
+  action, dependency, step or error series and no graph call, but an event of
+  `device_harness/<hub>/session_failures`, a cause of `device_harness_latency` at
+  `low` (nothing shows how it reached the steps of the sessions that did open).
+  None near a symptom says nothing about the hub. `device_session_rows_excluded`
+  gives their number, because the run's error rate and SLAs still count them. If the
+  script has an action of the same name, that action's latency, error rate and
+  throughput keep both, which the limitation says.
 - **Provider event series.** What the monitoring providers recorded as
   happening (`monitor_diagnostics.v1.jsonl`, now part of the evidence digest)
   becomes `event/<source>/<entity>/<kind>` series (`pkg/api/rca_events.go`,
@@ -1985,7 +2014,8 @@ returning v1.
   of an automatic analysis, compares how the runs were set up and joins each
   transaction instance with its requests; `archive.17` reads what mobile
   devices sampled, which actions each ran, how long launches and screens took
-  and the time to reach the devices). Changing a value makes a new analysis; a change to
+  and the time to reach the devices, and which sessions never opened or were
+  lost). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

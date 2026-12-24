@@ -80,19 +80,19 @@ func (c *validityResultCounter) counted() []rca.ValidityInterval {
 
 // archiveRunValidity judges whether a run's load generators and telemetry
 // could carry the load it reports, from the archived intervals and resource
-// samples.
-func archiveRunValidity(manifest *RunArchiveManifest, intervals []rca.ValidityInterval, summaries []IntervalSummaryRecord, resources []ResourceSample) *rca.Validity {
+// samples, and its devices (nil for a run that drove none).
+func archiveRunValidity(manifest *RunArchiveManifest, intervals []rca.ValidityInterval, summaries []IntervalSummaryRecord, resources []ResourceSample, devices *rca.DeviceEvidence) *rca.Validity {
 	if manifest == nil {
 		return nil
 	}
-	validity := rca.AssessValidity(archiveValidityInput(manifest, intervals, summaries, resources), rca.DefaultValidityRules)
+	validity := rca.AssessValidity(archiveValidityInput(manifest, intervals, summaries, resources, devices), rca.DefaultValidityRules)
 	return &validity
 }
 
 // archiveValidityInput is the evidence the validity verdict reads from an
 // archive.
-func archiveValidityInput(manifest *RunArchiveManifest, intervals []rca.ValidityInterval, summaries []IntervalSummaryRecord, resources []ResourceSample) rca.ValidityInput {
-	input := rca.ValidityInput{ArrivalModel: archiveArrivalModel(manifest.Provenance.Workload), Intervals: intervals}
+func archiveValidityInput(manifest *RunArchiveManifest, intervals []rca.ValidityInterval, summaries []IntervalSummaryRecord, resources []ResourceSample, devices *rca.DeviceEvidence) rca.ValidityInput {
+	input := rca.ValidityInput{ArrivalModel: archiveArrivalModel(manifest.Provenance.Workload), Intervals: intervals, Devices: devices}
 	for _, table := range manifest.Provenance.LiveTables {
 		evidence := rca.SharedDataEvidence{TableID: table.TableID, Redeliveries: table.Counts.Redeliveries}
 		if observed := boundedLiveTableObservations(table.Observations); observed != nil && observed.Version == 1 {

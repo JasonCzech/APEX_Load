@@ -24316,6 +24316,12 @@ paths:
                             cpu_pct:
                               type: number
                               format: double
+                            device_samples_missing_fraction:
+                              type: number
+                              format: double
+                            device_unopened_invalid_fraction:
+                              type: number
+                              format: double
                             dropped_fraction:
                               type: number
                               format: double
@@ -589299,6 +589305,12 @@ paths:
                           cpu_pct:
                             type: number
                             format: double
+                          device_samples_missing_fraction:
+                            type: number
+                            format: double
+                          device_unopened_invalid_fraction:
+                            type: number
+                            format: double
                           dropped_fraction:
                             type: number
                             format: double
@@ -589334,6 +589346,8 @@ paths:
                             format: double
                         required:
                           - cpu_pct
+                          - device_samples_missing_fraction
+                          - device_unopened_invalid_fraction
                           - dropped_fraction
                           - gc_pause_pct
                           - memory_pct
@@ -591550,6 +591564,12 @@ paths:
                               cpu_pct:
                                 type: number
                                 format: double
+                              device_samples_missing_fraction:
+                                type: number
+                                format: double
+                              device_unopened_invalid_fraction:
+                                type: number
+                                format: double
                               dropped_fraction:
                                 type: number
                                 format: double
@@ -591585,6 +591605,8 @@ paths:
                                 format: double
                             required:
                               - cpu_pct
+                              - device_samples_missing_fraction
+                              - device_unopened_invalid_fraction
                               - dropped_fraction
                               - gc_pause_pct
                               - memory_pct
@@ -593891,6 +593913,12 @@ paths:
                               cpu_pct:
                                 type: number
                                 format: double
+                              device_samples_missing_fraction:
+                                type: number
+                                format: double
+                              device_unopened_invalid_fraction:
+                                type: number
+                                format: double
                               dropped_fraction:
                                 type: number
                                 format: double
@@ -593926,6 +593954,8 @@ paths:
                                 format: double
                             required:
                               - cpu_pct
+                              - device_samples_missing_fraction
+                              - device_unopened_invalid_fraction
                               - dropped_fraction
                               - gc_pause_pct
                               - memory_pct
@@ -595760,6 +595790,12 @@ paths:
                               cpu_pct:
                                 type: number
                                 format: double
+                              device_samples_missing_fraction:
+                                type: number
+                                format: double
+                              device_unopened_invalid_fraction:
+                                type: number
+                                format: double
                               dropped_fraction:
                                 type: number
                                 format: double
@@ -595795,6 +595831,8 @@ paths:
                                 format: double
                             required:
                               - cpu_pct
+                              - device_samples_missing_fraction
+                              - device_unopened_invalid_fraction
                               - dropped_fraction
                               - gc_pause_pct
                               - memory_pct
@@ -598511,6 +598549,12 @@ paths:
                               cpu_pct:
                                 type: number
                                 format: double
+                              device_samples_missing_fraction:
+                                type: number
+                                format: double
+                              device_unopened_invalid_fraction:
+                                type: number
+                                format: double
                               dropped_fraction:
                                 type: number
                                 format: double
@@ -598546,6 +598590,8 @@ paths:
                                 format: double
                             required:
                               - cpu_pct
+                              - device_samples_missing_fraction
+                              - device_unopened_invalid_fraction
                               - dropped_fraction
                               - gc_pause_pct
                               - memory_pct

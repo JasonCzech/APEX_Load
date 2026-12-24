@@ -1259,6 +1259,7 @@ var rcaMetricTitles = map[string]string{
 	"launch_warm_ms":            "warm launch time",
 	"hub_rtt_ms":                "device hub round trip",
 	"command_ms":                "device command time",
+	"session_failures":          "device sessions not opened",
 	"gc_pause_pct":              "garbage collection pauses",
 	"ephemeral_port_pct":        "ephemeral ports in use",
 	"steal_pct":                 "CPU steal",

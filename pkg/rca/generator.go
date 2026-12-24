@@ -300,12 +300,24 @@ type validityDoubt struct {
 	verdict string
 	rules   []string
 	// others is the verdict without what is the generators' own trouble, which
-	// makes a hypothesis about them more likely, not less.
-	others string
+	// makes a hypothesis about them more likely, not less, and elsewhere that
+	// without what is the devices' and their hub's.
+	others, elsewhere string
 }
 
-// generatorTrouble reports whether a rule says that a load generator could not
-// carry its load, rather than that evidence was lost.
+// without is the verdict as it bears on a signature's hypotheses.
+func (d validityDoubt) without(signature string) string {
+	switch signature {
+	case signatures.LoadGenerator.Name:
+		return d.others
+	case signatures.DeviceHarnessLatency.Name:
+		return d.elsewhere
+	}
+	return d.verdict
+}
+
+// generatorTrouble reports whether a rule says that a load generator, or the
+// devices it drives, could not carry its load, rather than that evidence was lost.
 func generatorTrouble(rule string) bool {
 	switch rule {
 	case RuleDroppedResults, RuleDataExhausted, RuleGeneratorStatsMissing, RuleEvidenceIncomplete, RuleNoIntervals:
@@ -317,19 +329,22 @@ func generatorTrouble(rule string) bool {
 // doubt records an interval that was not trustworthy, joined to the last when
 // it goes on from it.
 func (v *Validity) doubt(from, to time.Time, verdict string, findings []ValidityFinding) {
-	d := validityDoubt{TimeRange: TimeRange{Start: from, End: to}, verdict: verdict, others: ValidityValid}
+	d := validityDoubt{TimeRange: TimeRange{Start: from, End: to}, verdict: verdict, others: ValidityValid, elsewhere: ValidityValid}
 	for _, f := range findings {
 		if f.Rule == RuleGeneratorStatsMissing {
 			continue
 		}
 		d.rules = append(d.rules, f.Rule)
 		if !generatorTrouble(f.Rule) {
-			d.others = worseVerdict(d.others, ruleVerdict(f.Rule))
+			d.others = worseVerdict(d.others, f.judged())
+		}
+		if !DeviceRule(f.Rule) {
+			d.elsewhere = worseVerdict(d.elsewhere, f.judged())
 		}
 	}
 	d.rules = uniqueSorted(d.rules)
 	if n := len(v.doubts); n > 0 {
-		if last := &v.doubts[n-1]; !from.After(last.End) && last.verdict == verdict && last.others == d.others && slices.Equal(last.rules, d.rules) {
+		if last := &v.doubts[n-1]; !from.After(last.End) && last.verdict == verdict && last.others == d.others && last.elsewhere == d.elsewhere && slices.Equal(last.rules, d.rules) {
 			last.End = to
 			return
 		}
@@ -346,10 +361,10 @@ func (v *Validity) doubtAll(verdict, rule string) {
 }
 
 // doubtDuring is what the generators' verdict takes from a symptom: the
-// ceiling on the confidence of its causes, and why. generator asks for a
-// hypothesis about the load generators themselves. byGenerator says the
-// ceiling comes from their trouble in the symptom's own time.
-func (v *Validity) doubtDuring(symptom Anomaly, generator bool) (ceiling string, reason ConfidenceCap, byGenerator bool) {
+// ceiling on the confidence of its causes, and why, for a hypothesis of a
+// signature. byGenerator says the ceiling comes from their trouble, or their
+// devices', in the symptom's own time.
+func (v *Validity) doubtDuring(symptom Anomaly, signature string) (ceiling string, reason ConfidenceCap, byGenerator bool) {
 	ceiling = ConfidenceHigh
 	if v == nil {
 		return ceiling, reason, false
@@ -384,10 +399,7 @@ func (v *Validity) doubtDuring(symptom Anomaly, generator bool) (ceiling string,
 		if d.End.Before(from) || !d.Start.Before(symptom.End) {
 			continue
 		}
-		verdict := d.verdict
-		if generator {
-			verdict = d.others
-		}
+		verdict := d.without(signature)
 		if of(verdict) == ConfidenceHigh {
 			continue
 		}
@@ -400,8 +412,12 @@ func (v *Validity) doubtDuring(symptom Anomaly, generator bool) (ceiling string,
 	}
 	if c := of(during.verdict); c != ConfidenceHigh && confidenceOrder(c) >= confidenceOrder(ceiling) {
 		ceiling = c
-		reason = ConfidenceCap{Window: &TimeRange{Start: during.Start, End: during.End}, Reason: fmt.Sprintf("the run was %s from %s to %s (%s), during the symptom, so it may come from the load generators rather than the system",
-			during.verdict, during.Start.UTC().Format(time.TimeOnly), during.End.UTC().Format(time.TimeOnly), strings.Join(during.rules, ", "))}
+		where := "the load generators"
+		if !slices.ContainsFunc(during.rules, func(rule string) bool { return !DeviceRule(rule) }) {
+			where = "the devices or the way to them"
+		}
+		reason = ConfidenceCap{Window: &TimeRange{Start: during.Start, End: during.End}, Reason: fmt.Sprintf("the run was %s from %s to %s (%s), during the symptom, so it may come from %s rather than the system",
+			during.verdict, during.Start.UTC().Format(time.TimeOnly), during.End.UTC().Format(time.TimeOnly), strings.Join(during.rules, ", "), where)}
 	}
 	return ceiling, reason, byGenerator
 }
@@ -410,7 +426,7 @@ func (v *Validity) doubtDuring(symptom Anomaly, generator bool) (ceiling string,
 // records what its own evidence earned for the ranking.
 func (h *Hypothesis) capByValidity(v *Validity, symptom Anomaly) {
 	h.earned = h.Confidence
-	ceiling, reason, byGenerator := v.doubtDuring(symptom, h.Signature == signatures.LoadGenerator.Name)
+	ceiling, reason, byGenerator := v.doubtDuring(symptom, h.Signature)
 	h.doubted = byGenerator
 	if confidenceOrder(h.Confidence) >= confidenceOrder(ceiling) {
 		return

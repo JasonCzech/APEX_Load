@@ -150,8 +150,10 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	var totalDuration float64
 	transactionIndex := 0
 	validityResults := newValidityResultCounter(archiveValidityIntervals(manifest, summaries))
+	validityDevices := newDeviceValidityCollector(manifest, summaries)
 	err = forEachArchiveTransaction(record, func(txPtr *TransactionEvent) error {
 		validityResults.add(txPtr.Timestamp)
+		validityDevices.add(txPtr)
 		tx := *txPtr
 		normalizeArchiveTransactionSnapshot(&tx)
 		population := archiveEventPopulation(tx)
@@ -499,7 +501,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		})
 	}
 
-	report.Validity = archiveRunValidity(manifest, validityResults.counted(), summaries, resources)
+	report.Validity = archiveRunValidity(manifest, validityResults.counted(), summaries, resources, validityDevices.evidence())
 	// Judged on the recorded evidence, reported with its text scrubbed.
 	report.TelemetryAcceptance = scrubTelemetryVerdict(telemetryAcceptanceForManifest(manifest), newTelemetryTextScrubber(manifest))
 	report.Overview.ResourceSamples = int64(len(resources))

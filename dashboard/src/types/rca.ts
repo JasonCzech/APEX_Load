@@ -401,7 +401,7 @@ export interface RcaValidityWindow {
   start: string
   end: string
   verdict: RcaValidityVerdict
-  findings?: { rule: string; generator?: string; value: number; threshold: number }[]
+  findings?: { rule: string; generator?: string; host?: string; devices?: string[]; value: number; threshold: number }[]
 }
 
 export interface RcaValidity {

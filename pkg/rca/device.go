@@ -107,6 +107,10 @@ var DeviceMetrics = []DeviceMetric{
 	{Name: DeviceCommandTime, Unit: "ms", Kind: signatures.KindDeviceHarness, Pool: deviceSamplePool, Harness: true, Rise: 50, Share: 0.2},
 }
 
+// Sampled reports whether the metric is one the devices' observer samples, and
+// not what a step measured.
+func (m DeviceMetric) Sampled() bool { return m.Kind != "" && !m.Harness }
+
 // SeriesID is the metric's series of a device, or of a hub.
 func (m DeviceMetric) SeriesID(of string) string {
 	if m.Harness {
@@ -202,8 +206,21 @@ func deviceFit(a, symptom Anomaly, s Series, kind string, devices int, screens s
 		}
 	case devices > 1:
 		fit = fit.capped(ConfidenceMedium, deviceUnknown(devices))
+	case s.MissingShare > 0:
+		fit = fit.capped(ConfidenceMedium, fmt.Sprintf("%.0f%% of the samples of %s are missing", s.MissingShare*100, label))
 	}
 	return fit, a
+}
+
+// refusedSessions caps what a hub that did not open sessions can explain: the
+// steps are of the sessions that did open.
+func refusedSessions(s Series) (ceiling, reason string) {
+	return ConfidenceLow, s.ID + " counts sessions that did not open, and nothing shows how that reached the steps of those that did"
+}
+
+// hubEvents reports whether a series is of the sessions a hub did not open.
+func hubEvents(s Series) bool {
+	return s.Kind == SeriesEvent && measures(s) == signatures.KindDeviceHarness
 }
 
 // harnessCeiling is how sure a slower way to the devices may be the cause, by
