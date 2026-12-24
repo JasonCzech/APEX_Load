@@ -40,6 +40,7 @@ export async function snapshotSlaMargin(ctx: BlockContext): Promise<Omit<BlockSn
       snapshotFact('Failed', count('fail').toLocaleString('en-US'), count('fail') ? 'bad' : 'good'),
       snapshotFact('Near limit', count('warn').toLocaleString('en-US'), count('warn') ? 'warn' : 'neutral'),
       snapshotFact('Passed', count('pass').toLocaleString('en-US'), 'neutral'),
+      ...(count('not_timed') ? [snapshotFact('Not timed', count('not_timed').toLocaleString('en-US'), 'neutral')] : []),
       ...(count('not_observed') ? [snapshotFact('Not observed', count('not_observed').toLocaleString('en-US'), 'neutral')] : []),
     ],
     tables: [table],

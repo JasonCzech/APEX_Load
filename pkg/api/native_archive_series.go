@@ -237,7 +237,8 @@ func buildNativeArchiveSeriesForTest(ctx context.Context, record *storage.RunArc
 	to := start.Add(time.Duration(q.EndSeconds) * time.Second)
 	n := (q.EndSeconds - q.StartSeconds + q.BucketSeconds - 1) / q.BucketSeconds
 	values := make([][]float64, n)
-	failures := make([]int, n)
+	counts, failures := make([]int, n), make([]int, n)
+	notTimed := false
 	for i := 0; i < n; i++ {
 		at := from.Add(time.Duration(i*q.BucketSeconds) * time.Second)
 		until := at.Add(time.Duration(q.BucketSeconds) * time.Second)
@@ -301,7 +302,12 @@ func buildNativeArchiveSeriesForTest(ctx context.Context, record *storage.RunArc
 			return errors.New("invalid raw duration evidence")
 		}
 		i := int(tx.Timestamp.Sub(from)/time.Second) / q.BucketSeconds
-		values[i] = append(values[i], tx.DurationMs)
+		counts[i]++
+		if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+			notTimed = true
+		} else {
+			values[i] = append(values[i], tx.DurationMs)
+		}
 		if !tx.Success {
 			failures[i]++
 		}
@@ -311,21 +317,21 @@ func buildNativeArchiveSeriesForTest(ctx context.Context, record *storage.RunArc
 		return result, err
 	}
 	for i, v := range values {
-		result.Buckets[i].Count = len(v)
+		result.Buckets[i].Count = counts[i]
 		result.Buckets[i].subset = int64(failures[i])
 		result.Buckets[i].complete = missingProperty == 0 && unknownPopulation == 0 && !archiveCollectionIncomplete(manifest) && !result.Buckets[i].To.After(archiveExecutionCompletedAt(manifest))
-		if len(v) == 0 {
+		if counts[i] == 0 || len(v) == 0 && nativeResponseTimeMetric(q.Metric) {
 			continue
 		}
 		sort.Float64s(v)
 		var value float64
 		switch q.Metric {
 		case "observation_rate", "error_observation_rate", "success_observation_rate":
-			value = *storage.NativeObservationRate(q.Metric, int64(len(v)), int64(failures[i]), result.Buckets[i].To.Sub(result.Buckets[i].From).Seconds())
+			value = *storage.NativeObservationRate(q.Metric, int64(counts[i]), int64(failures[i]), result.Buckets[i].To.Sub(result.Buckets[i].From).Seconds())
 		case "observation_count":
-			value = float64(len(v))
+			value = float64(counts[i])
 		case "error_rate":
-			value = 100 * float64(failures[i]) / float64(len(v))
+			value = 100 * float64(failures[i]) / float64(counts[i])
 		default:
 			switch q.Aggregation {
 			case "avg":
@@ -349,6 +355,9 @@ func buildNativeArchiveSeriesForTest(ctx context.Context, record *storage.RunArc
 	sort.Strings(result.Identities)
 	if selected == 0 {
 		result.Warnings = append(result.Warnings, "No matching raw observations; missing evidence is not zero.")
+	}
+	if notTimed && nativeResponseTimeMetric(q.Metric) {
+		result.Warnings = append(result.Warnings, nativeNotTimedWarning)
 	}
 	if missingProperty > 0 {
 		result.Warnings = append(result.Warnings, "Some observations have no retained property; this selection is incomplete.")

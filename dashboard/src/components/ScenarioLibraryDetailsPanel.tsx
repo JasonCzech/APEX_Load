@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { StoredScenario } from '../types'
 import { LibraryCatalogItem } from '../types/library'
 import { formatBrowserRuntimeSummary } from './browserRuntimeSummary'
+import { deviceCountText } from './deviceGroupModel'
 import { assignmentSummary } from './libraryAssignmentModel'
 import { formatLibraryDateTime, shortLibraryHash } from './libraryFederationUtils'
 import ObjectArchiveControls from './ObjectArchiveControls'
@@ -17,6 +18,8 @@ import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 
 interface Props {
   scenario: StoredScenario | null
+  /** The scenario with its device groups sized by their lists (storedScenarioAsRun), for display only. */
+  sizedScenario?: StoredScenario
   remoteItem?: LibraryCatalogItem | null
   duplicateName?: boolean
   shapeName?: string
@@ -50,6 +53,7 @@ interface Props {
 
 export default function ScenarioLibraryDetailsPanel({
   scenario,
+  sizedScenario,
   remoteItem,
   duplicateName = false,
   shapeName,
@@ -145,6 +149,7 @@ export default function ScenarioLibraryDetailsPanel({
   if (!scenario) return null
 
   const busy = openingScenarioId === scenario.id || deletingScenarioIds.has(scenario.id) || assigningScenarioIds.has(scenario.id)
+  const sized = sizedScenario ?? scenario
   const hosts = hostTargets(scenario)
   const browserSummary = formatBrowserRuntimeSummary(runtimeBrowserSettings(scenario.runtime_settings))
   const repairIssues = scenario.runtime_settings_issues ?? []
@@ -293,7 +298,7 @@ export default function ScenarioLibraryDetailsPanel({
             <dd>{scenario.ref_key ? <ReferenceKeyBadge value={scenario.ref_key} /> : 'Not assigned'}</dd>
           </div>
           <div><dt>Load model</dt><dd>{shapeName || 'Custom model'}</dd></div>
-          <div><dt>Peak VUsers</dt><dd>{peakVUsers(scenario)}</dd></div>
+          <div><dt>Peak VUsers</dt><dd>{peakVUsers(sized)}</dd></div>
           <div><dt>Duration</dt><dd>{scenario.duration}{scenario.start_delay ? ` (delay ${scenario.start_delay})` : ''}</dd></div>
           {scenario.termination_mode && <div><dt>Termination</dt><dd>{scenario.termination_mode}</dd></div>}
           <div><dt>Assignment</dt><dd>{assignmentSummary(scenario.library_assignment)}</dd></div>
@@ -327,7 +332,7 @@ export default function ScenarioLibraryDetailsPanel({
           <p className="settings-help-copy">No script groups attached.</p>
         ) : (
           <ul className="workspace-details-list">
-            {(scenario.scripts || []).map((group, idx) => {
+            {(sized.scripts || []).map((group, idx) => {
               const scriptTitle = group.script_name || scriptNamesById?.get(group.script_id) || group.name || group.script_id
               const blocked = scriptReadinessById?.get(group.script_id)?.blocked
               return (
@@ -341,7 +346,7 @@ export default function ScenarioLibraryDetailsPanel({
                       <strong>{scriptTitle}</strong>
                     )}
                     <span>
-                      {[group.name && group.name !== scriptTitle ? group.name : '', `${group.vusers} VUsers`, group.protocol || '', group.role === 'observer' ? 'observer' : ''].filter(Boolean).join(' · ')}
+                      {[group.name && group.name !== scriptTitle ? group.name : '', group.device_count ? deviceCountText(group.device_count) : `${group.vusers} VUsers`, group.protocol || '', group.role === 'observer' ? 'observer' : ''].filter(Boolean).join(' · ')}
                     </span>
                   </div>
                   {blocked && <span className="script-health-token danger">Needs review</span>}

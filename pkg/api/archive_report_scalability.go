@@ -62,6 +62,9 @@ type RunArchiveScalabilityPoint struct {
 	P95Ms      float64 `json:"p95_ms"`
 	// P95Group is the group whose P95 the point shows.
 	P95Group string `json:"p95_group,omitempty"`
+	// NotTimed marks a stage without a P95 because none of its attempts was
+	// timed.
+	NotTimed bool `json:"not_timed,omitempty"`
 	// Partial marks a stage that ended before its configured hold; it does
 	// not feed the knee or the SLA crossing.
 	Partial bool `json:"partial,omitempty"`
@@ -323,6 +326,12 @@ func archiveLoadLevelSpans(summaries []IntervalSummaryRecord) map[string]float64
 	return out
 }
 
+// hasP95 reports whether the level has a P95: its intervals kept their
+// distributions, and at least one attempt was timed.
+func (level RunArchiveLoadLevelSummary) hasP95() bool {
+	return level.PercentileQuality != "" && archivePercentileAvailable(level.PercentileQuality)
+}
+
 // buildRunArchiveScalability builds the scalability curve from the load-level
 // summaries. scriptThroughput (from archiveScriptStageThroughput) replaces
 // the stages' recorded throughput when it covers every stage. spans (from
@@ -368,9 +377,10 @@ func buildRunArchiveScalability(levels []RunArchiveLoadLevelSummary, scriptThrou
 			} else {
 				point.Throughput += level.Throughput
 			}
-			if level.PercentileQuality != "" && (level.P95Ms > point.P95Ms || point.P95Group == "") {
+			if level.hasP95() && (level.P95Ms > point.P95Ms || point.P95Group == "") {
 				point.P95Ms, point.P95Group = level.P95Ms, level.Group
 			}
+			point.NotTimed = point.P95Group == "" && (point.NotTimed || level.NotTimed > 0 && !level.hasP95())
 			point.Partial = point.Partial || archiveLoadLevelPartial(level, spans)
 		}
 		for _, point := range byStage {
@@ -383,9 +393,10 @@ func buildRunArchiveScalability(levels []RunArchiveLoadLevelSummary, scriptThrou
 		basis = scalabilityBasisTransactions
 		for _, level := range totalLevels {
 			point := RunArchiveScalabilityPoint{StageIndex: level.StageIndex, VUsers: level.TargetVUsers, Throughput: level.Throughput, Partial: archiveLoadLevelPartial(level, spans)}
-			if level.PercentileQuality != "" {
+			if level.hasP95() {
 				point.P95Ms = level.P95Ms
 			}
+			point.NotTimed = level.NotTimed > 0 && !level.hasP95()
 			points = append(points, point)
 		}
 		sort.SliceStable(points, func(i, j int) bool { return points[i].VUsers < points[j].VUsers })

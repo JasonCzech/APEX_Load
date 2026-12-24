@@ -151,6 +151,22 @@ describe('rankFindings', () => {
     expect(rankFindings(failingReport(), { findings: [{ id: 'F-01', title: ' ', severity: 'info' }] })[0]).toMatchObject({ id: 'sla-breach', sentence: explanation })
   })
 
+  it('sends what a run\'s devices were to the device results, not to the network diagnostics', () => {
+    const report = failingReport()
+    report.generated_findings = [
+      { id: 'F-01', title: 'Device was hot during the run', severity: 'minor', observed: 'The iPad was hot.' },
+      { id: 'F-02', title: "Device step times may include the driver's idle wait", severity: 'minor', observed: '3 device step runs.' },
+      { id: 'F-03', title: 'HTTP/3 preflight', severity: 'minor', observed: 'UDP blocked.' },
+    ]
+    const findings = rankFindings(report, null).slice(-3)
+    expect(findings.map(finding => [finding.id, finding.jump?.section])).toEqual([
+      ['device-was-hot-during-the-run', 'device'], ['device-step-times-may-include-the-driver-s-idle-wait', 'device'], ['config-http-3-preflight', 'time'],
+    ])
+    expect(findings[0]).toMatchObject({ sentence: 'Device was hot during the run: The iPad was hot.', jump: { section: 'device', label: 'Review device results' } })
+    // An analyst's copy keeps the link.
+    expect(rankFindings(report, { findings: [{ id: 'F-01', title: 'Hot iPad', severity: 'info' }] }).find(finding => finding.curated)).toMatchObject({ sentence: 'Hot iPad', jump: { section: 'device' } })
+  })
+
   it('has nothing to say about a clean run, and nothing before the report loads', () => {
     expect(rankFindings({ manifest: {}, overview: { transactions: 1 }, verdict: { status: 'Pass', failed: false, conditional: false, explanation: '' }, completeness: { score_pct: 100, findings: [] } } as unknown as RunArchiveReport, null)).toEqual([])
     expect(rankFindings(null, null)).toEqual([])

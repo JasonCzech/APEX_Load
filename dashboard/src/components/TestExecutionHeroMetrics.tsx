@@ -38,7 +38,7 @@ export default function TestExecutionHeroMetrics({ archiveReport, summary, metri
         <span className="hero-label">{requestThroughput ? 'Requests/s' : 'Successful transaction TPS'}</span>
       </div>
       <div className="hero-card">
-        <span className="hero-value">{latency === undefined ? 'Unknown' : latency.toFixed(0)}</span>
+        <span className="hero-value">{latency === undefined ? 'Unknown' : Number.isNaN(latency) ? 'Not timed' : latency.toFixed(0)}</span>
         <span className="hero-label">Named transaction latency (ms)</span>
       </div>
       <div className="hero-card">

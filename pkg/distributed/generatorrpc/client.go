@@ -100,6 +100,13 @@ type Assignment struct {
 	MessageDetailMaxItemBytes    int64
 	MessageDetailMaxTotalBytes   int64
 	TransactionResponseTimeSLAMs float64
+	// DeviceTransitionSLABuiltin: the group's stored SLA policy has the
+	// Appium device-transition built-in, which the generator then derives.
+	DeviceTransitionSLABuiltin bool
+	// DeviceBaseOffset is the ParameterOffset of the group's first shard, for
+	// a group with a device list only (nil otherwise). A shard's own offset
+	// never replaces it.
+	DeviceBaseOffset *uint32
 }
 
 type AssignmentResult struct {
@@ -195,6 +202,9 @@ type PauseResult struct {
 }
 
 type MetricsBatch struct {
+	// Device is the window's device observer summary; nil from an older
+	// generator, or when the window had none.
+	Device                    *protocol.DeviceSummary
 	CollectionWindows         []MetricsCollectionWindow
 	CollectionWindowsComplete bool
 	BrowserDocuments          *protocol.BrowserDocumentSummary
@@ -410,6 +420,10 @@ type GroupMetric struct {
 	// Completed is true when this group finished execution on this generator
 	// while other groups on the same generator remain active.
 	Completed bool
+	// DevicesOpened is how many device sessions a group with a device list has
+	// opened so far in the run; nil for any other group and from a generator
+	// that predates it.
+	DevicesOpened *int32
 }
 
 type MetricAggregate struct {
@@ -422,23 +436,29 @@ type MetricAggregate struct {
 	DependencyTarget string
 	Count            int64
 	Errors           int64
-	AvgMs            float64
-	P50Ms            float64
-	P90Ms            float64
-	P95Ms            float64
-	P99Ms            float64
-	AvgDNSMs         float64
-	AvgConnectMs     float64
-	AvgTLSMs         float64
-	AvgTTFBMs        float64
-	BytesSent        int64
-	BytesReceived    int64
-	ByteEvidence     string
-	ByteSamples      int64
-	TPS              float64
-	DurationDigest   *engine.TDigestSnapshot
-	DurationSketch   *engine.DurationSketchSnapshot
-	Exemplars        []engine.TraceExemplar
+	// NotTimed counts the rows holding a device step that was not timed and
+	// NotTimedErrors the failed ones: in Count and Errors, and in none of the
+	// times and distributions, which cover timed() rows. Zero from a
+	// generator that predates them.
+	NotTimed       int64
+	NotTimedErrors int64
+	AvgMs          float64
+	P50Ms          float64
+	P90Ms          float64
+	P95Ms          float64
+	P99Ms          float64
+	AvgDNSMs       float64
+	AvgConnectMs   float64
+	AvgTLSMs       float64
+	AvgTTFBMs      float64
+	BytesSent      int64
+	BytesReceived  int64
+	ByteEvidence   string
+	ByteSamples    int64
+	TPS            float64
+	DurationDigest *engine.TDigestSnapshot
+	DurationSketch *engine.DurationSketchSnapshot
+	Exemplars      []engine.TraceExemplar
 	// PhaseObserved counts samples that spent time in DNS, connect and TLS;
 	// nil when unknown (a generator that predates it).
 	PhaseObserved *engine.PhaseObservations
@@ -452,6 +472,11 @@ type MetricAggregate struct {
 	// their percentiles could not come from a merged sketch. It is never
 	// sent.
 	PercentileQuality string
+}
+
+// timed is how many of the aggregate's rows have a response time.
+func (a *MetricAggregate) timed() int64 {
+	return engine.TimedCount(a.Count, a.NotTimed)
 }
 
 type BrowserMetrics struct {
@@ -543,6 +568,9 @@ type TransactionMetric struct {
 	SOAPOperation    string
 	ServerTelemetry  *ServerTelemetry
 	Snapshot         *protocol.ErrorSnapshot
+	// NotTimed marks a row that holds a device step that was not timed
+	// (protocol.DeviceRowNotTimed): its DurationMs is no response time.
+	NotTimed bool
 }
 
 type StopResult struct {
@@ -768,6 +796,12 @@ const FeatureControlParallelV1 = "control_parallel_v1"
 const FeatureMessageDetailControlParallelV1 = "message_detail_control_parallel_v1"
 
 type GeneratorStats struct {
+	// DevicesOpened is how many device sessions the group has opened so far;
+	// reported only for a group with a device list. Per group only: not sent
+	// in the batch's stats.
+	DevicesOpened         int32
+	DevicesOpenedReported bool
+
 	CompletedIterations int64
 	// ThroughputCapWaiting is the mean number of the group's VUsers that
 	// waited on its throughput cap over the window; reported only for a
@@ -2094,6 +2128,7 @@ func metricsBatchFromProto(batch *pb.MetricsBatch) MetricsBatch {
 			SOAPOperation:    tx.GetSoapOperation(),
 			ServerTelemetry:  serverTelemetry,
 			Snapshot:         snapshot,
+			NotTimed:         tx.GetNotTimed(),
 		})
 	}
 
@@ -2143,6 +2178,7 @@ func metricsBatchFromProto(batch *pb.MetricsBatch) MetricsBatch {
 		RegionMetrics:               metricAggregatesFromProto(batch.GetRegionMetrics()),
 		Browser:                     browserMetricsFromProto(batch.GetBrowserMetrics()),
 		BrowserByDevice:             browserDeviceMetricsFromProto(batch.GetBrowserDeviceMetrics()),
+		Device:                      protocol.DecodeDeviceSummary(batch.GetDeviceSummaryJson(), batch.GetDeviceSummaryVersion()),
 		Groups:                      groups,
 		LifecycleState:              batch.GetLifecycleState(),
 		LifecycleError:              batch.GetLifecycleError(),
@@ -2333,6 +2369,7 @@ func toProtoAssignment(assignment Assignment) *pb.WorkAssignment {
 		VuserIdOffset:                     assignment.VUserIDOffset,
 		ParameterPopulation:               assignment.ParameterPopulation,
 		ParameterOffset:                   assignment.ParameterOffset,
+		DeviceBaseOffset:                  assignment.DeviceBaseOffset,
 		StartPaused:                       assignment.StartPaused,
 		Environment:                       environment,
 		DataFiles:                         dataFiles,
@@ -2349,6 +2386,7 @@ func toProtoAssignment(assignment Assignment) *pb.WorkAssignment {
 		MessageDetailMaxItemBytes:    assignment.MessageDetailMaxItemBytes,
 		MessageDetailMaxTotalBytes:   partitionAssignmentInt64(assignment.MessageDetailMaxTotalBytes, assignment.ShardCount, assignment.ShardOrdinal),
 		TransactionResponseTimeSlaMs: assignment.TransactionResponseTimeSLAMs,
+		DeviceTransitionSlaBuiltin:   assignment.DeviceTransitionSLABuiltin,
 	}
 }
 
@@ -2462,6 +2500,7 @@ func metricAggregateFromProto(value *pb.MetricAggregate) *MetricAggregate {
 		DependencyTarget: value.GetDependencyTarget(),
 		Count:            value.GetCount(),
 		Errors:           value.GetErrors(),
+		NotTimed:         min(max(value.GetNotTimed(), 0), value.GetCount()),
 		AvgMs:            value.GetAvgMs(),
 		P50Ms:            value.GetP50Ms(),
 		P90Ms:            value.GetP90Ms(),
@@ -2482,12 +2521,15 @@ func metricAggregateFromProto(value *pb.MetricAggregate) *MetricAggregate {
 		JavaHTTP:         javaHTTPSummaryForCount(javaHTTPSummaryFromProto(value.GetJavaHttp()), value.GetCount()),
 		Messaging:        messagingSummaryFromJSON(value.GetMessagingSummaryJson(), value.GetMessagingVersion()),
 		MessagingVersion: value.GetMessagingVersion(),
-		PhaseObserved:    phaseObservationsFromProto(value.GetPhaseObserved(), value.GetCount()),
 		Exemplars:        traceExemplarsFromProto(value.GetExemplars()),
 		SLAEligible:      cloneInt64Ptr(value.SlaEligible),
 		SLAMissed:        cloneInt64Ptr(value.SlaMissed),
 	}
-	out.PhaseSketches = phaseSketchesFromProto(value.GetPhaseSketches(), out.PhaseObserved, out.Count)
+	out.NotTimedErrors = min(max(value.GetNotTimedErrors(), 0), out.NotTimed)
+	if out.PhaseObserved = phaseObservationsFromProto(value.GetPhaseObserved(), out.timed()); out.PhaseObserved != nil {
+		out.PhaseObserved.NotTimed, out.PhaseObserved.NotTimedErrors = out.NotTimed, out.NotTimedErrors
+	}
+	out.PhaseSketches = phaseSketchesFromProto(value.GetPhaseSketches(), out.PhaseObserved, out.timed())
 	return out
 }
 
@@ -2689,6 +2731,8 @@ func metricAggregateToProto(value *MetricAggregate) *pb.MetricAggregate {
 		DependencyTarget:     value.DependencyTarget,
 		Count:                value.Count,
 		Errors:               value.Errors,
+		NotTimed:             value.NotTimed,
+		NotTimedErrors:       value.NotTimedErrors,
 		AvgMs:                value.AvgMs,
 		P50Ms:                value.P50Ms,
 		P90Ms:                value.P90Ms,
@@ -3139,6 +3183,10 @@ func groupMetricsFromProto(in []*pb.GroupMetric) []GroupMetric {
 			if waiting := group.GetThroughputCapWaiting(); waiting >= 0 && !math.IsInf(waiting, 0) && !math.IsNaN(waiting) {
 				groups[len(groups)-1].ThroughputCapWaiting = &waiting
 			}
+		}
+		if group.DevicesOpened != nil {
+			opened := max(group.GetDevicesOpened(), 0)
+			groups[len(groups)-1].DevicesOpened = &opened
 		}
 	}
 	return groups

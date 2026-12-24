@@ -1,6 +1,7 @@
 import type { LiveMetrics, TransactionResponseTimeSLAResult, TxMetrics, VUserRampStatus } from '../types'
 import { filterAndSortRows, type CommandTableSort } from './commandCenterTableSort'
 import { groupTransactionKey } from './testExecutionMetricsModel'
+import { timedCount } from '../utils/responseTime'
 
 export interface CommandGroup {
   key: string
@@ -77,6 +78,8 @@ export interface TransactionRunRow {
   attempts: number
   errors: number
   errorPct: number
+  /** Attempts without a response time: in attempts, in none of the times. */
+  notTimed?: number
   art: number
   p50: number
   p90: number
@@ -225,7 +228,7 @@ export function buildTransactionRunRows(
   const slaResults = (metrics?.transaction_response_time_sla && metrics.transaction_response_time_sla.length > 0)
     ? metrics.transaction_response_time_sla
     : slaSnapshot
-  const row = (key: string, name: string, group: string | undefined, protocol: string, tps: number, figures: Pick<TxMetrics, 'count' | 'errors' | 'avg_ms' | 'p50_ms' | 'p90_ms' | 'p95_ms' | 'p99_ms'>): TransactionRunRow => {
+  const row = (key: string, name: string, group: string | undefined, protocol: string, tps: number, figures: Pick<TxMetrics, 'count' | 'errors' | 'not_timed' | 'avg_ms' | 'p50_ms' | 'p90_ms' | 'p95_ms' | 'p99_ms'>): TransactionRunRow => {
     const sla = matchingTransactionSlaResult(slaResults, name, group)
     return {
       id: `transaction-${encodeURIComponent(group ?? '')}:${encodeURIComponent(key)}`,
@@ -235,6 +238,7 @@ export function buildTransactionRunRows(
       tps: (group === undefined ? undefined : recentGroupTps?.[groupTransactionKey(group, name)]) ?? tps,
       attempts: figures.count,
       errors: figures.errors,
+      ...(figures.not_timed ? { notTimed: figures.not_timed } : {}),
       errorPct: errorPctFromAttempts(figures.errors, figures.count),
       art: figures.avg_ms,
       p50: figures.p50_ms,
@@ -268,7 +272,7 @@ export interface TransactionTableSection {
   id: string
   label: string
   noun: string
-  /** The group's heading row: its transactions' TPS, attempts and failures added up, their ART weighted by attempts, the group's own percentiles. */
+  /** The group's heading row: its transactions' TPS, attempts and failures added up, their ART weighted by timed attempts, the group's own percentiles. */
   summary: TransactionRunRow
   rows: TransactionRunRow[]
 }
@@ -293,7 +297,9 @@ export function transactionTableSections(
     const attempts = members.reduce((total, row) => total + row.attempts, 0)
     const errors = members.reduce((total, row) => total + row.errors, 0)
     const own = group ? groupRows.find(row => row.name === group) : undefined
-    const weightedArt = attempts > 0 ? members.reduce((total, row) => total + row.art * row.attempts, 0) / attempts : Number.NaN
+    // Over the timed attempts: a transaction without one has no ART.
+    const timed = members.reduce((total, row) => total + timedCount(row.attempts, row.notTimed), 0)
+    const weightedArt = timed > 0 ? members.reduce((total, row) => total + (Number.isNaN(row.art) ? 0 : row.art * timedCount(row.attempts, row.notTimed)), 0) / timed : Number.NaN
     const label = group || 'No group'
     return {
       id: `group-${encodeURIComponent(group)}`,

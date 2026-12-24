@@ -148,7 +148,8 @@ export function buildScenarioGroupPayloads(groups: ScenarioDraftGroup[]): Scenar
   return groups.map((group) => {
     const payload: ScenarioGroupPayload = {
       script_id: group.scriptId,
-      vusers: group.vusers,
+      // The controller sizes a device group from its list as it is then.
+      vusers: group.deviceCount ? 0 : group.vusers,
       initialization: group.initialization,
     }
 
@@ -167,7 +168,8 @@ export function buildScenarioGroupPayloads(groups: ScenarioDraftGroup[]): Scenar
 			payload.transaction_response_time_sla_ms = group.transactionResponseTimeSlaMs
 		}
 
-    if (group.role && group.role !== 'load') {
+    // A device group without a role observes, so a load one has to say so.
+    if (group.role && (group.role !== 'load' || group.deviceCount)) {
       payload.role = group.role
     }
 

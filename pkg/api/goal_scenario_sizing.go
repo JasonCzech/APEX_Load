@@ -221,6 +221,9 @@ func resolveBaselineGroup(baselineGroups []TestGroup, target GoalSizingGroupTarg
 func baselineGroupART(report *RunArchiveReport, groupName string, singleGroupBaseline bool) (artMs float64, basis string, err error) {
 	if groupName != "" {
 		if stats, ok := report.ByGroup[groupName]; ok {
+			if stats.noResponseTime() {
+				return 0, "", fmt.Errorf("none of the baseline group's steps was timed; cannot size")
+			}
 			if stats.AvgResponseMs <= 0 {
 				return 0, "", fmt.Errorf("baseline average response time is zero; cannot size")
 			}

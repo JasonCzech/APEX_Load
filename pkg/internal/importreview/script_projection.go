@@ -1574,7 +1574,8 @@ func IsSensitiveScriptKey(key string) bool {
 	// Keep script projection aligned with the shared credential vocabulary used
 	// by URL/body/archive scrubbers. Usernames are identity material rather than
 	// credentials and must survive the legacy inspection/commit round trip.
-	if scrub.SensitiveName(key) {
+	// appium:unlockKey and kobiton:passcodeKey are a device's lock-screen code.
+	if scrub.SensitiveName(key) || strings.HasSuffix(normalized, "passcodekey") || strings.HasSuffix(normalized, "unlockkey") {
 		return true
 	}
 	switch normalized {

@@ -208,3 +208,22 @@ func TestWebSocketReconnectSettingReachesAdapter(t *testing.T) {
 		}
 	}
 }
+
+// The app block reaches the protocol whole; a file the controller has not
+// replaced by its uploaded reference is passed by name only, for the
+// protocol to refuse.
+func TestAppiumAppReachesProtoConfig(t *testing.T) {
+	script := &dsl.Script{Protocol: "appium"}
+	if app, set := ProtocolConfig(script, nil)["appium_app"]; set {
+		t.Fatalf("a script without an app sends %v", app)
+	}
+	script.Config.Appium.App = dsl.AppiumAppConfig{Ref: "bs://c700", ID: "com.example.shop", Version: "4.2.0", Build: "120"}
+	want := map[string]any{"ref": "bs://c700", "id": "com.example.shop", "version": "4.2.0", "build": "120"}
+	if got := ProtocolConfig(script, nil)["appium_app"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("app = %v, want %v", got, want)
+	}
+	script.Config.Appium.App = dsl.AppiumAppConfig{File: dsl.AppiumAppFile{FileName: "shop.apk", StorageRef: "file:///assets/shop.apk"}}
+	if got := ProtocolConfig(script, nil)["appium_app"]; !reflect.DeepEqual(got, map[string]any{"file": "shop.apk"}) {
+		t.Fatalf("app = %v", got)
+	}
+}

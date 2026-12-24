@@ -1328,6 +1328,10 @@ func (tr *TestRunner) replayScriptDefinitionContext(
 	if opts.SecretResolver == nil {
 		opts.SecretResolver = tr.secretResolverForScript(script)
 	}
+	script, err = deviceAppScriptForDebug(ctx, script, opts.SecretResolver)
+	if err != nil {
+		return nil, err
+	}
 	return engine.ReplayScript(ctx, script, opts)
 }
 

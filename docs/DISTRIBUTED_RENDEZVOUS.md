@@ -23,6 +23,10 @@ Percentages round up against the frozen group population. Repeated arrival
 messages from the same VUser count once. Each encounter with the action advances
 that VUser's round for its static key. Keys must be unique in the script.
 
+In a group whose Appium script lists devices, a VUser whose device never opened
+still counts as admitted. Set `count` or `percent` below the number of devices,
+or the group meets only when the timeout runs out.
+
 The timeout starts at the first arrival at the controller. `on_timeout: "fail"`
 returns an action error; `"continue"` permits the action to continue only after
 the controller has recorded a timeout outcome. A transport failure or unavailable
@@ -36,7 +40,7 @@ Use distributed rendezvous in the main sequential iteration actions of a fixed,
 closed workload. Init, teardown and parallel lanes are rejected. Adaptive goals,
 traffic profiles, staged groups, open workloads and JMeter source execution plans
 are unsupported. Manual population changes are refused while the group uses a
-distributed rendezvous.
+distributed rendezvous; only a group with a device list can still be ended early.
 
 Ordinary local and sidecar Java groups can place a rendezvous between their
 method actions. Experimental pooled and dedicated broker Java entry points
@@ -56,8 +60,10 @@ The controller persists arrivals and terminal outcomes before returning them.
 An HA successor restores the frozen membership, rounds, deadlines and outcomes
 under a new fenced execution term. Retrying an arrival after a lost reply returns
 the saved outcome. A stale controller or superseded generator stream cannot
-release the barrier. A persistence error makes that coordinator unavailable;
-it does not roll forward from uncertain in-memory state.
+release the barrier. If one generator's part of a group already ended on its own
+before a controller failover, the successor cannot restore that group's
+rendezvous and the run ends FAILED. A persistence error makes that coordinator
+unavailable; it does not roll forward from uncertain in-memory state.
 
 ## Bounds and diagnostics
 

@@ -226,6 +226,7 @@ func TestStoredGroupsForLockedMarshalMatchesEncodeStoredGroups(t *testing.T) {
 			ParameterOverrides: map[string]dsl.ParameterPatch{"user": {Selection: &sequential}},
 			// A revised plan entry run keeps its literal-identity rule.
 			literalRuntimeIdentities: true,
+			earlyEnd:                 20 * time.Minute,
 			scriptRuntime: newGroupScriptRuntime(&dsl.Script{
 				ID: "script-1", Name: "checkout", Protocol: "http", Version: "3",
 				UpdatedAt: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
@@ -259,6 +260,9 @@ func TestStoredGroupsForLockedMarshalMatchesEncodeStoredGroups(t *testing.T) {
 	restored := decodeStoredGroups(raw)
 	if len(restored) != 2 || restored[0].ParameterOverrides["user"].Selection == nil || *restored[0].ParameterOverrides["user"].Selection != sequential {
 		t.Fatalf("narrow VUser-scale payload lost the group's parameter_overrides on decode: %s", got)
+	}
+	if restored[0].earlyEnd != 20*time.Minute || restored[1].earlyEnd != 0 {
+		t.Fatalf("narrow VUser-scale payload early ends = %s/%s, want 20m/none: %s", restored[0].earlyEnd, restored[1].earlyEnd, got)
 	}
 	if !restored[0].literalRuntimeIdentities || restored[1].literalRuntimeIdentities {
 		t.Fatalf("narrow VUser-scale payload literal-identity rule = %v/%v, want true/false: %s", restored[0].literalRuntimeIdentities, restored[1].literalRuntimeIdentities, got)

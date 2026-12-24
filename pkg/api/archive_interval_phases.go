@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 // archiveIntervalPhaseMerge combines the network-phase breakdown of the
@@ -24,7 +25,8 @@ type archiveIntervalPhaseMerge struct {
 }
 
 func (m *archiveIntervalPhaseMerge) add(record IntervalSummaryRecord, attempts int64) {
-	if attempts <= 0 {
+	// Rows that were not timed have no phases.
+	if attempts = engine.TimedCount(attempts, record.NotTimed); attempts <= 0 {
 		return
 	}
 	if !archiveIntervalHasPhases(record) {
@@ -49,7 +51,7 @@ func (m *archiveIntervalPhaseMerge) add(record IntervalSummaryRecord, attempts i
 }
 
 // apply sets the merged phases on the fleet row. avgResponseMs must already
-// be the fleet average over the same attempts. A fleet interval with a row
+// be the fleet average over the same attempts, its timed ones. A fleet interval with a row
 // that carried no phases keeps them absent (unknown).
 func (m *archiveIntervalPhaseMerge) apply(aggregate *IntervalSummaryRecord, attempts int64) {
 	if aggregate == nil || !m.present || m.missing || attempts <= 0 {
@@ -61,6 +63,10 @@ func (m *archiveIntervalPhaseMerge) apply(aggregate *IntervalSummaryRecord, atte
 	aggregate.AvgTLSMs = m.tlsSum / divisor
 	aggregate.AvgTTFBMs = m.ttfbSum / divisor
 	aggregate.PhaseObserved = m.observed.Result()
+	if aggregate.PhaseObserved != nil {
+		// A source without a timed row was not merged above.
+		aggregate.PhaseObserved.NotTimed, aggregate.PhaseObserved.NotTimedErrors = aggregate.NotTimed, aggregate.NotTimedErrors
+	}
 	aggregate.PhasePercentiles = m.sketches.Result().Percentiles()
 	var download float64
 	var ok bool
@@ -95,6 +101,13 @@ type archiveRawPhaseSums struct {
 }
 
 func (s *archiveRawPhaseSums) observe(transaction TransactionEvent) {
+	if protocol.DeviceRowNotTimed(transaction.PropertyDimensions) {
+		s.observed.NotTimed++
+		if !transaction.Success {
+			s.observed.NotTimedErrors++
+		}
+		return
+	}
 	s.dnsMs += transaction.DNSMs
 	s.connectMs += transaction.ConnectMs
 	s.tlsMs += transaction.TLSMs
@@ -139,7 +152,7 @@ func scanArchiveFleetPhaseCoverage(decoder *json.Decoder) (archiveFleetPhaseCove
 		cumulative := record.TotalTx + record.TotalErrors
 		windowAttempts := cumulative - previousAttempts
 		previousAttempts = cumulative
-		if windowAttempts <= 0 {
+		if engine.TimedCount(windowAttempts, record.NotTimed) <= 0 {
 			continue
 		}
 		if !archiveIntervalHasPhases(record) {
@@ -163,7 +176,8 @@ func scanArchiveFleetPhaseCoverage(decoder *json.Decoder) (archiveFleetPhaseCove
 // time, can land in any window, including one whose provisional row carries
 // another generator's phases. The observation counts, and with them the
 // split, are restored on the same fleet-wide terms. A window with no raw
-// attempts has no phases either.
+// attempts, or none that were timed, has no phases either. attempts are the
+// timed ones.
 func (s *archiveRawPhaseSums) applyExact(record *IntervalSummaryRecord, attempts int64, coverage archiveFleetPhaseCoverage) {
 	if record == nil {
 		return

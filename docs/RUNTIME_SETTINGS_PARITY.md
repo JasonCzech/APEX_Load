@@ -461,6 +461,34 @@ source for that run: the other field from the script or a lower layer is
 cleared. An override that lists both fields sets both as given, and a listed
 field with no value clears only itself.
 
+The app under test (`config.appium.app`) follows the same rule: an override that
+sets `appium.app.ref` clears the script's `appium.app.file`, and the other way
+round. It also clears the declared `version` and `build` it does not list, because
+they described the app it replaces. An app the script's capabilities name wins over
+the overridden reference.
+
+The device list (`config.appium.devices`) is one field, `appium.devices`. An
+override that lists it replaces the whole list, never one entry of it, and a
+listed `appium.devices` with an empty list or no value removes the list. The
+group's VUser count follows the list the group ends up with. A v1 `appium`
+section replaces the script's list like every other Appium field, so a section
+without `devices` runs without one. A group left without a list, and without a
+count or stages of its own, gets the usual default: 10 VUsers, or 2 for an
+observer. The plan peak, the quota review, the launch preflight and the run
+calendar count the same. A run's group row can change its list only before the
+run starts, and only to a list of the same length: that edit has no count field.
+
+Except in the scenario editor and in an execution plan's own entries, a listed
+udid (and, unless the provider is a device cloud, a listed name) reads back as
+`[REDACTED:<tag>]`; a plan run's entries are masked too. The provider is the one
+the group runs on, also for the script's own list in the group's settings and in
+the run's manifest. The run-level row shows its names only when every group with
+a device list runs on a device cloud. Sent back unchanged to a run, the masked
+text keeps the saved one, wherever the entry now stands in the list, also when
+the group takes over the list of the run or the script; one that matches no saved
+device is refused, so enter the udid again. An execution plan entry always
+refuses a masked udid or name when it is saved.
+
 Two override fields take a narrower form than a script does:
 
 - `kafka.oauth.token_url` must not carry a credential in its query; put the

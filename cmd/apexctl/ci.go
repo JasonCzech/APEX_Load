@@ -118,6 +118,7 @@ type ciArgs struct {
 	authMode                 string
 	apiKey                   string
 	vusers                   int
+	vusersGiven              bool
 	duration                 time.Duration
 	rampUp                   time.Duration
 	baseURL                  string
@@ -280,6 +281,7 @@ func parseCIArgs(arguments []string) (ciArgs, error) {
 		}
 		return args, err
 	}
+	args.vusersGiven = flagGiven(fs, "vusers")
 	if fs.NArg() != 0 {
 		return args, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
@@ -515,16 +517,18 @@ func validateControllerURL(raw string) error {
 }
 
 type CIResult struct {
-	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
-	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
-	MetricSLAResults                  []analysis.MetricSLAResult                     `json:"metric_sla_results,omitempty"`
-	SchemaVersion                     int                                            `json:"schema_version"`
-	Outcome                           string                                         `json:"outcome"`
-	TestID                            string                                         `json:"test_id,omitempty"`
-	Status                            string                                         `json:"status"`
-	SLAEvaluated                      bool                                           `json:"sla_evaluated"`
-	SLABreached                       bool                                           `json:"sla_breached"`
-	SLADetails                        []string                                       `json:"sla_details,omitempty"`
+	MonitoringStatus   string                       `json:"monitoring_status,omitempty"`
+	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
+	MetricSLAResults   []analysis.MetricSLAResult   `json:"metric_sla_results,omitempty"`
+	SchemaVersion      int                          `json:"schema_version"`
+	Outcome            string                       `json:"outcome"`
+	TestID             string                       `json:"test_id,omitempty"`
+	Status             string                       `json:"status"`
+	SLAEvaluated       bool                         `json:"sla_evaluated"`
+	SLABreached        bool                         `json:"sla_breached"`
+	SLADetails         []string                     `json:"sla_details,omitempty"`
+	// SLANotes say why a local run's goal was not judged; they are not breaches.
+	SLANotes                          []string                                       `json:"sla_notes,omitempty"`
 	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
 	Transactions                      int64                                          `json:"transactions"`
 	Errors                            int64                                          `json:"errors"`
@@ -683,7 +687,7 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, scrubLocalCIError(fmt.Errorf("prepare script: %w", err), cliRedaction)
 	}
 	localGoals := resolveGoalConfig(script, run)
-	hasScriptSLA := script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	hasScriptSLA := dsl.ScriptHasTransactionSLATarget(script)
 	if args.requireSLA && !hasScriptSLA && (localGoals == nil ||
 		(localGoals.P95LatencyMs == nil &&
 			localGoals.MaxErrorPct == nil &&
@@ -692,7 +696,7 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 			localGoals.MaxErrorCount == nil)) {
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "MISSING_SLA"}, ciConfigurationErrorf("no SLA threshold was configured")
 	}
-	eng, err := newCLIRunEngine(script, args.vusers, args.duration, args.rampUp, cliRedaction)
+	eng, err := newCLIRunEngine(script, scriptVUsers(script, args.vusers, args.vusersGiven), args.duration, args.rampUp, cliRedaction)
 	if err != nil {
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, scrubLocalCIError(fmt.Errorf("create engine: %w", err), cliRedaction)
 	}
@@ -709,6 +713,7 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 			result.SLAEvaluated = sla.Evaluated
 			result.SLABreached = sla.Breached
 			result.SLADetails = append([]string(nil), sla.Details...)
+			result.SLANotes = append([]string(nil), sla.Notes...)
 			result.TransactionResponseTimeSLAResults = append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...)
 		}
 	}
@@ -768,6 +773,10 @@ func executeControllerCI(ctx context.Context, args ciArgs, variables map[string]
 		var object map[string]any
 		if err := json.Unmarshal(rawScript, &object); err != nil || object == nil {
 			return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, fmt.Errorf("script must be a JSON object")
+		}
+		// A script this apexctl cannot read is the controller's to refuse.
+		if script, err := dsl.Parse(rawScript); err == nil {
+			args.vusers = scriptVUsers(script, args.vusers, args.vusersGiven)
 		}
 	}
 	bindings, monitorRules, err := loadCIMonitorConfiguration(ctx, args.monitorBindingsFile, args.monitorRulesFile)
@@ -1763,6 +1772,9 @@ func enforceCIRequirements(args ciArgs, result *CIResult) error {
 	if args.requireSLA && !result.SLAEvaluated {
 		result.Outcome = ciOutcomeConfigurationError
 		result.Status = "MISSING_SLA"
+		if lines := slaNotJudgedLines(result.SLANotes, result.TransactionResponseTimeSLAResults); len(lines) > 0 {
+			return fmt.Errorf("no SLA thresholds were evaluated: %s", strings.Join(lines, "; "))
+		}
 		return fmt.Errorf("no SLA thresholds were evaluated")
 	}
 	if args.requireResults && result.Transactions == 0 {
@@ -1893,6 +1905,7 @@ func writeCICoreEvidence(args ciArgs, result CIResult) ([]byte, error) {
 		Details:                           result.SLADetails,
 		TransactionResponseTimeSLAResults: result.TransactionResponseTimeSLAResults,
 		MetricSLAResults:                  result.MetricSLAResults,
+		Notes:                             result.SLANotes,
 	}
 	if err := writeJUnitReport(args.junitPath, junitInput{
 		suiteName: "apexload:ci", classname: "apexload", duration: time.Duration(result.DurationMS) * time.Millisecond,
@@ -1971,6 +1984,13 @@ func writeCISummary(path string, result CIResult) error {
 		for _, detail := range result.SLADetails {
 			// Details quote authored SLA names and metrics: literal text.
 			text += "\n- " + markdownLiteral(detail)
+		}
+		text += "\n"
+	}
+	if lines := slaNotJudgedLines(result.SLANotes, result.TransactionResponseTimeSLAResults); len(lines) > 0 {
+		text += "\n### SLA targets not judged\n"
+		for _, line := range lines {
+			text += "\n- " + markdownLiteral(line)
 		}
 		text += "\n"
 	}

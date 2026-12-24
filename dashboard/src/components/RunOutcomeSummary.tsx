@@ -31,7 +31,9 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
   // The chip lists the completeness findings and the run validity; the rest
   // (workload coverage, sample size, network evidence) stay here.
   const chipMessages = new Set((report.completeness?.findings || []).map(finding => finding.message))
-  const warnings = reportEvidenceWarnings(report).filter(warning => !inChip || (!chipMessages.has(warning) && !warning.startsWith('Run validity is ')))
+  // What the verdict's note already says is not repeated below it.
+  const note = report.verdict?.note || ''
+  const warnings = reportEvidenceWarnings(report).filter(warning => !note.includes(warning)).filter(warning => !inChip || (!chipMessages.has(warning) && !warning.startsWith('Run validity is ')))
   const lowConfidenceLine = confidenceLevel === 'low' ? 'Confidence is low: open Confidence in the header for the evidence gaps before accepting these results.' : ''
   const outcome = runOutcomeLabels(manifest)
   const computed = manifest?.test_id && report.outcome?.schema_version === 1 && report.outcome.execution_id === manifest.test_id ? report.outcome : undefined
@@ -55,8 +57,8 @@ export default function RunOutcomeSummary({ report, showPopulations = true, show
         <dt>Acceptance assessment</dt>
         <dd>{assessment || report.verdict?.status || 'Unknown'}</dd>
         <dd>{computed?.assessment.explanation || report.verdict?.explanation || 'No acceptance assessment is available.'}</dd>
-        {/* The explanation already states each failing criterion (verdict.reasons); only the disagreement note is added. */}
-        {report.verdict?.note && <dd className="run-report-muted" role="note">{report.verdict.note}</dd>}
+        {/* The explanation already states each failing criterion (verdict.reasons); only the note is added (a disagreement, what the devices were). */}
+        {note && <dd className="run-report-muted" role="note">{note}</dd>}
       </div>
       {!inChip && <div><dt>Evidence coverage</dt><dd>{report.completeness?.score_pct === undefined ? 'Unknown' : `${report.completeness.score_pct}% of expected captured evidence`}</dd><dd>Archive coverage does not imply completion of the planned workload.</dd></div>}
       {showVersions && versionMix && <div className="run-outcome-versions">

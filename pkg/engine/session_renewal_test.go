@@ -30,6 +30,8 @@ type renewalFakeRecord struct {
 	// session was lost, as an app still cold after a renewal does.
 	initFailuresAfterLoss int
 	initFailures          int
+	// closedLogs counts the replaced sessions' device logs not yet taken.
+	closedLogs int
 }
 
 var renewalFake = &renewalFakeRecord{}
@@ -85,6 +87,33 @@ func (*renewalFakeDevice) RenewSession(context.Context) error {
 		return errors.New(protocol.SessionLostPrefix + " could not reopen the appium session (attempt 1): no device available")
 	}
 	renewalFake.lost = false
+	renewalFake.closedLogs++
+	return nil
+}
+
+// TakeClosedDeviceLogArtifacts hands over one log per session a renewal
+// replaced (protocol.ClosedDeviceLogArtifactProvider).
+func (*renewalFakeDevice) TakeClosedDeviceLogArtifacts() []protocol.DeviceLogArtifact {
+	renewalFake.mu.Lock()
+	defer renewalFake.mu.Unlock()
+	var logs []protocol.DeviceLogArtifact
+	for range renewalFake.closedLogs {
+		logs = append(logs, protocol.DeviceLogArtifact{Kind: protocol.ArtifactDeviceLog, Recording: strings.Repeat("a", 32), Sequence: 1, Head: []string{"replaced session"}})
+	}
+	renewalFake.closedLogs = 0
+	return logs
+}
+
+// renewalLogSink keeps the results and the device logs handed over.
+type renewalLogSink struct {
+	allResultsSink
+	logs []ScrubbedDeviceLog
+}
+
+func (s *renewalLogSink) RecordDeviceLogArtifact(log ScrubbedDeviceLog) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logs = append(s.logs, log)
 	return nil
 }
 
@@ -97,10 +126,10 @@ func TestLostDeviceSessionIsRenewedAndInitRunsAgain(t *testing.T) {
 	renewalFake.mu.Lock()
 	renewalFake.executed, renewalFake.renewals, renewalFake.refusals = nil, 0, 1
 	renewalFake.lost, renewalFake.endedOnce = false, false
-	renewalFake.initFailuresAfterLoss, renewalFake.initFailures = 0, 0
+	renewalFake.initFailuresAfterLoss, renewalFake.initFailures, renewalFake.closedLogs = 0, 0, 0
 	renewalFake.mu.Unlock()
 	script := renewalFakeScript(4)
-	sink := &allResultsSink{}
+	sink := &renewalLogSink{}
 	mge, err := NewMultiGroup(MultiGroupConfig{Groups: []GroupConfig{{Name: "device", Script: script, VUsers: 1, ResultSink: sink}}, Duration: 30 * time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +148,13 @@ func TestLostDeviceSessionIsRenewedAndInitRunsAgain(t *testing.T) {
 	}
 	if renewals != 2 {
 		t.Fatalf("renewals = %d, want 2", renewals)
+	}
+	// The session the renewal replaced handed over its device log, scrubbed.
+	sink.mu.Lock()
+	logs := sink.logs
+	sink.mu.Unlock()
+	if len(logs) != 1 || string(logs[0].Text) != "replaced session\n" || logs[0].Group != "device" {
+		t.Fatalf("device logs handed over: %+v", logs)
 	}
 	var renewalErrors []*protocol.Result
 	sink.mu.Lock()

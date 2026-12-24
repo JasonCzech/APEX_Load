@@ -9,7 +9,7 @@ import { formatElapsed, formatMetric } from '../metricVocabulary'
 import ChartTableToggle from './ChartTableToggle'
 import { linePath, niceCeil, round, useChartWidth } from './chartGeometry'
 import {
-  binIndexOf, coverageText, hasMixedSlaTargets, HEAT_COLOURS, heatLegend, heatLevel, heatmapCells, heatmapColumns, histogramBinStats, histogramSigmaBands, hitHistogramSeriesAt, LATENCY_MARKED_PERCENTILES, latencyViews, limitPlacement, logDomain, logScale, ninesOf, percentileAt, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
+  binIndexOf, coverageText, hasMixedSlaTargets, HEAT_COLOURS, heatLegend, heatLevel, heatmapCells, heatmapColumns, histogramBinStats, histogramSigmaBands, hitHistogramSeriesAt, LATENCY_MARKED_PERCENTILES, latencyNotTimedText, latencyTimedCount, latencyViews, limitPlacement, logDomain, logScale, ninesOf, percentileAt, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
   type HeatmapCell, type HeatmapColumnSummary,
 } from './latencyDistributionModel'
 import './charts.css'
@@ -282,7 +282,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
           data.histogram.counts,
           hasLimit ? effectiveSlaMs : undefined,
           effectiveSlaMs === validQuerySlaMs ? data.over_sla_count : undefined,
-          data.count,
+          latencyTimedCount(data),
         )
       : null),
     [data, effectiveSlaMs, hasLimit, validQuerySlaMs],
@@ -341,6 +341,8 @@ export default function LatencyDistribution({ testId, population, name, names, g
   if (current.notFound) return shell(<p className="rr-chart-empty">Latency distributions were not captured for this run.</p>)
   if (current.error) return shell(<p className="rr-chart-empty" role="alert">The latency distribution could not be loaded: {current.error}</p>)
   if (data?.unavailable_reason) return shell(<p className="rr-chart-empty" data-unavailable="true">The distribution of script transactions is not available for this run: {data.unavailable_reason}.</p>)
+  const notTimedText = data ? latencyNotTimedText(data) : null
+  if (data && notTimedText && latencyTimedCount(data) === 0) return shell(<p className="rr-chart-empty">{notTimedText}</p>)
   if (!data || !view || data.count === 0) return shell(<p className="rr-chart-empty">No samples were recorded in this scope and window.</p>)
 
   const rightMargin = view === 'histogram' && showCumulative && !asTable ? 40 : MARGIN.right
@@ -350,11 +352,12 @@ export default function LatencyDistribution({ testId, population, name, names, g
   const scalar = data.quality === 'scalar'
   const viewSlaMs = isHistogramChart ? effectiveSlaMs : limitSlaMs
   const viewHasLimit = typeof viewSlaMs === 'number' && viewSlaMs > 0
-  const displayedCount = isHistogramChart && activeHistogramSummary ? activeHistogramSummary.totalCount : data.count
+  const displayedCount = isHistogramChart && activeHistogramSummary ? activeHistogramSummary.totalCount : latencyTimedCount(data)
   const markText = displayedMarks.map(mark => `P${mark.p} ${ms(mark.value)}`).join(', ')
   const limitText = viewHasLimit ? `; limit ${ms(viewSlaMs)}` : ''
   const sampleText = `${displayedCount.toLocaleString()} sample${displayedCount === 1 ? '' : 's'}`
   const captions = [
+    notTimedText,
     scalar && 'Only the P50, P90, P95 and P99 were recorded for this scope, so the curve is drawn through them and there is no histogram or heatmap.',
     coverageText(data) ?? (data.incomplete && 'Some intervals were incomplete or kept only scalar percentiles; the distribution leaves them out.'),
   ].filter(Boolean) as string[]

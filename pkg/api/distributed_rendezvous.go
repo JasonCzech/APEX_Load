@@ -182,6 +182,10 @@ func (tr *TestRunner) prepareLocalRendezvous(ctx context.Context, test *ManagedT
 }
 func (tr *TestRunner) restoreRendezvous(ctx context.Context, test *ManagedTest, shards map[string][]GeneratorShardSummary, term executionLeaseTerm) error {
 	for _, group := range test.Groups {
+		if isDeviceGroup(group) && group.VUsers == 0 {
+			// Its deadline ended it: nobody is left to meet.
+			continue
+		}
 		if err := tr.prepareGroupRendezvous(ctx, test, group, shards[group.Name], true, term); err != nil {
 			tr.dropRunRendezvous(test.ID, term)
 			return err

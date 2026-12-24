@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -178,6 +179,11 @@ func TestArchiveEvidenceFailClosedCases(t *testing.T) {
 			r.Artifacts[1] = r.Artifacts[0]
 		}},
 		{"bad counts", "integrity_not_verified", func(d map[string]any) { d["integrity"].(*archivecontract.RunArchiveIntegrityReport).Matched = 3 }},
+		{"partial for another reason", "integrity_not_verified", func(d map[string]any) {
+			r := d["integrity"].(*archivecontract.RunArchiveIntegrityReport)
+			r.Status, r.Verified, r.Matched, r.Unverifiable = "verified_partial", false, 1, 1
+			r.Artifacts[1].Status, r.Artifacts[1].ActualSHA256 = "unverifiable", ""
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -288,5 +294,84 @@ func TestArchiveEvidenceUsesExplicitDeadlineWithoutMutatingClient(t *testing.T) 
 	var response any
 	if _, reason := client.archiveEvidenceRead(canceled, "/api/v1/tests/run-1", &response); reason != "api_unavailable" {
 		t.Fatalf("cancellation ignored: %s", reason)
+	}
+}
+
+// Device evidence not downloaded yet makes the verdict verified_partial;
+// the run's evidence still verifies, and the report counts the files.
+func TestArchiveEvidenceAcceptsUncheckedDeviceEvidence(t *testing.T) {
+	expected, data := archiveEvidenceFixture()
+	r := data["integrity"].(*archivecontract.RunArchiveIntegrityReport)
+	r.Status, r.Verified, r.Total, r.Unverifiable = "verified_partial", false, 4, 2
+	r.Artifacts = append(r.Artifacts, archivecontract.RunArchiveIntegrityArtifact{Name: "device_video_" + strings.Repeat("c", 32) + "_00001.mp4", Status: "not_checked", ExpectedSHA256: strings.Repeat("c", 64), SizeBytes: 10, Detail: "device evidence not checked until downloaded"},
+		archivecontract.RunArchiveIntegrityArtifact{Name: "device_log_" + strings.Repeat("c", 32) + "_00001.txt", Status: "not_checked", ExpectedSHA256: strings.Repeat("d", 64), SizeBytes: 10, Detail: "device evidence not checked until downloaded"})
+	client, _ := evidenceServer(t, data, nil)
+	report := collectArchiveEvidence(context.Background(), client, expected)
+	if !report.Passed || !report.IntegrityVerified || report.DeviceEvidenceNotChecked != 2 || report.VerifiedArtifacts != 2 || report.IntegrityStatus != "verified_partial" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+// Only the controller's device evidence file names may be not_checked: a
+// HAR, a misnamed file or a malformed device name is not accepted.
+func TestArchiveEvidenceRejectsUncheckedNonDeviceFiles(t *testing.T) {
+	recording := strings.Repeat("c", 32)
+	for name, want := range map[string]bool{
+		"device_video_" + recording + "_00001.mp4":                  true,
+		"device_screenshot_" + recording + "_00042.png":             true,
+		"device_log_" + recording + "_00002.txt":                    true,
+		"device_log_" + recording + "_00001.log":                    false,
+		"device_log_" + recording + "_00000.txt":                    false,
+		"browser_har_00001.har":                                     false,
+		"network.har":                                               false,
+		"device_video_" + recording + "_00001.png":                  false,
+		"device_video_" + recording + "_00000.mp4":                  false,
+		"device_video_" + strings.ToUpper(recording) + "_00001.mp4": false,
+		"device_video_x_00001.mp4":                                  false,
+	} {
+		if got := archiveEvidenceDeviceName(name); got != want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	expected, data := archiveEvidenceFixture()
+	r := data["integrity"].(*archivecontract.RunArchiveIntegrityReport)
+	r.Status, r.Verified, r.Total, r.Unverifiable = "verified_partial", false, 3, 1
+	r.Artifacts = append(r.Artifacts, archivecontract.RunArchiveIntegrityArtifact{Name: "browser_har_00001.har", Status: "not_checked", ExpectedSHA256: strings.Repeat("c", 64), SizeBytes: 10, Detail: "device evidence not checked until downloaded"})
+	client, _ := evidenceServer(t, data, nil)
+	if report := collectArchiveEvidence(context.Background(), client, expected); report.Passed || report.IntegrityVerified {
+		t.Fatalf("a not_checked HAR passed: %+v", report)
+	}
+}
+
+// A report as large as the server's artifact limit (its own files, the
+// native HARs, the device files and the sessions sidecar) verifies; one
+// past it does not.
+func TestArchiveEvidenceAcceptsTheServersArtifactLimit(t *testing.T) {
+	build := func(total int) (archiveEvidenceExpectation, map[string]any) {
+		expected, data := archiveEvidenceFixture()
+		r := data["integrity"].(*archivecontract.RunArchiveIntegrityReport)
+		hash := strings.Repeat("a", 64)
+		r.Artifacts = r.Artifacts[:1]
+		devices := 0
+		for i := 1; len(r.Artifacts) < total; i++ {
+			if devices < 4096 {
+				devices++
+				r.Artifacts = append(r.Artifacts, archivecontract.RunArchiveIntegrityArtifact{Name: fmt.Sprintf("device_video_%s_%05d.mp4", strings.Repeat("c", 32), devices), Status: "not_checked", ExpectedSHA256: hash, SizeBytes: 10})
+				continue
+			}
+			r.Artifacts = append(r.Artifacts, archivecontract.RunArchiveIntegrityArtifact{Name: fmt.Sprintf("file_%05d.jsonl", i), Status: "match", ExpectedSHA256: hash, ActualSHA256: hash, SizeBytes: 1})
+		}
+		r.Status, r.Verified, r.Total, r.Unverifiable, r.Matched, r.Summary = "verified_partial", false, total, devices, total-devices, ""
+		return expected, data
+	}
+	expected, data := build(archivecontract.MaxRunArchiveArtifacts)
+	client, _ := evidenceServer(t, data, nil)
+	if report := collectArchiveEvidence(context.Background(), client, expected); !report.Passed || !report.IntegrityVerified {
+		t.Fatalf("a report at the server's limit failed: %+v", report)
+	}
+	expected, data = build(archivecontract.MaxRunArchiveArtifacts + 1)
+	client, _ = evidenceServer(t, data, nil)
+	if report := collectArchiveEvidence(context.Background(), client, expected); report.Passed || report.IntegrityVerified {
+		t.Fatal("a report past the server's limit passed")
 	}
 }

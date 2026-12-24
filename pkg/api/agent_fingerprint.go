@@ -8,16 +8,18 @@ import (
 
 // agentKindCodes are the short kind codes finding ids carry.
 var agentKindCodes = map[string]string{
-	agentKindSLABreach:     "sla",
-	agentKindRegression:    "reg",
-	agentKindErrorGroup:    "err",
-	agentKindEvidenceGap:   "gap",
-	agentKindValidity:      "val",
-	agentKindThroughputGap: "tput",
-	agentKindEnvironment:   "env",
-	agentKindAnomaly:       "anom",
-	agentKindRCAHypothesis: "rca",
-	agentKindAutoStop:      "stop",
+	agentKindSLABreach:        "sla",
+	agentKindRegression:       "reg",
+	agentKindErrorGroup:       "err",
+	agentKindEvidenceGap:      "gap",
+	agentKindValidity:         "val",
+	agentKindThroughputGap:    "tput",
+	agentKindEnvironment:      "env",
+	agentKindAnomaly:          "anom",
+	agentKindRCAHypothesis:    "rca",
+	agentKindAutoStop:         "stop",
+	agentKindDeviceTiming:     "devt",
+	agentKindDeviceConditions: "devc",
 }
 
 // agentFindingID fingerprints a finding by what it is about, never by its

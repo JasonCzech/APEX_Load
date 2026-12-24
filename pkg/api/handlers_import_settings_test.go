@@ -893,39 +893,56 @@ func TestImportSettingsServedCategoriesForJavaHTTPAndObservability(t *testing.T)
 // covered the day it is added.
 func TestImportSettingsApplyEveryNativeFamilyFieldUnderItsServedCategory(t *testing.T) {
 	samples := map[string]string{
-		"config.websocket.callback_interval_ms": "250",
-		"config.websocket.read_timeout_ms":      "45000",
-		"config.websocket.write_timeout_ms":     "4000",
-		"config.websocket.max_message_size":     "2097152",
-		"config.websocket.subprotocol":          `"graphql-transport-ws"`,
-		"config.websocket.origin":               `"https://app.example.test"`,
-		"config.websocket.compression":          "true",
-		"config.websocket.reconnect":            "false",
-		"config.database.driver":                `"postgres"`,
-		"config.database.dsn":                   `"{{secret.ORDERS_DSN}}"`, // a typed DSN is refused like any credential
-		"config.database.dsn_secret":            `"ORDERS_DSN"`,
-		"config.database.max_open_conns":        "8",
-		"config.database.max_idle_conns":        "4",
-		"config.database.conn_max_lifetime_ms":  "60000",
-		"config.database.query_timeout_ms":      "20000",
-		"config.database.max_rows":              "500",
-		"config.database.read_only":             "true",
-		"config.database.rollback_on_teardown":  "true",
-		"config.network.subprotocol":            `"smtp"`,
-		"config.network.host":                   `"mail.example.test"`,
-		"config.network.port":                   "2525",
-		"config.network.address":                `"127.0.0.1:2525"`,
-		"config.network.timeout_ms":             "3000",
-		"config.network.tls":                    "true",
-		"config.network.username":               `"bind"`,
-		"config.network.password":               `"{{secret.SMTP_PASSWORD}}"`,
-		"config.network.from":                   `"load@example.test"`,
-		"config.network.to":                     `["ops@example.test"]`,
-		"config.network.base_dn":                `"dc=example,dc=test"`,
-		"config.appium.server_url":              `"http://127.0.0.1:4723"`,
-		"config.appium.capabilities":            `{"platformName":"iOS"}`,
-		"config.appium.session_timeout_ms":      "120000",
-		"config.appium.element_timeout_ms":      "20000",
+		"config.websocket.callback_interval_ms":        "250",
+		"config.websocket.read_timeout_ms":             "45000",
+		"config.websocket.write_timeout_ms":            "4000",
+		"config.websocket.max_message_size":            "2097152",
+		"config.websocket.subprotocol":                 `"graphql-transport-ws"`,
+		"config.websocket.origin":                      `"https://app.example.test"`,
+		"config.websocket.compression":                 "true",
+		"config.websocket.reconnect":                   "false",
+		"config.database.driver":                       `"postgres"`,
+		"config.database.dsn":                          `"{{secret.ORDERS_DSN}}"`, // a typed DSN is refused like any credential
+		"config.database.dsn_secret":                   `"ORDERS_DSN"`,
+		"config.database.max_open_conns":               "8",
+		"config.database.max_idle_conns":               "4",
+		"config.database.conn_max_lifetime_ms":         "60000",
+		"config.database.query_timeout_ms":             "20000",
+		"config.database.max_rows":                     "500",
+		"config.database.read_only":                    "true",
+		"config.database.rollback_on_teardown":         "true",
+		"config.network.subprotocol":                   `"smtp"`,
+		"config.network.host":                          `"mail.example.test"`,
+		"config.network.port":                          "2525",
+		"config.network.address":                       `"127.0.0.1:2525"`,
+		"config.network.timeout_ms":                    "3000",
+		"config.network.tls":                           "true",
+		"config.network.username":                      `"bind"`,
+		"config.network.password":                      `"{{secret.SMTP_PASSWORD}}"`,
+		"config.network.from":                          `"load@example.test"`,
+		"config.network.to":                            `["ops@example.test"]`,
+		"config.network.base_dn":                       `"dc=example,dc=test"`,
+		"config.appium.server_url":                     `"http://127.0.0.1:4723"`,
+		"config.appium.capabilities":                   `{"platformName":"iOS"}`,
+		"config.appium.session_timeout_ms":             "120000",
+		"config.appium.element_timeout_ms":             "20000",
+		"config.appium.provider.name":                  `"local"`,
+		"config.appium.provider.options":               `{"device":"Samsung Galaxy S24","os_version":"14.0","project":"Shop","build":"412","name":"Checkout","device_logs":true,"idle_timeout_seconds":300}`,
+		"config.appium.devices":                        `[{"name":"Pixel 8","platform_version":"16"},{"udid":"emulator-5556"}]`,
+		"config.appium.app.ref":                        `"/builds/shop.apk"`,
+		"config.appium.app.id":                         `"com.example.shop"`,
+		"config.appium.app.version":                    `"4.2.0"`,
+		"config.appium.app.build":                      `"120"`,
+		"config.appium.timing.settle":                  `"stable"`,
+		"config.appium.timing.stable_ms":               "800",
+		"config.appium.timing.probe":                   `"screenshot"`,
+		"config.appium.timing.hub_correction":          "false",
+		"config.appium.metrics.enabled":                "true",
+		"config.appium.metrics.interval_ms":            "2000",
+		"config.appium.evidence.relaunch_after_crash":  "false",
+		"config.appium.evidence.video":                 "true",
+		"config.appium.evidence.video_segment_seconds": "60",
+		"config.appium.evidence.device_log":            "true",
 	}
 	readPath := func(t *testing.T, script *dsl.Script, path string) any {
 		t.Helper()
@@ -969,6 +986,11 @@ func TestImportSettingsApplyEveryNativeFamilyFieldUnderItsServedCategory(t *test
 			for _, category := range categories {
 				script := settingsTestScript()
 				script.Protocol = protocol
+				if field.Path == "config.appium.provider.options" {
+					// Only a device cloud takes options.
+					script.Config.Appium.Provider.Name = "browserstack"
+					script.Config.Appium.ServerURL = "https://{{secret.U}}:{{secret.K}}@hub-cloud.browserstack.com/wd/hub"
+				}
 				updated, errs := applyImportSettings(script, category, []ImportSettingsChange{settingChange(field.Path, sample)})
 				if len(errs) != 0 || updated == nil {
 					t.Errorf("%s under %q: errs=%v", field.Path, category, errs)
