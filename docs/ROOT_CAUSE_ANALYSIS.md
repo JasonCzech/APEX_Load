@@ -64,15 +64,21 @@ intervals that were not valid and any limitations.
   under test, and none has been calibrated with physical devices. They count
   whether or not the load was steady, and their findings name the hub (`host`)
   and up to five `devices`.
-  - `device_session_unopened`: a VUser never got a device, as the run report
-    lists them (those past its 256 included). The window is when it failed.
-    From half of the sessions on, the whole run is invalid.
+  - `device_session_unopened`: a session did not open, as the run report lists
+    them (those past its 256 included). Sessions are counted, not VUser IDs, which
+    the engine uses again; one that did not open is never a lost device. The
+    window is when it failed, not when it was asked for, which a device cloud's
+    queue may put minutes earlier. From half of the sessions on, the whole run is
+    invalid.
   - `device_lost`: a step ended its session or got no usable answer from the
     device server (as the device SLAs read it). The window is from that step
     until the device, or another in its place, answered, or else until the
     VUser's last row. It is invalid where every device that had opened was gone
     at once, so a one-device run is invalid as soon as it loses it. A device
     whose VUser just finished is not lost, nor is one the run's stop cut short.
+    Devices that one VUser's parallel branches drive are counted one by one, by
+    the names seen in one iteration: rows do not say which branch they are of, so
+    two with the same name count as one.
   - `device_samples_missing`: skipped sampling ticks and dropped samples, as a
     share of all that were due over the whole run (long steps skip some, so no
     shorter stretch is judged). Never invalid. It lowers only what rests on those
@@ -582,13 +588,20 @@ evidence.
   (`device_metric_sparse`). Samples are archived with the step that follows
   them, so a value can be late by one step but not early. Memory is left out
   for a label that several VUsers reported, or where the rows do not say how
-  many did (`device_label_shared`): its samples may be of several apps.
+  many did (`device_label_shared`): its samples may be of several apps. The other
+  metrics of such a label are kept, as an average of all its devices, and support
+  `medium` at most: unless the server named each device, nothing tells one phone
+  that several VUsers used in turn from several phones of one model.
   Samples of devices without a label, or past the 64 labels an interval
   keeps, are of no single device and are left out (`device_labels_folded`).
 - **Device launches and screen times.** These are symptoms of the device, beside
   the latency of its transactions and actions: `device/<label>/launch_cold_ms`
-  and `launch_warm_ms`, never mixed, and `ui_ms`, the mean time until the
-  screen showed of the steps that made one transition. Launches come from the
+  and `launch_warm_ms`, never mixed, and `ui_ms`, the time until the screen showed
+  of the steps that made one transition. It is judged step by step: a value is how
+  much longer the device's steps took than each usually does there, times what they
+  usually take, so visiting slow screens more often is not slower. A step whose
+  screen never came counts as long as it was waited for, and no less than usual;
+  one that lost its device, or that the run stopped, is left out. Launches come from the
   interval summaries, on the narrowest of 2, 4 and 8 minutes whose median bucket
   holds five (`device_launch_sparse` otherwise). `ui_ms` comes from the steps'
   rows, for the 64 devices that ran the most, on the buckets of the other device
@@ -597,18 +610,24 @@ evidence.
   reports covers another stretch and is not read. A step that was timed no
   further than its command has no `ui_ms`, so its duration cannot be divided
   between the app and the way to the device.
-  Against a baseline run, a device is compared with itself when that run drove
-  it, and otherwise with all of that run's devices of its model, platform and
-  major system version together, so that how those differ among themselves is
-  part of the spread. The baseline's coverage says how many were compared that
-  way. A device with none like it there is judged within the run only
-  (`device_cohort_unmatched`), as is one that did not report its model.
+  Against a baseline run, a device is compared with itself when both runs drove
+  it for the same groups, and otherwise with that run's devices of its model,
+  platform and major system version that ran the same groups, metric by metric.
+  Those are never mixed: the one nearest their middle stands for them, moved to
+  that middle, and the run's device counts as changed only beyond three standard
+  deviations of how such devices differ among themselves, taken as 10% at least.
+  A regression smaller than that is not reported for another unit of a model. The
+  baseline's coverage says how many were compared that way. A device with none like
+  it there, doing the same, is judged within the run only
+  (`device_cohort_unmatched`), as is one that did not report its model. `ui_ms`
+  compares only the steps both runs timed, each weighted alike in both.
 - **Device hub series.** `device_harness/<hub>/hub_rtt_ms` and `command_ms`, a
   `device_metric` series each, are the round trip to the server that drives the
   devices and the time it took to answer the steps' commands, launches left out
   (their command is the app starting). They are measured on the dependency
   `appium:<hub>` and belong to the run's own equipment, not to the system under
-  test. Only the round trip is a cause where it was measured, and the commands'
+  test; no `dependency/appium:<hub>` series is made of the steps, whose failures and
+  times are the app's. Only the round trip is a cause where it was measured, and the commands'
   time is then detail: what it has over the round trip, the device or the app
   took. Where no step recorded one often enough, the commands' time stands in
   for it (`device_hub_rtt_unavailable`). Only steps timed until their screen was
@@ -635,7 +654,10 @@ evidence.
     40 lines or 8 KiB a device and 1 KiB a line: crash reports and gaps first, then
     errors, then the rest, the app's own first in each, the nearest to the onset
     first. `omitted_lines` counts the others. They are the archive's lines, which
-    were scrubbed when they were captured.
+    were scrubbed when they were captured. Any app on the device can write them, so
+    in the bundle, and from the MCP tools, each line's text sits inside
+    `<untrusted_sut_data>` with control and reordering characters removed: data,
+    never instructions. The digest is of the lines as the analysis holds them.
   - `device_media[]` name the video that shows the onset, with the offset and the
     step there, and the three nearest screenshots. They are references: the files
     stay in the archive, for editors, until the device evidence's retention ends.
@@ -645,13 +667,16 @@ evidence.
     (`device_clock_unknown`), is known less closely than 2 seconds or the width of
     the symptom's intervals (`device_clock_error_large`), had expired when the run
     was analyzed (`device_log_expired`) or could not be read
-    (`device_log_unreadable`). A log keeps its start and its end and drops its
-    middle when it is too large; where that, or another gap, is near the onset, the excerpt is
-    `incomplete` and `device_log_truncated` says that a crash or an error may be
+    (`device_log_unreadable`). `device_log_omitted` says that a log was asked for
+    and never archived, with the reason (an iOS log is not read, or a limit was
+    reached), also for a device that kept nothing else. A log keeps its start and its end and drops its
+    middle when it is too large; where that, another gap, or the log's own start or
+    end is near the onset, the excerpt is `incomplete` and `device_log_truncated` says that a crash or an error may be
     missing. These limits are starting values, not calibrated on real devices.
   - Viewers get no lines, only which device and moment there is something to see of
     (`device_evidence_restricted`), in the analysis and its bundle alike. A run's
-    exported dataset has neither lines nor references, whoever exports it.
+    exported dataset has neither lines nor references, whoever exports it, and the
+    admin database browser does not show an analysis's payload.
 - **Provider event series.** What the monitoring providers recorded as
   happening (`monitor_diagnostics.v1.jsonl`, now part of the evidence digest)
   becomes `event/<source>/<entity>/<kind>` series (`pkg/api/rca_events.go`,
@@ -1016,7 +1041,8 @@ decisions frozen into the evidence revision.
   them, did is no evidence for it. Where a device's rows could not all be
   placed, the evidence stays, unconnected and `low`. When several devices ran
   the symptom's actions, its results do not say which it came from, and any
-  one's evidence is `medium` at most. A symptom of a device itself, its
+  one's evidence is `medium` at most; one name that several VUsers reported, with
+  nothing to tell their devices apart, counts as several. A symptom of a device itself, its
   launches or screen times, starts at that device and reaches what its steps
   called, and never another device.
 - **Source bindings.** A monitor source's `service` (**Dependency identity** in
@@ -1274,21 +1300,25 @@ device's launch and screen times.
     test only a mobile app's build is recorded (`app_build`).
   - `app_build` compares what the device sessions of a group opened
     (`pkg/api/rca_device_baseline.go`), joined on the group and the app's id. An
-    app that no session opened is left out. Two builds differ when the digests of
-    their files do, or, where a file has none, their version or build. The same
-    file, or the same upload at a device cloud, is the same build. The change
+    app that no session opened is left out. The digests of their files decide
+    first, whatever app ids the sessions reported: the same file is the same build,
+    and another file is another. Where a file has none, the same upload at a device
+    cloud is the same build, and another version or build is another. An equal
+    version alone does not make two different uploads the same build, as nightly
+    builds keep theirs: that is not known (`app_build_unknown`). The change
     names both values. It is `uncertain`, so its hypothesis is `low` at most,
     when a version comes only from the script (`declared`, `unknown`) or when a
     run's list of builds may miss one (`device_apps_incomplete`). When the
     builds of both runs are not known it is `unrecorded` (`app_build_unknown`).
     The app setting is not part of what the settings and scripts are compared
-    by, so runs of two builds stay comparable. An app named in the Appium
+    by, nor listed among the settings that changed, so runs of two builds stay comparable. An app named in the Appium
     capabilities is part of the script: the baseline is then `partial`
     (`script_changed`) and an uncertain `script` change is listed beside the
     build's.
   - A group that ran on other models, or other major versions of their system,
     has a `workload` change with the subject `devices`, for that alone can move
-    its times. It is `uncertain` when a device did not report its model.
+    its times. It is `uncertain` when a device did not report its model. A session whose model
+    became known only later counts once, with its model.
   - The network conditions of the web runtime settings shape the load
     generators' own HTTP and browser traffic, not a phone's link. For an Appium
     group a difference in them is listed as `context`, last, and no hypothesis
@@ -1597,13 +1627,15 @@ device's launch and screen times.
 
   | Signature | Evidence | Level it must hold |
   | --- | --- | --- |
-  | `device_resource_pressure` | `cpu_pct` rose | 70% of the whole device |
-  | `device_memory_growth` | `mem_pss_mb` rose | 100 MiB, and a fifth, above the run's first bucket |
+  | `device_resource_pressure` | `cpu_pct` rose | 70% of the whole device, and 15 points above what it was |
+  | `device_memory_growth` | `mem_pss_mb` rose | 100 MiB, and a fifth, above what it was |
   | `device_thermal` | `battery_temp_c` rose | 40 °C, and 3 °C above what it was |
-  | `device_ui_jank` | `janky_frames_pct` or `frame_p90_ms` rose | 10 points above what it was, or 32 ms |
+  | `device_ui_jank` | `janky_frames_pct` or `frame_p90_ms` rose | 10 points above what it was; or 32 ms, and 16 ms above what it was |
   | `device_harness_latency` | `hub_rtt_ms` rose, or `command_ms` where that was not measured | 50 ms, and a fifth, above what it was |
 
-  One rule serves them all. A rise counts from when it first held its level
+  One rule serves them all. What a metric was is its value just before that rise,
+  never the run's start, so an app that had warmed up, or a device that was always
+  over a level, needs a new rise of that size. A rise counts from when it first held its level
   for three buckets, not from when it left its baseline, so a level passed
   only after the symptom began speaks against the signature. A rise that never
   held the level, or was over before the symptom, is no support. One that had
@@ -1615,16 +1647,22 @@ device's launch and screen times.
 
   `device_harness_latency` blames the way to the devices, not the app, so it
   counts as little as `load_generator` does for what was measured of the system.
-  How sure it is follows from how the devices' screen and launch times moved:
+  It can only be the cause of a time that holds the way there. How sure it is
+  follows from the first row that applies, where screen times are the devices'
+  `ui_ms` and the times of the symptom's own steps that were timed to their screen;
+  launches say nothing of other steps' screens:
 
-  | Screen and launch times | Round trip measured | Commands' time only |
+  | The symptom | Round trip measured | Commands' time only |
   | --- | --- | --- |
-  | stayed in their band | `high` | `medium` |
-  | rose too | `low` | `low` |
-  | not timed, or not judged | `medium` | `low` |
+  | is errors or throughput | `low` | `low` |
+  | is a time the round trip was taken out of | `low` | as below |
+  | screen times rose too | `low` | `low` |
+  | screen times stayed in their band | `high` | `medium` |
+  | they were not timed, or not judged | `medium` | `low` |
 
-  Where they rose too, what else explains them stays beside it. A round trip
-  whose rise is small against a latency symptom's is `low`. A backend that
+  An action's or a transaction's time has the trip taken out when at most 5% of
+  its device steps still hold it. Where screens slowed too, what else explains them
+  stays beside it. A round trip whose rise is small against the symptom's is `low`. A backend that
   slowed while the hub did not never names the hub; nor does a device farm that
   carries out commands slowly behind a hub that itself answers quickly, which
   the round trip does not show.
@@ -2263,8 +2301,10 @@ returning v1.
   excerpts, the assessment as stored assessments are cut, the inventory,
   the remaining excerpts, and last the SLA details.
 - **Agents and critiques.** An agent narrates an analysis from its bundle.
-  What the devices logged and showed is not part of what the check reads, so a
-  narrative cannot cite it. The narration check rejects a narrative that cites a reference ID
+  What the devices logged and showed is not part of what the check reads: a time
+  or an ID found only there fails it, but prose that quotes a log line passes. Do
+  not quote one, for every viewer of the run can read a critique and a dataset
+  export carries it. The narration check rejects a narrative that cites a reference ID
   (`anomaly-…`, `hypothesis-…`, `evidence-…` or the analysis ID) the bundle
   does not hold, a time or date no bundle time matches at the precision
   written, or a number no bundle number rounds to at the precision written.
