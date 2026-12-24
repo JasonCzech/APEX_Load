@@ -50,6 +50,37 @@ const (
 	maxNamedBindings = 5
 )
 
+// ExportedLabel starts the labels a target reported that Prometheus' own
+// labels of the same name displaced: those are what was measured, and the
+// plain ones are the exporter's.
+const ExportedLabel = "exported_"
+
+// ScopeDimensions are the labels that say which cluster or environment a name
+// is of. Two values of one kind are two things of one name.
+var ScopeDimensions = map[string]string{
+	"cluster": "cluster", "cluster_name": "cluster", "k8s_cluster": "cluster", "k8s.cluster.name": "cluster", "k8s_cluster_name": "cluster", "kubernetes_cluster": "cluster", "orchestrator.cluster.name": "cluster",
+	"environment": "environment", "env": "environment", "deployment.environment": "environment", "deployment_environment": "environment",
+	"deployment.environment.name": "environment", "deployment_environment_name": "environment", "service.environment": "environment",
+}
+
+// NameScopes are the cluster and the environment a series' labels put the names
+// beside them in, those that are given.
+func NameScopes(dimensions map[string]string) map[string]string {
+	scopes := map[string]string{}
+	for key, value := range dimensions {
+		kind := ScopeDimensions[strings.TrimPrefix(strings.ToLower(key), ExportedLabel)]
+		if value = strings.TrimSpace(value); kind == "" || value == "" {
+			continue
+		}
+		// Two labels of one kind: the lesser name, so the order they are read in
+		// does not matter.
+		if scopes[kind] == "" || value < scopes[kind] {
+			scopes[kind] = value
+		}
+	}
+	return scopes
+}
+
 // GraphPlacement is where one pod belongs, as the labels of one point said:
 // the workload it is part of and the node it runs on, "" when not labelled.
 // All are the values their nodes are named by.

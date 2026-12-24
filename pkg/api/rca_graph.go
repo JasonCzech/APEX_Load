@@ -398,16 +398,7 @@ func (c *graphObservationCollector) observe(point analysis.MetricPoint) {
 // scope notes which cluster and environment a point's labels put its places
 // in. A loopback host is another one for each source.
 func (c *graphObservationCollector) scope(point analysis.MetricPoint, places pointPlaces) {
-	scopes := map[string]string{}
-	for key, value := range point.Dimensions {
-		if kind := scopeDimensions[strings.TrimPrefix(strings.ToLower(key), exportedLabel)]; kind != "" && strings.TrimSpace(value) != "" {
-			// Two labels of one kind: the lesser name, so the order they are
-			// read in does not matter.
-			if value = strings.TrimSpace(value); scopes[kind] == "" || value < scopes[kind] {
-				scopes[kind] = value
-			}
-		}
-	}
+	scopes := rca.NameScopes(point.Dimensions)
 	note := func(kind, value string, scopes map[string]string) {
 		id := rca.InfrastructureNodeID(kind, value)
 		if c.shared[id] || len(scopes) == 0 {

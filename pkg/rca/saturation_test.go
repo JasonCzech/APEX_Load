@@ -345,6 +345,76 @@ func TestAPodNamedWithoutItsNamespaceIsNoOtherPod(t *testing.T) {
 	}
 }
 
+// The pod alone, named with its namespace by one query and without by the other,
+// is the one thing both measured, whichever exporters did. A name without a
+// namespace shows nothing where pods of several namespaces or clusters have it.
+func TestAPodNamedWithoutItsNamespaceIsThatPod(t *testing.T) {
+	const qualified, bare = "shop/db-0", "db-0"
+	east, west := map[string]string{"cluster": "east"}, map[string]string{"exported_k8s_cluster": "west"}
+	service := InfrastructureNodeID(InfraService, "db")
+	for name, c := range map[string]struct {
+		statements, waits   string
+		of, waitsOf         map[string]string
+		common              []string
+		source              string
+		shared, alsoRunning []string
+		own                 bool
+	}{
+		"waits without":             {statements: qualified, waits: bare, own: true},
+		"statements without":        {statements: bare, waits: qualified, own: true},
+		"two exporters, a service":  {statements: qualified, waits: bare, of: map[string]string{"instance": "a:1"}, waitsOf: map[string]string{"instance": "b:2"}, common: []string{service}, own: true},
+		"two sources":               {statements: qualified, waits: bare, source: "other", own: true},
+		"another pod of the name":   {statements: qualified, waits: bare, alsoRunning: []string{"test/db-0"}},
+		"another pod":               {statements: qualified, waits: bare, alsoRunning: []string{"test/db-1", bare, qualified}, own: true},
+		"a pod of another name":     {statements: qualified, waits: "db-1"},
+		"another namespace's":       {statements: qualified, waits: "test/db-0"},
+		"another cluster's":         {statements: qualified, waits: bare, of: east, waitsOf: west},
+		"the same cluster's":        {statements: qualified, waits: bare, of: east, waitsOf: map[string]string{"k8s_cluster": "east"}, own: true},
+		"a shared name, one source": {statements: qualified, waits: bare, shared: []string{bare}, own: true},
+		"a shared name, two":        {statements: qualified, waits: bare, shared: []string{bare}, source: "other"},
+		"a shared pod, two sources": {statements: qualified, waits: bare, shared: []string{qualified}, source: "other"},
+	} {
+		preset := func(kind, unit string, from, to float64, pod, source string, labels map[string]string) Series {
+			s := presetSeries(kind, unit, "db", 0, from, to, 45)
+			s.Nodes = append([]string{InfrastructureNodeID(InfraPod, pod)}, c.common...)
+			s.Measured = &Measured{Source: source, Dimensions: labels}
+			return s
+		}
+		graph, _ := BuildGraph(GraphInput{Observations: []GraphObservation{{SourceID: "prom", Provider: "prometheus",
+			Infrastructure: map[string][]string{InfraPod: append([]string{c.statements, c.waits}, c.alsoRunning...)}}},
+			SharedNames: podNodes(c.shared)}, nil)
+		statements := preset(signatures.KindDBQueryTime, "ms", 4, 50, c.statements, "prom", c.of)
+		waits := preset(signatures.KindDBWait, "seconds/s", 0, 0, c.waits, cmp.Or(c.source, "prom"), c.waitsOf)
+		if sameThing(statements, waits, graph) != c.own || sameThing(waits, statements, graph) != c.own {
+			t.Errorf("%s: not %v", name, c.own)
+		}
+	}
+	// A workload is no pod of its name.
+	if mayBeOnePod(InfrastructureNodeID(InfraWorkload, "shop/db"), InfrastructureNodeID(InfraPod, "db")) {
+		t.Error("a workload is a pod")
+	}
+	for to, want := range map[float64]string{0: "", 0.9: "waits rose too"} {
+		statements, waits := presetSeries(signatures.KindDBQueryTime, "ms", "db", 0, 4, 50, 45), presetSeries(signatures.KindDBWait, "seconds/s", "db", 0, 0, to, 45)
+		statements.Nodes, waits.Nodes = podNodes([]string{qualified}), podNodes([]string{bare})
+		h, v := judgePresets(t, "slow_query", statements, waits)
+		confidence := ConfidenceHigh
+		if want != "" {
+			confidence = ConfidenceMedium
+		}
+		if reasons := strings.Join(v.Reasons, "; "); confidenceOf(h) != confidence || !strings.Contains(reasons, want) || want == "" && reasons != "" {
+			t.Errorf("waits to %v: %q %q", to, confidenceOf(h), reasons)
+		}
+	}
+}
+
+func podNodes(names []string) []string {
+	var out []string
+	for _, name := range names {
+		out = append(out, InfrastructureNodeID(InfraPod, name))
+	}
+	return out
+}
+
 // A pod is one thing whoever measured it, though each exporter is another.
 func TestAPodsCPUIsItsOwnFromAnotherExporter(t *testing.T) {
 	pod := func(kind string, from, to float64, at int, instance string) Series {

@@ -30,10 +30,8 @@ var infrastructureDimensions = map[string]string{
 	"service.name": rca.InfraService, "service_name": rca.InfraService, "servicename": rca.InfraService, "process.servicename": rca.InfraService,
 }
 
-// exportedLabel starts the labels a target reported that Prometheus' own
-// labels of the same name displaced: those are what was measured, and the
-// plain ones are the exporter's.
-const exportedLabel = "exported_"
+// exportedLabel starts the labels a target reported; see rca.ExportedLabel.
+const exportedLabel = rca.ExportedLabel
 
 // pointPlaces is what a point's labels say it measures, as the values the
 // graph names nodes by.
@@ -44,14 +42,6 @@ type pointPlaces struct {
 	services        []string
 	hosts, queues   []string
 	measuresTheNode bool
-}
-
-// scopeDimensions are the labels that say which cluster or environment a name
-// is of. Two values of one kind are two things of one name.
-var scopeDimensions = map[string]string{
-	"cluster": "cluster", "cluster_name": "cluster", "k8s_cluster": "cluster", "k8s.cluster.name": "cluster", "k8s_cluster_name": "cluster", "kubernetes_cluster": "cluster", "orchestrator.cluster.name": "cluster",
-	"environment": "environment", "env": "environment", "deployment.environment": "environment", "deployment_environment": "environment",
-	"deployment.environment.name": "environment", "deployment_environment_name": "environment", "service.environment": "environment",
 }
 
 // partDimensions tell apart parts of one measured thing, not things: a source

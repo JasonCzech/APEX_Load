@@ -102,6 +102,10 @@ func onlyCounted(waits []Series, graph Graph) bool {
 // only when no label both series have differs. A name that several things have
 // (localhost, a pod of two clusters) shows it only within one source besides.
 // Two pods are two things whatever they share: the replicas of a workload are.
+// One pod may be named with its namespace by one series and without by the
+// other (mayBeOnePod): that is a node both name too, unless pods of that name
+// were measured in several namespaces, or the two in different clusters, which
+// shared names do not show for two nodes.
 func sameThing(a, b Series, graph Graph) bool {
 	named := func(s Series) []string {
 		var out []string
@@ -120,12 +124,15 @@ func sameThing(a, b Series, graph Graph) bool {
 	if podsDiffer(of, other) {
 		return false
 	}
+	stands := func(n string) bool { return graph.walk != nil && graph.walk.shared[n] }
 	return slices.ContainsFunc(of, func(n string) bool {
-		if !slices.Contains(other, n) {
-			return false
-		}
-		shared := graph.walk != nil && graph.walk.shared[n]
-		return (!shared || oneSource) && (!shared && !severalThings(n) || !labelsDiffer(a, b))
+		return slices.ContainsFunc(other, func(m string) bool {
+			if n != m && (!mayBeOnePod(n, m) || severalNamespaces(n, m, graph) || scopesDiffer(a, b)) {
+				return false
+			}
+			shared := stands(n) || stands(m)
+			return (!shared || oneSource) && (!shared && !severalThings(n) || !labelsDiffer(a, b))
+		})
 	})
 }
 
@@ -175,14 +182,8 @@ func podsDiffer(a, b []string) bool {
 	pods := func(nodes []string) map[string][]string {
 		out := map[string][]string{}
 		for _, n := range nodes {
-			form := InfraPod
-			if entity, ok := strings.CutPrefix(n, entityNodePrefix); ok {
-				_, id, _ := strings.Cut(entity, ":")
-				if pod, _ := placeEntity(id); !pod {
-					continue
-				}
-				form = n[:strings.LastIndex(n, "-")]
-			} else if kind, _, ok := infrastructureNode(n); !ok || kind != InfraPod {
+			form := podForm(n)
+			if form == "" {
 				continue
 			}
 			out[form] = append(out[form], n)
@@ -205,14 +206,75 @@ func podsDiffer(a, b []string) bool {
 	return differ
 }
 
-// mayBeOnePod reports whether two pod nodes of one form may be one pod: they are
-// one node or, where only one of them has a namespace, have one name.
+// podForm is how a node names a pod: by labels, or as one type of a provider's
+// entity; "" for a node that is no pod.
+func podForm(id string) string {
+	if entity, ok := strings.CutPrefix(id, entityNodePrefix); ok {
+		_, entity, _ = strings.Cut(entity, ":")
+		if pod, _ := placeEntity(entity); pod {
+			return id[:strings.LastIndex(id, "-")]
+		}
+		return ""
+	}
+	if kind, _, ok := infrastructureNode(id); ok && kind == InfraPod {
+		return InfraPod
+	}
+	return ""
+}
+
+// mayBeOnePod reports whether two nodes may be one pod: they are one node or,
+// where only one of them has a namespace, have one name.
 func mayBeOnePod(a, b string) bool {
-	_, of, _ := infrastructureNode(a)
-	_, other, _ := infrastructureNode(b)
-	_, name, qualified := strings.Cut(of, "/")
-	_, otherName, otherQualified := strings.Cut(other, "/")
-	return a == b || qualified && !otherQualified && name == other || otherQualified && !qualified && otherName == of
+	form := podForm(a)
+	if form == "" || form != podForm(b) {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	name, qualified := podName(a)
+	otherName, otherQualified := podName(b)
+	return form == InfraPod && qualified != otherQualified && name == otherName
+}
+
+// podName reads the name of a pod labels name, and whether its namespace is
+// given too.
+func podName(id string) (name string, qualified bool) {
+	_, value, _ := infrastructureNode(id)
+	if _, name, qualified = strings.Cut(value, "/"); qualified {
+		return name, true
+	}
+	return value, false
+}
+
+// severalNamespaces reports whether pods of the name two nodes have were
+// measured in several namespaces, so the node without one may be any of them.
+func severalNamespaces(a, b string, graph Graph) bool {
+	name, _ := podName(a)
+	for id := range graph.walkable().kinds {
+		if podForm(id) != InfraPod || id == a || id == b {
+			continue
+		}
+		if other, qualified := podName(id); qualified && other == name {
+			return true
+		}
+	}
+	return false
+}
+
+// scopesDiffer reports whether two series' labels name different clusters or
+// environments.
+func scopesDiffer(a, b Series) bool {
+	if a.Measured == nil || b.Measured == nil {
+		return false
+	}
+	other := NameScopes(b.Measured.Dimensions)
+	for kind, value := range NameScopes(a.Measured.Dimensions) {
+		if other[kind] != "" && other[kind] != value {
+			return true
+		}
+	}
+	return false
 }
 
 // labelsDiffer reports whether a label both series have tells what they

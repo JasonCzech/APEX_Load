@@ -1161,7 +1161,9 @@ errors, or falling throughput, on a transaction or action series.
     pod or a workload, by its labels or as a Dynatrace entity, is one thing
     whatever the other labels say, but two pods are two databases even where
     they share a workload, as a StatefulSet's replicas do. Where only one series
-    has a namespace label, the pods' names alone are compared. A name that several things have
+    has a namespace label, the pods' names alone are compared, and one name is
+    one pod, unless pods of that name were measured in several namespaces or the
+    two series' `cluster` or `environment` labels differ. A name that several things have
     (`localhost`, a pod of two clusters) shows it only within one source
     besides. Otherwise they count as not measured. When they rose too it costs
     0.5.
