@@ -1,8 +1,10 @@
 package rca
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 )
@@ -231,4 +233,88 @@ func sortedValues(counts map[float64]int) []float64 {
 	}
 	medianOf(out) // sorts in place
 	return out
+}
+
+// A slower tail among many healthy transactions is not lost to a weak step
+// within it, nor for a baseline too short to judge its buckets.
+func TestASlowerTailIsNeverChance(t *testing.T) {
+	found := 0
+	for seed := range int64(20) {
+		series, evidence := tailRun(seed, 200, .015, 5)
+		base, before := tailRun(seed+100, 200, 0, 1)
+		run, earlier := []Series{series}, []Series{base}
+		rng := rand.New(rand.NewSource(seed))
+		for k := range 200 {
+			healthy := func() Series {
+				return detectSeries(fmt.Sprintf("transaction/h%03d/p95_ms", k), noisy(rng, 180, 200, 10))
+			}
+			run, earlier = append(run, healthy()), append(earlier, healthy())
+		}
+		for name, baseline := range map[string]*DetectionBaseline{
+			"":                    nil,
+			"a baseline":          {TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(180), Series: earlier},
+			"a baseline of eight": {TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(8), Series: []Series{base}},
+		} {
+			input := DetectionInput{Levels: oneLevel(180), Series: run, percentiles: evidence}
+			if baseline != nil {
+				input.Baseline, input.baselinePercentiles = baseline, before
+			}
+			anomalies, _, _ := detect(t, input)
+			kept := map[string]bool{}
+			for _, a := range anomalies {
+				kept[a.Scope] = kept[a.Scope] || a.Series == series.ID && a.Direction == DirectionIncrease && !a.FDRRejected
+			}
+			if name == "a baseline of eight" {
+				// So few results do not always tell.
+				if kept[ScopeLoad] {
+					found++
+				}
+				kept[ScopeLoad] = !slices.ContainsFunc(anomalies, func(a Anomaly) bool { return a.Scope == ScopeLoad && a.FDRRejected })
+			}
+			if !kept[ScopeTime] || baseline != nil && !kept[ScopeLoad] {
+				t.Errorf("seed %d, %s: kept %v", seed, name, kept)
+			}
+		}
+	}
+	if found < 15 {
+		t.Errorf("found against a baseline of eight in %d of 20", found)
+	}
+}
+
+// Spikes that came at one rate all along are no burst; those that began, or
+// came more often, are.
+func TestSpikesAtTheUsualRateAreNoBurst(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spike  func(i int) bool
+		levels []LoadLevel
+		from   int // the burst's first bucket, 0 for none
+	}{
+		"every 5 buckets":          {func(i int) bool { return i%5 == 3 }, oneLevel(360), 0},
+		"every 7 buckets":          {func(i int) bool { return i%7 == 3 }, oneLevel(360), 0},
+		"every 10 buckets":         {func(i int) bool { return i%10 == 3 }, oneLevel(360), 0},
+		"at a load held twice":     {func(i int) bool { return i%6 == 3 }, append(oneLevel(120), LoadLevel{Start: detectStart.Add(130 * detectBucket), End: detectStart.Add(360 * detectBucket), VUsers: 50}), 0},
+		"from the middle on":       {func(i int) bool { return i >= 200 && i%5 == 3 }, oneLevel(360), 203},
+		"far more often from then": {func(i int) bool { return i%50 == 3 || i >= 200 && i%4 == 0 }, oneLevel(360), 200},
+	} {
+		for _, by := range []float64{150, 600} {
+			for seed := range int64(20) {
+				values := noisy(rand.New(rand.NewSource(seed)), 360, 200, 10)
+				for i := range values {
+					if tc.spike(i) {
+						values[i] += by
+					}
+				}
+				anomalies, _, _ := detect(t, DetectionInput{Levels: tc.levels, Series: []Series{detectSeries(symptomSeries, values)}})
+				began := 0
+				for _, a := range anomalies {
+					if a.Pattern == PatternBursts {
+						began = bucketOf(a.Onset)
+					}
+				}
+				if (began > 0) != (tc.from > 0) || absInt(began-tc.from) > 12 {
+					t.Errorf("%s, by %g, seed %d: a burst from %d", name, by, seed, began)
+				}
+			}
+		}
+	}
 }

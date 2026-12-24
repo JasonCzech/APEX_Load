@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 )
 
 // The chance given to an unchanging series is no smaller than it is, though the
@@ -173,5 +174,71 @@ func TestUnknownParametersSetNothingAside(t *testing.T) {
 	_, chance := splitChance(anomalies)
 	if len(anomalies) == 0 || len(chance) > 0 || detection.Tests != nil || !hasLimitation(limitations, LimitationFDRNotApplied) {
 		t.Fatalf("%d set aside, %+v %+v", len(chance), detection.Tests, limitations)
+	}
+}
+
+// A large change is kept whatever its shape, and wherever the noise before it
+// lay, among many series in which nothing changed.
+func TestLargeChangesOfAnyShapeAreKept(t *testing.T) {
+	const runs = 40
+	type bucketValue = func(rng *rand.Rand, i int) float64
+	during := func(from, n int, value bucketValue) bucketValue {
+		return func(rng *rand.Rand, i int) float64 {
+			if i < from || i >= from+n {
+				return 0
+			}
+			return value(rng, i-from)
+		}
+	}
+	flat := func(by float64) bucketValue { return func(*rand.Rand, int) float64 { return by } }
+	for _, tc := range []struct {
+		name         string
+		change       bucketValue
+		usual, sigma float64
+		healthy, len int
+		bucket       time.Duration
+		least        int
+	}{
+		{name: "a flat step", change: during(150, 30, flat(1800)), usual: 200, sigma: 10, healthy: 20, len: 360, bucket: detectBucket, least: 40},
+		{name: "a hump", change: during(150, 30, func(_ *rand.Rand, i int) float64 { return 1800 * math.Sin(math.Pi*(float64(i)+.5)/30) }), usual: 200, sigma: 10, healthy: 20, len: 360, bucket: detectBucket, least: 40},
+		{name: "a ramp that ends", change: during(150, 30, func(_ *rand.Rand, i int) float64 { return 60 * float64(i+1) }), usual: 200, sigma: 10, healthy: 20, len: 360, bucket: detectBucket, least: 40},
+		{name: "an erratic overload", change: during(150, 6, func(rng *rand.Rand, _ int) float64 { return 200*8*math.Exp(rng.NormFloat64()*.8) - 200 }), usual: 200, sigma: 10, healthy: 20, len: 360, bucket: detectBucket, least: 34},
+		{name: "three polls, alone", change: during(30, 3, flat(60)), usual: 30, sigma: 2, len: 60, bucket: time.Minute, least: 38},
+		{name: "five polls, alone", change: during(30, 5, flat(60)), usual: 30, sigma: 2, len: 60, bucket: time.Minute, least: 38},
+		{name: "eight polls among 50", change: during(30, 8, flat(60)), usual: 30, sigma: 2, healthy: 50, len: 60, bucket: time.Minute, least: 38},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kept := 0
+			for seed := range int64(runs) {
+				rng := rand.New(rand.NewSource(seed))
+				var series []Series
+				for k := range tc.healthy + 1 {
+					values := noisy(rng, tc.len, tc.usual, tc.sigma)
+					if k == 0 {
+						for i := range values {
+							values[i] += tc.change(rng, i)
+						}
+					}
+					s := detectSeries(fmt.Sprintf("monitor/m%03d", k), values)
+					s.Role, s.Kind, s.Unit, s.Bucket = RoleCause, SeriesProvider, "x", tc.bucket
+					for i := range s.Points {
+						s.Points[i].At = detectStart.Add(time.Duration(i) * tc.bucket)
+					}
+					series = append(series, s)
+				}
+				levels := []LoadLevel{{Start: detectStart, End: detectStart.Add(time.Duration(tc.len) * tc.bucket), VUsers: 10}}
+				anomalies, _, _ := detect(t, DetectionInput{Levels: levels, Series: series})
+				for _, a := range anomalies {
+					if a.Series == "monitor/m000" && a.Direction == DirectionIncrease && !a.FDRRejected {
+						kept++
+						break
+					}
+				}
+			}
+			t.Logf("kept in %d of %d", kept, runs)
+			if kept < tc.least {
+				t.Fatalf("kept in %d of %d", kept, runs)
+			}
+		})
 	}
 }

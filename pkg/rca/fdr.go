@@ -45,9 +45,10 @@ type levelTest struct {
 	// patternP is the least chance of a pattern found in it, 0 for none.
 	patternP float64
 	// shared over power is how alike neighbouring buckets are (correlate), over
-	// lined buckets around lines straight lines.
-	shared, power float64
-	lined, lines  int
+	// lined buckets around lines straight lines; noise is what the baseline's
+	// vary by.
+	shared, power, noise float64
+	lined, lines         int
 }
 
 // spreadFreedom is how much a robust spread knows, in degrees of freedom per
@@ -65,21 +66,29 @@ func (r *scoreRun) add(x float64) {
 // strayed is how many standard errors the mean of a run of scores is from the
 // baseline's, on the scale of a normal score. The baseline's own buckets are as
 // uncertain as the run's, and so is its spread: a few that happened to agree
-// make any later one look far off, so the run's own spread counts with it. A
-// spread that a floor replaced is held to both.
+// make any later one look far off. Either the run's own spread counts with it,
+// which is as good as more baseline where the run is flat, or the baseline's
+// stands alone, worth only what so few buckets know: a change that climbs, falls
+// or jumps about does not vary by chance. The larger is taken, and the null table
+// is of that. A spread that a floor replaced is held to both.
 func (r reference) strayed(run scoreRun) float64 {
 	if run.sum <= 0 || r.buckets == 0 {
 		return 0
 	}
 	apart := run.sum / run.n / math.Sqrt(1/run.n+1/float64(r.buckets))
 	of, known := r.spread/r.scale, spreadFreedom*float64(r.buckets)
-	freedom := known + run.n - 1
-	spread := math.Sqrt((known*of*of + math.Max(0, run.squares-run.sum*run.sum/run.n)) / freedom)
-	if spread <= 0 {
-		return apart
+	normal := func(variance, freedom float64) float64 {
+		if variance <= 0 {
+			return apart
+		}
+		return math.Min(apart, math.Sqrt(freedom*math.Log1p(apart*apart/variance/freedom)))
 	}
-	raw := apart / spread
-	return math.Min(apart, math.Sqrt(freedom*math.Log1p(raw*raw/freedom)))
+	freedom := known + run.n - 1
+	pooled := normal((known*of*of+math.Max(0, run.squares-run.sum*run.sum/run.n))/freedom, freedom)
+	if of <= 0 {
+		return pooled
+	}
+	return math.Max(pooled, normal(of*of, known))
 }
 
 // correlation is the lag-1 autocorrelation of a level's noise. Each line taken

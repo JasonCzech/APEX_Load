@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
@@ -247,5 +248,20 @@ func TestAttributionBoundKeepsTheTotal(t *testing.T) {
 	kept := KeepAttributionComponents([]Attribution{a}, 1)
 	if kept[0].ResidualMs != 30 || a.ResidualMs != 10 || len(a.Components) != 2 {
 		t.Fatalf("%+v %+v", kept, a)
+	}
+}
+
+// Time added by calls that no longer ran side by side began as their overlap
+// fell, not as it rose.
+func TestAnOverlapAddsTimeAsItFalls(t *testing.T) {
+	at := func(phase, direction string, minutes int) Anomaly {
+		return Anomaly{Series: PhaseSeriesID("checkout", phase), Direction: direction, Scope: ScopeTime, Onset: detectStart.Add(time.Duration(minutes) * time.Minute)}
+	}
+	anomalies := []Anomaly{at(PhaseOverlap, DirectionIncrease, 9), at(PhaseOverlap, DirectionDecrease, 10), at("server", DirectionDecrease, 9), at("server", DirectionIncrease, 11)}
+	symptom := Anomaly{Scope: ScopeTime, Onset: detectStart.Add(10 * time.Minute), End: detectStart.Add(20 * time.Minute)}
+	for phase, want := range map[string]int{PhaseOverlap: 10, "server": 11} {
+		if got := phaseOnset(anomalies, "checkout", phase, symptom); got == nil || !got.Equal(detectStart.Add(time.Duration(want)*time.Minute)) {
+			t.Errorf("%s: %v", phase, got)
+		}
 	}
 }

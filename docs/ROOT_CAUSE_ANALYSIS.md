@@ -672,11 +672,12 @@ evidence.
 - **Patterns.** Not every change is a step. An anomaly's `pattern` (absent for
   a step) says how else a series changed (`pkg/rca/detect_shapes.go`); `shape`
   describes a p95 step and is something else. None is reported where a step of
-  the same series and scope already is, and each must have a chance below 0.001
+  the same series and scope already covers it, whose chance is then the
+  pattern's if that is less, and each must have a chance below 0.001
   (`pattern_p`) over all the places it was looked for.
   - `bursts`: at least three excursions to the same side within 30 buckets,
-    more than the baseline's own rate of them (at least 1%) explains. With a
-    baseline that had none that takes four.
+    more than the rate of them so far at that load, or in the baseline run (at
+    least 1%), explains. With none before that takes four.
   - `dispersion`: over 10 buckets and more, a spread at least twice the
     baseline's around about the same middle, and Brown-Forsythe on the whole
     stretch.
@@ -684,14 +685,18 @@ evidence.
     not. Buckets are pooled until 1,000 results stand behind each percentile,
     and the results beyond the baseline's percentile are compared. The anomaly
     is on the p95 series, its effect the change of the percentile that moved.
-    A slower tail that also moved the bucket p95s is a step.
+    A slower tail that also moved the bucket p95s is a step, unless the steps
+    cover less than half of it.
 
   A pattern's start is less certain than a step's, so a hypothesis that
   explains one, or whose cause is one, is of medium confidence at most.
 - **Chance.** Among hundreds of series some stray without a change
   (`pkg/rca/fdr.go`). Each series is tested once within the run and once
   against the baseline run: how far its largest run strayed from the baseline,
-  as a t statistic, times the levels it was looked for in. How often noise
+  as a t statistic, from where the change began. Its spread is that of the
+  baseline and the run together, or of the baseline alone with no more freedom
+  than its buckets give, whichever is clearer, so a change that climbs, falls or
+  jumps about is not taken for noise. Its chance is multiplied by the levels it was looked for in. How often noise
   strays as far comes from a table (`fdr_null.json`) of this detector run on
   simulated noise, by scope, number of baseline buckets, length and
   correlation of neighbouring buckets (estimated from the series), with a
@@ -740,18 +745,18 @@ many, chance takes more of the changes away.
 | Noise, series | False, v6 | False, v7 | False and kept, v7 | Missed, v6 | Missed, v7 |
 |---|---|---|---|---|---|
 | Gaussian, latency | 0.066 | 0.013 | 0.003 | 0% | 0% |
-| Gaussian, provider | 0.23 | 0.053 | 0.024 | 0% | 0.4% |
-| Long-tailed (lognormal), latency | 0.19 | 0.076 | 0.015 | 0% | 0.9% |
-| Long-tailed (lognormal), provider | 1.18 | 0.55 | 0.26 | 0% | 4.1% |
+| Gaussian, provider | 0.23 | 0.053 | 0.022 | 0% | 0.1% |
+| Long-tailed (lognormal), latency | 0.19 | 0.076 | 0.017 | 0% | 0.6% |
+| Long-tailed (lognormal), provider | 1.18 | 0.55 | 0.29 | 0% | 3.1% |
 
 An onset is within one bucket of the step in 91% to 94% of those. Long-tailed
 noise on a provider's series is still taken for a change too often: nothing
 says of such a series that it strays further up than down. A single changed
 series among 100 is kept in 99% of trials at 3σ for 30 buckets after 60, and
-at 2σ for 60, but in 75% to 86% at 3σ for 20 after 20, and in 51% to 73% for
+at 2σ for 60, but in 70% to 85% at 3σ for 20 after 20, and in 42% to 79% for
 10 after 60: a short change of moderate size may be listed as chance.
 A spread four times the baseline's for 30 buckets after 60 is
-found in 78% to 84% of trials. One result in a hundred taking four times as long is found in 14 of 20
+found in 95% of trials. One result in a hundred taking four times as long is found in 14 of 20
 runs of 180 buckets of 100 within the run, whose first 1,000 results are few
 to compare with, and in all 20 against a baseline run.
 The chance is honest for noise whose neighbouring buckets are unrelated, and

@@ -113,6 +113,7 @@ func (d *detector) bursts() {
 			span := indexSpan{burst[0].from, burst[len(burst)-1].to}
 			first = next
 			if d.covered(span) {
+				d.patternP = lesser(d.patternP, chance)
 				continue
 			}
 			var values []float64
@@ -128,16 +129,84 @@ func (d *detector) bursts() {
 	}
 }
 
-// excursionRate is how often the baseline before an excursion strayed as far.
+// usualExcursions counts the excursions a series made at one load, and the
+// buckets it could have made them in. The baseline takes no spike in, so it
+// cannot tell that they came at this rate all along. What a change covers is not
+// usual.
+type usualExcursions struct {
+	// first are the buckets the baseline began with, which were not tested.
+	first        []SeriesPoint
+	buckets      int
+	above, below int
+}
+
+// note adds a stretch the detector is done with.
+func (u *usualExcursions) note(d *detector) {
+	if u == nil {
+		return
+	}
+	buckets, above, below := d.untouched(len(d.points))
+	u.buckets, u.above, u.below = u.buckets+buckets, u.above+above, u.below+below
+}
+
+// untouched counts the buckets before one that no change covers, and the
+// excursions among them to either side.
+func (d *detector) untouched(end int) (buckets, above, below int) {
+	buckets = end
+	last := 0
+	steps := slices.SortedFunc(slices.Values(d.steps), func(a, b indexSpan) int { return a.from - b.from })
+	for _, s := range steps {
+		from, to := max(s.from, last), min(s.to, end)
+		if to > from {
+			buckets, last = buckets-(to-from), to
+		}
+	}
+	for _, e := range d.excursions {
+		if e.to > end || d.covered(e.indexSpan) {
+			continue
+		}
+		if e.sign > 0 {
+			above++
+		} else {
+			below++
+		}
+	}
+	return buckets, above, below
+}
+
+// excursionRate is how often the series strayed as far before an excursion: in
+// the baseline run, or in all it did at this load.
 func (d *detector) excursionRate(e excursion, sign float64) float64 {
 	p := d.o.params
-	before, out := d.before(d.points[e.from].At), 0
+	var before []SeriesPoint
+	buckets, out := 0, 0
+	if d.usual == nil {
+		before = d.before(d.points[e.from].At)
+	} else {
+		tested, above, below := d.untouched(e.from)
+		before, buckets, out = d.usual.first, d.usual.buckets+tested, d.usual.above+above
+		if sign < 0 {
+			out = d.usual.below + below
+		}
+	}
 	for _, b := range before {
 		if sign*d.o.score(d.ref, b) >= p.SpikeH+p.K {
 			out++
 		}
 	}
-	return math.Max(p.BurstMinRate, float64(out)/math.Max(float64(len(before)), 1))
+	return math.Max(p.BurstMinRate, float64(out)/math.Max(float64(buckets+len(before)), 1))
+}
+
+// erratic gives each step the chance that its buckets vary as differently from
+// the baseline's as they do, where that is small: a change that is anything but
+// flat is as little chance as one of spread that no step covers.
+func (d *detector) erratic() {
+	for _, s := range d.steps {
+		usually := pointValues(d.before(d.points[s.from].At))
+		if chance := brownForsythe(usually, pointValues(d.points[s.from:s.to])) * float64(d.tested); chance < d.o.params.PatternP {
+			d.patternP = lesser(d.patternP, chance)
+		}
+	}
 }
 
 // windows is how many stretches of a length apart from each other the level
@@ -273,6 +342,9 @@ func (o *detectOutput) slowerTail(in tailInput) {
 				before = in.run.within(key, reference, width)
 				pools = pools[1:]
 			}
+			if len(pools) > 0 {
+				o.testedAtAll(s.ID, scope, len(reference), len(pools))
+			}
 			var burst [][]SeriesPoint
 			emit := func(recovered bool) {
 				if len(burst) == 0 {
@@ -284,23 +356,37 @@ func (o *detectOutput) slowerTail(in tailInput) {
 				chance := moved.chance * float64(max(len(pools), 1))
 				pooled := time.Duration(len(burst[0])) * s.Bucket
 				burst = nil
-				if chance >= p.PatternP || slices.ContainsFunc(o.anomalies, func(a Anomaly) bool {
-					return a.Series == s.ID && a.Scope == scope && a.Onset.Before(end) && from.Before(a.End)
-				}) {
+				if chance >= p.PatternP {
 					return
 				}
-				a := o.anomaly(s, scope, 1, PatternTail, from, end, recovered)
-				a.OnsetUncertainty, a.Level, a.Baseline = pooled+s.clock(), in.levels[index].Label(), in.baseline
-				// The standard score as unlikely as its chance.
-				a.from, a.Effect, a.PeakZ = moved.was, moved.is-moved.was, math.Sqrt2*math.Erfcinv(math.Max(2*moved.chance, minChance))
-				o.anomalies = append(o.anomalies, a)
-				o.refer(a, func(time.Time) []SeriesPoint { return reference }, width)
+				// Whatever tells of it, that it slowed is no chance.
 				for i := range o.tests {
 					if t := &o.tests[i]; t.series == s.ID && t.scope == scope {
 						t.patternP = lesser(t.patternP, chance)
 						break
 					}
 				}
+				// It is told of once: by a change that covers most of it or lies
+				// mostly outside it, and otherwise in place of those within it.
+				within := func(a Anomaly) time.Duration {
+					if a.Series != s.ID || a.Scope != scope {
+						return 0
+					}
+					return max(0, earliest(a.End, end).Sub(latest(a.Onset, from)))
+				}
+				if slices.ContainsFunc(o.anomalies, func(a Anomaly) bool {
+					both := within(a)
+					return both > 0 && (2*both >= end.Sub(from) || 2*both < a.End.Sub(a.Onset))
+				}) {
+					return
+				}
+				o.anomalies = slices.DeleteFunc(o.anomalies, func(a Anomaly) bool { return within(a) > 0 })
+				a := o.anomaly(s, scope, 1, PatternTail, from, end, recovered)
+				a.OnsetUncertainty, a.Level, a.Baseline = pooled+s.clock(), in.levels[index].Label(), in.baseline
+				// The standard score as unlikely as its chance.
+				a.from, a.Effect, a.PeakZ = moved.was, moved.is-moved.was, math.Sqrt2*math.Erfcinv(math.Max(2*moved.chance, minChance))
+				o.anomalies = append(o.anomalies, a)
+				o.refer(a, func(time.Time) []SeriesPoint { return reference }, width)
 			}
 			for _, pool := range pools {
 				// Pools that may have slowed are judged together.
@@ -316,6 +402,14 @@ func (o *detectOutput) slowerTail(in tailInput) {
 			}
 			emit(false)
 		}
+	}
+}
+
+// testedAtAll adds a test of a series that had none, its baseline too short for
+// anything but its pooled results.
+func (o *detectOutput) testedAtAll(series, scope string, baseline, pools int) {
+	if !slices.ContainsFunc(o.tests, func(t levelTest) bool { return t.series == series && t.scope == scope }) {
+		o.tests = append(o.tests, levelTest{series: series, scope: scope, tested: pools, baselineBuckets: max(baseline, 1)})
 	}
 }
 
@@ -506,18 +600,33 @@ func (d *detector) correlate() {
 	}
 }
 
+// maxCurveWeight is how many times the baseline's noise a stretch's may count as.
+const maxCurveWeight = 2
+
 // line measures one stretch from its own straight line.
 func (t *levelTest) line(points []SeriesPoint) {
 	if len(points) < 5 {
 		return
 	}
 	rest := residuals(points)
+	power, shared := 0.0, 0.0
 	for j, r := range rest {
-		t.power += r * r
+		power += r * r
 		if j > 0 {
-			t.shared += r * rest[j-1]
+			shared += r * rest[j-1]
 		}
 	}
+	if power <= 0 {
+		return
+	}
+	// The curve of a large change is not how alike the noise is, so no stretch
+	// counts for much more than the baseline's own noise, the first measured.
+	each := power / float64(len(rest))
+	if t.noise == 0 {
+		t.noise = each
+	}
+	weight := math.Min(1, maxCurveWeight*t.noise/each)
+	t.shared, t.power = t.shared+weight*shared, t.power+weight*power
 	t.lines++
 	t.lined += len(rest)
 }

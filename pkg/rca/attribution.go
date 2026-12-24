@@ -444,7 +444,7 @@ func attribute(anomalies []Anomaly, references map[string][]timeSpan, run, basel
 		}
 		for i := range found.Phases {
 			if found.Phases[i].DeltaMs > 0 {
-				found.Phases[i].Onset = phaseOnset(anomalies, PhaseSeriesID(name, found.Phases[i].Phase), *a)
+				found.Phases[i].Onset = phaseOnset(anomalies, name, found.Phases[i].Phase, *a)
 			}
 		}
 		out = append(out, *found)
@@ -465,11 +465,16 @@ func PhaseSeriesID(transaction, phase string) string {
 	return NodeTransaction + "/" + transaction + "/phase_" + phase + "_ms"
 }
 
-// phaseOnset is when a phase first rose around a symptom, nil when it did not.
-func phaseOnset(anomalies []Anomaly, series string, symptom Anomaly) *time.Time {
+// phaseOnset is when a phase first began to add time around a symptom, nil when
+// it did not. Calls that ran side by side add it as their overlap falls.
+func phaseOnset(anomalies []Anomaly, transaction, phase string, symptom Anomaly) *time.Time {
 	var first *time.Time
+	series, way := PhaseSeriesID(transaction, phase), DirectionIncrease
+	if phase == PhaseOverlap {
+		way = DirectionDecrease
+	}
 	for _, a := range anomalies {
-		if a.Series == series && a.Scope == symptom.Scope && a.Direction == DirectionIncrease && !a.Onset.Before(symptom.Onset.Add(-LeadMargin)) && !a.Onset.After(symptom.End) &&
+		if a.Series == series && a.Scope == symptom.Scope && a.Direction == way && !a.Onset.Before(symptom.Onset.Add(-LeadMargin)) && !a.Onset.After(symptom.End) &&
 			(first == nil || a.Onset.Before(*first)) {
 			at := a.Onset
 			first = &at

@@ -1335,6 +1335,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 		// Whether the level ever had enough baseline to judge; an onset can
 		// later prune it below the minimum.
 		judged := false
+		usual := &usualExcursions{}
 		skippedInvalidWindow := false
 		rebuild := func() reference {
 			return o.reference(baseline, s)
@@ -1357,7 +1358,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 			d.before = func(at time.Time) []SeriesPoint {
 				return baseline[:sort.Search(len(baseline), func(i int) bool { return !baseline[i].At.Before(at) })]
 			}
-			d.baselineBuckets = max(len(baseline), minimum)
+			d.usual, d.baselineBuckets = usual, max(len(baseline), minimum)
 			if judged {
 				d.line(baseline)
 			}
@@ -1367,6 +1368,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 				}
 				if !judged {
 					baseline = append(baseline, point)
+					usual.first = append(usual.first, point)
 					if len(baseline) == minimum {
 						ref, judged = rebuild(), true
 						d.line(baseline)
@@ -1570,6 +1572,8 @@ type detector struct {
 	// steps and excursions are what the current stretch of points held.
 	steps      []indexSpan
 	excursions []excursion
+	// usual is what went before at this load, nil where that is another run's.
+	usual *usualExcursions
 	levelTest
 }
 
@@ -1759,9 +1763,12 @@ func (d *detector) open(dir *direction, i int) {
 	if _, _, ok := explainedSeries(s.ID); ok && d.before != nil {
 		dir.against = bucketSpans(d.before(d.points[onset].At), d.beforeBucket)
 	}
-	dir.peak = 0
+	// The buckets before the onset, noise that kept the sum above zero, are no
+	// part of what changed.
+	dir.peak, dir.run = 0, scoreRun{}
 	for j := onset; j <= i; j++ {
 		dir.peak = math.Max(dir.peak, dir.sign*d.zs[j])
+		dir.run.add(countWeight(d.ref, d.points[j]) * dir.sign * d.zs[j])
 	}
 }
 
@@ -1853,7 +1860,9 @@ func (d *detector) finish() {
 		}
 	}
 	d.correlate()
+	d.erratic()
 	d.shapes()
+	d.usual.note(d)
 }
 
 // stableID derives an ID from the values that identify the object, so the
