@@ -109,6 +109,66 @@ and check it with the generator's own measurements.
 | `evidence` | What the probe measured `before`, `during` and `after` |
 | `error` | Why it failed, when it did |
 
+## Collecting trials
+
+`collect.py` runs the trials of a plan, one after another, and records each in the
+corpus. **It has not been run live either.** Before the first trial you need:
+
+- this lab, up, with `rcafaults.py cycle` passing;
+- a controller of this commit, outside the cluster and on this host, so that both have
+  one clock, with **a data directory of its own that is backed up**. Every replay
+  needs the runs' archives, and the corpus holds only their digests. Keep retention
+  from deleting them. The project needs *Compute root-cause analyses* on. Leave
+  *Analyze every archived run* off, or the controller may choose earlier trials as
+  baselines;
+- `apexctl` of this commit, and `APEXLOAD_API_KEY` or `APEXLOAD_BEARER_TOKEN` if the
+  controller asks for one;
+- a run request: the JSON body of `POST /api/v1/tests`, for steady load on the lab's
+  gateway with the sources of `queries.json`. Its duration must cover every phase and
+  the probes: 20 minutes for the phases below. It must not stop early or fail
+  because the system is slow, or the fault itself would decide which trials are kept.
+
+```bash
+python3 scripts/rca-lab/collect.py --plan plan.json --dry-run    # check it, and list what is left
+python3 scripts/rca-lab/collect.py --plan plan.json --limit 3    # a first few
+python3 scripts/rca-lab/collect.py --plan plan.json              # the rest
+```
+
+[`plan.example.json`](plan.example.json) (`apexload.rca_trial_plan.v1`) has the corpus's
+minimum of classes and controls. A plan has:
+
+| Field | Meaning |
+| --- | --- |
+| `seed` | Makes each trial's seed, `<seed>/<trial ID>`, and with it the trial's split and place |
+| `phases_seconds` | `warm_up`, `steady`, `fault` and `recovery`; the fault is timed from when it is put in |
+| `attempts` | How often one trial may be tried; 3 by default |
+| `discard_reasons` | Why an attempt may be thrown away: `fault_unverified`, `fault_not_cleared`, `run_failed`, `interrupted` |
+| `run_request` | The run request, relative to the plan. An entry may have its own |
+| `providers`, `baseline_run_id` | As in the manifest, for every trial. An entry may have its own |
+| `entries` | Trials that are alike: `name` (the trials are `<name>-001` and so on), `class`, `case`, `trials`, `faults`, `targets`, `expect` |
+
+A fault is a `kind` of the table above and optionally what to `set`; a control needs
+none. `expect` says what is right: `signatures` (each with its `role`, and optionally
+`target_entity` and the `fault` it belongs to), `match`, `outcome`, `validity`. Without
+it, any signature the journal expects of the fault is right. Several faults at once
+need it. `apexctl rca trial plan --plan FILE` checks all of this and prints the trials
+in their order, in which every class is spread evenly over the whole collection.
+
+A control goes through the same steps, probes included. Only one run may be under way
+on the controller, and nothing else may change the lab meanwhile.
+
+**Going on after a stop.** Run the same command again. Trials in the manifest are done.
+A run that was over and not yet recorded is recorded. An attempt that was cut off is
+discarded as `interrupted`, its fault taken out and its run aborted, and tried again
+with the same seed.
+
+**Discards.** Each is a line of the corpus's `discards.jsonl`, written before the next
+attempt: trial, seed, class, attempt, reason, detail, run, lab, plan and times. An
+attempt that fails for a reason the plan does not list stops the collection, and
+nothing is discarded. No reason has to do with what an analysis said. Look at the
+discards of each class: a fault that often makes its runs fail leaves a class of mild
+cases.
+
 ## Tests
 
 ```bash

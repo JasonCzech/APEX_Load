@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -92,6 +93,25 @@ type EvalSignature struct {
 	Role       string     `json:"role"`
 }
 
+// EvalFault is what the lab's journal says of one fault, or of a control's quiet
+// stretch, in a trial's run.
+type EvalFault struct {
+	ID            string         `json:"id"`
+	Kind          string         `json:"kind"`
+	Target        string         `json:"target,omitempty"`
+	Parameters    map[string]int `json:"parameters,omitempty"`
+	AppliedAt     time.Time      `json:"applied_at"`
+	ClearedAt     time.Time      `json:"cleared_at"`
+	Verified      bool           `json:"verified"`
+	ClearVerified bool           `json:"clear_verified"`
+}
+
+// EvalLab says where a trial was collected, and by which plan.
+type EvalLab struct {
+	RunID      string `json:"run_id"`
+	PlanSHA256 string `json:"plan_sha256"`
+}
+
 // EvalTrial is one labelled run of the corpus.
 type EvalTrial struct {
 	ID string `json:"id"`
@@ -127,6 +147,13 @@ type EvalTrial struct {
 	Origin string `json:"origin,omitempty"`
 	// BaselineRunID is the run a replay compares the trial's levels with.
 	BaselineRunID string `json:"baseline_run_id,omitempty"`
+	// EvidenceDigest pins the archive evidence the trial's analysis read, and
+	// BaselineEvidenceDigest its baseline's: a replay of any other fails.
+	EvidenceDigest         string `json:"evidence_digest,omitempty"`
+	BaselineEvidenceDigest string `json:"baseline_evidence_digest,omitempty"`
+	// Faults are the journal's entries the labels were taken from.
+	Faults []EvalFault `json:"faults,omitempty"`
+	Lab    *EvalLab    `json:"lab,omitempty"`
 	// Assessment is the trial's assessment file, relative to the corpus.
 	Assessment string `json:"assessment"`
 	// Split, when recorded, must be the one the seed fixes.
@@ -228,6 +255,35 @@ func (t EvalTrial) checkContext(schema string) error {
 	return nil
 }
 
+// checkEvidence checks what a trial says of its run, evidence and faults.
+func (t EvalTrial) checkEvidence(schema string) error {
+	if schema == EvalManifestSchemaV1 && (t.EvidenceDigest != "" || t.BaselineEvidenceDigest != "" || len(t.Faults) > 0 || t.Lab != nil) {
+		return fmt.Errorf("evidence digests, faults and lab need %s", EvalManifestSchema)
+	}
+	for _, digest := range []struct{ name, value, run string }{{"evidence_digest", t.EvidenceDigest, t.RunID}, {"baseline_evidence_digest", t.BaselineEvidenceDigest, t.BaselineRunID}} {
+		if digest.value == "" {
+			continue
+		}
+		if raw, err := hex.DecodeString(digest.value); err != nil || len(raw) != sha256.Size || digest.value != strings.ToLower(digest.value) {
+			return fmt.Errorf("%s is not a SHA-256", digest.name)
+		}
+		if digest.run == "" {
+			return fmt.Errorf("%s needs the run it is of", digest.name)
+		}
+	}
+	for _, f := range t.Faults {
+		switch {
+		case f.ID == "" || f.Kind == "":
+			return errors.New("a fault needs an ID and a kind")
+		case !f.Verified || !f.ClearVerified:
+			return fmt.Errorf("fault %s was not verified", f.ID)
+		case f.AppliedAt.IsZero() || !f.ClearedAt.After(f.AppliedAt):
+			return fmt.Errorf("fault %s was not cleared after it was applied", f.ID)
+		}
+	}
+	return nil
+}
+
 // EvalSplit is the split a seed fixes: the first eight bytes of its SHA-256,
 // modulo 100, below CalibrationPercent calibrate.
 func EvalSplit(seed string) string {
@@ -248,16 +304,18 @@ func (m EvalManifest) Validate() error {
 	for _, s := range signatures.All() {
 		known[s.Name] = true
 	}
-	ids, seeds := map[string]bool{}, map[string]bool{}
+	ids, seeds, runs := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, t := range m.Trials {
 		signaturesExpected := t.ExpectedSignature != "" || len(t.ExpectedSignatures) > 0
 		if err := t.checkExpected(m.Schema, known); err != nil {
 			return fmt.Errorf("trial %s: %w", t.ID, err)
 		}
-		if err := t.checkContext(m.Schema); err != nil {
+		if err := errors.Join(t.checkContext(m.Schema), t.checkEvidence(m.Schema)); err != nil {
 			return fmt.Errorf("trial %s: %w", t.ID, err)
 		}
 		switch {
+		case t.RunID != "" && runs[t.RunID]:
+			return fmt.Errorf("trial %s: run %s is another trial's", t.ID, t.RunID)
 		case t.ID == "" || ids[t.ID]:
 			return fmt.Errorf("trial %q: missing or duplicate ID", t.ID)
 		case t.Seed == "" || seeds[t.Seed]:
@@ -277,7 +335,7 @@ func (m EvalManifest) Validate() error {
 		case t.Class != HealthyClass && (t.FaultStart == nil || !signaturesExpected && t.ExpectedOutcome == "" && t.ExpectedValidity == ""):
 			return fmt.Errorf("trial %s: a fault trial needs a fault start and an expected signature, outcome or validity", t.ID)
 		}
-		ids[t.ID], seeds[t.Seed] = true, true
+		ids[t.ID], seeds[t.Seed], runs[t.RunID] = true, true, true
 	}
 	return nil
 }
@@ -748,7 +806,7 @@ func (s EvalScores) unmeasured() []string {
 func corpusGaps(manifest EvalManifest) []string {
 	gaps := []string{}
 	perClass := map[string]int{}
-	controls := 0
+	controls, unpinned := 0, 0
 	cases := map[string]bool{}
 	for _, t := range manifest.Trials {
 		if t.origin() != OriginControlled {
@@ -763,6 +821,12 @@ func corpusGaps(manifest EvalManifest) []string {
 		if t.Case != "" {
 			cases[t.Case] = true
 		}
+		if t.EvidenceDigest == "" || t.BaselineRunID != "" && t.BaselineEvidenceDigest == "" {
+			unpinned++
+		}
+	}
+	if unpinned > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d trials without a pinned evidence digest", unpinned))
 	}
 	for _, name := range sortedKeys(perClass) {
 		if perClass[name] < MinTrialsPerClass {

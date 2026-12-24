@@ -547,7 +547,8 @@ func (s *Server) rcaStore(w http.ResponseWriter) (storage.RCAStore, bool) {
 
 // Reasons a root-cause analysis cannot be queued.
 var (
-	errRCADisabled   = errors.New("root-cause v2 is not enabled for this project")
+	errRCADisabled = errors.New("root-cause v2 is not enabled for this project")
+	// apexctl rca trial add waits on this message (rcaArchiveFinalizing there).
 	errRCAFinalizing = errors.New("the run archive is still being finalized; request the analysis once it has settled")
 )
 
@@ -913,7 +914,8 @@ func (s *Server) rcaArchiveChanged(ctx context.Context, testID string, payload r
 }
 
 // rcaEvidenceDigestPair is an archive's evidence digest, and what earlier
-// engines took it to be.
+// engines took it to be. Evaluation trials pin a digest for good: when what it
+// covers changes, what it was must stay listed here, or no trial replays.
 type rcaEvidenceDigestPair struct{ current, earlier string }
 
 // rcaEvidenceDigestsOf are a manifest's evidence digests.

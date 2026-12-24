@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +29,8 @@ const (
 //	    [--replay --api URL] [--out FILE] [--require-bars]
 //
 // With --replay it first re-analyzes each trial's frozen run archive with
-// the controller's current engine and saves the assessments in the corpus.
+// the controller's current engine and saves the assessments in the corpus. A
+// run that is gone, or whose evidence is not what the trial pins, fails it.
 // The default split is calibration; held-out labels are scored only when
 // asked for.
 func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
@@ -42,7 +40,7 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 	split := flags.String("split", rca.SplitCalibration, "calibration, held_out or all")
 	replay := flags.Bool("replay", false, "re-analyze each trial's run archive before scoring")
 	endpoint := flags.String("api", "http://127.0.0.1:8080", "controller URL for --replay")
-	timeout := flags.Duration("timeout", 10*time.Minute, "how long one replayed analysis may take")
+	timeout := flags.Duration("timeout", 10*time.Minute, "how long one trial's replay may take")
 	outFile := flags.String("out", "", "also write the scores to this file")
 	requireBars := flags.Bool("require-bars", false, "fail unless the corpus is ready and every release bar is met")
 	if err := flags.Parse(args); err != nil {
@@ -68,7 +66,7 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 	trials := manifest.TrialsIn(*split)
 	if *replay {
 		client := NewApiClient(*endpoint)
-		client.Client.Timeout = time.Minute
+		client.Client.Timeout = rcaTrialRequestTimeout
 		for _, t := range trials {
 			if err := replayRCATrial(ctx, client, *corpus, t, *timeout); err != nil {
 				return fmt.Errorf("trial %s: %w", t.ID, err)
@@ -120,9 +118,7 @@ func readRCAEvalManifest(corpus string) (rca.EvalManifest, error) {
 	if err != nil {
 		return manifest, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&manifest); err != nil {
+	if err := decodeStrictly(data, &manifest); err != nil {
 		return manifest, fmt.Errorf("manifest.json: %w", err)
 	}
 	return manifest, manifest.Validate()
@@ -178,52 +174,35 @@ func readRCAEvalAssessment(corpus, name string) (rca.Assessment, error) {
 	return a, nil
 }
 
-// replayRCATrial asks the controller to analyze a trial's run archive with
-// its current engine, waits for the analysis to end, and saves the
-// assessment where the manifest names it.
+// replayRCATrial has the controller analyze a trial's run archive with its
+// current engine and saves the assessment where the manifest names it. It fails,
+// leaving the saved assessment as it was, when the run or its archive is gone or
+// is not the evidence the trial pins.
 func replayRCATrial(ctx context.Context, client *ApiClient, corpus string, t rca.EvalTrial, timeout time.Duration) error {
 	path, err := corpusPath(corpus, t.Assessment)
 	if err != nil {
 		return err
 	}
-	base := "/api/v1/tests/" + url.PathEscape(t.RunID) + "/archive/root-cause/analyses"
-	request, _ := json.Marshal(map[string]string{"baseline_test_id": t.BaselineRunID})
-	created, err := client.workflowRequest(ctx, http.MethodPost, base, bytes.NewReader(request), "application/json")
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var archive, baseline string
+	if t.EvidenceDigest != "" {
+		if archive, err = checkRCAEvidence(ctx, client, t.RunID, t.EvidenceDigest); err != nil {
+			return err
+		}
+	}
+	if t.BaselineEvidenceDigest != "" {
+		if baseline, err = checkRCAEvidence(ctx, client, t.BaselineRunID, t.BaselineEvidenceDigest); err != nil {
+			return fmt.Errorf("baseline: %w", err)
+		}
+	}
+	analysis, err := analyzeRCARun(ctx, client, t.RunID, t.BaselineRunID)
 	if err != nil {
 		return err
 	}
-	var analysis struct {
-		AnalysisID string `json:"analysis_id"`
-		State      string `json:"state"`
+	// It may have been rewritten in between.
+	if archive != "" && analysis.Inputs.Archive != archive || baseline != "" && analysis.Inputs.Baseline != baseline {
+		return fmt.Errorf("evidence digest mismatch: analysis %s read other evidence than the trial pins", analysis.AnalysisID)
 	}
-	if err := json.Unmarshal(created, &analysis); err != nil || analysis.AnalysisID == "" {
-		return errors.New("the controller did not return an analysis")
-	}
-	deadline := time.Now().Add(timeout)
-	for {
-		status, err := client.workflowRequest(ctx, http.MethodGet, base+"/"+url.PathEscape(analysis.AnalysisID), nil, "")
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(status, &analysis); err != nil {
-			return err
-		}
-		switch analysis.State {
-		case "completed":
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return err
-			}
-			return os.WriteFile(path, status, 0o644)
-		case "failed", "cancelled":
-			return fmt.Errorf("analysis %s %s", analysis.AnalysisID, analysis.State)
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("analysis %s did not end within %s", analysis.AnalysisID, timeout)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(rcaEvalPollInterval):
-		}
-	}
+	return replaceFile(path, analysis.body)
 }

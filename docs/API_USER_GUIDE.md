@@ -614,7 +614,7 @@ Messages are JSON and include a `type` field such as `metrics_update`, `test_cre
 - `GET /api/v1/tests/{id}/archive/report` — Archive report (`format`, `profile` query parameters)
 - `GET /api/v1/tests/{id}/archive` — Download the run archive
 - `GET /api/v1/tests/{id}/archive/manifest` — Archive manifest
-- `GET /api/v1/tests/{id}/archive/verify` — Verify archive artifact integrity
+- `GET /api/v1/tests/{id}/archive/verify` — Verify archive artifact integrity; also states the digest of the evidence a root-cause analysis reads (`evidence_digest`)
 - `GET /api/v1/tests/{id}/archive/comparison` — Baseline comparison
 - `GET /api/v1/tests/{id}/archive/files/{name}` — Download one archive artifact
 

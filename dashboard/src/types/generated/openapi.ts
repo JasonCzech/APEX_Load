@@ -6274,6 +6274,8 @@ export interface operations {
                 "size_bytes"?: number;
                 "status"?: string;
               }>;
+              "earlier_evidence_digests"?: Array<string>;
+              "evidence_digest"?: string;
               "matched"?: number;
               "mismatched"?: number;
               "missing"?: number;
@@ -110059,6 +110061,8 @@ export interface operations {
                 "size_bytes"?: number;
                 "status": string;
               }>;
+              "earlier_evidence_digests"?: Array<string>;
+              "evidence_digest"?: string;
               "matched": number;
               "mismatched": number;
               "missing": number;
@@ -269618,6 +269622,8 @@ export interface operations {
               "size_bytes"?: number;
               "status": string;
             }>;
+            "earlier_evidence_digests"?: Array<string>;
+            "evidence_digest"?: string;
             "matched": number;
             "mismatched": number;
             "missing": number;

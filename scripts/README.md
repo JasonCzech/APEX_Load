@@ -21,7 +21,7 @@ other scripts in this directory carry usage in their own headers.
 | `multiproject/` | Multi-project concurrency suite: black-box Go test plus disposable production-posture Docker stack (2 HA controllers, 3 mTLS generators, PostgreSQL, Redis, S3) |
 | `ha-failover-harness.sh` | Local-process HA failover harness (2 controllers, 2 generators, throwaway PostgreSQL): leader kill/suspend, double failover, stop, stage shapes, mixed fleet (see `../docs/ENTERPRISE_PLATFORM_RUNBOOK.md`) |
 | `fault_harness/`, `fault_s3_probe/` | Disposable fault-injection trials and S3 archive fault probes with `cmd/apexfault-target` |
-| `rca-lab/` | Reference system on a disposable kind cluster with verified faults, for the root-cause evaluation corpus (`cmd/apexrca-sut`; see [its README](rca-lab/README.md)) |
+| `rca-lab/` | Reference system on a disposable kind cluster with verified faults, and the collector of its trials (`collect.py`), for the root-cause evaluation corpus (`cmd/apexrca-sut`; see [its README](rca-lab/README.md)) |
 | `java-shared-jvm-bench/` | Docker benchmark comparing dedicated vs shared Java Vuser JVMs on Linux (`run.sh`; see `../docs/JAVA_SHARED_AND_PILOT_RUNTIME.md`) |
 | `build-desktop-local.sh`, `package-desktop.sh`, `sign-windows-binary.sh` | Wails desktop local builder, release packager, and Authenticode signing helper (see `../desktop/README.md` and `../docs/ACCESS_SURFACES.md`) |
 | `package-recording-agent.sh` | Cross-platform Recording Agent archive packager (`make package-recording-agent`) |

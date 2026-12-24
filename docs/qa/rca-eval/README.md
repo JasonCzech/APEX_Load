@@ -14,10 +14,11 @@ and fault injection described in [Collecting trials](#collecting-trials).
 | --- | --- |
 | `manifest.json` | `apexload.rca_eval_manifest.v2`: one entry per trial |
 | `assessments/<trial>.json` | The trial's assessment: bare, or an analysis or bundle response |
+| `discards.jsonl` | One line for each attempt the collector threw away, and why |
 | `scores/<date>-<split>.json` | `apexload.rca_eval_scores.v2` results worth keeping |
 
-Run archives stay in the archive store as frozen evidence revisions; the
-corpus refers to them by run ID.
+Run archives stay in the data directory of the controller that ran them. The
+corpus refers to them by run ID and pins what they hold by digest.
 
 ## Trial labels
 
@@ -49,7 +50,9 @@ Each trial records:
   Controls expect no signature.
 
   An `apexload.rca_eval_manifest.v1` manifest, which has only
-  `expected_signature` and no `targets`, `providers` or `origin`, is still read.
+  `expected_signature` and no `targets`, `providers`, `origin`, digests, `faults`
+  or `lab`, is still read. Adding a trial to one makes it v2. A run is one trial's
+  only.
 - `targets`, optional: what the fault is known to change, each with an `entity`
   (matched as `target_entity` is, for instance a transaction's name) and a
   `role`: `symptom` for what the run's users saw of it, `cause` for what the
@@ -61,6 +64,13 @@ Each trial records:
   or a control beside one, `field` for a run whose cause was established after
   the fact. Field trials have their own row in `per_origin` and count toward no
   other measure, minimum or bar.
+- `evidence_digest`: the digest of the archive evidence the trial's analysis read
+  (its `inputs.archive`), and `baseline_evidence_digest` that of its baseline. A
+  replay of anything else fails. A controlled trial without them is a corpus gap.
+- `faults`, optional: the fault journal's entries the labels were taken from, each
+  with its `id`, `kind`, `target`, `parameters`, `applied_at`, `cleared_at`,
+  `verified` and `clear_verified`. A control has one too, of the kind `healthy`.
+- `lab`, optional: the lab's `run_id` and the plan's `plan_sha256`.
 - `assessment`: the trial's assessment file, inside this directory.
 - `split`, optional. When recorded, it must equal the seed's split.
 
@@ -198,18 +208,30 @@ apexctl rca eval --corpus docs/qa/rca-eval --split held_out --replay --api https
 ```
 
 The same manifest and assessments always give byte-identical scores. A
-replay re-analyzes each trial's frozen run archive. Scores list each engine
-version they came from; a mix of versions is a corpus gap.
+replay re-analyzes each trial's frozen run archive. It fails, and leaves that
+trial's saved assessment as it was, when the run or its baseline is gone, when an
+archive no longer matches the hashes its manifest records, or when its evidence
+digest is not the pinned one. A pin made under an earlier engine still holds: the
+controller also states what earlier engines took the digest to be. The project's
+mapping and metric-kind decisions are not pinned, and a replay reads today's.
+Scores list each engine version they came from; a mix of versions is a corpus gap.
 
 ## Collecting trials
 
 Collecting trials needs a non-production reference system.
-[`scripts/rca-lab`](../../../scripts/rca-lab/README.md) is one: a gateway, a
+[`scripts/rca-lab/collect.py`](../../../scripts/rca-lab/README.md#collecting-trials)
+runs the trials of a plan and records each with `apexctl rca trial add`.
+Labels come from the plan and the lab's fault journal only: they are fixed before
+the run is analyzed, and nothing the engine says is one.
+[`scripts/rca-lab`](../../../scripts/rca-lab/README.md) is the system: a gateway, a
 service, PostgreSQL and Kafka on a kind cluster, with Prometheus and an
 OpenTelemetry Collector, and eleven faults that a probe independent of the
 engine verifies. It writes the fault journal that a trial's labels come from.
 It has not been run live yet, and it has no Dynatrace agent or Elasticsearch
 logs. Fault trials and healthy controls are interleaved on the shared
 environment. The set also includes misleading-correlation, missing-evidence
-and generator-bottleneck cases. Every provider the corpus uses needs a
+and generator-bottleneck cases. The collector cannot make a generator bottleneck,
+which the lab has no fault for: write a fault journal for one, with the
+bottleneck verified by the generator's own measurements, and use `apexctl rca
+trial add`. Every provider the corpus uses needs a
 qualification record in [`../qualification`](../qualification).

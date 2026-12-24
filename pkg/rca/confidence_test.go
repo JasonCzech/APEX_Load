@@ -199,7 +199,7 @@ func TestEvaluationReliabilityCountsFirstHypotheses(t *testing.T) {
 	manifest, assessments := evalCorpus() // right: cpu-1, dns-1; wrong: cpu-2, cpu-3, ok-2; none: ok-1
 	add := func(trial EvalTrial, names ...string) {
 		trial.ID = fmt.Sprintf("more-%d", len(manifest.Trials))
-		trial.Seed, trial.RunID, trial.Assessment, trial.FaultStart = "seed-"+trial.ID, "run", trial.ID+".json", &start
+		trial.Seed, trial.RunID, trial.Assessment, trial.FaultStart = "seed-"+trial.ID, "run-"+trial.ID, trial.ID+".json", &start
 		manifest.Trials = append(manifest.Trials, trial)
 		assessments[trial.ID] = evalAssessment(start, ConfidenceMedium, names...)
 	}

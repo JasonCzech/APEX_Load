@@ -27,4 +27,9 @@ type RunArchiveIntegrityReport struct {
 	Missing       int                           `json:"missing"`
 	Unverifiable  int                           `json:"unverifiable"`
 	Artifacts     []RunArchiveIntegrityArtifact `json:"artifacts,omitempty"`
+	// EvidenceDigest identifies the evidence a root-cause analysis reads of the
+	// archive (its inputs.archive), and EarlierEvidenceDigests what engines that
+	// read less of it took it to be. The verify route states them.
+	EvidenceDigest         string   `json:"evidence_digest,omitempty"`
+	EarlierEvidenceDigests []string `json:"earlier_evidence_digests,omitempty"`
 }

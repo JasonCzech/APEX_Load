@@ -17298,6 +17298,12 @@ paths:
                                 format: int64
                               status:
                                 type: string
+                        earlier_evidence_digests:
+                          type: array
+                          items:
+                            type: string
+                        evidence_digest:
+                          type: string
                         matched:
                           type: integer
                           format: int64
@@ -572012,6 +572018,12 @@ paths:
                           required:
                             - name
                             - status
+                      earlier_evidence_digests:
+                        type: array
+                        items:
+                          type: string
+                      evidence_digest:
+                        type: string
                       matched:
                         type: integer
                         format: int64
@@ -595867,6 +595879,12 @@ paths:
                       required:
                         - name
                         - status
+                  earlier_evidence_digests:
+                    type: array
+                    items:
+                      type: string
+                  evidence_digest:
+                    type: string
                   matched:
                     type: integer
                     format: int64

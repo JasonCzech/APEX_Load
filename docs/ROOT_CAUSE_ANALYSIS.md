@@ -1775,9 +1775,16 @@ changed. It also checks the release bars (top-1
 ≥ 80%, top-3 ≥ 90%, no unsupported high-confidence conclusion, false
 attribution ≤ 5%) and the corpus minimums (8 fault classes × 20 trials, 100
 controls). `--replay` first re-analyzes each trial's frozen archive with the
-controller's current engine; `--require-bars`, held-out split only, fails
+controller's current engine, and fails when a run is gone, its archive no longer
+matches its own hashes, or its evidence digest is not the one the trial pins; `--require-bars`, held-out split only, fails
 unless the corpus is ready and every bar is met. The default split is calibration, so held-out
-labels are scored only when asked for. No corpus has been collected yet, so
+labels are scored only when asked for. `apexctl rca trial add` records a finished
+run as a trial, labelled from a trial plan and the lab's fault journal and never
+from an analysis, and `scripts/rca-lab/collect.py` runs a whole plan. The digest
+they pin is the analysis's `inputs.archive`, which `GET
+/api/v1/tests/{id}/archive/verify` also states as `evidence_digest`, with what
+engines that read less of the archive took it to be
+(`earlier_evidence_digests`). No corpus has been collected yet, so
 the detection, signature and capacity parameters above remain the plan's
 starting values.
 
@@ -2057,7 +2064,7 @@ returning v1.
 - **Clients.** `apexctl rca analyze --id RUN [--enrich] [--baseline-id RUN]`,
   `apexctl rca status --id RUN --analysis-id ID`, `apexctl rca show --id RUN`
   and `apexctl rca bundle --id RUN --analysis-id ID`, and `apexctl rca eval`
-  for the evaluation corpus; `--wait DURATION` (at most 10m) on `analyze`,
+  and `apexctl rca trial plan|add` for the evaluation corpus; `--wait DURATION` (at most 10m) on `analyze`,
   `status` and `show` polls until the analysis ends (`show`: until an
   automatic analysis completes), and exits 3 (controller or transport
   failure) when a poll fails or answers with something unreadable, rather

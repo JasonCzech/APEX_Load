@@ -46,6 +46,9 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	if kind == "rca" && action == "eval" {
 		return executeRCAEval(ctx, args[1:], out)
 	}
+	if kind == "rca" && action == "trial" {
+		return executeRCATrialCommand(ctx, args[1:], out)
+	}
 	if kind == "rca" && action == "mappings" {
 		return executeRCAMappingsCommand(ctx, args[1:], out)
 	}
@@ -199,7 +202,7 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 		case "show":
 			path = base + "/v2"
 		default:
-			return errors.New("rca actions: analyze, status, show, bundle, mappings, eval")
+			return errors.New("rca actions: analyze, status, show, bundle, mappings, eval, trial")
 		}
 	case "prepare":
 		if err := requireID(); err != nil {
@@ -1183,10 +1186,18 @@ func (c *ApiClient) workflowRequest(ctx context.Context, method, path string, bo
 		return nil, errors.New("controller response exceeds 8 MiB")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("controller returned %s: %s", res.Status, data)
+		return nil, &workflowStatusError{status: res.StatusCode, text: fmt.Sprintf("controller returned %s: %s", res.Status, data)}
 	}
 	return data, nil
 }
+
+// workflowStatusError is a controller's refusal of a workflow request.
+type workflowStatusError struct {
+	status int
+	text   string
+}
+
+func (e *workflowStatusError) Error() string { return e.text }
 
 // workflowStream sends a workflow request and copies a successful response
 // to out as it arrives, followed by a newline; a failure's bounded body is

@@ -125,6 +125,18 @@ func TestEvalManifestValidation(t *testing.T) {
 		"unknown outcome":     func(m *EvalManifest) { m.Trials[0].ExpectedOutcome = "maybe" },
 		"unknown validity":    func(m *EvalManifest) { m.Trials[0].ExpectedValidity = "fine" },
 		"schema":              func(m *EvalManifest) { m.Schema = "other" },
+		"one run twice":       func(m *EvalManifest) { m.Trials[1].RunID = m.Trials[0].RunID },
+		"no digest":           func(m *EvalManifest) { m.Trials[0].EvidenceDigest = "abc" },
+		"digest of no run":    func(m *EvalManifest) { m.Trials[0].BaselineEvidenceDigest = strings.Repeat("ab", 32) },
+		"digest in v1": func(m *EvalManifest) {
+			m.Schema, m.Trials[0].EvidenceDigest = EvalManifestSchemaV1, strings.Repeat("ab", 32)
+		},
+		"unverified fault": func(m *EvalManifest) {
+			m.Trials[0].Faults = []EvalFault{{ID: "f", Kind: "cpu", AppliedAt: detectStart, ClearedAt: detectStart.Add(time.Minute), ClearVerified: true}}
+		},
+		"fault without end": func(m *EvalManifest) {
+			m.Trials[0].Faults = []EvalFault{{ID: "f", Kind: "cpu", AppliedAt: detectStart, Verified: true, ClearVerified: true}}
+		},
 	} {
 		copy := manifest
 		copy.Trials = append([]EvalTrial(nil), manifest.Trials...)
@@ -158,6 +170,7 @@ func readyCorpus() (EvalManifest, map[string]Assessment) {
 	assessments := map[string]Assessment{}
 	add := func(t EvalTrial, a Assessment) {
 		t.Seed, t.RunID, t.Assessment = "seed-"+t.ID, "run-"+t.ID, t.ID+".json"
+		t.EvidenceDigest = strings.Repeat("ab", 32)
 		if t.Class != HealthyClass {
 			t.FaultStart = &start
 		}
@@ -193,6 +206,11 @@ func TestCorpusReadinessCountsTheWholeCorpus(t *testing.T) {
 		return !strings.HasPrefix(gap, "not measured: ") && !strings.HasPrefix(gap, "detection was not scored")
 	}) || scores.Trials >= len(manifest.Trials) {
 		t.Fatalf("ready %v gaps %v, %d of %d trials", scores.CorpusReady, scores.Gaps, scores.Trials, len(manifest.Trials))
+	}
+	// A replay could not tell whether a trial that pins nothing is still itself.
+	manifest.Trials[0].EvidenceDigest = ""
+	if scores, _ := ScoreEvaluation(manifest, assessments, SplitHeldOut); scores.CorpusReady || !slices.Contains(scores.Gaps, "1 trials without a pinned evidence digest") {
+		t.Fatalf("ready %v gaps %v", scores.CorpusReady, scores.Gaps)
 	}
 	all, _ := ScoreEvaluation(manifest, assessments, SplitAll)
 	cases := map[string]Rate{}

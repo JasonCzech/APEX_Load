@@ -1,0 +1,33 @@
+{
+  "schema": "apexload.rca_trial_plan.v1",
+  "seed": "example-1",
+  "phases_seconds": {"warm_up": 120, "steady": 360, "fault": 240, "recovery": 120},
+  "attempts": 3,
+  "discard_reasons": ["fault_unverified", "fault_not_cleared", "run_failed", "interrupted"],
+  "run_request": "run-request.json",
+  "providers": ["prometheus"],
+  "entries": [
+    {"name": "healthy", "class": "healthy", "trials": 100},
+    {"name": "cpu", "class": "cpu", "trials": 20, "faults": [{"kind": "cpu"}]},
+    {"name": "gc", "class": "garbage_collection", "trials": 20, "faults": [{"kind": "gc"}]},
+    {"name": "pool", "class": "pool_exhaustion", "trials": 20, "faults": [{"kind": "pool", "set": {"pool_max": 2, "pool_hold_ms": 200}}]},
+    {"name": "lock", "class": "lock", "trials": 20, "faults": [{"kind": "lock"}]},
+    {"name": "restart", "class": "restart", "trials": 20, "faults": [{"kind": "restart"}]},
+    {"name": "consumer-lag", "class": "consumer_lag", "trials": 20, "faults": [{"kind": "consumer_lag"}]},
+    {"name": "rate-limit", "class": "rate_limit", "trials": 20, "faults": [{"kind": "rate_limit"}]},
+    {"name": "retry-storm", "class": "retry_storm", "trials": 20, "faults": [{"kind": "retry_storm"}]},
+    {
+      "name": "pool-and-lag",
+      "class": "pool_and_consumer_lag",
+      "trials": 5,
+      "faults": [{"kind": "pool"}, {"kind": "consumer_lag"}],
+      "expect": {
+        "match": "all",
+        "signatures": [
+          {"signature": "pool_exhaustion", "role": "root", "fault": "pool"},
+          {"signature": "consumer_lag", "role": "root", "fault": "consumer_lag"}
+        ]
+      }
+    }
+  ]
+}
