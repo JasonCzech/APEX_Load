@@ -308,6 +308,43 @@ func TestWaitsOfAnotherReplicaSayNothing(t *testing.T) {
 	}
 }
 
+// A query may drop the namespace label: a pod's name without one is not another
+// pod's than the same name with one, so what else both name decides.
+func TestAPodNamedWithoutItsNamespaceIsNoOtherPod(t *testing.T) {
+	service := InfrastructureNodeID(InfraService, "db")
+	for _, c := range []struct {
+		statements, waits string
+		own               bool
+	}{
+		{"shop/db-0", "db-0", true},
+		{"db-0", "shop/db-0", true},
+		{"db-0", "db-0", true},
+		{"shop/db-0", "db-1", false},
+		{"db-0", "shop/db-1", false},
+		{"shop/db-0", "test/db-0", false},
+	} {
+		preset := func(kind, unit string, from, to float64, pod string) Series {
+			s := presetSeries(kind, unit, "db", 0, from, to, 45)
+			s.Nodes = []string{InfrastructureNodeID(InfraPod, pod), service}
+			// The labels that tell pods apart are in the nodes here.
+			s.Measured = &Measured{Source: "prom", Dimensions: map[string]string{"service_name": "db"}}
+			return s
+		}
+		for _, to := range []float64{0, 0.9} {
+			confidence, reason := ConfidenceMedium, "waits were not measured"
+			if c.own && to == 0 {
+				confidence, reason = ConfidenceHigh, ""
+			} else if c.own {
+				reason = "waits rose too"
+			}
+			h, v := judgePresets(t, "slow_query", preset(signatures.KindDBQueryTime, "ms", 4, 50, c.statements), preset(signatures.KindDBWait, "seconds/s", 0, to, c.waits))
+			if reasons := strings.Join(v.Reasons, "; "); confidenceOf(h) != confidence || !strings.Contains(reasons, reason) || reason == "" && reasons != "" {
+				t.Errorf("%s and %s, waits to %v: %q %q", c.statements, c.waits, to, confidenceOf(h), reasons)
+			}
+		}
+	}
+}
+
 // A pod is one thing whoever measured it, though each exporter is another.
 func TestAPodsCPUIsItsOwnFromAnotherExporter(t *testing.T) {
 	pod := func(kind string, from, to float64, at int, instance string) Series {

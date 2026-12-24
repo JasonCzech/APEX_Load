@@ -195,12 +195,24 @@ func podsDiffer(a, b []string) bool {
 		if len(other[form]) == 0 {
 			continue
 		}
-		if slices.ContainsFunc(names, func(n string) bool { return slices.Contains(other[form], n) }) {
+		if slices.ContainsFunc(names, func(n string) bool {
+			return slices.ContainsFunc(other[form], func(m string) bool { return mayBeOnePod(n, m) })
+		}) {
 			return false
 		}
 		differ = true
 	}
 	return differ
+}
+
+// mayBeOnePod reports whether two pod nodes of one form may be one pod: they are
+// one node or, where only one of them has a namespace, have one name.
+func mayBeOnePod(a, b string) bool {
+	_, of, _ := infrastructureNode(a)
+	_, other, _ := infrastructureNode(b)
+	_, name, qualified := strings.Cut(of, "/")
+	_, otherName, otherQualified := strings.Cut(other, "/")
+	return a == b || qualified && !otherQualified && name == other || otherQualified && !qualified && otherName == of
 }
 
 // labelsDiffer reports whether a label both series have tells what they
