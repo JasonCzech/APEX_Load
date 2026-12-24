@@ -699,6 +699,47 @@ export interface RcaAnalysisResponse {
   // archive_changed says the run's archive changed after the analysis read
   // it; evidence archived since is not in the analysis.
   archive_changed?: boolean
+  // device_excerpts are what mobile devices logged around the onsets (editors
+  // only), and device_media the video and screenshots of that time, whose
+  // files expire before the analysis.
+  device_excerpts?: RcaDeviceExcerpt[]
+  device_media?: RcaDeviceMedia[]
+  device_media_expired?: boolean
+  device_media_expires_at?: string
+  device_evidence_restricted?: boolean
+}
+
+// RcaDeviceMoment is a device session and the anomaly it is shown for.
+export interface RcaDeviceMoment {
+  device: string
+  group?: string
+  vuser_id: number
+  session_key: string
+  recording: string
+  anomaly_id: string
+}
+
+export interface RcaDeviceExcerpt extends RcaDeviceMoment {
+  log: string
+  from: string
+  to: string
+  clock_error_ms: number
+  lines: Array<{ line: number; at?: string; level?: string; text: string; app?: boolean; crash?: boolean; marker?: boolean }>
+  omitted_lines?: number
+  // incomplete says that the log does not hold every line of this time.
+  incomplete?: boolean
+  digest: string
+}
+
+export interface RcaDeviceMedia extends RcaDeviceMoment {
+  kind: string
+  artifact: string
+  at: string
+  offset_ms?: number
+  step?: number
+  action?: string
+  approximate?: boolean
+  offset_error_ms?: number
 }
 
 // RcaCritique is a review of an analysis that passed the narration check,

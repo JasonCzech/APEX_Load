@@ -591748,6 +591748,134 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  device_evidence_restricted:
+                    type: boolean
+                  device_excerpts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        anomaly_id:
+                          type: string
+                        clock_error_ms:
+                          type: integer
+                          format: int64
+                        device:
+                          type: string
+                        digest:
+                          type: string
+                        from:
+                          type: string
+                          format: date-time
+                        group:
+                          type: string
+                        incomplete:
+                          type: boolean
+                        lines:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              app:
+                                type: boolean
+                              at:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              crash:
+                                type: boolean
+                              level:
+                                type: string
+                              line:
+                                type: integer
+                                format: int64
+                              marker:
+                                type: boolean
+                              text:
+                                type: string
+                            required:
+                              - line
+                              - text
+                        log:
+                          type: string
+                        omitted_lines:
+                          type: integer
+                          format: int64
+                        recording:
+                          type: string
+                        session_key:
+                          type: string
+                        to:
+                          type: string
+                          format: date-time
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - anomaly_id
+                        - clock_error_ms
+                        - device
+                        - digest
+                        - from
+                        - lines
+                        - log
+                        - recording
+                        - session_key
+                        - to
+                        - vuser_id
+                  device_media:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        action:
+                          type: string
+                        anomaly_id:
+                          type: string
+                        approximate:
+                          type: boolean
+                        artifact:
+                          type: string
+                        at:
+                          type: string
+                          format: date-time
+                        device:
+                          type: string
+                        group:
+                          type: string
+                        kind:
+                          type: string
+                        offset_error_ms:
+                          type: integer
+                          format: int64
+                        offset_ms:
+                          type: integer
+                          format: int64
+                        recording:
+                          type: string
+                        session_key:
+                          type: string
+                        step:
+                          type: integer
+                          format: int64
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - anomaly_id
+                        - artifact
+                        - at
+                        - device
+                        - kind
+                        - recording
+                        - session_key
+                        - vuser_id
+                  device_media_expired:
+                    type: boolean
+                  device_media_expires_at:
+                    type: string
+                    format: date-time
+                    nullable: true
                   error:
                     type: string
                   inputs:
@@ -594088,6 +594216,128 @@ paths:
                       - revision
                       - schema_version
                       - validity
+                  device_evidence_restricted:
+                    type: boolean
+                  device_excerpts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        anomaly_id:
+                          type: string
+                        clock_error_ms:
+                          type: integer
+                          format: int64
+                        device:
+                          type: string
+                        digest:
+                          type: string
+                        from:
+                          type: string
+                          format: date-time
+                        group:
+                          type: string
+                        incomplete:
+                          type: boolean
+                        lines:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              app:
+                                type: boolean
+                              at:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              crash:
+                                type: boolean
+                              level:
+                                type: string
+                              line:
+                                type: integer
+                                format: int64
+                              marker:
+                                type: boolean
+                              text:
+                                type: string
+                            required:
+                              - line
+                              - text
+                        log:
+                          type: string
+                        omitted_lines:
+                          type: integer
+                          format: int64
+                        recording:
+                          type: string
+                        session_key:
+                          type: string
+                        to:
+                          type: string
+                          format: date-time
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - anomaly_id
+                        - clock_error_ms
+                        - device
+                        - digest
+                        - from
+                        - lines
+                        - log
+                        - recording
+                        - session_key
+                        - to
+                        - vuser_id
+                  device_media:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        action:
+                          type: string
+                        anomaly_id:
+                          type: string
+                        approximate:
+                          type: boolean
+                        artifact:
+                          type: string
+                        at:
+                          type: string
+                          format: date-time
+                        device:
+                          type: string
+                        group:
+                          type: string
+                        kind:
+                          type: string
+                        offset_error_ms:
+                          type: integer
+                          format: int64
+                        offset_ms:
+                          type: integer
+                          format: int64
+                        recording:
+                          type: string
+                        session_key:
+                          type: string
+                        step:
+                          type: integer
+                          format: int64
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - anomaly_id
+                        - artifact
+                        - at
+                        - device
+                        - kind
+                        - recording
+                        - session_key
+                        - vuser_id
                   evidence:
                     nullable: true
                   evidence_revision:
@@ -595975,6 +596225,134 @@ paths:
                     format: date-time
                     nullable: true
                   created_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  device_evidence_restricted:
+                    type: boolean
+                  device_excerpts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        anomaly_id:
+                          type: string
+                        clock_error_ms:
+                          type: integer
+                          format: int64
+                        device:
+                          type: string
+                        digest:
+                          type: string
+                        from:
+                          type: string
+                          format: date-time
+                        group:
+                          type: string
+                        incomplete:
+                          type: boolean
+                        lines:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              app:
+                                type: boolean
+                              at:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              crash:
+                                type: boolean
+                              level:
+                                type: string
+                              line:
+                                type: integer
+                                format: int64
+                              marker:
+                                type: boolean
+                              text:
+                                type: string
+                            required:
+                              - line
+                              - text
+                        log:
+                          type: string
+                        omitted_lines:
+                          type: integer
+                          format: int64
+                        recording:
+                          type: string
+                        session_key:
+                          type: string
+                        to:
+                          type: string
+                          format: date-time
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - anomaly_id
+                        - clock_error_ms
+                        - device
+                        - digest
+                        - from
+                        - lines
+                        - log
+                        - recording
+                        - session_key
+                        - to
+                        - vuser_id
+                  device_media:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        action:
+                          type: string
+                        anomaly_id:
+                          type: string
+                        approximate:
+                          type: boolean
+                        artifact:
+                          type: string
+                        at:
+                          type: string
+                          format: date-time
+                        device:
+                          type: string
+                        group:
+                          type: string
+                        kind:
+                          type: string
+                        offset_error_ms:
+                          type: integer
+                          format: int64
+                        offset_ms:
+                          type: integer
+                          format: int64
+                        recording:
+                          type: string
+                        session_key:
+                          type: string
+                        step:
+                          type: integer
+                          format: int64
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - anomaly_id
+                        - artifact
+                        - at
+                        - device
+                        - kind
+                        - recording
+                        - session_key
+                        - vuser_id
+                  device_media_expired:
+                    type: boolean
+                  device_media_expires_at:
                     type: string
                     format: date-time
                     nullable: true
@@ -598736,6 +599114,134 @@ paths:
                     format: date-time
                     nullable: true
                   created_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  device_evidence_restricted:
+                    type: boolean
+                  device_excerpts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        anomaly_id:
+                          type: string
+                        clock_error_ms:
+                          type: integer
+                          format: int64
+                        device:
+                          type: string
+                        digest:
+                          type: string
+                        from:
+                          type: string
+                          format: date-time
+                        group:
+                          type: string
+                        incomplete:
+                          type: boolean
+                        lines:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              app:
+                                type: boolean
+                              at:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              crash:
+                                type: boolean
+                              level:
+                                type: string
+                              line:
+                                type: integer
+                                format: int64
+                              marker:
+                                type: boolean
+                              text:
+                                type: string
+                            required:
+                              - line
+                              - text
+                        log:
+                          type: string
+                        omitted_lines:
+                          type: integer
+                          format: int64
+                        recording:
+                          type: string
+                        session_key:
+                          type: string
+                        to:
+                          type: string
+                          format: date-time
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - anomaly_id
+                        - clock_error_ms
+                        - device
+                        - digest
+                        - from
+                        - lines
+                        - log
+                        - recording
+                        - session_key
+                        - to
+                        - vuser_id
+                  device_media:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        action:
+                          type: string
+                        anomaly_id:
+                          type: string
+                        approximate:
+                          type: boolean
+                        artifact:
+                          type: string
+                        at:
+                          type: string
+                          format: date-time
+                        device:
+                          type: string
+                        group:
+                          type: string
+                        kind:
+                          type: string
+                        offset_error_ms:
+                          type: integer
+                          format: int64
+                        offset_ms:
+                          type: integer
+                          format: int64
+                        recording:
+                          type: string
+                        session_key:
+                          type: string
+                        step:
+                          type: integer
+                          format: int64
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - anomaly_id
+                        - artifact
+                        - at
+                        - device
+                        - kind
+                        - recording
+                        - session_key
+                        - vuser_id
+                  device_media_expired:
+                    type: boolean
+                  device_media_expires_at:
                     type: string
                     format: date-time
                     nullable: true

@@ -37144,6 +37144,49 @@ export interface operations {
             "auto_analyze"?: boolean;
             "completed_at"?: (string) | null;
             "created_at"?: (string) | null;
+            "device_evidence_restricted"?: boolean;
+            "device_excerpts"?: Array<{
+              "anomaly_id": string;
+              "clock_error_ms": number;
+              "device": string;
+              "digest": string;
+              "from": string;
+              "group"?: string;
+              "incomplete"?: boolean;
+              "lines": Array<{
+                "app"?: boolean;
+                "at"?: (string) | null;
+                "crash"?: boolean;
+                "level"?: string;
+                "line": number;
+                "marker"?: boolean;
+                "text": string;
+              }>;
+              "log": string;
+              "omitted_lines"?: number;
+              "recording": string;
+              "session_key": string;
+              "to": string;
+              "vuser_id": number;
+            }>;
+            "device_media"?: Array<{
+              "action"?: string;
+              "anomaly_id": string;
+              "approximate"?: boolean;
+              "artifact": string;
+              "at": string;
+              "device": string;
+              "group"?: string;
+              "kind": string;
+              "offset_error_ms"?: number;
+              "offset_ms"?: number;
+              "recording": string;
+              "session_key": string;
+              "step"?: number;
+              "vuser_id": number;
+            }>;
+            "device_media_expired"?: boolean;
+            "device_media_expires_at"?: (string) | null;
             "error"?: string;
             "inputs"?: ({
               "archive": string;
@@ -96826,6 +96869,49 @@ export interface operations {
             "auto_analyze"?: boolean;
             "completed_at"?: (string) | null;
             "created_at"?: (string) | null;
+            "device_evidence_restricted"?: boolean;
+            "device_excerpts"?: Array<{
+              "anomaly_id": string;
+              "clock_error_ms": number;
+              "device": string;
+              "digest": string;
+              "from": string;
+              "group"?: string;
+              "incomplete"?: boolean;
+              "lines": Array<{
+                "app"?: boolean;
+                "at"?: (string) | null;
+                "crash"?: boolean;
+                "level"?: string;
+                "line": number;
+                "marker"?: boolean;
+                "text": string;
+              }>;
+              "log": string;
+              "omitted_lines"?: number;
+              "recording": string;
+              "session_key": string;
+              "to": string;
+              "vuser_id": number;
+            }>;
+            "device_media"?: Array<{
+              "action"?: string;
+              "anomaly_id": string;
+              "approximate"?: boolean;
+              "artifact": string;
+              "at": string;
+              "device": string;
+              "group"?: string;
+              "kind": string;
+              "offset_error_ms"?: number;
+              "offset_ms"?: number;
+              "recording": string;
+              "session_key": string;
+              "step"?: number;
+              "vuser_id": number;
+            }>;
+            "device_media_expired"?: boolean;
+            "device_media_expires_at"?: (string) | null;
             "error"?: string;
             "inputs"?: ({
               "archive": string;
@@ -97554,6 +97640,49 @@ export interface operations {
             "auto_analyze"?: boolean;
             "completed_at"?: (string) | null;
             "created_at"?: (string) | null;
+            "device_evidence_restricted"?: boolean;
+            "device_excerpts"?: Array<{
+              "anomaly_id": string;
+              "clock_error_ms": number;
+              "device": string;
+              "digest": string;
+              "from": string;
+              "group"?: string;
+              "incomplete"?: boolean;
+              "lines": Array<{
+                "app"?: boolean;
+                "at"?: (string) | null;
+                "crash"?: boolean;
+                "level"?: string;
+                "line": number;
+                "marker"?: boolean;
+                "text": string;
+              }>;
+              "log": string;
+              "omitted_lines"?: number;
+              "recording": string;
+              "session_key": string;
+              "to": string;
+              "vuser_id": number;
+            }>;
+            "device_media"?: Array<{
+              "action"?: string;
+              "anomaly_id": string;
+              "approximate"?: boolean;
+              "artifact": string;
+              "at": string;
+              "device": string;
+              "group"?: string;
+              "kind": string;
+              "offset_error_ms"?: number;
+              "offset_ms"?: number;
+              "recording": string;
+              "session_key": string;
+              "step"?: number;
+              "vuser_id": number;
+            }>;
+            "device_media_expired"?: boolean;
+            "device_media_expires_at"?: (string) | null;
             "error"?: string;
             "inputs"?: ({
               "archive": string;
@@ -98291,6 +98420,47 @@ export interface operations {
                 "symptom": string;
               }>;
             };
+            "device_evidence_restricted"?: boolean;
+            "device_excerpts"?: Array<{
+              "anomaly_id": string;
+              "clock_error_ms": number;
+              "device": string;
+              "digest": string;
+              "from": string;
+              "group"?: string;
+              "incomplete"?: boolean;
+              "lines": Array<{
+                "app"?: boolean;
+                "at"?: (string) | null;
+                "crash"?: boolean;
+                "level"?: string;
+                "line": number;
+                "marker"?: boolean;
+                "text": string;
+              }>;
+              "log": string;
+              "omitted_lines"?: number;
+              "recording": string;
+              "session_key": string;
+              "to": string;
+              "vuser_id": number;
+            }>;
+            "device_media"?: Array<{
+              "action"?: string;
+              "anomaly_id": string;
+              "approximate"?: boolean;
+              "artifact": string;
+              "at": string;
+              "device": string;
+              "group"?: string;
+              "kind": string;
+              "offset_error_ms"?: number;
+              "offset_ms"?: number;
+              "recording": string;
+              "session_key": string;
+              "step"?: number;
+              "vuser_id": number;
+            }>;
             "evidence"?: (unknown) | null;
             "evidence_revision": number;
             "excerpts": Array<{

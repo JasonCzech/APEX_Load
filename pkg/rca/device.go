@@ -46,6 +46,15 @@ const (
 	LimitationDeviceHubRTTUnavailable = "device_hub_rtt_unavailable"
 	// LimitationDeviceLaunchSparse: a device launched the app too rarely.
 	LimitationDeviceLaunchSparse = "device_launch_sparse"
+	// Why a device's log is not shown around a symptom's onset, or not all of
+	// it: its times cannot be placed on the run's, or not closely enough; it is
+	// past its retention, or could not be read; or lines near the onset were
+	// not kept, so that none are there does not say that none were written.
+	LimitationDeviceClockUnknown    = "device_clock_unknown"
+	LimitationDeviceClockErrorLarge = "device_clock_error_large"
+	LimitationDeviceLogExpired      = "device_log_expired"
+	LimitationDeviceLogUnreadable   = "device_log_unreadable"
+	LimitationDeviceLogTruncated    = "device_log_truncated"
 )
 
 // MaxDeviceTimeLabels bounds the devices whose screen times are judged: those
@@ -279,6 +288,24 @@ func (b *graphBuilder) runOn(runs []GraphRun) {
 		device := b.node(GraphNode{ID: DeviceNodeID(r.Device), Kind: NodeDevice, Label: r.Device}).ID
 		b.edge(GraphEdge{Kind: EdgeRunsOn, From: action, To: device, Confidence: ConfidenceExplicit, Provenance: ProvenanceArchiveRows, Used: true})
 	}
+}
+
+// DevicesOfSeries lists the labels of the devices a series is about: the one it
+// is of, or those that ran the transaction or action it is of.
+func DevicesOfSeries(id string, runs []GraphRun) []string {
+	nodes := seriesNodes(Series{ID: id})
+	var out []string
+	for _, node := range nodes {
+		if label, ok := strings.CutPrefix(node, NodeDevice+":"); ok {
+			out = append(out, label)
+		}
+	}
+	for _, r := range runs {
+		if r.Device != "" && (slices.Contains(nodes, ActionNodeID(r.Action)) || r.Transaction != "" && slices.Contains(nodes, TransactionNodeID(r.Transaction))) {
+			out = append(out, r.Device)
+		}
+	}
+	return uniqueSorted(out)
 }
 
 // devicesOf lists the devices that ran an action of a transaction, those of

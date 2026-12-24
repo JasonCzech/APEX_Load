@@ -1008,34 +1008,48 @@ func (s *Server) handleDownloadRunArchiveDeviceArtifact(w http.ResponseWriter, r
 	http.ServeContent(w, r, filename, info.ModTime(), file)
 }
 
-// openVerifiedDeviceArtifact opens a declared device artifact of an
+// deviceArtifactError is why a device artifact could not be opened, as a
+// request for it is answered.
+type deviceArtifactError struct {
+	status  int
+	message string
+}
+
+// openVerifiedDeviceArtifact is openDeviceArtifact for a request: on failure it
+// answers it and reports false.
+func openVerifiedDeviceArtifact(ctx context.Context, w http.ResponseWriter, record *storage.RunArchiveRecord, lease *archiveMaterializationLease, manifest *RunArchiveManifest, declared RunArchiveEvidenceArtifact) (*os.File, os.FileInfo, bool) {
+	file, info, problem := openDeviceArtifact(ctx, record, lease, manifest, declared)
+	if problem != nil {
+		writeError(w, problem.status, problem.message)
+		return nil, nil, false
+	}
+	return file, info, true
+}
+
+// openDeviceArtifact opens a declared device artifact of an
 // archive whose lease the caller holds: an object-store archive's file is
 // fetched on demand first, and the file's SHA-256 is checked once per
-// archive, name, size and modification time. On failure it answers the
-// request itself and reports false; the caller closes the file.
-func openVerifiedDeviceArtifact(ctx context.Context, w http.ResponseWriter, record *storage.RunArchiveRecord, lease *archiveMaterializationLease, manifest *RunArchiveManifest, declared RunArchiveEvidenceArtifact) (*os.File, os.FileInfo, bool) {
+// archive, name, size and modification time. The caller closes the file.
+func openDeviceArtifact(ctx context.Context, record *storage.RunArchiveRecord, lease *archiveMaterializationLease, manifest *RunArchiveManifest, declared RunArchiveEvidenceArtifact) (*os.File, os.FileInfo, *deviceArtifactError) {
 	name := declared.Name
 	// An object-store archive's device files are not materialized with
 	// the archive: this one is fetched on demand and verified once.
 	descriptor, described := lazyArchiveArtifacts(manifest)[name]
 	if !described || checkLazyArchiveArtifact(manifest, descriptor) != nil {
-		writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
-		return nil, nil, false
+		return nil, nil, &deviceArtifactError{http.StatusConflict, "archived device artifact differs from its manifest"}
 	}
-	ensure := func() bool {
+	ensure := func() *deviceArtifactError {
 		err := ensureLazyArchiveArtifact(ctx, record, descriptor, lease)
 		if err == nil {
-			return true
+			return nil
 		}
 		if errors.Is(err, errRunArchiveUnreadable) {
-			writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
-			return false
+			return &deviceArtifactError{http.StatusConflict, "archived device artifact differs from its manifest"}
 		}
-		writeError(w, http.StatusServiceUnavailable, "the archived device artifact could not be fetched")
-		return false
+		return &deviceArtifactError{http.StatusServiceUnavailable, "the archived device artifact could not be fetched"}
 	}
-	if !ensure() {
-		return nil, nil, false
+	if problem := ensure(); problem != nil {
+		return nil, nil, problem
 	}
 	if deviceArtifactBeforeOpenTestHook != nil {
 		deviceArtifactBeforeOpenTestHook(record.ArchivePath, name)
@@ -1044,19 +1058,17 @@ func openVerifiedDeviceArtifact(ctx context.Context, w http.ResponseWriter, reco
 	if errors.Is(err, os.ErrNotExist) {
 		// The copy just fetched was removed before it was opened (a CI
 		// evidence pass removes a damaged copy): it is fetched once more.
-		if !ensure() {
-			return nil, nil, false
+		if problem := ensure(); problem != nil {
+			return nil, nil, problem
 		}
 		file, info, err = openArchiveArtifactForRead(record.ArchivePath, name)
 	}
 	if err != nil {
-		writeError(w, http.StatusNotFound, "device artifact not found in this archive")
-		return nil, nil, false
+		return nil, nil, &deviceArtifactError{http.StatusNotFound, "device artifact not found in this archive"}
 	}
 	if info.Size() != declared.Bytes {
 		file.Close()
-		writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
-		return nil, nil, false
+		return nil, nil, &deviceArtifactError{http.StatusConflict, "archived device artifact differs from its manifest"}
 	}
 	// The file is hashed once per archive, name, size and modification
 	// time, not on every range request of a video being seeked.
@@ -1073,15 +1085,13 @@ func openVerifiedDeviceArtifact(ctx context.Context, w http.ResponseWriter, reco
 				}
 			}
 			file.Close()
-			writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
-			return nil, nil, false
+			return nil, nil, &deviceArtifactError{http.StatusConflict, "archived device artifact differs from its manifest"}
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			file.Close()
-			writeError(w, http.StatusInternalServerError, "failed to read the archived device artifact")
-			return nil, nil, false
+			return nil, nil, &deviceArtifactError{http.StatusInternalServerError, "failed to read the archived device artifact"}
 		}
 		deviceArtifactVerified.add(verifiedKey, info)
 	}
-	return file, info, true
+	return file, info, nil
 }

@@ -2948,6 +2948,13 @@ sentence on how to read the outcome:
   is missing; turning on trace context, binding monitor sources or running
   longer at each load level usually helps.
 
+For runs on mobile devices, **Devices at the symptom** shows what the devices
+logged around the onset, crashes and errors first, and opens their video and
+screenshots at that moment. It needs editor access. The files expire with the
+device evidence; the log lines stay with the analysis. **Limitations** says when a
+device's log is left out, for example because its clock was not compared with the
+run's.
+
 The same marks appear on the **Performance** timeline, where selecting one
 opens its hypothesis, and error patterns name the hypotheses they overlap.
 

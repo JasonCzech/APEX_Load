@@ -357,6 +357,8 @@ func boundStoredRCAPayload(payload *rcaAnalysisPayload) ([]byte, error) {
 		return err == nil && len(b) <= storage.MaxRCAPayloadBytes-rcaTrimHeadroom
 	}
 	offered := len(body)
+	// Nothing rests on what the devices logged and showed.
+	cutDevice := payload.rcaDeviceEvidence.trim(fits)
 	// Excerpts no hypothesis cites go first; the excerpts of anomalies the
 	// cut assessment drops go with them, and the rest go before the SLA
 	// details.
@@ -364,7 +366,7 @@ func boundStoredRCAPayload(payload *rcaAnalysisPayload) ([]byte, error) {
 	cutAssessment := trimRCAAssessment(payload.Assessment, fits)
 	payload.Excerpts = citedExcerpts(payload.Assessment, payload.Excerpts)
 	cutExcerpts = halveRCAExcerpts(&payload.Excerpts, fits) || cutExcerpts
-	if cutExcerpts || cutAssessment || trimRCADetails(payload.Assessment, fits) {
+	if cutDevice || cutExcerpts || cutAssessment || trimRCADetails(payload.Assessment, fits) {
 		payload.Assessment.Limitations = append(payload.Assessment.Limitations, rca.Limitation{Code: limitationAssessmentTrimmed,
 			Detail: fmt.Sprintf("the assessment and its evidence excerpts were %d bytes and were cut to the stored limit of %d; the least load-bearing parts went first", offered, storage.MaxRCAPayloadBytes)})
 	}

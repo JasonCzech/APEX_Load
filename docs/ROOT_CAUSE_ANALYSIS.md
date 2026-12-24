@@ -623,6 +623,35 @@ evidence.
   gives their number, because the run's error rate and SLAs still count them. If the
   script has an action of the same name, that action's latency, error rate and
   throughput keep both, which the limitation says.
+- **Devices at the symptom.** Beside the assessment, an analysis keeps what the
+  devices it is about logged and showed around the onset. It is there to read: it
+  changes no score, and nothing in the assessment rests on it. The devices are those
+  whose own series changed, then those that ran the changed action or
+  transaction, for the best-ranked hypothesis's symptoms first, and three at
+  most. Each is looked at from 30 seconds before the onset to 30 seconds after,
+  or as far as the onset is uncertain where that is more, and as far again as the
+  log's clock may be off.
+  - `device_excerpts[]` are the log's lines, frozen with a SHA-256 of them, at most
+    40 lines or 8 KiB a device and 1 KiB a line: crash reports and gaps first, then
+    errors, then the rest, the app's own first in each, the nearest to the onset
+    first. `omitted_lines` counts the others. They are the archive's lines, which
+    were scrubbed when they were captured.
+  - `device_media[]` name the video that shows the onset, with the offset and the
+    step there, and the three nearest screenshots. They are references: the files
+    stay in the archive, for editors, until the device evidence's retention ends.
+    `device_media_expired` then says so, and the analysis is not stale for it. The
+    frozen lines stay readable to editors as long as the analysis does.
+  - A log is left out when its device's clock was not compared with the run's
+    (`device_clock_unknown`), is known less closely than 2 seconds or the width of
+    the symptom's intervals (`device_clock_error_large`), had expired when the run
+    was analyzed (`device_log_expired`) or could not be read
+    (`device_log_unreadable`). A log keeps its start and its end and drops its
+    middle when it is too large; where that, or another gap, is near the onset, the excerpt is
+    `incomplete` and `device_log_truncated` says that a crash or an error may be
+    missing. These limits are starting values, not calibrated on real devices.
+  - Viewers get no lines, only which device and moment there is something to see of
+    (`device_evidence_restricted`), in the analysis and its bundle alike. A run's
+    exported dataset has neither lines nor references, whoever exports it.
 - **Provider event series.** What the monitoring providers recorded as
   happening (`monitor_diagnostics.v1.jsonl`, now part of the evidence digest)
   becomes `event/<source>/<entity>/<kind>` series (`pkg/api/rca_events.go`,
@@ -1989,7 +2018,7 @@ returning v1.
 | `PUT /api/v1/projects/{id}/analysis-settings` | Project admin | Body `{expected_revision, root_cause, business_keys}`; 409 when the settings changed since that revision |
 
 - **Stored size.** An assessment larger than the 2 MiB stored limit is cut,
-  not failed. The least load-bearing parts go first: how long detection judged
+  not failed. The least load-bearing parts go first: what the devices logged and showed, how long detection judged
   (then null) and the changed causes' `nodes`, the runs refused as an
   automatic baseline (never the selected one), the coverage rows'
   source lists, validity windows,
@@ -2038,7 +2067,8 @@ returning v1.
   transaction instance with its requests; `archive.17` reads what mobile
   devices sampled, which actions each ran, how long launches and screens took
   and the time to reach the devices, which sessions never opened or were
-  lost, and how the devices and their app differ from the baseline's). Changing a value makes a new analysis; a change to
+  lost, how the devices and their app differ from the baseline's, and what they
+  logged and showed around the symptoms). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;
@@ -2211,11 +2241,12 @@ returning v1.
   reference ID hypotheses cite; analyses made before excerpts existed have
   none until re-analyzed. Excerpts no hypothesis cites are cut first
   when an assessment is trimmed, and an excerpt goes with its anomaly. The
-  bundle is cut in this order: an evidence inventory over 16 KiB, uncited
+  bundle is cut in this order: what the devices logged and showed, an evidence inventory over 16 KiB, uncited
   excerpts, the assessment as stored assessments are cut, the inventory,
   the remaining excerpts, and last the SLA details.
 - **Agents and critiques.** An agent narrates an analysis from its bundle.
-  The narration check rejects a narrative that cites a reference ID
+  What the devices logged and showed is not part of what the check reads, so a
+  narrative cannot cite it. The narration check rejects a narrative that cites a reference ID
   (`anomaly-…`, `hypothesis-…`, `evidence-…` or the analysis ID) the bundle
   does not hold, a time or date no bundle time matches at the precision
   written, or a number no bundle number rounds to at the precision written.

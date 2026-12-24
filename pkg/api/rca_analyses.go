@@ -120,7 +120,9 @@ const (
 // version when the baseline did not drive it, and other models, another app
 // build or other network conditions are changes since the baseline. The rows of device sessions that did not
 // open are events of the hub, not symptoms, and validity reads which VUsers had
-// no device and how many samples are missing.
+// no device and how many samples are missing. What the devices logged, filmed and
+// photographed around the symptoms is kept beside the assessment, which does not
+// rest on it.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -220,7 +222,8 @@ type rcaAnalysisPayload struct {
 	// Excerpts are the series windows the assessment's evidence references
 	// name, frozen with it.
 	Excerpts []RCAEvidenceExcerpt `json:"excerpts,omitempty"`
-	Error    string               `json:"error,omitempty"`
+	rcaDeviceEvidence
+	Error string `json:"error,omitempty"`
 	// ArchiveManifest is the digest of the whole archive manifest when the
 	// inputs were frozen. Inputs.Archive covers only what the analysis reads,
 	// so an unchanged manifest digest says the archive is unchanged without
@@ -268,6 +271,19 @@ type RCAAnalysisResponse struct {
 	TelemetryCoverage           *TelemetryCoverageRecord        `json:"telemetry_coverage,omitempty"`
 	TelemetryPolicySegments     []TelemetryPolicySegmentReceipt `json:"telemetry_policy_segments,omitempty"`
 	TelemetryValidityFindings   []TelemetryValidityFinding      `json:"telemetry_validity_findings,omitempty"`
+
+	// DeviceExcerpts are the lines that mobile devices logged around the
+	// symptoms' onsets. They illustrate the assessment, which does not rest on
+	// them, and only editors get them.
+	DeviceExcerpts []RCADeviceExcerpt `json:"device_excerpts,omitempty"`
+	// DeviceMedia name the video and screenshots of that time. The files expire
+	// before the analysis does.
+	DeviceMedia          []RCADeviceMedia `json:"device_media,omitempty"`
+	DeviceMediaExpired   bool             `json:"device_media_expired,omitempty"`
+	DeviceMediaExpiresAt *time.Time       `json:"device_media_expires_at,omitempty"`
+	// DeviceEvidenceRestricted says that the requester may not read the
+	// devices' logs, video and screenshots, of which there are some.
+	DeviceEvidenceRestricted bool `json:"device_evidence_restricted,omitempty"`
 }
 
 // RCABundle is an analysis with its evidence, bounded for agents and export
@@ -282,6 +298,12 @@ type RCABundle struct {
 	Excerpts         []RCAEvidenceExcerpt `json:"excerpts"`
 	EvidenceRevision int64                `json:"evidence_revision"`
 	Evidence         *json.RawMessage     `json:"evidence,omitempty"`
+	// DeviceExcerpts and DeviceMedia are what mobile devices logged and showed
+	// around the symptoms' onsets, the log lines for editors only.
+	DeviceExcerpts []RCADeviceExcerpt `json:"device_excerpts,omitempty"`
+	DeviceMedia    []RCADeviceMedia   `json:"device_media,omitempty"`
+	// DeviceEvidenceRestricted says that the lines were left out for the requester.
+	DeviceEvidenceRestricted bool `json:"device_evidence_restricted,omitempty"`
 	// Truncated means windows, excerpts or evidence were left out to stay
 	// within 256 KiB.
 	Truncated bool `json:"truncated"`
@@ -798,6 +820,7 @@ func (s *Server) handleCreateRCAAnalysis(w http.ResponseWriter, r *http.Request)
 	}
 	out := rcaAnalysisResponse(analysis, projectAnalysisGates(s.store, project))
 	s.attachRCAAnalysisTelemetry(r.Context(), test.ID, &out)
+	s.attachRCADeviceEvidence(w, r, analysis, &out)
 	writeJSON(w, status, out)
 }
 
@@ -866,7 +889,9 @@ func (s *Server) rcaAnalysisForRequest(w http.ResponseWriter, r *http.Request) (
 // assessment. Saved analyses stay readable when the project gate is off.
 func (s *Server) handleGetRCAAnalysis(w http.ResponseWriter, r *http.Request) {
 	if analysis, ok := s.rcaAnalysisForRequest(w, r); ok {
-		writeJSON(w, http.StatusOK, s.currentRCAAnalysisResponse(r.Context(), analysis))
+		out := s.currentRCAAnalysisResponse(r.Context(), analysis)
+		s.attachRCADeviceEvidence(w, r, analysis, &out)
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -1013,7 +1038,9 @@ func (s *Server) handleGetRCAAssessmentV2(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.currentRCAAnalysisResponse(r.Context(), latest))
+	out := s.currentRCAAnalysisResponse(r.Context(), latest)
+	s.attachRCADeviceEvidence(w, r, latest, &out)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleGetRCABundle returns a completed analysis with its evidence, within
@@ -1028,12 +1055,12 @@ func (s *Server) handleGetRCABundle(w http.ResponseWriter, r *http.Request) {
 		}
 		maxBytes = parsed
 	}
-	if bundle, _, ok := s.rcaBundleForRequest(w, r); ok {
-		if maxBytes < rcaMaxBundleBytes {
-			// A smaller bundle fits an agent's context; the narration check
-			// still reads the full one.
-			bundle = boundRCABundleTo(bundle, maxBytes)
-		}
+	if bundle, analysis, ok := s.rcaBundleForRequest(w, r); ok {
+		device, restricted := s.rcaDeviceEvidenceFor(w, r, analysis)
+		bundle.DeviceExcerpts, bundle.DeviceMedia, bundle.DeviceEvidenceRestricted = device.DeviceExcerpts, device.DeviceMedia, restricted
+		// A smaller bundle fits an agent's context; the narration check
+		// still reads the full one.
+		bundle = boundRCABundleTo(bundle, maxBytes)
 		writeJSON(w, http.StatusOK, bundle)
 	}
 }
@@ -1064,8 +1091,8 @@ func (s *Server) rcaBundleForRequest(w http.ResponseWriter, r *http.Request) (RC
 // keeps room for; a larger one goes before the assessment is cut for it.
 const rcaBundleInventoryReserve = 16 << 10
 
-// boundRCABundle cuts the bundle until it fits 256 KiB: an oversized
-// evidence inventory, excerpts no hypothesis cites, then the assessment as
+// boundRCABundle cuts the bundle until it fits 256 KiB: what the devices logged
+// and showed, an oversized evidence inventory, excerpts no hypothesis cites, then the assessment as
 // the stored one is cut (with the excerpts of the anomalies it drops), then
 // the inventory, the remaining excerpts and last the SLA details. It marks
 // what it cut.
@@ -1078,6 +1105,13 @@ func boundRCABundleTo(bundle RCABundle, maxBytes int) RCABundle {
 	fits := func() bool {
 		body, err := json.Marshal(bundle)
 		return err == nil && len(body) <= maxBytes
+	}
+	device := rcaDeviceEvidence{bundle.DeviceExcerpts, bundle.DeviceMedia}
+	if device.trim(func() bool {
+		bundle.DeviceExcerpts, bundle.DeviceMedia = device.DeviceExcerpts, device.DeviceMedia
+		return fits()
+	}) {
+		bundle.Truncated = true
 	}
 	if bundle.Evidence != nil && len(*bundle.Evidence) > rcaBundleInventoryReserve && !fits() {
 		bundle.Evidence, bundle.Truncated = nil, true
@@ -1149,7 +1183,7 @@ func (s *Server) rcaJobRunner() *leasedJobRunner[storage.RCAAnalysis] {
 			fail: func(analysis *storage.RCAAnalysis, owner string, term executionLeaseTerm, message string) error {
 				var payload rcaAnalysisPayload
 				_ = json.Unmarshal(analysis.Payload, &payload)
-				payload.Assessment, payload.Excerpts, payload.Error = nil, nil, message
+				payload.Assessment, payload.Excerpts, payload.rcaDeviceEvidence, payload.Error = nil, nil, rcaDeviceEvidence{}, message
 				body, _ := json.Marshal(payload)
 				leaseName, leaseOwner, generation := s.fencedLease(term)
 				_, err := store.CompleteRCAAnalysisFenced(analysis.ID, owner, storage.RCAStateFailed, body, time.Now(), leaseName, leaseOwner, generation)
@@ -1214,9 +1248,16 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	}
 	state := storage.RCAStateCompleted
 	var excerpts []RCAEvidenceExcerpt
+	var device rcaDeviceEvidence
 	assessment, runErr := recoverRCAAssessment(analysis.ID, func() (*rca.Assessment, error) {
-		assessment, taken, err := s.assessRCAAnalysisWithExcerpts(ctx, analysis, payload)
-		excerpts = taken
+		evidence, assessment, err := s.assessRCAAnalysisWithEvidence(ctx, analysis, payload)
+		if err != nil {
+			return nil, err
+		}
+		excerpts = rcaEvidenceExcerpts(assessment, evidence.input.Detection.Series)
+		var limitations []rca.Limitation
+		device, limitations, err = s.readRCADeviceEvidence(ctx, analysis.TestID, evidence, assessment)
+		assessment.Limitations = append(assessment.Limitations, limitations...)
 		return assessment, err
 	})
 	if runErr != nil && ctx.Err() != nil {
@@ -1227,11 +1268,11 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	if runErr != nil {
 		state, payload.Error = storage.RCAStateFailed, runErr.Error()
 	} else {
-		payload.Assessment, payload.Excerpts = assessment, excerpts
+		payload.Assessment, payload.Excerpts, payload.rcaDeviceEvidence = assessment, excerpts, device
 	}
 	body, err := boundStoredRCAPayload(&payload)
 	if err != nil {
-		state, payload.Assessment, payload.Error = storage.RCAStateFailed, nil, "assessment exceeds the stored size limit"
+		state, payload.Assessment, payload.rcaDeviceEvidence, payload.Error = storage.RCAStateFailed, nil, rcaDeviceEvidence{}, "assessment exceeds the stored size limit"
 		body, _ = json.Marshal(payload)
 	}
 	leaseName, leaseOwner, generation := s.fencedLease(term)
@@ -1264,13 +1305,12 @@ func recoverRCAAssessment(analysisID string, assess func() (*rca.Assessment, err
 
 // assessRCAAnalysis computes an analysis's assessment from its frozen inputs.
 func (s *Server) assessRCAAnalysis(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rca.Assessment, error) {
-	assessment, _, err := s.assessRCAAnalysisWithExcerpts(ctx, analysis, payload)
+	_, assessment, err := s.assessRCAAnalysisWithEvidence(ctx, analysis, payload)
 	return assessment, err
 }
 
-// assessRCAAnalysisWithExcerpts also takes the evidence excerpts the
-// assessment's references name, from the series it judged.
-func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rca.Assessment, []RCAEvidenceExcerpt, error) {
+// assessRCAAnalysisWithEvidence also returns the evidence it judged.
+func (s *Server) assessRCAAnalysisWithEvidence(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rcaAnalysisEvidence, *rca.Assessment, error) {
 	if payload.Inputs.Engine != rcaEngineVersion {
 		return nil, nil, errors.New("the analysis engine changed after this analysis was queued; request a new analysis")
 	}
@@ -1278,14 +1318,15 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	if err != nil {
 		return nil, nil, err
 	}
-	assessment := evidence.assess(rca.DefaultParams, evidence.budgeter)
-	return assessment, rcaEvidenceExcerpts(assessment, evidence.input.Detection.Series), nil
+	return evidence, evidence.assess(rca.DefaultParams, evidence.budgeter), nil
 }
 
 // rcaAnalysisEvidence is an analysis's frozen inputs as the engine reads them.
 type rcaAnalysisEvidence struct {
 	input    rca.AnalysisInput
 	budgeter *rca.Budgeter
+	// deviceFiles says that the run kept devices' logs, video or screenshots.
+	deviceFiles bool
 	// complete adds to an assessment what is known apart from the engine.
 	complete func(*rca.Assessment)
 }
@@ -1559,7 +1600,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	var targetLimitations []rca.Limitation
 	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, input.Detection.Series)
 	attachBoundSources(input.Detection.Series, bindings)
-	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, complete: func(assessment *rca.Assessment) {
+	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
 		var limitations []rca.Limitation
 		assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics)
 		assessment.Limitations = append(assessment.Limitations, limitations...)
