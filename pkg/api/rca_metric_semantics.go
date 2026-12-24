@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/dynatrace"
@@ -258,6 +259,13 @@ func blends(base prometheus.BaseMetric, polarity string, dimensions map[string]s
 		}
 	}
 	return true
+}
+
+// window is how long before its time what a query returns may describe: the
+// longest range it reads.
+func (m *rcaMetricSemantics) window(point analysis.MetricPoint) time.Duration {
+	m.queried(point)
+	return m.read[sourceMetric{point.Source, point.Provider.QueryID}].base.Window
 }
 
 // queried is the entry of the Prometheus query behind a point. The metric the

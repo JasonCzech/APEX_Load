@@ -3,6 +3,7 @@ package prometheus
 import (
 	"math"
 	"slices"
+	"time"
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
@@ -20,6 +21,9 @@ type BaseMetric struct {
 	// Summed says several series were added up, and Averaged, Lowest and Highest
 	// that one value stands for several by its avg, min or max.
 	Summed, Averaged, Lowest, Highest bool
+	// Window is the longest range the expression reads at each time, whether or
+	// not it follows one metric.
+	Window time.Duration
 
 	matchers []*labels.Matcher
 }
@@ -66,15 +70,22 @@ func ExpressionMetrics(q Query) (base BaseMetric, follows bool, names []string) 
 	if err != nil {
 		return BaseMetric{}, false, nil
 	}
+	var window time.Duration
 	parser.Inspect(parsed, func(n parser.Node, _ []parser.Node) error {
-		if v, ok := n.(*parser.VectorSelector); ok {
+		switch v := n.(type) {
+		case *parser.VectorSelector:
 			if name := selectedMetric(v); name != "" {
 				names = append(names, name)
 			}
+		case *parser.MatrixSelector:
+			window = max(window, v.Range)
+		case *parser.SubqueryExpr:
+			window = max(window, v.Range)
 		}
 		return nil
 	})
 	base, follows = followedMetric(parsed)
+	base.Window = window
 	return base, follows, names
 }
 

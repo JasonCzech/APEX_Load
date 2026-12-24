@@ -129,6 +129,12 @@ type Series struct {
 	Part string
 	// ClockUncertainty widens every onset found in the series.
 	ClockUncertainty time.Duration
+	// ClockUnmeasured says its clock was never compared with the controller's,
+	// and nothing bounds how far off it is.
+	ClockUnmeasured bool
+	// Window is what each value is a rate or an average over, where that is
+	// known and may be longer than Bucket.
+	Window time.Duration
 	// Evidence names where the series came from; anomalies cite it with
 	// their window.
 	Evidence EvidenceRef

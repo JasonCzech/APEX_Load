@@ -155,6 +155,8 @@ func (l *chainLinker) cluster(ranked []Hypothesis) ([]Hypothesis, map[string]str
 		kept := &out[i]
 		kept.Variants = append(kept.Variants, HypothesisVariant{ID: h.ID, Symptoms: h.Symptoms, Confidence: h.Confidence, Score: h.Score})
 		kept.fold(h)
+		// What follows from another cause must do so in all it now rests on.
+		kept.decisive = uniqueSorted(slices.Concat(kept.decisive, h.decisive))
 		kept.tidy()
 		into[h.ID] = kept.ID
 	}

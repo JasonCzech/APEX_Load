@@ -956,6 +956,12 @@ func addMonitorPoint(reader *rcaSeriesReader, template *rca.Series, point *analy
 			s.ClockUncertainty = clock
 		}
 	}
+	if clockUnmeasured(*point) && !template.ClockUnmeasured {
+		template.ClockUnmeasured = true
+		if s := reader.series[template.ID]; s != nil {
+			s.ClockUnmeasured = true
+		}
+	}
 	value := 0.0
 	if point.Value != nil {
 		value = *point.Value
@@ -1139,7 +1145,7 @@ func monitorSeriesTemplate(point analysis.MetricPoint, project, file string, met
 	id := fmt.Sprintf("monitor/%s/%s/%s/%s", m.Name, point.Source, point.MetricName, digestOf[:12])
 	return rca.Series{
 		ID: id, Kind: rca.SeriesProvider, Unit: point.Unit, Observation: observation, Identity: identity,
-		Bucket: time.Duration(seconds) * time.Second, ClockUncertainty: pointClockUncertainty(point),
+		Bucket: time.Duration(seconds) * time.Second, ClockUncertainty: pointClockUncertainty(point), ClockUnmeasured: clockUnmeasured(point), Window: metrics.window(point),
 		Evidence: rca.EvidenceRef{Kind: "monitor_series", Locator: file + "#" + id},
 		Measures: semantics.Kind, Semantics: semantics, Role: role, Nodes: pointNodes(point),
 		Measured: &rca.Measured{Source: point.Source, Metric: point.MetricName, Unit: point.Unit, Query: m.QueryID, Statistic: m.Statistic, Dimensions: maps.Clone(point.Dimensions)},
@@ -1171,10 +1177,25 @@ func measuredSeriesDigest(point analysis.MetricPoint, project string, grid analy
 	return full.SHA256, full.SHA256
 }
 
-// pointClockUncertainty is a point's clock uncertainty (WP2.2), or zero.
+// pointClockUncertainty is how far a point's time may be from the controller's:
+// its clock uncertainty (WP2.2) and the offset measured, which its time keeps;
+// zero when neither is recorded.
 func pointClockUncertainty(point analysis.MetricPoint) time.Duration {
-	if point.Timing != nil && point.Timing.ClockUncertaintyMs != nil && *point.Timing.ClockUncertaintyMs > 0 {
-		return time.Duration(*point.Timing.ClockUncertaintyMs * float64(time.Millisecond))
+	if point.Timing == nil {
+		return 0
 	}
-	return 0
+	off := 0.0
+	if point.Timing.ClockUncertaintyMs != nil {
+		off = max(0, *point.Timing.ClockUncertaintyMs)
+	}
+	if point.Timing.ClockOffsetMs != nil {
+		off += math.Abs(*point.Timing.ClockOffsetMs)
+	}
+	return time.Duration(off * float64(time.Millisecond))
+}
+
+// clockUnmeasured reports whether a point says that nothing bounds how far its
+// clock is off.
+func clockUnmeasured(point analysis.MetricPoint) bool {
+	return point.Timing != nil && point.Timing.OffsetStatus == analysis.OffsetUnknown && point.Timing.ClockUncertaintyMs == nil
 }

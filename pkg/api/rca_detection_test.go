@@ -690,3 +690,29 @@ func TestRCACoarsenedCounterKeepsItsMeasure(t *testing.T) {
 		t.Fatalf("%d gaps, want the reset's", gaps)
 	}
 }
+
+// A point's time is its source's own, so a clock known to be off, or not known
+// at all, says so in the series.
+func TestRCASeriesKeepWhatIsKnownOfTheirClock(t *testing.T) {
+	ms := func(v float64) *float64 { return &v }
+	for name, tc := range map[string]struct {
+		timing     *analysis.PointTiming
+		want       time.Duration
+		unmeasured bool
+	}{
+		"behind":         {&analysis.PointTiming{ClockOffsetMs: ms(-30000), ClockUncertaintyMs: ms(5), OffsetStatus: analysis.OffsetMeasured}, 30*time.Second + 5*time.Millisecond, false},
+		"ahead":          {&analysis.PointTiming{ClockOffsetMs: ms(2000), ClockUncertaintyMs: ms(0), OffsetStatus: analysis.OffsetMeasured}, 2 * time.Second, false},
+		"a provider's":   {&analysis.PointTiming{ClockUncertaintyMs: ms(30000), OffsetStatus: analysis.OffsetUnknown}, 30 * time.Second, false},
+		"never measured": {&analysis.PointTiming{OffsetStatus: analysis.OffsetUnknown}, 0, true},
+		"not recorded":   {nil, 0, false},
+	} {
+		value := 1.0
+		point := analysis.MetricPoint{Timing: tc.timing, Value: &value, TimestampUTC: time.Unix(0, 0)}
+		template := rca.Series{ID: "s", Observation: rca.ObservationSnapshot}
+		reader := newRCASeriesReader(10, 10)
+		addMonitorPoint(reader, &template, &point, true)
+		if template.ClockUncertainty != tc.want || template.ClockUnmeasured != tc.unmeasured {
+			t.Errorf("%s: %s %v", name, template.ClockUncertainty, template.ClockUnmeasured)
+		}
+	}
+}

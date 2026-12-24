@@ -1277,13 +1277,24 @@ errors, or falling throughput, on a transaction or action series.
     and the finer one is averaged over their width at shifts of its own bucket,
     up to 5 minutes either way. The best shift needs a correlation of at least
     0.6 in the direction the two changes went, 8 independent pairs (pairs that
-    repeat those before them in both series count for less), and three standard
-    errors, since the best of many shifts is tried. The lag is every shift
+    repeat others in both series, as every turn of a cycle does, count for
+    less), and three standard errors, since the best of many shifts is tried.
+    What the two do again after every step of the load, as they warm up or
+    settle, is measured by pairing each level of one with the other levels of
+    the other, and taken off the correlation. The lag is every shift
     within 0.05 of the best, give or take half a step; one that reaches the
     furthest shift tried is not used. A snapshot's value may describe the time
-    before it, so its lag may be half a bucket more.
+    before it, so its lag may be half a bucket more, or half the window its
+    query is a rate or an average over.
   - `order_basis` is `lag` when all of the lag is above both series' clock
-    uncertainty and it fits what the onsets allow. The step then reads
+    uncertainty, it fits what the onsets allow, and it holds for the whole of
+    what the two share: the correlation stands without any quarter of the run,
+    and the lag fits better than none both where the series rise and where they
+    fall (what one side gains is at least 35% of what the other does). Episodes
+    that begin together and end one after the other show no order. Clock
+    uncertainty includes the offset measured between a collector's clock and the
+    controller's; a clock that was never compared orders nothing by lag. The step
+    then reads
     `precedes_by_lag`, and the cause counts as earlier for `high` confidence,
     if that same series is connected. Otherwise it is `unknown`.
   - `dose`: the rank correlation, at least 0.6 over 8 independent pairs, of how
@@ -1614,7 +1625,7 @@ errors, or falling throughput, on a transaction or action series.
   `inference_queueing`, and `garbage_collection` to `resource_pressure`. A
   hypothesis follows from another (`secondary_to`) when its signature is one of
   those, they explain a symptom in common, and before each of its changes began
-  a change behind the other, on the same thing or on one that lies behind or in
+  a change behind the other (before each of a variant's, too), on the same thing or on one that lies behind or in
   front of it in the graph. Which came first is read from the onsets, or from
   the lag through the run where those do not say. The earlier one must still
   have been under way, or have begun at most 5 minutes before, and its evidence

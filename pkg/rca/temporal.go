@@ -25,6 +25,14 @@ const (
 	// LagPeakWidth is how much less than the best a lag's correlation may be
 	// and still be the lag.
 	LagPeakWidth = 0.05
+	// LagMinSideShare is how much of what a lag explains better than none, among
+	// the rises or among the falls, the other of the two must share.
+	LagMinSideShare = 0.35
+	// LagStretches is how many stretches the pairs are cut into, none of which
+	// may carry the correlation alone.
+	LagStretches = 4
+	// MaxLevelShifts bounds how many other levels each is compared with.
+	MaxLevelShifts = 5
 	// LagMaxShifts bounds the lags tried between -LeadMargin and LeadMargin.
 	LagMaxShifts = 120
 	// LagMinCoverage is the share of a wide bucket its finer ones must fill.
@@ -196,10 +204,15 @@ func (j *temporalJudge) compare(cause, symptom Anomaly, track **lagTrack) (*Temp
 type lagTrack struct {
 	spans  [][]lagPoint
 	widths []time.Duration
+	// starts are when the levels began.
+	starts []time.Time
 	// width is the bucket at the change, and clock how far its times may be off.
 	width, clock time.Duration
-	// snapshot values may describe up to half a bucket before their time.
-	snapshot bool
+	// unsure says nothing tells how far.
+	unsure bool
+	// behind is how long before its time a value may describe: half a
+	// snapshot's step, or half the window it is a rate or an average over.
+	behind time.Duration
 }
 
 // lagPoint is a bucket by its middle.
@@ -219,7 +232,14 @@ func (j *temporalJudge) track(a Anomaly) *lagTrack {
 		s = boundedSeries(j.series[a.Series], NewBudgeter(DefaultBudget, nil, nil))
 		j.bounded[a.Series] = s
 	}
-	out := &lagTrack{spans: make([][]lagPoint, len(j.levels)), widths: make([]time.Duration, len(j.levels)), width: s.BucketAt(a.Onset), clock: s.ClockUncertainty, snapshot: s.Observation == ObservationSnapshot && s.Native == 0}
+	out := &lagTrack{spans: make([][]lagPoint, len(j.levels)), widths: make([]time.Duration, len(j.levels)), width: s.BucketAt(a.Onset), clock: s.ClockUncertainty, unsure: s.ClockUnmeasured}
+	snapshot := s.Observation == ObservationSnapshot && s.Native == 0
+	if snapshot {
+		out.behind = max(out.width, s.Window) / 2
+	}
+	for _, l := range j.levels {
+		out.starts = append(out.starts, l.Start)
+	}
 	var all []*lagPoint
 	for i, points := range segments(s, j.levels) {
 		width := s.over(j.levels[i]).Bucket
@@ -244,7 +264,7 @@ func (j *temporalJudge) track(a Anomaly) *lagTrack {
 				continue
 			}
 			at := p.At
-			if !out.snapshot {
+			if !snapshot {
 				at = at.Add(width / 2)
 			}
 			out.spans[i] = append(out.spans[i], lagPoint{at, p.Value - medians[inside(p)]})
@@ -299,7 +319,16 @@ func pairAt(coarse, fine *lagTrack, shift time.Duration, into lagPairs) lagPairs
 				sum -= points[first].rank
 			}
 			if n := float64(next - first); n >= need {
-				out.x, out.y = append(out.x, p.rank), append(out.y, sum/n)
+				// A bucket centred on an edge is half in: were it counted at one
+				// end only, the window would lie to that side.
+				total, weight := sum, n
+				if points[first].at.Equal(from) {
+					total, weight = total-points[first].rank/2, weight-0.5
+				}
+				if next < len(points) && points[next].at.Equal(to) {
+					total, weight = total+points[next].rank/2, weight+0.5
+				}
+				out.x, out.y = append(out.x, p.rank), append(out.y, total/weight)
 				out.level, out.index, out.at = append(out.level, i), append(out.index, k), append(out.at, p.at)
 			}
 		}
@@ -309,7 +338,8 @@ func pairAt(coarse, fine *lagTrack, shift time.Duration, into lagPairs) lagPairs
 
 // independent is how many of the pairs count: buckets that repeat those before
 // them, in both series, are no new observation of how the two move together
-// (Bartlett's formula, summed while the two still repeat themselves).
+// (Bartlett's formula, over every distance at which both repeat themselves by
+// more than chance: a cycle does so again and again).
 func (p lagPairs) independent() float64 {
 	n := len(p.x)
 	repeat := func(values []float64, k int) (float64, bool) {
@@ -328,14 +358,21 @@ func (p lagPairs) independent() float64 {
 		if count < 3 || total == 0 {
 			return 0, false
 		}
-		return sum / total * float64(n) / float64(count), true
+		r := sum / total * float64(n) / float64(count)
+		if math.Abs(r) < 2/math.Sqrt(float64(count)) {
+			r = 0
+		}
+		return r, true
 	}
 	sum := 0.0
 	for k := 1; k < n; k++ {
 		x, okX := repeat(p.x, k)
 		y, okY := repeat(p.y, k)
-		if !okX || !okY || x*y <= 0 || x < 0 {
+		if !okX || !okY {
 			break
+		}
+		if x*y <= 0 {
+			continue
 		}
 		sum += (1 - float64(k)/float64(n)) * math.Min(x*y, 1)
 		if float64(n)/(1+2*sum) < LagMinPairs {
@@ -361,19 +398,15 @@ func compareOverTime(cause, symptom Anomaly, of, on *lagTrack) *Temporal {
 		coarse, fine, toLag = on, of, -1.0
 	}
 	var shift time.Duration
-	if lag, at := measureLag(coarse, fine, sign, toLag); lag != nil {
+	if lag, at, firm := measureLag(coarse, fine, sign, toLag); lag != nil {
 		out.Lag = lag
 		// A snapshot's value, a rate over a window above all, describes the
 		// time before it.
-		if of.snapshot {
-			lag.HighSeconds += of.width.Seconds() / 2
-		}
-		if on.snapshot {
-			lag.LowSeconds -= on.width.Seconds() / 2
-		}
+		lag.HighSeconds += of.behind.Seconds()
+		lag.LowSeconds -= on.behind.Seconds()
 		// The onsets leave the order open, yet not every lag.
 		gap, tolerance := symptom.Onset.Sub(cause.Onset).Seconds(), (cause.OnsetUncertainty + symptom.OnsetUncertainty).Seconds()
-		if lag.LowSeconds > (of.clock+on.clock).Seconds() && lag.LowSeconds <= gap+tolerance && lag.HighSeconds >= gap-tolerance {
+		if firm && !of.unsure && !on.unsure && lag.LowSeconds > (of.clock+on.clock).Seconds() && lag.LowSeconds <= gap+tolerance && lag.HighSeconds >= gap-tolerance {
 			out.OrderBasis, shift = OrderByLag, at
 		}
 	}
@@ -386,10 +419,12 @@ func compareOverTime(cause, symptom Anomaly, of, on *lagTrack) *Temporal {
 
 // measureLag finds the shift at which two series move together best. It is nil
 // when they do so at none, or as well at the furthest shift tried: then where
-// the best ends was not seen.
-func measureLag(coarse, fine *lagTrack, sign, toLag float64) (*TemporalLag, time.Duration) {
+// the best ends was not seen. What the two do again after every step of the load
+// (stepResponse) is the load's doing and is taken off. firm says the lag holds
+// for the whole of what they share, not only part of it (holdsThroughout).
+func measureLag(coarse, fine *lagTrack, sign, toLag float64) (lag *TemporalLag, shift time.Duration, firm bool) {
 	if fine.width <= 0 {
-		return nil, 0
+		return nil, 0, false
 	}
 	step := fine.width
 	if least := 2 * LeadMargin / LagMaxShifts; step < least {
@@ -397,16 +432,34 @@ func measureLag(coarse, fine *lagTrack, sign, toLag float64) (*TemporalLag, time
 	}
 	reach := int(LeadMargin / step)
 	if reach < 1 {
-		return nil, 0
+		return nil, 0, false
 	}
 	var pairs lagPairs
 	correlations, counts, most := make([]float64, 2*reach+1), make([]int, 2*reach+1), 0
+	again, seen := make([]float64, 2*reach+1), make([]float64, 2*reach+1)
 	for i := range correlations {
 		pairs = pairAt(coarse, fine, time.Duration(i-reach)*step, pairs)
 		counts[i] = len(pairs.x)
 		most = max(most, counts[i])
 		if r, ok := analysis.PearsonValues(pairs.x, pairs.y); ok {
 			correlations[i] = sign * r
+		}
+	}
+	if slices.Max(correlations) < LagMinCorrelation {
+		return nil, 0, false
+	}
+	for _, other := range fine.otherLevels() {
+		for i := range correlations {
+			pairs = pairAt(coarse, other, time.Duration(i-reach)*step, pairs)
+			if r, ok := analysis.PearsonValues(pairs.x, pairs.y); ok && len(pairs.x) >= LagMinPairs {
+				again[i] += sign * r
+				seen[i]++
+			}
+		}
+	}
+	for i := range correlations {
+		if seen[i] > 0 {
+			correlations[i] -= max(0, again[i]/seen[i])
 		}
 	}
 	best := -1
@@ -419,12 +472,12 @@ func measureLag(coarse, fine *lagTrack, sign, toLag float64) (*TemporalLag, time
 		}
 	}
 	if best < 0 || correlations[best] < LagMinCorrelation {
-		return nil, 0
+		return nil, 0, false
 	}
 	at := time.Duration(best-reach) * step
 	r, independent := correlations[best], pairAt(coarse, fine, at, pairs).independent()
 	if independent < LagMinPairs || math.Atanh(r)*math.Sqrt(independent-3) < LagMinSigmas {
-		return nil, 0
+		return nil, 0, false
 	}
 	first, last := best, best
 	for i, other := range correlations {
@@ -433,11 +486,101 @@ func measureLag(coarse, fine *lagTrack, sign, toLag float64) (*TemporalLag, time
 		}
 	}
 	if first == 0 || last == len(correlations)-1 {
-		return nil, 0
+		return nil, 0, false
 	}
 	// The lag lies up to half a step either side of those tried.
 	lagAt, half := func(i int) float64 { return toLag * float64(i-reach) * step.Seconds() }, step.Seconds()/2
-	return &TemporalLag{Seconds: lagAt(best), LowSeconds: math.Min(lagAt(first), lagAt(last)) - half, HighSeconds: math.Max(lagAt(first), lagAt(last)) + half, Correlation: math.Round(sign*r*1000) / 1000, Pairs: int(independent)}, at
+	return &TemporalLag{Seconds: lagAt(best), LowSeconds: math.Min(lagAt(first), lagAt(last)) - half, HighSeconds: math.Max(lagAt(first), lagAt(last)) + half, Correlation: math.Round(sign*r*1000) / 1000, Pairs: int(independent)}, at,
+		holdsThroughout(pairAt(coarse, fine, 0, lagPairs{}), pairAt(coarse, fine, at, lagPairs{}), sign, max(1, int(at.Abs()/max(coarse.width, 1))))
+}
+
+// otherLevels are the track with each level's buckets put in another's place,
+// as long after its start, once for every distance between the two up to
+// MaxLevelShifts. What a series still shares with another then is what both do
+// after any step of the load: warming up, overshooting, settling.
+func (t *lagTrack) otherLevels() []*lagTrack {
+	var out []*lagTrack
+	n := len(t.spans)
+	for by := 1; by < n && by <= MaxLevelShifts; by++ {
+		moved := *t
+		moved.spans, moved.widths = make([][]lagPoint, n), make([]time.Duration, n)
+		for i := range moved.spans {
+			from := (i + by) % n
+			moved.widths[i] = t.widths[from]
+			for _, p := range t.spans[from] {
+				moved.spans[i] = append(moved.spans[i], lagPoint{p.at.Add(t.starts[i].Sub(t.starts[from])), p.rank})
+			}
+		}
+		out = append(out, &moved)
+	}
+	return out
+}
+
+// holdsThroughout reports whether the pairs at a lag fit better than those at
+// none both where the series rise and where they fall, and correlate without any
+// one stretch of the run. Episodes that begin together and end one after the
+// other fit a lag by their ends alone, and one episode is one observation.
+func holdsThroughout(none, lagged lagPairs, sign float64, reach int) bool {
+	for k := range LagStretches {
+		from, to := k*len(lagged.x)/LagStretches, (k+1)*len(lagged.x)/LagStretches
+		r, ok := analysis.PearsonValues(slices.Concat(lagged.x[:from], lagged.x[to:]), slices.Concat(lagged.y[:from], lagged.y[to:]))
+		if !ok || sign*r < LagMinCorrelation {
+			return false
+		}
+	}
+	type place struct{ level, index int }
+	level := func(p lagPairs) map[place]float64 {
+		x, y := standardized(p.x), standardized(p.y)
+		out := make(map[place]float64, len(x))
+		for i := range x {
+			out[place{p.level[i], p.index[i]}] = (x[i] - sign*y[i]) * (x[i] - sign*y[i])
+		}
+		return out
+	}
+	before, after := level(none), level(lagged)
+	at := make(map[place]float64, len(lagged.x))
+	for i, x := range lagged.x {
+		at[place{lagged.level[i], lagged.index[i]}] = x
+	}
+	rises, falls := 0.0, 0.0
+	for p, x := range at {
+		from, okFrom := at[place{p.level, p.index - reach}]
+		to, okTo := at[place{p.level, p.index + reach}]
+		if !okFrom {
+			from = x
+		}
+		if !okTo {
+			to = x
+		}
+		without, both := before[p]
+		if !both {
+			continue
+		}
+		if gain := without - after[p]; to > from {
+			rises += gain
+		} else if to < from {
+			falls += gain
+		}
+	}
+	return min(rises, falls) > 0 && min(rises, falls) >= LagMinSideShare*max(rises, falls)
+}
+
+// standardized are values less their mean, over their standard deviation.
+func standardized(values []float64) []float64 {
+	mean, square := 0.0, 0.0
+	for _, v := range values {
+		mean += v / float64(len(values))
+	}
+	for _, v := range values {
+		square += (v - mean) * (v - mean) / float64(len(values))
+	}
+	out := make([]float64, len(values))
+	if square > 0 {
+		for i, v := range values {
+			out[i] = (v - mean) / math.Sqrt(square)
+		}
+	}
+	return out
 }
 
 // dose is the rank correlation of two changes' sizes while both lasted, 0 when

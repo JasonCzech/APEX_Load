@@ -2,6 +2,7 @@ package rca
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"strings"
 	"testing"
@@ -281,5 +282,190 @@ func BenchmarkCompareOverTime(b *testing.B) {
 	for b.Loop() {
 		j := newTemporalJudge(nil, []Series{cause, symptom}, levels, nil)
 		compareOverTime(x, y, j.track(x), j.track(y))
+	}
+}
+
+// Every shape two series can share without one following the other's changes
+// earns no order; the same shapes with a true lag still do.
+func TestLagIsOfTheWholeOfWhatTwoSeriesShare(t *testing.T) {
+	const runs = 100
+	type shapes struct {
+		cause, symptom func(rng *rand.Rand, second float64) float64
+	}
+	hump := func(since, at, width float64) float64 {
+		return math.Exp(-(since - at) * (since - at) / (2 * width * width))
+	}
+	// humps come after each of n load steps.
+	humps := func(n int, at, size float64, grows bool) func(*rand.Rand, float64) float64 {
+		return func(_ *rand.Rand, second float64) float64 {
+			width := 3600 / float64(n)
+			level := math.Floor(second / width)
+			v := size * hump(second-level*width, at, 40)
+			if grows {
+				v *= 1 + level/2
+			}
+			return v
+		}
+	}
+	// episodes begin at 10, 20 and 45 minutes and last five.
+	episodes := func(early, late float64) func(*rand.Rand, float64) float64 {
+		return func(_ *rand.Rand, second float64) float64 {
+			for _, at := range []float64{600, 1200, 2700} {
+				if second >= at+early && second < at+300+late {
+					return 20
+				}
+			}
+			return 0
+		}
+	}
+	cycle := func(minutes float64, sine bool) func(*rand.Rand, float64) float64 {
+		return func(rng *rand.Rand, second float64) float64 {
+			phase := math.Mod(second/(minutes*60)+rng.Float64(), 1)
+			if sine {
+				return 10 * math.Sin(2*math.Pi*phase)
+			}
+			if phase < 0.2 {
+				return 20
+			}
+			return 0
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		shapes
+		levels      int
+		bucket      time.Duration
+		snapshot    bool
+		least, most float64
+	}{
+		{"warm-up after each step", shapes{humps(6, 70, 12, false), humps(6, 130, 12, false)}, 6, time.Minute, false, 0, 0.02},
+		{"warm-up after each step, polled", shapes{humps(6, 70, 12, false), humps(6, 130, 12, false)}, 6, time.Minute, true, 0, 0.02},
+		{"warm-up after each step, more at more load", shapes{humps(6, 70, 12, true), humps(6, 130, 12, true)}, 6, time.Minute, true, 0, 0.02},
+		{"warm-up after four steps", shapes{humps(4, 70, 12, false), humps(4, 115, 12, false)}, 4, time.Minute, true, 0, 0.02},
+		{"warm-up after two steps", shapes{humps(2, 90, 12, false), humps(2, 150, 12, false)}, 2, time.Minute, false, 0, 0.02},
+		{"one warm-up", shapes{humps(1, 90, 12, false), humps(1, 150, 12, false)}, 1, time.Minute, false, 0, 0.02},
+		{"cycles of 6 min", shapes{cycle(6, false), cycle(6, false)}, 1, time.Minute, false, 0, 0.02},
+		{"cycles of 8 min", shapes{cycle(8, false), cycle(8, false)}, 1, time.Minute, false, 0, 0.02},
+		{"cycles of 10 min", shapes{cycle(10, false), cycle(10, false)}, 1, time.Minute, false, 0, 0.02},
+		{"waves of 6 min", shapes{cycle(6, true), cycle(6, true)}, 1, time.Minute, false, 0, 0.02},
+		{"waves of 8 min", shapes{cycle(8, true), cycle(8, true)}, 1, time.Minute, false, 0, 0.02},
+		{"waves of 8 min on one grid", shapes{cycle(8, true), cycle(8, true)}, 1, detectBucket, false, 0, 0.02},
+		{"episodes that end later", shapes{episodes(0, 0), episodes(0, 60)}, 1, time.Minute, false, 0, 0.02},
+		{"episodes that begin earlier and end later", shapes{episodes(0, 0), episodes(-20, 60)}, 1, time.Minute, false, 0, 0.02},
+		{"episodes that begin far earlier and end later", shapes{episodes(0, 0), episodes(-40, 60)}, 1, time.Minute, false, 0, 0.02},
+		{"episodes that end together", shapes{episodes(0, 0), episodes(0, 0)}, 1, time.Minute, false, 0, 0.02},
+		{"episodes that follow", shapes{episodes(0, 0), episodes(50, 50)}, 1, time.Minute, false, 0.5, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			earned := 0
+			for seed := range int64(runs) {
+				rng := rand.New(rand.NewSource(seed))
+				of, on := rng.Int63(), rng.Int63()
+				value := func(shape func(*rand.Rand, float64) float64, phase int64, second float64) float64 {
+					v := shape(rand.New(rand.NewSource(phase)), second)
+					if second >= 1200 && second < 1800 {
+						v += 80
+					}
+					return v
+				}
+				symptom := make([]float64, temporalSteps)
+				for i := range symptom {
+					symptom[i] = 200 + value(tc.symptom, on, float64(i)*10+5) + rng.NormFloat64()*2
+				}
+				cause := Series{ID: cpuSeries, Kind: SeriesProvider, Unit: "%", Measures: signatures.KindCPU, Observation: ObservationInterval, Bucket: tc.bucket}
+				if tc.snapshot {
+					cause.Observation, cause.ClockUncertainty = ObservationSnapshot, 5*time.Millisecond
+				}
+				wide := int(tc.bucket / detectBucket)
+				for i := 0; i+wide <= temporalSteps; i += wide {
+					sum := 0.0
+					for k := i; k < i+wide; k++ {
+						sum += value(tc.cause, of, float64(k)*10+5) / float64(wide)
+					}
+					if tc.snapshot {
+						sum = value(tc.cause, of, float64(i)*10)
+					}
+					cause.Points = append(cause.Points, SeriesPoint{At: detectStart.Add(time.Duration(i) * detectBucket), Value: 30 + sum + rng.NormFloat64(), Valid: true})
+				}
+				onset, end := detectStart.Add(20*time.Minute), detectStart.Add(30*time.Minute)
+				a := Anomaly{ID: "cpu", Series: cpuSeries, Onset: onset, End: end, OnsetUncertainty: tc.bucket, Scope: ScopeTime, Direction: DirectionIncrease}
+				b := Anomaly{ID: "symptom", Series: symptomSeries, Onset: onset, End: end, OnsetUncertainty: detectBucket, Scope: ScopeTime, Direction: DirectionIncrease}
+				j := newTemporalJudge([]Anomaly{a, b}, []Series{detectSeries(symptomSeries, symptom), cause}, temporalLevels(tc.levels), nil)
+				if got := compareOverTime(a, b, j.track(a), j.track(b)); got != nil && got.OrderBasis == OrderByLag {
+					earned++
+				}
+			}
+			t.Logf("%d of %d earned an order", earned, runs)
+			if share := float64(earned) / runs; share < tc.least || share > tc.most {
+				t.Fatalf("%d of %d earned an order", earned, runs)
+			}
+		})
+	}
+}
+
+// readAt is a fixture whose cause is read at an instant every step buckets, from
+// the first-th on, by a clock that is behind by skew.
+func readAt(seed int64, first, step int, skew time.Duration) (Anomaly, Anomaly, []Series, []LoadLevel) {
+	f := temporalFixture{bucket: detectBucket, noise: 0.3, driver: 4, slow: 0.6}
+	cause, symptom, series, levels := f.build(seed)
+	rng := rand.New(rand.NewSource(seed + 1000))
+	latency := &series[0]
+	read := series[1]
+	read.Observation, read.Bucket, read.ClockUncertainty, read.Points = ObservationSnapshot, time.Duration(step)*detectBucket, 5*time.Millisecond, nil
+	// A reading on the edge of two buckets is as near the one as the other.
+	for i := first; i+1 < len(latency.Points); i += step {
+		value := (latency.Points[i].Value + latency.Points[i+1].Value) / 2
+		read.Points = append(read.Points, SeriesPoint{At: latency.Points[i+1].At.Add(-skew), Value: value + rng.NormFloat64()*0.3, Valid: true})
+	}
+	series[1] = read
+	return cause, symptom, series, levels
+}
+
+// Readings taken where two latency buckets meet lie on neither one's side.
+func TestReadingsOnABucketsEdgeHaveNoLag(t *testing.T) {
+	for _, step := range []int{1, 3} {
+		earned := 0
+		for seed := range int64(100) {
+			cause, symptom, series, levels := readAt(seed, 0, step, 0)
+			j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, nil)
+			if got := compareOverTime(cause, symptom, j.track(cause), j.track(symptom)); got != nil && got.OrderBasis == OrderByLag {
+				earned++
+			}
+		}
+		if earned > 2 {
+			t.Errorf("every %d buckets: %d of 100 earned an order", step, earned)
+		}
+	}
+}
+
+// A clock that is behind makes what moves together look led. What is known of
+// the clock, and that nothing is, both keep the order open.
+func TestAClockThatIsOffOrdersNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*Series)
+		order  string
+	}{
+		"behind, not known":    {func(*Series) {}, OrderByLag},
+		"behind, as measured":  {func(s *Series) { s.ClockUncertainty += 60 * time.Second }, OrderUnknown},
+		"never compared":       {func(s *Series) { s.ClockUnmeasured = true }, OrderUnknown},
+		"averaged over longer": {func(s *Series) { s.Window = 5 * time.Minute }, OrderByLag},
+	} {
+		cause, symptom, series, levels := readAt(1, 0, 1, time.Minute)
+		tc.change(&series[1])
+		cause.OnsetUncertainty = 2 * time.Minute
+		j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, nil)
+		if got := compareOverTime(cause, symptom, j.track(cause), j.track(symptom)); got == nil || got.OrderBasis != tc.order {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// Of two causes, the later one's window may be all that makes it later.
+	cause, effect, series, levels := readAt(1, 0, 1, time.Minute)
+	effect.OnsetUncertainty = 2 * time.Minute
+	for window, order := range map[time.Duration]string{0: OrderByLag, 5 * time.Minute: OrderUnknown} {
+		series[0].Observation, series[0].Window = ObservationSnapshot, window
+		j := newTemporalJudge([]Anomaly{cause, effect}, series, levels, nil)
+		if got := compareOverTime(cause, effect, j.track(cause), j.track(effect)); got == nil || got.OrderBasis != order {
+			t.Errorf("a window of %s: %+v", window, got)
+		}
 	}
 }

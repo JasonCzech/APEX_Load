@@ -250,6 +250,47 @@ func TestClusters(t *testing.T) {
 	}
 }
 
+// A hypothesis taken into another brings its changes: one of them that began
+// before a cause behind the other keeps both from following it.
+func TestAVariantsChangesMustFollowTheCauseToo(t *testing.T) {
+	for name, tc := range map[string]struct {
+		search    time.Duration
+		secondary bool
+	}{
+		"its own pool filled first":     {16 * minute, false},
+		"its own pool filled after too": {18 * minute, true},
+	} {
+		anomalies, series, graph := chainWorld(false, nil, []chainCause{
+			{kind: signatures.KindPool, entity: "ORDERS", from: 18 * minute, to: 30 * minute},
+			{kind: signatures.KindPool, entity: "ORDERS-POD", from: tc.search, to: 30 * minute},
+			{kind: signatures.KindDBWait, entity: "ORDERS-DB", from: 17 * minute, to: 30 * minute},
+		})
+		byID := map[string]Series{}
+		for _, s := range series {
+			byID[s.ID] = s
+		}
+		of := func(id, signature, symptom string, changes ...Anomaly) Hypothesis {
+			h := Hypothesis{ID: id, Signature: signature, Symptoms: []string{"slow", symptom}, Score: 1, Confidence: ConfidenceMedium, earned: ConfidenceMedium}
+			for _, a := range changes {
+				h.decisive = append(h.decisive, a.Series)
+				h.Chain = append(h.Chain, ChainStep{From: a.ID, To: symptom})
+			}
+			h.decisive = uniqueSorted(h.decisive)
+			return h
+		}
+		l := newChainLinker(anomalies, byID, graph, runStates{})
+		kept, _ := l.cluster([]Hypothesis{
+			of("pool", "pool_exhaustion", "checkout", anomalies[0]),
+			of("both pools", "pool_exhaustion", "browse", anomalies[0], anomalies[1]),
+			of("waits", "database_wait", "checkout", anomalies[2]),
+		})
+		l.link(kept)
+		if len(kept) != 2 || len(kept[0].Variants) != 1 || (kept[0].SecondaryTo == "waits") != tc.secondary || !tc.secondary && !slices.Contains(kept[0].PossibleUpstream, "waits") {
+			t.Errorf("%s: %+v", name, kept)
+		}
+	}
+}
+
 func TestLongChainsAreCut(t *testing.T) {
 	anomalies, series, graph := chainWorld(true, nil, []chainCause{{kind: signatures.KindPool, entity: "ORDERS", from: 0, to: 60 * minute}})
 	byID := map[string]Series{series[0].ID: series[0]}

@@ -105,7 +105,7 @@ func (c collectorSource) template(point analysis.MetricPoint, project, file stri
 	semantics, role := metrics.collected(c.name, point)
 	id := "monitor/" + c.name + "/" + point.Source + "/" + point.MetricName + "/" + digest[:12]
 	return rca.Series{
-		ID: id, Kind: rca.SeriesProvider, Unit: point.Unit, Observation: observation, Identity: identity, Bucket: bucket, ClockUncertainty: pointClockUncertainty(point),
+		ID: id, Kind: rca.SeriesProvider, Unit: point.Unit, Observation: observation, Identity: identity, Bucket: bucket, ClockUncertainty: pointClockUncertainty(point), ClockUnmeasured: clockUnmeasured(point),
 		Evidence: rca.EvidenceRef{Kind: "monitor_series", Locator: file + "#" + id},
 		Measures: semantics.Kind, Semantics: semantics, Role: role, Nodes: pointNodes(point),
 		Measured: &rca.Measured{Source: point.Source, Metric: point.MetricName, Unit: point.Unit, Statistic: point.Dimensions["statistic"], Dimensions: maps.Clone(point.Dimensions)},

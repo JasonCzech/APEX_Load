@@ -3,6 +3,7 @@ package prometheus
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestExpressionMetricsFollowsOneMetric(t *testing.T) {
@@ -19,6 +20,19 @@ func TestExpressionMetricsFollowsOneMetric(t *testing.T) {
 		got, ok, names := ExpressionMetrics(Query{Expression: expr})
 		if !ok || got.Name != want.Name || got.Scale != want.Scale || got.Reshaped != want.Reshaped || !slices.Contains(names, want.Name) {
 			t.Errorf("%s: %+v %v %v", expr, got, ok, names)
+		}
+	}
+}
+
+func TestExpressionMetricsReadsItsWindow(t *testing.T) {
+	for expr, want := range map[string]time.Duration{
+		`up`:               0,
+		`sum(rate(a[5m]))`: 5 * time.Minute,
+		`histogram_quantile(0.95, sum by (le) (rate(a_bucket[2m])))`: 2 * time.Minute,
+		`max_over_time(rate(a[1m])[10m:30s])`:                        10 * time.Minute,
+	} {
+		if got, _, _ := ExpressionMetrics(Query{Expression: expr}); got.Window != want {
+			t.Errorf("%s: %s", expr, got.Window)
 		}
 	}
 }
