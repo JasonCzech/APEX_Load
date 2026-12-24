@@ -87,10 +87,11 @@ type iosApp struct {
 	// stopped is a stop found and not yet counted.
 	stopped *crashEvent
 	// pid is the app's process as the freeze check went on (0: not known), and
-	// frozenAt when a freeze of it was counted (ios_freeze.go). Neither
-	// outlives the app's process, and the pid never leaves the memory.
-	pid      int
-	frozenAt time.Time
+	// frozenAt when a freeze of it was counted (ios_freeze.go). givenUpAt is
+	// when a close of it was given up (ios_close.go). They end with the app's
+	// process, and the pid never leaves the memory.
+	pid                 int
+	frozenAt, givenUpAt time.Time
 }
 
 // opened notes that a command sent at sent opened the app.
@@ -98,8 +99,10 @@ func (s *iosApp) opened(sent time.Time) {
 	*s = iosApp{name: s.name, state: appStateForeground, frontAt: time.Now(), aliveFrom: sent}
 }
 
+// closed notes that the script closed the app or tried to. A frozen one may
+// still run, so what is known of its process stays.
 func (s *iosApp) closed() {
-	*s = iosApp{name: s.name, state: appStateNotRunning, frontAt: s.frontAt, closedAt: time.Now()}
+	*s = iosApp{name: s.name, state: appStateNotRunning, frontAt: s.frontAt, closedAt: time.Now(), pid: s.pid, frozenAt: s.frozenAt, givenUpAt: s.givenUpAt}
 }
 
 // checksAppState reports a session whose app's state is asked.
@@ -180,6 +183,12 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 	}
 	s.silentAt = time.Time{}
 	if s.name == "" {
+		return false, nil
+	}
+	if state >= appStateSuspended && !s.closedAt.IsZero() && a.frozen() {
+		// Still the process that the script tried to close: its end, whenever
+		// that comes, is no crash.
+		s.answered = true
 		return false, nil
 	}
 	again, err = s.note(state, asked, now)

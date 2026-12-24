@@ -1862,12 +1862,23 @@ nor the reading of the log is part of the step's time.
   a long time. With it, the step fails and has no UI time, so percentiles can look better
   while the app got worse. Always read the failed steps beside the times, and compare only
   runs that both had the check on or both off. A step also gets no UI time when the check
-  itself failed for a moment and hid the screen; it then passes as not timed.
+  itself failed for a moment and hid the screen; it then passes as not timed. On a simulator,
+  steps took about 15 to 25 ms longer with the check on.
 - **After a freeze.** The next step waits up to 20 seconds until the app answers again. APEX
-  does not close a frozen app. Only an **appium_launch_app** step in `cold` mode helps:
-  opening the app again without closing it does not wake it. Closing a frozen app can take
-  more than a minute, which is not part of the launch time. Teardown steps do not wait for
-  the app, and all of them together have 30 seconds, so they cannot close a frozen app.
+  does not close a frozen app by itself. If the app stays frozen, only an
+  **appium_launch_app** step in `cold` mode helps: opening the app again without closing it
+  does not wake it. The step ends the frozen app directly and then opens it. Ending it takes
+  less than a second on a simulator. On a real iPad this has not been tried yet.
+  Closing the app is not part of the launch time and does not count as a crash. An
+  **appium_terminate_app** step, or **appium_execute** with `mobile: terminateApp`, closes a
+  frozen app in the same way.
+- **If a frozen app cannot be closed.** The step fails after about two minutes with "the frozen
+  app could not be closed". APEX does not open the app then, because that would block the
+  Appium session for minutes. The session goes on, and the next cold launch tries again. It
+  can fail with the same text, for up to 10 minutes, until the app has ended.
+- **Teardown steps and a frozen app.** They do not wait for the app to answer, and do not
+  turn the check on. All of them together have 30 seconds, so a step that cannot end the
+  frozen app directly fails at once.
 - **Which freezes are not noticed.** A freeze between two steps, while the app is
   opening, in the steps before the check starts, or in a web page inside the app. A freeze
   shorter than about 5 seconds, counted from the look at the screen. A sign-in sheet or

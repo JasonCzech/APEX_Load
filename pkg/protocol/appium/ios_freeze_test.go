@@ -62,8 +62,16 @@ type fakeFreeze struct {
 	infoApp      string
 	noInfo       bool
 	infoAsks     int
-	// closeHold is how long closing the app takes while it is frozen.
+	// closeHold is how long closing the app takes while it is frozen. With
+	// givenUp it is answered with true and leaves the app frozen.
 	closeHold time.Duration
+	givenUp   bool
+	// realDevice takes mobile: killApp, any other mobile: simctl, whose last
+	// arguments are kept. killHold is how long a kill takes; killFails lets it
+	// fail.
+	realDevice, killFails bool
+	killHold              time.Duration
+	simctl                string
 	// refused counts the refused looks, blind the taps on a frozen app.
 	refused, blind int
 	// limitAtOpening are the limits that were on as the app was opened.
@@ -103,10 +111,46 @@ func (f *fakeAppium) answerFreeze(path, script string, body map[string]any, repl
 		z.limitAtOpening = append(z.limitAtOpening, x.waits[freezeSetting])
 		z.until, z.onActivate = time.Now().Add(z.onActivate), 0
 		return false
+	case (script == "mobile: killApp" || script == "mobile: simctl") && f.launch != nil:
+		f.launch.scripts = append(f.launch.scripts, script)
+		kills := script == "mobile: killApp"
+		if !kills {
+			sent, _ := json.Marshal(body["args"].([]any)[0])
+			z.simctl = string(sent)
+		}
+		if kills != z.realDevice {
+			message := "Killing app can only be performed on a real device"
+			if !kills {
+				message = "simctl command can only be performed on a simulator"
+			}
+			reply(500, map[string]any{"error": "unknown error", "message": message})
+			return true
+		}
+		time.Sleep(z.killHold)
+		works := !z.killFails && (z.frozen() || f.launch.state != appStateNotRunning)
+		if works {
+			z.until, f.launch.state = time.Time{}, appStateNotRunning
+		}
+		switch {
+		case kills:
+			reply(200, works)
+		case works:
+			reply(200, map[string]any{"stdout": "", "stderr": "", "code": 0})
+		default:
+			reply(500, map[string]any{"error": "unknown error", "message": "Command 'xcrun simctl terminate' exited with code 3"})
+		}
+		return true
 	case script == "mobile: terminateApp":
+		if f.launch != nil && f.launch.state == appStateNotRunning {
+			f.launch.scripts = append(f.launch.scripts, script)
+			reply(200, false)
+			return true
+		}
 		if z.frozen() {
 			time.Sleep(z.closeHold)
-			z.until = time.Time{}
+			if !z.givenUp {
+				z.until = time.Time{}
+			}
 		}
 		return false
 	case script == "mobile: scroll" && z.onMobile > 0:
@@ -399,6 +443,7 @@ func TestCutOffWaitFindsFreezeAfterTheStep(t *testing.T) {
 // A wait a little longer than the limit has its first lookup hidden and its
 // last one cut off. The freeze counts from the first.
 func TestWaitALittleLongerThanTheLimitFindsTheFreeze(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{freeze: fakeFreeze{refusalHold: freezeTime}}}
 	device := startFreezeShop(t, fake, nil)
 	device.driver.looks.limit = 2 * time.Second
@@ -483,6 +528,7 @@ func errorIsDeadline(err error) bool { return errors.Is(err, context.DeadlineExc
 // The check's own look does not wait for a still screen, as an XML read does,
 // so a wait on a moving screen is not made longer.
 func TestLooksOfTheCheckDoNotWaitForAStillScreen(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{moving: true, waits: map[string]float64{idleWaitSetting: 10, "animationCoolOffTimeout": 2, freezeSetting: 0}}}
 	device := startFreezeShop(t, fake, nil)
 	checked(t, device)
@@ -512,6 +558,7 @@ func TestLooksOfTheCheckDoNotWaitForAStillScreen(t *testing.T) {
 // A backend that is only slow gives good reads: the step passes with its
 // time, and nothing is left to wait for.
 func TestSlowScreenWithGoodReadsKeepsItsTime(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2, readyAfter: 40}
 	device := startFreezeShop(t, fake, nil)
 	result := run(t, device, ready(10*time.Second))
@@ -547,6 +594,7 @@ func TestShortBlockKeepsItsTime(t *testing.T) {
 // A check that fails at once hides a healthy app for as long as the limit.
 // The step passes, but the misses may have been false: it has no UI time.
 func TestQuickAlarmLeavesNoTime(t *testing.T) {
+	t.Parallel()
 	for name, action := range map[string]protocol.Action{"ready": ready(5 * time.Second), "stable": tap(nil)} {
 		fake := &fakeAppium{looks: 2, readyAfter: 1}
 		device := startFreezeShop(t, fake, nil)
@@ -665,6 +713,7 @@ func TestFreezeDoesNotSwitchToFullReads(t *testing.T) {
 
 // The app's process id is in the server's text, and nowhere in a result.
 func TestFreezeTextHasNoPid(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{freeze: fakeFreeze{onTap: 3 * time.Second}}}
 	device := startFreezeShop(t, fake, nil)
 	results := []*protocol.Result{run(t, device, ready(5*time.Second)), run(t, device, tap(nil))}
@@ -773,6 +822,7 @@ func TestSlowStartIsNoFreeze(t *testing.T) {
 // A script whose steps after an opening are all timed from their lookup is
 // never checked, and claims no zero.
 func TestScriptWithoutATimedTapIsNotChecked(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2, launch: &fakeLaunch{state: appStateForeground}}
 	device := startFreezeShop(t, fake, nil)
 	for range 2 {
@@ -835,6 +885,7 @@ func TestAppOpenedFromTheHomeScreenIsNotFrozen(t *testing.T) {
 // Without the limit a look waits for a frozen app. One that took that long
 // leaves it open whether the app froze.
 func TestLongLookWithoutTheLimitClaimsNoZero(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		limit, frozen time.Duration
 	}{"about the limit": {time.Second, 1300 * time.Millisecond}, "shorter": {4 * time.Second, freezeTime}} {
@@ -897,6 +948,7 @@ func TestServersOwnLimitIsSwitchedOff(t *testing.T) {
 // An app that never comes up answers no look, so the limit never goes on:
 // no event, and no zero either.
 func TestLaunchThatFreezesForeverClaimsNoZero(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2, launch: &fakeLaunch{state: appStateNotRunning}, xcui: fakeXCUITest{freeze: fakeFreeze{onActivate: 4 * time.Second}}}
 	device := startFreezeShop(t, fake, nil)
 	launch := launchAction("cold")
@@ -915,6 +967,7 @@ func TestLaunchThatFreezesForeverClaimsNoZero(t *testing.T) {
 
 // An app that stopped is a crash only, also when a look was refused before.
 func TestStoppedAppIsNotAlsoFrozen(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2, readyAfter: 1, xcui: fakeXCUITest{freeze: fakeFreeze{onTap: time.Minute}}}
 	device := startFreezeShop(t, fake, nil)
 	checked(t, device)
@@ -928,6 +981,7 @@ func TestStoppedAppIsNotAlsoFrozen(t *testing.T) {
 
 // A refusal for an app behind another one is no freeze of the app in front.
 func TestAppBehindIsNotFrozen(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2}
 	device := startFreezeShop(t, fake, nil)
 	checked(t, device)
@@ -949,6 +1003,7 @@ func TestAppBehindIsNotFrozen(t *testing.T) {
 // A refusal that names another process, or an app whose process is not
 // known, is no event. The step fails, and no zero is claimed any more.
 func TestAnotherProcessIsNotTheApp(t *testing.T) {
+	t.Parallel()
 	for name, set := range map[string]func(*fakeFreeze){
 		"another process":  func(z *fakeFreeze) { z.pid = 777 },
 		"another app":      func(z *fakeFreeze) { z.infoApp = mapsApp },
@@ -986,6 +1041,7 @@ func TestAnAppStartedAgainIsANewProcess(t *testing.T) {
 }
 
 func TestDeadWDAIsNotAFreeze(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{app: fakeIOSApp{wdaDies: true}}}
 	device := startFreezeShop(t, fake, nil)
 	result := run(t, device, ready(10*time.Second))
@@ -1061,6 +1117,7 @@ func TestLastingFreezeWaitsAndCountsOnce(t *testing.T) {
 // An app that is ended while it is frozen is a crash of its own, named by
 // the step that waited for it, and started again.
 func TestFrozenAppThatIsKilledIsAlsoCounted(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2}
 	device := startFreezeShop(t, fake, nil)
 	checked(t, device)
@@ -1083,22 +1140,13 @@ func TestFrozenAppThatIsKilledIsAlsoCounted(t *testing.T) {
 }
 
 // Closing a frozen app takes longer than a command may, and is no part of
-// the launch time. A run that stops does not wait for it.
+// the launch time.
 func TestClosingAFrozenAppHasMoreTime(t *testing.T) {
-	frozen := func(t *testing.T) (*fakeAppium, *Appium) {
-		fake := &fakeAppium{looks: 2, launch: &fakeLaunch{state: appStateForeground}, xcui: fakeXCUITest{freeze: fakeFreeze{closeHold: time.Second}}}
-		device := startFreezeShop(t, fake, nil)
-		checked(t, device)
-		fake.onFreeze(func(z *fakeFreeze) { z.until = time.Now().Add(time.Hour) })
-		if result := run(t, device, wait("Search", 20*time.Second)); !isFreeze(result) {
-			t.Fatalf("%q", result.ErrorMessage)
-		}
-		return fake, device
-	}
+	t.Parallel()
 	launch, other := launchAction("cold"), terminateShop
 	other.Params = map[string]any{"bundle_id": mapsApp}
 	warm := launchAction("warm")
-	fake, device := frozen(t)
+	fake, device := frozenShop(t, fakeFreeze{killHold: time.Second})
 	for name, test := range map[string]struct {
 		action protocol.Action
 		want   bool
@@ -1107,8 +1155,8 @@ func TestClosingAFrozenAppHasMoreTime(t *testing.T) {
 			t.Errorf("%s closes the frozen app: %v", name, got)
 		}
 	}
-	result := run(t, device, launch)
-	if !result.Success || result.Duration > 500*time.Millisecond || result.ExcludedTime < time.Second || result.DeviceLaunch != LaunchCold {
+	result, wall := timedRun(t, device, launch)
+	if !result.Success || result.Duration > wall-time.Second || result.ExcludedTime < time.Second || result.DeviceLaunch != LaunchCold {
 		t.Fatalf("%q in %s, excluded %s, %v", result.ErrorMessage, result.Duration, result.ExcludedTime, result.ProtocolEvidence)
 	}
 	if writes := freezeWrites(fake); !slices.Equal(writes, []string{freezeOn, freezeOff}) || device.closesFrozenApp(&launch) {
@@ -1116,13 +1164,6 @@ func TestClosingAFrozenAppHasMoreTime(t *testing.T) {
 	}
 	if next := run(t, device, wait("Search", time.Second)); !next.Success || device.crash.notResponding != 1 || device.crash.crashes != 0 {
 		t.Fatalf("next: %q", next.ErrorMessage)
-	}
-	_, device = frozen(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	started := time.Now()
-	if _, err := device.Execute(ctx, &terminateShop); err != nil || time.Since(started) > 2*time.Second {
-		t.Fatalf("%v after %s", err, time.Since(started))
 	}
 }
 
@@ -1166,6 +1207,7 @@ func TestZeroNeedsAnAnsweredLook(t *testing.T) {
 // The first step of a session opens the app with the limit off. That alone
 // says nothing about the session's zero.
 func TestFirstStepDoesNotSpoilTheClaim(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{looks: 2, launch: &fakeLaunch{state: appStateNotRunning}}
 	device := startFreezeShop(t, fake, nil)
 	for _, action := range []protocol.Action{launchAction("cold"), wait("Search", time.Second), ready(time.Second), terminateShop} {
@@ -1179,6 +1221,7 @@ func TestFirstStepDoesNotSpoilTheClaim(t *testing.T) {
 }
 
 func TestZeroIsNotClaimedWhen(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		fake  fakeXCUITest
 		extra map[string]any

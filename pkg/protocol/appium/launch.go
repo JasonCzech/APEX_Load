@@ -406,8 +406,14 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 	}
 	switch mode {
 	case LaunchCold:
-		if state != appStateNotRunning {
-			if err := a.driver.execute(ctx, a.session, "mobile: terminateApp", appArgs(outcome.bundle), nil); err != nil {
+		// A frozen app may run although its state says that it does not.
+		if frozen := a.closesFrozenApp(action); frozen || state != appStateNotRunning {
+			if frozen {
+				err = a.closeFrozenApp(ctx)
+			} else {
+				err = a.driver.execute(ctx, a.session, "mobile: terminateApp", appArgs(outcome.bundle), nil)
+			}
+			if err != nil {
 				return fmt.Errorf("close %s before a cold launch: %w", outcome.bundle, err)
 			}
 			outcome.terminated = true

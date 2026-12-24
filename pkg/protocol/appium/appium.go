@@ -782,8 +782,10 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 		return fmt.Errorf("the appium session is not open")
 	}
 	limit := defaultCommandTimeout + a.waitTimeout(action)
-	if a.closesFrozenApp(action) {
+	frozen := a.closesFrozenApp(action)
+	if frozen {
 		limit += frozenCloseTimeout
+		a.freeze.closedPID = a.ios.pid
 	}
 	commandCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -822,6 +824,9 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 		}
 		// iOS names the app bundleId, Android appId; each ignores the other.
 		return a.command(func() error {
+			if frozen {
+				return a.closeFrozenApp(commandCtx)
+			}
 			return a.driver.execute(commandCtx, a.session, script, []any{map[string]any{"bundleId": bundle, "appId": bundle}}, nil)
 		})
 	case launchStep:
@@ -836,7 +841,12 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 			args = []any{raw}
 		}
 		var out any
-		if err := a.command(func() error { return a.driver.execute(commandCtx, a.session, script, args, &out) }); err != nil {
+		if err := a.command(func() error {
+			if _, app := executedAppControl(action); frozen && app != "" && mobileCommand(script) == "mobile: terminateApp" {
+				return a.closeFrozenApp(commandCtx)
+			}
+			return a.driver.execute(commandCtx, a.session, script, args, &out)
+		}); err != nil {
 			return err
 		}
 		if text, ok := out.(string); ok {

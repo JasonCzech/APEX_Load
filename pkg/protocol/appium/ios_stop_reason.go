@@ -14,9 +14,10 @@ import (
 // Why an iOS app stopped. The app's state shows that it did (app_state.go);
 // iOS logs why, within a second, in an entry of SpringBoard's. On the
 // script's own Appium server that log is read, but only once a stop was
-// found and at most twice: each read moves up to several hundred kilobytes
-// of the whole device's log to the generator. Only a fixed sentence leaves
-// this file, never a line, a pid or a time.
+// found and at most twice, or once for a frozen app whose close is in doubt
+// (ios_close.go): each read moves up to several hundred kilobytes of the
+// whole device's log to the generator. Only a fixed sentence leaves this file,
+// never a line, a pid or a time.
 const (
 	// maxStopReasonReads bounds the reads of the log for one stop, and
 	// stopReasonPause is the time between two: the entry can come after the
@@ -103,13 +104,15 @@ func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time
 	return stopNotLogged
 }
 
-// readHostLog reads what the device logged since the last read. The error
-// may quote a line, so it goes nowhere.
+// readHostLog reads what the device logged since the last read, without the
+// end of a frozen app that the script closed (ios_close.go). The error may
+// quote a line, so it goes nowhere.
 func (a *Appium) readHostLog(ctx context.Context) (hostLog, error) {
 	readCtx, cancel := context.WithTimeout(ctx, crashLogReadTimeout)
 	defer cancel()
 	var log hostLog
 	err := a.driver.call(readCtx, http.MethodPost, "/session/"+url.PathEscape(a.session)+logPaths[0], map[string]string{"type": iosLogType}, &log)
+	a.takeOwnExit(log.entries)
 	return log, err
 }
 

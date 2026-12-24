@@ -233,6 +233,7 @@ func TestExitInAnotherFormKeepsNothingRaw(t *testing.T) {
 }
 
 func TestExitOfAnotherAppIsIgnored(t *testing.T) {
+	t.Parallel()
 	others := []string{
 		boardExit(shopApp+".widget", trapExit), workspaceExit(shopApp+"ping", trapExit), boardExit("com.example", trapExit), boardExit(mapsApp, trapExit),
 		// Entries about this app that are no exit in words, or not in these.
@@ -336,6 +337,7 @@ func TestCrashDuringLaunchHasItsReason(t *testing.T) {
 }
 
 func TestScriptCloseThenCrashNamesTheCrash(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{}
 	device := startShop(t, fake, nil)
 	setStates(fake, appStateNotRunning)
@@ -385,6 +387,7 @@ func TestScriptCloseIsNotBlamedOnOthers(t *testing.T) {
 }
 
 func TestScriptCloseReadsNoLog(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{}
 	device := startShop(t, fake, nil)
 	setStates(fake, appStateNotRunning)
@@ -410,6 +413,7 @@ func TestLateExitLineIsFoundBySecondRead(t *testing.T) {
 }
 
 func TestAtMostTwoLogReadsPerStop(t *testing.T) {
+	t.Parallel()
 	fake, result := stopWith(t, fakeSyslog{}, "a line")
 	if stopNote(t, result) != stopNotLogged || logReads(fake) != 2 {
 		t.Fatalf("%q after %d reads", result.ErrorMessage, logReads(fake))
@@ -421,6 +425,7 @@ func TestAtMostTwoLogReadsPerStop(t *testing.T) {
 }
 
 func TestPassingStepsReadNoLog(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{}
 	device := startShop(t, fake, nil)
 	for _, step := range []protocol.Action{tap(nil), snap(), wait("Gone", 300*time.Millisecond), activateShop} {
@@ -439,6 +444,7 @@ func TestPassingStepsReadNoLog(t *testing.T) {
 // The log is read after the step's time is taken, and out of the
 // transactions around it.
 func TestLogReadIsNotStepTime(t *testing.T) {
+	t.Parallel()
 	const hold = 400 * time.Millisecond
 	fake := &fakeAppium{xcui: fakeXCUITest{syslog: fakeSyslog{readHold: hold}}}
 	device := startShop(t, fake, nil)
@@ -494,6 +500,7 @@ func TestFullBufferSaysItDidNotReachBack(t *testing.T) {
 // A log with nothing from the time of the stop does not say that iOS gave no
 // reason: the server's capture may never have started, or have ended before.
 func TestLogWithoutThatTimeIsNotNoReason(t *testing.T) {
+	t.Parallel()
 	if fake, result := stopWith(t, fakeSyslog{}); stopNote(t, result) != stopLogEmpty || logReads(fake) != 2 {
 		t.Fatalf("%q after %d reads", result.ErrorMessage, logReads(fake))
 	}
@@ -510,6 +517,7 @@ func TestLogWithoutThatTimeIsNotNoReason(t *testing.T) {
 // A proxy between APEX and Appium can write a Date header of its own. One
 // that is behind the entries' clock would make an old exit look new.
 func TestDateOfAnotherClockGivesNoReason(t *testing.T) {
+	t.Parallel()
 	fake := &fakeAppium{xcui: fakeXCUITest{syslog: fakeSyslog{behind: 5 * time.Second}}}
 	device := startShop(t, fake, nil)
 	logged(fake, -3*time.Second, boardExit(shopApp, closedExit))
@@ -585,6 +593,7 @@ func holdsNumber(text, number string) bool {
 }
 
 func TestNoLogLinePidOrUDIDInResult(t *testing.T) {
+	t.Parallel()
 	private := []string{
 		"backboardd[77:1] connected " + realUDID + " " + personalName, "BankApp[4711:1] [com.example.bank:Login] user signed in",
 		boardExit("com.example.bank", trapExit),

@@ -60,8 +60,7 @@ const (
 	thawWait = 20 * time.Second
 	thawPoll = 500 * time.Millisecond
 	// frozenCloseTimeout is added to the time of a step that closes a frozen
-	// app: that took 76 to 79 s on a simulator. It does not help a teardown
-	// step: all of them together have 30 s, so none can close a frozen app.
+	// app (ios_close.go).
 	frozenCloseTimeout = 150 * time.Second
 
 	// notIdleSign is in WebDriverAgent's refusal, which also holds the app's
@@ -247,6 +246,11 @@ type freezeCheck struct {
 	// stopped waiting for an answered look: neither is tried again before a
 	// look was answered.
 	triedAt, gaveUpAt time.Time
+	// closedPID is the process of the last frozen app that a step closed
+	// (compared in memory only), and closeTimes bound the next close
+	// (ios_close.go).
+	closedPID  int
+	closeTimes closeTimes
 	// wait, when set, replaces thawWait (tests).
 	wait time.Duration
 }
@@ -255,7 +259,7 @@ type freezeCheck struct {
 // keeps it: the session opens the app, and the server's settings show whether
 // it knows the limit only when it was not asked for it.
 func (a *Appium) takeFreezeLimit() {
-	a.freeze = freezeCheck{}
+	a.freeze = freezeCheck{closeTimes: frozenCloseTimes}
 	a.driver.looks.watched = a.ownIOS && a.xcuitest()
 	if !a.driver.looks.watched {
 		return
@@ -286,7 +290,7 @@ func (a *Appium) noteFreezeSetting(ctx context.Context, settings map[string]any)
 // resetFreezeCheck ends the check of the session before a new one.
 func (a *Appium) resetFreezeCheck() {
 	a.endFreezeCheck()
-	a.freeze = freezeCheck{unproven: a.freeze.unproven, wait: a.freeze.wait}
+	a.freeze = freezeCheck{unproven: a.freeze.unproven, wait: a.freeze.wait, closeTimes: a.freeze.closeTimes}
 	a.driver.looks.change(func(s *lookState) { *s = lookState{} })
 }
 
@@ -318,7 +322,8 @@ func (a *Appium) looksInDoubt(before lookState) bool {
 // app is not in front and so may open it (a tap on its icon does), on for one
 // that leaves the app alone and is timed from its command. It goes on only
 // after the app answered a look, so its start is over, and once the app's
-// process is known. It then stays on until the next opening.
+// process is known. It then stays on until the next opening. A teardown step
+// does not switch it on: that waits for a frozen app, and they share little time.
 func (a *Appium) watchFreezes(ctx context.Context, action *protocol.Action) time.Duration {
 	if action == nil || !a.wantsFreezeCheck() || !a.checksAppState() {
 		return 0
@@ -333,7 +338,7 @@ func (a *Appium) watchFreezes(ctx context.Context, action *protocol.Action) time
 	case opens:
 		a.freezeCheckOff(ctx)
 		return time.Since(started)
-	case a.settleMode(action) == SettleNone, !a.freeze.usable, s.name == "", looks.on && s.pid != 0,
+	case a.tearingDown, a.settleMode(action) == SettleNone, !a.freeze.usable, s.name == "", looks.on && s.pid != 0,
 		!a.freeze.triedAt.IsZero() && !looks.goodAt.After(a.freeze.triedAt):
 		return 0
 	}
@@ -502,10 +507,11 @@ func (a *Appium) appFroze(ctx context.Context, action *protocol.Action, err erro
 }
 
 // frozen reports a freeze counted for the app that is not over: no look was
-// answered since, and the app was not started again.
+// answered since, and the app was not started again. While a close of it is in
+// doubt an answered look shows nothing.
 func (a *Appium) frozen() bool {
 	at := a.ios.frozenAt
-	return !at.IsZero() && a.driver != nil && !a.driver.looks.now().goodAt.After(at)
+	return a.ios.closeInDoubt() || !at.IsZero() && a.driver != nil && !a.driver.looks.now().goodAt.After(at)
 }
 
 // closesFrozenApp reports a step that closes the app while it is frozen,
