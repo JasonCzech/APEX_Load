@@ -45,7 +45,12 @@ type fakeXCUITest struct {
 	// confirmReads the mobile: source ones; leanRefused makes the server
 	// not know that command.
 	fullReads, leanReads, confirmReads int
-	leanRefused                        bool
+	// jsonReads counts the freeze check's own looks. moving makes an XML read
+	// wait out animationCoolOffTimeout first, as it does on a screen with an
+	// animation.
+	jsonReads   int
+	moving      bool
+	leanRefused bool
 	// confirmErrors is how many confirming reads fail.
 	confirmErrors int
 	// spinnerLookup is what a lookup of a turning spinner does: "" finds
@@ -189,9 +194,15 @@ func (f *fakeAppium) answerSource(body map[string]any, reply func(int, any)) {
 	x := &f.xcui
 	args, _ := body["args"].([]any)
 	options, _ := args[0].(map[string]any)
+	if x.moving && options["format"] == "xml" {
+		time.Sleep(time.Duration(x.waits["animationCoolOffTimeout"] * float64(time.Second)))
+	}
 	switch {
 	case x.leanRefused:
 		reply(405, map[string]any{"error": "unknown method", "message": "Unknown mobile command 'mobile: source'"})
+	case options["format"] == "json" && options["excludedAttributes"] == "visible,accessible":
+		x.jsonReads++
+		reply(200, map[string]any{"type": "Application", "name": "Shop", "children": []any{map[string]any{"type": "Window", "name": nil}}})
 	case options["format"] == "xml" && options["excludedAttributes"] == "visible,accessible":
 		if f.sourceErrors > 0 {
 			f.sourceErrors--

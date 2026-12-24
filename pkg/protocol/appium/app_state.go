@@ -91,6 +91,8 @@ type iosApp struct {
 	// outlives the app's process, and the pid never leaves the memory.
 	pid      int
 	frozenAt time.Time
+	// stepped: a step ran since the app was opened (ios_freeze.go).
+	stepped bool
 }
 
 // opened notes that a command sent at sent opened the app.

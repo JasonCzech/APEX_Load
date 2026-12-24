@@ -620,7 +620,8 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		}
 	} else if err == nil {
 		a.applyCommandTiming(result, timing)
-		if strings.EqualFold(strings.TrimSpace(action.Type), "appium_wait") && a.looksInDoubt(looksBefore) {
+		if stepNeedsApp(action) && a.looksInDoubt(looksBefore) {
+			// Its time holds the look for its element.
 			mergeStepEvidence(result, protocol.DeviceStepReadyCheckUnavailableKey, true)
 		}
 	} else if timing.reached {

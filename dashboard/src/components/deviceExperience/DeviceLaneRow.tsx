@@ -39,7 +39,7 @@ const MAX_CHART_MARKS = 200
 const OUTCOME_TEXT = { passed: 'passed', failed: 'failed', crashed: 'crashed' } as const
 
 function stepLabel(step: PlacedStep): string {
-  const time = step.row.ready_before_tap ? 'not timed (its screen was already there)' : `${Math.round(step.lengthMs).toLocaleString()} ms`
+  const time = step.row.ready_before_tap ? 'not timed (its screen was already there)' : step.row.transition === 'not_timed' ? 'not timed' : `${Math.round(step.lengthMs).toLocaleString()} ms`
   return `${step.row.name || 'Step'}, ${time}, ${OUTCOME_TEXT[step.outcome]}`
 }
 

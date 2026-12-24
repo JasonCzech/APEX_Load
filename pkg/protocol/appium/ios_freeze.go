@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -24,21 +23,33 @@ import (
 //
 // What a refusal is worth: a lookup hides it ("no such element"), only a read
 // of the screen or a command on an element tells it. For as long as the limit
-// after it, WebDriverAgent refuses every look at once, also when the app is
-// back; and it refuses at once when the check itself fails. So a refusal
+// after it, WebDriverAgent refuses every look without asking the app, also when
+// it is back; and it refuses at once when the check itself fails. So a refusal
 // counts as a freeze only when about the whole limit passed for it, and one
 // of no such weight still puts the step's time in doubt.
 //
 // APEX writes the limit itself: off while an app opens, on only after the app
-// answered a look.
+// answered a look. A step that is timed from the look for its element on does
+// not wait for that look as the first one after an opening: the app goes on
+// loading meanwhile, so its time would be too short. It runs without the
+// check.
 const (
 	freezeSetting = "accessibilityDeadline"
+	// minFreezeLimit is the shortest limit that is taken, as maxElementTimeout
+	// is the longest: a shorter one does not tell a freeze from a check that
+	// failed at once (refusalTime).
+	minFreezeLimit = 3 * time.Second
 	// maxProvenFreezeLimit is the longest limit with which a zero is claimed:
 	// no freeze of about 5 s was seen.
 	maxProvenFreezeLimit = 5 * time.Second
-	// freezeLookTimeout bounds one read of the screen that tests the app. The
-	// first refusal in the lab came after 7 s: the wait for a still screen and
-	// the limit.
+	// refusalTime is how long a refusal takes that needs no waiting (2.03 s in
+	// the lab). The first one of a freeze takes the limit more.
+	refusalTime = 2 * time.Second
+	// minWaitLook is the least time worth starting a look with in a wait: one
+	// that is cut off before a refusal can come tells nothing, and the next
+	// lookup has to wait for it all the same.
+	minWaitLook = refusalTime + 500*time.Millisecond
+	// freezeLookTimeout bounds one look that tests the app.
 	freezeLookTimeout = 20 * time.Second
 	// thawWait is how long a step waits until the app answers a look again,
 	// thawPoll the pause between two tries.
@@ -98,20 +109,27 @@ type lookState struct {
 	// mayWait: a step's own command is due that may be held until the app is
 	// idle.
 	mayWait bool
-	// slowSent and slowEnded are of the last failed command that took about
-	// the whole limit or was cut off; a refusal right after it is part of the
-	// same wait.
+	// slowSent and slowEnded are when a row of failed commands that took about
+	// the whole limit or were cut off began and ended, with no answered look
+	// between them; a refusal right after it is part of the same wait.
 	slowSent, slowEnded time.Time
+	// hiddenAt is when the last lookup missed that took about the whole limit
+	// with it on: it may have been refused.
+	hiddenAt time.Time
 	// goodAt is when the last answered look came back. needsLook: the app
 	// refused one since; unanswered: one got no answer since.
 	goodAt                time.Time
 	needsLook, unanswered bool
-	// refusals counts the refused looks of the session.
+	// refusals counts the looks of the session that were refused, or may have
+	// been.
 	refusals int
-	// proved: a look was answered with the limit on. blocked: such a command
-	// took about the whole limit, so a freeze may have ended behind it.
+	// proved: a look was answered with the limit on. blocked: a freeze may
+	// have ended behind a command that took about the whole limit.
 	proved, blocked bool
 }
+
+// tookLong reports a time of about the whole limit.
+func (l *lookLog) tookLong(d time.Duration) bool { return l.limit > 0 && d >= l.limit*9/10 }
 
 func (l *lookLog) now() lookState {
 	l.mu.Lock()
@@ -149,32 +167,43 @@ func isLook(path string, body any) bool {
 	return strings.HasSuffix(path, "/element") || strings.HasSuffix(path, "/source") || strings.HasSuffix(path, "/text")
 }
 
-// note follows a command sent at sent; answered is false when no WebDriver
-// answer came back.
-func (l *lookLog) note(path string, body any, sent time.Time, answered bool, err error) {
+// note follows a command sent at sent that ended at now; answered is false
+// when no WebDriver answer came back.
+func (l *lookLog) note(path string, body any, sent, now time.Time, answered bool, err error) {
 	if !l.watched {
 		return
 	}
-	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	s, long := &l.state, l.limit*9/10
-	tookLong := func(since time.Time) bool { return l.limit > 0 && now.Sub(since) >= long }
-	look := isLook(path, body)
-	if refused := refusalOf(err); refused != nil {
+	s, look, refused := &l.state, isLook(path, body), refusalOf(err)
+	tookLong := func(since time.Time) bool { return l.tookLong(now.Sub(since)) }
+	switch {
+	case refused != nil:
 		refused.waited = tookLong(sent) || !s.slowSent.IsZero() && sent.Sub(s.slowEnded) < l.limit && tookLong(s.slowSent)
 		s.refusals++
-		s.needsLook, s.unanswered = true, false
-	} else if look && err == nil {
-		s.goodAt, s.slowSent = now, time.Time{}
+		s.needsLook, s.unanswered, s.hiddenAt = true, false, time.Time{}
+	case look && err == nil:
+		if !s.hiddenAt.IsZero() && tookLong(s.hiddenAt) {
+			// WebDriverAgent has forgotten a refusal by now, so this answer
+			// does not show that there was none.
+			s.refusals++
+			s.blocked = true
+		}
+		s.goodAt, s.slowSent, s.hiddenAt = now, time.Time{}, time.Time{}
 		s.needsLook, s.unanswered = false, false
 		s.proved = s.proved || s.on
-	} else if look && !answered {
+	case look && !answered:
 		s.unanswered = true
 	}
 	switch {
 	case err != nil && (tookLong(sent) || errors.Is(err, context.DeadlineExceeded)):
-		s.slowSent, s.slowEnded = sent, now
+		if s.slowSent.IsZero() || sent.Sub(s.slowEnded) >= l.limit {
+			s.slowSent = sent
+		}
+		s.slowEnded = now
+		if look && refused == nil && s.on && tookLong(sent) {
+			s.hiddenAt = now
+		}
 	case err == nil && !look && s.on && s.mayWait && tookLong(sent):
 		s.blocked = true
 	}
@@ -207,7 +236,7 @@ func (a *Appium) takeFreezeLimit() {
 	var written any
 	a.capabilities, written = deviceprovider.TakeAppiumSetting(a.capabilities, freezeSetting)
 	seconds, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(written)), 64)
-	if err == nil && seconds > 0 && !math.IsInf(seconds, 0) && seconds <= maxElementTimeout.Seconds() {
+	if err == nil && seconds >= minFreezeLimit.Seconds() && seconds <= maxElementTimeout.Seconds() {
 		a.driver.looks.limit = time.Duration(seconds * float64(time.Second))
 	}
 }
@@ -215,12 +244,16 @@ func (a *Appium) takeFreezeLimit() {
 // wantsFreezeCheck reports a script that asked for the check.
 func (a *Appium) wantsFreezeCheck() bool { return a.driver != nil && a.driver.looks.limit > 0 }
 
-// noteFreezeSetting starts the check of a new session, whose limit is off
-// (WebDriverAgent resets it): the settings the server answered hold it only
-// where it is known.
-func (a *Appium) noteFreezeSetting(settings map[string]any) {
-	_, known := settings[freezeSetting].(float64)
+// noteFreezeSetting starts the check of a new session: the settings the
+// server answered hold the limit only where it is known. It is off
+// (WebDriverAgent resets it) unless the server was started with one.
+func (a *Appium) noteFreezeSetting(ctx context.Context, settings map[string]any) {
+	limit, known := settings[freezeSetting].(float64)
 	a.freeze.usable = known && a.wantsFreezeCheck()
+	if a.freeze.usable && limit > 0 {
+		a.driver.looks.change(func(s *lookState) { s.on = true })
+		a.freezeCheckOff(ctx)
+	}
 }
 
 // resetFreezeCheck ends the check of the session before a new one.
@@ -253,21 +286,28 @@ func (a *Appium) looksInDoubt(before lookState) bool {
 }
 
 // watchFreezes readies the check before a step's clock starts and returns how
-// long that took: off for a step that opens an app, on for one that leaves
-// the app alone. It goes on only after the app answered a look, so its start
-// is over, and once the app's process is known.
+// long that took: off for a step that opens an app, or that starts while the
+// app is not in front and so may open it (a tap on its icon does), on for one
+// that leaves the app alone. It goes on only after the app answered a look, so
+// its start is over, and once the app's process is known.
 func (a *Appium) watchFreezes(ctx context.Context, action *protocol.Action) time.Duration {
-	if action == nil || !a.wantsFreezeCheck() || !a.checksAppState() {
+	if action == nil || !a.wantsFreezeCheck() || !a.checksAppState() || a.closesApp(action, nil) != "" {
 		return 0
 	}
-	started := time.Now()
-	if opensApp(action) {
+	started, s, looks := time.Now(), a.expectedApp(), a.driver.looks.now()
+	if opensApp(action) || s.state != appStateForeground && s.state != appStateUnknown {
+		s.stepped = false
 		a.freezeCheckOff(ctx)
 		return time.Since(started)
 	}
-	s, looks := a.expectedApp(), a.driver.looks.now()
-	if !a.freeze.usable || a.closesApp(action, nil) != "" || s.name == "" || looks.on && s.pid != 0 ||
-		s.state != appStateForeground && s.state != appStateUnknown || !a.freeze.triedAt.IsZero() && !looks.goodAt.After(a.freeze.triedAt) {
+	first := !s.stepped
+	s.stepped = true
+	if first && stepNeedsApp(action) && a.settleMode(action) == SettleNone {
+		// Timed from the look for its element on: the app goes on loading
+		// during a look before that.
+		return 0
+	}
+	if !a.freeze.usable || s.name == "" || looks.on && s.pid != 0 || !a.freeze.triedAt.IsZero() && !looks.goodAt.After(a.freeze.triedAt) {
 		return 0
 	}
 	if !a.freezeCheckOn(ctx, s) && ctx.Err() == nil {
@@ -311,14 +351,21 @@ func (a *Appium) freezeCheckOn(ctx context.Context, s *iosApp) bool {
 // freezeCheckOff takes the limit off, before an app opens: a check that
 // fails while it starts would hide its screen for as long as the limit. A
 // write that failed is tried once more, and ends the check for the session.
+// After a failed write -1 switches it off: Appium skips a write of the value
+// its own copy holds, and that may be 0 while WebDriverAgent has the limit.
 func (a *Appium) freezeCheckOff(ctx context.Context) {
 	if !a.wantsFreezeCheck() || !a.driver.looks.now().on {
 		return
 	}
-	err := a.writeFreezeLimit(ctx, 0)
+	const surelyOff = -time.Second
+	off := time.Duration(0)
+	if !a.freeze.usable {
+		off = surelyOff
+	}
+	err := a.writeFreezeLimit(ctx, off)
 	if err != nil && ctx.Err() == nil {
 		a.freeze.usable, a.freeze.unproven = false, true
-		err = a.writeFreezeLimit(ctx, 0)
+		err = a.writeFreezeLimit(ctx, surelyOff)
 	}
 	if err == nil {
 		a.driver.looks.change(func(s *lookState) { s.on = false })
@@ -346,13 +393,19 @@ func (a *Appium) appProcess(ctx context.Context, app string) int {
 }
 
 // lookAtScreen reads the screen once, for at most limit, only to see whether
-// the app answers.
+// the app answers. As JSON the read is refused as any other, but it does not
+// first wait for a still screen (up to 2 s), as the XML of a settle does.
 func (a *Appium) lookAtScreen(ctx context.Context, limit time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	_, err := a.readXCUIScreen(ctx)
-	if unknownCommand(err) && !a.xcui.fullRead {
+	sent := time.Now()
+	err := a.driver.execute(ctx, a.session, "mobile: source", []any{map[string]any{"format": "json", "excludedAttributes": xcuiLeanAttributes}}, nil)
+	if unknownCommand(err) {
 		_, err = a.driver.pageSource(ctx, a.session)
+	}
+	if err == nil && !a.driver.looks.now().on && a.driver.looks.tookLong(time.Since(sent)) {
+		// Without the limit the look waits for a frozen app.
+		a.freeze.unproven = true
 	}
 	return err
 }
@@ -369,7 +422,7 @@ func (a *Appium) lookDuringWait(ctx context.Context) error {
 	if end, ok := ctx.Deadline(); ok {
 		limit = min(limit, time.Until(end)/2)
 	}
-	if limit < elementPollInterval {
+	if limit < minWaitLook {
 		return nil
 	}
 	started := time.Now()
@@ -384,40 +437,36 @@ func (a *Appium) lookDuringWait(ctx context.Context) error {
 // betweenAppChecks is the time to the next check of a waiting step after one
 // that took so long: checks take a tenth of a wait at most. But after a
 // refusal the screen is hidden for only as long as the limit, and with the
-// limit on a check has to fall into that.
+// limit on a check has to start and be refused within that.
 func (a *Appium) betweenAppChecks(took time.Duration) time.Duration {
 	wait := max(appStateEvery, 10*took)
 	if limit := a.driver.looks.limit; a.driver.looks.now().on {
-		wait = min(wait, max(limit-time.Second, limit/2))
+		wait = min(wait, max(limit-refusalTime, limit/2))
 	}
 	return wait
 }
 
 // appFroze is the freeze a failed step met, or finds now: a lookup hides it,
-// and a wait can end first. One that is not surely the app's is no event, but
-// leaves the zero unproven.
+// and a wait can end first. A refusal that is not surely a freeze of the app's
+// is no event, but leaves the zero unproven, and so does a look that got no
+// answer, unless the app answers one now.
 func (a *Appium) appFroze(ctx context.Context, action *protocol.Action, err error) []crashEvent {
 	if err == nil || !a.wantsFreezeCheck() || !a.checksAppState() || opensApp(action) {
 		return nil
 	}
-	s, refused := a.expectedApp(), refusalOf(err)
-	if (refused == nil || !refused.waited) && stepNeedsApp(action) && s.answered && s.state == appStateForeground && a.driver.looks.now().on {
+	s, refused, looks := a.expectedApp(), refusalOf(err), a.driver.looks.now()
+	if (refused == nil || !refused.waited) && stepNeedsApp(action) && s.answered && s.state == appStateForeground && (looks.on || looks.unanswered) {
 		refused = refusalOf(a.lookAtScreen(ctx, freezeLookTimeout))
 	}
 	if ctx.Err() == nil && a.driver.looks.now().unanswered {
 		a.freeze.unproven = true
 	}
 	switch {
-	case refused == nil || !refused.waited:
+	case refused == nil || s.answered && s.state != appStateForeground:
 		return nil
-	case !s.answered:
+	case !refused.waited || !s.answered || s.pid == 0 || refused.pid != s.pid:
+		// The last is another process, such as a sign-in sheet's.
 		a.freeze.unproven = a.freeze.unproven || ctx.Err() == nil
-		return nil
-	case s.state != appStateForeground:
-		return nil
-	case s.pid == 0 || refused.pid != s.pid:
-		// Another process, such as a sign-in sheet's.
-		a.freeze.unproven = true
 		return nil
 	}
 	event := crashEvent{kind: crashKindNotResponding, app: s.name, at: time.Now().UTC(), source: crashSourceAppState, repeated: a.frozen(),
@@ -474,8 +523,16 @@ func (a *Appium) awaitThaw(ctx context.Context, action *protocol.Action) time.Du
 			break
 		}
 		left := time.Until(started.Add(wait))
-		if a.expectedApp().state != appStateForeground || left > 0 && a.lookAtScreen(ctx, min(left, freezeLookTimeout)) == nil {
+		if a.expectedApp().state != appStateForeground {
 			break
+		}
+		if left > 0 {
+			err := a.lookAtScreen(ctx, min(left, freezeLookTimeout))
+			if err == nil {
+				break
+			}
+			// A freeze that no step's event counted.
+			a.freeze.unproven = a.freeze.unproven || appFrozen(err) && !a.frozen()
 		}
 		if time.Until(started.Add(wait)) <= thawPoll {
 			a.freeze.gaveUpAt = time.Now()
@@ -491,5 +548,7 @@ func (a *Appium) awaitThaw(ctx context.Context, action *protocol.Action) time.Du
 // forgetRefusedLooks starts anew with an app the script opened or closed.
 func (a *Appium) forgetRefusedLooks() {
 	a.freeze.gaveUpAt = time.Time{}
-	a.driver.looks.change(func(s *lookState) { s.needsLook, s.unanswered, s.slowSent = false, false, time.Time{} })
+	a.driver.looks.change(func(s *lookState) {
+		s.needsLook, s.unanswered, s.slowSent, s.hiddenAt = false, false, time.Time{}, time.Time{}
+	})
 }

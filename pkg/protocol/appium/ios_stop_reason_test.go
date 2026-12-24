@@ -29,6 +29,8 @@ type fakeSyslog struct {
 	ahead, behind time.Duration
 	noDate        bool
 	dated         time.Time
+	// onRead, when set, is called as a read arrives.
+	onRead func()
 	// onActivate is the status the app ends with while the next activation
 	// runs, which then takes activateHold.
 	onActivate   string
@@ -72,6 +74,9 @@ func (f *fakeAppium) answerSyslog(path, script string, body map[string]any, repl
 	}
 	s.reads++
 	f.logReads++
+	if s.onRead != nil {
+		s.onRead()
+	}
 	if s.readHold > 0 {
 		time.Sleep(s.readHold)
 	}
@@ -257,7 +262,7 @@ func TestOlderExitIsNotThisStop(t *testing.T) {
 			device := startShop(t, fake, map[string]any{"appium_evidence_relaunch_after_crash": false})
 			logged(fake, -10*time.Second, boardExit(shopApp, trapExit))
 			setStates(fake, appStateNotRunning)
-			if note := stopNote(t, run(t, device, snap())); note != stopNotLogged {
+			if note := stopNote(t, run(t, device, snap())); note != stopLogEmpty {
 				t.Fatalf("an old exit: %q", note)
 			}
 			// One from now is found on the same clock.
@@ -372,8 +377,8 @@ func TestScriptCloseIsNotBlamedOnOthers(t *testing.T) {
 		"crashed 0.1 s before": {trapExit, -100 * time.Millisecond, ""},
 	} {
 		log.entries = []logEntry{{Timestamp: at(test.after), Message: boardExit(shopApp, test.status)}}
-		if reason := log.lastExit(shopApp, log.answered); reason != test.want {
-			t.Errorf("%s: %q", name, reason)
+		if exit := log.lastExit(shopApp, log.answered); exit.reason != test.want {
+			t.Errorf("%s: %q", name, exit.reason)
 		}
 	}
 }
@@ -485,9 +490,53 @@ func TestFullBufferSaysItDidNotReachBack(t *testing.T) {
 	}
 }
 
-func TestEmptyLogIsNotNoReason(t *testing.T) {
+// A log with nothing from the time of the stop does not say that iOS gave no
+// reason: the server's capture may never have started, or have ended before.
+func TestLogWithoutThatTimeIsNotNoReason(t *testing.T) {
 	if fake, result := stopWith(t, fakeSyslog{}); stopNote(t, result) != stopLogEmpty || logReads(fake) != 2 {
 		t.Fatalf("%q after %d reads", result.ErrorMessage, logReads(fake))
+	}
+	fake := &fakeAppium{}
+	device := startShop(t, fake, nil)
+	logged(fake, -2*time.Minute, "an old line")
+	logged(fake, -time.Minute, "the last line before the capture ended")
+	setStates(fake, appStateNotRunning)
+	if result := run(t, device, snap()); stopNote(t, result) != stopLogEmpty || logReads(fake) != 2 {
+		t.Fatalf("%q after %d reads", result.ErrorMessage, logReads(fake))
+	}
+}
+
+// A proxy between APEX and Appium can write a Date header of its own. One
+// that is behind the entries' clock would make an old exit look new.
+func TestDateOfAnotherClockGivesNoReason(t *testing.T) {
+	fake := &fakeAppium{xcui: fakeXCUITest{syslog: fakeSyslog{behind: 5 * time.Second}}}
+	device := startShop(t, fake, nil)
+	logged(fake, -3*time.Second, boardExit(shopApp, closedExit))
+	logged(fake, 0, "a line")
+	setStates(fake, appStateNotRunning)
+	if note := stopNote(t, run(t, device, snap())); note != stopLogUnread {
+		t.Fatalf("%q", note)
+	}
+}
+
+// The script's own close can be logged after the script opened the app again,
+// and the crash that followed later still.
+func TestCloseFromOutsideIsBelievedAfterTheSecondRead(t *testing.T) {
+	for name, test := range map[string]struct{ later, want string }{
+		"a crash after it": {boardExit(shopApp, trapExit), trapReason}, "nothing after it": {"a line", closedReason},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeAppium{}
+			device := startShop(t, fake, nil)
+			setStates(fake, appStateNotRunning)
+			device.ios.aliveFrom = time.Now().Add(-2 * time.Second)
+			logged(fake, 0, boardExit(shopApp, closedExit))
+			logged(fake, appStateRecheck+500*time.Millisecond, test.later)
+			if note := stopNote(t, run(t, device, snap())); note != test.want || logReads(fake) != 2 {
+				t.Fatalf("%q after %d reads", note, logReads(fake))
+			}
+		})
 	}
 }
 
@@ -519,14 +568,12 @@ func TestUnreadableLogKeepsTheCrash(t *testing.T) {
 	setStates(fake, appStateNotRunning)
 	stopping, cancel := context.WithCancel(context.Background())
 	fake.mu.Lock()
-	fake.xcui.syslog.readHold = 300 * time.Millisecond
+	fake.xcui.syslog.readHold, fake.xcui.syslog.onRead = 300*time.Millisecond, cancel
 	fake.mu.Unlock()
-	time.AfterFunc(appStateRecheck+150*time.Millisecond, cancel)
-	started := time.Now()
 	action := snap()
 	result, err := device.Execute(stopping, &action)
-	if err != nil || stopNote(t, result) != stopLogUnread || time.Since(started) > time.Second {
-		t.Fatalf("%v, %q after %s", err, result.ErrorMessage, time.Since(started))
+	if err != nil || stopNote(t, result) != stopLogUnread || logReads(fake) != 1 {
+		t.Fatalf("%v, %q after %d reads", err, result.ErrorMessage, logReads(fake))
 	}
 }
 

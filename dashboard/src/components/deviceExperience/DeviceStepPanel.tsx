@@ -38,14 +38,14 @@ function ms(value: number | undefined): string {
 
 function timings(row: DeviceStepRow): Array<[string, string]> {
   const rows: Array<[string, string]> = [
-    ['UI time', row.ready_before_tap ? 'Not timed: its screen was already there' : ms(row.ui_ms)],
+    ['UI time', row.ready_before_tap ? 'Not timed: its screen was already there' : row.transition === 'not_timed' ? 'Not timed: when its screen came is not known' : ms(row.ui_ms)],
     ['Command time', ms(row.command_ms)],
     ['Hub round trip', ms(row.hub_rtt_ms)],
     ['Resolution', ms(row.resolution_ms)],
     ['Recorded time', ms(row.duration_ms)],
   ]
   if (typeof row.sent_offset_ms === 'number') rows.push(['Before the command', ms(row.sent_offset_ms)])
-  if (row.settle && !row.ready_before_tap) rows.push(['Timed', SETTLE_TEXT[row.settle] ?? row.settle])
+  if (row.settle && !row.ready_before_tap && row.transition !== 'not_timed') rows.push(['Timed', SETTLE_TEXT[row.settle] ?? row.settle])
   if (row.screen_read === 'full') rows.push(['Screen read', 'Whole screen (the server refused the quicker read)'])
   if (row.app_state) rows.push(['After the step', row.app_state.charAt(0).toUpperCase() + row.app_state.slice(1)])
   if (row.transition && row.transition !== 'not_timed') rows.push(['Transition', row.transition === 'multiple' ? 'Several screen changes' : 'One screen change'])

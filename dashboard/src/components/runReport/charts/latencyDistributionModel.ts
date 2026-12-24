@@ -572,8 +572,8 @@ export function latencyNotTimedText(data: Pick<ArchiveLatencyDistribution, 'coun
   const notTimed = data.not_timed ?? 0
   if (notTimed <= 0) return null
   const samples = `${data.count.toLocaleString()} sample${data.count === 1 ? '' : 's'}`
-  if (latencyTimedCount(data) === 0) return `Not timed: none of the ${samples} in this scope and window has a response time. The screens were already there before the commands.`
-  return `${notTimed.toLocaleString()} of ${samples} not timed: the screen was already there before the command. The distribution leaves ${notTimed === 1 ? 'it' : 'them'} out.`
+  if (latencyTimedCount(data) === 0) return `Not timed: none of the ${samples} in this scope and window has a response time. The screens were already there before the commands or came at an unknown time.`
+  return `${notTimed.toLocaleString()} of ${samples} not timed: the screen was already there before the command or came at an unknown time. The distribution leaves ${notTimed === 1 ? 'it' : 'them'} out.`
 }
 
 /** "Covers 97% of the run's 19,523 samples …" when the archive lost some interval evidence. */

@@ -168,7 +168,7 @@ func TestEvaluateLocalSLADoesNotJudgeUntimedDeviceSteps(t *testing.T) {
 		t.Fatalf("notes = %v", summary.Notes)
 	}
 	result := summary.TransactionResponseTimeSLAResults[0]
-	if result.Status != "not_evaluated" || responseTimeSLAStatus(result) != "not_evaluated: its screen was already there before the command" {
+	if result.Status != "not_evaluated" || responseTimeSLAStatus(result) != "not_evaluated: its screen was already there before the command or came at an unknown time" {
 		t.Fatalf("row = %+v, printed %q", result, responseTimeSLAStatus(result))
 	}
 	ci := CIResult{Outcome: ciOutcomePassed, Status: "COMPLETE", Transactions: 200, SLANotes: summary.Notes, TransactionResponseTimeSLAResults: summary.TransactionResponseTimeSLAResults}

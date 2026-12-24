@@ -601,7 +601,7 @@ const (
 // TransactionSLANotTimedReason says why a target judged no sample although
 // its transaction ran: every success held a device step that was not timed
 // (protocol.DeviceRowNotTimed).
-const TransactionSLANotTimedReason = "its screen was already there before the command"
+const TransactionSLANotTimedReason = "its screen was already there before the command or came at an unknown time"
 
 // TransactionSLANotTimedCount is how many of a response-time SLA row's
 // samples were not timed. A sample is an eligible success, an excluded error

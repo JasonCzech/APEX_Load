@@ -284,7 +284,7 @@ func hangGate(id string) analysis.MetricSLA {
 // SLA is not measured there, never 0 and never a pass, while the crash gate
 // is still judged.
 func TestNotRespondingSLAIsNotMeasuredOnIOS(t *testing.T) {
-	const want = "not measured on iOS: nothing in this session could show a frozen app"
+	const want = "not measured on iOS: the freeze check was off or could not tell for part of the run"
 	atMostFive := deviceSLA("at-most-five", analysis.DeviceSLAMetricAppNotResponding, "max", "lte", 5)
 	warn := hangGate("warn")
 	warn.Severity = analysis.MetricSLASeverityWarning

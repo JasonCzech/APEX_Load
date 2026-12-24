@@ -33,6 +33,13 @@ describe('DeviceStepPanel timing notes', () => {
     expect(shown).not.toContain('screen change')
   })
 
+  it('says a step whose screen came at an unknown time was not timed', async () => {
+    const shown = await text({ settle: 'ready', command_ms: 350, transition: 'not_timed' })
+    expect(shown).toContain('UI timeNot timed: when its screen came is not known')
+    expect(shown).not.toContain('already there')
+    expect(shown).not.toContain('Until the ready element appeared')
+  })
+
   it('explains a first look that found the screen, an included wait and a whole-screen read', async () => {
     const shown = await text({ ui_ms: 900, ready_at_first_look: true, idle_wait_included: true, screen_read: 'full', transition: 'true' })
     expect(shown).toContain('UI time900 ms')

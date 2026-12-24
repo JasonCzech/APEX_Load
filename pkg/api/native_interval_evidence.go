@@ -77,7 +77,7 @@ func nativeNotTimed(m storage.NativeIntervalMetric) int64 {
 }
 
 // nativeNotTimedWarning tells that a response-time selection leaves rows out.
-const nativeNotTimedWarning = "Some observations were not timed because their screen was already there: they are counted and are in no response time."
+const nativeNotTimedWarning = "Some observations were not timed because their screen was already there or came at an unknown time: they are counted and are in no response time."
 
 // nativeResponseTimeMetric reports a metric taken over the timed rows; counts,
 // rates and error rates take them all.

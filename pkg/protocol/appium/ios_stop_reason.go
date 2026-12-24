@@ -30,6 +30,9 @@ const (
 	// hostClockStep is how far the time in an HTTP answer's Date header can
 	// be behind the clock it was taken from: it has whole seconds.
 	hostClockStep = time.Second
+	// maxEntryLead is how far the newest entry can be ahead of the Date header
+	// of its own answer when both come from one clock.
+	maxEntryLead = 2 * time.Second
 
 	iosLogType = "syslog"
 	// maxExitWord bounds a name iOS gives an exit's domain or code.
@@ -41,7 +44,7 @@ const (
 	stopNotAsked       = "iOS does not say why"
 	stopNotLogged      = "the device's log does not say why"
 	stopLogCut         = "the device's log did not reach back far enough to say why"
-	stopLogEmpty       = "the device's log was empty, so the reason is not known"
+	stopLogEmpty       = "the device's log has nothing from that time, so the reason is not known"
 	stopLogUnread      = "the device's log could not be read, so the reason is not known"
 	stopInUnknownWords = "iOS logged that the app ended, in a form APEX Load does not know yet"
 )
@@ -59,28 +62,37 @@ func (a *Appium) addStopReason(ctx context.Context, event *crashEvent) {
 }
 
 // stopReason looks for the exit of an app that was still running at
-// aliveFrom: an older one is not this stop.
+// aliveFrom: an older one is not this stop. One closed from outside is
+// believed only after the second read: the script's own close just before a
+// start can be logged late, and the crash after it later still.
 func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time) string {
-	unread, empty, cut := false, true, false
+	unread, empty, cut, outside := false, true, false, ""
 	for read := range maxStopReasonReads {
 		if read > 0 && pause(ctx, stopReasonPause) != nil {
 			unread = true
 			break
 		}
 		log, err := a.readHostLog(ctx)
-		if err != nil || log.hostTime.IsZero() {
+		if err != nil || !log.oneClock() {
 			unread = true
 			continue
 		}
-		if reason := log.lastExit(app, aliveFrom); reason != "" {
-			return reason
+		switch exit := log.lastExit(app, aliveFrom); {
+		case exit.fromOutside:
+			outside = exit.reason
+		case exit.reason != "":
+			return exit.reason
 		}
-		if len(log.entries) > 0 {
+		// The newest entry is the last. A log that ended before the stop says
+		// nothing about it.
+		if n := len(log.entries); n > 0 && log.latest(log.entries[n-1]).After(aliveFrom) {
 			empty = false
-			cut = cut || read == 0 && len(log.entries) >= serverLogBufferEntries && log.earliest(log.entries[0]).After(aliveFrom)
+			cut = cut || read == 0 && n >= serverLogBufferEntries && log.earliest(log.entries[0]).After(aliveFrom)
 		}
 	}
 	switch {
+	case outside != "":
+		return outside
 	case unread:
 		return stopLogUnread
 	case empty:
@@ -118,6 +130,14 @@ func (l *hostLog) noteHostTime(header http.Header) {
 	}
 }
 
+// oneClock reports a header taken from the clock that stamped the entries, as
+// far as they show it: no entry is later than the answer that holds it. A
+// proxy can write a header of its own.
+func (l hostLog) oneClock() bool {
+	n := len(l.entries)
+	return !l.hostTime.IsZero() && (n == 0 || l.entries[n-1].at().Sub(l.hostTime) <= maxEntryLead)
+}
+
 // latest and earliest are when an entry was logged, on the generator's
 // clock: the header leaves a second open between them.
 func (l hostLog) latest(entry logEntry) time.Time {
@@ -126,10 +146,10 @@ func (l hostLog) latest(entry logEntry) time.Time {
 
 func (l hostLog) earliest(entry logEntry) time.Time { return l.latest(entry).Add(-hostClockStep) }
 
-// lastExit is the reason of the app's last exit after aliveFrom, "" when
+// lastExit is the app's last exit after aliveFrom, without a reason when
 // there is none. An app closed from outside must surely have ended after
 // it: the script may have closed the app itself just before.
-func (l hostLog) lastExit(app string, aliveFrom time.Time) string {
+func (l hostLog) lastExit(app string, aliveFrom time.Time) appExit {
 	for i := len(l.entries) - 1; i >= 0; i-- {
 		exit, found := parseAppExit(l.entries[i].Message, app)
 		if !found {
@@ -140,10 +160,10 @@ func (l hostLog) lastExit(app string, aliveFrom time.Time) string {
 			at = l.earliest(l.entries[i])
 		}
 		if at.After(aliveFrom) {
-			return exit.reason
+			return exit
 		}
 	}
-	return ""
+	return appExit{}
 }
 
 // appExit is what an entry says about the end of an app. fromOutside:

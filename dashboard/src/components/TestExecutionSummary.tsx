@@ -1039,7 +1039,7 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
       )}
 
       {metrics && hasNoResponseTime(metrics) && (
-        <p className="percentile-quality-note" role="note">Response times: not timed in this window. The screens were already there before the commands.</p>
+        <p className="percentile-quality-note" role="note">Response times: not timed in this window. The screens were already there before the commands or came at an unknown time.</p>
       )}
       {metrics && !hasNoResponseTime(metrics) && (
         <div className="percentile-bar">

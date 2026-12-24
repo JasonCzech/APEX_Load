@@ -264,7 +264,7 @@ func (d *webdriver) call(ctx context.Context, method, path string, body any, out
 	sent := time.Now()
 	answered, err := d.exchange(ctx, method, path, body, out)
 	d.exchanges.note(sent, answered, err)
-	d.looks.note(path, body, sent, answered, err)
+	d.looks.note(path, body, sent, time.Now(), answered, err)
 	return err
 }
 

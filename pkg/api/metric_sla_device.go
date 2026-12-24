@@ -351,7 +351,7 @@ const metricSLADeviceNoHangWatch = "\x00no_hang_watch"
 
 // metricSLADeviceHangNotMeasured is an unjudged not-responding series of
 // such a label.
-const metricSLADeviceHangNotMeasured = protocol.DeviceNotRespondingNotMeasured + ": nothing in this session could show a frozen app, so zero events prove nothing; see \"App stopped or frozen on an iPad\" in the guide, or limit the SLA to another device with device_label"
+const metricSLADeviceHangNotMeasured = protocol.DeviceNotRespondingNotMeasured + ": the freeze check was off or could not tell for part of the run, so zero events prove nothing; see \"App stopped or frozen on an iPad\" in the guide, or limit the SLA to another device with device_label"
 
 // metricSLADeviceLabelBound bounds the device labels the reader remembers
 // (a summary keeps 64 plus the overflow label; renewals onto other devices

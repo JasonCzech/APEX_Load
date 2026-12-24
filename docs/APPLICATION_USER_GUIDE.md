@@ -1633,13 +1633,15 @@ first judged transition. For a CI run with **require SLA**, the built-in counts 
   an iPad**), while every other transition keeps the built-in 2 seconds.
 - **Nothing to judge on an iPad.** Every response-time goal (the run's P95 goal, a
   target of your own, a transaction rule on the duration) leaves out the samples whose
-  screen was already there. They still count as attempts, and a failed one still counts
-  as an error. When no successful sample of a transaction was timed, the P95 goal shows
-  **Not timed** for it, and a target or rule of your own shows `not_evaluated` with the
-  reason "its screen was already there before the command". Neither is a pass or a fail,
-  and either leaves the run's verdict **Inconclusive**. One target or rule that was not
-  evaluated is enough for a CI run with **require SLA** to end `MISSING_SLA`; disable the
-  target of a step whose screen is always there already.
+  screen was already there, or came at a time that is not known because the freeze check
+  hid the screen for a moment. They still count as attempts, and a failed one still
+  counts as an error. When no successful sample of a transaction was timed, the P95 goal
+  shows **Not timed** for it, and a target or rule of your own shows `not_evaluated`
+  with the reason "its screen was already there before the command or came at an
+  unknown time". Neither is a pass or a fail, and either leaves the run's verdict
+  **Inconclusive**. One target or rule that was not evaluated is enough for a CI run
+  with **require SLA** to end `MISSING_SLA`; disable the target of a step whose screen
+  is always there already.
   In the counts of a target, the samples that were not timed are the total less the
   eligible and the excluded ones. While a run is under way, its live P95, the P95 goal
   check and the P99 auto-stop leave such samples out too, on one machine and on load
@@ -1826,14 +1828,15 @@ nor the reading of the log is part of the step's time.
   crash, also when its own tap had passed. The text says that the app *stopped*, and
   when it was last seen in front. The next step starts the app again, as on Android.
 - **Why it stopped.** The text ends with the reason iOS logged, such as "iOS says it
-  crashed: SIGSEGV". If the log has none, or a reason APEX does not know yet, the text
-  says that. An app somebody else closed also counts, and the text says it was closed.
-  APEX does not keep the log. Appium's own log file on the Mac can contain a short
-  piece of it, and with a remote Appium server the log also crosses the network to the
-  load generator. With `appium:skipLogCapture` on, the log cannot be read. On a device
-  cloud APEX does not read it, and the text says that iOS does not say why. The crash
-  reports on the iPad may tell more. The reasons were checked on a simulated iPad, not
-  on a real one yet.
+  crashed: SIGSEGV". If the log has none, or a reason APEX does not know yet, or nothing
+  from that time, the text says that. An app somebody else closed also counts, and the
+  text says it was closed. APEX does not keep the log. Appium's own log file on the Mac
+  can contain a short piece of it, and with a remote Appium server the log also crosses
+  the network to the load generator. A proxy in front of that server must pass on
+  Appium's `Date` header, or have the same clock as the Mac. With
+  `appium:skipLogCapture` on, the log cannot be read. On a device cloud APEX does not
+  read it, and the text says that iOS does not say why. The crash reports on the iPad
+  may tell more. The reasons were checked on a simulated iPad, not on a real one yet.
 - **What does not count.** An app that the script closed. An app that never ran in the
   session, such as one that is not installed. An app that iPadOS ended while it was in
   the background, which it does normally to free memory: the step's detail then says
@@ -1846,9 +1849,14 @@ nor the reading of the log is part of the step's time.
   value `5`. A step then fails with `app_not_responding:` when the app does not become
   idle for about 5 seconds while the step looks at the screen. The app is frozen, or so
   busy that it never pauses. A slow backend alone normally does not cause this, but an app
-  that waits for its backend on the main thread does freeze. APEX keeps the check off
-  while an app opens and turns it on once the app answers; the time this takes is not part
-  of any step.
+  that waits for its backend on the main thread does freeze. Use 5: a value below 3 or above
+  600 leaves the check off.
+- **After the app opens.** APEX keeps the check off while an app opens, also from the Home
+  screen, and turns it on before a later step, once the app answers. Turning it on is not
+  part of any step. It would make a wait look shorter than it was, so when the first step
+  after an opening is an **appium_wait**, or a tap or typing that is not timed to its next
+  screen, that step runs without the check. In a script that opens the app in every
+  iteration, the first wait after each opening is therefore not checked for a freeze.
 - **It changes your numbers.** Without the check, a step with a 6-second freeze passes with
   a long time. With it, the step fails and has no UI time, so percentiles can look better
   while the app got worse. Always read the failed steps beside the times, and compare only
@@ -1858,20 +1866,23 @@ nor the reading of the log is part of the step's time.
   does not close a frozen app. Only an **appium_launch_app** step in `cold` mode helps:
   opening the app again without closing it does not wake it. Closing a frozen app can take
   more than a minute, which is not part of the launch time.
-- **Which freezes are not noticed.** A freeze between two steps, while the app is opening,
-  or in a web page inside the app. A freeze shorter than about 5 seconds, counted from the
-  look at the screen. A sign-in sheet or a system dialog that hangs is not counted as your
-  app. APEX cannot say how long a freeze lasted.
-- **When freezes are not measured.** The count reads "not measured on iOS", never 0, in the
-  run report, in a baseline comparison and in SLAs, and an SLA on `app_not_responding` never
-  passes for that device. This is so without the check, with a value above 5, with the
-  screenshot probe, on device clouds, with an older driver, and when any session of the run
-  on that device could not check. It is also so when a tap or typing took about 5 seconds
-  while Appium waited for the app to be still: a freeze can hide behind that wait. If you
-  bring your own WebDriverAgent, do not use the check with versions 16.8.0 to 16.14.0: it
-  can crash web pages. Without the check, a step on a frozen app fails when its wait runs
-  out, as on a slow backend; the failure screenshot and the step's video may help you tell
-  them apart.
+- **Which freezes are not noticed.** A freeze between two steps, while the app is
+  opening, in the first wait after that, or in a web page inside the app. A freeze
+  shorter than about 5 seconds, counted from the look at the screen. A sign-in sheet or
+  a system dialog that hangs is not counted as your app. APEX cannot say how long a
+  freeze lasted.
+- **When freezes are not measured.** The count reads "not measured on iOS", never 0, in
+  the run report, in a baseline comparison and in SLAs, and an SLA on
+  `app_not_responding` never passes for that device. This is so without the check, with
+  a value above 5, with the screenshot probe, on device clouds, with an older driver,
+  and when any session of the run on that device could not check. It is also so when
+  APEX could not tell for a moment: the app did not answer a look at its screen, or
+  refused one in a way that shows no freeze of your app; or a freeze can hide behind
+  something that took about 5 seconds, such as a tap while Appium waited for the app to
+  be still, or the look before the check goes on. If you bring your own WebDriverAgent,
+  do not use the check with versions 16.8.0 to 16.14.0: it can crash web pages. Without
+  the check, a step on a frozen app fails when its wait runs out, as on a slow backend;
+  the failure screenshot and the step's video may help you tell them apart.
 - **The helper app stopped.** Appium drives the device through WebDriverAgent, a
   helper app that it installs there. When two answers at least one second apart say it
   cannot be reached, the step fails with "WebDriverAgent stopped answering", classed

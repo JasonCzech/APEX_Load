@@ -102,7 +102,7 @@ func (a *Appium) readXCUIWaits(ctx context.Context) {
 					a.xcui.waits[name] = settings[name]
 				}
 			}
-			a.noteFreezeSetting(settings)
+			a.noteFreezeSetting(ctx, settings)
 			return
 		}
 		if ctx.Err() != nil || unknownCommand(err) {

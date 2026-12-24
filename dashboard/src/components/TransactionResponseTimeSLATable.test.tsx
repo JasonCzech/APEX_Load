@@ -45,7 +45,7 @@ describe('TransactionResponseTimeSLATable', () => {
     const untimed: TransactionResponseTimeSLAResult = { group: 'iPads', transaction: 'Open list', threshold_ms: 2000, total_count: 13, eligible_success_count: 0, excluded_error_count: 1, missed_count: 0, missed_pct: 0, met_pct: 0, required_met_pct: 95, status: 'not_evaluated' }
     await act(async () => root.render(<TransactionResponseTimeSLATable rows={[untimed]} />))
     const cells = [...container.querySelectorAll('tbody td')].map(cell => cell.textContent)
-    expect(cells.slice(5)).toEqual(['0', '1', '—', '—', 'SLA status: Not evaluated12 not timed: their screens were already there before the command'])
+    expect(cells.slice(5)).toEqual(['0', '1', '—', '—', 'SLA status: Not evaluated12 not timed: their screens were already there before the command or came at an unknown time'])
   })
 
   it('labels zero-success evidence as not evaluated', async () => {

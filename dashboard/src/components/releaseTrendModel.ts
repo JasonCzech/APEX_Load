@@ -115,7 +115,7 @@ export function trendMeasurement(
 function latencyComparability(current: TrendMeasurement, baseline: TrendMeasurement): { note?: string; judged: boolean } {
   if (current.latencyNotTimed || baseline.latencyNotTimed)
     return {
-      note: `Latency is not judged: no success of ${current.latencyNotTimed ? 'this run' : 'the baseline'} was timed (its screen was already there before the command).`,
+      note: `Latency is not judged: no success of ${current.latencyNotTimed ? 'this run' : 'the baseline'} was timed (its screen was already there before the command or came at an unknown time).`,
       judged: false,
     }
   const currentWait = (current.point.idle_wait_steps ?? 0) > 0
