@@ -58,7 +58,7 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
       by_action: {}, by_transaction: { Checkout: { transactions: 12000, errors: 70, error_pct: 0.58, avg_response_ms: 600, min_response_ms: 90, max_response_ms: 5200, p95_ms: 3100 } },
       error_patterns: [{ signature: 'checkout-503', sample: 'HTTP 503 from /cart/checkout', count: 70, first_seen: '2026-10-05T12:03:40Z', latest_seen: '2026-10-05T12:05:50Z', actions: ['Checkout'] }],
       completeness: { score_pct: 100 }, verdict: { status: 'fail' },
-      validity: { rules_version: 'validity.v1', verdict: 'suspect', reasons: ['gen-1 held CPU at or above 85% for 3 intervals'], windows: [], limitations: [] },
+      validity: { rules_version: 'validity.v1', verdict: 'suspect', reasons: ['generator_cpu'], windows: [], limitations: [] },
       root_cause_view: rcaTestReportView(),
       root_cause_summary: rcaTestSummary({ state: 'running', analysis_id: undefined, revision: undefined, outcome: undefined, top_hypothesis: undefined, origin: undefined, auto_analyze: true,
         latest: { analysis_id: 'rca-1', revision: 2, state: 'running', origin: 'automatic', created_at: '2026-10-05T12:10:02Z' } }),
@@ -109,7 +109,7 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   const confidence = page.locator('details.run-report-confidence')
   await expect(confidence.locator('summary')).toContainText('Confidence: Review — 100% evidence')
   await confidence.locator('summary').click()
-  await expect(confidence.getByRole('group', { name: 'What qualifies these results' })).toContainText('Suspect run: gen-1 held CPU at or above 85% for 3 intervals.')
+  await expect(confidence.getByRole('group', { name: 'What qualifies these results' })).toContainText('Suspect run: A load generator held high CPU.')
   await page.keyboard.press('Escape')
   await expect(outcome).toContainText('#1 Resource pressure (medium confidence)', { timeout: 30000 })
   await outcome.screenshot({ path: testInfo.outputPath('run-outcome-root-cause.png') })

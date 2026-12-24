@@ -22291,6 +22291,13 @@ paths:
                               type: array
                               items:
                                 type: string
+                            onset:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            onset_uncertainty_ms:
+                              type: integer
+                              format: int64
                             path:
                               type: array
                               items:
@@ -22310,6 +22317,10 @@ paths:
                               type: string
                             title:
                               type: string
+                            window_end:
+                              type: string
+                              format: date-time
+                              nullable: true
                           nullable: true
                         unexplained_target_count:
                           type: integer
@@ -22537,6 +22548,13 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              onset:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              onset_uncertainty_ms:
+                                type: integer
+                                format: int64
                               path:
                                 type: array
                                 items:
@@ -22556,6 +22574,10 @@ paths:
                                 type: string
                               title:
                                 type: string
+                              window_end:
+                                type: string
+                                format: date-time
+                                nullable: true
                         limitations:
                           type: array
                           items:
@@ -582722,6 +582744,13 @@ paths:
                             type: array
                             items:
                               type: string
+                          onset:
+                            type: string
+                            format: date-time
+                            nullable: true
+                          onset_uncertainty_ms:
+                            type: integer
+                            format: int64
                           path:
                             type: array
                             items:
@@ -582741,6 +582770,10 @@ paths:
                             type: string
                           title:
                             type: string
+                          window_end:
+                            type: string
+                            format: date-time
+                            nullable: true
                         required:
                           - rank
                           - title
@@ -583017,6 +583050,13 @@ paths:
                               type: array
                               items:
                                 type: string
+                            onset:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            onset_uncertainty_ms:
+                              type: integer
+                              format: int64
                             path:
                               type: array
                               items:
@@ -583036,6 +583076,10 @@ paths:
                               type: string
                             title:
                               type: string
+                            window_end:
+                              type: string
+                              format: date-time
+                              nullable: true
                           required:
                             - rank
                             - title

@@ -838,6 +838,12 @@ export function useTestApi() {
     [],
   )
 
+  const cancelRootCauseAnalysis = useCallback(
+    (id: string, analysisId: string, options?: ApiCallOptions) =>
+      request<RcaAnalysisResponse>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/cancel`, withCallOptions({ method: 'POST' }, options)),
+    [],
+  )
+
   const getRootCauseCritiques = useCallback(
     (id: string, analysisId: string, options?: ApiCallOptions) =>
       request<{ critiques: RcaCritique[] }>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/critiques`, withCallOptions(undefined, options)),
@@ -1137,6 +1143,7 @@ export function useTestApi() {
       getRootCauseAssessment,
       getRootCauseAnalysis,
       requestRootCauseAnalysis,
+      cancelRootCauseAnalysis,
       getTestArchiveExemplars,
       getTestArchiveLatencyDistribution,
       getLiveTraceLinks,
@@ -1247,6 +1254,7 @@ export function useTestApi() {
       getRootCauseAssessment,
       getRootCauseAnalysis,
       requestRootCauseAnalysis,
+      cancelRootCauseAnalysis,
       getTestArchiveExemplars,
       getTestArchiveLatencyDistribution,
       getLiveTraceLinks,

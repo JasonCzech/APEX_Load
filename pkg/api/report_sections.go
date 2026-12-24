@@ -212,14 +212,14 @@ func csvFindingsRows(write reportCSVWriteFunc, section string, findings []Report
 }
 
 // pdfRootCauseLines writes the generated root cause as text lines.
-func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []ReportRootCauseHypothesis) {
+func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []ReportRootCauseHypothesis, location *time.Location) {
 	if view == nil {
 		*lines = append(*lines, "No generated root-cause analysis is available for this run.")
 		return
 	}
 	*lines = append(*lines, "Source: "+reportRootCauseSourceLabel(view), "Outcome: "+rcaHumanize(view.Outcome), view.Summary)
 	if view.Validity != "" {
-		*lines = append(*lines, "Run validity: "+rcaHumanize(view.Validity)+reportJoinedSuffix(view.ValidityReasons))
+		*lines = append(*lines, "Run validity: "+rcaHumanize(view.Validity)+reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)))
 	}
 	*lines = append(*lines, view.Notes...)
 	for _, h := range hypotheses {
@@ -239,6 +239,9 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		if h.AddedTime != "" {
 			*lines = append(*lines, "  "+h.AddedTime)
 		}
+		if onset := h.onsetText(location); onset != "" {
+			*lines = append(*lines, "  Onset: "+onset)
+		}
 		if h.Detail != "" {
 			*lines = append(*lines, "  "+h.Detail)
 		}
@@ -247,6 +250,9 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		}
 		for _, step := range h.Chain {
 			*lines = append(*lines, "  Evidence: "+step)
+		}
+		for _, reason := range h.Reasons {
+			*lines = append(*lines, "  Confidence: "+reason)
 		}
 		if view.Source == reportRootCauseV2 {
 			*lines = append(*lines, "  Contradicting evidence: "+reportListOr(h.Contradicting, "none found"))
@@ -368,7 +374,9 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 			[3]string{key, "falsification", h.Falsification}, [3]string{key, "limitations", strings.Join(h.Limitations, "; ")},
 			[3]string{key, "evidence", strings.Join(h.Evidence, "; ")})
 		if view.Source == reportRootCauseV2 {
-			rows = append(rows, [3]string{key, "contradicting", reportListOr(h.Contradicting, "none found")})
+			rows = append(rows, [3]string{key, "contradicting", reportListOr(h.Contradicting, "none found")},
+				[3]string{key, "onset", reportOptionalUTC(h.Onset)}, [3]string{key, "onset_uncertainty_ms", h.onsetUncertaintyCell()},
+				[3]string{key, "window_end", reportOptionalUTC(h.WindowEnd)}, [3]string{key, "confidence_reasons", strings.Join(h.Reasons, "; ")})
 		}
 	}
 	for i, fault := range view.Faults {
@@ -1055,7 +1063,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	add(reportSectionRenderer{ID: "rca", Label: "Root-Cause Analysis",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("rca"))
-			pdfRootCauseLines(lines, d.RootCause, d.RootCauseHypotheses)
+			pdfRootCauseLines(lines, d.RootCause, d.RootCauseHypotheses, reportTimeLocation(d.Report))
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {

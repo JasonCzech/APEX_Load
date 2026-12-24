@@ -289,14 +289,14 @@ func TestRunValidityIsAnnouncedOncePerVerdict(t *testing.T) {
 	expectNoNotification(t, received)
 	server.archiveReadCaches().reports.deleteTest("rca-run")
 	if _, err := server.archiveReadCaches().reports.getOrLoad(runArchiveReportCacheKey(record), func() (*RunArchiveReport, error) {
-		return &RunArchiveReport{Validity: &rca.Validity{Verdict: rca.ValidityInvalid, Reasons: []string{"generator-1 was OOM-killed"}}}, nil
+		return &RunArchiveReport{Validity: &rca.Validity{Verdict: rca.ValidityInvalid, Reasons: []string{rca.RuleGeneratorOOMKill}}}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { server.archiveReadCaches().reports.deleteTest("rca-run") })
 	server.notifyRunValidity("rca-run")
 	payload := expectNotification(t, received)
-	if text := fmt.Sprint(payload); !strings.Contains(text, "Run Validity") || !strings.Contains(text, "run validity invalid: generator-1 was OOM-killed") {
+	if text := fmt.Sprint(payload); !strings.Contains(text, "Run Validity") || !strings.Contains(text, "run validity invalid: A load generator container was OOM-killed") {
 		t.Fatalf("validity announcement %v", payload)
 	}
 	// Another attach of the same archive is not announced again.

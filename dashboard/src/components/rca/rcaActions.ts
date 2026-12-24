@@ -28,7 +28,10 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
   return {
     id: '',
     title: rcaSignatureLabel(h.signature),
-    severity: h.confidence === 'high' ? 'major' : h.confidence === 'medium' ? 'minor' : 'info',
+    // How much the finding matters follows the run, not the hypothesis's
+    // confidence: an invalid run's evidence only informs, and a breached
+    // acceptance makes the finding major.
+    severity: assessment.validity.verdict === 'invalid' ? 'info' : assessment.acceptance.status === 'breached' ? 'major' : 'minor',
     observed: rcaHypothesisSentence(h, assessment),
     evidence: [...chain, ...rcaStateLines(h, assessment), ...locators].join('\n') || undefined,
     root_cause: `Generated hypothesis #${h.rank} of root-cause analysis ${analysisId}${revision ? ` (revision ${revision})` : ''}. Would disprove it: ${h.falsification || 'no check defined'}`,

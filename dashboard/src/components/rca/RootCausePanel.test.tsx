@@ -35,7 +35,7 @@ function model(response: RcaAnalysisResponse | null, overrides: Partial<RootCaus
   return {
     response: response?.assessment ? { ...response, assessment: normalizeRcaAssessment(response.assessment) } : response,
     loading: false, error: '', requesting: false, requestError: '',
-    request: vi.fn(), reload: vi.fn(), ...overrides,
+    request: vi.fn(), cancelling: false, cancel: vi.fn(), ended: [], reload: vi.fn(), ...overrides,
   }
 }
 
@@ -150,7 +150,7 @@ describe('RootCausePanel', () => {
     // The outcome counts the hypotheses and says how confident the leading one is.
     expect(text).toContain('2 supported hypotheses · #1 has medium confidence')
     expect(text).toContain('Validity unknown')
-    expect(text).toContain('no load generator statistics were archived')
+    expect(text).toContain('Load generator statistics are missing')
     const cards = container.querySelectorAll('.rca-hypothesis')
     expect(cards).toHaveLength(2)
     expect(cards[0].getAttribute('aria-label')).toBe('Hypothesis 1: Resource pressure')
@@ -284,6 +284,65 @@ describe('RootCausePanel', () => {
     expect(container.innerHTML).toBe('')
     await render(model(null, { error: 'root-cause analysis not found' }), { analysis: 'rca-9' })
     expect(container.querySelector('[role="alert"]')!.textContent).toContain('root-cause analysis not found')
+  })
+
+  it('says when analyses run but are not shown', async () => {
+    await render(model(rcaTestResponse({ presented: false, analysis_enabled: true })))
+    const note = container.querySelector('[role="note"]')!.textContent
+    expect(note).toContain('Root-cause analyses run for this project, but their results are not shown.')
+    expect(note).not.toContain('not enabled')
+  })
+
+  it('says the ranking is by confidence, then evidence', async () => {
+    await render(model(rcaTestResponse()))
+    expect(container.querySelector('.rca-explanation')!.textContent).toBe('2 hypotheses are ranked by confidence, then by strength of evidence. Each says what would disprove it.')
+  })
+
+  it('cancels the pending analysis it shows, for editors only', async () => {
+    const cancel = vi.fn().mockResolvedValue({ analysis_id: 'rca-2', revision: 3, state: 'cancelled', presented: true })
+    const running = { analysis_id: 'rca-2', revision: 3, state: 'running' as const, presented: true, analysis_enabled: false }
+    await render(model(running, { cancel }))
+    await act(async () => button('Cancel analysis')!.click())
+    expect(cancel).toHaveBeenCalledWith('rca-2')
+    await render(model({ ...running, state: 'cancelled' }))
+    expect(container.textContent!.match(/cancelled before it completed/g)).toHaveLength(1)
+    expect(document.activeElement?.textContent).toBe('Analysis revision 3 was cancelled before it completed.')
+    await render(model(running, { cancel, cancelling: true }))
+    expect(button('Cancelling…')!.disabled).toBe(true)
+    await render(model(running), {}, false)
+    expect(button('Cancel analysis')).toBeUndefined()
+    await render(model(rcaTestResponse()))
+    expect(button('Cancel analysis')).toBeUndefined()
+  })
+
+  it('cancels a newer analysis beside the one it shows, and says when it had already ended', async () => {
+    const latest = { analysis_id: 'rca-5', revision: 5, state: 'queued' as const, origin: 'automatic' as const, created_at: '2026-10-05T12:20:00Z' }
+    const show = (cancel: RootCauseAnalysisModel['cancel']) => act(async () => {
+      root.render(<RootCausePanel testId="run-1" model={model(rcaTestResponse(), { cancel })} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange}
+        liveSummary={rcaTestSummary({ state: 'queued', latest })} />)
+    })
+    const refused = vi.fn().mockResolvedValue(null)
+    await show(refused)
+    await act(async () => button('Cancel analysis')!.click())
+    expect(refused).toHaveBeenCalledWith('rca-5')
+    expect(container.textContent).toContain('revision 5 is queued')
+    expect(container.textContent).not.toContain('had already ended')
+    await show(vi.fn().mockResolvedValue({ ...latest, state: 'completed', presented: true }))
+    await act(async () => button('Cancel analysis')!.click())
+    expect(container.textContent).toContain('Analysis revision 5 had already ended.')
+  })
+
+  it('does not tell another run about a cancel answered after the page moved on', async () => {
+    let answer!: (value: RcaAnalysisResponse) => void
+    const running: RcaAnalysisResponse = { analysis_id: 'rca-2', revision: 3, state: 'running', presented: true }
+    const cancel = vi.fn(() => new Promise<RcaAnalysisResponse>(resolve => { answer = resolve }))
+    await render(model(running, { cancel }))
+    await act(async () => button('Cancel analysis')!.click())
+    await act(async () => {
+      root.render(<RootCausePanel testId="run-2" model={model(rcaTestResponse())} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange} />)
+    })
+    await act(async () => answer({ ...running, state: 'cancelled' }))
+    expect(container.textContent).not.toContain('was cancelled')
   })
 
   it('queues a new analysis and routes to it, or reloads the one already shown', async () => {

@@ -1,6 +1,6 @@
 import type { RunArchiveReport } from '../../types'
 import { formatFixed } from '../../utils/numberFormat'
-import { rcaValidityLabel } from '../rca/rcaModel'
+import { rcaValidityLabel, rcaValidityReasonLabel } from '../rca/rcaModel'
 
 export type ConfidenceLevel = 'high' | 'review' | 'low'
 
@@ -92,7 +92,7 @@ export function confidenceSummary(report: RunArchiveReport | null | undefined): 
   const verdict = report?.validity?.verdict
   const validity = verdict && verdict !== 'unknown' ? verdict : undefined
   if (validity) {
-    const reasons = (report?.validity?.reasons || []).filter(Boolean).slice(0, 3)
+    const reasons = (report?.validity?.reasons || []).filter(Boolean).slice(0, 3).map(rcaValidityReasonLabel)
     items.push({
       label: 'Run validity',
       detail: `${rcaValidityLabel(validity)}${reasons.length ? `: ${reasons.join('; ')}` : ''}.`,

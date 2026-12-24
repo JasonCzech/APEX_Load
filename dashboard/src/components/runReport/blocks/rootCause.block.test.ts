@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import type { RcaAnalysisResponse, RcaAssessment, RcaHypothesis } from '../../../types/rca'
-import { rcaConfidenceLabel, rcaSignatureLabel } from '../../rca/rcaModel'
+import { normalizeRcaAssessment, rcaConfidenceLabel, rcaSignatureLabel } from '../../rca/rcaModel'
+import { rcaTestAssessment } from '../../rca/rcaTestFixture'
 import { rootCauseBlock, snapshotRootCause } from './rootCause'
 import { context } from './timeErrorsTestFixtures'
 
@@ -52,7 +53,7 @@ describe('root cause block', () => {
     expect(snapshot.facts?.[0].value).toContain('2 supported hypotheses')
     const table = snapshot.tables![0]
     expect(table.caption).toBe('Hypotheses')
-    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Added time', 'Path', 'Would disprove it', 'Contradicting evidence'])
+    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Added time', 'Path', 'Would disprove it', 'Contradicting evidence', 'Onset', 'Confidence reasons'])
     expect(table.rows.map(row => row[0])).toEqual(['#1', '#2'])
     expect(table.rows[0][1]).toBe(rcaSignatureLabel('connection_pool_exhaustion'))
     expect(table.rows[0][2]).toBe(rcaConfidenceLabel('high'))
@@ -108,6 +109,26 @@ describe('root cause block', () => {
     const flat = { ...response, series: 'transaction/Login/p95_ms', class: 'flat', last_good_load: undefined, first_degraded_load: undefined }
     const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ load_response: [response, flat] })) }))
     expect(snapshot.tables!.find(t => t.caption === 'As the load grew')?.rows).toEqual([['Checkout · p95 latency bends between 30 and 40 VUsers (strong fit)']])
+  })
+
+  it('gives each hypothesis its onset and confidence reasons, and says the validity reasons in words', async () => {
+    const a = rcaTestAssessment()
+    const snapshot = await snapshotRootCause(context({}, { timeZone: 'UTC', rootCause: rootCause(true, normalizeRcaAssessment(a)) }))
+    const [first] = snapshot.tables![0].rows
+    expect(first[8]).toMatch(/12:03:20.* ± 10 s/)
+    expect(first[9]).toBe("The evidence is connected to the symptom through the run's graph; The evidence began before the symptom by more than both onsets' uncertainty")
+    expect(snapshot.tables![0].rows).toHaveLength(2)
+    expect(snapshot.notes).toContain('Load generator statistics are missing')
+    expect(snapshot.notes?.some(note => note.includes('ranked by confidence, then by strength of evidence'))).toBe(true)
+    // Without a recorded anomaly there is no onset to give.
+    const bare = await snapshotRootCause(context({}, { rootCause: rootCause(true) }))
+    expect(bare.tables![0].rows[0].slice(8)).toEqual(['Not recorded', 'No reason recorded'])
+    // A breached target without a change has none, whatever its cause's is; the
+    // codes behind a doubt of the run's own time are in words.
+    const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
+    const steady = { ...a, state_symptoms: [{ target, state: 'no_onset' }], hypotheses: [{ ...a.hypotheses[0], symptoms: ['t'], confidence_reasons: ['the run was suspect from 10:00:00 to 10:01:00 (generator_gc), during the symptom'] }] } as unknown as RcaAssessment
+    const undated = await snapshotRootCause(context({}, { rootCause: rootCause(true, normalizeRcaAssessment(steady)) }))
+    expect(undated.tables![0].rows[0].slice(8)).toEqual(['No onset: the target was breached without a detected change', 'The run was suspect from 10:00:00 to 10:01:00 (a load generator was often paused for garbage collection), during the symptom'])
   })
 
   it('says when no cause was supported', async () => {

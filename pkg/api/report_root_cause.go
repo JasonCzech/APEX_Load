@@ -791,6 +791,86 @@ type ReportRootCauseHypothesis struct {
 	Falsification string   `json:"falsification,omitempty"`
 	Limitations   []string `json:"limitations,omitempty"`
 	Evidence      []string `json:"evidence,omitempty"`
+	// Onset is when the hypothesis's earliest symptom began, give or take
+	// OnsetUncertaintyMs; WindowEnd is when the last of its symptoms and
+	// causes ended. v1 findings have none, and neither has a hypothesis that
+	// explains only breached targets without a detected change.
+	Onset              *time.Time `json:"onset,omitempty"`
+	OnsetUncertaintyMs int64      `json:"onset_uncertainty_ms,omitempty"`
+	WindowEnd          *time.Time `json:"window_end,omitempty"`
+}
+
+// onsetText states when the hypothesis began and how certain that is, in a
+// zone it names; empty without an onset.
+func (h ReportRootCauseHypothesis) onsetText(location *time.Location) string {
+	if h.Onset == nil {
+		return ""
+	}
+	text := formatReportDateTimeIn(*h.Onset, location)
+	switch ms := h.OnsetUncertaintyMs; {
+	case ms <= 0:
+	case ms < 1000:
+		text += fmt.Sprintf(" ± %d ms", ms)
+	case ms < 120_000:
+		text += fmt.Sprintf(" ± %d s", (ms+500)/1000)
+	default:
+		text += fmt.Sprintf(" ± %d min", (ms+30_000)/60_000)
+	}
+	return text
+}
+
+// onsetUncertaintyCell is the uncertainty as the tables state it, empty
+// without an onset.
+func (h ReportRootCauseHypothesis) onsetUncertaintyCell() string {
+	if h.Onset == nil {
+		return ""
+	}
+	return fmt.Sprint(h.OnsetUncertaintyMs)
+}
+
+// HypothesisOnset is a hypothesis's onset in the report's zone.
+func (d *runArchiveHTMLReportData) HypothesisOnset(h ReportRootCauseHypothesis) string {
+	return h.onsetText(reportTimeLocation(d.Report))
+}
+
+// reportOptionalUTC is a moment as the tables state it (RFC 3339, UTC), or
+// empty.
+func reportOptionalUTC(at *time.Time) string {
+	if at == nil {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339)
+}
+
+// setSpan sets the hypothesis's onset and window from its anomalies: the
+// earliest symptom's onset (the earliest cause's when no symptom is left in
+// the assessment) and the latest end of any of them. A symptom that is a
+// breached target has no onset, and a cause's does not stand in for it.
+func (h *ReportRootCauseHypothesis) setSpan(source rca.Hypothesis, anomalies map[string]rca.Anomaly, breached map[string]rca.Target) {
+	undated := slices.ContainsFunc(source.Symptoms, func(id string) bool { _, ok := breached[id]; return ok })
+	causes := make([]string, 0, len(source.Chain))
+	for _, step := range source.Chain {
+		causes = append(causes, step.From)
+	}
+	for i, ids := range [][]string{source.Symptoms, causes} {
+		var first *rca.Anomaly
+		for _, id := range ids {
+			anomaly, ok := anomalies[id]
+			if !ok {
+				continue
+			}
+			if !anomaly.Onset.IsZero() && (first == nil || anomaly.Onset.Before(first.Onset)) {
+				first = &anomaly
+			}
+			if end := anomaly.End.UTC(); !anomaly.End.IsZero() && (h.WindowEnd == nil || end.After(*h.WindowEnd)) {
+				h.WindowEnd = &end
+			}
+		}
+		if h.Onset == nil && first != nil && (i == 0 || !undated) {
+			onset := first.Onset.UTC()
+			h.Onset, h.OnsetUncertaintyMs = &onset, first.OnsetUncertainty.Milliseconds()
+		}
+	}
 }
 
 // attachRootCause sets the report's generated root cause: the latest
@@ -923,6 +1003,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			ID: h.ID, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence,
 			Falsification: h.Falsification, AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
 		}
+		out.setSpan(h, anomalies, breached)
 		for _, reason := range h.ConfidenceReasons {
 			out.Reasons = append(out.Reasons, rcaReasonText(reason))
 		}
@@ -1177,36 +1258,40 @@ func rcaEvidenceText(ref rca.EvidenceRef) string {
 }
 
 var rcaSignatureTitles = map[string]string{
-	"autoscaling_lag":     "Autoscaling lag",
-	"cache_miss_storm":    "Cache misses",
-	"capacity_limit":      "Capacity limit",
-	"change_introduced":   "Change since the baseline",
-	"circuit_breaker":     "Circuit breaker open",
-	"cold_start":          "Cold start",
-	"consumer_lag":        "Consumer lag",
-	"cpu_throttling":      "CPU throttling",
-	"database_wait":       "Database wait",
-	"dead_letters":        "Dead letters",
-	"deployment_change":   "Deployment",
-	"device_app_crash":    "App crash on device",
-	"disk_io_saturation":  "Disk saturation",
-	"downstream_errors":   "Failing dependency",
-	"payload_growth":      "Larger responses",
-	"downstream_slowdown": "Slow dependency",
-	"garbage_collection":  "Garbage collection",
-	"network_loss":        "Packet loss",
-	"network_phase":       "Network phase delay",
-	"node_pressure":       "Node pressure",
-	"pool_exhaustion":     "Pool exhaustion",
-	"provider_event":      "Provider event",
-	"load_generator":      "Load generator",
-	"broker_backlog":      "Broker backlog",
-	"rebalance":           "Consumer rebalance",
-	"replication_lag":     "Replication lag",
-	"resource_pressure":   "Resource pressure",
-	"retries":             "Retries",
-	"slow_query":          "Slow query",
-	"thread_exhaustion":   "Thread exhaustion",
+	"autoscaling_lag":        "Autoscaling lag",
+	"broker_backlog":         "Broker backlog",
+	"cache_miss_storm":       "Cache misses",
+	"capacity_limit":         "Capacity limit",
+	"change_introduced":      "Change since the baseline",
+	"circuit_breaker":        "Circuit breaker open",
+	"cold_start":             "Cold start",
+	"consumer_lag":           "Consumer lag",
+	"cpu_throttling":         "CPU throttling",
+	"database_wait":          "Database wait",
+	"dead_letters":           "Dead letters",
+	"deployment_change":      "Deployment",
+	"device_app_crash":       "App crash on device",
+	"disk_io_saturation":     "Disk saturation",
+	"downstream_errors":      "Failing dependency",
+	"downstream_slowdown":    "Slow dependency",
+	"garbage_collection":     "Garbage collection",
+	"gpu_compute_saturation": "GPU compute saturation",
+	"inference_queueing":     "Inference queueing",
+	"kv_cache_saturation":    "KV cache saturation",
+	"load_generator":         "Load generator",
+	"network_loss":           "Packet loss",
+	"network_phase":          "Network phase delay",
+	"node_pressure":          "Node pressure",
+	"payload_growth":         "Larger responses",
+	"pool_exhaustion":        "Pool exhaustion",
+	"provider_event":         "Provider event",
+	"rate_limited":           "Rate limiting",
+	"rebalance":              "Consumer rebalance",
+	"replication_lag":        "Replication lag",
+	"resource_pressure":      "Resource pressure",
+	"retries":                "Retries",
+	"slow_query":             "Slow query",
+	"thread_exhaustion":      "Thread exhaustion",
 }
 
 // rcaSignatureTitle names a signature for people. The dashboard's
@@ -1414,9 +1499,28 @@ func rcaReasonText(reason string) string {
 	return rcaSentence(reason)
 }
 
-// rcaSentence capitalizes the first letter of an engine phrase.
+// rcaValidityPhrasePattern matches the engine's phrases that list a run's
+// validity reason codes: for the whole run, or for the time of a symptom. The
+// dashboard's rcaReasonCodesInWords matches the same.
+var rcaValidityPhrasePattern = regexp.MustCompile(`(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)`)
+
+// rcaReasonCodesInWords says the validity reason codes in an engine phrase in
+// words. Stored analyses keep the engine's wording, so this covers old ones.
+func rcaReasonCodesInWords(text string) string {
+	return rcaValidityPhrasePattern.ReplaceAllStringFunc(text, func(match string) string {
+		parts := rcaValidityPhrasePattern.FindStringSubmatch(match)
+		texts := rcaValidityReasonTexts(strings.Split(parts[2], ", "))
+		for i, reason := range texts {
+			texts[i] = strings.ToLower(reason[:1]) + reason[1:]
+		}
+		return parts[1] + " (" + strings.Join(texts, "; ") + ")"
+	})
+}
+
+// rcaSentence capitalizes the first letter of an engine phrase, with its
+// validity reason codes in words.
 func rcaSentence(text string) string {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(rcaReasonCodesInWords(text))
 	if text == "" {
 		return text
 	}
@@ -1523,7 +1627,7 @@ func rcaLimitationText(l rca.Limitation) string {
 	if l.Detail == "" {
 		return rcaHumanize(l.Code)
 	}
-	return rcaHumanize(l.Code) + ": " + l.Detail
+	return rcaHumanize(l.Code) + ": " + rcaReasonCodesInWords(l.Detail)
 }
 
 func rcaHumanize(value string) string {

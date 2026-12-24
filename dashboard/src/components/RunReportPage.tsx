@@ -448,7 +448,7 @@ export default function RunReportPage({
   const archiveModel = useExecutionArchiveModel(archivedTest, true, compareId, populationChoice, globalArchiveScope)
   const rootCause = useRootCauseAnalysis(testId, initialRootCause?.analysis, Boolean(archivedTest?.archive))
   const reportRootCauseSummary = archiveModel.archiveReport?.root_cause_summary
-  const rootCauseSummaryInput = useMemo(() => rcaSummaryWithLatest(reportRootCauseSummary, rootCause.response), [reportRootCauseSummary, rootCause.response])
+  const rootCauseSummaryInput = useMemo(() => [...rootCause.ended, rootCause.response].reduce(rcaSummaryWithLatest, reportRootCauseSummary), [reportRootCauseSummary, rootCause.ended, rootCause.response])
   const liveRootCause = useRootCauseSummary(testId, rootCauseSummaryInput, rootCause.reload)
   const [annotationReload, setAnnotationReload] = useState(0)
   const rcaAssessment = rootCause.response?.presented ? rootCause.response.assessment : undefined

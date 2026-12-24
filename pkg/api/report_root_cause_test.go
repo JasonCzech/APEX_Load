@@ -408,7 +408,7 @@ func TestReportLimitsStepsWithItsHypotheses(t *testing.T) {
 		t.Fatalf("%d more, %+v", executive.MoreChanges, executive.Contributions)
 	}
 	var lines []string
-	pdfRootCauseLines(&lines, executive, reportRootCauseHypotheses(executive, RunArchiveReportProfile{RootCauseHypothesisLimit: 1}))
+	pdfRootCauseLines(&lines, executive, reportRootCauseHypotheses(executive, RunArchiveReportProfile{RootCauseHypothesisLimit: 1}), time.UTC)
 	if !slices.Contains(lines, "24 more changes have their steps or failures in the Engineer report.") {
 		t.Fatalf("%v", lines)
 	}
@@ -479,7 +479,7 @@ func TestReportRootCauseTellsWhatFollowsFromWhat(t *testing.T) {
 		t.Fatalf("%+v", view.Hypotheses)
 	}
 	var lines []string
-	pdfRootCauseLines(&lines, &view, view.Hypotheses)
+	pdfRootCauseLines(&lines, &view, view.Hypotheses, time.UTC)
 	text := strings.Join(lines, "\n")
 	for _, want := range []string{"  Follows from #1 " + wait, "Fault: #1 " + wait + ", with #2 " + pool, "Not explained: "} {
 		if !strings.Contains(text, want) {

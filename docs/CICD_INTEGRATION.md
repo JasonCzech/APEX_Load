@@ -621,7 +621,8 @@ Actions policy's `validity_gate`:
 A failed gate makes the outcome `run_invalid` (exit `1`, Check `failure`) even
 when the SLA was breached or required monitoring was incomplete, because an
 invalid measurement cannot judge the system under test. `validity.enforced` is
-then `true` and `error` names the verdict and its rules. An `unknown` verdict,
+then `true` and `error` names the verdict and its reasons in words (`validity.reasons` holds
+their codes). An `unknown` verdict,
 such as a run with no archived intervals, never fails the gate, and a failed or
 cancelled run keeps its own outcome. If the controller cannot build the run's
 report to judge it, a gated run that would otherwise pass is an

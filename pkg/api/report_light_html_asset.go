@@ -1424,7 +1424,10 @@ const lightDashboardScript = `(function () {
         var hul = el('ul', 'light-list');
         for (var hi = 0; hi < rc.hypotheses.length; hi++) {
           var hy = rc.hypotheses[hi];
-          hul.appendChild(el('li', '', '#' + hy.rank + ' ' + hy.title + (hy.detail ? ' — ' + hy.detail : '')));
+          var hli = el('li', '', '#' + hy.rank + ' ' + hy.title + (hy.confidence ? ' (' + hy.confidence + ' confidence)' : '') + (hy.detail ? ' — ' + hy.detail : ''));
+          if (hy.onset) hli.appendChild(el('div', '', 'Onset: ' + hy.onset));
+          if (hy.reasons && hy.reasons.length) hli.appendChild(el('div', '', 'Confidence: ' + hy.reasons.join('; ')));
+          hul.appendChild(hli);
         }
         box.appendChild(hul);
       }

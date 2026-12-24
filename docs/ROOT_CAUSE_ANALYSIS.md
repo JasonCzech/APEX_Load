@@ -40,9 +40,9 @@ intervals that were not valid and any limitations.
 
 | Verdict | Rule (first values, recalibrated by the evaluation corpus) |
 | --- | --- |
-| `suspect` | A generator held CPU at or above 85%, lost 10% or more to steal, was throttled in 10% or more of its CFS periods, used 90% of its container's memory limit or 80% of its ephemeral ports, or was paused for garbage collection for 10% of the time, for three consecutive intervals |
+| `suspect` | A generator held CPU at or above 85%, lost 10% or more to steal, was throttled in 10% or more of its CFS periods, used 90% of its container's memory limit or 80% of its ephemeral ports, or was paused for garbage collection for 10% of the time, for three consecutive intervals; or live table capacity rejected operations, or left operations with unknown outcomes |
 | `invalid` | A generator container was OOM-killed, more than 0.1% of an interval's results were dropped, an open model shed arrivals, or test data ran out |
-| `unknown` | Generator statistics are missing for more than 10% of judged intervals, a generator's archive was not collected, or no intervals were archived |
+| `unknown` | Generator statistics are missing for more than 10% of judged intervals, a generator's archive was not collected, no intervals were archived, or the run's live table evidence has gaps |
 
 - **Dropped results** are counted per protocol result, so their share is
   taken against the interval's archived result rows (or its completed
@@ -74,6 +74,10 @@ intervals that were not valid and any limitations.
   dropped results or shed arrivals that the run did not record. Data-pool
   exhaustion is not recorded yet, so every verdict lists
   `data_exhaustion_unrecorded`.
+- **Reason codes.** `reasons` holds rule codes such as `generator_cpu`. The
+  dashboard, the reports, notification summaries and the CI gate's error say
+  them in words ("A load generator held high CPU"); JSON fields and
+  notification `reason:` conditions keep the codes for machines.
 - **Root-cause summary.** The verdict replaces the peak generator-CPU rule:
   `suspect` is a warning resource finding, `invalid` a critical one, and every
   verdict appears as the `Run validity` signal.
@@ -1956,8 +1960,10 @@ returning v1.
   worker slot. An identical request answers with the automatic analysis; one
   still queued becomes a requested analysis, so it is claimed ahead of the
   other automatic ones.
-- **Retention.** Analyses and evidence revisions are deleted with their run,
-  their project, or the run's archive.
+- **Retention.** Analyses, critiques and evidence revisions are deleted with
+  their run or their project. Deleting only the run's archive cancels its
+  queued and running analyses; completed ones, their critiques and the
+  evidence revisions they cite stay.
 - **Baselines.** `baseline_test_id` names an archived run in the same
   project. Its workload qualification against the run appears as `baseline`
   coverage. Unless it is `unqualified`, onset detection compares each load
@@ -1989,7 +1995,7 @@ returning v1.
 - **Investigation.** Where a project presents v2, the run report's
   Diagnostics area leads with a Root cause panel: the analysis (automatic or
   requested, its revision), the run's validity, the series judged, a
-  sentence saying how to read the outcome, and the ranked hypotheses with
+  sentence saying how to read the outcome, and the hypotheses, ranked by confidence and then by strength of evidence, with
   their confidence reasons, evidence chain, contradicting evidence,
   competing hypotheses and the check that would disprove each. With no
   hypothesis open, the panel draws the run's largest changes (the anomalies
@@ -1999,7 +2005,7 @@ returning v1.
   Coverage names each monitor source that left a gap, with links to the
   run's archived monitor evidence and, for project administrators, the
   project's monitor sources. While a newer analysis is queued or running the
-  panel says so. Editors can re-analyze; a comparison baseline open in the
+  panel says so, and editors can cancel it there. Editors can re-analyze; a comparison baseline open in the
   report is sent and named. Investigating a hypothesis opens one timeline
   (anomaly windows, onset uncertainty bands, the archived load-phase
   events, suspect and invalid spans, throughput and p95 drawn at interval
@@ -2016,7 +2022,9 @@ returning v1.
   same view.
 - **Hand-offs.** An editor can record a hypothesis as a finding of the
   current report audience (generated evidence an analyst adopts; the
-  generated section is never edited), add it to the run timeline's
+  generated section is never edited), with severity `info` on an invalid
+  run, `major` when the run breached its acceptance criteria and `minor`
+  otherwise. They can also add it to the run timeline's
   annotations at its earliest symptom onset, or open a test note drafted
   from it with its link.
 - **Where it shows.** Every archive report response, single and batch,
@@ -2039,13 +2047,18 @@ returning v1.
   the dashboard's report preview, HTML, PDF, Word, CSV and the analysis ZIP
   from one model (`root_cause_view` on the report JSON): the latest
   completed v2 assessment where the project presents v2, otherwise the v1
-  summary, with a note when v2 is presented but no analysis completed. It
+  summary, with a note when v2 is presented but no analysis completed. Each
+  v2 hypothesis carries its onset (its earliest symptom's), the onset's
+  uncertainty and its confidence reasons in every format; the CSV and the
+  ZIP's hypotheses table add them, with the end of its window, as their last
+  rows and columns. It
   is separate from the Findings section, which holds analyst-curated or
   derived findings, and never carries run annotations.
 - **Notifications.** `rca_analysis_completed` announces a completed analysis
   of a project that presents root cause, once per analysis: its outcome as
   the status, the reports' one-line summary, the leading hypotheses and the
-  report route. `run_validity` announces a suspect or invalid run once per
+  report link, which is absolute when `APEXLOAD_PUBLIC_URL` is set.
+  `run_validity` announces a suspect or invalid run once per
   run and verdict, from the archive-attached hook. Grafana annotations tag
   `rca:<outcome>` and `validity:<verdict>`; see
   [Notification events](OBSERVABILITY_INTEGRATIONS.md#load-phase-events-and-grafana-annotations).

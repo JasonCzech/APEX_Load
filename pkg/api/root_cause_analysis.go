@@ -526,23 +526,59 @@ func rootCauseNextActions(categories map[string]struct{}) []string {
 	return actions
 }
 
-// validityRuleText describes each validity rule for the summary.
-var validityRuleText = map[string]string{
-	rca.RuleGeneratorCPU:          "a load generator held CPU at or above %.0f%%",
-	rca.RuleGeneratorSteal:        "a load generator lost at least %.0f%% of CPU to steal",
-	rca.RuleGeneratorThrottled:    "a load generator was throttled in at least %.0f%% of CPU periods",
-	rca.RuleGeneratorMemory:       "a load generator used at least %.0f%% of its container's memory limit",
-	rca.RuleGeneratorPorts:        "a load generator used at least %.0f%% of its ephemeral ports",
-	rca.RuleGeneratorGC:           "a load generator spent at least %.0f%% of its time in garbage collection pauses",
-	rca.RuleGeneratorOOMKill:      "a load generator container was OOM-killed",
-	rca.RuleDroppedResults:        "more than %.1f%% of an interval's results were dropped",
-	rca.RuleShedArrivals:          "the open model shed arrivals",
-	rca.RuleDataExhausted:         "test data ran out",
-	rca.RuleGeneratorStatsMissing: "generator statistics are missing for more than %.0f%% of judged intervals",
-	rca.RuleEvidenceIncomplete:    "run evidence is incomplete",
-	rca.RuleNoIntervals:           "no intervals were archived",
-	rca.RuleSharedDataThrottled:   "live table capacity rejected operations",
-	rca.RuleSharedDataUnknown:     "live table operations have unknown outcomes",
+// validityReasonWording is a validity rule in words. text stands on its own;
+// detail, where the rule has a threshold, states the value the verdict used.
+type validityReasonWording struct {
+	text      string
+	detail    string
+	threshold func(rca.ValidityRules) float64
+}
+
+// validityReasonWordings describe each validity rule. The dashboard's
+// RCA_VALIDITY_REASON_LABELS holds the same texts.
+var validityReasonWordings = map[string]validityReasonWording{
+	rca.RuleGeneratorCPU: {text: "a load generator held high CPU", detail: "a load generator held CPU at or above %.0f%%",
+		threshold: func(r rca.ValidityRules) float64 { return r.CPUPct }},
+	rca.RuleGeneratorSteal: {text: "a load generator lost CPU to steal", detail: "a load generator lost at least %.0f%% of CPU to steal",
+		threshold: func(r rca.ValidityRules) float64 { return r.StealPct }},
+	rca.RuleGeneratorThrottled: {text: "a load generator's CPU was throttled", detail: "a load generator was throttled in at least %.0f%% of CPU periods",
+		threshold: func(r rca.ValidityRules) float64 { return r.ThrottledFraction * 100 }},
+	rca.RuleGeneratorMemory: {text: "a load generator was near its memory limit", detail: "a load generator used at least %.0f%% of its container's memory limit",
+		threshold: func(r rca.ValidityRules) float64 { return r.MemoryPct }},
+	rca.RuleGeneratorPorts: {text: "a load generator ran low on ephemeral ports", detail: "a load generator used at least %.0f%% of its ephemeral ports",
+		threshold: func(r rca.ValidityRules) float64 { return r.PortPct }},
+	rca.RuleGeneratorGC: {text: "a load generator was often paused for garbage collection", detail: "a load generator spent at least %.0f%% of its time in garbage collection pauses",
+		threshold: func(r rca.ValidityRules) float64 { return r.GCPausePct }},
+	rca.RuleGeneratorSharedWithOtherRuns: {text: "a load generator was shared with other runs"},
+	rca.RuleGeneratorOOMKill:             {text: "a load generator container was OOM-killed"},
+	rca.RuleDroppedResults: {text: "results were dropped", detail: "more than %.1f%% of an interval's results were dropped",
+		threshold: func(r rca.ValidityRules) float64 { return r.DroppedFraction * 100 }},
+	rca.RuleShedArrivals:  {text: "the open model shed arrivals"},
+	rca.RuleDataExhausted: {text: "test data ran out"},
+	rca.RuleGeneratorStatsMissing: {text: "load generator statistics are missing", detail: "generator statistics are missing for more than %.0f%% of judged intervals",
+		threshold: func(r rca.ValidityRules) float64 { return r.MissingFraction * 100 }},
+	rca.RuleEvidenceIncomplete:  {text: "run evidence is incomplete"},
+	rca.RuleNoIntervals:         {text: "no intervals were archived"},
+	rca.RuleSharedDataThrottled: {text: "live table capacity rejected operations"},
+	rca.RuleSharedDataUnknown:   {text: "live table operations have unknown outcomes"},
+}
+
+// rcaValidityReasonText states a validity reason for people, on every surface
+// that has the reason's code but not the rules it was judged by. A reason it
+// does not know is humanized. Machine-readable reasons stay codes.
+func rcaValidityReasonText(reason string) string {
+	if wording, ok := validityReasonWordings[reason]; ok {
+		return capitalizeFirst(wording.text)
+	}
+	return rcaHumanize(reason)
+}
+
+func rcaValidityReasonTexts(reasons []string) []string {
+	out := make([]string, 0, len(reasons))
+	for _, reason := range reasons {
+		out = append(out, rcaValidityReasonText(reason))
+	}
+	return out
 }
 
 func validityRootCauseDetail(validity *rca.Validity) string {
@@ -551,27 +587,13 @@ func validityRootCauseDetail(validity *rca.Validity) string {
 	}
 	parts := make([]string, 0, len(validity.Reasons))
 	for _, reason := range validity.Reasons {
-		text := validityRuleText[reason]
-		switch reason {
-		case rca.RuleGeneratorCPU:
-			text = fmt.Sprintf(text, validity.Rules.CPUPct)
-		case rca.RuleGeneratorSteal:
-			text = fmt.Sprintf(text, validity.Rules.StealPct)
-		case rca.RuleGeneratorThrottled:
-			text = fmt.Sprintf(text, validity.Rules.ThrottledFraction*100)
-		case rca.RuleGeneratorMemory:
-			text = fmt.Sprintf(text, validity.Rules.MemoryPct)
-		case rca.RuleGeneratorPorts:
-			text = fmt.Sprintf(text, validity.Rules.PortPct)
-		case rca.RuleGeneratorGC:
-			text = fmt.Sprintf(text, validity.Rules.GCPausePct)
-		case rca.RuleDroppedResults:
-			text = fmt.Sprintf(text, validity.Rules.DroppedFraction*100)
-		case rca.RuleGeneratorStatsMissing:
-			text = fmt.Sprintf(text, validity.Rules.MissingFraction*100)
-		}
-		if text == "" {
-			text = reason
+		wording, ok := validityReasonWordings[reason]
+		text := wording.text
+		switch {
+		case !ok:
+			text = rcaHumanize(reason)
+		case wording.threshold != nil:
+			text = fmt.Sprintf(wording.detail, wording.threshold(validity.Rules))
 		}
 		parts = append(parts, text)
 	}

@@ -76,13 +76,13 @@ describe('dashboard root-cause attention', () => {
 
   it('flags invalid and suspect runs and found causes, opening the root cause', () => {
     const reports = {
-      broken: withRootCause({ validity: { verdict: 'invalid', reasons: ['generator-1 was OOM-killed'] }, root_cause_summary: summary({ outcome: 'insufficient_evidence', top_hypothesis: undefined }) }),
+      broken: withRootCause({ validity: { verdict: 'invalid', reasons: ['generator_oom_kill'] }, root_cause_summary: summary({ outcome: 'insufficient_evidence', top_hypothesis: undefined }) }),
       shaky: withRootCause({ validity: { verdict: 'suspect', reasons: [] }, root_cause_summary: summary({ state: 'not_enabled', presented: false }) }),
       found: withRootCause({ validity: { verdict: 'valid' }, root_cause_summary: summary() }),
     }
     const items = buildDashboardAttention([], [], [run('broken', { name: 'Broken' }), run('shaky', { name: 'Shaky' }), run('found', { name: 'Found' })], reports)
     const byId = Object.fromEntries(items.map(item => [item.id, item]))
-    expect(byId['rca-invalid:broken']).toMatchObject({ tone: 'danger', title: 'Broken run invalid', detail: 'generator-1 was OOM-killed', destination: 'root-cause', rootCause: { analysis: 'a-1' } })
+    expect(byId['rca-invalid:broken']).toMatchObject({ tone: 'danger', title: 'Broken run invalid', detail: 'A load generator container was OOM-killed', destination: 'root-cause', rootCause: { analysis: 'a-1' } })
     // Without root cause presented, a suspect run still opens the run.
     expect(byId['rca-suspect:shaky']).toMatchObject({ tone: 'warning', testId: 'shaky' })
     expect(byId['rca-suspect:shaky'].destination).toBeUndefined()
