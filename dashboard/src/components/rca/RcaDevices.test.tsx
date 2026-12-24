@@ -65,6 +65,29 @@ describe('RcaDevices', () => {
     expect(container.textContent).not.toContain('logged nothing')
   })
 
+  it('does not say that a log was empty when its lines gave way to another', async () => {
+    await render({ device_excerpts: [{ ...excerpt, lines: [], omitted_lines: 300 }] })
+    expect(container.textContent).toContain('300 more lines are not shown')
+    expect(container.textContent).not.toContain('logged nothing')
+  })
+
+  it('keeps two devices of one virtual user apart', async () => {
+    const galaxy = { ...moment, device: 'Galaxy S24', recording: 'b'.repeat(32) }
+    await render({
+      device_excerpts: [excerpt, { ...excerpt, ...galaxy, log: 'other.txt', lines: [{ line: 1, text: 'all is well' }] }],
+      device_media: [video, { ...screenshot, ...galaxy }],
+    })
+    expect(container.textContent).toContain('Devices at the symptom (2)')
+    const [pixel, other] = [...container.querySelectorAll('details > div')]
+    expect(pixel.textContent).toContain('Pixel 8')
+    expect(pixel.textContent).toContain('FATAL EXCEPTION')
+    expect(pixel.textContent).not.toContain('Screenshot')
+    expect(other.textContent).toContain('Galaxy S24')
+    expect(other.textContent).toContain('all is well')
+    expect(other.textContent).not.toContain('FATAL EXCEPTION')
+    expect(other.textContent).not.toContain('Video')
+  })
+
   it('names expired media without a way to open it, and keeps the lines', async () => {
     await render({ device_excerpts: [excerpt], device_media: [video], device_media_expired: true })
     expect(container.querySelector('li')!.textContent).toContain('expired')

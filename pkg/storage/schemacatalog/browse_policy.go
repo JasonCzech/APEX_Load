@@ -86,6 +86,9 @@ var redactedColumns = map[ColumnRef]bool{
 	// Saved single-user debug evidence holds runtime values; editors access it through the API.
 	{"script_debug_runs", "evidence_json"}:       true,
 	{"script_debug_runs", "client_context_json"}: true,
+	// A completed analysis holds lines of the devices' logs, which may hold
+	// personal data and outlive the logs; editors read them through the API.
+	{"rca_analyses", "payload"}: true,
 	// A report template's titles and analyst notes are project content; the
 	// report definition routes, which check the project role, read them.
 	{"report_definitions", "definition_json"}: true,

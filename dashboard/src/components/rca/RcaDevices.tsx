@@ -50,11 +50,15 @@ function RcaDeviceLog({ excerpt }: { excerpt: RcaDeviceExcerpt }) {
         {excerpt.incomplete && ' The log does not hold every line of this time, so a crash or an error may be missing.'}
       </p>
       {excerpt.lines.length === 0
-        ? <p>{excerpt.incomplete ? 'It holds no line of this time.' : 'The device logged nothing in this time.'}</p>
+        ? <p>{omitted > 0 ? 'None of its lines are shown: another log of this device had more to tell.' : excerpt.incomplete ? 'It holds no line of this time.' : 'The device logged nothing in this time.'}</p>
         : <pre className="rca-device-log" tabIndex={0} aria-label="Device log lines">{excerpt.lines.map(line => `${line.at ? formatRcaClock(line.at) : '-'}  ${line.crash ? '[crash] ' : ''}${line.text}`).join('\n')}</pre>}
     </div>
   )
 }
+
+// One virtual user can drive several devices, one after another or side by side,
+// so its session key alone does not name one.
+const momentKey = (x: RcaDeviceExcerpt | RcaDeviceMedia) => JSON.stringify([x.session_key, x.device, x.anomaly_id])
 
 // RcaDevices shows what the mobile devices logged and showed around the
 // symptoms' onsets. It illustrates the analysis and is no evidence for it.
@@ -62,21 +66,21 @@ export default function RcaDevices({ testId, response, assessment }: { testId: s
   const excerpts = response.device_excerpts || []
   const media = response.device_media || []
   const restricted = response.device_evidence_restricted === true
-  const devices = new Map([...excerpts, ...media].map(x => [x.session_key, x]))
+  const devices = new Map([...excerpts, ...media].map(x => [momentKey(x), x]))
   if (devices.size === 0 && !restricted) return null
   return (
     <details data-report-focus="rca-devices">
       <summary>Devices at the symptom{devices.size > 0 ? ` (${devices.size})` : ''}</summary>
       <p className="run-report-muted">What the devices logged and showed around the onset. It is here to read: no hypothesis rests on it.</p>
       {restricted && <p role="note">Device logs, video and screenshots need editor access to this project.</p>}
-      {[...devices.values()].map(device => {
+      {[...devices.entries()].map(([key, device]) => {
         const anomaly = assessment.anomalies.find(a => a.id === device.anomaly_id)
-        const shown = media.filter(m => m.session_key === device.session_key)
+        const shown = media.filter(m => momentKey(m) === key)
         return (
-          <div key={device.session_key}>
+          <div key={key}>
             <p><strong>{device.device}</strong> (virtual user {device.vuser_id}{device.group ? `, ${device.group}` : ''}){anomaly ? `, at ${rcaSymptomLabel(assessment, anomaly.id)} from ${formatRcaTime(anomaly.onset)}` : ''}</p>
             {shown.length > 0 && <ul>{shown.map(m => <RcaMedia key={m.artifact} testId={testId} media={m} expired={response.device_media_expired === true} restricted={restricted} />)}</ul>}
-            {excerpts.filter(e => e.session_key === device.session_key).map(e => <RcaDeviceLog key={e.log} excerpt={e} />)}
+            {excerpts.filter(e => momentKey(e) === key).map(e => <RcaDeviceLog key={e.log} excerpt={e} />)}
           </div>
         )
       })}

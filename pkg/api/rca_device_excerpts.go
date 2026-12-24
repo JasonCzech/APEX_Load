@@ -6,7 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -77,7 +77,7 @@ type RCADeviceExcerpt struct {
 	// not say that there were none.
 	OmittedLines int64 `json:"omitted_lines,omitempty"`
 	Incomplete   bool  `json:"incomplete,omitempty"`
-	// Digest identifies the lines.
+	// Digest identifies the lines as the analysis stored them.
 	Digest string `json:"digest"`
 }
 
@@ -110,6 +110,21 @@ type RCADeviceMedia struct {
 	// OffsetErrorMs bounds the offset's error where that is known.
 	Approximate   bool  `json:"approximate,omitempty"`
 	OffsetErrorMs int64 `json:"offset_error_ms,omitempty"`
+}
+
+// forAgents is the excerpts for a reader that may be a model: any app on the
+// device can write a log line, so each line's text loses what would hide or reorder
+// it and sits inside the boundary that marks text of the system under test.
+func forAgents(excerpts []RCADeviceExcerpt) []RCADeviceExcerpt {
+	out := slices.Clone(excerpts)
+	for i := range out {
+		out[i].Lines = slices.Clone(out[i].Lines)
+		for j := range out[i].Lines {
+			text := neutralizeAgentBoundary(stripAgentUnsafeRunes(out[i].Lines[j].Text, false))
+			out[i].Lines[j].Text = "<" + agentUntrustedTag + ">" + text + "</" + agentUntrustedTag + ">"
+		}
+	}
+	return out
 }
 
 // trim drops what the devices logged and showed, the last first, until fits
@@ -432,9 +447,10 @@ func (s *Server) readRCADeviceEvidence(ctx context.Context, testID string, evide
 	if err != nil {
 		return out, unreadable, ctx.Err()
 	}
-	reader := rcaDeviceLogReader{s: s, record: record, lease: lease, manifest: manifest, faults: map[string][]string{}}
+	reader := rcaDeviceLogReader{s: s, record: record, lease: lease, manifest: manifest, faults: map[string][]string{}, omitted: map[string]bool{}}
 	expiresAt, known := deviceEvidenceExpiresAt(s.deviceEvidenceRetentionSettings(), test, record)
 	reader.expired = deviceEvidenceExpired(expiresAt, known)
+	reader.missing(moments, sessions)
 	for _, d := range rcaShownDevices(moments, sessions) {
 		bucket := time.Duration(0)
 		if i := slices.IndexFunc(evidence.input.Detection.Series, func(s rca.Series) bool { return s.ID == d.anomaly.Series }); i >= 0 {
@@ -459,12 +475,63 @@ type rcaDeviceLogReader struct {
 	manifest *RunArchiveManifest
 	expired  bool
 	faults   map[string][]string
+	// omitted is why logs that were asked for were not archived.
+	omitted map[string]bool
 }
 
 func (l *rcaDeviceLogReader) fault(code, device string) {
 	if !slices.Contains(l.faults[code], device) {
 		l.faults[code] = append(l.faults[code], device)
 	}
+}
+
+// missing notes the devices no log of which covers any of their moment, though
+// one was asked for: it was not archived, or ended before or began after it.
+func (l *rcaDeviceLogReader) missing(moments []deviceMoment, sessions []protocol.DeviceEvidenceSession) {
+	for _, m := range moments {
+		from, to := m.anomaly.Onset.Add(-m.lead()), m.anomaly.Onset.Add(m.lead())
+		var elsewhere, covered bool
+		reasons := map[string]bool{}
+		for _, session := range sessions {
+			label, _ := session.Record["device_label"].(string)
+			if label == "" || protocol.DeviceSummaryLabel(label) != m.device {
+				continue
+			}
+			for _, entry := range session.Artifacts {
+				if entry.Kind == protocol.ArtifactDeviceLog {
+					elsewhere = true
+					covered = covered || !entry.StartedAt.After(to) && !entry.EndedAt.Before(from)
+				}
+			}
+			for reason, n := range session.Omitted[protocol.ArtifactDeviceLog] {
+				if n > 0 {
+					reasons[reason] = true
+				}
+			}
+		}
+		switch {
+		case covered:
+		case reasons[protocol.DeviceEvidenceOmittedRetention]:
+			l.fault(rca.LimitationDeviceLogExpired, m.device)
+		case len(reasons) > 0:
+			l.fault(rca.LimitationDeviceLogOmitted, m.device)
+			maps.Copy(l.omitted, reasons)
+		case elsewhere:
+			l.fault(rca.LimitationDeviceLogTruncated, m.device)
+		}
+	}
+}
+
+// covers reports whether a log was read through all of a time, or of the part of
+// it that the run lasted.
+func (l *rcaDeviceLogReader) covers(f deviceFile, from, to time.Time) bool {
+	if started := archiveRunStarted(l.manifest); started.After(from) {
+		from = started
+	}
+	if ended := l.manifest.CompletedAt; !ended.IsZero() && ended.Before(to) {
+		to = ended
+	}
+	return !f.StartedAt.After(from) && !f.EndedAt.Before(to)
 }
 
 // read takes a device's excerpts, one per log it kept around the onset.
@@ -492,7 +559,7 @@ func (l *rcaDeviceLogReader) read(ctx context.Context, d shownDevice, bucket tim
 			l.fault(code, d.device)
 			continue
 		}
-		if excerpt.Incomplete = incomplete; incomplete {
+		if excerpt.Incomplete = incomplete || !l.covers(f, excerpt.From, excerpt.To); excerpt.Incomplete {
 			l.fault(rca.LimitationDeviceLogTruncated, d.device)
 		}
 		out, kept, found = append(out, excerpt), append(kept, lines...), append(found, n)
@@ -568,9 +635,10 @@ func (l *rcaDeviceLogReader) limitations() []rca.Limitation {
 		{rca.LimitationDeviceLogExpired, "the log of %s was past its retention when the run was analyzed"},
 		{rca.LimitationDeviceLogUnreadable, "the log of %s could not be read"},
 		{rca.LimitationDeviceLogTruncated, "the log of %s does not hold every line the device wrote around the symptom, so a crash or an error may be missing"},
+		{rca.LimitationDeviceLogOmitted, "the log of %s was asked for and not archived (" + strings.Join(slices.Sorted(maps.Keys(l.omitted)), ", ") + "), so a crash or an error around the symptom may be missing"},
 	} {
 		if devices := l.faults[x.code]; len(devices) > 0 {
-			out = append(out, rca.Limitation{Code: x.code, Detail: fmt.Sprintf(x.text, strings.Join(devices, ", "))})
+			out = append(out, rca.Limitation{Code: x.code, Detail: strings.Replace(x.text, "%s", namedSome(devices), 1)})
 		}
 	}
 	return out

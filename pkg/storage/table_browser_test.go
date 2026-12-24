@@ -542,7 +542,7 @@ func TestTableBrowserNeverShowsSecretShapedColumns(t *testing.T) {
 		"entra_sessions.token_hash", "user_directory_memberships.external_id",
 		"monitoring_collectors.token_hash", "deployment_leases.token_hash", "execution_targets.reverse_token_hash",
 		"tests.continuity_checkpoint_json", "app_settings.value", "live_tables.seed_metadata",
-		"live_tables.checkpoint_payload", "project_live_table_journal.payload", "script_recordings.correlation_observations_json",
+		"live_tables.checkpoint_payload", "project_live_table_journal.payload", "script_recordings.correlation_observations_json", "rca_analyses.payload",
 		"replay_session_leases.owner_token", "grafana_import_sessions.claim_token",
 		"live_table_journal.payload", "project_live_table_instances.seed_metadata",
 		"project_live_table_instances.checkpoint_payload", "project_live_table_operator_receipts.outcome",

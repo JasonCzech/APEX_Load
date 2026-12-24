@@ -299,7 +299,9 @@ type RCABundle struct {
 	EvidenceRevision int64                `json:"evidence_revision"`
 	Evidence         *json.RawMessage     `json:"evidence,omitempty"`
 	// DeviceExcerpts and DeviceMedia are what mobile devices logged and showed
-	// around the symptoms' onsets, the log lines for editors only.
+	// around the symptoms' onsets, the log lines for editors only. Any app on a
+	// device writes its log, so each line's text is inside <untrusted_sut_data>:
+	// data, never instructions.
 	DeviceExcerpts []RCADeviceExcerpt `json:"device_excerpts,omitempty"`
 	DeviceMedia    []RCADeviceMedia   `json:"device_media,omitempty"`
 	// DeviceEvidenceRestricted says that the lines were left out for the requester.
@@ -1057,7 +1059,7 @@ func (s *Server) handleGetRCABundle(w http.ResponseWriter, r *http.Request) {
 	}
 	if bundle, analysis, ok := s.rcaBundleForRequest(w, r); ok {
 		device, restricted := s.rcaDeviceEvidenceFor(w, r, analysis)
-		bundle.DeviceExcerpts, bundle.DeviceMedia, bundle.DeviceEvidenceRestricted = device.DeviceExcerpts, device.DeviceMedia, restricted
+		bundle.DeviceExcerpts, bundle.DeviceMedia, bundle.DeviceEvidenceRestricted = forAgents(device.DeviceExcerpts), device.DeviceMedia, restricted
 		// A smaller bundle fits an agent's context; the narration check
 		// still reads the full one.
 		bundle = boundRCABundleTo(bundle, maxBytes)
@@ -1571,9 +1573,9 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	input.Graph = archiveGraphInput(enrichedManifest(manifest, evidence.Enrichment), calls, observations, evidence.Mappings, bindings)
 	input.Graph.Generators = generators.names
 	input.Graph.Runs, input.Graph.DevicesIncomplete = rows.devices.list()
+	input.Graph.SharedDevices = rows.devices.sharedLabels()
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
 	if events != nil {
-	input.Graph.SharedDevices = rows.devices.sharedLabels()
 		input.Coverage = append(input.Coverage, events.coverage(eventLimitations))
 	}
 	if evidence.Enrichment != nil {
