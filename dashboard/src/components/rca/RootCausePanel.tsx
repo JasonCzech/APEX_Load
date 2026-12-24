@@ -13,6 +13,7 @@ import RcaBrowserBaselineSection from './RcaBrowserBaseline'
 import RcaBadge from './RcaBadge'
 import RcaCauseTable from './RcaCauseTable'
 import RcaDevices from './RcaDevices'
+import RcaHistory from './RcaHistory'
 import RcaTimeline from './RcaTimeline'
 import {
   formatRcaDuration,
@@ -100,6 +101,9 @@ interface Props {
   // projectId is the run's project, whose dependency mappings the panel lists
   // for those who read the run and lets those who may analyze it decide.
   projectId?: string
+  // scenarioId is the scenario the run is of, with whose other runs its causes
+  // are compared.
+  scenarioId?: string
   // monitorEvidenceHref opens the report's archived monitor evidence;
   // monitorSourcesHref the project's monitor sources, for those who manage
   // them.
@@ -353,7 +357,7 @@ function RcaNarrativeText({ narrative }: { narrative: RcaNarrative }) {
 // with what would disprove each, the run's largest changes on its timeline,
 // coverage and limitations, and the drill-down for the hypothesis the route
 // names. Analyst findings stay in the report annotations, apart from this.
-export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, projectId, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
+export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, projectId, scenarioId, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
   const api = useApi()
   const [enrich, setEnrich] = useState(false)
   const [mappings, setMappings] = useState<{ open: boolean; linked?: RcaMappingCandidate }>({ open: false })
@@ -571,6 +575,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           <summary>Capacity ({assessment.capacity!.length})</summary>
           <ul>{assessment.capacity!.map((c, i) => <li key={i}>{rcaSeriesLabel(assessment, c.series)}: {c.knee !== undefined ? `latency bends at about ${formatNumber(c.knee, 1)} ${c.load_unit}` : c.reason || 'no knee found'}</li>)}</ul>
         </details>}
+        {response?.analysis_id && <RcaHistory testId={testId} analysisId={response.analysis_id} projectId={projectId} scenarioId={scenarioId} />}
         {response?.analysis_id && <RcaCritiques testId={testId} analysisId={response.analysis_id} />}
         <p className="rca-provenance run-report-muted">Engine {assessment.inputs.engine} · evidence revision {assessment.inputs.evidence_revision}{assessment.inputs.baseline ? ' · with baseline' : ''}{assessment.inputs.browser_selection ? ` · browser selection receipt …${assessment.inputs.browser_selection.slice(-8)}` : ''}</p>
       </>}

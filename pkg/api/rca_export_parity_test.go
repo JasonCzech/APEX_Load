@@ -61,6 +61,7 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"acceptance":                        nil,
 
 	"hypotheses.id":                       {[]string{"html", "pdf", "docx", "light", "pptx", "csv"}, "an identifier; these name a hypothesis by its rank"},
+	"hypotheses.cause_key":                {rcaExportFormats, "an identifier other runs of the scenario know the cause by; the history compares them"},
 	"hypotheses.rank":                     nil,
 	"hypotheses.title":                    nil,
 	"hypotheses.confidence":               nil,

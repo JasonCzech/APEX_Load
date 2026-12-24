@@ -47,7 +47,7 @@ import type { GeneratorAssignmentSettings } from '../../types/testConfiguration'
 import type { RuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type { ScheduleClockChange } from '../../types/executionPlans'
 import type { PowerBIPublishResponse, PowerBIPublishStatusResponse } from '../../types/settings'
-import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisResponse, RcaCritique, RcaHypothesisCharts, RcaWindowLinks } from '../../types/rca'
+import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisResponse, RcaCritique, RcaHistory, RcaHypothesisCharts, RcaRevisionDiff, RcaWindowLinks } from '../../types/rca'
 import type { ArchiveTransactionWaterfall, ArchiveTransactionWaterfallParams } from '../../types/timeAnatomy'
 import type { ArchiveIterationWaterfall, ArchiveIterationWaterfallParams } from '../../types/iterationReplay'
 import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery } from '../../types/latencyDistribution'
@@ -866,6 +866,21 @@ export function useTestApi() {
     return response.text()
   }, [])
 
+  // getRootCauseHistory is what the analyses of a scenario's runs found, as it
+  // was known at run.
+  const getRootCauseHistory = useCallback(
+    (projectId: string, scenarioId: string, query: { run?: string; limit?: number }, options?: ApiCallOptions) =>
+      request<RcaHistory>(`/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/root-cause/history${buildQuery(query)}`, withCallOptions(undefined, options)),
+    [],
+  )
+
+  // getRootCauseRevisionDiff compares an analysis with the run's one before it.
+  const getRootCauseRevisionDiff = useCallback(
+    (id: string, analysisId: string, options?: ApiCallOptions) =>
+      request<RcaRevisionDiff>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/diff`, withCallOptions(undefined, options)),
+    [],
+  )
+
   // getRootCauseWindowLinks opens one time window of a run in each of its
   // trace providers that has a window link template.
   const getRootCauseWindowLinks = useCallback(
@@ -1168,6 +1183,8 @@ export function useTestApi() {
       getRootCauseCritiques,
       getRootCauseCharts,
       getRootCauseHandoff,
+      getRootCauseHistory,
+      getRootCauseRevisionDiff,
       getRootCauseWindowLinks,
       listTestNotes,
       createTestNote,
@@ -1281,6 +1298,8 @@ export function useTestApi() {
       getRootCauseCritiques,
       getRootCauseCharts,
       getRootCauseHandoff,
+      getRootCauseHistory,
+      getRootCauseRevisionDiff,
       getRootCauseWindowLinks,
       listTestNotes,
       createTestNote,

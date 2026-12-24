@@ -128,13 +128,20 @@ func judgedSeconds(series []Series, judged JudgedSeries, levels []LoadLevel) []J
 // nameNodes says which graph nodes the changed causes measure, where their
 // series' IDs do not.
 func nameNodes(anomalies []Anomaly, series []Series) {
+	nodes := causeNodes(series)
+	for i := range anomalies {
+		anomalies[i].Nodes = slices.Clone(nodes[anomalies[i].Series])
+	}
+}
+
+// causeNodes are the graph nodes each cause's series measures, where its ID does
+// not say.
+func causeNodes(series []Series) map[string][]string {
 	nodes := map[string][]string{}
 	for _, s := range series {
 		if len(s.Nodes) > 0 && s.role() == RoleCause {
 			nodes[s.ID] = s.Nodes
 		}
 	}
-	for i := range anomalies {
-		anomalies[i].Nodes = slices.Clone(nodes[anomalies[i].Series])
-	}
+	return nodes
 }

@@ -1,7 +1,7 @@
 import { test, expect, seedScript, json, idOf, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 import { pageClock, pageDateTime } from './support/dates'
-import { rcaTestCharts, rcaTestImpact, rcaTestNarrative, rcaTestReportView, rcaTestResponse, rcaTestSummary } from '../src/components/rca/rcaTestFixture'
+import { rcaTestCharts, rcaTestHistory, rcaTestImpact, rcaTestNarrative, rcaTestReportView, rcaTestRevisionDiff, rcaTestResponse, rcaTestSummary } from '../src/components/rca/rcaTestFixture'
 
 // The run is real and authorized; its archive and root-cause analyses are
 // served from fixtures. The engine and analysis service are exercised against
@@ -36,6 +36,7 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   // The lookup asks the project's gates first; this project has business keys on.
   const gates = { root_cause: { enabled: true, present: true, auto_analyze: false, auto_enrich: false }, business_keys: { enabled: true } }
   await page.route('**/api/v1/projects/*/analysis-settings', route => route.fulfill({ json: { project_id: workspace.projectId, settings: { ...gates, revision: 1 }, forced_by_env: { root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false }, business_keys: { enabled: false } }, effective: gates } }))
+  await page.route('**/api/v1/projects/*/scenarios/nightly/root-cause/history?run=*', route => route.fulfill({ json: rcaTestHistory(runId) }))
   let requested: unknown
   let rca2Polls = 0
   await page.route('**/api/v1/tests**', async route => {
@@ -43,7 +44,7 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
     const base = `/api/v1/tests/${runId}`
     if (path === base && method === 'GET') {
       const response = await route.fetch(); const payload = await response.json()
-      return route.fulfill({ response, json: { ...payload, status: 'COMPLETE', created_at: '2026-10-05T11:59:00Z', started_at: '2026-10-05T12:00:00Z', ended_at: '2026-10-05T12:10:00Z',
+      return route.fulfill({ response, json: { ...payload, status: 'COMPLETE', scenario_id: 'nightly', created_at: '2026-10-05T11:59:00Z', started_at: '2026-10-05T12:00:00Z', ended_at: '2026-10-05T12:10:00Z',
         archive: { test_id: runId, schema_version: '1', archive_path: '/archive', manifest_path: '/archive/manifest.json', transaction_count: 12000, resource_sample_count: 0, interval_summary_count: summaries.length, created_at: '2026-10-05T12:10:00Z', completed_at: '2026-10-05T12:10:01Z' } } })
     }
     if (path === `${base}/archive/report`) return route.fulfill({ json: {
@@ -73,6 +74,7 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
       const all = rcaTestCharts()
       return route.fulfill({ json: { ...all, charts: all.charts.filter(c => c.hypothesis_id === url.searchParams.get('hypothesis')) } })
     }
+    if (path === `${base}/archive/root-cause/analyses/rca-1/diff`) return route.fulfill({ json: rcaTestRevisionDiff(runId) })
     if (path === `${base}/archive/root-cause/analyses` && method === 'POST') {
       requested = route.request().postDataJSON()
       return route.fulfill({ status: 202, json: { analysis_id: 'rca-2', revision: 3, state: 'queued', created_at: '2026-10-05T12:20:00Z', presented: true } })
@@ -146,6 +148,16 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await expect(causes).toContainText(rcaTestReportView().causes_summary!)
   await expect(causes.getByRole('table', { name: 'Causes considered' }).getByRole('row', { name: 'Database wait' })).toContainText('Not measured')
   await causes.locator(':scope > summary').click()
+
+  // Which causes came back, are new or are gone since the last comparable run,
+  // devices too, and what the run's analysis before this one had.
+  const history = panel.locator('[data-report-focus="rca-history"]')
+  await history.locator(':scope > summary').click()
+  await expect(history.getByRole('list', { name: 'Causes in Checkout soak', exact: true }).getByRole('listitem')).toHaveText([/^Recurring Resource pressure: shop\/cart\./, /^New Device memory: Pixel 8 · Android 15\./])
+  await expect(history.getByRole('list', { name: 'No longer found in Checkout soak', exact: true }).getByRole('listitem')).toHaveText([/^Resolved Pool exhaustion/, /^Not known Retries.* did not measure/])
+  await expect(history).toContainText('Checkout soak, Friday')
+  await expect(history.getByRole('list', { name: 'Changed hypotheses' })).toContainText('Added at #2 with high confidence')
+  await history.locator(':scope > summary').click()
 
   // The drill-down: one timeline with onsets, uncertainty and the load step,
   // the transaction population, exemplars in the window, cause evidence and

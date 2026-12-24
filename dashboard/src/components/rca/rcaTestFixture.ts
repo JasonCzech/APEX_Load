@@ -1,4 +1,4 @@
-import type { RcaAnalysisResponse, RcaAssessment, RcaHypothesisCharts, RcaMappingCandidates, RcaNarrative, ReportRootCause, ReportRootCauseSummary } from '../../types/rca'
+import type { RcaAnalysisResponse, RcaAssessment, RcaHistory, RcaHypothesisCharts, RcaMappingCandidates, RcaNarrative, RcaRevisionDiff, ReportRootCause, ReportRootCauseSummary } from '../../types/rca'
 
 // The titles the server sends for the series the tests use.
 export const rcaTestSeriesTitles: Record<string, string> = {
@@ -175,6 +175,36 @@ export function rcaTestMappingCandidates(testId = 'run-1'): RcaMappingCandidates
 
 // The chart of the assessment's first hypothesis: the CPU rose, then p95, while
 // the memory beside it stayed as it was.
+// rcaTestHistory is a run whose first cause came back, whose device cause is new
+// and whose run before had one that went and one this run could not have found.
+export function rcaTestHistory(testId = 'run-1'): RcaHistory {
+  const finding = (cause_key: string, title: string, place: string, status: RcaHistory['runs'][0]['found'][0]['status'], status_text: string) => ({ cause_key, hypothesis_id: 'h', rank: 1, signature: 's', title, place, confidence: 'high' as const, status, status_text })
+  const ref = { test_id: 'run-0', test_name: 'Checkout soak, Monday', analysis_id: 'rca-0', started_at: '2026-10-04T12:00:00Z' }
+  const run = { revision: 1, engine: '1', outcome: 'supported', validity: 'valid', acceptance: 'breached', summary: 'Supported. Valid. Acceptance criteria: breached.' }
+  return {
+    schema: 'apexload.rca_history.v1', project_id: 'p', scenario_id: 'nightly',
+    runs: [
+      { ...run, test_id: testId, test_name: 'Checkout soak', analysis_id: 'rca-1', revision: 2, started_at: '2026-10-05T12:00:00Z', completed_at: '2026-10-05T12:11:00Z', previous: ref, comparison: 'Compared with Checkout soak, Monday.',
+        found: [finding('k1', 'Resource pressure', 'shop/cart', 'recurring', 'It was also found in the previous comparable run.'), finding('k2', 'Device memory', 'Pixel 8 · Android 15', 'new', 'It was looked for in the previous comparable run and not found.')],
+        gone: [finding('k3', 'Pool exhaustion', 'orders', 'resolved', 'It was found in the previous comparable run, and looked for and not found in this one.'), finding('k4', 'Retries', 'payments', 'unknown', 'Whether it is resolved is not known: this run did not measure what would show it.')] },
+      { ...run, ...ref, completed_at: '2026-10-04T12:11:00Z', comparison: 'No earlier analyzed run of the scenario.', found: [finding('k1', 'Resource pressure', 'shop/cart', 'unknown', 'There is no earlier comparable run to say whether it is new.')], gone: [] },
+    ],
+    causes: [{ cause_key: 'k1', title: 'Resource pressure', place: 'shop/cart', tests: [testId, 'run-0'], first_found: '2026-10-04T12:00:00Z', last_found: '2026-10-05T12:00:00Z', text: 'Found in 2 of 2 analyzed runs' }],
+    last_good: { test_id: 'run-good', test_name: 'Checkout soak, Friday', analysis_id: 'rca-good', started_at: '2026-10-01T12:00:00Z' },
+    last_good_text: 'The last valid run that met its acceptance criteria.', notes: [],
+  }
+}
+
+export function rcaTestRevisionDiff(testId = 'run-1'): RcaRevisionDiff {
+  return {
+    schema: 'apexload.rca_revision_diff.v1', test_id: testId,
+    analysis: { analysis_id: 'rca-1', revision: 2, engine: '1', outcome: 'supported' }, against: { analysis_id: 'rca-first', revision: 1, engine: '1', outcome: 'supported' },
+    summary: '1 hypothesis added, 0 removed, 0 changed in rank or confidence.',
+    hypotheses: [{ cause_key: 'k2', title: 'Device memory', place: 'Pixel 8 · Android 15', change: 'added', rank_after: 2, confidence_after: 'high', text: 'Added at #2 with high confidence' }],
+    inputs: [{ input: 'evidence', text: 'Evidence revision 2 was read, not 1.' }], notes: [],
+  }
+}
+
 export function rcaTestCharts(): RcaHypothesisCharts {
   const step = (from: number, before: number, after: number) => Array.from({ length: 34 }, (_, i) => (i < from ? before : after))
   return {

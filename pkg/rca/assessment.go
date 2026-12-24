@@ -330,6 +330,12 @@ type FalsificationResult struct {
 type Hypothesis struct {
 	ID        string `json:"id"`
 	Signature string `json:"signature"`
+	// CauseKey names the cause across runs, which ID, made of this run's series,
+	// does not: the signature and CauseLocus, the service, the workload or the
+	// other lasting place its strongest connected evidence is of. Analyses from
+	// before cross-run history have neither.
+	CauseKey   string `json:"cause_key,omitempty"`
+	CauseLocus string `json:"cause_locus,omitempty"`
 	// Symptoms are the anomalies the hypothesis explains, and the targets of
 	// the StateSymptoms it does.
 	Symptoms []string `json:"symptoms"`
@@ -655,6 +661,7 @@ func analyze(input AnalysisInput, params Params, budgeter *Budgeter, confidence 
 	var limitations []Limitation
 	out.StateEvidence, limitations = boundStates(states.series, out.Hypotheses)
 	out.Limitations = append(out.Limitations, limitations...)
+	out.keyCauses(causeNodes(input.Detection.Series), input.Graph.DeviceCohorts)
 	// Only limits that cut evidence or skipped a stage are reported; a stage
 	// that finished over time still used everything it was given.
 	for _, t := range budgeter.Truncations() {

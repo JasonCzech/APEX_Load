@@ -203,6 +203,9 @@ func (s *SQLiteStore) ImportCompletedRCAAnalysis(analysis *RCAAnalysis, critique
 		analysisID, project, test, revision, RCAStateCompleted, createdAt, completedAt, analysis.InputDigest, string(analysis.Payload), origin); err != nil {
 		return err
 	}
+	if err := indexRCAAnalysisTx(tx, analysisID, analysis.Index); err != nil {
+		return err
+	}
 	insertedCritiques := 0
 	for _, critique := range critiques {
 		if insertedCritiques >= MaxRCACritiquesPerAnalysis {

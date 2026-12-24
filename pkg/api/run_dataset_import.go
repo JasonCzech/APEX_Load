@@ -1566,6 +1566,7 @@ func (s *Server) restoreImportedRunDatasetCompanions(
 				CompletedAt: cloneTimePtr(entry.CompletedAt),
 				Payload:     payloadRaw,
 			}
+			analysis.Index = rcaIndexOf(rcaAnalysisPayloadOf(analysis))
 			critiques := make([]storage.RCACritique, 0, len(entry.Critiques))
 			for _, critique := range entry.Critiques {
 				critiques = append(critiques, storage.RCACritique{

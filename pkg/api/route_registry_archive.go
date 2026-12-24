@@ -134,6 +134,12 @@ var runArchiveAPIRouteCatalog = preserveRawAccessRequirementsForMethod(apiRouteC
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff", "handleGetRCAHandoff", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleGetRCAHandoff)
 		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff", "handleGetRCARevisionDiff", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleGetRCARevisionDiff)
+		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history", "handleGetRCAHistory", viewerProjectAccess(resolveProjectIDFromPath), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleGetRCAHistory)
+		}),
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/agent-brief", "handleGetAgentBrief", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleGetAgentBrief)
 		}),

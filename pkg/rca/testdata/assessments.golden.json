@@ -2,11 +2,11 @@
   "engine": "apexload.rca.engine.v17+validity.v5+detect.v7+browser_baseline.v1+apexload.rca_graph.v3+signatures.v9+560b295d05b9.dacfe1916b13",
   "assessments": {
     "baseline": "a368b651f2c873b9",
-    "bend": "63a46fe4bd3ed5c2",
-    "calls": "472041d10c8f3e54",
+    "bend": "9e526e816dbd224a",
+    "calls": "b171446d2f96a4f0",
     "chance": "bfc35dbe14e3d979",
-    "events": "36a3287017071cd5",
-    "generators": "de97f3b5fb114526",
-    "held": "da33865b83eb17c6"
+    "events": "0999b79b081eb11a",
+    "generators": "232ed3740f0ade97",
+    "held": "e70472a04f6dd53a"
   }
 }

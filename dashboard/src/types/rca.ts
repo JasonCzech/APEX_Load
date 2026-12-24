@@ -260,6 +260,10 @@ export interface RcaImpact {
 export interface RcaHypothesis {
   id: string
   signature: string
+  // cause_key names the same cause in every run of the scenario, and cause_locus
+  // where it is; absent in older analyses.
+  cause_key?: string
+  cause_locus?: string
   // Anomalies, and the targets of state symptoms, it explains.
   symptoms: string[]
   // The state evidence it rests on.
@@ -969,6 +973,7 @@ export interface ReportNextStep {
 
 export interface ReportRootCauseHypothesis {
   id?: string
+  cause_key?: string
   rank: number
   title: string
   confidence?: string
@@ -1141,6 +1146,101 @@ export interface RcaHypothesisChart {
 export interface RcaHypothesisCharts {
   analysis_id: string
   charts: RcaHypothesisChart[]
+}
+
+// What became of a cause since the run before; unknown where either run could
+// not have found it.
+export type RcaCauseStatus = 'new' | 'recurring' | 'resolved' | 'unknown'
+
+export interface RcaHistoryRunRef {
+  test_id: string
+  test_name?: string
+  analysis_id: string
+  started_at: string
+}
+
+export interface RcaHistoryFinding {
+  cause_key: string
+  hypothesis_id: string
+  rank: number
+  signature: string
+  title: string
+  place?: string
+  confidence: RcaConfidence
+  severity?: string
+  status: RcaCauseStatus
+  status_text: string
+}
+
+export interface RcaHistoryRun extends RcaHistoryRunRef {
+  revision: number
+  completed_at: string
+  engine: string
+  outcome: string
+  validity: string
+  acceptance: string
+  summary: string
+  // The newest earlier run that offered a comparable load.
+  previous?: RcaHistoryRunRef
+  comparison: string
+  engine_changed?: boolean
+  found: RcaHistoryFinding[]
+  // What previous had and this run does not.
+  gone: RcaHistoryFinding[]
+}
+
+export interface RcaHistoryCause {
+  cause_key: string
+  title: string
+  place?: string
+  tests: string[]
+  first_found: string
+  last_found: string
+  text: string
+}
+
+// RcaHistory is what the analyses of a scenario's runs found (Go RCAHistory),
+// the newest run first.
+export interface RcaHistory {
+  schema: 'apexload.rca_history.v1'
+  project_id: string
+  scenario_id: string
+  runs: RcaHistoryRun[]
+  causes: RcaHistoryCause[]
+  last_good?: RcaHistoryRunRef
+  last_good_text: string
+  notes: string[]
+}
+
+export interface RcaDiffRevision {
+  analysis_id: string
+  revision: number
+  completed_at?: string
+  engine: string
+  outcome: string
+}
+
+// RcaRevisionDiff is what differs between two analyses of one run (Go
+// RCARevisionDiff); against is absent for the first.
+export interface RcaRevisionDiff {
+  schema: 'apexload.rca_revision_diff.v1'
+  test_id: string
+  analysis: RcaDiffRevision
+  against?: RcaDiffRevision
+  summary: string
+  hypotheses: Array<{
+    cause_key: string
+    title: string
+    place?: string
+    change: 'added' | 'removed' | 'changed'
+    rank_before?: number
+    rank_after?: number
+    confidence_before?: string
+    confidence_after?: string
+    text: string
+  }>
+  inputs: Array<{ input: string; text: string }>
+  notes: string[]
 }
 
 // ProjectAnalysisGates are a project's analysis gates (Go AnalysisGates).

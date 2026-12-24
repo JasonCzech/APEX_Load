@@ -22677,6 +22677,8 @@ paths:
                           properties:
                             added_time:
                               type: string
+                            cause_key:
+                              type: string
                             chain:
                               type: array
                               items:
@@ -22980,6 +22982,8 @@ paths:
                             type: object
                             properties:
                               added_time:
+                                type: string
+                              cause_key:
                                 type: string
                               chain:
                                 type: array
@@ -110508,6 +110512,291 @@ paths:
       tags:
         - Projects
       x-handler: handleUpdateScenarioDraft
+  /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history:
+    get:
+      summary: Get RCA History
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleGetRCAHistory
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  causes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        cause_key:
+                          type: string
+                        first_found:
+                          type: string
+                          format: date-time
+                        last_found:
+                          type: string
+                          format: date-time
+                        place:
+                          type: string
+                        tests:
+                          type: array
+                          items:
+                            type: string
+                        text:
+                          type: string
+                        title:
+                          type: string
+                      required:
+                        - cause_key
+                        - first_found
+                        - last_found
+                        - tests
+                        - text
+                        - title
+                  last_good:
+                    type: object
+                    properties:
+                      analysis_id:
+                        type: string
+                      started_at:
+                        type: string
+                        format: date-time
+                      test_id:
+                        type: string
+                      test_name:
+                        type: string
+                    required:
+                      - analysis_id
+                      - started_at
+                      - test_id
+                    nullable: true
+                  last_good_text:
+                    type: string
+                  notes:
+                    type: array
+                    items:
+                      type: string
+                  project_id:
+                    type: string
+                  runs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        acceptance:
+                          type: string
+                        analysis_id:
+                          type: string
+                        comparison:
+                          type: string
+                        completed_at:
+                          type: string
+                          format: date-time
+                        engine:
+                          type: string
+                        engine_changed:
+                          type: boolean
+                        found:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              cause_key:
+                                type: string
+                              confidence:
+                                type: string
+                              hypothesis_id:
+                                type: string
+                              place:
+                                type: string
+                              rank:
+                                type: integer
+                                format: int64
+                              severity:
+                                type: string
+                              signature:
+                                type: string
+                              status:
+                                type: string
+                              status_text:
+                                type: string
+                              title:
+                                type: string
+                            required:
+                              - cause_key
+                              - confidence
+                              - hypothesis_id
+                              - rank
+                              - signature
+                              - status
+                              - status_text
+                              - title
+                        gone:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              cause_key:
+                                type: string
+                              confidence:
+                                type: string
+                              hypothesis_id:
+                                type: string
+                              place:
+                                type: string
+                              rank:
+                                type: integer
+                                format: int64
+                              severity:
+                                type: string
+                              signature:
+                                type: string
+                              status:
+                                type: string
+                              status_text:
+                                type: string
+                              title:
+                                type: string
+                            required:
+                              - cause_key
+                              - confidence
+                              - hypothesis_id
+                              - rank
+                              - signature
+                              - status
+                              - status_text
+                              - title
+                        outcome:
+                          type: string
+                        previous:
+                          type: object
+                          properties:
+                            analysis_id:
+                              type: string
+                            started_at:
+                              type: string
+                              format: date-time
+                            test_id:
+                              type: string
+                            test_name:
+                              type: string
+                          required:
+                            - analysis_id
+                            - started_at
+                            - test_id
+                          nullable: true
+                        revision:
+                          type: integer
+                          format: int64
+                        started_at:
+                          type: string
+                          format: date-time
+                        summary:
+                          type: string
+                        test_id:
+                          type: string
+                        test_name:
+                          type: string
+                        validity:
+                          type: string
+                      required:
+                        - acceptance
+                        - analysis_id
+                        - comparison
+                        - completed_at
+                        - engine
+                        - found
+                        - gone
+                        - outcome
+                        - revision
+                        - started_at
+                        - summary
+                        - test_id
+                        - validity
+                  scenario_id:
+                    type: string
+                  schema:
+                    type: string
+                required:
+                  - causes
+                  - last_good_text
+                  - notes
+                  - project_id
+                  - runs
+                  - scenario_id
+                  - schema
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: scenario_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: run
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Projects
+      x-handler: handleGetRCAHistory
   /api/v1/projects/{id}/secrets:
     get:
       summary: List Project Secrets
@@ -587067,6 +587356,8 @@ paths:
                         properties:
                           added_time:
                             type: string
+                          cause_key:
+                            type: string
                           chain:
                             type: array
                             items:
@@ -587438,6 +587729,8 @@ paths:
                           type: object
                           properties:
                             added_time:
+                              type: string
+                            cause_key:
                               type: string
                             chain:
                               type: array
@@ -591366,6 +591659,10 @@ paths:
                         items:
                           type: object
                           properties:
+                            cause_key:
+                              type: string
+                            cause_locus:
+                              type: string
                             chain:
                               type: array
                               items:
@@ -593048,6 +593345,8 @@ paths:
                           properties:
                             added_time:
                               type: string
+                            cause_key:
+                              type: string
                             chain:
                               type: array
                               items:
@@ -594402,6 +594701,10 @@ paths:
                         items:
                           type: object
                           properties:
+                            cause_key:
+                              type: string
+                            cause_locus:
+                              type: string
                             chain:
                               type: array
                               items:
@@ -596510,6 +596813,10 @@ paths:
                         items:
                           type: object
                           properties:
+                            cause_key:
+                              type: string
+                            cause_locus:
+                              type: string
                             chain:
                               type: array
                               items:
@@ -598192,6 +598499,8 @@ paths:
                           properties:
                             added_time:
                               type: string
+                            cause_key:
+                              type: string
                             chain:
                               type: array
                               items:
@@ -598756,6 +599065,179 @@ paths:
       tags:
         - Tests
       x-handler: handleCreateRCACritique
+  /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff:
+    get:
+      summary: Get RCA Revision Diff
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleGetRCARevisionDiff
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  against:
+                    type: object
+                    properties:
+                      analysis_id:
+                        type: string
+                      completed_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      engine:
+                        type: string
+                      outcome:
+                        type: string
+                      revision:
+                        type: integer
+                        format: int64
+                    required:
+                      - analysis_id
+                      - engine
+                      - outcome
+                      - revision
+                    nullable: true
+                  analysis:
+                    type: object
+                    properties:
+                      analysis_id:
+                        type: string
+                      completed_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      engine:
+                        type: string
+                      outcome:
+                        type: string
+                      revision:
+                        type: integer
+                        format: int64
+                    required:
+                      - analysis_id
+                      - engine
+                      - outcome
+                      - revision
+                  hypotheses:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        cause_key:
+                          type: string
+                        change:
+                          type: string
+                        confidence_after:
+                          type: string
+                        confidence_before:
+                          type: string
+                        place:
+                          type: string
+                        rank_after:
+                          type: integer
+                          format: int64
+                        rank_before:
+                          type: integer
+                          format: int64
+                        text:
+                          type: string
+                        title:
+                          type: string
+                      required:
+                        - cause_key
+                        - change
+                        - text
+                        - title
+                  inputs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        input:
+                          type: string
+                        text:
+                          type: string
+                      required:
+                        - input
+                        - text
+                  notes:
+                    type: array
+                    items:
+                      type: string
+                  schema:
+                    type: string
+                  summary:
+                    type: string
+                  test_id:
+                    type: string
+                required:
+                  - analysis
+                  - hypotheses
+                  - inputs
+                  - notes
+                  - schema
+                  - summary
+                  - test_id
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: analysis_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: against
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleGetRCARevisionDiff
   /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff:
     get:
       summary: Get RCA Handoff
@@ -600337,6 +600819,10 @@ paths:
                         items:
                           type: object
                           properties:
+                            cause_key:
+                              type: string
+                            cause_locus:
+                              type: string
                             chain:
                               type: array
                               items:
@@ -602018,6 +602504,8 @@ paths:
                           type: object
                           properties:
                             added_time:
+                              type: string
+                            cause_key:
                               type: string
                             chain:
                               type: array

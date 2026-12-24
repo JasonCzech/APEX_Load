@@ -1434,6 +1434,15 @@ func (o *sqliteStoreOverlay) CompleteRCAAnalysisFenced(a0 string, a1 string, a2 
 	return o.base().CompleteRCAAnalysisFenced(a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
+func (o *sqliteStoreOverlay) CompleteRCAAnalysisIndexed(a0 string, a1 string, a2 string, a3 []byte, a4 time.Time, a5 string, a6 string, a7 uint64, a8 *storage.RCAAnalysisIndex) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		CompleteRCAAnalysisIndexed(string, string, string, []byte, time.Time, string, string, uint64, *storage.RCAAnalysisIndex) (bool, error)
+	}); ok {
+		return fake.CompleteRCAAnalysisIndexed(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+	}
+	return o.base().CompleteRCAAnalysisIndexed(a0, a1, a2, a3, a4, a5, a6, a7, a8)
+}
+
 func (o *sqliteStoreOverlay) CompletedRCAAnalyses(a0 string, a1 string) ([]*storage.RCAAnalysis, error) {
 	if fake, ok := o.fake.(interface {
 		CompletedRCAAnalyses(string, string) ([]*storage.RCAAnalysis, error)
@@ -4916,6 +4925,15 @@ func (o *sqliteStoreOverlay) ImportCompletedRCAAnalysis(a0 *storage.RCAAnalysis,
 	return o.base().ImportCompletedRCAAnalysis(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) IndexRCAAnalysis(a0 string, a1 *storage.RCAAnalysisIndex) error {
+	if fake, ok := o.fake.(interface {
+		IndexRCAAnalysis(string, *storage.RCAAnalysisIndex) error
+	}); ok {
+		return fake.IndexRCAAnalysis(a0, a1)
+	}
+	return o.base().IndexRCAAnalysis(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) InitializeLiveTable(a0 context.Context, a1 storage.LiveTableRecord, a2 []byte, a3 storage.LiveTableExecutionTerm) (*storage.LiveTableRecord, error) {
 	if fake, ok := o.fake.(interface {
 		InitializeLiveTable(context.Context, storage.LiveTableRecord, []byte, storage.LiveTableExecutionTerm) (*storage.LiveTableRecord, error)
@@ -5018,6 +5036,15 @@ func (o *sqliteStoreOverlay) JoinReplayArtifactWriter(a0 context.Context, a1 str
 		return fake.JoinReplayArtifactWriter(a0, a1, a2, a3, a4)
 	}
 	return o.base().JoinReplayArtifactWriter(a0, a1, a2, a3, a4)
+}
+
+func (o *sqliteStoreOverlay) LastGoodRCARun(a0 string, a1 string, a2 time.Time, a3 string, a4 string) (*storage.RCAAnalysisIndex, error) {
+	if fake, ok := o.fake.(interface {
+		LastGoodRCARun(string, string, time.Time, string, string) (*storage.RCAAnalysisIndex, error)
+	}); ok {
+		return fake.LastGoodRCARun(a0, a1, a2, a3, a4)
+	}
+	return o.base().LastGoodRCARun(a0, a1, a2, a3, a4)
 }
 
 func (o *sqliteStoreOverlay) LastThresholdEvaluation(a0 string) (*time.Time, error) {
@@ -7123,6 +7150,15 @@ func (o *sqliteStoreOverlay) RCAAutoAdmissionCurrent(a0 context.Context, a1 stor
 		return fake.RCAAutoAdmissionCurrent(a0, a1)
 	}
 	return o.base().RCAAutoAdmissionCurrent(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) RCAScenarioHistory(a0 string, a1 string, a2 time.Time, a3 int) ([]storage.RCAAnalysisIndex, error) {
+	if fake, ok := o.fake.(interface {
+		RCAScenarioHistory(string, string, time.Time, int) ([]storage.RCAAnalysisIndex, error)
+	}); ok {
+		return fake.RCAScenarioHistory(a0, a1, a2, a3)
+	}
+	return o.base().RCAScenarioHistory(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) ReadBrowserResourceArchiveIdentityContext(a0 context.Context, a1 string) (*storage.BrowserResourceArchiveIdentity, error) {
@@ -9340,6 +9376,15 @@ func (o *sqliteStoreOverlay) TryAcquireSchedulerLeaseWithGeneration(a0 string, a
 		return fake.TryAcquireSchedulerLeaseWithGeneration(a0, a1, a2, a3)
 	}
 	return o.base().TryAcquireSchedulerLeaseWithGeneration(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) UnindexedRCAAnalyses(a0 string, a1 string, a2 int) ([]*storage.RCAAnalysis, error) {
+	if fake, ok := o.fake.(interface {
+		UnindexedRCAAnalyses(string, string, int) ([]*storage.RCAAnalysis, error)
+	}); ok {
+		return fake.UnindexedRCAAnalyses(a0, a1, a2)
+	}
+	return o.base().UnindexedRCAAnalyses(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) UpdateAdminSupportRequestStatusCAS(a0 context.Context, a1 string, a2 string, a3 string, a4 string, a5 time.Time) (*storage.AdminSupportRequest, bool, error) {

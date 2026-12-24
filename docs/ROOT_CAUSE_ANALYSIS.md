@@ -2178,6 +2178,8 @@ returning v1.
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle` | Viewer | `apexload.rca_bundle.v2`: the assessment (with its coverage and limitations), the evidence excerpts its reference IDs name and the evidence revision's inventory, at most 256 KiB (`truncated` when something was cut) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts); 404 when it has none, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff?hypothesis=&format=markdown\|json` | Viewer | One hypothesis (the leading one unless named) as a ticket, in Markdown or as `apexload.rca_handoff.v1` JSON (see Tickets below); 404 without such a hypothesis, 409 until the analysis completes |
+| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff?against=` | Viewer | `apexload.rca_revision_diff.v1`: what differs from another analysis of the run, by default the one completed before it (see History below); 404 for an unknown `against`, 409 until both have completed |
+| `GET /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history?run=&limit=` | Viewer | `apexload.rca_history.v1`: what the analyses of the scenario's runs found, the newest run first (10 unless `limit` says, at most 50), as of `run` when named (see History below) |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check` | Viewer | Whether a narrative `{narrative}` stays within the analysis's bundle (see Agents and critiques) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Viewer | The analysis's critiques, oldest first |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Editor | 201 with the stored critique; 422 with the check when the narrative fails it |
@@ -2471,6 +2473,32 @@ returning v1.
   are only counted. Names of the system under test are escaped for Markdown. The
   report link needs `APEXLOAD_PUBLIC_URL`; without it the ticket gives the report's
   path and says so. It is made on each read and not stored.
+- **History.** A hypothesis's `cause_key` names its cause in every run of the
+  scenario: a digest of its signature and `cause_locus`, where it is. The locus is
+  the lasting place of its strongest evidence connected to the symptom: a service,
+  else a workload (a pod counts as its workload, so a rollout keeps the key), a kind
+  of device (never one serial), a dependency or other infrastructure. Without a place
+  it is the series, without its source and labels. A cause that names what changed
+  since the baseline is keyed by the kinds of change.
+  `pkg/api/rca_history.go` compares each run, by its latest completed analysis, with
+  the newest earlier run whose workload the baseline qualification does not refuse.
+  A cause in both is `recurring`. One in only one of them is `new` or `resolved`
+  only when the other analysis could have found it: it could judge the signature for
+  every symptom, it measured evidence the signature needs at that place, its list of
+  hypotheses was not cut, its run was not invalid and the same engine version made
+  both. Otherwise the status is `unknown`, and `status_text` says why. Each analysis
+  keeps what it could judge as `cause_record`; analyses from before it have no
+  record of the places, so they give `recurring` or `unknown` only. The last good
+  run is the newest earlier one that was valid and passed its acceptance criteria.
+  Runs without a scenario have no history. The history is read from
+  `rca_hypothesis_index` (migration 124), written in the transaction that completes
+  or imports an analysis and deleted with the run's other analysis rows; older
+  analyses are added when a history is read, 20 at a time, and a note says when more
+  remain. Agent briefs match hypotheses by the same key and do not count one as new
+  or resolved where the other run could not have found it.
+  The revision difference lists the hypotheses added, removed, re-ranked or of
+  another confidence, and which inputs differ: evidence, provider answers, mapping
+  and metric decisions, baseline, policy, page metrics or engine.
 - **Wording.** Titles and texts are written once, in Go: a signature's title
   in its definition (outside the fingerprint, so rewording one is no new
   signature set), the rest beside `reportRootCauseFromV2`. `cmd/rcacatalog`,

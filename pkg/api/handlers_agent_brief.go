@@ -232,7 +232,7 @@ func (s *Server) buildAgentBriefAndReport(ctx context.Context, testID string, re
 			}
 			sort.Strings(baselineIDs)
 			var source *ciRunSource
-			in.BaselineFindingIDs, source = s.agentBaselineFindings(ctx, baselineIDs[0])
+			in.BaselineFindingIDs, in.BaselineRootCause, source = s.agentBaselineFindings(ctx, baselineIDs[0])
 			if source != nil && (request.CIClaims == nil || ciSameRepository(request.CIClaims, *source)) {
 				in.BaselineSource = agentSourceContextOf(*source)
 			}
@@ -343,10 +343,10 @@ func (s *Server) selectAgentBriefComparison(current *ManagedTest, request agentB
 // agentBaselineFindings is a baseline run's finding ids, for new versus
 // recurring, and its CI source. A baseline whose archive cannot be read
 // yields no ids, so every finding stays unknown.
-func (s *Server) agentBaselineFindings(ctx context.Context, baselineID string) ([]string, *ciRunSource) {
+func (s *Server) agentBaselineFindings(ctx context.Context, baselineID string) ([]string, *ReportRootCause, *ciRunSource) {
 	report, digest, _, apiErr := s.loadAgentBriefReport(ctx, baselineID)
 	if apiErr != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var source *ciRunSource
 	if s.runner != nil {
@@ -358,14 +358,14 @@ func (s *Server) agentBaselineFindings(ctx context.Context, baselineID string) (
 	}
 	brief, err := buildAgentBrief(agentBriefInputs{Report: report, ManifestSHA256: digest, BaselineSelection: agentBaselineSelectionNone}, agentBriefOptions{Detail: agentDetailFull, Unbounded: true})
 	if err != nil {
-		return nil, source
+		return nil, nil, source
 	}
 	ids := make([]string, 0, len(brief.Findings))
 	for _, finding := range brief.Findings {
 		ids = append(ids, finding.ID)
 	}
 	sort.Strings(ids)
-	return ids, source
+	return ids, report.RootCauseView, source
 }
 
 // handleGetAgentFinding serves GET

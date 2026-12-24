@@ -387,6 +387,20 @@ func (k *deviceKinds) byLabel() map[string]rca.DeviceKind {
 	return out
 }
 
+// cohorts names the kind of device each label stands for, where one is known.
+func (k *deviceKinds) cohorts() map[string]string {
+	if k == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for label, kind := range k.byLabel() {
+		if kind.Cohort != "" {
+			out[label] = kind.Cohort
+		}
+	}
+	return out
+}
+
 // ofGroup lists the kinds of device a group drove, and those of no known kind by
 // their label; known is false when there are any.
 func (k *deviceKinds) ofGroup(group string) (kinds []string, known bool) {

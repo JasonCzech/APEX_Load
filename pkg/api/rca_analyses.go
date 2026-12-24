@@ -226,6 +226,8 @@ type rcaAnalysisPayload struct {
 	Excerpts []RCAEvidenceExcerpt `json:"excerpts,omitempty"`
 	// Charts draw the leading hypotheses' causes against their symptoms.
 	Charts []RCAHypothesisChart `json:"charts,omitempty"`
+	// Record is what the run's causes are compared with other runs' by.
+	Record *rcaCauseRecord `json:"cause_record,omitempty"`
 	rcaDeviceEvidence
 	Error string `json:"error,omitempty"`
 	// ArchiveManifest is the digest of the whole archive manifest when the
@@ -1270,12 +1272,14 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	var excerpts []RCAEvidenceExcerpt
 	var charts []RCAHypothesisChart
 	var device rcaDeviceEvidence
+	var record *rcaCauseRecord
 	assessment, runErr := recoverRCAAssessment(analysis.ID, func() (*rca.Assessment, error) {
 		evidence, assessment, err := s.assessRCAAnalysisWithEvidence(ctx, analysis, payload)
 		if err != nil {
 			return nil, err
 		}
 		detection := evidence.input.Detection
+		record = &rcaCauseRecord{Measured: rca.MeasureCauses(assessment, evidence.input), Workload: evidence.workload}
 		excerpts = rcaEvidenceExcerpts(assessment, detection.Series)
 		charts = rcaHypothesisCharts(assessment, detection.Series, detection.Levels, func(h rca.Hypothesis) []string {
 			return rca.FlatIndicators(assessment, h, detection)
@@ -1293,8 +1297,10 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	if runErr != nil {
 		state, payload.Error = storage.RCAStateFailed, runErr.Error()
 	} else {
-		payload.Assessment, payload.Excerpts, payload.Charts, payload.rcaDeviceEvidence = assessment, excerpts, charts, device
+		payload.Assessment, payload.Excerpts, payload.Charts, payload.Record, payload.rcaDeviceEvidence = assessment, excerpts, charts, record, device
 	}
+	// Before a large assessment is cut to be stored.
+	index := rcaIndexOf(payload)
 	body, err := boundStoredRCAPayload(&payload)
 	if err != nil {
 		state, payload.Assessment, payload.rcaDeviceEvidence, payload.Error = storage.RCAStateFailed, nil, rcaDeviceEvidence{}, "assessment exceeds the stored size limit"
@@ -1303,7 +1309,7 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	leaseName, leaseOwner, generation := s.fencedLease(term)
 	// A cancelled analysis, an overtaken owner or a lost term records nothing.
 	completedAt := time.Now()
-	recorded, err := store.CompleteRCAAnalysisFenced(analysis.ID, owner, state, body, completedAt, leaseName, leaseOwner, generation)
+	recorded, err := s.completeRCAAnalysis(store, analysis.ID, owner, state, body, completedAt, leaseName, leaseOwner, generation, index)
 	if err == nil && recorded && state == storage.RCAStateCompleted && payload.Assessment != nil {
 		done := *analysis
 		done.State, done.CompletedAt = state, &completedAt
@@ -1350,6 +1356,8 @@ func (s *Server) assessRCAAnalysisWithEvidence(ctx context.Context, analysis *st
 type rcaAnalysisEvidence struct {
 	input    rca.AnalysisInput
 	budgeter *rca.Budgeter
+	// workload is the load the run offered.
+	workload rca.WorkloadKey
 	// deviceFiles says that the run kept devices' logs, video or screenshots.
 	deviceFiles bool
 	// complete adds to an assessment what is known apart from the engine.
@@ -1597,6 +1605,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	input.Graph.Generators = generators.names
 	input.Graph.Runs, input.Graph.DevicesIncomplete = rows.devices.list()
 	input.Graph.SharedDevices = rows.devices.sharedLabels()
+	input.Graph.DeviceCohorts = rows.devices.kinds.cohorts()
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
 	if events != nil {
 		input.Coverage = append(input.Coverage, events.coverage(eventLimitations))
@@ -1626,7 +1635,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	var targetLimitations []rca.Limitation
 	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, rows.devices, input.Detection.Series)
 	attachBoundSources(input.Detection.Series, bindings)
-	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
+	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, workload: comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, ""), deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
 		var limitations []rca.Limitation
 		assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics)
 		assessment.Limitations = append(assessment.Limitations, limitations...)

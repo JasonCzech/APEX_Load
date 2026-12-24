@@ -34,6 +34,8 @@ const (
 // the project presents v2, and otherwise from the v1 summary. Analyst
 // findings and run annotations are never part of it.
 type ReportRootCause struct {
+	// facts are what its causes are compared with another run's by.
+	facts         rcaCauseFacts
 	Source        string     `json:"source"`
 	SchemaVersion string     `json:"schema_version"`
 	AnalysisID    string     `json:"analysis_id,omitempty"`
@@ -806,6 +808,9 @@ type ReportRootCauseHypothesis struct {
 	ID    string `json:"id,omitempty"`
 	Rank  int    `json:"rank"`
 	Title string `json:"title"`
+	// CauseKey names the cause in every run of the scenario; v1 findings have
+	// none.
+	CauseKey string `json:"cause_key,omitempty"`
 	// Confidence is set for v2 hypotheses. Severity is how much what a v2
 	// hypothesis explains cost the run (critical, major, minor or info), whatever
 	// its confidence, and a v1 finding's own.
@@ -1016,6 +1021,7 @@ func (s *Server) latestRootCauseV2(project, testID string) (*ReportRootCause, er
 	}
 	view := reportRootCauseFromV2(payload.Assessment, latest.CompletedAt)
 	view.Charts = rcaChartsOf(payload)
+	view.facts = rcaCauseFactsOf(payload)
 	if s.rcaArchiveChanged(context.Background(), testID, payload) {
 		view.Notes = append(view.Notes, rcaArchiveChangedNote)
 	}
@@ -1057,9 +1063,11 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		Validity: a.Validity.Verdict, ValidityReasons: append([]string{}, a.Validity.Reasons...), Acceptance: a.Acceptance.Status,
 		Hypotheses: []ReportRootCauseHypothesis{}, Coverage: append([]rca.Coverage{}, a.Coverage...),
 	}
-	for _, h := range a.Hypotheses {
+	facts := rcaCauseFactsOf(rcaAnalysisPayload{Assessment: a})
+	view.facts = facts
+	for i, h := range a.Hypotheses {
 		out := ReportRootCauseHypothesis{
-			ID: h.ID, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence,
+			ID: h.ID, CauseKey: facts.causes[i].CauseKey, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence,
 			Falsification: h.Falsification, AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
 		}
 		out.setSpan(h, anomalies, breached)

@@ -4347,6 +4347,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history",
+      "operationId": "handleGetRCAHistory",
+      "summary": "Get RCA History",
+      "category": "Workspace \u0026 Assets",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/projects/{id}/secrets",
       "operationId": "handleListProjectSecrets",
       "summary": "List Project Secrets",
@@ -8004,6 +8014,16 @@
       "public": false,
       "authenticated": true,
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff",
+      "operationId": "handleGetRCARevisionDiff",
+      "summary": "Get RCA Revision Diff",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
     },
     {
       "method": "GET",

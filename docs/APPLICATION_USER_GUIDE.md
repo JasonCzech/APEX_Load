@@ -3007,6 +3007,15 @@ run's.
 The same marks appear on the **Performance** timeline, where selecting one
 opens its hypothesis, and error patterns name the hypotheses they overlap.
 
+**Compared with other runs and revisions** says whether each cause is **New**,
+**Recurring** or **Resolved** since the last run of the scenario that offered a
+comparable load, and names the last valid run that met its acceptance criteria. A
+cause is **Not known** when either run did not measure what would show it, was invalid,
+or was analyzed by another version of the engine; it is never called resolved only
+because it was not looked for. Below, it lists what changed since the run's analysis
+before this one: the hypotheses added, removed, re-ranked or of another confidence, and
+which inputs differ. A run of no scenario has only the second part.
+
 **Handing a hypothesis to a developer.** Anyone who can read the run can **Copy as
 ticket**: the hypothesis in Markdown, with what changed, where, when, its impact and
 evidence, the next steps, links and up to five exemplar traces. Trace IDs are left out

@@ -2837,6 +2837,7 @@ export default function RunReportPage({
                   onCopyLink={/^https?:$/.test(window.location.protocol) ? () => void copyReportLink() : undefined}
                   settingsHref={canManageProject ? settingsHref('analysis', effectiveHash) : undefined}
                   projectId={test.project_id || 'default'}
+                  scenarioId={test.scenario_id}
                   monitorEvidenceHref={monitorEvidenceHref}
                   monitorSourcesHref={monitorSourcesHref}
                   hypothesisActions={hypothesisActions}

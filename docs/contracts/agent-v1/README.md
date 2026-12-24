@@ -144,7 +144,7 @@ run. `evidence` points at the run's `sla-status`.
 
 A finding's `id` is `fnd_<kind code>_<12 hex characters>`: a SHA-256 over the kind and the finding's subject, for example its transaction and metric, plus any narrower scope an SLA rule or response-time SLA names: its group, a population other than the default `transaction`, its protocol, and an iteration selection other than the default `warm`. Values never go into the id, so the same breach of the same transaction's metric has the same id in every run. A renamed transaction is a new finding.
 
-When a baseline is selected, `baseline_state` says whether a finding is `new` or `recurring` relative to the baseline run's findings. Without a baseline it is `unknown`. `baseline.resolved_count` counts baseline findings this run no longer has; at `full` detail, `baseline.resolved_ids` lists them (up to 200; `truncation.omitted.resolved_ids` counts the rest).
+When a baseline is selected, `baseline_state` says whether a finding is `new` or `recurring` relative to the baseline run's findings. Without a baseline it is `unknown`. A root-cause hypothesis only one of the runs has is also `unknown`, and not counted as resolved, when the other run could not have found that cause: it did not measure it, was invalid or was analyzed by another version of the engine. `baseline.resolved_count` counts baseline findings this run no longer has; at `full` detail, `baseline.resolved_ids` lists them (up to 200; `truncation.omitted.resolved_ids` counts the rest).
 
 When two sources report the same subject, for example an SLA rule and the SLA row for the same transaction and metric, they merge into one finding. The merged finding lists every source in `sources`, and keeps the rule's identity in `rule_id`.
 

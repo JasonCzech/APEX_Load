@@ -609,7 +609,7 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 			role = "consequence"
 		}
 		findings = append(findings, AgentFinding{
-			ID: agentFindingID(agentKindRCAHypothesis, title), Kind: agentKindRCAHypothesis, Severity: severity, Confidence: confidence,
+			ID: agentRCAFindingID(hypothesis.CauseKey, title), Kind: agentKindRCAHypothesis, Severity: severity, Confidence: confidence,
 			Title:    fmt.Sprintf("Likely %s #%d: %s", role, hypothesis.Rank, title) + impact,
 			Sources:  []string{"rca_" + firstNonEmpty(view.Source, "v1")},
 			Evidence: evidence,

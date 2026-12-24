@@ -248,6 +248,10 @@ type GraphInput struct {
 	// SharedDevices are the labels that several sessions reported and nothing
 	// tells apart: what is measured of one may be of several devices.
 	SharedDevices []string
+	// DeviceCohorts are the kinds of device (DeviceCohort) the labels stand for,
+	// where they are known: a cause on a device keeps its key on another of its
+	// kind.
+	DeviceCohorts map[string]string
 	Sources       []GraphSource
 	Entities      []GraphEntity
 	Relations     []GraphRelation

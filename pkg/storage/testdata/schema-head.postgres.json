@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 123,
-  "fingerprint": "d95ba2375d28a3f9029cbbbee91967ffffb882a651e8e0eb35234bb8f9a4ea94",
+  "version": 124,
+  "fingerprint": "73234eb841c5aa16e160498ce40bcb19532d11252ae18489e3d9b2b775956459",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -3063,6 +3063,49 @@
         {"name":"idx_rca_evidence_revisions_project_id","columns":["project_id"],"origin":"index","definition":"USING btree (project_id)"},
         {"name":"rca_evidence_revisions_pkey","columns":["id"],"unique":true,"origin":"primary_key","definition":"USING btree (id)"},
         {"name":"rca_evidence_revisions_test_id_revision_key","columns":["test_id","revision"],"unique":true,"origin":"unique_constraint","definition":"USING btree (test_id, revision)"}
+      ]
+    },
+    {
+      "name": "rca_hypothesis_index",
+      "primary_key": ["analysis_id","rank"],
+      "columns": [
+        {"name":"acceptance","type":"text","not_null":true,"default":"''::text"},
+        {"name":"analysis_id","type":"text","not_null":true},
+        {"name":"cause_key","type":"text","not_null":true,"default":"''::text"},
+        {"name":"cause_locus","type":"text","not_null":true,"default":"''::text"},
+        {"name":"completed_at","type":"timestamp with time zone","not_null":true},
+        {"name":"confidence","type":"text","not_null":true,"default":"''::text"},
+        {"name":"engine","type":"text","not_null":true,"default":"''::text"},
+        {"name":"hypothesis","type":"text","not_null":true,"default":"''::text"},
+        {"name":"measured","type":"text","not_null":true,"default":"''::text"},
+        {"name":"outcome","type":"text","not_null":true,"default":"''::text"},
+        {"name":"place","type":"text","not_null":true,"default":"''::text"},
+        {"name":"project_id","type":"text","not_null":true},
+        {"name":"rank","type":"bigint","not_null":true},
+        {"name":"revision","type":"bigint","not_null":true},
+        {"name":"run_started_at","type":"timestamp with time zone","not_null":true},
+        {"name":"scenario_id","type":"text"},
+        {"name":"severity","type":"text","not_null":true,"default":"''::text"},
+        {"name":"signature","type":"text","not_null":true,"default":"''::text"},
+        {"name":"test_id","type":"text","not_null":true},
+        {"name":"title","type":"text","not_null":true,"default":"''::text"},
+        {"name":"validity","type":"text","not_null":true,"default":"''::text"},
+        {"name":"workload","type":"text","not_null":true,"default":"''::text"}
+      ],
+      "foreign_keys": [
+        {"name":"apexload_fk_rca_hypothesis_index_analysis_id","columns":["analysis_id"],"parent_table":"rca_analyses","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"name":"apexload_fk_rca_hypothesis_index_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"name":"apexload_fk_rca_hypothesis_index_scenario_id","columns":["scenario_id"],"parent_table":"scenarios","parent_columns":["id"],"on_delete":"CASCADE"},
+        {"name":"apexload_fk_rca_hypothesis_index_test_id","columns":["test_id"],"parent_table":"tests","parent_columns":["id"],"on_delete":"CASCADE"}
+      ],
+      "indexes": [
+        {"name":"idx_rca_hypothesis_index_project_id_scenario_id_run_started_at","columns":["project_id","scenario_id","run_started_at"],"origin":"index","definition":"USING btree (project_id, scenario_id, run_started_at)"},
+        {"name":"idx_rca_hypothesis_index_scenario_id","columns":["scenario_id"],"origin":"index","definition":"USING btree (scenario_id)"},
+        {"name":"idx_rca_hypothesis_index_test_id","columns":["test_id"],"origin":"index","definition":"USING btree (test_id)"},
+        {"name":"rca_hypothesis_index_pkey","columns":["analysis_id","rank"],"unique":true,"origin":"primary_key","definition":"USING btree (analysis_id, rank)"}
+      ],
+      "checks": [
+        "rca_hypothesis_index_rank_nonnegative CHECK ((rank >= 0))"
       ]
     },
     {

@@ -28,7 +28,10 @@ type agentBriefInputs struct {
 	BaselineSelection string
 	// BaselineFindingIDs are the baseline run's finding ids, when known.
 	BaselineFindingIDs []string
-	BaselineSource     *AgentSourceContext
+	// BaselineRootCause is the baseline run's root cause, which says what that
+	// run could judge.
+	BaselineRootCause *ReportRootCause
+	BaselineSource    *AgentSourceContext
 	// CI is the run's evaluated CI response, when the run is a CI run.
 	CI         *ciRunResponse
 	CIMetadata *ciRunMetadata
@@ -119,7 +122,7 @@ func buildAgentBrief(in agentBriefInputs, opts agentBriefOptions) (*AgentBrief, 
 	}
 
 	findings := collectAgentFindings(agentFindingInputs{Report: report, Comparison: in.Comparison, ValidityGate: gate})
-	brief.Baseline.ResolvedIDs, brief.Baseline.ResolvedCount = assignAgentBaselineState(findings, in.BaselineFindingIDs, in.BaselineSelection != agentBaselineSelectionNone && in.BaselineFindingIDs != nil)
+	brief.Baseline.ResolvedIDs, brief.Baseline.ResolvedCount = assignAgentBaselineState(findings, in.BaselineFindingIDs, in.BaselineSelection != agentBaselineSelectionNone && in.BaselineFindingIDs != nil, agentUncomparedCauses(report.RootCauseView, in.BaselineRootCause))
 	// In the analysis's order: the findings are ranked by what they cost the run.
 	if brief.RCA != nil {
 		for _, finding := range findings {
@@ -322,8 +325,9 @@ func agentRCAOf(report *RunArchiveReport) *AgentRCA {
 
 // assignAgentBaselineState marks each finding new or recurring against the
 // baseline's finding ids, and returns the baseline ids this run no longer
-// has. Without baseline ids every finding is unknown.
-func assignAgentBaselineState(findings []AgentFinding, baselineIDs []string, known bool) ([]string, int) {
+// has. Without baseline ids every finding is unknown, and so is one that only
+// one run has where the other could not have found it (uncompared).
+func assignAgentBaselineState(findings []AgentFinding, baselineIDs []string, known bool, uncompared map[string]bool) ([]string, int) {
 	if !known {
 		for i := range findings {
 			findings[i].BaselineState = agentBaselineUnknown
@@ -337,15 +341,18 @@ func assignAgentBaselineState(findings []AgentFinding, baselineIDs []string, kno
 	current := map[string]bool{}
 	for i := range findings {
 		current[findings[i].ID] = true
-		if prior[findings[i].ID] {
+		switch {
+		case prior[findings[i].ID]:
 			findings[i].BaselineState = agentBaselineRecurring
-		} else {
+		case uncompared[findings[i].ID]:
+			findings[i].BaselineState = agentBaselineUnknown
+		default:
 			findings[i].BaselineState = agentBaselineNew
 		}
 	}
 	resolved := []string{}
 	for id := range prior {
-		if !current[id] {
+		if !current[id] && !uncompared[id] {
 			resolved = append(resolved, id)
 		}
 	}
