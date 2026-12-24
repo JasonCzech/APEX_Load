@@ -38,6 +38,12 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 		return csvWriter.Error()
 	}
 	toFloat := func(value float64) string { return strconv.FormatFloat(value, 'f', -1, 64) }
+	toResponseTime := func(of responseTimed, value float64) string {
+		if of.noResponseTime() {
+			return ""
+		}
+		return toFloat(value)
+	}
 	toInt := func(value int64) string { return strconv.FormatInt(value, 10) }
 	runID := report.Manifest.TestID
 	completed := ""
@@ -48,7 +54,7 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 	row := []string{runID, profile.ID, reportRunName(report), completed, reportEnvironment(report), data.Verdict.Status, data.Verdict.Explanation, toFloat(report.Completeness.ScorePct), report.Completeness.Status}
 	if profile.ID != "audit" {
 		header = append(header, "captured_records", "errors", "error_pct", "archive_p95_ms", "peak_successful_transaction_tps", "peak_vusers")
-		row = append(row, toInt(report.Overview.Transactions), toInt(report.Overview.Errors), toFloat(report.Overview.ErrorPct), toFloat(report.Overview.P95Ms), toFloat(report.Overview.PeakTPS), toInt(report.Overview.PeakActiveVUsers))
+		row = append(row, toInt(report.Overview.Transactions), toInt(report.Overview.Errors), toFloat(report.Overview.ErrorPct), toResponseTime(report.Overview, report.Overview.P95Ms), toFloat(report.Overview.PeakTPS), toInt(report.Overview.PeakActiveVUsers))
 	}
 	if err := writeCSV("run_summary.csv", header, [][]string{row}); err != nil {
 		_ = archive.Close()
@@ -69,7 +75,7 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 			if item.HasSLA {
 				threshold = toFloat(item.SLAMs)
 			}
-			slaRows = append(slaRows, []string{runID, item.Name, toInt(item.Volume), toFloat(item.P95Ms), threshold, toFloat(item.ErrorPct), item.Result, item.ResultKind, slaRowResultStatus(item)})
+			slaRows = append(slaRows, []string{runID, item.Name, toInt(item.Volume), toResponseTime(item, item.P95Ms), threshold, toFloat(item.ErrorPct), item.Result, item.ResultKind, slaRowResultStatus(item)})
 		}
 		if err := writeCSV("transaction_sla.csv", []string{"run_id", "transaction", "sample_count", "p95_ms", "sla_ms", "error_pct", "result", "result_kind", "result_status"}, slaRows); err != nil {
 			_ = archive.Close()

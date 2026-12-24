@@ -7,7 +7,7 @@ import { RUN_START_MS, SLA_MS } from './__fixtures__/csi2611'
 import { buttonByText, click, mount, unmountAll } from './__fixtures__/mount'
 import LatencyDistribution from './LatencyDistribution'
 import {
-  binIndexOf, columnPercentile, coverageText, heatLegend, heatLevel, heatmapColumns, HEAT_COLOURS, histogramBinStats, histogramSigmaBands, hitHistogramSeriesAt, latencyViews, logScale, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
+  binIndexOf, columnPercentile, coverageText, heatLegend, heatLevel, heatmapColumns, HEAT_COLOURS, histogramBinStats, histogramSigmaBands, hitHistogramSeriesAt, latencyNotTimedText, latencyTimedCount, latencyViews, logScale, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
 } from './latencyDistributionModel'
 
 async function pointer(target: Element, type: string, clientX: number, clientY = 50) {
@@ -61,6 +61,15 @@ describe('latencyDistributionModel', () => {
     expect(coverageText({ count: 19_523, expected_count: 19_523, coverage_pct: 100 })).toBeNull()
     expect(coverageText({ count: 10 })).toBeNull()
     expect(coverageText({ count: 9_996, expected_count: 10_000 })).toMatch(/^Covers >99%/)
+  })
+
+  it('counts the timed samples and tells how many were not timed', () => {
+    expect(latencyNotTimedText({ count: 1000 })).toBeNull()
+    expect(latencyTimedCount({ count: 1000, not_timed: 400 })).toBe(600)
+    expect(latencyNotTimedText({ count: 1000, not_timed: 400 })).toMatch(/^400 of 1,000 samples not timed/)
+    expect(latencyNotTimedText({ count: 7, not_timed: 7 })).toMatch(/^Not timed: none of the 7 samples/)
+    const series = resolveHistogramSeries({ edges_ms: [1, 10], counts: [6], series: [{ name: 'Mixed', count: 10, not_timed: 4, counts: [6] }, { name: 'Never', count: 5, not_timed: 5, counts: [0] }] })
+    expect(series.map(item => [item.name, item.count])).toEqual([['Mixed', 6]])
   })
 
   it('finds the bin holding a value, the last bin holding its upper edge', () => {
@@ -143,6 +152,21 @@ describe('latencyDistributionModel', () => {
 })
 
 describe('LatencyDistribution', () => {
+  it('leaves samples that were not timed out of its count, and says so', async () => {
+    mocks.get.mockResolvedValue(distribution({ count: 1400, not_timed: 400 }))
+    const container = await mount(<LatencyDistribution testId="run-1" population="transaction" slaMs={SLA_MS} />)
+    await settle()
+    expect(container.textContent).toContain('1,000 samples')
+    expect(container.textContent).toContain('400 of 1,400 samples not timed')
+  })
+
+  it('shows no distribution where no sample was timed', async () => {
+    mocks.get.mockResolvedValue(distribution({ count: 7, not_timed: 7, histogram: null, percentile_curve: null, heatmap: null }))
+    const container = await mount(<LatencyDistribution testId="run-2" population="transaction" slaMs={SLA_MS} />)
+    await settle()
+    expect(container.querySelector('.rr-chart-empty')?.textContent).toMatch(/^Not timed: none of the 7 samples/)
+  })
+
   it('marks P50, P95, P99 and the limit in their bins', async () => {
     mocks.get.mockResolvedValue(distribution())
     const container = await mount(<LatencyDistribution testId="run-1" population="transaction" name="CSI_Inquiry" slaMs={SLA_MS} />)

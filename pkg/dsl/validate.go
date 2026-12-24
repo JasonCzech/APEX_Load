@@ -132,6 +132,7 @@ func validateScriptIssues(script *Script, allowPreservedJavaVMCredentials bool) 
 	}
 	issues = append(issues, validateDataSourceIssues(script)...)
 	issues = append(issues, fileDataSourceIssues...)
+	issues = append(issues, appiumAppFileReferenceIssues(script)...)
 	issues = append(issues, validateFileReferenceIssues(script)...)
 	issues = append(issues, validateBrowserConfigIssues(script)...)
 	issues = append(issues, validateBrowserSessionIssues(script)...)

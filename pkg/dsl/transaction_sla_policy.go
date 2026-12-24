@@ -21,6 +21,12 @@ const (
 	TransactionSLASourceBuiltin          = "builtin"
 )
 
+// FeatureDeviceTransitionSLAV1 is the generator feature of the Appium
+// built-in transition SLA: a generator that has it derives the built-in from
+// a shipped script with no default threshold and judges single device
+// transitions against it live, as the archive does.
+const FeatureDeviceTransitionSLAV1 = "device_transition_sla_v1"
+
 const maxMetricLabelBytesSLA = 512
 
 // ResolvedTransactionSLAEntry is the frozen, complete SLA policy for a single
@@ -43,6 +49,11 @@ type ResolvedTransactionSLAPolicy struct {
 	DefaultThresholdSource      string                                 `json:"default_threshold_source,omitempty"`
 	DefaultRequiredMetPctSource string                                 `json:"default_required_met_pct_source,omitempty"`
 	Transactions                map[string]ResolvedTransactionSLAEntry `json:"transactions,omitempty"`
+	// TransitionsOnly marks the Appium built-in (DefaultThresholdSource
+	// builtin): its default target, and every entry whose target came from
+	// it, judges only rows carrying the engine-owned device_transition
+	// dimension. Entries with an authored target judge any row.
+	TransitionsOnly bool `json:"transitions_only,omitempty"`
 }
 
 // TransactionSLALayer describes one override row's contribution to
@@ -247,11 +258,137 @@ func ResolveTransactionSLAPolicy(
 	return policy
 }
 
+// BuiltinDeviceTransitionThresholdMs is the Appium built-in response-time
+// target: with no default threshold authored at any layer, every device
+// transition of an Appium script is judged against it.
+const BuiltinDeviceTransitionThresholdMs = 2000.0
+
+// ResolveScriptTransactionSLAPolicy is the one place a script's effective
+// response-time SLA policy is decided. It folds the layers as
+// ResolveTransactionSLAPolicy does (authored is the script's own section;
+// the controller passes the scenario root row, the group row and the legacy
+// blankets, a live judge passes its shipped copy alone). When no layer
+// supplies a default threshold and the script's protocol is appium, the
+// policy gets the built-in: default target BuiltinDeviceTransitionThresholdMs
+// with source builtin, marked TransitionsOnly, and every authored entry
+// without a target of its own (a pass share alone, a re-enable) inherits it.
+// Entries with an authored target and disabled entries are kept as authored.
+// Any other script's policy is ResolveTransactionSLAPolicy's, unchanged.
+func ResolveScriptTransactionSLAPolicy(
+	script *Script,
+	authored *TransactionSLAConfig,
+	root TransactionSLALayer,
+	group TransactionSLALayer,
+	legacyScenarioBlanketMs *float64,
+	legacyGroupBlanketMs *float64,
+) ResolvedTransactionSLAPolicy {
+	return ApplyDeviceTransitionSLABuiltin(script, ResolveTransactionSLAPolicy(authored, root, group, legacyScenarioBlanketMs, legacyGroupBlanketMs))
+}
+
+// ApplyDeviceTransitionSLABuiltin adds the Appium built-in to an already
+// resolved policy: for an Appium script whose policy has no positive default
+// threshold it sets the 2 s transitions-only default and gives every
+// non-disabled entry with no threshold of its own the built-in target. Any
+// other policy is returned unchanged. ResolveScriptTransactionSLAPolicy is
+// ResolveTransactionSLAPolicy followed by this, so a stored policy resolved
+// before the built-in existed gets the same result by this alone.
+func ApplyDeviceTransitionSLABuiltin(script *Script, policy ResolvedTransactionSLAPolicy) ResolvedTransactionSLAPolicy {
+	if policy.TransitionsOnly || !scriptGetsDeviceTransitionBuiltin(script) || (policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0) {
+		return policy
+	}
+	if policy.Transactions != nil {
+		transactions := make(map[string]ResolvedTransactionSLAEntry, len(policy.Transactions))
+		for name, entry := range policy.Transactions {
+			transactions[name] = entry
+		}
+		policy.Transactions = transactions
+	}
+	policy.DefaultThresholdMs = floatPtr(BuiltinDeviceTransitionThresholdMs)
+	policy.DefaultThresholdSource = TransactionSLASourceBuiltin
+	policy.TransitionsOnly = true
+	for name, entry := range policy.Transactions {
+		if entry.Disabled || (entry.ThresholdMs != nil && *entry.ThresholdMs > 0) {
+			continue
+		}
+		entry.ThresholdMs = floatPtr(BuiltinDeviceTransitionThresholdMs)
+		entry.ThresholdSource = TransactionSLASourceBuiltin
+		if entry.RequiredMetPct == nil || *entry.RequiredMetPct <= 0 {
+			entry.RequiredMetPct = floatPtr(policy.DefaultRequiredMetPct)
+			entry.RequiredMetPctSource = policy.DefaultRequiredMetPctSource
+		}
+		policy.Transactions[name] = entry
+	}
+	return policy
+}
+
+// scriptGetsDeviceTransitionBuiltin reports whether script's protocol has a
+// built-in response-time target (Appium device transitions).
+func scriptGetsDeviceTransitionBuiltin(script *Script) bool {
+	return script != nil && strings.EqualFold(strings.TrimSpace(script.Protocol), "appium")
+}
+
+// ScriptGetsDeviceTransitionSLABuiltin reports whether a shipped (already
+// folded) script's config leaves room for the Appium built-in: an Appium
+// script with no positive default threshold. It reads the script alone, so a
+// group also sent a legacy scalar threshold (judged as that scalar, see
+// NewTransactionSLAJudgeForScript) must be excluded by the caller.
+func ScriptGetsDeviceTransitionSLABuiltin(script *Script) bool {
+	return script != nil && transactionSLABuiltinApplies(script, script.Config.TransactionSLA)
+}
+
+// ScriptCanEmitDeviceTransitionTransaction reports whether a script can
+// emit a transaction the Appium built-in judges: one other than the
+// iteration (a per-action or explicit transaction; the iteration row never
+// carries the transition dimension). It reads the structure only, so it
+// errs toward true: a script with any such transaction may still have no
+// settled step in it.
+func ScriptCanEmitDeviceTransitionTransaction(script *Script) bool {
+	for _, entry := range CollectScriptTransactionNames(script) {
+		if entry.Emits && entry.Kind != "auto_iteration" {
+			return true
+		}
+	}
+	return false
+}
+
+// ScriptHasTransactionSLATarget reports whether a script, as written, has a
+// response-time SLA target: one it authors, or the Appium built-in.
+func ScriptHasTransactionSLATarget(script *Script) bool {
+	if script == nil {
+		return false
+	}
+	return ResolveScriptTransactionSLAPolicy(script, script.Config.TransactionSLA, TransactionSLALayer{}, TransactionSLALayer{}, nil, nil).HasJudgedTarget()
+}
+
+// RequiresFeatureDeviceTransitionSLAV1 reports whether the resolved policy is
+// the Appium built-in, which a generator judges live only with
+// FeatureDeviceTransitionSLAV1 (an older one would judge nothing, and the
+// controller's fallback, judging without row dimensions, ignores every row).
+func (p ResolvedTransactionSLAPolicy) RequiresFeatureDeviceTransitionSLAV1() bool {
+	return p.TransitionsOnly
+}
+
+// transactionSLABuiltinApplies reports whether a shipped (already folded)
+// config on script gets the built-in: the same rule
+// ResolveScriptTransactionSLAPolicy applies to the layers it folds.
+func transactionSLABuiltinApplies(script *Script, cfg *TransactionSLAConfig) bool {
+	if !scriptGetsDeviceTransitionBuiltin(script) {
+		return false
+	}
+	return cfg == nil || cfg.DefaultThresholdMs == nil || *cfg.DefaultThresholdMs <= 0
+}
+
 // ToScriptConfig converts the resolved policy into a canonical, self-contained
 // TransactionSLAConfig for the compiled script shipped to generators.
 // Returns nil when nothing is configured at all.
+//
+// The Appium built-in is not written into the shipped copy: a copy with no
+// default threshold on an Appium script gets it again from
+// NewTransactionSLAJudgeForScript, so the built-in default and the entries
+// that inherit it go out without a target (an entry keeps its pass share),
+// and the copy carries no field an author could also write.
 func (p ResolvedTransactionSLAPolicy) ToScriptConfig() *TransactionSLAConfig {
-	hasDefaultTarget := p.DefaultThresholdMs != nil && *p.DefaultThresholdMs > 0
+	hasDefaultTarget := !p.TransitionsOnly && p.DefaultThresholdMs != nil && *p.DefaultThresholdMs > 0
 	hasCustomDefaultPct := p.DefaultRequiredMetPct > 0 && p.DefaultRequiredMetPct != DefaultTransactionSLARequiredMetPct
 
 	var outTx map[string]TransactionSLATarget
@@ -275,6 +412,11 @@ func (p ResolvedTransactionSLAPolicy) ToScriptConfig() *TransactionSLAConfig {
 			pct = *entry.RequiredMetPct
 		} else if p.DefaultRequiredMetPct > 0 {
 			pct = p.DefaultRequiredMetPct
+		}
+		if p.TransitionsOnly && entry.ThresholdSource == TransactionSLASourceBuiltin {
+			// Inherits the built-in target, which the generator derives again.
+			outTx[name] = TransactionSLATarget{RequiredMetPct: floatPtr(pct)}
+			continue
 		}
 		outTx[name] = TransactionSLATarget{
 			ThresholdMs:    floatPtr(*entry.ThresholdMs),
@@ -333,6 +475,24 @@ func (p ResolvedTransactionSLAPolicy) HasJudgedTarget() bool {
 	return false
 }
 
+// HasCriterionBeforeJudging reports whether the policy is an acceptance
+// criterion before any row was judged: HasJudgedTarget, except that the
+// Appium built-in counts only through an entry with an authored target of
+// its own. A run the built-in judged nothing for (a script with no per-step
+// transitions) was given no criterion; one it judged has result rows, which
+// count on their own.
+func (p ResolvedTransactionSLAPolicy) HasCriterionBeforeJudging() bool {
+	if !p.TransitionsOnly {
+		return p.HasJudgedTarget()
+	}
+	for _, entry := range p.Transactions {
+		if !entry.Disabled && entry.ThresholdMs != nil && *entry.ThresholdMs > 0 && entry.ThresholdSource != TransactionSLASourceBuiltin {
+			return true
+		}
+	}
+	return false
+}
+
 // TransactionSLAConfigHasJudgedTarget reports whether cfg contains at least one
 // active judged response-time SLA target.
 func TransactionSLAConfigHasJudgedTarget(cfg *TransactionSLAConfig) bool {
@@ -363,14 +523,18 @@ func TransactionSLAConfigHasExtendedRules(cfg *TransactionSLAConfig) bool {
 }
 
 // ConfiguredTransactionTargets returns sorted active targets from a resolved
-// policy (excluding entries with disabled=true or nil target).
+// policy (excluding entries with disabled=true or nil target), the ones
+// reported "not observed" when no sample of them arrives. Entries whose
+// target is the Appium built-in's (a pass share or re-enable alone) are left
+// out like the built-in default: the built-in judges transitions only, and
+// a step that never was one is no gap.
 func (p ResolvedTransactionSLAPolicy) ConfiguredTransactionTargets() []ResolvedTransactionSLAEntry {
 	if len(p.Transactions) == 0 {
 		return nil
 	}
 	out := make([]ResolvedTransactionSLAEntry, 0, len(p.Transactions))
 	for _, entry := range p.Transactions {
-		if entry.Disabled || entry.ThresholdMs == nil || *entry.ThresholdMs <= 0 {
+		if entry.Disabled || entry.ThresholdMs == nil || *entry.ThresholdMs <= 0 || entry.ThresholdSource == TransactionSLASourceBuiltin {
 			continue
 		}
 		out = append(out, entry)
@@ -426,12 +590,31 @@ func (p ResolvedTransactionSLAPolicy) Lookup(rawName string) (thresholdMs float6
 type TransactionSLAJudgement uint8
 
 const (
-	TransactionSLAIgnored       TransactionSLAJudgement = iota // Not a business transaction, empty, or cold browser iteration
+	TransactionSLAIgnored       TransactionSLAJudgement = iota // Not a business transaction, empty, cold browser iteration, or not a single device transition under the Appium built-in
 	TransactionSLANotJudged                                    // Disabled or no resolved threshold
 	TransactionSLAExcludedError                                // Failed transaction excluded from pass/miss denominator
 	TransactionSLAMet                                          // Success and durationMs <= thresholdMs
 	TransactionSLAMissed                                       // Success and durationMs > thresholdMs
+	TransactionSLANotTimed                                     // Success with a target, holding a device step that was not timed: neither met nor missed
 )
+
+// TransactionSLANotTimedReason says why a target judged no sample although
+// its transaction ran: every success held a device step that was not timed
+// (protocol.DeviceRowNotTimed).
+const TransactionSLANotTimedReason = "its screen was already there before the command or came at an unknown time"
+
+// TransactionSLANotTimedCount is how many of a response-time SLA row's
+// samples were not timed. A sample is an eligible success, an excluded error
+// or not timed, so the count is what the first two leave of the total.
+func TransactionSLANotTimedCount(total, eligible, excluded int64) int64 {
+	return max(total-eligible-excluded, 0)
+}
+
+// TransactionSLAOnlyNotTimed reports a response-time SLA row whose target
+// judged nothing because no success was timed.
+func TransactionSLAOnlyNotTimed(total, eligible, excluded int64) bool {
+	return eligible == 0 && TransactionSLANotTimedCount(total, eligible, excluded) > 0
+}
 
 // TransactionSLADecision carries both the sample judgement and the canonical
 // rule parameters (display name, target ms, required met pct) for that transaction.
@@ -447,6 +630,9 @@ type compiledTransactionSLARule struct {
 	thresholdMs    float64
 	requiredMetPct float64
 	disabled       bool
+	// transitionsOnly: the rule's target is the Appium built-in, so it
+	// judges only device transitions.
+	transitionsOnly bool
 }
 
 // TransactionSLAJudge is the single canonical response-time SLA evaluator shared
@@ -455,16 +641,56 @@ type TransactionSLAJudge struct {
 	hasDefault        bool
 	defaultThreshold  float64
 	defaultRequiredPc float64
-	rules             map[string]compiledTransactionSLARule
-	orderedRules      []compiledTransactionSLARule
+	// defaultTransitionsOnly: the default target is the Appium built-in.
+	defaultTransitionsOnly bool
+	rules                  map[string]compiledTransactionSLARule
+	orderedRules           []compiledTransactionSLARule
 }
 
 // NewTransactionSLAJudgeFromScriptConfig constructs a judge from a compiled
 // script's config.transaction_sla, falling back to scalarThresholdMs when the
-// section is absent (older controller or legacy configuration).
+// section is absent (older controller or legacy configuration). It never adds
+// the Appium built-in; NewTransactionSLAJudgeForScript does.
 func NewTransactionSLAJudgeFromScriptConfig(cfg *TransactionSLAConfig, scalarThresholdMs float64) *TransactionSLAJudge {
+	return newTransactionSLAJudge(cfg, scalarThresholdMs, false)
+}
+
+// NewTransactionSLAJudgeForScript constructs the judge a script's run is
+// judged by live: from its shipped config.transaction_sla as
+// NewTransactionSLAJudgeFromScriptConfig does, plus the Appium device
+// transition built-in when the script gets it (see
+// ResolveScriptTransactionSLAPolicy). Every live judge uses it, so the
+// engine, the generator and the archive (NewTransactionSLAJudgeFromResolved)
+// judge the same rows the same way.
+func NewTransactionSLAJudgeForScript(script *Script, scalarThresholdMs float64) *TransactionSLAJudge {
+	return NewTransactionSLAJudgeForAssignedScript(script, scalarThresholdMs, true)
+}
+
+// NewTransactionSLAJudgeForAssignedScript is NewTransactionSLAJudgeForScript
+// for a script a controller assigned: deviceTransitionBuiltin says whether
+// the controller's stored policy has the Appium built-in (its assignment
+// asks for it). Without it the judge is built from the shipped config alone,
+// as an older controller, which stores and archives no built-in, judges it.
+func NewTransactionSLAJudgeForAssignedScript(script *Script, scalarThresholdMs float64, deviceTransitionBuiltin bool) *TransactionSLAJudge {
+	var cfg *TransactionSLAConfig
+	if script != nil {
+		cfg = script.Config.TransactionSLA
+	}
+	legacyScalar := cfg == nil && scalarThresholdMs > 0
+	if !deviceTransitionBuiltin || legacyScalar || !transactionSLABuiltinApplies(script, cfg) {
+		return newTransactionSLAJudge(cfg, scalarThresholdMs, false)
+	}
+	return newTransactionSLAJudge(cfg, 0, true)
+}
+
+func newTransactionSLAJudge(cfg *TransactionSLAConfig, scalarThresholdMs float64, deviceTransitionBuiltin bool) *TransactionSLAJudge {
 	j := &TransactionSLAJudge{
 		defaultRequiredPc: DefaultTransactionSLARequiredMetPct,
+	}
+	if deviceTransitionBuiltin {
+		j.hasDefault = true
+		j.defaultThreshold = BuiltinDeviceTransitionThresholdMs
+		j.defaultTransitionsOnly = true
 	}
 	if cfg != nil {
 		if cfg.DefaultRequiredMetPct != nil && *cfg.DefaultRequiredMetPct > 0 {
@@ -473,6 +699,7 @@ func NewTransactionSLAJudgeFromScriptConfig(cfg *TransactionSLAConfig, scalarThr
 		if cfg.DefaultThresholdMs != nil && *cfg.DefaultThresholdMs > 0 {
 			j.hasDefault = true
 			j.defaultThreshold = *cfg.DefaultThresholdMs
+			j.defaultTransitionsOnly = false
 		}
 		if len(cfg.Transactions) > 0 {
 			j.rules = make(map[string]compiledTransactionSLARule, len(cfg.Transactions))
@@ -495,6 +722,7 @@ func NewTransactionSLAJudgeFromScriptConfig(cfg *TransactionSLAConfig, scalarThr
 						rule.thresholdMs = *target.ThresholdMs
 					case j.hasDefault:
 						rule.thresholdMs = j.defaultThreshold
+						rule.transitionsOnly = j.defaultTransitionsOnly
 					}
 					if target.RequiredMetPct != nil && *target.RequiredMetPct > 0 {
 						rule.requiredMetPct = *target.RequiredMetPct
@@ -521,6 +749,10 @@ func NewTransactionSLAJudgeFromScriptConfig(cfg *TransactionSLAConfig, scalarThr
 // frozen ResolvedTransactionSLAPolicy (used by controller archive passes and verdicts).
 func NewTransactionSLAJudgeFromResolved(policy ResolvedTransactionSLAPolicy, fallbackScalarMs float64) *TransactionSLAJudge {
 	cfg := policy.ToScriptConfig()
+	if policy.TransitionsOnly {
+		// The same construction the generator makes from the shipped copy.
+		return newTransactionSLAJudge(cfg, 0, true)
+	}
 	if cfg == nil && fallbackScalarMs > 0 {
 		return NewTransactionSLAJudgeFromScriptConfig(nil, fallbackScalarMs)
 	}
@@ -533,6 +765,44 @@ func (j *TransactionSLAJudge) HasDefault() bool {
 	return j != nil && j.hasDefault && j.defaultThreshold > 0
 }
 
+// DefaultTransitionsOnly reports whether the judge's default target is the
+// Appium built-in, which judges only device transitions. A group judged only
+// by it adds no "not observed" default row: a script with no per-step
+// transactions has nothing for it to judge, and that is not a gap.
+func (j *TransactionSLAJudge) DefaultTransitionsOnly() bool {
+	return j.HasDefault() && j.defaultTransitionsOnly
+}
+
+// HasTargetForSample reports HasTargetFor(rawName) for one observation: a
+// target that judges only device transitions has none for a row without the
+// device_transition dimension, and no target judges the time of a row holding
+// a device step that was not timed.
+func (j *TransactionSLAJudge) HasTargetForSample(rawName string, propertyDimensions map[string]string) bool {
+	if !j.HasTargetFor(rawName) || protocol.DeviceRowNotTimed(propertyDimensions) {
+		return false
+	}
+	if propertyDimensions[protocol.DeviceTransitionDimension] == protocol.DeviceTransitionSingle {
+		return true
+	}
+	if rule, ok := j.rules[strings.ToLower(NormalizeTransactionSLAMetricName(rawName))]; ok {
+		return !rule.transitionsOnly
+	}
+	return !j.defaultTransitionsOnly
+}
+
+// TargetForIsTransitionsOnly reports whether rawName's target is the Appium
+// built-in's, which judges only some of its rows: a series of that name may
+// have none judged.
+func (j *TransactionSLAJudge) TargetForIsTransitionsOnly(rawName string) bool {
+	if !j.HasTargetFor(rawName) {
+		return false
+	}
+	if rule, ok := j.rules[strings.ToLower(NormalizeTransactionSLAMetricName(rawName))]; ok {
+		return rule.transitionsOnly
+	}
+	return j.defaultTransitionsOnly
+}
+
 // HasActiveTarget reports whether any transaction in this judge's group can be
 // judged against a positive response-time target.
 func (j *TransactionSLAJudge) HasActiveTarget() bool {
@@ -540,6 +810,27 @@ func (j *TransactionSLAJudge) HasActiveTarget() bool {
 		return false
 	}
 	return j.HasDefault() || len(j.orderedRules) > 0
+}
+
+// HasCriterionBeforeJudging reports whether the judge has an active target
+// other than the Appium built-in's (an authored default or transaction
+// target), as ResolvedTransactionSLAPolicy.HasCriterionBeforeJudging does for
+// its policy. A judge with only the built-in gives the run an SLA only once
+// it has judged a device transition: until then live fleet SLA counts stay
+// unset, as the archive reports a run whose built-in judged nothing.
+func (j *TransactionSLAJudge) HasCriterionBeforeJudging() bool {
+	if j == nil {
+		return false
+	}
+	if j.HasDefault() && !j.defaultTransitionsOnly {
+		return true
+	}
+	for _, rule := range j.orderedRules {
+		if !rule.transitionsOnly {
+			return true
+		}
+	}
+	return false
 }
 
 // HasTargetFor reports whether rawName maps to an active SLA target under this
@@ -567,13 +858,19 @@ func (j *TransactionSLAJudge) DefaultTarget() (thresholdMs, requiredMetPct float
 	return j.defaultThreshold, j.defaultRequiredPc, true
 }
 
-// ConfiguredTransactions returns every active per-transaction rule in canonical order.
+// ConfiguredTransactions returns every active per-transaction rule in
+// canonical order, the ones reported "not observed" when no sample arrives.
+// Rules that inherit the Appium built-in's target are left out, as its
+// default is (see ResolvedTransactionSLAPolicy.ConfiguredTransactionTargets).
 func (j *TransactionSLAJudge) ConfiguredTransactions() []ResolvedTransactionSLAEntry {
 	if j == nil || len(j.orderedRules) == 0 {
 		return nil
 	}
 	out := make([]ResolvedTransactionSLAEntry, 0, len(j.orderedRules))
 	for _, r := range j.orderedRules {
+		if r.transitionsOnly {
+			continue
+		}
 		thr := r.thresholdMs
 		pct := r.requiredMetPct
 		out = append(out, ResolvedTransactionSLAEntry{
@@ -627,6 +924,7 @@ func (j *TransactionSLAJudge) JudgeSample(
 	}
 	rule, hasRule := j.rules[strings.ToLower(normalized)]
 	var thresholdMs, requiredMetPct float64
+	var transitionsOnly bool
 	if hasRule {
 		if canonical := NormalizeTransactionSLAMetricName(rule.displayName); canonical != "" {
 			normalized = canonical
@@ -636,11 +934,19 @@ func (j *TransactionSLAJudge) JudgeSample(
 		}
 		thresholdMs = rule.thresholdMs
 		requiredMetPct = rule.requiredMetPct
+		transitionsOnly = rule.transitionsOnly
 	} else if j.hasDefault && j.defaultThreshold > 0 {
 		thresholdMs = j.defaultThreshold
 		requiredMetPct = j.defaultRequiredPc
+		transitionsOnly = j.defaultTransitionsOnly
 	} else {
 		return TransactionSLADecision{Judgement: TransactionSLANotJudged, Transaction: normalized}
+	}
+	if transitionsOnly && propertyDimensions[protocol.DeviceTransitionDimension] != protocol.DeviceTransitionSingle {
+		// The Appium built-in judges single device transitions only: never
+		// an iteration row, a step that did not settle on a screen, or a
+		// transaction spanning several screens (device_transition=multiple).
+		return TransactionSLADecision{Judgement: TransactionSLAIgnored}
 	}
 	if requiredMetPct <= 0 {
 		requiredMetPct = DefaultTransactionSLARequiredMetPct
@@ -648,6 +954,17 @@ func (j *TransactionSLAJudge) JudgeSample(
 	if !success {
 		return TransactionSLADecision{
 			Judgement:      TransactionSLAExcludedError,
+			Transaction:    normalized,
+			ThresholdMs:    thresholdMs,
+			RequiredMetPct: requiredMetPct,
+		}
+	}
+	if protocol.DeviceRowNotTimed(propertyDimensions) {
+		// The step's screen was there before its command, so the row's time
+		// is not the screen's: an authored target counts it and judges
+		// nothing by it. A failed one is the error it is, above.
+		return TransactionSLADecision{
+			Judgement:      TransactionSLANotTimed,
 			Transaction:    normalized,
 			ThresholdMs:    thresholdMs,
 			RequiredMetPct: requiredMetPct,

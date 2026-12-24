@@ -591,3 +591,35 @@ func TestCallProtocolTeardownSaturationHonorsDeadlineWithoutSpawningAdapter(t *t
 		t.Fatal("first teardown did not release its slot")
 	}
 }
+
+// collectingProtocol is a device cloud's protocol: what it collects is
+// ready only after the teardown.
+type collectingProtocol struct {
+	t         *testing.T
+	tornDown  bool
+	collected int
+}
+
+func (p *collectingProtocol) Teardown(context.Context) error {
+	p.tornDown = true
+	return errors.New("the hub is gone")
+}
+
+func (p *collectingProtocol) CollectDeviceVideos(ctx context.Context) {
+	p.collected++
+	if _, bounded := ctx.Deadline(); bounded || !p.tornDown || len(protocolTeardownSlots) != 0 {
+		p.t.Errorf("collected under the teardown: deadline %v, torn down %v, %d slots held", bounded, p.tornDown, len(protocolTeardownSlots))
+	}
+	panic("a collector that panics fails nothing")
+}
+
+func (*collectingProtocol) DeviceVideosWanted() (context.Context, bool) { return nil, true }
+
+func (*collectingProtocol) AdoptDeviceVideos(protocol.DeviceVideoCollector) {}
+
+func TestDeviceVideosAreCollectedAfterTheTeardown(t *testing.T) {
+	p := &collectingProtocol{t: t}
+	if err := runProtocolTeardown(p); err == nil || p.collected != 1 {
+		t.Fatalf("teardown error %v, collected %d times", err, p.collected)
+	}
+}

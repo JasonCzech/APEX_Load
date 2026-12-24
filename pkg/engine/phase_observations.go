@@ -39,6 +39,12 @@ type PhaseObservations struct {
 	NoTTFB            int64   `json:"no_ttfb,omitempty"`
 	NoTTFBSetupMs     float64 `json:"no_ttfb_setup_ms,omitempty"`
 	NoTTFBRemainderMs float64 `json:"no_ttfb_remainder_ms,omitempty"`
+	// NotTimed and NotTimedErrors repeat the counts of rows without a
+	// response time (ActionMetrics.NotTimed), which are in none of the counts
+	// above. Interval history stores these observations as they are, so a
+	// restored point still knows how many of its rows were timed.
+	NotTimed       int64 `json:"not_timed,omitempty"`
+	NotTimedErrors int64 `json:"not_timed_errors,omitempty"`
 }
 
 // Observe counts the phases one sample spent time in, and keeps the setup and
@@ -81,6 +87,8 @@ func (p *PhaseObservations) Add(other PhaseObservations) {
 	p.NoTTFB += other.NoTTFB
 	p.NoTTFBSetupMs += other.NoTTFBSetupMs
 	p.NoTTFBRemainderMs += other.NoTTFBRemainderMs
+	p.NotTimed += other.NotTimed
+	p.NotTimedErrors += other.NotTimedErrors
 }
 
 // ResponseSplit is where the average sample's time after connection setup

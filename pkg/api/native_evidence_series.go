@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -321,7 +322,9 @@ func buildNativeLiveEvidence(ctx context.Context, start time.Time, history []*Li
 					if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
 						return out, errors.New("invalid retained interval value")
 					}
-					p.Value = &value
+					if !nativeResponseTimeMetric(q.Metric) || !noResponseTime(m.Count, nativeNotTimed(m)) {
+						p.Value = &value
+					}
 					p.Count = m.Count
 					p.failures = m.Errors
 				}
@@ -357,12 +360,13 @@ func buildNativeGroupedArchive(ctx context.Context, record *storage.RunArchiveRe
 	}
 	out = nativeEvidenceEnvelope(*manifest.Provenance.StartedAt, q)
 	type bucket struct {
-		values []float64
+		values []float64 // of the timed observations
+		count  int
 		errors int
 	}
 	groups := map[string][]bucket{}
 	selected := 0
-	missing := false
+	missing, notTimed := false, false
 	n := (q.EndSeconds - q.StartSeconds + q.BucketSeconds - 1) / q.BucketSeconds
 	err = forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
 		if tx.Timestamp.Before(out.From) || !tx.Timestamp.Before(out.To) {
@@ -431,7 +435,12 @@ func buildNativeGroupedArchive(ctx context.Context, record *storage.RunArchiveRe
 		}
 		i := int(tx.Timestamp.Sub(out.From)/time.Second) / q.BucketSeconds
 		buckets := groups[name]
-		buckets[i].values = append(buckets[i].values, tx.DurationMs)
+		buckets[i].count++
+		if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+			notTimed = true
+		} else {
+			buckets[i].values = append(buckets[i].values, tx.DurationMs)
+		}
 		if !tx.Success {
 			buckets[i].errors++
 		}
@@ -453,18 +462,18 @@ func buildNativeGroupedArchive(ctx context.Context, record *storage.RunArchiveRe
 			if to.After(out.To) {
 				to = out.To
 			}
-			p := NativeEvidencePoint{From: from, To: to, OffsetSeconds: from.Sub(out.Start).Seconds(), Count: int64(len(b.values)), failures: int64(b.errors),
+			p := NativeEvidencePoint{From: from, To: to, OffsetSeconds: from.Sub(out.Start).Seconds(), Count: int64(b.count), failures: int64(b.errors),
 				complete: !missing && !archiveCollectionIncomplete(manifest) && !to.After(archiveExecutionCompletedAt(manifest))}
-			if len(b.values) > 0 {
+			if len(b.values) > 0 || b.count > 0 && !nativeResponseTimeMetric(q.Metric) {
 				sort.Float64s(b.values)
 				value := 0.0
 				switch q.Metric {
 				case "observation_rate", "error_observation_rate", "success_observation_rate":
-					value = *storage.NativeObservationRate(q.Metric, int64(len(b.values)), int64(b.errors), to.Sub(from).Seconds())
+					value = *storage.NativeObservationRate(q.Metric, int64(b.count), int64(b.errors), to.Sub(from).Seconds())
 				case "observation_count":
-					value = float64(len(b.values))
+					value = float64(b.count)
 				case "error_rate":
-					value = 100 * float64(b.errors) / float64(len(b.values))
+					value = 100 * float64(b.errors) / float64(b.count)
 				default:
 					switch q.Aggregation {
 					case "avg":
@@ -488,6 +497,9 @@ func buildNativeGroupedArchive(ctx context.Context, record *storage.RunArchiveRe
 	}
 	if missing {
 		out.Warnings = append(out.Warnings, "Legacy or missing dimension evidence was excluded; coverage is incomplete.")
+	}
+	if notTimed && nativeResponseTimeMetric(q.Metric) {
+		out.Warnings = append(out.Warnings, nativeNotTimedWarning)
 	}
 	if manifest.SourceCoverage != nil {
 		out.Warnings = append(out.Warnings, "Review archive source coverage before interpreting groups.")

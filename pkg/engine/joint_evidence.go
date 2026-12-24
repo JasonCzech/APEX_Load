@@ -189,9 +189,11 @@ type jointAccumulator struct {
 	digests   map[string]*durationDistribution
 	durations map[string]time.Duration
 	omitted   map[string]bool
-	otherSum  time.Duration
-	otherTD   *durationDistribution
 }
+
+// jointOtherKey keys the other bucket's durations; a tuple's key is JSON, so
+// none can equal it.
+const jointOtherKey = "\x00other"
 
 func newJointAccumulator(p *JointProjection) *jointAccumulator {
 	if p == nil {
@@ -220,8 +222,11 @@ func (a *jointAccumulator) add(p *JointProjection, r *protocol.Result, groupProt
 			metrics = &ActionMetrics{Name: key}
 			snapshot.Tuples[key] = metrics
 		}
-		mergeJointSample(metrics, r)
-		recordDurationSample(a.digests, a.durations, key, r.Duration)
+		countActionResult(metrics, r)
+		recordDurationSample(a.digests, a.durations, key, r)
+		// Only what joint evidence publishes is kept: counts and response
+		// times. Diagnostics, transport timings, bytes, duration bounds and
+		// correlation samples belong to the marginal action metrics.
 		return
 	}
 	snapshot.Incomplete = true
@@ -234,24 +239,9 @@ func (a *jointAccumulator) add(p *JointProjection, r *protocol.Result, groupProt
 	snapshot.OmittedTuples = int64(len(a.omitted))
 	if snapshot.Other == nil {
 		snapshot.Other = &ActionMetrics{Name: "other"}
-		a.otherTD = newDurationDistribution()
 	}
-	mergeJointSample(snapshot.Other, r)
-	a.otherSum += r.Duration
-	a.otherTD.Add(float64(r.Duration))
-}
-
-// mergeJointSample counts one sample into a joint tuple (or the other
-// bucket): only what joint evidence publishes, its count and errors, with
-// the duration distribution (and the average's total) recorded beside it.
-// Diagnostics, transport timings, bytes, duration bounds and correlation
-// samples belong to the marginal action metrics, so a tuple holds no state
-// the publication would not carry.
-func mergeJointSample(metrics *ActionMetrics, r *protocol.Result) {
-	metrics.Count++
-	if !r.Success {
-		metrics.Errors++
-	}
+	countActionResult(snapshot.Other, r)
+	recordDurationSample(a.digests, a.durations, jointOtherKey, r)
 }
 
 func (a *jointAccumulator) finish() *JointMetricsSnapshot {
@@ -262,7 +252,7 @@ func (a *jointAccumulator) finish() *JointMetricsSnapshot {
 		finalizeActionMetrics(metrics, a.durations[key], a.digests[key])
 	}
 	if a.snapshot.Other != nil {
-		finalizeActionMetrics(a.snapshot.Other, a.otherSum, a.otherTD)
+		finalizeActionMetrics(a.snapshot.Other, a.durations[jointOtherKey], a.digests[jointOtherKey])
 	}
 	return a.snapshot
 }

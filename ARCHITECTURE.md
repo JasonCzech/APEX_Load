@@ -166,7 +166,7 @@ Protocols implement the compiled-in `pkg/protocol.Protocol` interface, register 
 - Azure Event Hubs (`eventhubs`): producer-first with observer consumption; real AMQP adapter opt-in via `-tags eventhubs_real`
 - database (`database`) and network (`network`: DNS, TCP, UDP, FTP, SMTP, POP3, IMAP, LDAP) protocol import/runtime paths
 - browser (`browser`) replay and browser canary diagnostics (see [docs/BROWSER_EVIDENCE_ARCHITECTURE.md](docs/BROWSER_EVIDENCE_ARCHITECTURE.md))
-- Appium (`appium`): a device observer that drives one real device or simulator through an Appium server (a device cloud's hub, or Appium on a Mac) while HTTP groups supply the load
+- Appium (`appium`): a device observer that drives one real device or simulator per VUser through an Appium server (a device cloud's hub, or Appium on a Mac) while HTTP groups supply the load
 
 Bruno Runner is retired under `_retired/bruno-runner` and excluded from builds; native Bruno HTTP collection import remains built into `pkg/convert` and `apexctl import bruno`. `sap_gui` actions are authorable/importable via the DSL catalog for migration inspection but have no registered runtime protocol.
 

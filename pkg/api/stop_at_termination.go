@@ -320,6 +320,26 @@ func recomputeManagedTestDurationForStopAtLocked(test *ManagedTest, actualStart 
 	return snap, nil
 }
 
+// settleStopAtDuration shortens a run with a stop_at to the time left, and
+// saves it. It comes after whatever can hold the run up before its load
+// clock is set, such as an app upload.
+func (tr *TestRunner) settleStopAtDuration(test *ManagedTest, before string) error {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if test.StopAt == nil || test.StopAt.IsZero() {
+		return nil
+	}
+	snap, err := recomputeManagedTestDurationForStopAtLocked(test, atMicrosecond(time.Now().UTC()))
+	if err != nil || !snap.applied || test.Duration == snap.duration {
+		return err
+	}
+	if err := tr.saveManagedTestRecord(test); err != nil {
+		restoreManagedTestDurationSnapshotLocked(test, snap)
+		return fmt.Errorf("persist stop_at duration before %s: %w", before, err)
+	}
+	return nil
+}
+
 func restoreManagedTestDurationSnapshotLocked(test *ManagedTest, snap stopAtDurationSnapshot) {
 	if test == nil || !snap.applied {
 		return
@@ -397,7 +417,7 @@ func (tr *TestRunner) shouldTriggerStopAtAtLoadCutoff(test *ManagedTest) bool {
 		return false
 	}
 	status := strings.ToUpper(strings.TrimSpace(test.Status))
-	if status == "STOPPING" {
+	if status == "STOPPING" || testLoadEndedLocked(test) {
 		return false
 	}
 	if dsl.CanonicalTerminationMode(test.TerminationMode) == dsl.TerminationIterations {
@@ -565,7 +585,7 @@ func (tr *TestRunner) shouldTriggerStopAtBackstop(test *ManagedTest) bool {
 		return false
 	}
 	status := strings.ToUpper(strings.TrimSpace(test.Status))
-	if status == "STOPPING" {
+	if status == "STOPPING" || testLoadEndedLocked(test) {
 		return false
 	}
 	if test.multiEngine != nil {

@@ -77,14 +77,14 @@ func reportDocumentChartSpecs(report *RunArchiveReport) []reportDocumentChartSpe
 		specs = append(specs, base("throughput", "Throughput (TPS)", "TPS", throughput...))
 		completeP95 := true
 		for _, point := range points {
-			if !point.HasP95() {
+			if _, recorded := point.chartP95(); !recorded {
 				completeP95 = false
 				break
 			}
 		}
 		bands := reportBreachBands(report)
 		if completeP95 {
-			responseTime := base("response-time", "Response time (P95, ms)", "ms", reportChartSeries{Label: "p95 latency", Color: reportChartAccent, Values: series(func(p RunArchiveSummaryPoint) float64 { return p.P95Ms })})
+			responseTime := base("response-time", "Response time (P95, ms)", "ms", reportChartSeries{Label: "p95 latency", Color: reportChartAccent, Values: series(func(p RunArchiveSummaryPoint) float64 { value, _ := p.chartP95(); return value })})
 			responseTime.Bands = bands
 			specs = append(specs, responseTime)
 		}
@@ -133,7 +133,7 @@ func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunAr
 // reportChartSectionOrder is the order the sections' charts join a
 // document's chart set: goal attainment, the performance graphs, the time
 // anatomy, then the dashboard-only cards' server renderings.
-var reportChartSectionOrder = append([]string{reportSectionGoalAttainment, "graphs", "time_anatomy"}, reportSeriesSectionIDs...)
+var reportChartSectionOrder = append(append([]string{reportSectionGoalAttainment, "graphs", "time_anatomy"}, reportSeriesSectionIDs...), reportSectionDeviceExperience)
 
 // reportSectionChartSpecs are the charts one section draws: the graphs over
 // the placing card's window, the time anatomy's stacked bars, or a
@@ -145,6 +145,11 @@ func reportSectionChartSpecs(id string, report *RunArchiveReport, plan *reportDe
 		return reportDocumentChartSpecs(plan.reportForGraphs(report))
 	case "time_anatomy":
 		return reportTimeAnatomyChartSpecs(report)
+	case reportSectionDeviceExperience:
+		if report == nil {
+			return nil
+		}
+		return deviceExperienceChartSpecs(report.DeviceExperience, reportTimeLocation(report))
 	}
 	return reportSeriesSectionChartSpecs(id, report, plan)
 }
@@ -307,10 +312,40 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 			}
 			chartLine(img, x1, y1, x2, y2, paint)
 		}
+		// A point alone between gaps (no value on either side) has no
+		// segment: it is a dot, as the SVG draws it.
+		for index, value := range series.Values {
+			if !reportChartFinite(value) || (index > 0 && reportChartFinite(series.Values[index-1])) || (index+1 < len(series.Values) && reportChartFinite(series.Values[index+1])) {
+				continue
+			}
+			x := left + int(float64(index)*float64(right-left)/float64(len(series.Values)-1))
+			y := bottom - int(value/maxValue*float64(bottom-top))
+			chartFillRect(img, x-3*scale, y-3*scale, x+3*scale, y+3*scale, paint)
+		}
 	}
 	if legend := reportChartLegendSeries(spec.Series, spec.Ranges); len(legend) >= 2 {
-		drawReportChartLegend(img, legend, legendLeft, right, regular)
+		entries, baseline := reportChartLineLegend(legend, legendLeft, left, right, regular)
+		drawReportChartLegend(img, legend, entries, baseline, regular)
 	}
+}
+
+// reportChartLineLegend places a line chart's legend: beside the title
+// (baseline 40) when every label fits there whole, else on a row of its own
+// under the title (baseline 80), across the plot's width, so a long title
+// does not cut the labels a series' scale depends on.
+func reportChartLineLegend(series []reportChartSeries, legendLeft, left, right int, regular font.Face) ([]reportChartLegendEntry, int) {
+	entries := reportChartLegendLayoutWithin(series, legendLeft, right, regular)
+	whole := true
+	for index, entry := range entries {
+		if entry.Hidden || entry.SwatchX < 0 || index >= len(series) || entry.Label != strings.TrimSpace(series[index].Label) {
+			whole = false
+			break
+		}
+	}
+	if whole {
+		return entries, 40
+	}
+	return reportChartLegendLayoutWithin(series, left, right, regular), 80
 }
 
 // drawReportChartRange shades a range column by column: each pixel column
@@ -348,19 +383,19 @@ func drawReportChartRange(img *image.RGBA, r reportChartRange, points, left, rig
 	}
 }
 
-// drawReportChartLegend draws one legend row between left and right, laid
-// out by each label's measured width (a swatch, a gap, the label, a gap
-// before the next), so labels never overlap each other or the chart title
-// whatever their length or number.
-func drawReportChartLegend(img *image.RGBA, series []reportChartSeries, left, right int, regular font.Face) {
-	for index, entry := range reportChartLegendLayoutWithin(series, left, right, regular) {
+// drawReportChartLegend draws one legend row at the baseline, as
+// reportChartLegendLayoutWithin laid it out by each label's measured width
+// (a swatch, a gap, the label, a gap before the next), so labels never
+// overlap each other or the chart title whatever their length or number.
+func drawReportChartLegend(img *image.RGBA, series []reportChartSeries, entries []reportChartLegendEntry, baseline int, regular font.Face) {
+	for index, entry := range entries {
 		if entry.Hidden {
 			continue
 		}
 		if entry.SwatchX >= 0 && index < len(series) {
-			chartFillRect(img, entry.SwatchX, 30, entry.SwatchX+14, 36, reportChartPaint(series[index].Color))
+			chartFillRect(img, entry.SwatchX, baseline-10, entry.SwatchX+14, baseline-4, reportChartPaint(series[index].Color))
 		}
-		chartText(img, regular, entry.LabelX, 40, chartMuted, entry.Label, false)
+		chartText(img, regular, entry.LabelX, baseline, chartMuted, entry.Label, false)
 	}
 }
 

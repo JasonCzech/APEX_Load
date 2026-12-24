@@ -54,6 +54,14 @@ it('uses the named population rather than combined archive totals', () => {
  act(()=>root.unmount())
 })
 
+it('says so when no attempt of the named transactions was timed', () => {
+  const host = document.createElement('div'); const root = createRoot(host)
+  const report = { overview: {}, metric_populations: { transaction: { transactions: 5, not_timed: 5, percentile_quality: 'unavailable', avg_response_ms: Number.NaN, error_pct: 0 } }, summary_timeline: [] } as unknown as RunArchiveReport
+  act(() => root.render(<TestExecutionHeroMetrics archiveReport={report} summary={null} />))
+  expect(host.textContent).toContain('Not timedNamed transaction latency')
+  act(() => root.unmount())
+})
+
 it('leads a live run that sends requests with its requests, and keeps a goal run in TPS', () => {
   const host = document.createElement('div'); const root = createRoot(host)
   // A script without transactions: requests flow while no transaction passes.

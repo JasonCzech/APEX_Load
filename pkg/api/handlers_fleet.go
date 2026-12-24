@@ -849,13 +849,14 @@ func buildFleetCapacity(inventory SystemInventoryResponse, settings SystemSettin
 }
 
 type zoneMetricAccumulator struct {
-	weight   int
-	errorPct float64
-	p95Ms    float64
-	p99Ms    float64
-	active   int
-	queued   int
-	rejected int
+	weight      int
+	timedWeight int // of the runs whose window has a response time
+	errorPct    float64
+	p95Ms       float64
+	p99Ms       float64
+	active      int
+	queued      int
+	rejected    int
 }
 
 func buildFleetLoadZones(inventory SystemInventoryResponse, tests []*ManagedTest, protocolName string) []FleetLoadZone {
@@ -921,8 +922,11 @@ func buildFleetLoadZones(inventory SystemInventoryResponse, tests []*ManagedTest
 				if test.LiveMetrics != nil {
 					acc.weight += vusers
 					acc.errorPct += test.LiveMetrics.ErrorPct * float64(vusers)
-					acc.p95Ms += test.LiveMetrics.P95Ms * float64(vusers)
-					acc.p99Ms += test.LiveMetrics.P99Ms * float64(vusers)
+					if !test.LiveMetrics.noResponseTime() {
+						acc.timedWeight += vusers
+						acc.p95Ms += test.LiveMetrics.P95Ms * float64(vusers)
+						acc.p99Ms += test.LiveMetrics.P99Ms * float64(vusers)
+					}
 				}
 			case "QUEUED", "PENDING", "RESERVED":
 				acc.queued += vusers
@@ -950,8 +954,10 @@ func buildFleetLoadZones(inventory SystemInventoryResponse, tests []*ManagedTest
 			zone.RejectedVUsers = acc.rejected
 			if acc.weight > 0 {
 				zone.ErrorPct = acc.errorPct / float64(acc.weight)
-				zone.P95Ms = acc.p95Ms / float64(acc.weight)
-				zone.P99Ms = acc.p99Ms / float64(acc.weight)
+			}
+			if acc.timedWeight > 0 {
+				zone.P95Ms = acc.p95Ms / float64(acc.timedWeight)
+				zone.P99Ms = acc.p99Ms / float64(acc.timedWeight)
 			}
 		}
 		out = append(out, *zone)

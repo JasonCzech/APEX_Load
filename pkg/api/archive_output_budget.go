@@ -185,6 +185,18 @@ func (b *archiveOutputBudget) admitOptional(n int64) bool {
 	return true
 }
 
+// releaseOptional gives back an optional admission that was never written
+// (a sidecar whose write failed, or room reserved ahead and not used).
+func (b *archiveOutputBudget) releaseOptional(n int64) {
+	if b == nil || n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.optional += n
+	b.remaining += n
+}
+
 func (b *archiveOutputBudget) close() {
 	if b == nil {
 		return

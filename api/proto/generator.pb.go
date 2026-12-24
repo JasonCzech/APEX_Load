@@ -372,8 +372,12 @@ type PreparationCheckRequest struct {
 	RenewStaging        bool                   `protobuf:"varint,5,opt,name=renew_staging,json=renewStaging,proto3" json:"renew_staging,omitempty"`
 	// Exact immutable claims for every resource-backed prepared group.
 	ExpectedRuntimeResources map[string]*RuntimeResourceClaim `protobuf:"bytes,6,rep,name=expected_runtime_resources,json=expectedRuntimeResources,proto3" json:"expected_runtime_resources,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// check_device_hubs also asks the Appium server of every prepared device
+	// list group whether it answers; no session is opened. Send only to
+	// device_matrix_v1 peers.
+	CheckDeviceHubs bool `protobuf:"varint,7,opt,name=check_device_hubs,json=checkDeviceHubs,proto3" json:"check_device_hubs,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *PreparationCheckRequest) Reset() {
@@ -446,6 +450,13 @@ func (x *PreparationCheckRequest) GetExpectedRuntimeResources() map[string]*Runt
 		return x.ExpectedRuntimeResources
 	}
 	return nil
+}
+
+func (x *PreparationCheckRequest) GetCheckDeviceHubs() bool {
+	if x != nil {
+		return x.CheckDeviceHubs
+	}
+	return false
 }
 
 type CapacityVector struct {
@@ -1093,8 +1104,19 @@ type WorkAssignment struct {
 	// throughput_cap_v1 peers with throughput_cap_enabled; zero or omission
 	// assumes one transaction per iteration.
 	ThroughputCapInitialCost float64 `protobuf:"fixed64,55,opt,name=throughput_cap_initial_cost,json=throughputCapInitialCost,proto3" json:"throughput_cap_initial_cost,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// The controller's stored response-time SLA policy for the group has the
+	// Appium device-transition built-in (2 s per transition). A generator
+	// derives the built-in only when this is set; an older controller never
+	// sets it and archives no built-in, so its runs are not judged by it live.
+	DeviceTransitionSlaBuiltin bool `protobuf:"varint,56,opt,name=device_transition_sla_builtin,json=deviceTransitionSlaBuiltin,proto3" json:"device_transition_sla_builtin,omitempty"`
+	// The parameter_offset at which the group's first shard starts, for a group
+	// with a device list (config.appium.devices) only: a VUser takes the list's
+	// entry at parameter_offset - device_base_offset + its local index. Unset
+	// for any other group, which is not zero. Send only to device_matrix_v1
+	// peers.
+	DeviceBaseOffset *uint32 `protobuf:"varint,57,opt,name=device_base_offset,json=deviceBaseOffset,proto3,oneof" json:"device_base_offset,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *WorkAssignment) Reset() {
@@ -1508,6 +1530,20 @@ func (x *WorkAssignment) GetBrowserDocumentProofVersion() uint32 {
 func (x *WorkAssignment) GetThroughputCapInitialCost() float64 {
 	if x != nil {
 		return x.ThroughputCapInitialCost
+	}
+	return 0
+}
+
+func (x *WorkAssignment) GetDeviceTransitionSlaBuiltin() bool {
+	if x != nil {
+		return x.DeviceTransitionSlaBuiltin
+	}
+	return false
+}
+
+func (x *WorkAssignment) GetDeviceBaseOffset() uint32 {
+	if x != nil && x.DeviceBaseOffset != nil {
+		return *x.DeviceBaseOffset
 	}
 	return 0
 }
@@ -4200,8 +4236,14 @@ type MetricsBatch struct {
 	SlaEligible                 *int64 `protobuf:"varint,47,opt,name=sla_eligible,json=slaEligible,proto3,oneof" json:"sla_eligible,omitempty"`
 	SlaMissed                   *int64 `protobuf:"varint,48,opt,name=sla_missed,json=slaMissed,proto3,oneof" json:"sla_missed,omitempty"`
 	TransactionSlaCountsVersion uint32 `protobuf:"varint,49,opt,name=transaction_sla_counts_version,json=transactionSlaCountsVersion,proto3" json:"transaction_sla_counts_version,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// The window's device observer samples per device label
+	// (protocol.DeviceSummary JSON) and its version
+	// (protocol.DeviceSummaryVersion). Older generators send neither; an
+	// older controller ignores both. A summary of another version is unknown.
+	DeviceSummaryJson    string `protobuf:"bytes,50,opt,name=device_summary_json,json=deviceSummaryJson,proto3" json:"device_summary_json,omitempty"`
+	DeviceSummaryVersion uint32 `protobuf:"varint,51,opt,name=device_summary_version,json=deviceSummaryVersion,proto3" json:"device_summary_version,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *MetricsBatch) Reset() {
@@ -4573,6 +4615,20 @@ func (x *MetricsBatch) GetSlaMissed() int64 {
 func (x *MetricsBatch) GetTransactionSlaCountsVersion() uint32 {
 	if x != nil {
 		return x.TransactionSlaCountsVersion
+	}
+	return 0
+}
+
+func (x *MetricsBatch) GetDeviceSummaryJson() string {
+	if x != nil {
+		return x.DeviceSummaryJson
+	}
+	return ""
+}
+
+func (x *MetricsBatch) GetDeviceSummaryVersion() uint32 {
+	if x != nil {
+		return x.DeviceSummaryVersion
 	}
 	return 0
 }
@@ -5074,7 +5130,12 @@ type GroupMetric struct {
 	ThroughputCapWaiting *float64 `protobuf:"fixed64,8,opt,name=throughput_cap_waiting,json=throughputCapWaiting,proto3,oneof" json:"throughput_cap_waiting,omitempty"`
 	// completed is set when this group finished execution on this generator while
 	// other groups on the same generator remain active.
-	Completed     bool `protobuf:"varint,9,opt,name=completed,proto3" json:"completed,omitempty"`
+	Completed bool `protobuf:"varint,9,opt,name=completed,proto3" json:"completed,omitempty"`
+	// devices_opened is how many device sessions a group with a device list
+	// has opened so far in the run on this generator (a running total). Unset
+	// for any other group and from a generator that predates it, which is not
+	// zero.
+	DevicesOpened *int32 `protobuf:"varint,10,opt,name=devices_opened,json=devicesOpened,proto3,oneof" json:"devices_opened,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5170,6 +5231,13 @@ func (x *GroupMetric) GetCompleted() bool {
 		return x.Completed
 	}
 	return false
+}
+
+func (x *GroupMetric) GetDevicesOpened() int32 {
+	if x != nil && x.DevicesOpened != nil {
+		return *x.DevicesOpened
+	}
+	return 0
 }
 
 // HTTPVersionMix counts HTTP actions by negotiated version (1.1, 2, 3,
@@ -5747,8 +5815,14 @@ type MetricAggregate struct {
 	PhaseSketches *PhaseSketches `protobuf:"bytes,28,opt,name=phase_sketches,json=phaseSketches,proto3" json:"phase_sketches,omitempty"`
 	SlaEligible   *int64         `protobuf:"varint,29,opt,name=sla_eligible,json=slaEligible,proto3,oneof" json:"sla_eligible,omitempty"`
 	SlaMissed     *int64         `protobuf:"varint,30,opt,name=sla_missed,json=slaMissed,proto3,oneof" json:"sla_missed,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Samples holding a device step that was not timed, and the failed ones.
+	// They are in count and errors only: the averages, percentiles, phases and
+	// distributions above cover count - not_timed samples. A generator that
+	// predates them sends none.
+	NotTimed       int64 `protobuf:"varint,31,opt,name=not_timed,json=notTimed,proto3" json:"not_timed,omitempty"`
+	NotTimedErrors int64 `protobuf:"varint,32,opt,name=not_timed_errors,json=notTimedErrors,proto3" json:"not_timed_errors,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *MetricAggregate) Reset() {
@@ -5987,6 +6061,20 @@ func (x *MetricAggregate) GetSlaEligible() int64 {
 func (x *MetricAggregate) GetSlaMissed() int64 {
 	if x != nil && x.SlaMissed != nil {
 		return *x.SlaMissed
+	}
+	return 0
+}
+
+func (x *MetricAggregate) GetNotTimed() int64 {
+	if x != nil {
+		return x.NotTimed
+	}
+	return 0
+}
+
+func (x *MetricAggregate) GetNotTimedErrors() int64 {
+	if x != nil {
+		return x.NotTimedErrors
 	}
 	return 0
 }
@@ -8563,8 +8651,10 @@ type TransactionMetric struct {
 	Hierarchy        string                 `protobuf:"bytes,22,opt,name=hierarchy,proto3" json:"hierarchy,omitempty"`
 	Phase            string                 `protobuf:"bytes,23,opt,name=phase,proto3" json:"phase,omitempty"`
 	PageName         string                 `protobuf:"bytes,24,opt,name=page_name,json=pageName,proto3" json:"page_name,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The row holds a device step that was not timed: it has no response time.
+	NotTimed      bool `protobuf:"varint,26,opt,name=not_timed,json=notTimed,proto3" json:"not_timed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TransactionMetric) Reset() {
@@ -8770,6 +8860,13 @@ func (x *TransactionMetric) GetPageName() string {
 		return x.PageName
 	}
 	return ""
+}
+
+func (x *TransactionMetric) GetNotTimed() bool {
+	if x != nil {
+		return x.NotTimed
+	}
+	return false
 }
 
 type GeneratorStats struct {
@@ -10908,14 +11005,15 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"C\n" +
 	"\vEvidenceAck\x12\x18\n" +
 	"\adeleted\x18\x01 \x03(\tR\adeleted\x12\x1a\n" +
-	"\bretained\x18\x02 \x03(\tR\bretained\"\xd7\x04\n" +
+	"\bretained\x18\x02 \x03(\tR\bretained\"\x83\x05\n" +
 	"\x17PreparationCheckRequest\x12\x17\n" +
 	"\atest_id\x18\x01 \x01(\tR\x06testId\x121\n" +
 	"\x14execution_generation\x18\x02 \x01(\x04R\x13executionGeneration\x12a\n" +
 	"\x0fexpected_groups\x18\x03 \x03(\v28.apexload.v1.PreparationCheckRequest.ExpectedGroupsEntryR\x0eexpectedGroups\x122\n" +
 	"\x15run_supervision_token\x18\x04 \x01(\fR\x13runSupervisionToken\x12#\n" +
 	"\rrenew_staging\x18\x05 \x01(\bR\frenewStaging\x12\x80\x01\n" +
-	"\x1aexpected_runtime_resources\x18\x06 \x03(\v2B.apexload.v1.PreparationCheckRequest.ExpectedRuntimeResourcesEntryR\x18expectedRuntimeResources\x1aA\n" +
+	"\x1aexpected_runtime_resources\x18\x06 \x03(\v2B.apexload.v1.PreparationCheckRequest.ExpectedRuntimeResourcesEntryR\x18expectedRuntimeResources\x12*\n" +
+	"\x11check_device_hubs\x18\a \x01(\bR\x0fcheckDeviceHubs\x1aA\n" +
 	"\x13ExpectedGroupsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\x1an\n" +
@@ -10976,7 +11074,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x0fsource_group_id\x18\x02 \x01(\tR\rsourceGroupId\x12\x1f\n" +
 	"\vscript_hash\x18\x03 \x01(\tR\n" +
 	"scriptHash\x12\x16\n" +
-	"\x06vusers\x18\x04 \x01(\x05R\x06vusers\"\xe2\x18\n" +
+	"\x06vusers\x18\x04 \x01(\x05R\x06vusers\"\xef\x19\n" +
 	"\x0eWorkAssignment\x12\x17\n" +
 	"\atest_id\x18\x01 \x01(\tR\x06testId\x12\x1d\n" +
 	"\n" +
@@ -11039,13 +11137,16 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"$browser_interaction_evidence_version\x184 \x01(\rR!browserInteractionEvidenceVersion\x12f\n" +
 	"\x1bbrowser_authored_definition\x185 \x01(\v2&.apexload.v1.BrowserAuthoredDefinitionR\x19browserAuthoredDefinition\x12C\n" +
 	"\x1ebrowser_document_proof_version\x186 \x01(\rR\x1bbrowserDocumentProofVersion\x12=\n" +
-	"\x1bthroughput_cap_initial_cost\x187 \x01(\x01R\x18throughputCapInitialCost\x1a>\n" +
+	"\x1bthroughput_cap_initial_cost\x187 \x01(\x01R\x18throughputCapInitialCost\x12A\n" +
+	"\x1ddevice_transition_sla_builtin\x188 \x01(\bR\x1adeviceTransitionSlaBuiltin\x121\n" +
+	"\x12device_base_offset\x189 \x01(\rH\x00R\x10deviceBaseOffset\x88\x01\x01\x1a>\n" +
 	"\x10EnvironmentEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +
 	"\x11SecretBundleEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x85\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x15\n" +
+	"\x13_device_base_offset\"\x85\x01\n" +
 	"\x19BrowserAuthoredDefinition\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12#\n" +
 	"\rscript_sha256\x18\x02 \x01(\tR\fscriptSha256\x12)\n" +
@@ -11280,7 +11381,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x15run_supervision_token\x18\x04 \x01(\fR\x13runSupervisionToken\"T\n" +
 	"\aStopAck\x12\"\n" +
 	"\facknowledged\x18\x01 \x01(\bR\facknowledged\x12%\n" +
-	"\x0epending_vusers\x18\x02 \x01(\x05R\rpendingVusers\"\xb5\x18\n" +
+	"\x0epending_vusers\x18\x02 \x01(\x05R\rpendingVusers\"\x9b\x19\n" +
 	"\fMetricsBatch\x12\x17\n" +
 	"\atest_id\x18\x01 \x01(\tR\x06testId\x12!\n" +
 	"\fgenerator_id\x18\x02 \x01(\tR\vgeneratorId\x12*\n" +
@@ -11332,7 +11433,9 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\fsla_eligible\x18/ \x01(\x03H\x00R\vslaEligible\x88\x01\x01\x12\"\n" +
 	"\n" +
 	"sla_missed\x180 \x01(\x03H\x01R\tslaMissed\x88\x01\x01\x12C\n" +
-	"\x1etransaction_sla_counts_version\x181 \x01(\rR\x1btransactionSlaCountsVersionB\x0f\n" +
+	"\x1etransaction_sla_counts_version\x181 \x01(\rR\x1btransactionSlaCountsVersion\x12.\n" +
+	"\x13device_summary_json\x182 \x01(\tR\x11deviceSummaryJson\x124\n" +
+	"\x16device_summary_version\x183 \x01(\rR\x14deviceSummaryVersionB\x0f\n" +
 	"\r_sla_eligibleB\r\n" +
 	"\v_sla_missed\"\xc2\x01\n" +
 	"\x13BrowserAuthoredStep\x12\x18\n" +
@@ -11380,7 +11483,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x1ftest_dropped_subscriber_batches\x18\t \x01(\x03H\x00R\x1ctestDroppedSubscriberBatches\x88\x01\x01\x12/\n" +
 	"\x13collection_sequence\x18\n" +
 	" \x01(\x04R\x12collectionSequenceB\"\n" +
-	" _test_dropped_subscriber_batches\"\xd5\x03\n" +
+	" _test_dropped_subscriber_batches\"\x94\x04\n" +
 	"\vGroupMetric\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
 	"\ractive_vusers\x18\x02 \x01(\x05R\factiveVusers\x126\n" +
@@ -11390,9 +11493,12 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x14completed_iterations\x18\x06 \x01(\x03H\x00R\x13completedIterations\x88\x01\x01\x12M\n" +
 	"\x13transaction_metrics\x18\a \x03(\v2\x1c.apexload.v1.MetricAggregateR\x12transactionMetrics\x129\n" +
 	"\x16throughput_cap_waiting\x18\b \x01(\x01H\x01R\x14throughputCapWaiting\x88\x01\x01\x12\x1c\n" +
-	"\tcompleted\x18\t \x01(\bR\tcompletedB\x17\n" +
+	"\tcompleted\x18\t \x01(\bR\tcompleted\x12*\n" +
+	"\x0edevices_opened\x18\n" +
+	" \x01(\x05H\x02R\rdevicesOpened\x88\x01\x01B\x17\n" +
 	"\x15_completed_iterationsB\x19\n" +
-	"\x17_throughput_cap_waiting\"\xb6\x06\n" +
+	"\x17_throughput_cap_waitingB\x11\n" +
+	"\x0f_devices_opened\"\xb6\x06\n" +
 	"\x0eHTTPVersionMix\x12\x18\n" +
 	"\aactions\x18\x01 \x01(\x03R\aactions\x12I\n" +
 	"\n" +
@@ -11454,7 +11560,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\n" +
 	"zero_count\x18\a \x01(\x04R\tzeroCount\x12\x1c\n" +
 	"\tcollapsed\x18\b \x01(\bR\tcollapsed\x122\n" +
-	"\x04bins\x18\t \x03(\v2\x1e.apexload.v1.DurationSketchBinR\x04bins\"\xcc\t\n" +
+	"\x04bins\x18\t \x03(\v2\x1e.apexload.v1.DurationSketchBinR\x04bins\"\x93\n" +
+	"\n" +
 	"\x0fMetricAggregate\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\x0fdependency_type\x18\x02 \x01(\tR\x0edependencyType\x12+\n" +
@@ -11490,7 +11597,9 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x0ephase_sketches\x18\x1c \x01(\v2\x1a.apexload.v1.PhaseSketchesR\rphaseSketches\x12&\n" +
 	"\fsla_eligible\x18\x1d \x01(\x03H\x00R\vslaEligible\x88\x01\x01\x12\"\n" +
 	"\n" +
-	"sla_missed\x18\x1e \x01(\x03H\x01R\tslaMissed\x88\x01\x01B\x0f\n" +
+	"sla_missed\x18\x1e \x01(\x03H\x01R\tslaMissed\x88\x01\x01\x12\x1b\n" +
+	"\tnot_timed\x18\x1f \x01(\x03R\bnotTimed\x12(\n" +
+	"\x10not_timed_errors\x18  \x01(\x03R\x0enotTimedErrorsB\x0f\n" +
 	"\r_sla_eligibleB\r\n" +
 	"\v_sla_missed\"\xd4\x02\n" +
 	"\rPhaseSketches\x12\x18\n" +
@@ -11837,7 +11946,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\n" +
 	"_encode_msB\f\n" +
 	"\n" +
-	"_decode_ms\"\xe9\x06\n" +
+	"_decode_ms\"\x86\a\n" +
 	"\x11TransactionMetric\x12,\n" +
 	"\x12worker_duration_ms\x18\x19 \x01(\x01R\x10workerDurationMs\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12+\n" +
@@ -11868,7 +11977,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x0fnetwork_profile\x18\x15 \x01(\tR\x0enetworkProfile\x12\x1c\n" +
 	"\thierarchy\x18\x16 \x01(\tR\thierarchy\x12\x14\n" +
 	"\x05phase\x18\x17 \x01(\tR\x05phase\x12\x1b\n" +
-	"\tpage_name\x18\x18 \x01(\tR\bpageName\"\x8e\x10\n" +
+	"\tpage_name\x18\x18 \x01(\tR\bpageName\x12\x1b\n" +
+	"\tnot_timed\x18\x1a \x01(\bR\bnotTimed\"\x8e\x10\n" +
 	"\x0eGeneratorStats\x121\n" +
 	"\x14completed_iterations\x18& \x01(\x03R\x13completedIterations\x12#\n" +
 	"\ractive_vusers\x18\x01 \x01(\x05R\factiveVusers\x12\x1f\n" +
@@ -12447,6 +12557,7 @@ func file_api_proto_generator_proto_init() {
 	if File_api_proto_generator_proto != nil {
 		return
 	}
+	file_api_proto_generator_proto_msgTypes[10].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[43].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[48].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[49].OneofWrappers = []any{}

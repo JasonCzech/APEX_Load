@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -151,34 +152,24 @@ func runTest() {
 		if args.runtimeOverrides != nil {
 			client.RuntimeSettings = args.runtimeOverrides.raw
 		}
-		apiResult, runErr = client.RunPreparedTest(args.script, scriptBody, args.vusers, args.duration.String(), args.rampUp.String(), args.format, goalConfig)
+		// The controller knows the count of a run that names none: --runtime-overrides
+		// may bring a device list of its own.
+		vusers := 0
+		if args.vusersGiven {
+			vusers = args.vusers
+		}
+		apiResult, runErr = client.RunPreparedTest(args.script, scriptBody, vusers, args.duration.String(), args.rampUp.String(), args.format, goalConfig)
 		if apiResult != nil {
 			slaSummary = apiResult.SLASummary
 		}
 	} else {
-		if args.runtimeOverrides != nil && (args.runtimeOverrides.parsed.TransactionSLA != nil || len(args.runtimeOverrides.parsed.OverrideFields) > 0) {
-			filteredSLA := dsl.FilterTransactionSLAConfigByOverrideFields(args.runtimeOverrides.parsed.TransactionSLA, args.runtimeOverrides.parsed.OverrideFields)
-			if issues := dsl.ValidateTransactionSLAOverrideIssues(filteredSLA); len(issues) > 0 {
-				fmt.Fprintf(os.Stderr, "error: invalid transaction SLA overrides: %s\n", strings.Join(issues, "; "))
-				os.Exit(exitCodeUsageOrConfiguration)
-			}
-			resolvedSLA := dsl.ResolveTransactionSLAPolicy(
-				script.Config.TransactionSLA,
-				dsl.TransactionSLALayer{},
-				dsl.TransactionSLALayer{
-					Config:         args.runtimeOverrides.parsed.TransactionSLA,
-					OverrideFields: args.runtimeOverrides.parsed.OverrideFields,
-				},
-				nil,
-				nil,
-			)
-			script.Config.TransactionSLA = resolvedSLA.ToScriptConfig()
-			if issues := dsl.ValidateTransactionSLAConfigIssues(script.Config.TransactionSLA); len(issues) > 0 {
-				fmt.Fprintf(os.Stderr, "error: invalid transaction SLA overrides: %s\n", strings.Join(issues, "; "))
-				os.Exit(exitCodeUsageOrConfiguration)
-			}
+		resolvedSLA, slaErr := resolveLocalTransactionSLA(script, args.runtimeOverrides)
+		if slaErr != nil {
+			fmt.Fprintf(os.Stderr, "error: %s\n", slaErr)
+			os.Exit(exitCodeUsageOrConfiguration)
 		}
-		eng, err := newCLIRunEngine(script, args.vusers, args.duration, args.rampUp, cliRedaction)
+		vusers := scriptVUsers(script, args.vusers, args.vusersGiven)
+		eng, err := newCLIRunEngine(script, vusers, args.duration, args.rampUp, cliRedaction)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error creating engine: %s\n", scrubCLIText(err.Error(), cliRedaction))
 			os.Exit(exitCodeUsageOrConfiguration)
@@ -190,10 +181,13 @@ func runTest() {
 		if args.format != "json" {
 			fmt.Printf("Starting test: %s\n", scrubCLIText(script.Name, cliRedaction))
 			fmt.Printf("  Protocol: %s\n", script.Protocol)
-			fmt.Printf("  VUsers:   %d\n", args.vusers)
+			fmt.Printf("  VUsers:   %d\n", vusers)
 			fmt.Printf("  Duration: %s\n", args.duration)
 			if args.rampUp > 0 {
 				fmt.Printf("  Ramp-up:  %s\n", args.rampUp)
+			}
+			if line := localTransactionSLASummary(resolvedSLA); line != "" {
+				fmt.Printf("  SLA:      %s\n", line)
 			}
 			fmt.Println()
 		}
@@ -227,6 +221,9 @@ func runTest() {
 			if len(slaSummary.Details) > 0 {
 				out["sla_details"] = slaSummary.Details
 			}
+		}
+		if slaSummary != nil && len(slaSummary.Notes) > 0 {
+			out["sla_notes"] = slaSummary.Notes
 		}
 		if slaSummary != nil && len(slaSummary.TransactionRuleResults) > 0 {
 			out["transaction_rule_results"] = slaSummary.TransactionRuleResults
@@ -341,7 +338,7 @@ func runTest() {
 			fmt.Println(line)
 		}
 	}
-	if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached || slaSummary.Incomplete || len(slaSummary.TransactionResponseTimeSLAResults) > 0 || len(metricSLAResultLines(slaSummary.MetricSLAResults)) > 0) {
+	if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached || slaSummary.Incomplete || len(slaSummary.Notes) > 0 || len(slaSummary.TransactionResponseTimeSLAResults) > 0 || len(metricSLAResultLines(slaSummary.MetricSLAResults)) > 0) {
 		status := "not evaluated"
 		if slaSummary.Evaluated || slaSummaryJudgedMetricSLA(slaSummary) {
 			status = "passing"
@@ -356,8 +353,11 @@ func runTest() {
 		for _, detail := range slaSummary.Details {
 			fmt.Printf("    - %s\n", detail)
 		}
+		for _, note := range slaSummary.Notes {
+			fmt.Printf("    - %s\n", note)
+		}
 		for _, row := range slaSummary.TransactionResponseTimeSLAResults {
-			fmt.Printf("    - %s / %s: <= %.0f ms (>= %.6g%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+			fmt.Printf("    - %s / %s: <= %.0f ms (>= %.6g%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, responseTimeSLAStatus(row))
 		}
 		for _, line := range metricSLAResultLines(slaSummary.MetricSLAResults) {
 			fmt.Printf("    - %s\n", line)
@@ -416,6 +416,22 @@ func newCLIRunEngine(script *dsl.Script, vusers int, duration, rampUp time.Durat
 	})
 }
 
+// scriptVUsers is the VUser count of a run of the script: the one the user
+// gave, else one per device of its device list, else the default.
+func scriptVUsers(script *dsl.Script, vusers int, given bool) int {
+	if devices := dsl.AppiumDevices(script); !given && len(devices) > 0 {
+		return len(devices)
+	}
+	return vusers
+}
+
+// flagGiven reports whether the command line set one of the flags.
+func flagGiven(flags *flag.FlagSet, names ...string) bool {
+	given := false
+	flags.Visit(func(set *flag.Flag) { given = given || slices.Contains(names, set.Name) })
+	return given
+}
+
 type runArgs struct {
 	err                      error
 	help                     bool
@@ -427,6 +443,7 @@ type runArgs struct {
 	format                   string
 	junit                    string
 	vusers                   int
+	vusersGiven              bool
 	duration                 time.Duration
 	rampUp                   time.Duration
 	timeout                  time.Duration
@@ -531,7 +548,9 @@ func parseRunArgs(args []string) runArgs {
 		return nil
 	})
 	flags.BoolVar(&r.runtimeOverridesSource.allowUnknown, "allow-unknown-runtime-overrides", false, "send runtime override fields this apexctl does not know (for a newer controller)")
-	if err := flags.Parse(args); err != nil {
+	err := flags.Parse(args)
+	r.vusersGiven = flagGiven(flags, "vusers", "v")
+	if err != nil {
 		r.err = err
 	} else if inlineOverrideFlags > 1 || fileOverrideFlags > 1 {
 		r.err = fmt.Errorf("give --runtime-overrides or --runtime-overrides-file once")
@@ -647,7 +666,7 @@ Commands:
 
 Run Flags:
   --script, -s    Path to test script (JSON DSL)     [required]
-  --vusers, -v    Number of virtual users             [default: 10]
+  --vusers, -v    Number of virtual users             [default: 10; one per device of a script's device list]
   --duration, -d  Test duration (e.g. 5m, 1h)         [default: 1m]
   --ramp-up, -r   Ramp-up period (e.g. 30s, 2m)       [default: 0s]
 	--timeout        API run wait timeout                 [default: duration + 65m]
@@ -765,4 +784,44 @@ func writeRedactedRunJUnit(args runArgs, script *dsl.Script, rc *engine.Redactio
 		junitScript = &copied
 	}
 	return writeRunJUnit(jArgs, junitScript, result, apiResult, sla, runErr)
+}
+
+// resolveLocalTransactionSLA resolves the response-time SLA policy a local
+// run is judged by, with the controller's resolver
+// (dsl.ResolveScriptTransactionSLAPolicy: the script's section, the run's
+// transaction_sla override as the group row, and the Appium built-in when no
+// default threshold is set). A run with a transaction_sla override gets its
+// folded copy shipped into the script the engine runs, as the controller
+// does; the engine (dsl.NewTransactionSLAJudgeForScript) derives the
+// built-in from that copy again.
+func resolveLocalTransactionSLA(script *dsl.Script, overrides *cliRuntimeOverrides) (dsl.ResolvedTransactionSLAPolicy, error) {
+	if script == nil {
+		return dsl.ResolvedTransactionSLAPolicy{}, nil
+	}
+	var groupLayer dsl.TransactionSLALayer
+	hasOverride := overrides != nil && (overrides.parsed.TransactionSLA != nil || len(overrides.parsed.OverrideFields) > 0)
+	if hasOverride {
+		filteredSLA := dsl.FilterTransactionSLAConfigByOverrideFields(overrides.parsed.TransactionSLA, overrides.parsed.OverrideFields)
+		if issues := dsl.ValidateTransactionSLAOverrideIssues(filteredSLA); len(issues) > 0 {
+			return dsl.ResolvedTransactionSLAPolicy{}, fmt.Errorf("invalid transaction SLA overrides: %s", strings.Join(issues, "; "))
+		}
+		groupLayer = dsl.TransactionSLALayer{Config: overrides.parsed.TransactionSLA, OverrideFields: overrides.parsed.OverrideFields}
+	}
+	resolved := dsl.ResolveScriptTransactionSLAPolicy(script, script.Config.TransactionSLA, dsl.TransactionSLALayer{}, groupLayer, nil, nil)
+	if hasOverride {
+		script.Config.TransactionSLA = resolved.ToScriptConfig()
+		if issues := dsl.ValidateTransactionSLAConfigIssues(script.Config.TransactionSLA); len(issues) > 0 {
+			return dsl.ResolvedTransactionSLAPolicy{}, fmt.Errorf("invalid transaction SLA overrides: %s", strings.Join(issues, "; "))
+		}
+	}
+	return resolved, nil
+}
+
+// localTransactionSLASummary names the Appium built-in in a local run's
+// header, so a run judged by a target nobody wrote says so.
+func localTransactionSLASummary(policy dsl.ResolvedTransactionSLAPolicy) string {
+	if !policy.TransitionsOnly || policy.DefaultThresholdMs == nil {
+		return ""
+	}
+	return fmt.Sprintf("%.0f ms per device transition (built-in; set config.transaction_sla.default_threshold_ms to replace it)", *policy.DefaultThresholdMs)
 }

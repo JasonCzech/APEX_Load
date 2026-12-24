@@ -48,7 +48,7 @@ describe('CloudTestParityDashboard', () => {
     getParityStatus.mockReset().mockResolvedValue(response([
       capability({}),
       capability({ id: 'http2', name: 'HTTP/2', category: 'protocols', apex_status: 'supported', implementation_status: 'implemented' }),
-      capability({ id: 'native_mobile', name: 'Native mobile application automation', category: 'non_goals', apex_status: 'non_goal', implementation_status: 'non_goal' }),
+      capability({ id: 'native_mobile', name: 'Native mobile application automation', category: 'protocols', apex_status: 'partial', implementation_status: 'implemented' }),
     ]))
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -97,6 +97,26 @@ describe('CloudTestParityDashboard', () => {
     })
     expect(container.textContent).toContain('HTTP/2')
     expect(container.textContent).not.toContain('Live and archived regional analytics')
+  })
+
+  it('lists native mobile as a partial, implemented protocol', async () => {
+    await act(async () => {
+      root.render(<CloudTestParityDashboard />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const category = container.querySelector('[aria-label="CloudTest parity category"]') as HTMLSelectElement
+    expect(Array.from(category.options, option => option.textContent)).toEqual(['All categories', 'Analytics', 'Protocols'])
+    await act(async () => {
+      category.value = 'protocols'
+      category.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const rows = Array.from(container.querySelectorAll('tbody tr'))
+    expect(rows).toHaveLength(2)
+    const cells = Array.from(rows[1].querySelectorAll('td'), cell => cell.textContent)
+    expect(cells[0]).toContain('native_mobile')
+    expect(cells.slice(1, 3)).toEqual(['Partial', 'Implemented'])
   })
 
   it('surfaces endpoint failures without rendering stale rows', async () => {

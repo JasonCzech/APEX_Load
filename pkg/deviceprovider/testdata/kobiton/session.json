@@ -1,0 +1,15 @@
+{
+  "id": 44,
+  "userId": 1,
+  "deviceId": 2,
+  "state": "COMPLETE",
+  "type": "AUTO",
+  "name": "Checkout",
+  "createdAt": "2026-12-01T10:00:00.000Z",
+  "endedAt": "2026-12-01T10:05:00.000Z",
+  "executionData": {
+    "actual": {"modelName": "Galaxy S24", "deviceName": "Pat's phone", "brandName": "samsung", "platformName": "Android", "platformVersion": "14.0", "udid": "R5CX123"}
+  },
+  "video": {"path": "https://files.example/44/video.mp4?token=signed", "size": 5000, "sessionVideoCapturingDisabled": false},
+  "log": {"downloadUrl": "https://files.example/44/device.log?token=signed"}
+}

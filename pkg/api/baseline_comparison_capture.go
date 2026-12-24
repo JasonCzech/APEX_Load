@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/scriptdisclosure"
 )
 
@@ -20,6 +21,10 @@ func comparisonDigest(value any) string {
 }
 
 func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTest) {
+	written := map[string]*RuntimeSettingsOverride{}
+	for _, g := range test.Groups {
+		written[g.Name] = g.RuntimeSettings
+	}
 	groups := make([]TestGroup, 0, len(p.Groups))
 	for _, g := range p.Groups {
 		g.ScriptID = ""
@@ -28,6 +33,14 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		g.RuntimeState = ""
 		g.EndedAt = nil
 		g.EffectiveEndAt = nil
+		// Neither the app build nor how the run was given it is setup.
+		g.DeviceApp = nil
+		g.DeviceAvailability = nil
+		// Older archives name the provider only of a group with a device list.
+		if g.DeviceCount == 0 {
+			g.DeviceProvider = ""
+		}
+		g.RuntimeSettings = rowForFingerprint(written[g.Name], g.DeviceProvider)
 		groups = append(groups, g)
 	}
 	scripts := map[string]string{}
@@ -35,6 +48,7 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		if g.script != nil {
 			if projected, err := scriptdisclosure.Project(g.script); err == nil {
 				projected.ID, projected.Name, projected.ProjectID = "", "", ""
+				projected.Config.Appium.App = dsl.AppiumAppConfig{}
 				scripts[g.Name] = comparisonDigest(projected)
 			}
 		}
@@ -44,7 +58,7 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		Groups  []TestGroup
 		Runtime any
 		Scripts map[string]string
-	}{groups, p.RuntimeSettings, scripts})
+	}{groups, rowForFingerprint(test.RuntimeSettings, runDeviceProvider(groups)), scripts})
 	p.Workload = frozenWorkloadKey(p, test, scripts)
 	p.ComparisonMetrics = map[string]BaselineMetricDefinition{}
 	for _, target := range externalMetricTargetsForTest(test) {

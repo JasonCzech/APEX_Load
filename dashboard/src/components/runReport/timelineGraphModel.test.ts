@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { MetricsHistoryPoint } from '../../types'
 import { transactionChartSeriesKey } from '../transactionChartSeries'
-import { DEFAULT_TIMELINE_GRAPHS, graphHasData, graphSupportsTransactions, TIMELINE_GRAPHS, timelineGraphsDefaultIn, timelineGraphsForSection, timelineMetricKeys, type TimelinePickerSection } from './timelineGraphModel'
+import { deviceSeriesKey } from '../deviceHistorySeries'
+import { DEFAULT_TIMELINE_GRAPHS, DEVICE_AREA_TIMELINE_GRAPHS, graphHasData, graphSupportsTransactions, TIMELINE_GRAPHS, timelineGraphsDefaultIn, timelineGraphsForSection, timelineMetricKeys, type TimelinePickerSection } from './timelineGraphModel'
+import { resolveLaneSeries, seriesColor } from './timelineLaneSeries'
 
 describe('timeline picker sections', () => {
   const sections: TimelinePickerSection[] = ['performance', 'errors', 'time', 'infrastructure']
@@ -66,5 +68,55 @@ describe('timeline graph catalog', () => {
     // No other graph stacks, and the Performance defaults are unchanged.
     expect(TIMELINE_GRAPHS.filter(graph => graph.stacked).map(graph => graph.id)).toEqual(['networkPhases'])
     expect(DEFAULT_TIMELINE_GRAPHS).toEqual(['vusers', 'throughput', 'latency', 'errors'])
+  })
+})
+
+describe('timeline Error Breakdown colours', () => {
+  it('gives every error class its own colour, as the live chart does', () => {
+    const lane = TIMELINE_GRAPHS.find(graph => graph.id === 'errorTypes')
+    expect(lane).toBeDefined()
+    const colors = lane!.series.map((series, index) => series.color ?? seriesColor(index))
+    expect(colors.length).toBeGreaterThan(8)
+    expect(new Set(colors).size).toBe(colors.length)
+    const other = lane!.series.find(series => series.key === 'errOther')
+    expect(other?.color).toBe('var(--chart-8)')
+  })
+})
+
+describe('device timeline graphs', () => {
+  const keys = new Set([
+    'vusers',
+    deviceSeriesKey('cpu_pct', 'Pixel 8 · Android 15 · a1b2c3'),
+    deviceSeriesKey('cpu_pct', 'Galaxy S24 · Android 14 · d4e5f6'),
+    deviceSeriesKey('mem_pss_mb', 'Pixel 8 · Android 15 · a1b2c3'),
+  ])
+  const graph = (id: string) => TIMELINE_GRAPHS.find(item => item.id === id)!
+  const resolve = (id: string, metricKeys: Set<string>) => resolveLaneSeries({ lane: graph(id), metricKeys, filterMode: false, filterIsSubset: false, transactionScoped: false, slaTransactionNames: [] })
+
+  it('offers a Device group with UI time, CPU and memory in the Device picker', () => {
+    const device = TIMELINE_GRAPHS.filter(item => item.group === 'Device').map(item => item.id)
+    expect(device).toEqual(['deviceUiTime', 'deviceCpu', 'deviceMemory'])
+    expect(timelineGraphsForSection('device').map(item => item.id)).toEqual(expect.arrayContaining(device))
+    expect(DEVICE_AREA_TIMELINE_GRAPHS.every(id => TIMELINE_GRAPHS.some(item => item.id === id))).toBe(true)
+    // The device area draws the devices' own times under the load curves.
+    expect(DEVICE_AREA_TIMELINE_GRAPHS).toContain('deviceUiTime')
+  })
+
+  it('resolves one series per device label, in label order, on the device graphs only', () => {
+    expect(resolve('deviceCpu', keys).series.map(item => [item.key, item.name])).toEqual([
+      [deviceSeriesKey('cpu_pct', 'Galaxy S24 · Android 14 · d4e5f6'), 'Galaxy S24 · Android 14 · d4e5f6'],
+      [deviceSeriesKey('cpu_pct', 'Pixel 8 · Android 15 · a1b2c3'), 'Pixel 8 · Android 15 · a1b2c3'],
+    ])
+    expect(resolve('deviceMemory', keys).series.map(item => item.name)).toEqual(['Pixel 8 · Android 15 · a1b2c3'])
+    expect(resolve('deviceUiTime', keys).series).toEqual([])
+    expect(resolve('deviceUiTime', new Set([deviceSeriesKey('ui_ms', '__other__')])).series.map(item => item.name)).toEqual(['Other devices'])
+  })
+
+  it('has data only when a device sent the metric', () => {
+    expect(graphHasData(graph('deviceCpu'), keys)).toBe(true)
+    expect(graphHasData(graph('deviceUiTime'), keys)).toBe(false)
+    expect(graphHasData(graph('deviceCpu'), new Set(['cpuProcess']))).toBe(false)
+    // Device samples belong to no transaction, so a transaction filter keeps them.
+    expect(graphHasData(graph('deviceCpu'), keys, ['Search'])).toBe(true)
   })
 })

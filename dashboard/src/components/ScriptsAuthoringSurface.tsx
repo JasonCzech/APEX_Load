@@ -440,13 +440,14 @@ function ScriptsAuthoringContent({
   // up the script's secrets is kept: the library's secrets dialog opens when
   // the user is back in the library, as for any new script. Edits made while
   // the save was in flight open the saved script instead, as any other save
-  // does; the review still counts the draft as saved.
+  // does, and so does an editor that goes on (an app file still uploads); the
+  // review still counts the draft as saved.
   const saveArchiveDraft = (saved: StoredScript, options?: ScriptSaveOptions) => {
     const recordSave = archiveDraftSavedRef.current
     archiveDraftSavedRef.current = null
     archiveDraftQueuedRef.current = null
     recordSave?.(saved)
-    if (!recordSave || options?.laterEdits) {
+    if (!recordSave || options?.laterEdits || options?.keepAuthoringOpen) {
       onSaved(saved, options)
       return
     }

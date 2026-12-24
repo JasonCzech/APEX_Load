@@ -380,7 +380,9 @@ func insightsTimeOutsideRequests(report *RunArchiveReport, slaMs float64, hasSLA
 		if !failing && hasSLA && stats.P95Ms > slaMs {
 			limit, failing = slaMs, true
 		}
-		if !failing {
+		// The command's time is not the response time of a screen that was
+		// already there.
+		if !failing || stats.latencyNotTimed() {
 			continue
 		}
 		requestP95 := 0.0

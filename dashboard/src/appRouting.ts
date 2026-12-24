@@ -190,7 +190,7 @@ export function rootCauseRouteState(params: URLSearchParams): RootCauseRouteStat
   }
 }
 
-export const REPORT_SECTIONS = ['verdict', 'performance', 'time', 'errors', 'infrastructure', 'setup', 'browser', 'comparison'] as const
+export const REPORT_SECTIONS = ['verdict', 'performance', 'time', 'errors', 'infrastructure', 'setup', 'browser', 'device', 'comparison'] as const
 export type ReportSection = typeof REPORT_SECTIONS[number]
 // Earlier section names, read from old links and never written. An old link
 // to the evidence view opens Setup on its telemetry view.

@@ -325,6 +325,13 @@ func injectNetworkSimulation(cfg map[string]any, profile dsl.NetworkProfileWeigh
 	}
 }
 
+// ProtocolConfig is the config a script's protocol opens its sessions with,
+// {{secret.NAME}} references resolved. The controller reads it to reach a
+// device provider before a run as the run's sessions will.
+func ProtocolConfig(script *dsl.Script, resolver SecretResolver) map[string]any {
+	return buildProtoConfigWithSecretResolver(script, resolver)
+}
+
 func buildProtoConfigWithSecretResolver(script *dsl.Script, resolver SecretResolver) map[string]any {
 	cfg := map[string]any{
 		"base_url":            script.Config.BaseURL,
