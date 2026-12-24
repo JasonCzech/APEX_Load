@@ -441,7 +441,8 @@ func (s *Server) libraryScenarioBundleItem(id string) (LibraryBundleItem, error)
 		return LibraryBundleItem{}, fmt.Errorf("%w: scenario %q (%s) cannot be exported: %s; repair its runtime settings first (save the row again, or discard the stored row in the scenario editor), then export it", errLibraryExportUnusableRuntimeSettings, scenario.Name, scenario.ID, strings.Join(scenario.RuntimeSettingsIssues, "; "))
 	}
 	// Project-secret references travel (they are names, and the destination
-	// binds the same secrets); sealed values and literals stay masked.
+	// binds the same secrets), and so do device lists; sealed values and
+	// literals stay masked.
 	req := portableScenarioRequestFromStored(maskStoredScenarioPortable(scenario))
 	return LibraryBundleItem{
 		Kind:             "scenario",
@@ -1784,6 +1785,9 @@ func completeLibraryScenarioSnapshot(req CreateScenarioRequest) CreateScenarioRe
 		empty := ""
 		req.WorkloadShapeID = &empty
 	}
+	for index := range req.Groups {
+		req.Groups[index].storedVUserCount = true
+	}
 	return req
 }
 
@@ -1872,6 +1876,7 @@ func createScenarioRequestFromStored(scenario *StoredScenario) CreateScenarioReq
 			TransactionResponseTimeSLAMs: script.TransactionResponseTimeSLAMs,
 			ParameterOverrides:           dsl.CloneParameterPatches(script.ParameterOverrides),
 			unreadableRuntimeSettings:    script.unreadableRuntimeSettings,
+			storedVUserCount:             true,
 		})
 	}
 	return req

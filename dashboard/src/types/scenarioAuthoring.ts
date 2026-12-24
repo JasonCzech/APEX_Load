@@ -53,6 +53,8 @@ export interface ScenarioFormGroup {
   script_id: string
   role?: 'load' | 'observer'
   vusers: number
+  /** How many devices the group's effective device list names (resolveDeviceGroup); absent without one. */
+  deviceCount?: number
   ramp_up: string
 	ramp_down: string
 	start_offset?: string

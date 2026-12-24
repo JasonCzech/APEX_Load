@@ -1,0 +1,16 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 275895 Realtime: 275895
+
+
+Total RSS by process:
+    293,892K: system (pid 674)
+    228,348K: com.google.android.gms.persistent (pid 1230)
+    206,052K: com.google.android.gms (pid 1551)
+Total RAM: 2,531,868K (status normal)
+ Free RAM: 1,486,711K (  849,731K cached pss +   366,240K cached kernel +   270,740K free)
+DMA-BUF:         0K (        0K mapped +         0K unmapped)
+DMA-BUF Heaps:         0K
+DMA-BUF Heaps pool:         0K
+      GPU:         0K
+ Used RAM: 1,377,398K (1,023,102K used pss +   354,296K kernel)
+ Lost RAM:    80,912K

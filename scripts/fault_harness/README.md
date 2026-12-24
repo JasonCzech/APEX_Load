@@ -598,6 +598,12 @@ terminal status/end time and unchanged catalog manifest hash. PostgreSQL compari
 truncate exactly to microseconds; the default `sqlite` mode compares exact timestamps.
 The integrity report must name the expected test and include a matching `manifest.json`
 trust-anchor entry, consistent counts and a matching SHA-256 for every artifact.
+The one exception is device evidence (screen recordings and screenshots) in an
+object-store archive: those files are downloaded and hashed only when first opened,
+so until then the controller reports them `not_checked` and the verdict is
+`verified_partial`. The command accepts that verdict only when every unchecked
+artifact is such a device file; the count is recorded as `device_evidence_not_checked`.
+A filesystem archive's device files are hashed like any other file.
 HTTP 200 or a bare `verified: true` field cannot pass by themselves. The verifier
 timestamp must fall within this request window, with a five-second allowance for
 controller/client clock skew; older or future-dated reports fail as stale evidence. This is the

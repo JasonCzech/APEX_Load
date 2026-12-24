@@ -1346,6 +1346,24 @@ export function useScriptApi() {
     [],
   )
 
+  // The file goes to the device cloud only when a run or debug session of a
+  // script that names it is prepared.
+  const uploadDeviceApp = useCallback(
+    async (file: File, options: { project_id: string }): Promise<JavaClasspathAssetUploadResponse> => {
+      // An app belongs to no import, so the route's import id is a fixed word.
+      const importId = 'device-app'
+      const formData = new FormData()
+      formData.append('file', file)
+      const query = `?project_id=${encodeURIComponent(options.project_id)}`
+      const res = await apiFetch(`/scripts/import/${encodeURIComponent(importId)}/device-app/upload${query}`, { method: 'POST', body: formData })
+      if (!res.ok) {
+        throw new Error(await errorMessageFromResponse(res))
+      }
+      return res.json() as Promise<JavaClasspathAssetUploadResponse>
+    },
+    [],
+  )
+
   const compileJavaSource = useCallback(
     async (importId: string, body: JavaCompileRequest): Promise<JavaCompileResponse> => {
       const query = `?project_id=${encodeURIComponent(body.project_id)}`
@@ -2093,6 +2111,7 @@ export function useScriptApi() {
       importSample,
       uploadImportAsset,
       uploadJavaClasspathJar,
+      uploadDeviceApp,
       compileJavaSource,
       importDevWeb,
 		importK6,
@@ -2234,6 +2253,7 @@ export function useScriptApi() {
       importSample,
       uploadImportAsset,
       uploadJavaClasspathJar,
+      uploadDeviceApp,
       compileJavaSource,
       importDevWeb,
       importK6,

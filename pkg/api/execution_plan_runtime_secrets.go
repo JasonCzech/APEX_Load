@@ -15,6 +15,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/javarunner"
 	"github.com/jasonczech/apexload/pkg/scrub"
@@ -819,7 +820,8 @@ func executionPlanDryRunScript(protocol string) *dsl.Script {
 // literal value. A masked read writes the placeholder as a whole value,
 // except in URLs and headers (a URL's userinfo or query value, a Cookie
 // pair), so only those fields are checked for it inside a longer value
-// (executionPlanPlaceholderInsideValue). A redaction rule's replacement is
+// (executionPlanPlaceholderInsideValue). A run shows a listed device's udid
+// and name as [REDACTED:tag]. A redaction rule's replacement is
 // the text a run writes over a match, the placeholder included, never a
 // masked credential.
 func executionPlanRedactedPaths(raw json.RawMessage) []string {
@@ -847,6 +849,8 @@ func executionPlanRedactedPaths(raw json.RawMessage) []string {
 				return
 			}
 			if isRedactionSentinel(value) || executionPlanPlaceholderInsideValue(segments) && executionPlanValueCarriesRedaction(value) {
+				paths = append(paths, strings.Join(segments, "."))
+			} else if _, masked := deviceprovider.MaskedDeviceTag(value); masked && executionPlanDeviceText(segments) {
 				paths = append(paths, strings.Join(segments, "."))
 			}
 		}
@@ -896,7 +900,17 @@ func executionPlanValueCarriesRedaction(value string) bool {
 // validateExecutionPlanRuntimeOverrideRedactions rejects a row that sends the
 // redaction placeholder back, so it can never be stored.
 func validateExecutionPlanRuntimeOverrideRedactions(raw json.RawMessage) error {
-	paths := executionPlanRedactedPaths(raw)
+	var paths, devices []string
+	for _, path := range executionPlanRedactedPaths(raw) {
+		if executionPlanDeviceText(strings.Split(path, ".")) {
+			devices = append(devices, path)
+		} else {
+			paths = append(paths, path)
+		}
+	}
+	if len(devices) > 0 {
+		return fmt.Errorf("runtime_overrides %s came back masked from a run; enter the udid or name again", strings.Join(devices, ", "))
+	}
 	if len(paths) == 0 {
 		return nil
 	}

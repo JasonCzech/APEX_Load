@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  observerMaxVUsers,
+  observerShapeSize,
   observerWithinShape,
   leaveDeviceObserverRoleSnapshot,
   clampGroupIntoObserverRoleSnapshot,
@@ -51,15 +53,31 @@ describe('observerGroupModel', () => {
   })
 
   it('caps a shared profile at the most restrictive group role', () => {
-    expect(maxSharedVUsersForRoles(['load', 'observer'])).toBe(OBSERVER_MAX_VUSERS)
-    expect(maxSharedVUsersForRoles(['load', 'load'])).toBe(LOAD_GROUP_MAX_VUSERS)
+    expect(maxSharedVUsersForRoles([{ role: 'load', protocol: 'http' }, { role: 'observer', protocol: 'browser' }])).toBe(OBSERVER_MAX_VUSERS)
+    expect(maxSharedVUsersForRoles([{ role: 'load' }, { role: 'load' }])).toBe(LOAD_GROUP_MAX_VUSERS)
   })
 
   it('matches backend observer and load-group limits', () => {
-    expect(maxVUsersForRole('observer')).toBe(5)
-    expect(maxVUsersForRole('load')).toBe(1_000_000)
+    expect(maxVUsersForRole('observer', 'browser')).toBe(5)
+    expect(maxVUsersForRole('load', 'browser')).toBe(1_000_000)
     expect(validateGroupExecutionEnvelope({ role: 'load', protocol: 'http', vusers: 1_000_000, label: 'Load' })).toBeUndefined()
     expect(validateGroupExecutionEnvelope({ role: 'load', protocol: 'http', vusers: 1_000_001, label: 'Load' })).toContain('1,000,000')
+  })
+
+  it('caps observers by protocol: twenty devices, five of anything else', () => {
+    expect(observerMaxVUsers('appium')).toBe(20)
+    expect(observerMaxVUsers(' Appium ')).toBe(20)
+    for (const protocol of ['browser', 'http', '', undefined]) expect(observerMaxVUsers(protocol)).toBe(5)
+    expect(maxVUsersForRole('load', 'appium')).toBe(LOAD_GROUP_MAX_VUSERS)
+    expect(maxSharedVUsersForRoles([{ role: 'observer', protocol: 'appium' }, { role: 'load' }])).toBe(20)
+    expect(clampVUsersForRole(30, 'observer', 'appium')).toBe(20)
+    expect(observerShapeSize(12, 'appium')).toBe(12)
+    expect(observerShapeSize(12, 'browser')).toBe(5)
+    const observer = (protocol: string, vusers: number) => validateGroupExecutionEnvelope({ role: 'observer', protocol, vusers, label: 'Phones' })
+    expect(observer('appium', 20)).toBeUndefined()
+    expect(observer('appium', 21)).toBe('Phones: observer canaries must use between 1 and 20 VUsers.')
+    expect(observer('browser', 6)).toBe('Phones: observer canaries must use between 1 and 5 VUsers.')
+    expect(clampGroupIntoObserverRoleSnapshot({ vusers: 12 }, 'appium')).toEqual({ patch: {}, snapshot: undefined })
   })
 
   it('rejects fractional VUsers and fractional stage targets', () => {
@@ -88,22 +106,22 @@ describe('observerGroupModel', () => {
   // non-finite handling need to be pinned directly rather than inferred from the
   // validators above.
   it('clamps VUser input to the role ceiling and the requested floor', () => {
-    expect(clampVUsersForRole(LOAD_GROUP_MAX_VUSERS + 1, 'load')).toBe(LOAD_GROUP_MAX_VUSERS)
-    expect(clampVUsersForRole(LOAD_GROUP_MAX_VUSERS, 'load')).toBe(LOAD_GROUP_MAX_VUSERS)
-    expect(clampVUsersForRole(OBSERVER_MAX_VUSERS + 1, 'observer')).toBe(OBSERVER_MAX_VUSERS)
+    expect(clampVUsersForRole(LOAD_GROUP_MAX_VUSERS + 1, 'load', undefined)).toBe(LOAD_GROUP_MAX_VUSERS)
+    expect(clampVUsersForRole(LOAD_GROUP_MAX_VUSERS, 'load', undefined)).toBe(LOAD_GROUP_MAX_VUSERS)
+    expect(clampVUsersForRole(OBSERVER_MAX_VUSERS + 1, 'observer', undefined)).toBe(OBSERVER_MAX_VUSERS)
     // An unset role is a load group, not an observer canary.
-    expect(clampVUsersForRole(5_000, undefined)).toBe(5_000)
-    expect(clampVUsersForRole(-1, 'load')).toBe(0)
-    expect(clampVUsersForRole(-1, 'load', 1)).toBe(1)
-    expect(clampVUsersForRole(12.9, 'load')).toBe(12)
-    expect(clampVUsersForRole(Number.NaN, 'load')).toBe(0)
-    expect(clampVUsersForRole(Number.NaN, 'load', 1)).toBe(1)
-    expect(clampVUsersForRole(Number.POSITIVE_INFINITY, 'observer')).toBe(0)
+    expect(clampVUsersForRole(5_000, undefined, undefined)).toBe(5_000)
+    expect(clampVUsersForRole(-1, 'load', undefined)).toBe(0)
+    expect(clampVUsersForRole(-1, 'load', undefined, 1)).toBe(1)
+    expect(clampVUsersForRole(12.9, 'load', undefined)).toBe(12)
+    expect(clampVUsersForRole(Number.NaN, 'load', undefined)).toBe(0)
+    expect(clampVUsersForRole(Number.NaN, 'load', undefined, 1)).toBe(1)
+    expect(clampVUsersForRole(Number.POSITIVE_INFINITY, 'observer', undefined)).toBe(0)
   })
 
   it('snapshots and restores observer clamps unless edited while observer, and remaps index maps', () => {
     const stages = [{ target_vusers: 50 }, { target_vusers: 100 }, { target_vusers: undefined }]
-    const { patch, snapshot } = clampGroupIntoObserverRoleSnapshot({ vusers: 100, stages })
+    const { patch, snapshot } = clampGroupIntoObserverRoleSnapshot({ vusers: 100, stages }, 'browser')
     expect(patch.vusers).toBe(5)
     expect(patch.stages?.map(stage => stage.target_vusers)).toEqual([5, 5, undefined])
     expect(restoreObserverRoleSnapshot({ vusers: patch.vusers!, stages: patch.stages }, snapshot)).toEqual({

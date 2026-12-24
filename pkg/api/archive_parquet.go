@@ -158,6 +158,7 @@ type parquetIntervalSummary struct {
 	TelemetryJSON          string  `parquet:"name=telemetry_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	TelemetryStatusJSON    string  `parquet:"name=telemetry_status_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	NetworkPhasesJSON      string  `parquet:"name=network_phases_json, type=BYTE_ARRAY, convertedtype=UTF8"`
+	DeviceJSON             string  `parquet:"name=device_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 }
 
 func writeArchiveParquetFiles(rootDir string, manifest *RunArchiveManifest, budgets ...*archiveOutputBudget) error {
@@ -447,6 +448,7 @@ func toParquetSummaries(items []IntervalSummaryRecord) []parquetIntervalSummary 
 			TelemetryJSON:          mustJSON(item.Telemetry),
 			TelemetryStatusJSON:    mustJSON(item.TelemetryStatus),
 			NetworkPhasesJSON:      parquetControllerNetworkPhasesJSON(item),
+			DeviceJSON:             mustJSON(item.Device),
 		})
 	}
 	return rows

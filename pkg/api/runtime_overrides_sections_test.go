@@ -387,7 +387,7 @@ func TestRuntimeOverrideNeutralCredentialHeadersAreProtectedMaskedAndReconciledB
 		}
 	}
 
-	auditChanges := runtimeSettingsFieldChanges(nil, raw, []string{"http"})
+	auditChanges := runtimeSettingsFieldChanges(nil, raw, []string{"http"}, "", "")
 	auditPayload, err := json.Marshal(auditChanges)
 	if err != nil {
 		t.Fatalf("marshal audit changes: %v", err)

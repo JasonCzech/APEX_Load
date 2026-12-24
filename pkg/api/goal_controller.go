@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 )
 
 // Group roles. Load groups generate protocol traffic and participate in
@@ -21,6 +22,8 @@ const (
 )
 
 const (
+	// loadDefaultVUsers is the VUser count of a load group nobody gave one.
+	loadDefaultVUsers = 10
 	// observerDefaultVUsers matches the recommended diagnostic canary density
 	// per generator (see BrowserBenchmarkDensityEnvelope).
 	observerDefaultVUsers = 2
@@ -28,7 +31,20 @@ const (
 	// beyond this it is a browser load group and must carry the load role
 	// (and its benchmark-evidence obligations).
 	observerMaxVUsers = 5
+	// observerMaxDeviceVUsers caps an Appium observer group, whose VUsers
+	// each drive a device elsewhere and cost the generator little: as many
+	// as a device list may name.
+	observerMaxDeviceVUsers = deviceprovider.MaxDevices
 )
+
+// observerVUserCap is the most VUsers an observer group of the protocol may
+// have.
+func observerVUserCap(protocol string) int {
+	if isAppiumProtocol(protocol) {
+		return observerMaxDeviceVUsers
+	}
+	return observerMaxVUsers
+}
 
 // observerProtocol reports whether a script of this protocol can be an
 // observer: a real browser, or a real device driven through Appium. Either
@@ -409,6 +425,20 @@ func evaluateGoalController(now time.Time, currentTotalVUsers int, live *LiveMet
 		breaches.llmP95TTFT || breaches.llmP95TPOT || breaches.llmOutputTokensPerSec ||
 		breaches.llmGoodput || breaches.llmThrottleRate
 
+	// A window of which no attempt was timed says nothing about the response
+	// time: it starts no latency breach and ends none. It stops no run either.
+	breachedNow := status.BreachActive
+	if state != nil {
+		held := state.breachStartedAt != nil && state.latencyBreach && live.noResponseTime()
+		state.latencyBreach = breaches.latency || held
+		if held {
+			status.LatencyBreached, status.BreachActive = true, true
+			if !breachedNow {
+				state.latencyHeldAt = &now
+			}
+		}
+	}
+
 	if status.BreachActive {
 		if state != nil && state.breachStartedAt == nil {
 			started := now
@@ -418,7 +448,7 @@ func evaluateGoalController(now time.Time, currentTotalVUsers int, live *LiveMet
 			status.BreachDurationSec = int(now.Sub(*state.breachStartedAt).Seconds())
 		}
 	} else if state != nil {
-		state.breachStartedAt = nil
+		state.breachStartedAt, state.latencyHeldAt = nil, nil
 	}
 
 	if config.StopOnMaxErrors && breaches.errorCount {
@@ -431,9 +461,14 @@ func evaluateGoalController(now time.Time, currentTotalVUsers int, live *LiveMet
 		}
 	}
 
-	if config.StopOnSLABreach && status.BreachActive {
+	if config.StopOnSLABreach && breachedNow {
 		window := goalBreachWindow(config)
-		if time.Duration(status.BreachDurationSec)*time.Second >= window {
+		breachedFor := status.BreachDurationSec
+		if !breaches.latency && state != nil && state.latencyHeldAt != nil {
+			// The held time is the P95 goal's, not another goal's.
+			breachedFor = int(now.Sub(*state.latencyHeldAt).Seconds())
+		}
+		if time.Duration(breachedFor)*time.Second >= window {
 			status.StopTriggered = true
 			status.StopReason = goalStopReason(breaches)
 			return goalControllerUpdate{
@@ -865,6 +900,8 @@ func applyRuntimeGoalTargetsToLiveMetrics(test *ManagedTest, live *LiveMetrics) 
 				metrics.P90Ms = live.P90Ms
 				metrics.P95Ms = live.P95Ms
 				metrics.P99Ms = live.P99Ms
+				metrics.NotTimed, metrics.NotTimedErrors = live.NotTimed, live.NotTimedErrors
+				metrics.PercentileQuality = notTimedQuality("", live.TotalTx+live.TotalErrors, live.NotTimed)
 			}
 			live.GroupMetrics[group.Name] = metrics
 		}

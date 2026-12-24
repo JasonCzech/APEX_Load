@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 // Report verdict labels rendered in the report's headline verdict bar.
@@ -108,8 +109,24 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 		}
 		return ReportVerdict{Status: reportVerdictNotAssessed, Conditional: true, Explanation: "No acceptance criteria were configured. Performance acceptance has not been assessed."}
 	}
+	rtResults := report.TransactionResponseTimeSLAResults
+	if !scoped && len(rtResults) == 0 && report.Manifest != nil {
+		rtResults = report.Manifest.TransactionResponseTimeSLAResults
+	}
+	notTimed := reportNotTimedConcerns(rollup, rtResults)
+	if !scoped && report.Manifest != nil {
+		for _, rule := range report.Manifest.TransactionRuleResults {
+			if transactionRuleNotTimed(rule) {
+				notTimed = append(notTimed, rule.Message)
+			}
+		}
+	}
 	if !evaluated {
-		return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Acceptance criteria were configured but not evaluated."}
+		explanation := "Acceptance criteria were configured but not evaluated"
+		if len(notTimed) > 0 {
+			explanation += ": " + strings.Join(notTimed, "; ")
+		}
+		return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: explanation + "."}
 	}
 	concerns := reportConditionalConcerns(report)
 	if scoped && wholeRunOnlyCriteria {
@@ -118,7 +135,8 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 	if panelUnevaluated {
 		concerns = append(concerns, "a configured dashboard threshold was not evaluated")
 	}
-	if (latencyConfigured || errorConfigured) && rollup.NA > 0 {
+	concerns = append(concerns, notTimed...)
+	if (latencyConfigured || errorConfigured) && rollup.NA > rollup.NotTimed {
 		concerns = append(concerns, "a configured transaction criterion has no samples")
 	}
 	if !scoped && report.Manifest != nil {
@@ -133,18 +151,14 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 			}
 		}
 		for _, rule := range report.Manifest.TransactionRuleResults {
-			if rule.Status == "not_evaluated" {
+			if rule.Status == "not_evaluated" && !transactionRuleNotTimed(rule) {
 				concerns = append(concerns, "a configured transaction criterion was not evaluated")
 				break
 			}
 		}
 	}
-	rtResults := report.TransactionResponseTimeSLAResults
-	if !scoped && len(rtResults) == 0 && report.Manifest != nil {
-		rtResults = report.Manifest.TransactionResponseTimeSLAResults
-	}
 	for _, result := range rtResults {
-		if result.Status == "not_evaluated" {
+		if result.Status == "not_evaluated" && !responseTimeSLAOnlyNotTimed(result) {
 			concerns = append(concerns, "a configured transaction response-time SLA was not evaluated")
 			break
 		}
@@ -197,12 +211,16 @@ func manifestHasTransactionResponseTimeSLACriteria(manifest *RunArchiveManifest)
 		return false
 	}
 	for _, row := range manifest.TransactionResponseTimeSLAResults {
-		if row.ThresholdMs > 0 {
+		// A built-in target that judged nothing is no criterion, as the
+		// built-in default is not (HasCriterionBeforeJudging).
+		if row.ThresholdMs > 0 && (row.TotalCount > 0 || row.ThresholdSource != dsl.TransactionSLASourceBuiltin) {
 			return true
 		}
 	}
 	for _, policy := range effectiveTransactionResponseTimeSLAPolicies(manifest) {
-		if policy.HasJudgedTarget() {
+		// The Appium built-in alone is a criterion only through the rows it
+		// judged (above).
+		if policy.HasCriterionBeforeJudging() {
 			return true
 		}
 	}
@@ -312,8 +330,12 @@ func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 	}
 
 	for _, finding := range report.Completeness.Findings {
+		title := "Evidence coverage: " + completenessDimensionLabel(finding.Dimension)
+		if finding.Dimension == completenessDimensionDeviceTiming {
+			title = deviceTimingFindingTitle
+		}
 		findings = append(findings, ReportFinding{
-			Title:    "Evidence coverage: " + completenessDimensionLabel(finding.Dimension),
+			Title:    title,
 			Severity: completenessSeverityToFinding(finding.Severity),
 			Observed: finding.Message,
 		})
@@ -439,7 +461,7 @@ type SLAComplianceRow struct {
 	HasSLA     bool    `json:"has_sla"`
 	ErrorPct   float64 `json:"error_pct"`
 	Result     string  `json:"result"`
-	ResultKind string  `json:"result_kind"` // "pass" | "warn" | "fail" | "not_observed" | "no_sla"
+	ResultKind string  `json:"result_kind"` // "pass" | "warn" | "fail" | "not_timed" | "not_observed" | "no_sla"
 	// ResultStatus is the stable status key of Result in the SLA status
 	// vocabulary (reportSLAStatusVocabulary): the kind, or "fail_error_rate"
 	// when only the error-rate limit failed. Exports carry it beside Result.
@@ -450,6 +472,12 @@ type SLAComplianceRow struct {
 	// PercentileQuality is the transaction row's: "approximate" when its
 	// percentiles came from the duration sketch.
 	PercentileQuality string `json:"percentile_quality,omitempty"`
+	// NotTimed counts the transaction's samples holding a device step whose
+	// screen was already there before its command. They are in Volume and
+	// ErrorPct, and in none of the times above.
+	NotTimed int64 `json:"not_timed,omitempty"`
+	// LatencyNotTimed is true when no success was timed, so P95Ms meets or misses nothing.
+	LatencyNotTimed bool `json:"latency_not_timed,omitempty"`
 	// ResponseTimeSLA fields enrich the scorecard row with per-transaction
 	// response-time SLA compliance when configured, while keeping global p95 and
 	// error-rate Result/ResultKind evaluation unchanged.
@@ -462,13 +490,15 @@ type SLAComplianceRow struct {
 
 // RunArchiveSLARollup summarizes the per-action SLA rows for dashboard
 // scoreboards. Evaluated excludes "na" rows, which have no configured latency
-// SLA or failing error threshold to evaluate.
+// SLA or failing error threshold to evaluate. NotTimed counts the NA rows whose
+// latency SLA had no timed success to judge.
 type RunArchiveSLARollup struct {
 	Evaluated int64  `json:"evaluated"`
 	Passed    int64  `json:"passed"`
 	Warned    int64  `json:"warned"`
 	Failed    int64  `json:"failed"`
 	NA        int64  `json:"na"`
+	NotTimed  int64  `json:"not_timed,omitempty"`
 	WorstKind string `json:"worst_kind"`
 }
 
@@ -517,6 +547,9 @@ func buildSLAComplianceRows(report *RunArchiveReport) []SLAComplianceRow {
 			ErrorPct: stats.ErrorPct,
 			SLAMs:    slaMs,
 			HasSLA:   hasSLA,
+
+			NotTimed:        stats.NotTimed,
+			LatencyNotTimed: stats.latencyNotTimed(),
 		}
 		evaluation := evaluateSLARow(stats, hasSLA, slaMs, hasErrLimit, maxErrPct)
 		row.Result, row.ResultKind, row.ResultStatus, row.LimitPct = evaluation.Label, evaluation.Kind, evaluation.Status, evaluation.LimitPct
@@ -611,6 +644,9 @@ func buildSLARollup(rows map[string]SLAComplianceRow) RunArchiveSLARollup {
 				worstRank = 1
 				rollup.WorstKind = "pass"
 			}
+		case slaRowKindNotTimed:
+			rollup.NotTimed++
+			rollup.NA++
 		default:
 			rollup.NA++
 		}
@@ -668,9 +704,11 @@ const (
 	slaRowKindPass        = "pass"
 	slaRowKindWarn        = "warn"
 	slaRowKindFail        = "fail"
+	slaRowKindNotTimed    = "not_timed"
 	slaRowKindNotObserved = "not_observed"
 	slaRowKindNoSLA       = "no_sla"
 
+	slaRowLabelNotTimed    = "Not timed"
 	slaRowLabelNotObserved = "Not observed"
 	slaRowLabelNoSLA       = "No SLA"
 
@@ -698,7 +736,8 @@ func slaRowEvaluated(status string, limitPct *float64) slaRowEvaluation {
 // evaluateSLARow judges one transaction. It fails on a p95 over the SLA or an
 // error rate over the limit; at or above 90% of the SLA it passes near its
 // limit; otherwise it passes. A row with no rule is "No SLA" and a row with a
-// rule but no samples is "Not observed".
+// rule but no samples is "Not observed". A row whose latency SLA had no timed
+// success to judge is "Not timed", unless its error rate fails it.
 func evaluateSLARow(stats RunArchiveActionStats, hasSLA bool, slaMs float64, hasErrLimit bool, maxErrPct float64) slaRowEvaluation {
 	if !hasSLA && !hasErrLimit {
 		return slaRowEvaluated(slaRowKindNoSLA, nil)
@@ -713,6 +752,7 @@ func evaluateSLARow(stats RunArchiveActionStats, hasSLA bool, slaMs float64, has
 	// it, so no figure is rounded twice.
 	var limitPct *float64
 	pct := 0.0
+	hasSLA, notTimed := hasSLA && !stats.latencyNotTimed(), hasSLA && stats.latencyNotTimed()
 	if hasSLA {
 		pct = stats.P95Ms * 100 / slaMs
 		if reportReasonFinite(pct) {
@@ -724,6 +764,8 @@ func evaluateSLARow(stats RunArchiveActionStats, hasSLA bool, slaMs float64, has
 		return slaRowEvaluated(slaRowKindFail, limitPct)
 	case errorFail:
 		return slaRowEvaluated(slaRowStatusFailErrorRate, limitPct)
+	case notTimed:
+		return slaRowEvaluated(slaRowKindNotTimed, nil)
 	case hasSLA && pct >= slaRowNearLimitPct:
 		return slaRowEvaluated(slaRowKindWarn, limitPct)
 	}
@@ -746,11 +788,11 @@ func slaRowResultStatus(row SLAComplianceRow) string {
 	return row.ResultKind
 }
 
-// legacySLAResultKind folds the two "not judged" kinds back into "na" for the
+// legacySLAResultKind folds the "not judged" kinds back into "na" for the
 // published contracts (agent brief, Power BI) that predate the split.
 func legacySLAResultKind(kind string) string {
 	switch kind {
-	case slaRowKindNotObserved, slaRowKindNoSLA:
+	case slaRowKindNotTimed, slaRowKindNotObserved, slaRowKindNoSLA:
 		return "na"
 	}
 	return kind
@@ -781,6 +823,25 @@ func reportElapsedDuration(manifest *RunArchiveManifest) string {
 		return "Unknown"
 	}
 	return fmt.Sprintf("%.0f seconds", elapsed.Seconds())
+}
+
+// completenessDimensionDeviceTiming is the finding that device step times may
+// include the driver's idle wait. The times are there, so it is a warning
+// about them and not missing evidence.
+const (
+	completenessDimensionDeviceTiming = "device_timing"
+	deviceTimingFindingTitle          = "Device step times may include the driver's idle wait"
+)
+
+// completenessCoverageFindings counts the findings about missing evidence.
+func completenessCoverageFindings(score RunArchiveCompletenessScore) int64 {
+	var count int64
+	for _, finding := range score.Findings {
+		if finding.Dimension != completenessDimensionDeviceTiming {
+			count++
+		}
+	}
+	return count
 }
 
 // completenessDimensionLabel names a completeness dimension in a risk title.

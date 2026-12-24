@@ -164,6 +164,17 @@ func workAssignmentFingerprint(assignment *pb.WorkAssignment) [sha256.Size]byte 
 			fingerprintWriteUint64(h, math.Float64bits(cost))
 		}
 	}
+	// Written only when set, so an assignment without the Appium built-in
+	// keeps the fingerprint older controllers and generators compute.
+	if assignment.GetDeviceTransitionSlaBuiltin() {
+		fingerprintWriteString(h, "device_transition_sla_builtin")
+	}
+	// Written only when present, so an assignment without a device list keeps
+	// the fingerprint older controllers and generators compute.
+	if assignment.DeviceBaseOffset != nil {
+		fingerprintWriteString(h, "device_base_offset")
+		fingerprintWriteUint64(h, uint64(assignment.GetDeviceBaseOffset()))
+	}
 	fingerprintWriteBool(h, assignment.GetRequireTestExecutionLease())
 	fingerprintWriteBytes(h, assignment.GetRunSupervisionToken())
 	return fingerprintDigest(h)

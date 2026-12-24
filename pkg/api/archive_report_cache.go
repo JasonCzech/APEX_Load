@@ -357,8 +357,14 @@ func (c *archiveReadCaches) cachedRunArchiveReport(record *storage.RunArchiveRec
 // runArchiveReportComputationRevision names what buildRunArchiveReport
 // computes; it ends the report cache key, so a controller never serves a
 // report cached before a change to the computed fields. Bump it with every
-// such change (EX5: server KPIs, breach windows and SLA status keys).
-const runArchiveReportComputationRevision = "report-compute.ex6"
+// such change (EX5: server KPIs, breach windows and SLA status keys; MP4.2:
+// device_sessions_unopened; MP7.1: device_experience, and again for its
+// chart points' ui_max_ms and their millisecond stretches; MP7.2: the
+// timing rows' launch; MP1.3: device_selector and availability_notes; IOS1:
+// the timing rows' ready_before_tap and the section's timing_notes, and again
+// for response times over the timed rows only and the not_timed SLA status, and
+// again for no response time at all where no row was timed).
+const runArchiveReportComputationRevision = "report-compute.ios1r3"
 
 func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {
 	if record == nil {
@@ -433,4 +439,7 @@ func (c *archiveReadCaches) forgetRunArchiveCache(testID string) {
 	c.sanitizedPlans.deleteTest(testID)
 	c.waterfalls.deleteTest(testID)
 	c.iterationWaterfalls.deleteTest(testID)
+	c.deviceSteps.deleteTest(testID)
+	c.deviceLogCatalogs.deleteTest(testID)
+	c.deviceLogIndexes.deleteTest(testID)
 }

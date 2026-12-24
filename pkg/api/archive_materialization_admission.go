@@ -75,37 +75,62 @@ func configuredArchiveActiveReaderMaxBytes() int64 {
 // payload footprint before hashing or granting a reader lease. Producer/source
 // validation is intentionally independent of reader admission settings.
 func validateAdmittedArchiveCache(ctx context.Context, record *storage.RunArchiveRecord, root, manifestPath string, maximumBytes int64) error {
-	data, err := readLocalFileLimitedContext(ctx, manifestPath, maxArchiveManifestDownloadBytes)
+	manifest, err := statAdmittedArchiveCache(ctx, record, root, manifestPath, maximumBytes)
 	if err != nil {
 		return err
+	}
+	return validateMaterializedArchiveWithManifestContext(ctx, record, root, manifestPath, manifest)
+}
+
+// statAdmittedArchiveCache checks a cached archive's files without hashing
+// them: each eager file is a regular file of its described size, and all of
+// them fit the admitted byte limit. A cache hit validated before (its
+// manifest the same file) runs only this.
+func statAdmittedArchiveCache(ctx context.Context, record *storage.RunArchiveRecord, root, manifestPath string, maximumBytes int64) (*RunArchiveManifest, error) {
+	data, err := readLocalFileLimitedContext(ctx, manifestPath, maxArchiveManifestDownloadBytes)
+	if err != nil {
+		return nil, err
 	}
 	manifest, names, err := decodeMaterializationManifest(record, data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	total := int64(len(data))
 	if total > maximumBytes {
-		return fmt.Errorf("cached archive exceeds admitted byte limit")
+		return nil, fmt.Errorf("cached archive exceeds admitted byte limit")
 	}
+	sizes := make(map[string]int64, len(manifest.Artifacts))
+	for _, descriptor := range manifest.Artifacts {
+		if descriptor.SizeBytes > 0 || strings.TrimSpace(descriptor.SHA256) != "" {
+			sizes[descriptor.Name] = descriptor.SizeBytes
+		}
+	}
+	lazy := archiveLazyArtifactsFor(record, manifest)
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 		if name == runArchiveManifestFileName {
 			continue
 		}
+		if _, isLazy := lazy[name]; isLazy {
+			continue
+		}
 		file, err := archiveArtifactPath(root, name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		info, err := os.Lstat(filepath.Clean(file))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > maximumBytes-total {
-			return fmt.Errorf("cached artifact %s exceeds admitted byte limit or is not regular", name)
+			return nil, fmt.Errorf("cached artifact %s exceeds admitted byte limit or is not regular", name)
+		}
+		if size, described := sizes[name]; described && info.Size() != size {
+			return nil, fmt.Errorf("cached artifact %s size %d does not match expected %d", name, info.Size(), size)
 		}
 		total += info.Size()
 	}
-	return validateMaterializedArchiveWithManifestContext(ctx, record, root, manifestPath, manifest)
+	return manifest, nil
 }

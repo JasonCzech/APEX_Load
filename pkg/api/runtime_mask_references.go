@@ -34,14 +34,6 @@ func maskRuntimeSettingsPortable(o *RuntimeSettingsOverride) *RuntimeSettingsOve
 	return keepRuntimeSecretReferences(maskRuntimeSettings(o), o, isExecutionPlanSchemedSecretReference)
 }
 
-func maskStoredScenarioPortable(scenario *StoredScenario) *StoredScenario {
-	return maskStoredScenarioWith(scenario, maskRuntimeSettingsPortable)
-}
-
-func maskStoredScenarioKeepingReferences(scenario *StoredScenario) *StoredScenario {
-	return maskStoredScenarioWith(scenario, maskRuntimeSettingsKeepingReferences)
-}
-
 // keepRuntimeSecretReferences copies into masked (a masked clone of original)
 // every string leaf of original that keep accepts and the mask changed. The
 // mask only replaces values, so the two trees have the same shape.

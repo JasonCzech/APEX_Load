@@ -4241,6 +4241,16 @@
   min-width: 90px;
 }
 
+.vuser-control-fixed,
+.vuser-pause-note {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.vuser-control-fixed {
+  flex: 1;
+}
+
 .vuser-action-field {
   display: inline-flex;
   align-items: center;

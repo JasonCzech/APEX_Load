@@ -95,8 +95,23 @@ export interface GoalConfig {
     closed_vuser?: ClosedVUserConfig
     goal_driven?: GoalDrivenConfig
     open_rate_stages?: unknown
-    capacity_sweep?: unknown
+    capacity_sweep?: CapacitySweepConfig
   }
+}
+
+/** A capacity sweep's load levels, set through the API only; the dashboard keeps the ones it is given. */
+export interface CapacitySweepConfig {
+  mode?: string
+  /** The group it sweeps; without one, every group that has no stages. */
+  group?: string
+  levels: number[]
+  warmup_duration?: string
+  measure_duration: string
+  slo_ttft_ms?: number
+  slo_tpot_ms?: number
+  slo_e2e_ms?: number
+  min_goodput_pct?: number
+  stop_on_slo_breach?: boolean
 }
 
 export interface GoalDrivenARTConfig {

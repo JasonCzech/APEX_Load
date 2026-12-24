@@ -48,6 +48,19 @@ describe('TransactionSlaScoreboard', () => {
     expect(search.querySelectorAll('td')[4].textContent).toBe('—')
   })
 
+  it('gives a transaction that was not timed its own result and no margin', async () => {
+    const untimed: RunArchiveSLARow = { name: 'Open list', volume: 12, p95_ms: 650, sla_ms: 700, has_sla: true, error_pct: 0, result: 'Not timed', result_kind: 'not_timed', not_timed: 12, latency_not_timed: true }
+    await act(async () => root.render(<TransactionSlaScoreboard rows={[untimed, rows[1]]} />))
+    const row = Array.from(container.querySelectorAll('.run-report-table tbody tr')).find(item => item.textContent?.startsWith('Open list'))!
+    expect(row.querySelector('.run-report-sla-not_timed')?.textContent).toBe('Not timed')
+    expect(row.querySelectorAll('td')[13].textContent).toBe('—')
+    // The same rule for a target of its own, shown when the run has no other SLA rows.
+    await act(async () => root.render(<TransactionSlaScoreboard rows={[]} responseTimeSlaResults={[
+      { group: 'iPads', transaction: 'Open list', threshold_ms: 2000, total_count: 12, eligible_success_count: 0, excluded_error_count: 0, missed_count: 0, missed_pct: 0, met_pct: 0, required_met_pct: 95, status: 'not_evaluated' },
+    ]} />))
+    expect(container.querySelector('.run-report-sla-not_timed')?.textContent).toBe('Not timed')
+  })
+
   it('marks percentiles that came from the duration sketch', async () => {
     await act(async () => {
       root.render(<TransactionSlaScoreboard rows={[{ ...rows[0], p50_ms: 310, p90_ms: 640, p99_ms: 980, percentile_quality: 'approximate' }, rows[1]]} />)
@@ -215,7 +228,7 @@ describe('TransactionSlaScoreboard', () => {
     expect(Array.from(container.querySelectorAll('.run-report-table tbody tr')).map(tr => tr.querySelector('td')?.textContent).slice(0, 3)).toEqual(['Checkout', 'ErrorsOnly', 'Login'])
 
     const options = Array.from(container.querySelectorAll<HTMLOptionElement>('select[aria-label="Filter by SLA result"] option')).map(option => [option.value, option.textContent])
-    expect(options).toEqual([['all', 'All results'], ['fail', 'Fail'], ['warn', 'Pass — near limit'], ['pass', 'Pass'], ['not_observed', 'Not observed'], ['no_sla', 'No SLA']])
+    expect(options).toEqual([['all', 'All results'], ['fail', 'Fail'], ['warn', 'Pass — near limit'], ['pass', 'Pass'], ['not_timed', 'Not timed'], ['not_observed', 'Not observed'], ['no_sla', 'No SLA']])
     await act(async () => {
       const select = container.querySelector<HTMLSelectElement>('select[aria-label="Filter by SLA result"]')!
       select.value = 'no_sla'

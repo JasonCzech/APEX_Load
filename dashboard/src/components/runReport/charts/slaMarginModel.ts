@@ -2,6 +2,7 @@ import type { RunArchiveReport, RunArchiveSLARow } from '../../../types'
 import { formatMetricSlaValue, metricSlaMetricDisplayName, metricSlaResultsForReport, metricSlaStatisticLabel } from '../../metricSlaModel'
 import { formatMetric, metricLabel, metricSlaStatusKind, slaRowStatusKind, slaStatusLabel, type SlaStatusKind } from '../metricVocabulary'
 import type { TransactionCollapse } from '../transactionCollapseModel'
+import { transactionSlaNotTimedCount } from '../../../utils/transactionSlaNotTimed'
 
 /** Latency (P95), error rate, the share-within-a-threshold rule, or a metric SLA. */
 export type SlaCriterion = 'latency' | 'error_rate' | 'response_time' | 'metric_sla'
@@ -40,7 +41,7 @@ export const SLA_MARGIN_ROW_CAP = 12
 /** A pass at or above this share of its latency limit is near its limit (pkg/api slaRowNearLimitPct). */
 const NEAR_LIMIT_PCT = 90
 
-const KIND_RANK: Record<SlaStatusKind, number> = { fail: 0, warn: 1, pass: 2, not_observed: 3, no_sla: 4 }
+const KIND_RANK: Record<SlaStatusKind, number> = { fail: 0, warn: 1, pass: 2, not_timed: 3, not_observed: 4, no_sla: 5 }
 
 /** measured ÷ limit as a percentage; a zero limit is passed by anything above zero. */
 function ratioPct(value: number, limit: number): number {
@@ -93,26 +94,28 @@ export function slaMarginRows(report: RunArchiveReport | null | undefined, colla
     if (!row) continue
     const observed = row.volume > 0 && slaRowStatusKind(row) !== 'not_observed'
     if (row.has_sla && typeof row.sla_ms === 'number' && row.sla_ms > 0) {
+      // No success was timed: the row's times are its commands' own.
+      const timed = observed && !row.latency_not_timed
       // The margin comes from the P95 itself, over the limit at full precision: 800.3 ms of 800 reads as over, not "0% under".
-      const pct = !observed ? null : ratioPct(row.p95_ms, row.sla_ms)
+      const pct = !timed ? null : ratioPct(row.p95_ms, row.sla_ms)
       // Near-limit reads the server's one percentage (P95 × 100 / limit, unrounded), as its label does.
       const shownPct = pct === null ? null : typeof row.limit_pct === 'number' ? row.limit_pct : row.p95_ms * 100 / row.sla_ms
       // The verdict compares the P95 with the limit, never the rounded percentage.
-      const kind: SlaStatusKind = shownPct === null ? 'not_observed' : row.p95_ms > row.sla_ms ? 'fail' : shownPct >= NEAR_LIMIT_PCT ? 'warn' : 'pass'
+      const kind: SlaStatusKind = shownPct === null ? (observed ? 'not_timed' : 'not_observed') : row.p95_ms > row.sla_ms ? 'fail' : shownPct >= NEAR_LIMIT_PCT ? 'warn' : 'pass'
       rows.push({
         key: `latency:${name}`,
         name,
         transaction: name,
         criterion: 'latency',
         criterionLabel: metricLabel('p95', 'tile'),
-        measured: observed ? row.p95_ms : null,
+        measured: timed ? row.p95_ms : null,
         limit: row.sla_ms,
         unit: 'ms',
         pctOfLimit: pct,
         kind,
         statusLabel: slaStatusLabel(kind, { nearLimitPct: shownPct ?? undefined }),
         lowerBound: false,
-        measuredText: formatMetric('p95', observed ? row.p95_ms : null),
+        measuredText: formatMetric('p95', timed ? row.p95_ms : null),
         limitText: formatMetric('p95', row.sla_ms),
       })
     }
@@ -146,7 +149,7 @@ export function slaMarginRows(report: RunArchiveReport | null | undefined, colla
   }
   for (const result of results) {
     const observed = result.status === 'pass' || result.status === 'fail'
-    const kind: SlaStatusKind = observed ? result.status as 'pass' | 'fail' : 'not_observed'
+    const kind: SlaStatusKind = observed ? result.status as 'pass' | 'fail' : transactionSlaNotTimedCount(result) > 0 ? 'not_timed' : 'not_observed'
     const severalGroups = (groupsOf.get(nameKey(result.transaction))?.size ?? 0) > 1
     rows.push({
       key: `response_time:${result.group}:${result.transaction}`,

@@ -77,8 +77,8 @@ func groupAllowsGeneratorLossReshard(group TestGroup) (bool, string) {
 	if dsl.RequiresJMeterMessaging(group.script) || (group.Assignment != nil && group.Assignment.SourceAffinity == "single_generator") {
 		return false, "JMeter source state cannot be restarted or replayed after generator loss"
 	}
-	if engine.HasAllocatedParameters(group.script) {
-		return false, "unique parameter block progress and observer identities cannot be recovered on a replacement generator"
+	if isDeviceGroup(group) || engine.HasAllocatedParameters(group.script) {
+		return false, "a device list, unique parameter block progress and observer identities cannot be recovered on a replacement generator"
 	}
 	protocol := strings.ToLower(strings.TrimSpace(group.Protocol))
 	switch protocol {
@@ -1069,6 +1069,9 @@ sourceFenced:
 	delete(test.remoteClientsByTarget, target)
 	delete(test.remoteMetricsStreamsByTarget, target)
 	delete(test.remoteMetricsBatchesByTarget, target)
+	// Device windows it already delivered stay pending for the next point,
+	// as its joint evidence does: they were observed, and its partial
+	// archive reaches the report.
 	deleteDistributedTargetThroughputCapStateLocked(&test.distributedTestRuntime, target)
 	deleteRetiredGroupTargetsForEvacuatedTargetLocked(&test.distributedTestRuntime, target)
 	test.remoteGroupTargets = primaryTargetsFromShards(test.remoteGroupShards)
@@ -1561,8 +1564,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				jointProjection := runJointProjection(managedTest)
 				requireNativeHAR := dsl.BrowserHARCaptureRequested(group.script)
 				requireTransactionSLAV1 := group.script != nil && dsl.TransactionSLAConfigHasExtendedRules(group.script.Config.TransactionSLA)
+				requireDeviceTransitionSLAV1 := group.ResolvedTransactionSLA != nil && group.ResolvedTransactionSLA.RequiresFeatureDeviceTransitionSLAV1()
 				shardAcceptsCap := false
-				if hasCap || len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR || requireTransactionSLAV1 {
+				if hasCap || len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR || requireTransactionSLAV1 || requireDeviceTransitionSLAV1 {
 					// One probe answers every feature the replacement must support.
 					ctx, cancel := context.WithTimeout(parent, b.timeout)
 					snapshot := b.probeGeneratorLoad(ctx, shard.Target, client)
@@ -1573,6 +1577,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 					}
 					if requireTransactionSLAV1 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, dsl.FeatureTransactionSLAV1) {
 						return fail(fmt.Errorf("generator %q lacks %s for evacuation", shard.Target, dsl.FeatureTransactionSLAV1))
+					}
+					if requireDeviceTransitionSLAV1 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, dsl.FeatureDeviceTransitionSLAV1) {
+						return fail(fmt.Errorf("generator %q lacks %s for evacuation", shard.Target, dsl.FeatureDeviceTransitionSLAV1))
 					}
 					if len(tr.liveBindings(testID)) > 0 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, generatorrpc.FeatureLiveTablesV1) {
 						return fail(fmt.Errorf("generator %q lacks live_tables_v1 for evacuation", shard.Target))
@@ -1606,7 +1613,7 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				if _, ok := client.(coordinatedWorkCommitClient); !ok {
 					return fail(fmt.Errorf("generator %q does not support staged evacuation commit", shard.Target))
 				}
-				scriptContent, contentHash, dataFiles, err := generatorrpc.PrepareDistributedScript(group.script)
+				scriptContent, contentHash, dataFiles, err := generatorrpc.PrepareDistributedScript(group.shippedScript())
 				if err != nil {
 					return fail(fmt.Errorf("stage script %q for evacuation: %w", group.ScriptName, err))
 				}
@@ -1698,6 +1705,7 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 						threshold, _ := effectiveTransactionResponseTimeSLAForTestGroup(managedTest, groupName)
 						return threshold
 					}(),
+					DeviceTransitionSLABuiltin: transactionSLADeviceTransitionBuiltinForTestGroup(managedTest, groupName),
 				})
 				cancel()
 				if assignErr != nil || !assignment.Accepted {
@@ -2133,10 +2141,12 @@ func (b *distributedExecutionBackend) detachEvacuationResources(tr *TestRunner, 
 		test.remoteGroupTargets = nil
 		test.remoteGroupShards = nil
 		test.remoteMetricsBatchesByTarget = nil
+		test.remoteDevicePendingByTarget = nil
 		clearDistributedThroughputCapStateLocked(&test.distributedTestRuntime)
 		test.remoteTransactionResponseTimeSLA = nil
 		test.remoteTransactionResponseTimeSLALegacyByTarget = nil
 		test.remoteTargetStates = nil
+		resetRemoteLoadEndedLocked(&test.distributedTestRuntime)
 		test.remoteActivated = false
 		test.remoteActivationPending = false
 		clearDistributedRunSecretSnapshotsLocked(test)

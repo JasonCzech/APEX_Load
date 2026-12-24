@@ -47,12 +47,14 @@ const MISSING = '—'
  * One SLA status vocabulary for every SLA table on the page: the transaction
  * scoreboard, the metric SLAs, their filters and the rail. `warn` is a pass
  * within 10% of the limit (a metric SLA's warning-only limit that was missed
- * reads as such); `not_observed` had no samples to judge; `no_sla` had no rule.
+ * reads as such); `not_timed` had successes but none with a response time (an iPad
+ * step whose screen was already there before its command); `not_observed` had
+ * no samples to judge; `no_sla` had no rule.
  */
-export type SlaStatusKind = 'pass' | 'warn' | 'fail' | 'not_observed' | 'no_sla'
+export type SlaStatusKind = 'pass' | 'warn' | 'fail' | 'not_timed' | 'not_observed' | 'no_sla'
 
 /** Worst first: the scoreboard's default order. */
-export const SLA_STATUS_KINDS: readonly SlaStatusKind[] = ['fail', 'warn', 'pass', 'not_observed', 'no_sla']
+export const SLA_STATUS_KINDS: readonly SlaStatusKind[] = ['fail', 'warn', 'pass', 'not_timed', 'not_observed', 'no_sla']
 
 export interface SlaStatusDetail {
   /** `warn`: the observed value as a percentage of the limit ("Pass — near limit (94%)"). */
@@ -102,6 +104,7 @@ export function slaRowStatusKind(row: { result_kind?: string; result?: string; v
     case 'pass':
     case 'warn':
     case 'fail':
+    case 'not_timed':
     case 'not_observed':
     case 'no_sla':
       return row.result_kind
