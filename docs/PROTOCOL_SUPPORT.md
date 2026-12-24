@@ -418,6 +418,8 @@ JMS, Kafka, or other high-density protocol groups.
 - Keep browser density conservative until local benchmark evidence supports a
   higher envelope.
 - Treat mobile emulation as web UX simulation, not native mobile app automation.
+  To measure a native app on a real device or simulator, use the
+  [Appium device observer](#mobile-device-observer-appium).
 
 ### Browser DSL Quick Reference
 
