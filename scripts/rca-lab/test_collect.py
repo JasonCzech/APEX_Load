@@ -160,6 +160,74 @@ class CollectTest(unittest.TestCase):
         self.assertIn("did not show", lines[0]["detail"])
         self.assertEqual((self.recorded(), self.controller.under_way(), rcafaults.open_faults(self.lab)), ([], [], []))
 
+    def test_a_fault_that_went_away_is_no_label(self):
+        stay = collect.Collection.stay
+
+        def crash(collection, run_id, seconds, during):
+            stay(collection, run_id, seconds, during)
+            if during == "with the fault in force" and run_id == "run-1":
+                self.lab.crash("service")
+        with mock.patch.object(collect.Collection, "stay", crash):
+            self.collection().collect(1)
+        line, = self.collection().discards()
+        self.assertEqual((line["reason"], self.recorded()), ("fault_unverified", [("pool-001", "run-2")]))
+        self.assertIn("before it was taken out", line["detail"])
+
+    def test_a_restart_ends_when_the_service_is_warm(self):
+        self.plan["trials"] = [self.trial("restart-001", "restart")]
+        at = {}
+        look = rcafaults.look_until
+        with mock.patch("rcafaults.look_until", lambda *a: (look(*a), at.update({len(at): self.clock.now}))[0]):
+            self.collection().collect()
+        fault, = self.lab.journal()
+        self.assertTrue(fault["verified"] and fault["clear_verified"])
+        self.assertLess(at[2] - at[0], 30)
+        self.assertEqual(self.controller.runs["run-1"]["ended"], "COMPLETE")
+
+    def test_faults_that_refuse_are_cleared_like_any_other(self):
+        self.plan["trials"] = [self.trial("a-001", "rate_limit", "pool"), self.trial("b-001", "retry_storm", "downstream")]
+        self.assertEqual(self.collection().collect(), 2)
+        self.assertEqual(self.collection().discards(), [])
+
+    def test_a_discard_names_no_directory_of_this_host(self):
+        broken = f"kubectl exec failed (1): open {self.lab.state}/kubeconfig: denied; see {Path.home()}/x and {REPO}/y"
+        with mock.patch("rcafaults.apply", side_effect=LabError(broken)), self.assertRaisesRegex(LabError, "discarded 2 times"):
+            self.collection().collect()
+        text = (self.corpus / "discards.jsonl").read_text()
+        self.assertIn("open <state>/kubeconfig: denied; see ~/x and <repository>/y", text)
+        for path in (self.lab.state, Path.home(), REPO):
+            self.assertNotIn(str(path), text)
+
+    def test_the_run_ends_even_if_a_fault_stays(self):
+        with mock.patch.object(collect.Collection, "stay", side_effect=[None, KeyboardInterrupt]), mock.patch("rcafaults.take_out", side_effect=LabError("no pod")), \
+             self.assertRaises(KeyboardInterrupt):
+            self.collection().collect()
+        self.assertEqual((len(rcafaults.open_faults(self.lab)), self.controller.under_way()), (1, []))
+        self.assertIn(("abort", "run-1"), self.controller.calls)
+
+    def test_a_run_is_labelled_by_the_plan_and_corpus_it_was_made_for(self):
+        def another_plan():
+            self.plan["plan_sha256"] = "e" * 64
+
+        def another_corpus():
+            self.corpus = self.root / "other"
+            self.corpus.mkdir()
+            (self.corpus / "manifest.json").write_text('{"trials": []}')
+        for change, message in ((another_plan, "another plan"), (another_corpus, "is of the corpus")):
+            with self.subTest(message):
+                self.setUp()
+                self.add_fails = 1
+                with self.assertRaisesRegex(LabError, "did not settle"):
+                    self.collection().collect()
+                plan, corpus = dict(self.plan), self.corpus
+                change()
+                with self.assertRaisesRegex(LabError, message):
+                    self.collection().collect()
+                self.assertEqual((self.added, len(self.controller.runs)), ([], 1))
+                self.plan, self.corpus = plan, corpus
+                self.collection().collect(1)
+                self.assertEqual(self.recorded()[0], ("pool-001", "run-1"))
+
     def test_a_run_that_fails_or_is_short_is_discarded(self):
         for change, detail in (({"end": "FAILED"}, "ended as FAILED"), ({"duration": 700}, "must cover every phase"), ({"duration": 0, "end": "FAILED"}, "did not come up")):
             with self.subTest(detail=detail):
@@ -179,9 +247,9 @@ class CollectTest(unittest.TestCase):
                 self.collection().collect()
         self.assertEqual((self.collection().discards(), len(self.controller.runs)), ([], 1))
         # Once the plan lists it, that is the reason, and not that the collection stopped.
-        self.plan["discard_reasons"], self.lab.deaf = ["fault_unverified"], False
+        self.plan["discard_reasons"], self.lab.deaf, self.plan["plan_sha256"] = ["fault_unverified"], False, "e" * 64
         self.collection().collect(1)
-        self.assertEqual([d["reason"] for d in self.collection().discards()], ["fault_unverified"])
+        self.assertEqual([(d["reason"], d["plan_sha256"]) for d in self.collection().discards()], [("fault_unverified", "f" * 64)])
         self.assertEqual(self.recorded(), [("pool-001", "run-2")])
 
     def test_an_interrupted_collection_goes_on_without_duplicates(self):

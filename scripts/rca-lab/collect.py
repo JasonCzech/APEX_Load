@@ -27,7 +27,7 @@ import urllib.request
 from pathlib import Path
 
 import rcafaults
-from rcalab import REPO, Lab, LabError, run, utc, write_json
+from rcalab import REPO, Lab, LabError, run, utc, without_paths, write_json
 
 STATE_SCHEMA = "apexload.rca_collection.v1"
 POLL = 5            # seconds between two looks at a run
@@ -172,15 +172,28 @@ class Collection:
         write_json(self.state_file, state)
 
     def quiet_down(self, state: dict) -> None:
-        """Take out what the attempt put in, and end its run."""
-        if state["lab"] == self.lab.owned["run_id"]:
-            kinds = {f["kind"] for f in state["trial"]["faults"]}
-            standing = rcafaults.open_faults(self.lab)
-            strange = [f["kind"] for f in standing if f["kind"] not in kinds]
-            if strange:
-                raise LabError("in force, and not by this collection: " + ", ".join(strange) + "; clear it first")
-            for fault in reversed(standing):
-                rcafaults.clear(self.lab, fault)
+        """Take out what the attempt put in, and end its run, even if one of them fails."""
+        try:
+            if state["lab"] == self.lab.owned["run_id"]:
+                self.take_out(state)
+        finally:
+            self.end_run(state)
+
+    def take_out(self, state: dict) -> None:
+        kinds = {f["kind"] for f in state["trial"]["faults"]}
+        standing, failed = rcafaults.open_faults(self.lab), []
+        strange = [f["kind"] for f in standing if f["kind"] not in kinds]
+        if strange:
+            raise LabError("in force, and not by this collection: " + ", ".join(strange) + "; clear it first")
+        for fault in reversed(standing):
+            try:
+                rcafaults.clear(self.lab, fault, check=False)  # The attempt is no trial, however long it lasted.
+            except LabError as err:
+                failed.append(f"{fault['kind']}: {err}")
+        if failed:
+            raise LabError("not taken out: " + "; ".join(failed))
+
+    def end_run(self, state: dict) -> None:
         # A run that was made just before a crash is known by its name only.
         name = self.run_name(state["trial"], state["attempt"])
         mine = {t["id"] for t in self.controller.under_way() if t["id"] == state["run_id"] or t.get("name") == name}
@@ -205,8 +218,10 @@ class Collection:
         if reason not in self.plan["discard_reasons"]:
             raise LabError(f"{trial['id']}: {reason} ({detail}), and the plan does not list that as a reason to discard; nothing was discarded")
         if self.attempts(trial) < state["attempt"]:
-            line = json.dumps({"trial": trial["id"], "seed": trial["seed"], "class": trial["class"], "attempt": state["attempt"], "reason": reason, "detail": detail,
-                               "run_id": state["run_id"], "lab": state["lab"], "plan_sha256": self.plan["plan_sha256"], "started_at": state["started_at"], "at": utc()})
+            line = json.dumps({"trial": trial["id"], "seed": trial["seed"], "class": trial["class"], "attempt": state["attempt"], "reason": reason,
+                               # The file is part of the corpus; the state and the journal keep the whole message.
+                               "detail": without_paths(detail, {self.lab.state: "<state>"}),
+                               "run_id": state["run_id"], "lab": state["lab"], "plan_sha256": state["plan_sha256"], "started_at": state["started_at"], "at": utc()})
             with open(self.discards_file, "a") as log:
                 log.write(line + "\n")
                 log.flush()
@@ -220,6 +235,13 @@ class Collection:
         if state is None:
             return
         trial = state["trial"]
+        # What a run is labelled with was fixed before it: nothing else may be its plan or
+        # its corpus now. An attempt that is only thrown away needs no labels.
+        if state.get("corpus") != str(self.corpus):
+            raise LabError(f"{trial['id']}: attempt {state['attempt']} is of the corpus {state.get('corpus')}, not {self.corpus}: go on with that one first")
+        if state["phase"] == "recording" and state.get("plan_sha256") != self.plan["plan_sha256"]:
+            raise LabError(f"{trial['id']}: run {state['run_id']} waits to be recorded, and was made for another plan than this one, or before it was edited: "
+                           f"go on with the plan as it was, or give the run up by removing {self.state_file}")
         self.say(f"{trial['id']}: going on after attempt {state['attempt']}, which was {state['phase']}")
         if state["phase"] == "recording":
             self.record(state)
@@ -240,7 +262,7 @@ class Collection:
             raise LabError("a fault is in force: rcafaults.py clear")
         number = used + 1
         state = {"schema": STATE_SCHEMA, "trial": trial, "attempt": number, "phase": "running", "run_id": None, "lab": self.lab.owned["run_id"],
-                 "journal": str(self.lab.journal_file), "started_at": utc()}
+                 "journal": str(self.lab.journal_file), "started_at": utc(), "plan_sha256": self.plan["plan_sha256"], "corpus": str(self.corpus)}
         request = self.request(trial, number)
         self.save(state)
         try:
@@ -276,15 +298,26 @@ class Collection:
                 entries.append(rcafaults.apply(self.lab, fault["kind"], self.changes(fault), with_others=bool(entries)))
         except LabError as err:
             raise Discard("fault_unverified", str(err)) from None
+        # A restart ends by itself, so its end is watched for at once. With other faults it
+        # cannot be told from theirs, and counts until they are out.
+        if [entry["kind"] for entry in entries] == ["restart"]:
+            self.clear(entries.pop())
         self.stay(run_id, seconds["fault"] - (time.monotonic() - began), "with the fault in force")
         for entry in reversed(entries):
-            if not rcafaults.clear(self.lab, entry)["clear_verified"]:
-                raise Discard("fault_not_cleared", f"{entry['kind']} was taken out, and its effect had not gone")
+            self.clear(entry)
         self.stay(run_id, seconds["recovery"], "while the system recovered")
         # It ends when its own duration is over, as a run that nobody watches would.
         status = self.ended(run_id, END_WAIT)
         if status != "COMPLETE":
             raise Discard("run_failed", f"the run ended as {status}")
+
+    def clear(self, entry: dict) -> None:
+        """Take out a fault that is to be a label: it must have been there until then."""
+        entry = rcafaults.clear(self.lab, entry)
+        if not entry["verified"]:
+            raise Discard("fault_unverified", f"{entry['kind']}: {entry['error']}")
+        if not entry["clear_verified"]:
+            raise Discard("fault_not_cleared", f"{entry['kind']} was taken out, and its effect had not gone")
 
     def stay(self, run_id: str, seconds: float, during: str) -> None:
         """Wait, as long as the run goes on."""

@@ -28,6 +28,7 @@ class FakeLab(Lab):
         self._ownership = {"run_id": "0123456789ab"}
         self.set, self.netem, self.uid, self.cold = {}, False, 1, 0
         self.broken, self.deaf = set(), False
+        self.restarts, self.sick, self.slow = {}, 0, 0
         self.counts, self.gc, self.usage = {"gateway": 0.0, "service": 0.0}, 0.0, 0
 
     def value(self, name):
@@ -41,6 +42,15 @@ class FakeLab(Lab):
                 name, _, value = arg.partition("=")
                 self.set[name] = int(value)
         return dict(self.set) if args[0] == "get" else {}
+
+    def crash(self, app):
+        """The app's container is replaced, and its settings start over."""
+        self.restarts[app] = self.restarts.get(app, 0) + 1
+        for name in {n for fault in FAULTS.values() for n in fault.settings.get(app, ())}:
+            self.set[name] = 0
+
+    def containers(self):
+        return {app: [f"{app}-{self.uid if app == 'service' else 1}-{self.restarts.get(app, 0)}"] for app in ("gateway", "service", "consumer", "exporter")}
 
     def pod(self, app):
         return {"metadata": {"name": app + "-1", "uid": str(self.uid)}}
@@ -76,9 +86,11 @@ class FakeLab(Lab):
         self.counts["gateway"] += requests
         self.counts["service"] += requests * (2.3 if self.value("fail_percent") else 1)
         refused = requests // 2 if self.value("quota_rps") else 0
+        # So many bursts in which an unplanned problem fails half of the rest.
+        failed, self.sick = (requests - refused) // 2 if self.sick else 0, max(self.sick - 1, 0)
         wait = (10 + self.value("delay_ms") + 5 * self.value("pool_hold_ms") + self.value("lock_hold_ms") + 5 * self.value("consumer_delay_ms")
-                + 60 * self.netem + 400 * (self.cold > 0))
-        return {"statuses": {"200": requests - refused, **({"429": refused} if refused else {})}, "median_ms": float(wait),
+                + 60 * self.netem + 400 * (self.cold > 0) + self.slow)
+        return {"statuses": {"200": requests - refused - failed, **({"429": refused} if refused else {}), **({"502": failed} if failed else {})}, "median_ms": float(wait),
                 "mean_bytes": 1024 * (self.value("payload_kib") or 2)}
 
 
@@ -101,7 +113,7 @@ class FaultsTest(unittest.TestCase):
         for fault in journal:
             self.assertTrue(fault["verified"] and fault["clear_verified"], fault)
             self.assertLessEqual(fault["applied_at"], fault["cleared_at"])
-            self.assertEqual(set(fault["evidence"]), {"before", "during", "after"})
+            self.assertEqual(set(fault["evidence"]), {"before", "during", "containers", "after"} | ({"until"} if fault["kind"] != "healthy" else set()))
         self.assertFalse(any(self.lab.set.values()) or self.lab.netem)
 
     def test_a_fault_that_does_not_show_is_no_label(self):
@@ -138,9 +150,76 @@ class FaultsTest(unittest.TestCase):
         self.lab.set["quota_rps"] = 5
         with self.assertRaisesRegex(LabError, "not well"):
             rcafaults.apply(self.lab, "downstream", [])
-        with self.assertRaisesRegex(LabError, "did not show"):
-            rcafaults.apply(self.lab, "healthy", [])
-        self.assertEqual([f["kind"] for f in self.lab.journal()], ["healthy"])
+        # Nor is it a control, or a system for the faults that no client's answer verifies.
+        for kind in ("healthy", "cpu", "gc"):
+            with self.subTest(kind=kind), self.assertRaisesRegex(LabError, "not well"):
+                rcafaults.apply(self.lab, kind, [])
+        self.assertEqual(self.lab.journal(), [])
+
+    def test_a_control_is_well_at_every_look(self):
+        def before(lab, **state):
+            vars(lab).update(state)
+            return rcafaults.apply(lab, "healthy", [])
+        for name, trouble in (("failing before", {"sick": 1}), ("slow before", {"slow": 200})):
+            with self.subTest(name), self.assertRaisesRegex(LabError, "not well"):
+                self.setUp()
+                before(self.lab, **trouble)
+        for name, trouble in (("failing once", {"sick": 1}), ("slower", {"slow": 120}), ("a restart", {"restarts": {"consumer": 1}}), ("nothing", {})):
+            with self.subTest(name):
+                self.setUp()
+                entry = rcafaults.apply(self.lab, "healthy", [])
+                vars(self.lab).update(trouble)
+                self.assertEqual(rcafaults.clear(self.lab, entry)["clear_verified"], name == "nothing")
+        self.setUp()
+        measure = FakeLab.burst
+        with mock.patch.object(FakeLab, "burst", lambda lab, *a: (measure(lab, *a), vars(lab).update(sick=int(lab.counts["gateway"] == 20)))[0]), \
+             self.assertRaisesRegex(LabError, "did not show"):
+            before(self.lab)
+
+    def test_a_fault_lasts_until_it_is_taken_out(self):
+        for kind, app, held in (("downstream", None, True), ("downstream", "service", False), ("rate_limit", "gateway", False), ("restart", None, True),
+                                ("restart", "service", False), ("network_db", "service", False), ("cpu", "gateway", False)):
+            with self.subTest(kind=kind, app=app):
+                self.setUp()
+                entry = rcafaults.apply(self.lab, kind, [])
+                if app:
+                    self.lab.crash(app)
+                rcafaults.clear(self.lab, entry)
+                saved, = self.lab.journal()
+                self.assertEqual((saved["verified"], saved["clear_verified"], "error" in saved), (held, True, not held))
+        # A planned restart is no surprise to the faults that were there before it.
+        self.setUp()
+        first = rcafaults.apply(self.lab, "rate_limit", [])
+        second = rcafaults.apply(self.lab, "restart", [], True)
+        self.assertTrue(rcafaults.clear(self.lab, second)["verified"] and rcafaults.clear(self.lab, first)["verified"])
+
+    def test_every_pair_of_faults_clears_in_either_order(self):
+        kinds = [kind for kind in FAULTS if kind not in ("healthy", "restart")]
+        for one in kinds:
+            for other in kinds:
+                if one == other:
+                    continue
+                with self.subTest(one=one, other=other):
+                    self.setUp()
+                    entries = [rcafaults.apply(self.lab, one, []), rcafaults.apply(self.lab, other, [], True)]
+                    for entry in reversed(entries):
+                        rcafaults.clear(self.lab, entry)
+                        self.assertTrue(entry["verified"] and entry["clear_verified"], entry)
+
+    def test_how_well_clients_are_answered(self):
+        quota, storm = {"kind": "rate_limit"}, {"kind": "retry_storm"}
+        for statuses, before, others, well in (
+                ({"200": 5}, {"200": 5}, [], True),
+                ({"200": 5, "429": 5}, {"200": 5}, [], False),
+                ({"200": 5, "429": 5}, {"200": 5, "429": 5}, [], False),
+                ({"200": 5, "429": 5}, {"200": 5}, [quota], True),
+                ({"200": 5, "503": 1}, {"200": 5}, [storm], True),
+                ({"200": 5, "502": 1}, {"200": 5}, [quota, storm], False),
+                ({"200": 5, "502": 1}, {"200": 5, "502": 1}, [quota], True),
+                ({"429": 5}, {"200": 5}, [quota], False),
+                ({"0": 5}, {"200": 5}, [quota], False)):
+            with self.subTest(statuses=statuses, others=others):
+                self.assertEqual(rcafaults.answering({"statuses": statuses}, {"statuses": before}, others), well)
 
     def test_parameters(self):
         self.assertEqual(rcafaults.parameters("pool", ["pool_max=1"]), {"pool_max": 1, "pool_hold_ms": 200})

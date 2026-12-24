@@ -45,6 +45,7 @@ CLUSTER_LABEL = "io.x-k8s.kind.cluster"
 GIB = 1024 ** 3
 # Estimates, to be measured on the first run.
 MIN_CPUS, MIN_MEMORY, MIN_DISK = 6, 10 * GIB, 20 * GIB
+WARM_MS = 150  # a warm system answers faster than this
 DEFAULT_PORTS = {"gateway": 18480, "prometheus": 18490}
 ARCHITECTURES = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
 PINNED = re.compile(r"[a-z0-9][a-z0-9./_-]*@sha256:[a-f0-9]{64}")
@@ -54,16 +55,32 @@ class LabError(RuntimeError):
     pass
 
 
+def shown(argv: list[str]) -> str:
+    """What a command was, for a message: not which of the operator's files it was given."""
+    words, options = [], {"--kubeconfig", "--context", "--namespace"}
+    for before, word in zip(["", *argv], argv):
+        if word not in options and before not in options:
+            words.append(word)
+    return " ".join(words[:4])
+
+
+def without_paths(text: str, names: dict | None = None) -> str:
+    """A text to be shared: this host's own directories are no part of it."""
+    for path, name in ({**(names or {}), REPO: "<repository>", Path.home(): "~"}).items():
+        text = text.replace(str(path), name)
+    return text
+
+
 def run(argv: list[str], *, timeout: float = 60, check: bool = True, text: str | None = None, env: dict | None = None,
         cwd: Path | None = None) -> subprocess.CompletedProcess:
     try:
         result = subprocess.run(argv, input=text, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
     except subprocess.TimeoutExpired:
-        raise LabError(f"timed out after {timeout:.0f} s: {' '.join(argv[:4])}") from None
+        raise LabError(f"timed out after {timeout:.0f} s: {shown(argv)}") from None
     except OSError as err:
         raise LabError(f"cannot run {argv[0]}: {err.strerror}") from None
     if check and result.returncode:
-        raise LabError(f"{' '.join(argv[:4])} failed ({result.returncode}): {result.stderr.strip()[-600:]}")
+        raise LabError(f"{shown(argv)} failed ({result.returncode}): {result.stderr.strip()[-600:]}")
     return result
 
 
@@ -182,6 +199,11 @@ class Lab:
         if len(pods) != 1:
             raise LabError(f"{app} has {len(pods)} pods, not 1")
         return pods[0]
+
+    def containers(self) -> dict[str, list[str]]:
+        """Which containers each app runs in now: one that was restarted has another."""
+        return {p["metadata"]["labels"]["app"]: [c.get("containerID", "") for c in p["status"].get("containerStatuses") or []]
+                for p in json.loads(self.kubectl("get", "pods", "-l", "app", "-o", "json"))["items"] if not p["metadata"].get("deletionTimestamp")}
 
     def pid(self, app: str) -> int:
         """The app's process, as the node numbers it."""
@@ -325,7 +347,7 @@ class Lab:
         deadline = time.monotonic() + timeout
         while True:
             seen = {path: self.burst(method, path, 5, 1) for method, path in (("GET", "/catalog"), ("POST", "/orders"), ("POST", "/fulfil"))}
-            if all(b["statuses"] == {"200": 5} and b["median_ms"] < 150 for b in seen.values()):
+            if all(b["statuses"] == {"200": 5} and b["median_ms"] < WARM_MS for b in seen.values()):
                 return
             if time.monotonic() > deadline:
                 raise LabError(f"the system does not answer as it should: {json.dumps(seen)}")

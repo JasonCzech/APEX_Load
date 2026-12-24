@@ -287,5 +287,22 @@ class ObjectsTest(unittest.TestCase):
         self.assertLess(memory, 0.7 * rcalab.MIN_MEMORY / 1024 ** 2)
 
 
+class MessageTest(unittest.TestCase):
+    def test_a_command_that_fails_does_not_name_the_operators_files(self):
+        argv = ["kubectl", "--kubeconfig", "/Users/someone/.state/kubeconfig", "--context", "kind-x", "--namespace", "n", "exec", "pod-1", "--", "x"]
+        for outcome in ({"side_effect": subprocess.TimeoutExpired(argv, 5)}, {"return_value": subprocess.CompletedProcess(argv, 1, "", "no such pod")}):
+            with mock.patch("rcalab.subprocess.run", **outcome), self.assertRaises(LabError) as failed:
+                rcalab.run(argv)
+            self.assertIn("kubectl exec pod-1", str(failed.exception))
+            self.assertNotIn("someone", str(failed.exception))
+
+    def test_containers_are_those_of_the_pods_that_stay(self):
+        def pod(app, container, **metadata):
+            return {"metadata": {"labels": {"app": app}, **metadata}, "status": {"containerStatuses": [{"containerID": container}]}}
+        pods = {"items": [pod("service", "old", deletionTimestamp="now"), pod("service", "new"), pod("gateway", "g")]}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(Lab, "kubectl", lambda *_, **__: json.dumps(pods)):
+            self.assertEqual(Lab(Path(directory)).containers(), {"service": ["new"], "gateway": ["g"]})
+
+
 if __name__ == "__main__":
     unittest.main()

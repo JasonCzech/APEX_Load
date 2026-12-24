@@ -21,12 +21,13 @@ import re
 import time
 from typing import Callable
 
-from rcalab import Lab, LabError, utc
+from rcalab import WARM_MS, Lab, LabError, utc
 
 SETTLE = 3        # seconds between two looks
 HOLD_WAIT = 60    # seconds a fault may take to show
 CLEAR_WAIT = 150  # seconds its effect may take to go, a cold service's warm-up included
 CPU_WINDOW = 5
+CONTROL_SLACK_MS = 100  # how much slower than before it a control may get
 NETEM = ("tc", "qdisc", "show", "dev", "eth0")
 
 
@@ -63,7 +64,7 @@ def cpu(lab: Lab, _params: dict) -> dict:
     time.sleep(CPU_WINDOW)
     ended, last = read()
     limit = int(quota) / int(period)
-    return {"cpu_of_limit": round((last["usage_usec"] - first["usage_usec"]) / 1e6 / (ended - began) / limit, 3),
+    return {**client(lab, _params), "cpu_of_limit": round((last["usage_usec"] - first["usage_usec"]) / 1e6 / (ended - began) / limit, 3),
             "throttled_periods": last["nr_throttled"] - first["nr_throttled"]}
 
 
@@ -71,8 +72,8 @@ def collector(lab: Lab, _params: dict) -> dict:
     name = "go_cpu_classes_gc_total_cpu_seconds_total"
     began, first = time.monotonic(), _samples(lab.scrape("service"), name)
     time.sleep(CPU_WINDOW)
-    last = _samples(lab.scrape("service"), name)
-    return {"gc_cpu_cores": round((last - first) / (time.monotonic() - began), 4)}
+    last, ended = _samples(lab.scrape("service"), name), time.monotonic()
+    return {**client(lab, _params), "gc_cpu_cores": round((last - first) / (ended - began), 4)}
 
 
 def pool(lab: Lab, _params: dict) -> dict:
@@ -159,6 +160,8 @@ class Fault:
     holds: Callable[[dict, dict, dict], bool]
     # The apps whose settings the parameters are; none for a fault put in another way.
     settings: dict = dataclasses.field(default_factory=dict)
+    # What a client is answered because of it, besides 200.
+    answers: tuple = ()
 
 
 FAULTS = {
@@ -182,10 +185,10 @@ FAULTS = {
                           lambda b, n, p: n["messages_behind"] >= 3 and slower(b, n, p["consumer_delay_ms"]), {"consumer": ("consumer_delay_ms",)}),
     "rate_limit": Fault("the gateway refuses what is over a quota", "gateway", {"quota_rps": 20},
                         ("rate_limited",), refused,
-                        lambda _b, n, _p: n["refused_share"] >= 0.3, {"gateway": ("quota_rps",)}),
+                        lambda _b, n, _p: n["refused_share"] >= 0.3, {"gateway": ("quota_rps",)}, ("429",)),
     "retry_storm": Fault("the service fails a share of calls and the gateway keeps trying", "service", {"fail_percent": 60, "retry_attempts": 5},
                          ("retries",), amplification,
-                         lambda _b, n, _p: n["calls_per_request"] >= 1.5, {"service": ("fail_percent",), "gateway": ("retry_attempts",)}),
+                         lambda _b, n, _p: n["calls_per_request"] >= 1.5, {"service": ("fail_percent",), "gateway": ("retry_attempts",)}, ("503",)),
     "network_db": Fault("delay and loss from the service to the database", "service", {"netem_delay_ms": 50, "netem_loss_percent": 5},
                         ("network_loss",), network,
                         lambda b, n, p: n["delayed_packets"] > 0 and slower(b, n, 0.8 * p["netem_delay_ms"])),
@@ -197,7 +200,8 @@ FAULTS = {
                      lambda _b, n, p: (n["mean_bytes"] or 0) >= 0.9 * 1024 * p["payload_kib"], {"service": ("payload_kib",)}),
     # A control is a stretch of time in which nothing was wrong.
     "healthy": Fault("nothing: a control", "none", {}, (), quiet,
-                     lambda _b, n, _p: not n["settings"] and not n["delayed_packets"] and n["statuses"] == {"200": 20}),
+                     lambda b, n, _p: not n["settings"] and not n["delayed_packets"] and n["statuses"] == {"200": 20}
+                     and n["median_ms"] < WARM_MS and not slower(b, n, CONTROL_SLACK_MS)),
 }
 
 
@@ -231,14 +235,17 @@ def take_out(lab: Lab, kind: str) -> None:
             lab.node(*tc, "tc", "qdisc", "del", "dev", "eth0", "root")
 
 
-def look_until(lab: Lab, kind: str, params: dict, before: dict, wanted: bool, wait: float) -> tuple[bool, dict]:
-    """Measure until the fault shows, or no longer does. A look that fails says neither."""
+def look_until(lab: Lab, kind: str, params: dict, good: Callable[[dict], bool], wait: float) -> tuple[bool, dict]:
+    """Measure until what is seen is good. A look that fails says neither. A control is
+    looked at once: one that is not well at any look was not well, whatever comes after."""
     deadline = time.monotonic() + wait
     while True:
         try:
             seen = FAULTS[kind].measure(lab, params)
-            if FAULTS[kind].holds(before, seen, params) == wanted and (wanted or kind == "healthy" or answering(seen)):
+            if good(seen):
                 return True, seen
+            if kind == "healthy":
+                return False, seen
         except LabError as err:
             seen = {"error": str(err)}
         if time.monotonic() > deadline:
@@ -246,9 +253,22 @@ def look_until(lab: Lab, kind: str, params: dict, before: dict, wanted: bool, wa
         time.sleep(SETTLE)
 
 
-def answering(seen: dict) -> bool:
-    """A system that answers nothing does not show a fault, and is not well either."""
-    return "statuses" not in seen or seen["statuses"].keys() == {"200"}
+def answering(seen: dict, before: dict, others: list[dict]) -> bool:
+    """Whether clients are answered as well as they can be: with 200, and otherwise only
+    as the other faults in force have it, or as they were with those before this one.
+    A system that answers nothing does not show a fault, and is not well either."""
+    expected = {"200"}
+    if others:
+        expected |= before.get("statuses", {}).keys() | {status for o in others for status in FAULTS[o["kind"]].answers}
+    return "200" in seen["statuses"] and seen["statuses"].keys() <= expected
+
+
+def undisturbed(lab: Lab, entry: dict) -> bool:
+    """Whether every container is the one that ran when the fault was verified, but for
+    those a planned restart replaced since. A setting does not survive its process."""
+    replaced = {f["target"] for f in lab.journal() if f["kind"] == "restart" and f["id"] != entry["id"] and f["applied_at"] >= entry["applied_at"]}
+    then, now = entry["evidence"].get("containers", {}), lab.containers()
+    return all(now.get(app) == ids for app, ids in then.items() if app not in replaced)
 
 
 def parameters(kind: str, changes: list[str]) -> dict:
@@ -272,7 +292,7 @@ def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False) ->
     if kind == "restart" and any(o["target"] == "service" for o in others):
         raise LabError("a restart would undo the faults the service already has")
     before = fault.measure(lab, params)
-    if kind != "healthy" and (fault.holds(before, before, params) or not others and not answering(before)):
+    if fault.holds(before, before, params) != (kind == "healthy") or not others and not answering(before, before, []):
         raise LabError(f"the system is not well before the fault: {before}")
     number = len(lab.journal()) + 1
     entry = {"id": f"{lab.owned['run_id']}-{number:04d}", "kind": kind, "target": fault.target, "parameters": params,
@@ -282,10 +302,13 @@ def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False) ->
     lab.save_fault(entry)
     try:
         put_in(lab, kind, params)
-        entry["verified"], entry["evidence"]["during"] = look_until(lab, kind, params, before, True, HOLD_WAIT)
+        entry["verified"], entry["evidence"]["during"] = look_until(
+            lab, kind, params, lambda seen: fault.holds(before, seen, params), HOLD_WAIT)
+        if entry["verified"]:
+            entry["evidence"]["containers"] = lab.containers()
         lab.save_fault(entry)
     except BaseException as err:
-        entry["error"] = str(err) or type(err).__name__
+        entry["verified"], entry["error"] = False, str(err) or type(err).__name__
         lab.save_fault(entry)
         clear(lab, entry)
         raise
@@ -296,15 +319,30 @@ def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False) ->
     return entry
 
 
-def clear(lab: Lab, entry: dict) -> dict:
-    """Take a fault out. One that cannot be taken out stays open in the journal."""
-    take_out(lab, entry["kind"])
+def clear(lab: Lab, entry: dict, check: bool = True) -> dict:
+    """Take a fault out. One that cannot be taken out stays open in the journal. One that
+    was gone already, or whose system restarted meanwhile, is no longer verified."""
+    kind, params, before = entry["kind"], entry["parameters"], entry["evidence"]["before"]
+    holds = FAULTS[kind].holds
+    if check and entry["verified"] and kind != "healthy":
+        # A restart's effect fades by itself; that nothing else restarted is all there is to see.
+        entry["verified"], entry["evidence"]["until"] = look_until(
+            lab, kind, params, lambda seen: undisturbed(lab, entry) and (kind == "restart" or holds(before, seen, params)), HOLD_WAIT)
+        if not entry["verified"]:
+            entry["error"] = "the fault was gone, or a container had restarted, before it was taken out"
+            lab.save_fault(entry)
+    take_out(lab, kind)
     # Nothing ends a restart but the warm-up, so it is over once that is seen to be.
-    if entry["kind"] != "restart":
+    if kind != "restart":
         entry["cleared_at"] = utc()
         lab.save_fault(entry)
-    entry["clear_verified"], entry["evidence"]["after"] = look_until(
-        lab, entry["kind"], entry["parameters"], entry["evidence"]["before"], entry["kind"] == "healthy", CLEAR_WAIT)
+    others = [f for f in open_faults(lab) if f["id"] != entry["id"]]
+
+    def gone(seen: dict) -> bool:
+        if kind == "healthy":
+            return holds(before, seen, params) and undisturbed(lab, entry)
+        return not holds(before, seen, params) and answering(seen, before, others)
+    entry["clear_verified"], entry["evidence"]["after"] = look_until(lab, kind, params, gone, CLEAR_WAIT)
     entry["clear_verified_at"] = utc()
     entry["cleared_at"] = entry["cleared_at"] or entry["clear_verified_at"]
     lab.save_fault(entry)
@@ -317,8 +355,9 @@ def cycle(lab: Lab, kinds: list[str], times: int, say=print) -> list[str]:
     for turn in range(1, times + 1):
         for kind in kinds:
             try:
-                ok = clear(lab, apply(lab, kind, []))["clear_verified"]
-                say(f"{turn}/{times} {kind}: " + ("showed and cleared" if ok else "showed, and did NOT clear"))
+                entry = clear(lab, apply(lab, kind, []))
+                ok = entry["verified"] and entry["clear_verified"]
+                say(f"{turn}/{times} {kind}: " + ("showed and cleared" if ok else "showed, and did NOT stay or clear"))
             except LabError as err:
                 ok = False
                 say(f"{turn}/{times} {kind}: FAILED: {err}")
@@ -358,9 +397,13 @@ def main() -> None:
                 chosen = [f for f in open_faults(lab) if args.kind in (None, f["kind"])]
                 if not chosen:
                     raise LabError("nothing to clear")
-                late = [f["kind"] for f in chosen if not clear(lab, f)["clear_verified"]]
+                # The last one in first: each was measured with those before it in force.
+                chosen = [clear(lab, f) for f in reversed(chosen)]
+                late, lost = [f["kind"] for f in chosen if not f["clear_verified"]], [f["kind"] for f in chosen if not f["verified"]]
                 if late:
                     raise LabError("taken out, but the effect had not gone: " + ", ".join(late))
+                if lost:
+                    raise LabError("cleared, but it had not lasted until then, so it is no label: " + ", ".join(lost))
                 print("cleared " + ", ".join(f["kind"] for f in chosen))
             else:
                 unknown = [kind for kind in args.kinds if kind not in FAULTS]

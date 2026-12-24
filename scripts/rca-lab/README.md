@@ -82,12 +82,22 @@ Service. The scripts reach it with `kubectl exec`.
 | `network_db` | `tc netem`: 50 ms and 5% loss from the service to port 5432 | The kernel's count of delayed packets, and slower answers | `network_loss` |
 | `downstream` | 300 ms more in the service | Slower answers | `downstream_slowdown` |
 | `payload` | Catalog answers of 512 KiB | Bytes a client receives | `payload_growth` |
-| `healthy` | Nothing: a control | No setting and no `netem` in force, every request answered | none |
+| `healthy` | Nothing: a control | No setting and no `netem` in force, every request answered, as fast as before | none |
 
 No probe uses the analysis engine, its evidence or Prometheus. Each measures before the
 fault, with it, and after it was cleared. A probe sends a short burst of requests of its
 own (at most 100), so it adds a little load. `apply` refuses when the system is not well
 beforehand. A fault that does not show within a minute is taken out, and the command fails.
+
+- **It lasts.** `clear` looks once more before it takes a fault out. One that no longer
+  shows, or whose system had a container restart meanwhile, is no longer `verified`: the
+  settings live in the processes and are gone with them.
+- **It is gone** when its effect no longer shows and clients get only 200, or what the
+  other faults still in force answer (429 of `rate_limit`, 503 of `retry_storm`). Clear
+  several in the reverse of the order they went in, as `clear` without a kind does.
+- **A control** has no second look. It fails at the first one, before it, at its start or
+  at its end, that finds a failed request, a median of 150 ms or more or 100 ms over the
+  one before it, a setting in force, or a container that restarted.
 
 A generator-saturated control is not here: the generator belongs to whoever runs the
 trial, and this lab touches only what it made. Limit the generator's CPU for such a trial
@@ -103,10 +113,10 @@ and check it with the generator's own measurements.
 | `id`, `kind`, `target`, `parameters` | Which fault, where, how strong |
 | `expected_signatures` | What the table above says; any of them is right |
 | `applied_at` | Just before the fault was put in, by this host's clock (UTC) |
-| `cleared_at` | When it had been taken out; for a restart, when the service was warm again. `null` while in force |
-| `verified` | Whether the probe saw the fault. A trial with `false` is not to be labelled |
+| `cleared_at` | When it had been taken out; for a restart, when `clear` first saw the service warm again. `collect.py` watches for that from the start, unless other faults are in force: then it is when they were out, which is later. `null` while in force |
+| `verified` | Whether the probe saw the fault, and still did before it was taken out. A trial with `false` is not to be labelled |
 | `clear_verified`, `clear_verified_at` | Whether and when the probe saw it gone |
-| `evidence` | What the probe measured `before`, `during` and `after` |
+| `evidence` | What the probe measured `before`, `during`, just before it was taken out (`until`) and `after`, and the `containers` each app ran in |
 | `error` | Why it failed, when it did |
 
 ## Collecting trials
@@ -158,12 +168,14 @@ A control goes through the same steps, probes included. Only one run may be unde
 on the controller, and nothing else may change the lab meanwhile.
 
 **Going on after a stop.** Run the same command again. Trials in the manifest are done.
-A run that was over and not yet recorded is recorded. An attempt that was cut off is
+A run that was over and not yet recorded is recorded, but only by the same plan file,
+unedited, and into the same corpus: its labels were fixed before it ran. An attempt that was cut off is
 discarded as `interrupted`, its fault taken out and its run aborted, and tried again
 with the same seed.
 
 **Discards.** Each is a line of the corpus's `discards.jsonl`, written before the next
-attempt: trial, seed, class, attempt, reason, detail, run, lab, plan and times. An
+attempt: trial, seed, class, attempt, reason, detail, run, lab, plan and times. The
+detail leaves out this host's directories, as the file is committed. An
 attempt that fails for a reason the plan does not list stops the collection, and
 nothing is discarded. No reason has to do with what an analysis said. Look at the
 discards of each class: a fault that often makes its runs fail leaves a class of mild
