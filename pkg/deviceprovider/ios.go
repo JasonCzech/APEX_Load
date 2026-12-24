@@ -43,9 +43,9 @@ const writeUDID = `write the device's udid as appium:udid`
 // ValidateIOSDevice checks how a script chooses its iPad on its own Appium
 // server, before a run; it says nothing about Android or a device cloud.
 // Without a udid, or with "auto", Appium may open a simulator, whose times are
-// not an iPad's. The local provider refuses a missing one; the generic one
-// may lead to a device portal that picks the device, so UnnamedIOSDevice only
-// warns about it. Of the references in Appium settings the run resolves only
+// not an iPad's. The local provider refuses both; the generic one may lead to
+// a device portal that picks the device, so UnnamedIOSDevice only warns. Of
+// the references in Appium settings the run resolves only
 // {{secret.NAME}}, so any other in a udid would be sent as it is written.
 func ValidateIOSDevice(provider string, devices []DeviceSelector, capabilities map[string]any) []error {
 	if !OwnIOS(provider, capabilities) {
@@ -74,7 +74,7 @@ func ValidateIOSDevice(provider string, devices []DeviceSelector, capabilities m
 			return []error{errors.New("capability udid must be text")}
 		case templated(secretReference.ReplaceAllString(udid, "")):
 			return []error{errors.New("capability udid holds a reference that is not resolved here: only {{secret.NAME}} is")}
-		case !templated(udid) && DeviceTag(udid) == "":
+		case known.Name() == Local && DeviceTag(udid) == "":
 			return []error{errors.New(`capability udid "auto" can open a simulator: ` + writeUDID)}
 		}
 	}
@@ -101,14 +101,31 @@ func ValidateUnmasked(capabilities map[string]any) []error {
 }
 
 // UnnamedIOSDevice says what a generic provider may open for an iOS script
-// that names no udid; empty when it names one, or when ValidateIOSDevice
+// that names no udid, or that holds "auto", also beside one: the server may
+// read either. Empty when it only names a device, or when ValidateIOSDevice
 // refuses it.
 func UnnamedIOSDevice(provider string, devices []DeviceSelector, capabilities map[string]any) string {
 	if known, err := Lookup(provider); err != nil || known.Name() != Generic || !AsksForIOS(capabilities) {
 		return ""
 	}
-	if len(devices) == 0 && requestedText(capabilities, selectorUDID) != "" {
-		return ""
+	if len(devices) == 0 {
+		named, auto := false, false
+		for _, place := range capabilityPlaces(capabilities, selectorUDID) {
+			if !place.written() {
+				continue
+			}
+			udid, isText := place.in[place.key].(string)
+			if !isText {
+				return ""
+			}
+			named, auto = named || DeviceTag(udid) != "", auto || DeviceTag(udid) == ""
+		}
+		if named && auto {
+			return `The script holds both a udid and "auto" as the udid. Appium may use "auto" and open another device than the one you named: remove "auto".`
+		}
+		if named {
+			return ""
+		}
 	}
 	if len(devices) > 0 && !slices.ContainsFunc(devices, func(device DeviceSelector) bool { return strings.TrimSpace(device.UDID) == "" }) {
 		return ""
@@ -216,13 +233,20 @@ const (
 	// WDALocalPort is the capability that holds WebDriverAgent's port on the
 	// Appium host.
 	WDALocalPort = "wdaLocalPort"
-	maxPort      = 65535
+	// webDriverAgentURL is the capability that names a WebDriverAgent already
+	// running on an iPad.
+	webDriverAgentURL = "webDriverAgentUrl"
+	maxPort           = 65535
 )
 
 // listWDAPortIssues checks the wdaLocalPort that a script with a list of
 // count devices writes; one that a reference still hides is checked as the
-// session opens.
+// session opens. A webDriverAgentUrl is one iPad's WebDriverAgent, so two
+// devices cannot have it.
 func listWDAPortIssues(capabilities map[string]any, count int) []error {
+	if count > 1 && CapabilityWritten(capabilities, webDriverAgentURL) {
+		return []error{fmt.Errorf("capability %s sends every device of the list to the same WebDriverAgent, which runs on one iPad: remove it, or give each iPad its own script and group", webDriverAgentURL)}
+	}
 	for _, place := range capabilityPlaces(capabilities, WDALocalPort) {
 		if text, _ := place.in[place.key].(string); !place.written() || templated(text) {
 			continue
@@ -277,6 +301,31 @@ func WrittenWDAPorts(capabilities map[string]any, entry DeviceEntry) (planned ma
 		}
 	}
 	return capabilities, ports, nil
+}
+
+// PlannedWDAPorts are the ports that a script's own wdaLocalPort gives its
+// count sessions (WrittenWDAPorts), before the run resolves its references.
+// known is false for a port that a reference hides, or that is none.
+func PlannedWDAPorts(capabilities map[string]any, count int) (ports []int, known bool) {
+	for _, place := range capabilityPlaces(capabilities, WDALocalPort) {
+		if text, _ := place.in[place.key].(string); templated(text) {
+			return nil, false
+		}
+	}
+	_, ports, err := WrittenWDAPorts(capabilities, DeviceEntry{Index: 1, Count: count})
+	return ports, err == nil && len(ports) > 0
+}
+
+// WebDriverAgentURLs are the webDriverAgentUrl texts the script wrote, in any
+// form.
+func WebDriverAgentURLs(capabilities map[string]any) []string {
+	var urls []string
+	for _, place := range capabilityPlaces(capabilities, webDriverAgentURL) {
+		if text, _ := place.in[place.key].(string); place.written() {
+			urls = append(urls, strings.TrimSpace(text))
+		}
+	}
+	return urls
 }
 
 // CapabilityWritten reports a capability the script wrote, bare, with the
@@ -445,6 +494,9 @@ type IOSDevice struct {
 	Model string
 	// Version is the OS version the device itself reports.
 	Version string
+	// VersionWritten: the script writes a platformVersion. Appium returns it
+	// for a real device without a check, so it is no answer of the device.
+	VersionWritten bool
 	// Width and Height are the window's, in points.
 	Width, Height float64
 	// Orientation and Thermal are as the device answered them.
@@ -460,7 +512,9 @@ type IOSDevice struct {
 func (r SessionRecord) WithIOSDevice(device IOSDevice, udid string, previous SessionRecord) SessionRecord {
 	sameDevice := r.DeviceTag != "" && r.DeviceTag == previous.DeviceTag
 	r.DeviceKind = kindOf(device, udid)
-	// The capability may only repeat what the script asked for.
+	if device.VersionWritten {
+		r.PlatformVersion = ""
+	}
 	version, model := cleanField(device.Version), cleanField(device.Model)
 	r.ThermalStart, r.ThermalEnd = thermalState(device.Thermal), ""
 	if sameDevice {

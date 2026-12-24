@@ -1113,6 +1113,7 @@ type Service struct {
 	maxAdoptionGrace                 time.Duration
 	runSupervisionDrain              time.Duration
 	runSupervisionHardGrace          time.Duration
+	runSupervisionIPadGrace          time.Duration
 	runSupervisionDrainingVUsers     int64
 	runSupervisionExpirations        atomic.Uint64
 	runSupervisionEscalations        atomic.Uint64
@@ -1357,6 +1358,7 @@ func NewService(generatorID string, maxVUsers int, opts ...ServiceOption) *Servi
 		maxAdoptionGrace:         maxAdoptionGrace,
 		runSupervisionDrain:      defaultRunSupervisionDrain,
 		runSupervisionHardGrace:  defaultRunSupervisionHardGrace,
+		runSupervisionIPadGrace:  iPadRunSupervisionHardGrace,
 		selfTermination:          make(chan SelfTerminationRequest, 1),
 		executionEpochManager:    executionEpochManager,
 		shutdown:                 make(chan struct{}),

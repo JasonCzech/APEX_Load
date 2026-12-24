@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -42,6 +43,25 @@ type deviceAppQueueFaults struct {
 	saves       atomic.Int32
 	// start, when set, answers for the commit that starts a run.
 	start atomic.Pointer[func() error]
+	// getRead and listRead, when set, hold the next read of a run, or of all
+	// runs, once its rows were read.
+	getRead, listRead atomic.Pointer[func()]
+}
+
+func (s *deviceAppQueueFaults) GetTest(id string) (*storage.TestRecord, error) {
+	record, err := s.SQLiteStore.GetTest(id)
+	if hold := s.getRead.Swap(nil); hold != nil {
+		(*hold)()
+	}
+	return record, err
+}
+
+func (s *deviceAppQueueFaults) ListTests(projectID string, folderID *string) ([]*storage.TestRecord, error) {
+	records, err := s.SQLiteStore.ListTests(projectID, folderID)
+	if hold := s.listRead.Swap(nil); hold != nil {
+		(*hold)()
+	}
+	return records, err
 }
 
 func (s *deviceAppQueueFaults) SaveTestStartIfExecutionLeaseHeldAndNoDeploymentLease(test *storage.TestRecord, leaseName, leaseOwnerID, deploymentLease, deploymentOwner, deploymentToken string) (bool, error) {
@@ -205,6 +225,40 @@ func (q *deviceAppQueue) uploading(t *testing.T) {
 	}
 }
 
+// begin starts read and returns once it has its rows at point; finish lets it
+// go on and waits for its end.
+func (q *deviceAppQueue) begin(t *testing.T, point *atomic.Pointer[func()], read func()) (finish func()) {
+	t.Helper()
+	held, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	finish = sync.OnceFunc(func() { close(release); <-done })
+	t.Cleanup(finish)
+	hold := func() { close(held); <-release }
+	point.Store(&hold)
+	go func() { defer close(done); read() }()
+	select {
+	case <-held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the read never reached the store")
+	}
+	return finish
+}
+
+// across runs change while read is held at point.
+func (q *deviceAppQueue) across(t *testing.T, point *atomic.Pointer[func()], read, change func()) {
+	t.Helper()
+	finish := q.begin(t, point, read)
+	change()
+	finish()
+}
+
+// editPacing changes the pacing of a run's group as the Command Center does.
+func (q *deviceAppQueue) editPacing(t *testing.T, id, group, revision string) {
+	t.Helper()
+	if _, err := q.runner.UpdateTestGroupRuntimeSettings(id, group, revision, &RuntimeSettingsOverride{Pacing: &dsl.PacingConfig{Type: "fixed_delay", DelayMs: 2000}}, []string{"pacing"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (q *deviceAppQueue) idle(t *testing.T) {
 	t.Helper()
 	eventually(t, "the upload to end", func() bool {
@@ -333,37 +387,260 @@ func TestFailedAppUploadGoesToShakeoutReview(t *testing.T) {
 	q.wantStarted(t, run.ID)
 }
 
-// A row read before the review was saved must not put the run back in the queue:
-// its schedule would never learn of the review.
+// A row read before the run's last change must not put the run back where it
+// was: a review would leave its schedule waiting, an edit would be lost.
 func TestReviewIsNotUndoneByAnOlderRead(t *testing.T) {
 	created := time.Now().UTC().Truncate(time.Microsecond)
-	for name, placement := range map[string]struct {
-		status     string
+	type placement struct {
 		state      string
 		slot       int
 		generation uint64
+	}
+	none, slot := placement{state: "unbound"}, placement{state: "bound_idle", slot: 1}
+	slotAndTerm, term := placement{state: "bound_idle", slot: 1, generation: 4}, placement{state: "unbound", generation: 4}
+	for _, tc := range []struct {
+		current string
+		stored  []string
+		// newer: a run in this status never had the stored one, so the row is
+		// newer whenever it was read.
+		newer      bool
+		placements []placement
 	}{
-		"no slot":              {status: "PENDING", state: "unbound"},
-		"a slot":               {status: "PENDING", state: "bound_idle", slot: 1},
-		"a slot and a term":    {status: "PENDING", state: "bound_idle", slot: 1, generation: 4},
-		"a term and no slot":   {status: "PENDING", state: "unbound", generation: 4},
-		"before it was queued": {status: "QUEUED", state: "unbound"},
+		{current: "SHAKEOUT_REVIEW", stored: []string{"QUEUED", "PENDING", "SHAKEOUT_REVIEW"}, placements: []placement{none, slot, slotAndTerm, term}},
+		{current: "QUEUED", stored: []string{"QUEUED", "PENDING", "SHAKEOUT_REVIEW"}, placements: []placement{none, slot, slotAndTerm, term}},
+		{current: "PENDING", stored: []string{"QUEUED", "PENDING", "SHAKEOUT_REVIEW"}, placements: []placement{none, slot, slotAndTerm, term}},
+		{current: "SHAKEOUT_REVIEW", stored: []string{"SCHEDULED", "RESERVED"}, placements: []placement{none, slot}},
+		{current: "QUEUED", stored: []string{"SCHEDULED", "RESERVED"}, placements: []placement{none, slot}},
+		{current: "PENDING", stored: []string{"SCHEDULED", "RESERVED"}, placements: []placement{none, slot}},
+		{current: "SCHEDULED", stored: []string{"SCHEDULED"}, placements: []placement{none, slot}},
+		{current: "RESERVED", stored: []string{"RESERVED"}, placements: []placement{none, slot}},
+		{current: "SCHEDULED", stored: []string{"QUEUED", "PENDING", "SHAKEOUT_REVIEW", "INITIALIZING", "ABORTED"}, newer: true, placements: []placement{none, slot}},
+		{current: "RESERVED", stored: []string{"QUEUED", "PENDING", "SHAKEOUT_REVIEW", "INITIALIZING", "ABORTED"}, newer: true, placements: []placement{none, slot}},
+	} {
+		for _, stored := range tc.stored {
+			for _, at := range tc.placements {
+				t.Run(fmt.Sprintf("%s and a stored %s, %s in slot %d and term %d", tc.current, stored, at.state, at.slot, at.generation), func(t *testing.T) {
+					run := &ManagedTest{
+						ID: "nightly-1", RefKey: "ref-nightly-1", ProjectID: storage.DefaultProjectID, CreatedAt: created, Status: tc.current,
+						placementState: at.state, executionSlot: at.slot, durableExecutionGeneration: at.generation, grantStateSeq: 5,
+					}
+					row := &storage.TestRecord{
+						ID: "nightly-1", RefKey: "ref-nightly-1", ProjectID: storage.DefaultProjectID, StartTime: created, Status: stored,
+						PlacementState: at.state, ExecutionSlot: at.slot, ExecutionGeneration: at.generation,
+					}
+					if got := staleStoredTestReadWithReadSeq(run, row, 4, true); got == tc.newer {
+						t.Errorf("a read from before the last change: refused = %v", got)
+					}
+					// A later read is news: another controller changed the run.
+					if staleStoredTestReadWithReadSeq(run, row, 5, true) {
+						t.Error("a read from after the last change was refused")
+					}
+				})
+			}
+		}
+	}
+}
+
+// A read that began before the app was uploaded, and ends before the queue goes
+// on, does not take the reference away: the app is uploaded once.
+func TestAppUploadIsNotUndoneByAnOlderRead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		point func(*deviceAppQueue) *atomic.Pointer[func()]
+		read  func(*testing.T, *deviceAppQueue, string)
+	}{
+		"a request for the run": {
+			func(q *deviceAppQueue) *atomic.Pointer[func()] { return &q.faults.getRead },
+			func(_ *testing.T, q *deviceAppQueue, id string) { q.runner.GetTest(id) },
+		},
+		"a leader's reload": {
+			func(q *deviceAppQueue) *atomic.Pointer[func()] { return &q.faults.listRead },
+			func(t *testing.T, q *deviceAppQueue, _ string) {
+				if err := q.runner.reloadStoredTests(); err != nil {
+					t.Error(err)
+				}
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			reviewed := &ManagedTest{
-				ID: "nightly-1", RefKey: "ref-nightly-1", ProjectID: storage.DefaultProjectID, CreatedAt: created, Status: "SHAKEOUT_REVIEW",
-				placementState: placement.state, executionSlot: placement.slot, durableExecutionGeneration: placement.generation, grantStateSeq: 5,
+			q := newDeviceAppQueue(t, newGatedDeviceCloud())
+			run := q.deviceRun(t, "shop")
+			q.start(t, run.ID)
+			q.uploading(t)
+			promoting, promote := make(chan struct{}, 1), make(chan struct{})
+			hold := func() {
+				select {
+				case promoting <- struct{}{}:
+				default:
+				}
+				<-promote
 			}
-			queued := &storage.TestRecord{
-				ID: "nightly-1", RefKey: "ref-nightly-1", ProjectID: storage.DefaultProjectID, StartTime: created, Status: placement.status,
-				PlacementState: placement.state, ExecutionSlot: placement.slot, ExecutionGeneration: placement.generation,
+			q.runner.promotePendingPassHook.Store(&hold)
+			resume := sync.OnceFunc(func() { close(promote) })
+			defer resume()
+			q.across(t, tc.point(q), func() { tc.read(t, q, run.ID) }, func() {
+				close(q.cloud.gate)
+				select {
+				case <-promoting:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the upload did not wake the queue")
+				}
+			})
+			resume()
+			q.wantStarted(t, run.ID)
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			if q.cloud.count() != 1 || len(q.shakeouts) != 1 || q.shakeouts[0] != "bs://upload-1" {
+				t.Fatalf("uploads = %v, shakeouts = %v", q.cloud.uploads, q.shakeouts)
 			}
-			if !staleStoredTestReadWithReadSeq(reviewed, queued, 4, true) {
-				t.Error("a read from before the review was applied")
+		})
+	}
+}
+
+// Nor does a read that began before an edit of a waiting group undo the edit.
+func TestGroupSettingsEditIsNotUndoneByAnOlderRead(t *testing.T) {
+	start := time.Now().UTC().Add(6 * time.Hour)
+	for _, tc := range []struct {
+		status     string
+		reload     bool
+		parameters bool
+	}{
+		{status: "QUEUED"},
+		{status: "PENDING"},
+		{status: "QUEUED", parameters: true},
+		{status: "PENDING", parameters: true},
+		{status: "PENDING", reload: true},
+		{status: "SCHEDULED", reload: true},
+		{status: "RESERVED", reload: true},
+		{status: "PENDING", reload: true, parameters: true},
+		{status: "SCHEDULED", reload: true, parameters: true},
+		{status: "RESERVED", reload: true, parameters: true},
+	} {
+		t.Run(fmt.Sprintf("%s, a leader's reload %v, parameters %v", tc.status, tc.reload, tc.parameters), func(t *testing.T) {
+			q := newDeviceAppQueue(t, &fakeDeviceCloud{})
+			script := httpScript("shop-script", "shop-script")
+			script.Parameters = []dsl.Parameter{{Name: "Region", Type: "list", Values: []string{"east", "west"}, Update: "once", Selection: "random"}}
+			q.runner.StoreScript(script)
+			req := CreateTestRequest{Name: "shop", ProjectID: storage.DefaultProjectID, Duration: "30s", ScriptID: script.ID, VUsers: 1}
+			if tc.status == "SCHEDULED" || tc.status == "RESERVED" {
+				req.ScheduledStartAt, req.ReserveLaunchWindow = &start, tc.status == "RESERVED"
 			}
-			// A later read is news: another controller restarted the run.
-			if staleStoredTestReadWithReadSeq(reviewed, queued, 5, true) {
-				t.Error("a read from after the review was refused")
+			run, err := q.runner.CreateTest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q.runner.mu.Lock()
+			group := q.runner.tests[run.ID].Groups[0].Name
+			if tc.status == "PENDING" {
+				err = q.runner.markTestPendingLockedWithExpectedTerm(q.runner.tests[run.ID], "capacity unavailable", nil)
+			}
+			status := q.runner.tests[run.ID].Status
+			q.runner.mu.Unlock()
+			if err != nil || status != tc.status {
+				t.Fatalf("status = %s, %v", status, err)
+			}
+			view, err := q.runner.GetTestGroupParametersView(run.ID, group)
+			if err != nil {
+				t.Fatal(err)
+			}
+			point, read := &q.faults.getRead, func() { q.runner.GetTest(run.ID) }
+			if tc.reload {
+				point, read = &q.faults.listRead, func() {
+					if err := q.runner.reloadStoredTests(); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			q.across(t, point, read, func() {
+				if !tc.parameters {
+					q.editPacing(t, run.ID, group, view.Revision)
+					return
+				}
+				parameters := cloneScriptParameters(view.Parameters)
+				parameters[0].Selection = "sequential"
+				if _, err := q.runner.UpdateTestGroupParameters(run.ID, group, view.Revision, parameters); err != nil {
+					t.Fatal(err)
+				}
+			})
+			q.runner.mu.RLock()
+			defer q.runner.mu.RUnlock()
+			got := q.runner.tests[run.ID].Groups[0]
+			if tc.parameters {
+				if got.script.Parameters[0].Selection != "sequential" {
+					t.Fatalf("parameters = %+v", got.script.Parameters)
+				}
+			} else if got.RuntimeSettings == nil || got.RuntimeSettings.Pacing == nil || got.script.Config.Pacing.DelayMs != 2000 {
+				t.Fatalf("settings = %+v", got.RuntimeSettings)
+			}
+		})
+	}
+}
+
+// A request that read a run before the last leader changed or deleted it, and
+// ends while the next leader reloads, leaves the older row in memory. The
+// reload refuses its newer row once, and still ends with what is stored.
+func TestTakeoverReloadEndsWithTheNewerRow(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deleted %v", deleted), func(t *testing.T) {
+			q := newDeviceAppQueue(t, &fakeDeviceCloud{})
+			run := q.create(t, "shop", httpScript("shop-script", "shop-script"), false)
+			row := func() *storage.TestRecord {
+				record, err := q.store.GetTest(run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return record
+			}
+			save := func(record *storage.TestRecord) {
+				if err := q.store.SaveTest(record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The run has been in an execution term, and is back in the queue.
+			db, err := sql.Open("sqlite", q.store.BackendInfo().DSN)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.Exec(`UPDATE tests SET execution_generation = 4, placement_state = 'bound_idle' WHERE id = ?`, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			older := row()
+			group := decodeStoredGroups(older.Groups)[0].Name
+			q.editPacing(t, run.ID, group, mustGroupSettingsRevision(t, q.runner, run.ID, group))
+			newer := row()
+			save(older)
+
+			finishRequest := q.begin(t, &q.faults.getRead, func() { q.runner.GetTest(run.ID) })
+			q.runner.mu.Lock()
+			delete(q.runner.tests, run.ID) // this controller had not seen the run yet
+			q.runner.mu.Unlock()
+			save(newer)
+			finishReload := q.begin(t, &q.faults.listRead, func() {
+				if err := q.runner.reloadStoredTests(); err != nil {
+					t.Error(err)
+				}
+			})
+			finishRequest()
+			inMemory := func() (known bool, delay int) {
+				q.runner.mu.RLock()
+				defer q.runner.mu.RUnlock()
+				test := q.runner.tests[run.ID]
+				if test == nil {
+					return false, 0
+				}
+				return true, test.Groups[0].script.Config.Pacing.DelayMs
+			}
+			if known, delay := inMemory(); !known || delay == 2000 {
+				t.Fatalf("the request left known = %v, delay = %d", known, delay)
+			}
+			if deleted {
+				if err := q.store.DeleteTest(run.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finishReload()
+			if known, delay := inMemory(); known == deleted || (known && delay != 2000) {
+				t.Fatalf("the reload left known = %v, delay = %d", known, delay)
 			}
 		})
 	}

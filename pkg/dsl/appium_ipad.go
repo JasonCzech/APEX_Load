@@ -60,7 +60,8 @@ func AppiumIOSWarnings(script *Script) []string {
 }
 
 // appiumSessionPauseWarning compares the script's longest pause with how long
-// Appium keeps a session that gets no command.
+// Appium keeps a session that gets no command. Device metrics do not count: a
+// simulator has none, and an iPad's one source can stop during a run.
 func appiumSessionPauseWarning(script *Script) string {
 	cfg := script.Config.Appium
 	seconds, ok := deviceprovider.IOSNewCommandTimeout(cfg.Provider.Name, cfg.Capabilities)

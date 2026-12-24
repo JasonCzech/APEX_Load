@@ -61,6 +61,14 @@ describe('RunReportFindings', () => {
     expect(container.querySelectorAll('input, select, textarea')).toHaveLength(0)
   })
 
+  it('names the area of a device finding', async () => {
+    await act(async () => {
+      root.render(<RunReportFindings findings={[{ id: 'device-hot', severity: 'minor', sentence: 'Hot.', jump: { section: 'device', label: 'Review device results' } }]} onJump={vi.fn()} />)
+    })
+    const cells = Array.from(container.querySelectorAll('tbody tr[data-finding-id] td, tbody tr[data-finding-id] th'), cell => cell.textContent?.trim())
+    expect(cells).toContain('Device')
+  })
+
   it('renders a structured sortable table with area pills, severity summary, and action jumps', async () => {
     const onJump = vi.fn()
     await act(async () => {

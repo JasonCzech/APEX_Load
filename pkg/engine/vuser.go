@@ -138,6 +138,8 @@ type VUser struct {
 	ActionBoundaryCtx context.Context
 	SkipInit          bool
 	SkipTeardown      bool
+	// teardownStepsBegun is set by beginTeardownSteps.
+	teardownStepsBegun bool
 	// rng, when set, makes random template builtins ({{fn.random}}, {{fake.*}})
 	// deterministic. Set by the replay path; nil in load runs (time-seeded).
 	rng *rand.Rand
@@ -514,6 +516,11 @@ func (vu *VUser) runLifecycleActionsInternal(actionCtx, boundaryCtx context.Cont
 	previousPhase := vu.resultPhase
 	vu.resultPhase = strings.ToLower(strings.TrimSpace(phase))
 	defer func() { vu.resultPhase = previousPhase }()
+	if vu.resultPhase == "teardown" && len(actions) > 0 {
+		// For the own session of an at-once block or a parallel branch;
+		// runTeardown did it before the steps' own time began.
+		vu.beginTeardownSteps()
+	}
 	lc := &lifecycleRun{
 		vu:                       vu,
 		actionCtx:                actionCtx,

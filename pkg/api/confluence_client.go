@@ -146,6 +146,15 @@ func confluencePageBodyWithOptions(report *RunArchiveReport, reportURL, lightHTM
 	}
 	if report.Verdict != nil {
 		fmt.Fprintf(&b, "<p><strong>Verdict:</strong> %s — %s</p>", e(report.Verdict.Status), e(report.Verdict.Explanation))
+		if note := strings.TrimSpace(report.Verdict.Note); note != "" {
+			fmt.Fprintf(&b, "<p><strong>Note:</strong> %s</p>", e(note))
+		}
+	}
+	// An analyst's verdict has no note, and the page has no device section.
+	for _, condition := range reportDeviceConditions(report) {
+		if report.Verdict == nil || !strings.Contains(report.Verdict.Note, condition) {
+			fmt.Fprintf(&b, "<p><strong>Device conditions:</strong> %s</p>", e(condition))
+		}
 	}
 	twoDecimals := func(unit string) func(float64) string {
 		return func(value float64) string { return fmt.Sprintf("%.2f", value) + unit }

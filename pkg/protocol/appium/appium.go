@@ -193,6 +193,8 @@ type Appium struct {
 	// stepAttempt is the next step's attempt (BeginStepAttempt; 0: not
 	// told).
 	stepAttempt int
+	// tearingDown is set once the teardown steps come (BeginTeardownSteps).
+	tearingDown bool
 	// deviceLogs keeps the sessions' whole device logs when
 	// config.appium.evidence.device_log is on (devlog.go).
 	deviceLogs *deviceLogs
@@ -211,9 +213,11 @@ var lookupProvider = deviceprovider.Lookup
 
 // Init opens the Appium session the script's capabilities describe; a device
 // cloud may take minutes to allocate a device and install the app.
-func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
+func (a *Appium) Init(ctx context.Context, config map[string]any) error {
+	opened := false
 	defer func() {
-		if err != nil {
+		// Also when it panics: nothing tears this session down.
+		if !opened {
 			a.freeWDAPort()
 		}
 	}()
@@ -252,6 +256,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
 	a.provider = provider
 	a.tornDown.Store(false)
 	a.videosWanted.Store(false)
+	a.tearingDown = false
 	driver, err := newWebDriver(serverURL, policyHosts)
 	if err != nil {
 		return err
@@ -293,12 +298,14 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
 		a.evidenceShare = protocol.NewDeviceEvidenceShare()
 	}
 	a.evidence.probe, a.evidence.share, a.evidence.handoff = a.secretProbe, a.evidenceShare, a.evidenceHandoff
+	a.watchHardStop()
 	if err := a.openSession(ctx); err != nil {
 		return err
 	}
 	a.measureHubRTT(ctx)
 	a.startSampler()
 	a.startEvidenceLoop()
+	opened = true
 	return nil
 }
 
@@ -1007,6 +1014,8 @@ func (a *Appium) markSessionLost(cause error) {
 	a.sessionCapabilities = nil
 	a.lost = true
 	a.openDevices.Lose(a.device.Index)
+	// The record is still this session's.
+	a.refreshWaiting()
 	// The recording went with the session.
 	if a.evidence != nil && a.evidence.active != nil {
 		a.evidence.active = nil
@@ -1039,6 +1048,13 @@ func isAutomationServerGone(err error) bool {
 		strings.Contains(failure.message, "instrumentation process is not running")
 }
 
+// BeginTeardownSteps gets the session ready for the script's teardown steps
+// (protocol.TeardownStepsObserver).
+func (a *Appium) BeginTeardownSteps() {
+	a.endIPadRecording()
+	a.putBackXCUIWaits()
+}
+
 // Teardown closes the session, so a device cloud frees the device.
 func (a *Appium) Teardown(ctx context.Context) error {
 	if ctx == nil {
@@ -1058,9 +1074,12 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	// Only an explicit hard stop or abort of the run counts: a virtual user
 	// shed at a duration end or a scale-down, or a teardown deadline that
 	// ran out, still deletes every session.
-	hardStop := a.evidenceCut || a.runHardStop != nil && a.runHardStop.Err() != nil
-	// The session is deleted next, before anything is handed off, so a
-	// slow archive never holds the device. The deletes share one deadline:
+	hardStop := a.evidenceCut || a.stoppedHard()
+	if hardStop {
+		a.handOffBeforeDelete()
+	}
+	// The session is deleted next, before anything (else) is handed off, so
+	// a slow archive never holds the device. The deletes share one deadline:
 	// what is left of the caller's, within minTeardownDelete and
 	// maxTeardownDelete, so a hung hub cannot hold the teardown longer.
 	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), teardownDeleteBudget(ctx))
@@ -1068,12 +1087,16 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	session := a.session
 	a.session = ""
 	var errs []error
+	left := false
 	if session != "" {
-		err := a.driver.deleteSession(deleteCtx, session)
+		var err error
+		left, err = a.deleteAtEnd(deleteCtx, session)
 		if err != nil && !errors.Is(err, context.Canceled) && !isUnknownSession(err) {
 			errs = append(errs, fmt.Errorf("close the appium session: %w", err))
 		}
 	}
+	// The hard stop may have come during the delete.
+	hardStop = hardStop || a.recordsOwnIPad() && a.stoppedHard()
 	// A lost session the server would not delete at renewal is asked
 	// again; a hard stop does not wait for that (the hub's own timeout
 	// frees them).
@@ -1083,7 +1106,11 @@ func (a *Appium) Teardown(ctx context.Context) error {
 		}
 	}
 	a.abandoned = nil
-	a.openDevices.Release(a.device.Index)
+	if release := func() { a.openDevices.Release(a.device.Index) }; left {
+		a.afterLateSessions(release)
+	} else {
+		release()
+	}
 	// Only now is the evidence handed off. A device cloud's own video is
 	// ready only some time after the session went: it is left for
 	// CollectDeviceVideos, so waiting holds no teardown.

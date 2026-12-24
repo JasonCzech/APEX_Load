@@ -191,11 +191,16 @@ func baselineDeviceMeasurements(experience *RunArchiveDeviceExperience, mapGroup
 }
 
 // baselineDeviceOtherLabels are the devices a VUser drove besides the one
-// its rows are labelled with, by renewal or by parallel branches.
+// its rows are labelled with, by renewal or by parallel branches. An iOS
+// device's label ends in its tag, so another label with that end is the same
+// device's.
 func baselineDeviceOtherLabels(device DeviceExperienceDevice, label string) []string {
 	var out []string
+	sameDevice := func(other string) bool {
+		return other == label || device.DeviceTag != "" && ownIOSDevice(device) && strings.HasSuffix(other, " · "+device.DeviceTag)
+	}
 	for _, other := range slices.Concat(device.OtherLabels, device.ParallelLabels) {
-		if other = strings.TrimSpace(other); other != "" && other != label && !slices.Contains(out, other) {
+		if other = strings.TrimSpace(other); other != "" && !sameDevice(other) && !slices.Contains(out, other) {
 			out = append(out, other)
 		}
 	}
@@ -304,10 +309,12 @@ func baselineDevicePairMetric(a, b *BaselineMeasurement) string {
 // step. A label two devices share in the current run or in a baseline, or a
 // device without one, pairs with that baseline by label, group and VUser
 // instead, so the same device pairs with itself however many others share
-// its name; another baseline's rows do not change that. Rows are sorted by
-// device, the whole-run row first, then by step.
+// its name; another baseline's rows do not change that. An iOS device pairs by
+// its tag, under the current run's label (baselineDevicesByTag). Rows are
+// sorted by device, the whole-run row first, then by step.
 func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselineComparisonRun, qualifications map[string][]string) ([]BaselineComparisonRow, bool) {
 	runs := append([]*baselineComparisonRun{current}, baselines...)
+	devices := baselineDevicesByTag(runs)
 	type user struct {
 		group string
 		vuser int
@@ -316,10 +323,10 @@ func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselin
 	// rows also carry the group and VUser.
 	shared := map[string]bool{"": true}
 	labelUsers := make([]map[string]map[user]bool, len(runs))
-	for i, run := range runs {
+	for i := range runs {
 		users := map[string]map[user]bool{}
 		labelUsers[i] = users
-		for _, entry := range run.devices {
+		for _, entry := range devices[i] {
 			if users[entry.label] == nil {
 				users[entry.label] = map[user]bool{}
 			}
@@ -365,9 +372,9 @@ func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselin
 	}
 	byRun := make([]map[baselineDeviceKey]baselineDeviceEntry, len(runs))
 	keys := map[baselineDeviceKey]baselineDeviceEntry{}
-	for i, run := range runs {
+	for i := range runs {
 		byRun[i] = map[baselineDeviceKey]baselineDeviceEntry{}
-		for _, entry := range run.devices {
+		for _, entry := range devices[i] {
 			key := keyOf(i, entry)
 			if _, seen := byRun[i][key]; seen {
 				continue

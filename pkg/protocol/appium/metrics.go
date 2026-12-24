@@ -1098,6 +1098,9 @@ func (a *Appium) FlushDeviceSamples() *protocol.DeviceMetrics {
 	if a.sampler == nil && a.crash == nil {
 		return nil
 	}
+	// First, so that the look at the app below cannot hold the session while an
+	// iPad records.
+	a.endIPadRecording()
 	a.busy.Lock()
 	defer a.busy.Unlock()
 	a.completeLateRecord()

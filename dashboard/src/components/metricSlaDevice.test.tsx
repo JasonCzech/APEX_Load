@@ -192,7 +192,7 @@ it('labels a simulator beside a comparison\'s device figures and lists how the i
   expect(deviceMeasurementText(measurement('simulator'))).toBe('UI P90 800 ms · 150 samples · simulator, not iPad performance')
   expect(deviceMeasurementText(measurement('not_confirmed'))).toBe('UI P90 800 ms · 150 samples · device not confirmed')
   expect(deviceMeasurementText(measurement('real'))).toBe('UI P90 800 ms · 150 samples')
-  const note = 'Release 1: iPad: not in the same conditions in both runs: orientation portrait in the current run, landscape in the baseline.'
+  const note = 'Release 1: not in the same conditions in both runs (orientation portrait in the current run, landscape in the baseline): iOS 26.1 · 0a1b2c.'
   const snapshot = {
     baselines: [{ id: 'b', name: 'Release 1', release_id: '', release_name: '', scenario_id: 's', status: 'COMPLETE', vusers: 1, peak_vusers: 1, pinned: false, archive_available: true }],
     devices: [{ id: 'device/0', name: 'Login', group: 'devices', device: 'iPad', source: 'device', unit: 'ms', current: measurement('real'), baselines: {} }],

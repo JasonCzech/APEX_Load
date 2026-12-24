@@ -21,6 +21,10 @@ func comparisonDigest(value any) string {
 }
 
 func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTest) {
+	written := map[string]*RuntimeSettingsOverride{}
+	for _, g := range test.Groups {
+		written[g.Name] = g.RuntimeSettings
+	}
 	groups := make([]TestGroup, 0, len(p.Groups))
 	for _, g := range p.Groups {
 		g.ScriptID = ""
@@ -36,7 +40,7 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		if g.DeviceCount == 0 {
 			g.DeviceProvider = ""
 		}
-		g.RuntimeSettings = runtimeSettingsWithoutDeviceApp(g.RuntimeSettings)
+		g.RuntimeSettings = rowForFingerprint(written[g.Name], g.DeviceProvider)
 		groups = append(groups, g)
 	}
 	scripts := map[string]string{}
@@ -54,7 +58,7 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		Groups  []TestGroup
 		Runtime any
 		Scripts map[string]string
-	}{groups, runtimeSettingsWithoutDeviceApp(p.RuntimeSettings), scripts})
+	}{groups, rowForFingerprint(test.RuntimeSettings, runDeviceProvider(groups)), scripts})
 	p.Workload = frozenWorkloadKey(p, test, scripts)
 	p.ComparisonMetrics = map[string]BaselineMetricDefinition{}
 	for _, target := range externalMetricTargetsForTest(test) {

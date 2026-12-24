@@ -198,6 +198,25 @@ func (vu *VUser) finishDeviceArtifacts(ctx context.Context) {
 	provider.FinishDeviceArtifacts(ctx)
 }
 
+// beginTeardownSteps tells the protocol that the teardown steps come next
+// (protocol.TeardownStepsObserver), once. The time that takes is left out of
+// the transactions still open.
+func (vu *VUser) beginTeardownSteps() {
+	observer, ok := vu.Proto.(protocol.TeardownStepsObserver)
+	if !ok || vu.teardownStepsBegun {
+		return
+	}
+	vu.teardownStepsBegun = true
+	started := time.Now()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			slog.Warn("the device session could not be prepared for the teardown steps", "vuser", vu.ID, "panic", recovered)
+		}
+		vu.noteSourceTransactionThinkTime(time.Since(started))
+	}()
+	observer.BeginTeardownSteps()
+}
+
 // noteStepAttempt tells a protocol that watches attempts which attempt of
 // the step it runs next.
 func (vu *VUser) noteStepAttempt(attempt int) {

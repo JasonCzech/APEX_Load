@@ -62,8 +62,12 @@ type DeviceSession struct {
 	WindowSize  string `json:"window_size,omitempty"`
 	Orientation string `json:"orientation,omitempty"`
 	// ThermalStart and ThermalEnd are an iOS device's thermal state
-	// ("nominal", "fair", "serious" or "critical") as its session opened and
-	// as its VUser ended; a lost session has no end reading.
+	// ("nominal", "fair", "serious" or "critical") as its VUser's first
+	// session opened and as the VUser ended. After a renewal on the same
+	// device the first known start stays, unless the device was serious or
+	// critical, and hotter, at the renewal
+	// (deviceprovider.SessionRecord.WithIOSDevice). A lost session has no end
+	// reading.
 	ThermalStart string `json:"thermal_start,omitempty"`
 	ThermalEnd   string `json:"thermal_end,omitempty"`
 	// AppPackage is the app the device metrics describe, and AppPackageFrom

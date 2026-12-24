@@ -352,6 +352,10 @@ func agentErrorPatternFindings(runID string, report *RunArchiveReport) []AgentFi
 	return findings
 }
 
+// agentDeviceDetailMaxRunes bounds the detail of a finding on the devices,
+// which names some of them.
+const agentDeviceDetailMaxRunes = 1024
+
 func agentCompletenessFindings(runID string, report *RunArchiveReport) []AgentFinding {
 	var findings []AgentFinding
 	for _, gap := range report.Completeness.Findings {
@@ -361,14 +365,18 @@ func agentCompletenessFindings(runID string, report *RunArchiveReport) []AgentFi
 		default:
 			severity = agentSeverityMinor
 		}
-		// Step times that may be too long are not missing evidence, and the
-		// message is the controller's own.
-		if gap.Dimension == completenessDimensionDeviceTiming {
+		// What the device figures must not be read as is not missing evidence,
+		// and the message is the controller's own.
+		if title := deviceFindingTitles[gap.Dimension]; title != "" {
+			kind, key := agentKindDeviceConditions, gap.Dimension
+			if gap.Dimension == completenessDimensionDeviceTiming {
+				kind, key = agentKindDeviceTiming, "idle_wait"
+			}
 			findings = append(findings, AgentFinding{
-				ID: agentFindingID(agentKindDeviceTiming, "idle_wait"), Kind: agentKindDeviceTiming, Severity: severity, Confidence: agentConfidenceHigh,
-				Title:    deviceTimingFindingTitle,
-				Detail:   gap.Message,
-				Sources:  []string{"device_timing"},
+				ID: agentFindingID(kind, key), Kind: kind, Severity: severity, Confidence: agentConfidenceHigh,
+				Title:    title,
+				Detail:   agentSafeText(gap.Message, agentDeviceDetailMaxRunes),
+				Sources:  []string{kind},
 				Evidence: []AgentEvidenceRef{{Ref: "report", URI: agentTestPath(runID, "/archive/report")}},
 			})
 			continue

@@ -3159,7 +3159,7 @@ export interface DeviceSession {
   app_version?: string
   app_build?: string
   app_source?: DeviceAppSource
-  /** Below, iOS only and absent when unknown: whether the device was real (a simulator's times are not an iPad's), its window in points, how it was held, and its thermal state as the session opened and ended. */
+  /** Below, iOS only and absent when unknown: whether the device was real (a simulator's times are not an iPad's), its window in points, how it was held, and its thermal state at the start and the end of its VUser. After a renewal on the same device the first known start stays, unless the device was serious or critical, and hotter, at the renewal. */
   device_kind?: 'real' | 'simulator' | 'not_confirmed' | string
   window_size?: string
   orientation?: 'portrait' | 'landscape' | string

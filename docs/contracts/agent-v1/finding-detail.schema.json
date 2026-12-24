@@ -35,7 +35,8 @@
             "anomaly",
             "rca_hypothesis",
             "auto_stop",
-            "device_timing"
+            "device_timing",
+            "device_conditions"
           ]
         },
         "severity": {

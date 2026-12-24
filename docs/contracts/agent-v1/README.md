@@ -118,6 +118,7 @@ Each finding has a `kind`, a `severity` (`blocker`, `major`, `minor`, `info`) an
 | `rca_hypothesis` | the presented root-cause hypotheses, ranked |
 | `auto_stop` | the automatic stop rule that ended the run |
 | `device_timing` | device step times that may include the driver's idle wait; `detail` says how many step runs and what to do |
+| `device_conditions` | iOS devices that were simulators, not confirmed to be real, or hot; `detail` names them. Never changes the verdict |
 
 ### Metric SLAs
 

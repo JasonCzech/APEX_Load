@@ -69,12 +69,7 @@ func comparisonWorkloadKey(r *baselineComparisonRun, mappings map[string]string,
 	key.Groups = named
 	// The runtime digest is keyed by group name, so it is taken under the
 	// comparison names; a renamed group with the same settings then matches.
-	// An older archive holds a device that its rows name as it was written, so
-	// the rows are digested as they are shown now.
-	rows := RunArchiveProvenance{
-		RuntimeSettings: maskRuntimeSettingsOn(provenance.RuntimeSettings, runDeviceProvider(provenance.Groups)),
-		Groups:          maskTestGroupsRuntimeSettings(provenance.Groups),
-	}
+	rows := maskRowsForComparison(provenance)
 	key.RuntimeDigest = workloadRuntimeDigest(&rows, comparisonName)
 	key.Population = population
 	return key

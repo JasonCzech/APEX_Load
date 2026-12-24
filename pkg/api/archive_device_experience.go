@@ -1711,7 +1711,9 @@ func deviceExperienceEvidenceFor(sessions []protocol.DeviceEvidenceSession, note
 // deviceExperienceVideoNotes are a device's DeviceExperienceEvidence
 // VideoNotes, each text once, from its sessions' records: the clean-ups
 // first, then the recordings taken (to compare with what is found on the
-// iPad), then why a session was not recorded, or not to its end.
+// iPad), then why a session was not recorded, or not to its end. A session's
+// record is the one its last file or omission carried, and an iPad's omission
+// carries the reason, also one that came late.
 func deviceExperienceVideoNotes(sessions []protocol.DeviceEvidenceSession) []string {
 	var recordings int64
 	var cleanUps, reasons []string

@@ -727,6 +727,9 @@ func buildLightDashboardPayload(
 			payload.Annotations = notes
 		}
 	}
+	// The page shows an analyst's verdict without the computed one's note, and
+	// a composed report may have no verdict block.
+	renderData.keepDeviceConditions = opts.Definition != nil || payload.Verdict == nil || payload.Verdict.Note != renderData.Verdict.Note
 
 	payload.Transactions = buildLightTransactions(report)
 	payload.Groups = buildLightGroups(report)

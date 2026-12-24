@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +25,10 @@ type evidenceStopProbe struct {
 	tornDown  bool
 	stoppedAt bool
 	ran       bool
+	// order is the steps that ran and when the teardown steps were announced,
+	// which takes begins.
+	order  []string
+	begins time.Duration
 }
 
 var (
@@ -70,6 +76,9 @@ func (p *evidenceStopProbe) Name() string { return "device-evidence-stop-probe" 
 func (p *evidenceStopProbe) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
 	p.mu.Lock()
 	p.ran = true
+	if len(p.order) == 0 || p.order[len(p.order)-1] != action.Name {
+		p.order = append(p.order, action.Name)
+	}
 	p.mu.Unlock()
 	// A short step, so a shed virtual user is usually mid-step.
 	select {
@@ -86,6 +95,14 @@ func (p *evidenceStopProbe) BindRunHardStop(ctx context.Context) {
 	p.mu.Lock()
 	p.hardStop = ctx
 	p.mu.Unlock()
+}
+
+func (p *evidenceStopProbe) BeginTeardownSteps() {
+	p.mu.Lock()
+	p.order = append(p.order, "teardown steps come")
+	begins := p.begins
+	p.mu.Unlock()
+	time.Sleep(begins)
 }
 
 func (p *evidenceStopProbe) FinishDeviceArtifacts(ctx context.Context) {
@@ -231,6 +248,91 @@ func TestAtOnceLifecycleBindsTheRunHardStop(t *testing.T) {
 		if ran && !bound {
 			t.Fatalf("protocol %d ran a step without the run's hard stop bound", i)
 		}
+	}
+}
+
+// The protocol is told before the first teardown step, however the run ends,
+// and only when there is one.
+func TestProtocolIsToldBeforeTheTeardownSteps(t *testing.T) {
+	const told = "teardown steps come"
+	for name, tc := range map[string]struct {
+		stop     func(*MultiGroupEngine)
+		atOnce   bool
+		teardown []dsl.Action
+	}{
+		"a graceful stop":   {stop: (*MultiGroupEngine).GracefulStop, teardown: []dsl.Action{{Name: "cleanup", Type: "request", Target: "/"}}},
+		"a hard stop":       {stop: (*MultiGroupEngine).Stop, teardown: []dsl.Action{{Name: "cleanup", Type: "request", Target: "/"}}},
+		"at once":           {stop: (*MultiGroupEngine).GracefulStop, atOnce: true, teardown: []dsl.Action{{Name: "cleanup", Type: "request", Target: "/"}}},
+		"no teardown steps": {stop: (*MultiGroupEngine).Stop},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resetEvidenceStopProbes(t)
+			group := evidenceStopGroup(1, false)
+			group.Script.Teardown = tc.teardown
+			if tc.atOnce {
+				group.InitStrategy = "at_once"
+			}
+			mge, err := NewMultiGroup(MultiGroupConfig{Groups: []GroupConfig{group}, Duration: 30 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = mge.Run(context.Background())
+			}()
+			waitForActiveVUsers(t, mge, 1)
+			for end := time.Now().Add(10 * time.Second); len(stepOrder()) == 0 && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
+			tc.stop(mge)
+			select {
+			case <-done:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the run did not end")
+			}
+			order := stepOrder()
+			first := slices.Index(order, told)
+			if len(tc.teardown) == 0 {
+				if first >= 0 {
+					t.Fatalf("told without teardown steps: %v", order)
+				}
+				return
+			}
+			if first < 0 || slices.Index(order, "cleanup") < first || slices.Contains(order[first:], "main") {
+				t.Fatalf("the order is %v", order)
+			}
+		})
+	}
+}
+
+// stepOrder joins what the probes saw, in the order they were made.
+func stepOrder() []string {
+	var order []string
+	for _, probe := range snapshotEvidenceStopProbes() {
+		probe.mu.Lock()
+		order = append(order, probe.order...)
+		probe.mu.Unlock()
+	}
+	return order
+}
+
+// What the protocol does before the teardown steps counts in no transaction
+// that is still open, and takes none of the steps' own time.
+func TestTimeBeforeTheTeardownStepsIsLeftOut(t *testing.T) {
+	t.Setenv("APEXLOAD_TEARDOWN_TIMEOUT", "300ms")
+	const begins = 400 * time.Millisecond
+	probe := &evidenceStopProbe{begins: begins}
+	vu := &VUser{Proto: probe, Metrics: NewMetricsCollector(16), Script: &dsl.Script{Teardown: []dsl.Action{{Name: "cleanup", Type: "request", Target: "/"}}}, userWorkStarted: true, Variables: map[string]string{}}
+	state := &sourceTransactionRuntimeState{startedAt: time.Now()}
+	vu.sourceTransactions = map[string]*sourceTransactionRuntimeState{"checkout": state}
+	run := &vuserRun{vu: vu, cfg: &vu.Script.Config, ctx: context.Background(), iterCtx: context.Background(), logger: slog.New(slog.DiscardHandler)}
+	run.runTeardown()
+	if took := sourceTransactionDuration(state, time.Now()); took >= begins {
+		t.Errorf("the open transaction counts %v", took)
+	}
+	if !slices.Contains(probe.order, "cleanup") {
+		t.Errorf("the teardown step had no time left: %v", probe.order)
 	}
 }
 

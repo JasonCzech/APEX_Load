@@ -193,13 +193,13 @@ func evaluateBaselineRegression(s *BaselineComparisonSnapshot) *BaselineRegressi
 				a, okA := baselineRegressionValue(row.Current, metric)
 				base, okB := baselineRegressionValue(cell.Measurement, metric)
 				qualified := s.Current.Status != "COMPLETE" || b.Status != "COMPLETE"
-				idleWait := ""
+				timesOnly := ""
 				for _, q := range cell.Qualification {
 					switch {
 					case q == baselineTooFewSuccesses:
-					case strings.HasPrefix(q, baselineIdleWaitOneSide):
+					case baselineTimesOnly(q):
 						if strings.HasPrefix(metric, "successful_") && !baselineAttemptMetric(metric) {
-							idleWait = q
+							timesOnly = q
 						}
 					default:
 						qualified = true
@@ -216,8 +216,8 @@ func evaluateBaselineRegression(s *BaselineComparisonSnapshot) *BaselineRegressi
 					v.Evidence = append(v.Evidence, e)
 					continue
 				}
-				if idleWait != "" {
-					e.Reason = idleWait
+				if timesOnly != "" {
+					e.Reason = timesOnly
 					v.Unavailable++
 					v.Evidence = append(v.Evidence, e)
 					continue
