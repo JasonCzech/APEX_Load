@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppiumConfig, ScriptDefinition } from '../types/scripts'
 import RuntimeFields from './AppiumRuntimeFields'
 import { appiumAppFileProblem, appiumAppWith, appiumDeviceSummary, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
+import { CanonicalGroupFilterContext } from './runtime-settings/canonicalGroupFilter'
+import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { focusRuntimeSettingControl } from './runtime-settings/focusRuntimeSettingControl'
 import { requiresScriptBaseURL } from './scriptAuthoringAssist'
 import { useAppiumAppUpload } from './useAppiumAppUpload'
 
@@ -429,5 +432,200 @@ describe('AppiumRuntimeFields', () => {
       capabilities: { platformName: 'iOS', 'appium:deviceName': 'iPad Air' },
     })).toBe('iOS · iPad Air · hub.example.com')
     expect(appiumDeviceSummary(undefined)).toBe('server pending')
+  })
+})
+
+const NEW_IPAD: AppiumConfig = { server_url: 'http://127.0.0.1:4723', capabilities: { platformName: 'iOS', 'appium:automationName': 'XCUITest' } }
+
+describe('the iPad setup', () => {
+  let container: HTMLDivElement
+  let root: Root
+  let config: AppiumConfig
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  /** The fields as the editor holds them, in one canonical group or (null) all of them. */
+  async function mount(start: AppiumConfig, group: CanonicalRuntimeGroupId | null = null) {
+    config = start
+    const render = () => root.render(
+      <CanonicalGroupFilterContext.Provider value={group}>
+        <AppiumRuntimeFields config={config} onChange={next => { config = next; render() }} />
+      </CanonicalGroupFilterContext.Provider>,
+    )
+    await act(async () => render())
+  }
+
+  const setup = () => container.querySelector<HTMLElement>('.appium-ipad-setup')!
+  const text = (label: string) => {
+    const found = Array.from(setup().querySelectorAll('label')).find(item => item.textContent === label)!
+    return setup().querySelector<HTMLInputElement>(`[id="${found.htmlFor}"]`)!
+  }
+  const box = (label: string) => Array.from(container.querySelectorAll('label')).find(item => item.textContent === label)!.querySelector('input')!
+  const provider = () => container.querySelector<HTMLSelectElement>('[data-catalog-path="config.appium.provider.name"] select')!
+  const raw = () => container.querySelector<HTMLTextAreaElement>('[data-catalog-path="config.appium.capabilities"] textarea')!
+  const advanced = () => Array.from(container.querySelectorAll('details'))
+  const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => act(async () => setValue(input, value))
+  const click = (element: HTMLElement) => act(async () => element.click())
+  async function choose(select: HTMLSelectElement, value: string) {
+    await act(async () => {
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+
+  it('comes first, and writes the capabilities and evidence the other fields use', async () => {
+    await mount({ ...NEW_IPAD, capabilities: { ...NEW_IPAD.capabilities, 'appium:xcodeOrgId': 'TEAM' } })
+    expect(container.querySelector('.appium-ipad-setup, details')).toBe(setup())
+    expect(setup().querySelector('[data-catalog-path="config.appium.server_url"]')).not.toBeNull()
+    // Everything else waits under a closed Advanced.
+    expect(advanced().map(item => item.open)).toEqual([false, false, false])
+    expect(advanced().every(item => !item.querySelector('summary')!.hidden)).toBe(true)
+
+    await type(text('iPad UDID'), '{{secret.IPAD_UDID}}')
+    await type(text('App bundle ID'), 'com.example.shop')
+    await click(box('Keep the app signed in'))
+    await click(box('Record the screen'))
+    expect(config.capabilities).toEqual({
+      platformName: 'iOS', 'appium:automationName': 'XCUITest', 'appium:xcodeOrgId': 'TEAM',
+      'appium:udid': '{{secret.IPAD_UDID}}', 'appium:bundleId': 'com.example.shop', 'appium:noReset': true,
+    })
+    expect(config.evidence).toEqual({ video: true })
+    expect(setup().textContent).toContain('References project secret IPAD_UDID')
+    expect(JSON.parse(raw().value)).toEqual(config.capabilities)
+
+    // One video switch when all groups are on screen.
+    expect(container.querySelectorAll('[data-catalog-path="config.appium.evidence.video"]')).toHaveLength(0)
+    await click(box('Keep the app signed in'))
+    await type(text('App bundle ID'), '')
+    expect(Object.keys(config.capabilities!)).not.toContain('appium:noReset')
+    expect(Object.keys(config.capabilities!)).not.toContain('appium:bundleId')
+  })
+
+  it('reads what the raw capabilities and config.appium hold, and writes it where the author did', async () => {
+    await mount({ capabilities: { platformName: 'iOS', 'appium:options': { udid: 'OLD', bundleId: 'com.example.old', noReset: 'true', wdaLocalPort: 8200 } }, app: { id: 'com.example.old' } })
+    expect([text('iPad UDID').value, text('App bundle ID').value, box('Keep the app signed in').checked]).toEqual(['OLD', 'com.example.old', true])
+    await type(text('iPad UDID'), 'NEW')
+    await type(text('App bundle ID'), 'com.example.new')
+    expect(config.capabilities).toEqual({ platformName: 'iOS', 'appium:options': { udid: 'NEW', bundleId: 'com.example.new', noReset: 'true', wdaLocalPort: 8200 } })
+    expect(config.app).toEqual({ id: 'com.example.new' })
+
+    await type(raw(), '{"platformName": "iOS", "appium:udid": "RAW", "appium:bundleId": "com.example.raw"}')
+    expect([text('iPad UDID').value, text('App bundle ID').value, box('Keep the app signed in').checked]).toEqual(['RAW', 'com.example.raw', false])
+  })
+
+  it('picks the Local provider when a UDID is first entered, and says so', async () => {
+    await mount(NEW_IPAD)
+    // Local needs a UDID: a bundle id alone leaves the provider.
+    await type(text('App bundle ID'), 'com.example.shop')
+    expect(config.provider).toBeUndefined()
+    await type(text('iPad UDID'), '{{secret.IPAD_UDID}}')
+    expect(config.provider).toEqual({ name: 'local' })
+    expect(setup().querySelector('[role="status"]')!.textContent).toContain('Device provider set to Local')
+
+    // The author's choice stays, also while the UDID is edited.
+    await choose(provider(), '')
+    expect(setup().querySelector('[role="status"]')!.textContent).toBe('')
+    await type(text('iPad UDID'), 'OTHER')
+    expect(config.provider).toBeUndefined()
+    // Clearing and entering it again must not replace the picked Generic.
+    await type(text('iPad UDID'), '')
+    await type(text('iPad UDID'), 'AGAIN')
+    expect(config.provider).toBeUndefined()
+  })
+
+  it.each([
+    { name: 'generic', provider: 'generic' },
+    { name: 'a device cloud', provider: 'kobiton' },
+  ])('leaves a provider written as $name', async ({ provider: name }) => {
+    await mount({ ...NEW_IPAD, provider: { name } })
+    await type(text('iPad UDID'), 'ABC')
+    expect(config.provider).toEqual({ name })
+  })
+
+  it('says what a missing or unusable UDID means', async () => {
+    await mount({ ...NEW_IPAD, provider: { name: 'local' } })
+    expect(setup().textContent).toContain('The Local provider needs it')
+    expect(text('iPad UDID').getAttribute('aria-invalid')).toBe('true')
+    await type(text('iPad UDID'), 'auto')
+    expect(setup().textContent).toContain('auto can open a simulator')
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await mount({ ...NEW_IPAD, devices: [{ udid: '{{secret.IPAD_1}}' }] })
+    expect(text('iPad UDID').disabled).toBe(true)
+    expect(setup().textContent).toContain('This script has a device list')
+    expect(advanced()[0].querySelector('summary')!.textContent).toContain('Set here: Devices.')
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await mount({ ...NEW_IPAD, provider: { name: 'browserstack' } })
+    expect(text('iPad UDID').disabled).toBe(true)
+    expect(setup().textContent).toContain('BrowserStack chooses a device by its name')
+  })
+
+  it('warns when the session would remove the app and its sign-in', async () => {
+    await mount({ ...NEW_IPAD, app: { ref: '/builds/shop.ipa' } })
+    expect(setup().textContent).toContain('can remove the installed app and its sign-in')
+    await click(box('Keep the app signed in'))
+    expect(setup().textContent).not.toContain('can remove the installed app and its sign-in')
+    // Keeping the sign-in keeps the old build too, and it must still say so.
+    expect(setup().textContent).toContain('the new build is not installed')
+  })
+
+  it('says what an iPad does not measure or keep', async () => {
+    await mount(NEW_IPAD)
+    expect(container.textContent).toContain('On an iPad: battery level only')
+    expect(container.textContent).not.toContain('need adb shell')
+    const log = box('Keep the device log')
+    expect(log.disabled).toBe(true)
+    expect(container.querySelector(`[id="${log.getAttribute('aria-describedby')}"]`)!.textContent)
+      .toBe('Android only; on an iPad APEX reads the log only to say why the app stopped.')
+
+    // One that is on can still be turned off.
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await mount({ ...NEW_IPAD, evidence: { device_log: true } })
+    expect(box('Keep the device log').disabled).toBe(false)
+    await click(box('Keep the device log'))
+    expect(config.evidence).toBeUndefined()
+  })
+
+  it('leaves an Android script as it was', async () => {
+    await mount({ capabilities: { platformName: 'Android', 'appium:automationName': 'UiAutomator2' } })
+    expect(container.querySelector('.appium-ipad-setup')).toBeNull()
+    expect(advanced().every(item => item.open && item.querySelector('summary')!.hidden)).toBe(true)
+    expect(box('Keep the device log').disabled).toBe(false)
+    expect(container.textContent).toContain('need adb shell')
+    expect(container.querySelectorAll('[data-catalog-path="config.appium.evidence.video"]')).toHaveLength(1)
+  })
+
+  it('keeps the capabilities field in place and open while the platform is typed to iOS', async () => {
+    await mount({ capabilities: { platformName: 'Android' } }, 'protocol_behavior_session')
+    const field = raw()
+    await act(async () => field.focus())
+    await type(field, '{"platformName": "iOS"}')
+    expect(raw()).toBe(field)
+    expect(document.activeElement).toBe(field)
+    expect(field.closest('details')!.open).toBe(true)
+  })
+
+  it('opens Advanced for a settings search or a link that focuses a field in it', async () => {
+    await mount(NEW_IPAD, 'protocol_behavior_session')
+    // The video switch stands beside its segment length here, for a search to find.
+    expect(container.querySelector('[data-catalog-path="config.appium.evidence.video"]')).not.toBeNull()
+    const box = advanced()[0]
+    expect(box.open).toBe(false)
+    await act(async () => { focusRuntimeSettingControl(container, ['config.appium.timing.probe']) })
+    expect(box.open).toBe(true)
+    expect((document.activeElement as HTMLElement).closest('[data-catalog-path="config.appium.timing.probe"]')).not.toBeNull()
   })
 })

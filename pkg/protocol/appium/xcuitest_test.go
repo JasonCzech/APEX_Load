@@ -99,7 +99,7 @@ func (f *fakeAppium) answerXCUITest(method, path string, body map[string]any, re
 	if script != "" {
 		x.scripts = append(x.scripts, script)
 	}
-	if f.answerIOSDevice(method, path, script, reply) || f.answerSyslog(path, script, body, reply) || f.answerIOSApp(method, path, script, body, reply) || f.answerRecorder(script, body, reply) || f.answerFreeze(path, script, body, reply) {
+	if f.answerIOSDevice(method, path, script, body, reply) || f.answerSyslog(path, script, body, reply) || f.answerIOSApp(method, path, script, body, reply) || f.answerRecorder(script, body, reply) || f.answerFreeze(path, script, body, reply) {
 		return true
 	}
 	switch {
@@ -1251,7 +1251,7 @@ func TestIOSCrashWhileTheAppOpens(t *testing.T) {
 		states []int
 		crash  bool
 	}{
-		"back after 5 s": {action: execute("mobile: backgroundApp", map[string]any{"seconds": float64(5)}), states: []int{appStateNotRunning}, crash: true},
+		"back after 5 s": {action: execute("mobile: backgroundApp", map[string]any{"seconds": float64(5)}), states: []int{appStateForeground, appStateNotRunning}, crash: true},
 		"opened by link": {before: &away, action: link, states: []int{appStateForeground, appStateNotRunning}, crash: true},
 		"opened slowly":  {before: &away, action: link, states: []int{appStateBackground, appStateBackground, appStateForeground, appStateNotRunning}, crash: true},
 		"never back":     {before: &away, action: link, states: []int{appStateBackground, appStateNotRunning}},

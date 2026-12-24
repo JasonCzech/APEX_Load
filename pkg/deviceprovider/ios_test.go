@@ -172,24 +172,30 @@ func TestAppWithoutNoResetWarns(t *testing.T) {
 		capabilities map[string]any
 		want         string
 	}{
-		"app":                 {App{}, map[string]any{"appium:app": "/a.ipa"}, "noReset"},
-		"app in options":      {App{}, map[string]any{"appium:options": map[string]any{"app": "/a.ipa"}}, "noReset"},
-		"app setting":         {App{Ref: "/a.ipa"}, nil, "noReset"},
-		"noReset false":       {App{}, map[string]any{"appium:app": "/a.ipa", "appium:noReset": false}, "noReset"},
-		"noReset":             {App{}, map[string]any{"appium:app": "/a.ipa", "noReset": true}, ""},
+		"app":                 {App{}, map[string]any{"appium:app": "/a.ipa"}, "first removes"},
+		"app in options":      {App{}, map[string]any{"appium:options": map[string]any{"app": "/a.ipa"}}, "first removes"},
+		"app setting":         {App{Ref: "/a.ipa"}, nil, "first removes"},
+		"noReset false":       {App{}, map[string]any{"appium:app": "/a.ipa", "appium:noReset": false}, "first removes"},
+		"noReset":             {App{}, map[string]any{"appium:app": "/a.ipa", "noReset": true}, "the new build is not installed"},
+		"noReset, ref":        {App{Ref: "/a.ipa"}, map[string]any{"appium:options": map[string]any{"noReset": "true"}}, "the new build is not installed"},
+		"noReset, no app":     {App{ID: "com.example.app"}, map[string]any{"appium:noReset": true}, ""},
 		"fullReset":           {App{}, map[string]any{"appium:bundleId": "com.example.app", "appium:fullReset": true}, "fullReset"},
 		"fullReset and keeps": {App{}, map[string]any{"appium:app": "/a.ipa", "appium:noReset": true, "fullReset": true}, "fullReset"},
 		"upgrade only":        {App{}, map[string]any{"appium:app": "/a.ipa", "appium:options": map[string]any{"enforceAppInstall": false}}, "normally keeps"},
 		"upgrade, text":       {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": "false"}, "normally keeps"},
 		"enforced":            {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": true}, "first removes"},
 		"upgrade, fullReset":  {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": false, "fullReset": true}, "fullReset"},
-		"upgrade, noReset":    {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": false, "noReset": true}, ""},
+		"upgrade, noReset":    {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": false, "noReset": true}, "the new build is not installed"},
 		"bundle id only":      {App{ID: "com.example.app"}, map[string]any{"appium:bundleId": "com.example.app"}, ""},
 	} {
 		for _, provider := range []string{Local, Generic} {
 			got := IOSAppDataWarning(provider, test.app, with(xcuitest, test.capabilities))
 			if test.want == "" && got != "" || test.want != "" && !strings.Contains(got, test.want) {
 				t.Errorf("%s on %s: %q, want %q", name, provider, got, test.want)
+			}
+			// No advice to set noReset without saying what it keeps.
+			if strings.Contains(got, "appium:noReset keeps") && !strings.Contains(got, "the new build is not installed") {
+				t.Errorf("%s on %s: %q", name, provider, got)
 			}
 		}
 		if got := IOSAppDataWarning(Kobiton, test.app, with(xcuitest, test.capabilities)); got != "" {

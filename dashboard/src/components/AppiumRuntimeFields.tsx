@@ -1,11 +1,16 @@
+import './AppiumRuntimeFields.css'
 import { useEffect, useId, useRef, useState } from 'react'
 
 import type { AppiumConfig } from '../types/scripts'
+import AppiumAdvanced from './AppiumAdvanced'
 import AppiumAppFields from './AppiumAppFields'
+import { appiumTargetsIOS } from './appiumIPadModel'
+import AppiumIPadSetup from './AppiumIPadSetup'
 import type { AppiumAppUpload } from './useAppiumAppUpload'
 import { MAX_GROUP_DEVICES } from './deviceListModel'
 import DeviceListEditor from './DeviceListEditor'
 import MillisecondsInput from './MillisecondsInput'
+import { useCanonicalGroupFilter } from './runtime-settings/canonicalGroupFilter'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
 import {
@@ -105,7 +110,12 @@ export default function AppiumRuntimeFields({
   // Options by cloud, so a change of provider and back loses nothing.
   const optionsByCloud = useRef<Record<string, Record<string, unknown>>>({})
   const lastCloud = useRef('')
+  const [localChosen, setLocalChosen] = useState(false)
+  // A provider the author picks here, Generic included, is not replaced by Local.
+  const providerPicked = useRef(false)
   const chooseProvider = (name: string) => {
+    providerPicked.current = true
+    setLocalChosen(false)
     if (cloud) optionsByCloud.current[providerName] = providerOptions || {}
     if (cloud) lastCloud.current = providerName
     const options = appiumOptionsForCloud(name, optionsByCloud.current[name], optionsByCloud.current[lastCloud.current])
@@ -120,49 +130,75 @@ export default function AppiumRuntimeFields({
   const setMetrics = (change: Partial<AppiumMetricsConfig>) => onChange({ ...current, metrics: appiumMetricsWith(current.metrics, change) })
   const evidence = current.evidence || {}
   const setEvidence = (change: Partial<AppiumEvidenceConfig>) => onChange({ ...current, evidence: appiumEvidenceWith(current.evidence, change) })
+  // An iPad or iPhone script leads with its setup and keeps the rest under Advanced.
+  const ios = appiumTargetsIOS(current)
+  const shownGroup = useCanonicalGroupFilter()
+  const deviceLogHintId = useId()
+  const changeSetup = (change: AppiumConfig) => {
+    const next = providerPicked.current && change.provider?.name !== current.provider?.name ? { ...change, provider: current.provider } : change
+    if (!current.provider?.name && next.provider?.name === 'local') setLocalChosen(true)
+    onChange(next)
+  }
+
+  const connection = (
+    <>
+      <label className="full-width" data-catalog-path="config.appium.server_url">
+        <span>Appium server URL</span>
+        <input
+          autoComplete="off"
+          spellCheck={false}
+          value={current.server_url || ''}
+          onChange={e => onChange({ ...current, server_url: e.target.value })}
+          placeholder="http://127.0.0.1:4723 or https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub"
+        />
+        {serverReferences.length > 0 && (
+          <span className="field-hint" data-secret-reference-note>
+            References project secret {serverReferences.join(', ')}, resolved at run time and never shown here.
+          </span>
+        )}
+      </label>
+      <label data-catalog-path="config.appium.provider.name">
+        <span>Device provider</span>
+        <select
+          value={providerName}
+          onChange={e => chooseProvider(e.target.value)}
+        >
+          <option value="">Generic: the session as written (default)</option>
+          {providerName === 'generic' && <option value="generic">Generic</option>}
+          <option value="local">Local lab device, emulator or simulator</option>
+          {Object.entries(APPIUM_DEVICE_CLOUDS).map(([name, { label }]) => (
+            <option key={name} value={name}>{label} (not yet verified live)</option>
+          ))}
+          {providerName && !cloud && !['generic', 'local'].includes(providerName) && (
+            <option value={providerName}>{providerName} (not supported)</option>
+          )}
+        </select>
+        <span className="field-hint">
+          {cloud
+            ? `Opens the session on ${cloud.label}. The server URL must be https://{{secret.USER}}:{{secret.KEY}}@${cloud.hub}/wd/hub. Built from ${cloud.label}'s public documentation; not yet run against a live account.`
+            : ios
+            ? `${providerName === 'local' ? 'Local is an iPad or simulator next to the generator, named by its UDID; APEX does not start Appium.' : providerName ? 'For an iPad next to the generator choose Local.' : 'APEX sets Local when you enter the UDID here, unless you picked a provider.'} iOS is checked on a simulated iPad only, never on a real one.`
+            : 'Local is a phone, iPad, emulator or simulator the lab runs next to the generator; APEX does not start Appium or the emulator. For an iPad, write its udid: iOS is checked on a simulated iPad only, never on a real one.'}
+        </span>
+      </label>
+    </>
+  )
 
   // Laid out in the canonical groups the catalog assigns each field.
   return (
     <>
       <CanonicalSubGroup group="target_identity" heading="Target & identity">
+        {ios && <AppiumIPadSetup config={current} connection={connection} localChosen={localChosen} onChange={changeSetup} />}
+        <AppiumAdvanced
+          collapsible={ios}
+          title="devices and app"
+          set={[
+            providerOptions && 'Device cloud options', !!current.devices?.length && 'Devices', current.app?.ref && 'App reference',
+            current.app?.file && 'App file', current.app?.id && 'App ID', current.app?.version && 'App version', current.app?.build && 'App build',
+          ]}
+        >
         <div className="form-grid">
-          <label className="full-width" data-catalog-path="config.appium.server_url">
-            <span>Appium server URL</span>
-            <input
-              autoComplete="off"
-              spellCheck={false}
-              value={current.server_url || ''}
-              onChange={e => onChange({ ...current, server_url: e.target.value })}
-              placeholder="http://127.0.0.1:4723 or https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub"
-            />
-            {serverReferences.length > 0 && (
-              <span className="field-hint" data-secret-reference-note>
-                References project secret {serverReferences.join(', ')}, resolved at run time and never shown here.
-              </span>
-            )}
-          </label>
-          <label data-catalog-path="config.appium.provider.name">
-            <span>Device provider</span>
-            <select
-              value={providerName}
-              onChange={e => chooseProvider(e.target.value)}
-            >
-              <option value="">Generic: the session as written (default)</option>
-              {providerName === 'generic' && <option value="generic">Generic</option>}
-              <option value="local">Local lab device, emulator or simulator</option>
-              {Object.entries(APPIUM_DEVICE_CLOUDS).map(([name, { label }]) => (
-                <option key={name} value={name}>{label} (not yet verified live)</option>
-              ))}
-              {providerName && !cloud && !['generic', 'local'].includes(providerName) && (
-                <option value={providerName}>{providerName} (not supported)</option>
-              )}
-            </select>
-            <span className="field-hint">
-              {cloud
-                ? `Opens the session on ${cloud.label}. The server URL must be https://{{secret.USER}}:{{secret.KEY}}@${cloud.hub}/wd/hub. Built from ${cloud.label}'s public documentation; not yet run against a live account.`
-                : 'Local is a phone, iPad, emulator or simulator the lab runs next to the generator; APEX does not start Appium or the emulator. For an iPad, write its udid: iOS is checked on a simulated iPad only, never on a real one.'}
-            </span>
-          </label>
+          {!ios && connection}
           {(cloud || providerOptions) && (
             <label className="full-width" htmlFor={providerOptionsId} data-catalog-path="config.appium.provider.options">
               <span>Device cloud options (JSON)</span>
@@ -197,8 +233,14 @@ export default function AppiumRuntimeFields({
           </div>
           <AppiumAppFields config={current} cloudLabel={cloud?.label} appUpload={appUpload} onChange={onChange} />
         </div>
+        </AppiumAdvanced>
       </CanonicalSubGroup>
       <CanonicalSubGroup group="transport_connections" heading="Transport & connections">
+        <AppiumAdvanced
+          collapsible={ios}
+          title="timeouts"
+          set={[current.session_timeout_ms !== undefined && 'Session start timeout', current.element_timeout_ms !== undefined && 'Element wait']}
+        >
         <div className="form-grid">
           <label data-catalog-path="config.appium.session_timeout_ms">
             <span>Session start timeout (ms)</span>
@@ -217,8 +259,17 @@ export default function AppiumRuntimeFields({
             />
           </label>
         </div>
+        </AppiumAdvanced>
       </CanonicalSubGroup>
       <CanonicalSubGroup group="protocol_behavior_session" heading="Protocol behavior & session">
+        <AppiumAdvanced
+          collapsible={ios}
+          title="capabilities, timing, metrics and evidence"
+          set={[
+            current.timing && 'Step timing', current.metrics && 'Device metrics', evidence.relaunch_after_crash === false && 'Relaunch off',
+            !!evidence.video_segment_seconds && 'Video segment length', evidence.keep_pixels_after_sensitive_input && 'Keep pixels', evidence.device_log && 'Device log',
+          ]}
+        >
         <div className="form-grid">
           <label className="full-width" data-catalog-path="config.appium.capabilities">
             <span>Capabilities (JSON)</span>
@@ -287,7 +338,9 @@ export default function AppiumRuntimeFields({
               <option value="off">Off</option>
             </select>
             <span className="field-hint">
-              CPU, memory, battery, network and frames, sampled only between steps. CPU, frames and battery temperature need adb shell: the local provider with Appium started with --allow-insecure=uiautomator2:adb_shell, or Kobiton.
+              {ios
+                ? 'On an iPad: battery level only, sampled between steps. CPU, memory, network and frames are not measured.'
+                : 'CPU, memory, battery, network and frames, sampled only between steps. CPU, frames and battery temperature need adb shell: the local provider with Appium started with --allow-insecure=uiautomator2:adb_shell, or Kobiton.'}
             </span>
           </label>
           <label data-catalog-path="config.appium.metrics.interval_ms">
@@ -309,14 +362,17 @@ export default function AppiumRuntimeFields({
             />
             <span>Relaunch the app after a crash</span>
           </label>
-          <label className="checkbox-label" data-catalog-path="config.appium.evidence.video">
-            <input
-              type="checkbox"
-              checked={evidence.video === true}
-              onChange={e => setEvidence({ video: e.target.checked || undefined })}
-            />
-            <span>Record the device screen</span>
-          </label>
+          {/* The iPad setup has this switch; here it stands beside its segment length, unless both are on screen. */}
+          {(!ios || shownGroup !== null) && (
+            <label className="checkbox-label" data-catalog-path="config.appium.evidence.video">
+              <input
+                type="checkbox"
+                checked={evidence.video === true}
+                onChange={e => setEvidence({ video: e.target.checked || undefined })}
+              />
+              <span>Record the device screen</span>
+            </label>
+          )}
           <label data-catalog-path="config.appium.evidence.video_segment_seconds">
             <span>Video segment length (s)</span>
             <input
@@ -351,11 +407,16 @@ export default function AppiumRuntimeFields({
             <input
               type="checkbox"
               checked={evidence.device_log === true}
+              // On iOS it keeps nothing; one that is on can still be turned off.
+              disabled={ios && evidence.device_log !== true}
+              aria-describedby={ios ? deviceLogHintId : undefined}
               onChange={e => setEvidence({ device_log: e.target.checked || undefined })}
             />
             <span>Keep the device log</span>
           </label>
+          {ios && <span id={deviceLogHintId} className="field-hint appium-wide">Android only; on an iPad APEX reads the log only to say why the app stopped.</span>}
         </div>
+        </AppiumAdvanced>
       </CanonicalSubGroup>
     </>
   )

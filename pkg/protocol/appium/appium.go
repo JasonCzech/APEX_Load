@@ -153,6 +153,9 @@ type Appium struct {
 	// with, looked for as each session opens until found (launch.go); it
 	// stays for the virtual user's later sessions, renewals included.
 	openedApp string
+	// endAwake stops what keeps a session alive that waits for its first
+	// step (keepAwake); Init sets it.
+	endAwake func()
 	// crash watches the app for crashes and not-responding events
 	// (crash.go); always set once Init ran.
 	crash *crashWatch
@@ -305,6 +308,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	a.measureHubRTT(ctx)
 	a.startSampler()
 	a.startEvidenceLoop()
+	a.keepAwake()
 	opened = true
 	return nil
 }
@@ -541,6 +545,10 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// the transaction around it.
 	var nudge chan struct{}
 	defer func() { wakeEvidenceLoop(nudge) }()
+	// From here the steps' own commands keep the session alive.
+	if a.endAwake != nil {
+		a.endAwake()
+	}
 	// A sample round in flight finishes first, and a round a tick owed
 	// while an earlier step held the session is taken now; the step's clock
 	// starts after both, so the wait is not part of the step's time.
@@ -554,6 +562,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// starts; like the wait, it is left out of the transactions around it.
 	// So are the wait for a frozen app and the switching of the freeze check.
 	relaunched := a.awaitThaw(ctx, action)
+	// An app that stopped in a pause is counted before a step that would
+	// open, close or hide it.
+	relaunched += a.checkBeforeAppControl(ctx, action)
 	took, relaunch := a.relaunchAfterCrash(ctx, action)
 	relaunched += took
 	// An unavailable log is probed again before the command, so the backlog
@@ -1073,6 +1084,9 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	// The engine took the samples after the virtual user's last step
 	// (FlushDeviceSamples) just before; any taken since are dropped.
 	a.stopSampler()
+	if a.endAwake != nil {
+		a.endAwake()
+	}
 	if a.driver == nil {
 		a.outbox.deliverAll()
 		return nil

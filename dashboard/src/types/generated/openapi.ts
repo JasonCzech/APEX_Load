@@ -6143,6 +6143,7 @@ export interface operations {
                 "os"?: string;
                 "other_labels"?: Array<string>;
                 "parallel_labels"?: Array<string>;
+                "pixels_note"?: string;
                 "provider"?: string;
                 "session_key"?: string;
                 "started"?: boolean;
@@ -110823,6 +110824,7 @@ export interface operations {
                 "os"?: string;
                 "other_labels"?: Array<string>;
                 "parallel_labels"?: Array<string>;
+                "pixels_note"?: string;
                 "provider"?: string;
                 "session_key": string;
                 "started": boolean;

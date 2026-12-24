@@ -357,6 +357,30 @@ func (a *Appium) appStopped(ctx context.Context) ([]crashEvent, error) {
 	return []crashEvent{event}, nil
 }
 
+// checkBeforeAppControl looks, before a step that opens, closes or hides an
+// app, whether the app expected in front stopped since the last check, in a
+// pause say: the step's command would overwrite what is known of it, and a
+// launch would start it again as if nothing had happened. A stop found is
+// counted as before the step. An app the script closed, or that went to the
+// background, is none. A close of a frozen app deals with one that ended
+// itself (ios_close.go). It returns what the look took, which is left out of
+// the step's time.
+func (a *Appium) checkBeforeAppControl(ctx context.Context, action *protocol.Action) time.Duration {
+	if action == nil || !a.checksAppState() || !(opensApp(action) || hidesApp(action) || a.closesApp(action, nil) != "") {
+		return 0
+	}
+	// Only the stop of an app last seen in front is counted.
+	if s := a.expectedApp(); s.name == "" || s.state != appStateForeground && s.stopped == nil || a.closesFrozenApp(action) != nil {
+		return 0
+	}
+	started := time.Now()
+	// An error ends the session, which the step finds.
+	if stopped, err := a.appStopped(ctx); err == nil && len(stopped) > 0 {
+		a.countBeforeStep(ctx, stopped)
+	}
+	return time.Since(started)
+}
+
 // noteAppState says on the step that the app is not in front.
 func (a *Appium) noteAppState(result *protocol.Result) {
 	if !a.checksAppState() || !a.ios.answered {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { DeviceEvidenceList, MetricsHistoryPoint, RunArchiveReport, TestSummary } from '../../types'
+import type { DeviceEvidenceList, DeviceExperienceDevice, MetricsHistoryPoint, RunArchiveReport, TestSummary } from '../../types'
 import { getErrorMessage } from '../../utils/errorUtils'
 import SectionTimeline from '../runReport/SectionTimeline'
 import type { TimelineAnnotation } from '../runReport/SynchronizedTimeline'
@@ -9,6 +9,7 @@ import type { TimelineOverlay } from '../runReport/timelineOverlays'
 import type { ReportViewState } from '../runReport/reportViewState'
 import { deviceExperienceApi } from './deviceExperienceApi'
 import {
+  defaultLaneMetricView,
   deviceEventMarks,
   deviceEventOverlays,
   deviceLanes,
@@ -27,6 +28,7 @@ import DeviceLaneRow, { type LaneStepsState } from './DeviceLaneRow'
 import DeviceLogViewer, { type DeviceLogFocus } from './DeviceLogViewer'
 import { deviceLogOmissionText, laneDeviceLogOmissions, laneDeviceLogs, laneDeviceLogUnreadable, stepForLogTime, stepZoomWindow } from './deviceLogModel'
 import DeviceStepPanel from './DeviceStepPanel'
+import DeviceStepTables from './DeviceStepTables'
 import DeviceVideoPlayer, { type DeviceVideoRequest } from './DeviceVideoPlayer'
 import './DeviceExperience.css'
 
@@ -93,9 +95,9 @@ function omissionNotes(report: RunArchiveReport, evidence: DeviceEvidenceList | 
   return notes
 }
 
-/** The video notes of a lane's VUser over all its sessions: the lane's own session is only the latest. */
-function laneVideoNotes(lane: DeviceLane, report: RunArchiveReport): readonly string[] | undefined {
-  return report.device_experience?.devices?.find(device => device.group === lane.group && device.vuser_id === lane.vuserId)?.evidence?.video_notes
+/** The report's row of a lane's VUser, which covers all its sessions: the lane's own session is only the latest. */
+function laneDevice(lane: DeviceLane, report: RunArchiveReport): DeviceExperienceDevice | undefined {
+  return report.device_experience?.devices?.find(device => device.group === lane.group && device.vuser_id === lane.vuserId)
 }
 
 interface Props {
@@ -116,8 +118,8 @@ interface Props {
 interface Selection { laneId: string; eventId: string }
 
 /**
- * The run report's Device area (MP4.2): the load curves, then one lane per
- * device on the same time axis, one cursor across them all. A step opens
+ * The run report's Device area (MP4.2): the figures of each step and device,
+ * then the load curves and one lane per device on the same time axis, one cursor across them all. A step opens
  * its timings, screenshot and crash excerpt, and plays the session's screen
  * video from the step.
  */
@@ -127,7 +129,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
   const [steps, setSteps] = useState<Record<string, LaneStepsState>>({})
   const [selection, setSelection] = useState<Selection | null>(null)
   const [expanded, setExpanded] = useState<Record<string, ReadonlySet<number>>>({})
-  const [metricView, setMetricView] = useState<LaneMetricView>('cpu_memory')
+  const [chosenView, setChosenView] = useState<LaneMetricView | null>(null)
   const [video, setVideo] = useState<(DeviceVideoRequest & { laneId: string }) | null>(null)
   const [logFocus, setLogFocus] = useState<(DeviceLogFocus & { laneId: string }) | null>(null)
   const reads = useRef<StepsReads>(newStepsReads())
@@ -151,6 +153,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
   }, [testId])
 
   const lanes = useMemo(() => deviceLanes(test, report, evidence?.sessions ?? []), [test, report, evidence])
+  const metricView = useMemo(() => chosenView ?? defaultLaneMetricView(lanes, history), [chosenView, lanes, history])
 
   // Each lane reads one session's steps; at most MAX_STEPS_LOADS reads run at
   // once and the rest wait their turn. A busy answer is asked again once,
@@ -313,9 +316,11 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
       <div className="run-report-section-heading">
         <div>
           <h2>Device experience</h2>
-          <p>Each device observer&apos;s steps under the load curves, on one time axis. Step times are on the load generator&apos;s clock, the clock the load metrics use. A crash excerpt&apos;s time is the device&apos;s own; a kept device log maps its lines onto the generator clock with the device clock offset measured as its session opened.</p>
+          <p>How long each step took on each device, then each device observer&apos;s steps under the load curves.</p>
         </div>
       </div>
+      <DeviceStepTables experience={report.device_experience} />
+      <p className="run-report-muted">Below, the steps and load curves share one time axis. Step times are on the load generator&apos;s clock, the clock the load metrics use. A crash excerpt&apos;s time is the device&apos;s own; a kept device log maps its lines onto the generator clock with the device clock offset measured as its session opened.</p>
       <SectionTimeline
         section="device"
         lanes={DEVICE_AREA_TIMELINE_GRAPHS}
@@ -337,7 +342,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
         <div className="device-lanes-toolbar">
           <label>
             Lane metrics
-            <select value={metricView} onChange={event => setMetricView(event.target.value as LaneMetricView)}>
+            <select value={metricView} onChange={event => setChosenView(event.target.value as LaneMetricView)}>
               {(Object.keys(LANE_METRIC_VIEWS) as LaneMetricView[]).map(view => <option key={view} value={view}>{LANE_METRIC_VIEWS[view].label}</option>)}
             </select>
           </label>
@@ -353,7 +358,8 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
             key={lane.id}
             lane={lane}
             state={steps[lane.id] ?? (lane.sessionKey ? IDLE : EMPTY)}
-            videoNotes={laneVideoNotes(lane, report)}
+            videoNotes={laneDevice(lane, report)?.evidence?.video_notes}
+            pixelsNote={laneDevice(lane, report)?.pixels_note}
             points={windowPoints}
             from={laneWindow.from}
             to={laneWindow.to}

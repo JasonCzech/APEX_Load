@@ -399,8 +399,10 @@ func IOSNewCommandTimeout(provider string, capabilities map[string]any) (seconds
 
 // IOSAppDataWarning says what a session does to the app installed on the
 // iPad: on a real one the driver removes it and its data, sign-in included,
-// before it installs appium:app, unless appium:noReset is true. Empty when
-// nothing is lost. app is config.appium.app.
+// before it installs appium:app, unless appium:noReset is true. With it the
+// driver leaves an installed app as it is, whatever build the script names,
+// so a run would report a build it did not measure. Empty when the session
+// installs nothing. app is config.appium.app.
 func IOSAppDataWarning(provider string, app App, capabilities map[string]any) string {
 	if !OwnIOS(provider, capabilities) {
 		return ""
@@ -408,14 +410,18 @@ func IOSAppDataWarning(provider string, app App, capabilities map[string]any) st
 	if switchedOn(capabilities, "fullReset") {
 		return "appium:fullReset removes the app and its data from the iPad, the sign-in too, at each session. Remove it to keep the app signed in."
 	}
-	installs := CapabilityWritten(capabilities, "app") || app.Ref != ""
-	if installs && !switchedOn(capabilities, "noReset") {
-		if switchedOff(capabilities, "enforceAppInstall") {
-			return "The session installs the app. A real iPad normally keeps the installed app or updates it in place. But the app is removed with its data, the sign-in too, when its version cannot be read or its signature differs. Set appium:noReset to true to avoid this, or name only the app's bundle id."
-		}
-		return "The session installs the app. On a real iPad this first removes the installed app and its data, the sign-in too. Set appium:noReset to true to keep them, or name only the app's bundle id."
+	if !CapabilityWritten(capabilities, "app") && app.Ref == "" {
+		return ""
 	}
-	return ""
+	const keepsOld = "appium:noReset keeps the app and its data, but then an app that is already on the iPad stays as it is: the new build is not installed, and the run measures the old one."
+	const byHand = "To keep the sign-in, put the new build on the iPad yourself and name only the app's bundle id."
+	switch {
+	case switchedOn(capabilities, "noReset"):
+		return "This script names an app file and sets appium:noReset to true. An app that is already on the iPad stays as it is: the new build is not installed, and the run measures the old one, also when it shows the version you named. " + byHand
+	case switchedOff(capabilities, "enforceAppInstall"):
+		return "The session installs the app. A real iPad normally keeps the installed app or updates it in place. But the app is removed with its data, the sign-in too, when its version cannot be read or its signature differs. " + keepsOld + " " + byHand
+	}
+	return "The session installs the app. On a real iPad this first removes the installed app and its data, the sign-in too. " + keepsOld + " " + byHand
 }
 
 func switchedOn(capabilities map[string]any, name string) bool {

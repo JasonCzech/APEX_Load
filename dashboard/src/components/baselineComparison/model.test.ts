@@ -1,11 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { comparisonMagnitude, comparisonRequestSignature, defaultPolicy, deviceMeasurementText, difference, measurementValue, metricSlaComparisonLimit, metricSlaComparisonRows, number, resourceMeanLabel, resourceProviderLabel, type ComparisonRequest, type ComparisonRow, type Measurement, type MetricSlaComparison, type MetricSlaComparisonSide, type RunIdentity } from './model'
+import { comparisonMagnitude, comparisonRequestSignature, defaultPolicy, deviceMeasurementText, difference, measurementValue, metricSlaComparisonLimit, metricSlaComparisonRows, number, resourceMeanLabel, resourceProviderLabel, verdictAdvice, type ComparisonRequest, type ComparisonSnapshot, type ComparisonRow, type Measurement, type MetricSlaComparison, type MetricSlaComparisonSide, type RunIdentity } from './model'
 
 describe('baseline comparison presentation', () => {
   it('says how many of a step\'s times may include the idle wait', () => {
-    const measurement = (idle?: number) => ({ device: { device: 'iPad', step: 'Open list', ui_samples: 120, ui_p90_ms: 900, idle_wait_samples: idle } }) as Measurement
-    expect(deviceMeasurementText(measurement())).toBe('UI P90 900 ms · 120 samples')
-    expect(deviceMeasurementText(measurement(7))).toBe('UI P90 900 ms · 120 samples · 7 may include the driver\'s idle wait')
+    const measurement = (idle?: number) => ({ device: { device: 'iPad', step: 'Open list', runs: 120, ui_samples: 120, ui_p90_ms: 900, idle_wait_samples: idle } }) as Measurement
+    expect(deviceMeasurementText(measurement())).toBe('UI P90 900 ms · 120 samples · 0 of 120 runs failed · 0 not timed')
+    expect(deviceMeasurementText(measurement(7))).toBe('UI P90 900 ms · 120 samples · 0 of 120 runs failed · 0 not timed · 7 may include the driver\'s idle wait')
+  })
+
+  it('names the failed and untimed runs and the median beside a step\'s P90', () => {
+    const measurement = (device: object, p50?: number) => ({ successes: 105, p50, available_statistics: p50 === undefined ? [] : ['p50'], device: { device: 'iPad', step: 'Open order', ...device } }) as unknown as Measurement
+    expect(deviceMeasurementText(measurement({ runs: 150, failed: 45, ui_samples: 100, ui_p90_ms: 800 }, 500))).toBe('UI P90 800 ms · median 500 ms · 100 samples · 45 of 150 runs failed · 5 not timed')
+    expect(deviceMeasurementText(measurement({ runs: 150, failed: 150, unavailable: 'no run of the step succeeded' }))).toBe('no run of the step succeeded · 150 of 150 runs failed')
+  })
+
+  it('advises on a device step held back by failed runs', () => {
+    const snapshot = {
+      request: { baseline_ids: ['a'], regression_metrics: ['device_ui_p90'] },
+      verdict: { evidence: [{ row_id: 'device/1', baseline_id: 'a', metric: 'device_ui_p90', status: 'not_evaluated' }] },
+      devices: [{ id: 'device/1', baselines: { a: { qualification: ['More runs failed than in the baseline: 45 of 150 (30.0%) against 0 of 150 (0.0%). The times cover only the runs that succeeded'] } } }],
+    } as unknown as ComparisonSnapshot
+    expect(verdictAdvice(snapshot)).toContain('gets no pass, because its times leave the failed runs out')
+    expect(verdictAdvice({ ...snapshot, devices: [] })).not.toContain('gets no pass')
   })
 
   it('does not invent a percentage for zero or missing baselines', () => {

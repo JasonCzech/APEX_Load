@@ -2,6 +2,7 @@ package appium
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -53,7 +54,8 @@ func mayBeTheInstalledApp(pkg string) bool {
 
 // identifyApp settles which build of the app the session runs, first hit
 // first: the provider's session details (completeRecord has added them), a
-// package query on a local Android device, then what the script declares.
+// package query on a local Android device or the list of the apps on an
+// iPad of the script's own server, then what the script declares.
 func (a *Appium) identifyApp(ctx context.Context, record, previous deviceprovider.SessionRecord) deviceprovider.SessionRecord {
 	app := a.app
 	app.ID = a.appUnderTest()
@@ -70,11 +72,42 @@ func (a *Appium) identifyApp(ctx context.Context, record, previous deviceprovide
 			record = record.WithAppBuild(deviceprovider.AppSourceDevice, version, build)
 		}
 	}
+	// A simulator has no such list, so it is not asked.
+	if record.AppSource == "" && a.ownIOS && record.DeviceKind != deviceprovider.DeviceKindSimulator && strings.TrimSpace(app.ID) != "" {
+		version, build := a.installedIOSApp(ctx, strings.TrimSpace(app.ID))
+		record = record.WithAppBuild(deviceprovider.AppSourceDevice, version, build)
+	}
 	if record.AppSource == "" && previous.AppSource == deviceprovider.AppSourceDevice && record.DeviceTag != "" && record.DeviceTag == previous.DeviceTag && app.ID == previous.AppID {
 		// The same app on the same device; this session's query failed.
 		record = record.WithAppBuild(previous.AppSource, previous.AppVersion, previous.AppBuild)
 	}
 	return record.WithDeclaredApp(app)
+}
+
+// installedIOSApp asks an iPad which build of the bundle is installed
+// (mobile: listApps, which the driver has for real devices only). The answer
+// lists the installed apps: only the two version texts of the bundle are read,
+// and nothing else of it is kept. Both are empty without an answer: the
+// version is then not known, and the session goes on.
+func (a *Appium) installedIOSApp(ctx context.Context, bundle string) (version, build string) {
+	ctx, cancel := context.WithTimeout(ctx, hubProbeTimeout)
+	defer cancel()
+	args := []any{map[string]any{"returnAttributes": []string{"CFBundleShortVersionString", "CFBundleVersion"}}}
+	var apps map[string]json.RawMessage
+	// Apart: a failure here says nothing of the session's other commands.
+	if a.driver.apart().execute(ctx, a.session, "mobile: listApps", args, &apps) != nil {
+		return "", ""
+	}
+	var installed struct {
+		Version any `json:"CFBundleShortVersionString"`
+		Build   any `json:"CFBundleVersion"`
+	}
+	if json.Unmarshal(apps[bundle], &installed) != nil {
+		return "", ""
+	}
+	version, _ = installed.Version.(string)
+	build, _ = installed.Build.(string)
+	return version, build
 }
 
 // parsePackageBuild reads versionName and versionCode from dumpsys package.

@@ -91,6 +91,8 @@ export function focusRuntimeSettingControl(root: ParentNode | null | undefined, 
     ? element
     : element.querySelector(VALUE_CONTROL) ?? element.querySelector(ANY_CONTROL)
   const focusTarget = (control ?? element) as HTMLElement
+  // A control inside a closed disclosure cannot take focus: open its way there.
+  for (let box = focusTarget.closest('details'); box; box = box.parentElement?.closest('details') ?? null) box.open = true
   focusTarget.scrollIntoView?.({ block: 'nearest' })
   focusTarget.focus?.()
   return true

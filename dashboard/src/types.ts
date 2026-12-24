@@ -3268,6 +3268,8 @@ export interface DeviceExperienceDevice {
   crashes_from_metrics?: number
   not_responding_from_metrics?: number
   evidence: DeviceExperienceEvidence
+  /** Why screenshots and video were not kept: a secret-store value reached the device. */
+  pixels_note?: string
 }
 
 export interface DeviceExperienceEvidence {

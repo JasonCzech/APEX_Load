@@ -486,7 +486,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 	}
 	out.MetricSLAs = compareBaselineMetricSLAs(current, baselines)
 	var devicesTruncated bool
-	out.Devices, devicesTruncated = compareBaselineDevices(current, baselines, qualifications)
+	out.Devices, devicesTruncated = compareBaselineDevices(current, baselines, qualifications, p.ErrorPoints)
 	if devicesTruncated {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("Device rows exceed %d; the rest are not compared", maxBaselineDeviceRows))
 	}

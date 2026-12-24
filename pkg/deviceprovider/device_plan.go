@@ -79,32 +79,22 @@ func (r SessionRequest) onDevice(provider string) (SessionRequest, error) {
 	return r, nil
 }
 
-// plannedCapabilities are the names a plan sends each field under.
-var plannedCapabilities = map[string][]string{
-	selectorName:            {"deviceName"},
-	selectorPlatformVersion: {"platformVersion", "osVersion"},
-	selectorUDID:            {"udid"},
-	selectorGroup:           {"kobiton:deviceGroup"},
+// deviceChoiceCapabilities only say which device the server is to open: what
+// a script or a device list writes there is never typed on it.
+var deviceChoiceCapabilities = []string{
+	"udid", "deviceName", "device", "avd",
+	"platformVersion", "osVersion", "os_version",
+	"deviceGroup", "kobiton:deviceGroup",
 }
 
-// WithoutEntry is a session's planned capabilities without the ones that
-// only name its device, as the entry asked: what the script itself sends.
-func (e DeviceEntry) WithoutEntry(capabilities map[string]any) map[string]any {
-	if e.IsZero() {
-		return capabilities
-	}
+// WithoutDeviceChoice is a session's capabilities without the ones that only
+// choose its device, in every form, with or without a device list: what may
+// reach the device's screen.
+func WithoutDeviceChoice(capabilities map[string]any) map[string]any {
 	out := cloneCapabilities(capabilities)
-	for field, text := range e.fields() {
-		text = strings.TrimSpace(text)
-		if text == "" {
-			continue
-		}
-		for _, name := range plannedCapabilities[field] {
-			for _, place := range capabilityPlaces(out, name) {
-				if sent, _ := place.in[place.key].(string); strings.EqualFold(strings.TrimSpace(sent), text) {
-					delete(place.in, place.key)
-				}
-			}
+	for _, name := range deviceChoiceCapabilities {
+		for _, place := range capabilityPlaces(out, name) {
+			delete(place.in, place.key)
 		}
 	}
 	return out

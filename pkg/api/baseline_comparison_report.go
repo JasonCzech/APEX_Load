@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -123,7 +124,7 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 <h4>Transactions — successful latency in milliseconds</h4><table><thead><tr><th>Transaction / group / load window</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>
 {{range $c.Transactions}}{{$b := cell . $id}}<tr><td>{{.Name}} / {{.Group}}{{with .Window}} / {{printf "%.0f" .Load}} VUsers, {{printf "%.0f–%.0f s" .StartSeconds .EndSeconds}}{{end}}</td><td>{{transaction .Current}}</td><td>{{transaction $b.Measurement}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>
 <h4>Resources — recorded means</h4><p>Prometheus means describe settled evaluations on the saved grid. Missing cells reduce coverage; evaluation levels do not reconstruct rates, totals or request percentiles.</p><table><thead><tr><th>Resource</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>{{range $c.Resources}}{{$b := cell . $id}}<tr><td>{{.Name}} ({{.Source}}), {{.Unit}}{{with .Provider}} · query {{.QueryID}} · {{.BackendProfile}} · {{.Statistic}} · {{.EvaluationStepSeconds}}s grid · {{.Dimensions}}{{end}}</td><td>{{measurement .Current}}</td><td>{{measurement $b.Measurement}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>
-{{if $c.Devices}}<h4>Devices — device observer steps and whole runs</h4><p>Each whole run, not the load windows. Step rows show the UI time P90 (the launch time P90 on an app launch step); whole-run rows show memory maximum and crashes. Rows pair by device label and step.</p><table><thead><tr><th>Device / step</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>{{range $c.Devices}}{{$b := cell . $id}}<tr><td>{{.Device}} / {{.Name}} ({{.Group}})</td><td>{{device .Current $c.Current}}</td><td>{{device $b.Measurement $ref}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>{{end}}
+{{if $c.Devices}}<h4>Devices — device observer steps and whole runs</h4><p>Each whole run, not the load windows. Step rows show the UI time P90 and median (launch times on an app launch step), the samples behind them, the failed runs and the successful runs not timed; whole-run rows show memory maximum and crashes. Rows pair by device label and step.</p><table><thead><tr><th>Device / step</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>{{range $c.Devices}}{{$b := cell . $id}}<tr><td>{{.Device}} / {{.Name}} ({{.Group}})</td><td>{{device .Current $c.Current}}</td><td>{{device $b.Measurement $ref}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>{{end}}
 {{with documents $c $id}}<h4>Browser documents — p75 of qualified final document measurements</h4><p>Compared only when algorithm, unit, lifecycle phase, frame scope, engine, device profile and runtime cohort all match; otherwise the first difference is named. Soft navigations: {{$c.BrowserSoftNavigation}} (not measured as navigations). Legacy action summaries are not compared here.</p><table><thead><tr><th>Metric tuple</th><th>Current p75</th><th>Baseline p75</th><th>Comparison</th></tr></thead><tbody>{{range .}}<tr><td>{{tuple .}}</td><td>{{observed .CurrentP75}} · n={{.CurrentFinal}}</td><td>{{observed .BaselineP75}} · n={{.BaselineFinal}}</td><td>{{documentChange .}}</td></tr>{{end}}</tbody></table>{{end}}
 <h4>Setup differences</h4>{{range $c.Setup}}{{if eq .BaselineID $id}}<p><strong>{{.Field}}: {{tokenLabel .Status}}</strong> · current {{.Current}} · baseline {{.Baseline}}</p>{{end}}{{end}}</div>{{end}}
 {{end}}{{else}}<p>No saved baseline comparison selected.</p>{{end}}`))
@@ -319,14 +320,22 @@ func baselineDeviceMeasurementText(m *BaselineMeasurement) string {
 	if m == nil || m.Device == nil {
 		return "Not in this run"
 	}
-	text := baselineDeviceFiguresText(m.Device)
+	var median *float64
+	if slices.Contains(m.AvailableStatistics, "p50") {
+		median = &m.P50
+	}
+	text := baselineDeviceFiguresText(m.Device, median)
 	if label := deviceKindText(m.Device.DeviceKind); label != "" {
 		text += " · " + label
 	}
 	return text
 }
 
-func baselineDeviceFiguresText(d *BaselineDeviceMeasurement) string {
+// baselineDeviceFiguresText is a row's figures; median is a step row's
+// median time (nil when it has none). A step's times cover its successful,
+// timed runs only, so the failed and untimed runs are always named beside
+// them.
+func baselineDeviceFiguresText(d *BaselineDeviceMeasurement, median *float64) string {
 	if d.Step == "" {
 		var parts []string
 		if d.MemoryMaxMB != nil {
@@ -356,12 +365,24 @@ func baselineDeviceFiguresText(d *BaselineDeviceMeasurement) string {
 	if d.Launch {
 		kind, p90 = "launch", d.LaunchP90Ms
 	}
+	failed := fmt.Sprintf("%d of %d runs failed", d.Failed, d.Runs)
 	if p90 == nil {
-		return cmp.Or(d.Unavailable, "No UI time")
+		text := cmp.Or(d.Unavailable, "No UI time")
+		if d.Runs > 0 {
+			text += " · " + failed
+		}
+		return text
 	}
-	text := fmt.Sprintf("%s P90 %v ms · %d samples", kind, comparisonNumber(*p90), d.UISamples)
+	text := fmt.Sprintf("%s P90 %v ms", kind, comparisonNumber(*p90))
+	if median != nil && *median > 0 {
+		text += fmt.Sprintf(" · median %v ms", comparisonNumber(*median))
+	}
+	text += fmt.Sprintf(" · %d samples", d.UISamples)
 	if d.Launch && d.LaunchCold+d.LaunchWarm > 0 {
 		text += fmt.Sprintf(" (%d cold, %d warm)", d.LaunchCold, d.LaunchWarm)
+	}
+	if d.Runs > 0 {
+		text += fmt.Sprintf(" · %s · %d not timed", failed, max(d.Runs-d.Failed-d.UISamples, 0))
 	}
 	return text
 }

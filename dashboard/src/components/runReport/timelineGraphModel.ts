@@ -306,8 +306,8 @@ const PICKER_GRAPHS: Record<TimelinePickerSection, readonly string[]> = {
   device: ['vusers', 'throughput', 'latency', 'errors', 'p95', 'deviceUiTime', 'deviceCpu', 'deviceMemory'],
 }
 
-/** The load curves the Device area's timeline opens with, above the device lanes. */
-export const DEVICE_AREA_TIMELINE_GRAPHS = ['vusers', 'latency', 'errors']
+/** The load curves the Device area's timeline opens with, above the device lanes, and the devices' UI time under them. */
+export const DEVICE_AREA_TIMELINE_GRAPHS = ['vusers', 'latency', 'errors', 'deviceUiTime']
 
 /** The device labels a device series has values for among the keys. */
 export function deviceGraphLabels(keys: Iterable<string>, metric: DeviceHistoryMetric): string[] {

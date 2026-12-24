@@ -121,6 +121,8 @@ type BaselineComparisonSnapshot struct {
 	// and VUser instead. A row only one run has is listed with its cells
 	// unmatched and is left out of the regression verdict. A row whose
 	// VUser also drove other devices is qualified and gets no verdict.
+	// A step whose share of failed runs rose clearly says so and gets no
+	// passing verdict: its times cover only the runs that succeeded.
 	// device_ui_p90 and device_launch_p90 judge the step rows;
 	// regression_groups selects their device observer group.
 	Devices []BaselineComparisonRow `json:"devices,omitempty"`

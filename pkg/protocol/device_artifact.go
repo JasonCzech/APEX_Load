@@ -30,8 +30,13 @@ const (
 	// MaxDeviceEvidenceRunBytes bounds the device evidence (video and
 	// screenshots) one run keeps.
 	MaxDeviceEvidenceRunBytes = int64(1 << 30)
-	// MaxDeviceScreenshotBytes bounds one screenshot.
-	MaxDeviceScreenshotBytes = int64(2 << 20)
+	// MaxDeviceScreenshotBytes bounds one screenshot: a full-size PNG of an
+	// iPad screen with photos is several MiB.
+	MaxDeviceScreenshotBytes = int64(8 << 20)
+	// MaxDeviceScreenshotSessionBytes bounds the screenshots one device
+	// session keeps, so that stills cannot use up the run's limit and stop
+	// the video.
+	MaxDeviceScreenshotSessionBytes = int64(128 << 20)
 	// MaxDeviceScreenshotsPerSession bounds the screenshots one device
 	// session keeps.
 	MaxDeviceScreenshotsPerSession = 200

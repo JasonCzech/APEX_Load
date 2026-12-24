@@ -1152,6 +1152,47 @@ func TestDeviceExperienceVideoNotes(t *testing.T) {
 	}
 }
 
+// A device whose screenshots and video were not kept because of a secret
+// says why, in the report's notes, the CSV and the device's row.
+func TestDeviceExperiencePixelsNote(t *testing.T) {
+	const (
+		capability = "No screenshots or video were kept: a session capability holds a value from the secret store, and the device's screen could show it."
+		sent       = "Screenshots and video are not kept from the step that sent a value from the secret store to the device, because the screen could show it."
+	)
+	record := func(reason string) deviceprovider.SessionRecord {
+		return deviceprovider.SessionRecord{Provider: deviceprovider.Local, Platform: "iOS", DeviceLabel: "iPad", PixelsWithheld: reason}
+	}
+	// The record a step carried reaches the report's session.
+	sessions := newArchiveDeviceSessionAccumulator()
+	sessions.merge(TransactionEvent{Group: "Mobile", VUserID: 0, Timestamp: time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC),
+		ProtocolEvidence: map[string]any{deviceprovider.EvidenceKey: record(protocol.DevicePixelsWithheldSecretCapability).Evidence()}})
+	listed := sessions.result()
+	if len(listed) != 1 {
+		t.Fatalf("sessions: %+v", listed)
+	}
+	out := newArchiveDeviceExperienceAccumulator(nil, nil).result(deviceExperienceInputs{sessions: listed})
+	if got := out.Devices[0].PixelsNote; got != capability {
+		t.Fatalf("note from the session: %q", got)
+	}
+	view := buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: out})
+	name := out.Devices[0].Name
+	if !slices.Contains(view.Notes, name+": "+capability) || !slices.Contains(view.CSV, [4]string{"device_experience_device", name, "pixels_note", capability}) {
+		t.Fatalf("notes %q, CSV %q", view.Notes, view.CSV)
+	}
+	// An earlier session's record, carried by its left-out files.
+	out = newArchiveDeviceExperienceAccumulator(nil, nil).result(deviceExperienceInputs{
+		sessions: []DeviceSession{{Group: "Mobile", VUserID: 0, DeviceLabel: "iPad"}},
+		evidence: []protocol.DeviceEvidenceSession{{Group: "Mobile", VUserID: 0, Record: record(protocol.DevicePixelsWithheldSecret).Evidence()}},
+	})
+	if got := out.Devices[0].PixelsNote; got != sent {
+		t.Fatalf("note from the evidence: %q", got)
+	}
+	out = newArchiveDeviceExperienceAccumulator(nil, nil).result(deviceExperienceInputs{sessions: []DeviceSession{{Group: "Mobile", VUserID: 0, DeviceLabel: "iPad"}}})
+	if got := out.Devices[0].PixelsNote; got != "" {
+		t.Fatalf("nothing was withheld: %q", got)
+	}
+}
+
 // R3-UI-1: a device's evidence file names with " and N more" fit one
 // report builder table cell whole, with real artifact names.
 func TestDeviceExperienceFilesFitACell(t *testing.T) {

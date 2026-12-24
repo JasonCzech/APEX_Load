@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -962,6 +963,35 @@ func TestAppiumScreenshotBecomesDeviceArtifact(t *testing.T) {
 	}
 }
 
+// An iPad screen with photos is several MiB as a PNG: it is kept.
+func TestLargeDeviceScreenshotIsKept(t *testing.T) {
+	fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(6 << 20))}
+	device := startBoundDevice(t, fake, ipad, nil, nil)
+	run(t, device, protocol.Action{Type: "appium_screenshot"})
+	artifacts := takeArtifacts(t, device)
+	if kept := keptArtifacts(artifacts, protocol.ArtifactDeviceScreenshot); len(kept) != 1 || kept[0].Bytes != 6<<20 {
+		t.Fatalf("kept %+v, omitted %v", kept, omittedReasons(artifacts, protocol.ArtifactDeviceScreenshot))
+	}
+}
+
+// A session's stills cannot use up the run's limit and stop its video.
+func TestDeviceScreenshotBytesPerSessionAreBounded(t *testing.T) {
+	previous := sessionShotByteLimit
+	sessionShotByteLimit = 100
+	t.Cleanup(func() { sessionShotByteLimit = previous })
+	fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
+	device := startBoundDevice(t, fake, ipad, nil, nil)
+	run(t, device, protocol.Action{Type: "appium_screenshot"})
+	run(t, device, protocol.Action{Type: "appium_screenshot"})
+	artifacts := takeArtifacts(t, device)
+	if kept := keptArtifacts(artifacts, protocol.ArtifactDeviceScreenshot); len(kept) != 1 {
+		t.Fatalf("%d kept", len(kept))
+	}
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceScreenshot); len(reasons) != 1 || reasons[0] != protocol.DeviceEvidenceOmittedScreenshotLimit {
+		t.Fatalf("omissions %v", reasons)
+	}
+}
+
 func TestDeviceScreenshotBudgetOmitsBeyondLimit(t *testing.T) {
 	fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
 	device := startBoundDevice(t, fake, ipad, nil, nil)
@@ -1066,6 +1096,56 @@ func TestSecretInTheDeviceEntryKeepsPixels(t *testing.T) {
 		device := startProbedDevice(t, &fakeAppium{}, tc.capabilities, "hub-s3cret", entry)
 		if device.capabilities["appium:udid"] != "hub-s3cret" || device.record.PixelsWithheld != tc.withheld {
 			t.Errorf("%s: withheld %q; capabilities %v", name, device.record.PixelsWithheld, device.capabilities)
+		}
+	}
+}
+
+// The guide's held-iPad script names its iPad by a secret udid, without a
+// device list: that secret only chose the device, so the screen is kept. The
+// same secret in another capability still withholds it.
+func TestSecretThatChoosesTheDeviceKeepsPixels(t *testing.T) {
+	held := func(extra map[string]any) map[string]any {
+		capabilities := map[string]any{
+			"platformName": "iOS", "appium:automationName": "XCUITest", "appium:udid": realUDID,
+			"appium:bundleId": "com.example.shop", "appium:noReset": true,
+		}
+		maps.Copy(capabilities, extra)
+		return capabilities
+	}
+	for name, capabilities := range map[string]map[string]any{
+		"udid":                held(nil),
+		"deviceName":          held(map[string]any{"appium:deviceName": realUDID}),
+		"in appium:options":   {"platformName": "iOS", "appium:options": map[string]any{"udid": realUDID, "appium:deviceName": realUDID}},
+		"bare udid":           {"platformName": "iOS", "udid": realUDID},
+		"for an Android udid": {"platformName": "Android", "appium:udid": realUDID},
+	} {
+		fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
+		device := startProbedDevice(t, fake, capabilities, realUDID, nil)
+		result := run(t, device, protocol.Action{Type: "appium_screenshot"})
+		if !result.DevicePixelsSafe || device.record.PixelsWithheld != "" {
+			t.Errorf("%s: safe %v, withheld %q", name, result.DevicePixelsSafe, device.record.PixelsWithheld)
+		}
+		artifacts := takeArtifacts(t, device)
+		if len(keptArtifacts(artifacts, protocol.ArtifactDeviceScreenshot)) != 1 {
+			t.Errorf("%s: artifacts %+v", name, artifacts)
+		}
+	}
+	// The video too, on the iPad's own recorder.
+	fake := heldIPad()
+	device := startProbedDevice(t, fake, held(nil), realUDID, map[string]any{"appium_provider": "local"})
+	run(t, device, quickStep)
+	videos := keptArtifacts(finishTeardown(t, device, context.Background()), protocol.ArtifactDeviceVideo)
+	if len(videos) != 1 || device.record.PixelsWithheld != "" {
+		t.Errorf("video: commands %v, %d videos, withheld %q", fake.recorderLog(), len(videos), device.record.PixelsWithheld)
+	}
+	for name, capabilities := range map[string]map[string]any{
+		"in the arguments":    held(map[string]any{"appium:processArguments": map[string]any{"args": []any{"--id", realUDID}}}),
+		"beside in options":   held(map[string]any{"appium:options": map[string]any{"appium:optionalIntentArguments": realUDID}}),
+		"in the app's bundle": held(map[string]any{"appium:bundleId": realUDID}),
+	} {
+		device := startProbedDevice(t, &fakeAppium{}, capabilities, realUDID, nil)
+		if device.record.PixelsWithheld != protocol.DevicePixelsWithheldSecretCapability {
+			t.Errorf("%s: withheld %q", name, device.record.PixelsWithheld)
 		}
 	}
 }

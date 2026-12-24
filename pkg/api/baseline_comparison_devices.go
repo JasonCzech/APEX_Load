@@ -51,6 +51,14 @@ const (
 	maxBaselineDeviceLaunchMinorPct = 5
 	// maxBaselineDeviceMixedLabels bounds the labels a qualification names.
 	maxBaselineDeviceMixedLabels = 5
+	// baselineDeviceFailedRose starts the qualification of a step row whose
+	// share of failed runs rose clearly against the baseline's
+	// (baselineDeviceFailedRise).
+	baselineDeviceFailedRose = "More runs failed than in the baseline"
+	// baselineDeviceMinExtraFailed is how many more failed runs than the
+	// baseline's share would give make a rise clear, so that one or two
+	// stray failures of a short run do not.
+	baselineDeviceMinExtraFailed = 3
 )
 
 func isBaselineDeviceMetric(metric string) bool {
@@ -261,6 +269,31 @@ func baselineDeviceLaunchMix(current, baseline *BaselineMeasurement) string {
 	return baselineDeviceMixedLaunches + ": " + strings.Join(sides, ", ")
 }
 
+// baselineDeviceFailedRise qualifies a pair of step rows whose share of
+// failed runs rose clearly ("" when it did not): by the policy's error-rate
+// threshold (percentage points) or more, and by at least
+// baselineDeviceMinExtraFailed runs. A device step's times cover only the
+// runs that succeeded, so the slowest screens (the time-outs) are missing
+// from them.
+func baselineDeviceFailedRise(current, baseline *BaselineMeasurement, points float64) string {
+	if current == nil || current.Device == nil || current.Device.Step == "" || baseline == nil || baseline.Device == nil {
+		return ""
+	}
+	a, b := current.Device, baseline.Device
+	if a.Runs <= 0 || b.Runs <= 0 {
+		return ""
+	}
+	// The difference of the two shares over the product of the run counts.
+	over := float64(a.Failed)*float64(b.Runs) - float64(b.Failed)*float64(a.Runs)
+	if over <= 0 || 100*over/(float64(a.Runs)*float64(b.Runs)) < points || over < baselineDeviceMinExtraFailed*float64(b.Runs) {
+		return ""
+	}
+	share := func(d *BaselineDeviceMeasurement) string {
+		return fmt.Sprintf("%d of %d (%.1f%%)", d.Failed, d.Runs, 100*float64(d.Failed)/float64(d.Runs))
+	}
+	return fmt.Sprintf("%s: %s against %s. The times cover only the runs that succeeded", baselineDeviceFailedRose, share(a), share(b))
+}
+
 // baselineDeviceWarnings names what a run report's device bounds left out.
 func baselineDeviceWarnings(experience *RunArchiveDeviceExperience) []string {
 	if experience == nil {
@@ -312,7 +345,9 @@ func baselineDevicePairMetric(a, b *BaselineMeasurement) string {
 // its name; another baseline's rows do not change that. An iOS device pairs by
 // its tag, under the current run's label (baselineDevicesByTag). Rows are
 // sorted by device, the whole-run row first, then by step.
-func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselineComparisonRun, qualifications map[string][]string) ([]BaselineComparisonRow, bool) {
+// A step whose failed share rose by failedPoints or more says so
+// (baselineDeviceFailedRise).
+func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselineComparisonRun, qualifications map[string][]string, failedPoints float64) ([]BaselineComparisonRow, bool) {
 	runs := append([]*baselineComparisonRun{current}, baselines...)
 	devices := baselineDevicesByTag(runs)
 	type user struct {
@@ -442,6 +477,9 @@ func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselin
 				}
 			}
 			if row.Current != nil && cell.Measurement != nil {
+				if note := baselineDeviceFailedRise(row.Current, cell.Measurement, failedPoints); note != "" {
+					cell.Qualification = append(cell.Qualification, note)
+				}
 				if note := baselineDeviceLaunchMix(row.Current, cell.Measurement); note != "" {
 					cell.Qualification = append(cell.Qualification, note)
 				}
@@ -488,6 +526,8 @@ func baselineDeviceCommandOnly(a, b *BaselineMeasurement) bool {
 // only one side's times may include the driver's idle wait, one whose iPad was
 // not in comparable conditions (baselineDeviceConditionsQualification), and,
 // for each baseline, a requested device metric that no row compared with it.
+// A row whose failed share rose clearly (baselineDeviceFailedRise) does not
+// pass either: its P90 leaves the failed runs out. It can still regress.
 func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []string, v *BaselineRegressionVerdict) {
 	type pair struct{ baseline, metric string }
 	judged := map[pair]bool{}
@@ -522,10 +562,12 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 				judged[pair{b.ID, metric}] = true
 				e := BaselineRegressionEvidence{RowID: row.ID, BaselineID: b.ID, Metric: metric, Status: "not_evaluated"}
 				a, base := baselineDeviceP90(row.Current, metric), baselineDeviceP90(cell.Measurement, metric)
-				qualified, mixed := s.Current.Status != "COMPLETE" || b.Status != "COMPLETE", ""
+				qualified, mixed, failed := s.Current.Status != "COMPLETE" || b.Status != "COMPLETE", "", ""
 				for _, q := range cell.Qualification {
 					switch {
 					case q == baselineDeviceTooFewSamples:
+					case strings.HasPrefix(q, baselineDeviceFailedRose):
+						failed = q
 					case strings.HasPrefix(q, baselineDeviceMixedSteps), strings.HasPrefix(q, baselineDeviceMixedLaunches), strings.HasPrefix(q, baselineIdleWaitOneSide), strings.HasPrefix(q, baselineDeviceConditionsDiffer):
 						mixed = q
 					default:
@@ -557,6 +599,9 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 					e.Reason = mixed
 				}
 				if e.Reason != "" {
+					if failed != "" {
+						e.Reason = failed + ". " + e.Reason
+					}
 					v.Unavailable++
 					v.Evidence = append(v.Evidence, e)
 					continue
@@ -572,6 +617,12 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 				}
 				regression := delta > 0 && delta >= absolute && (pct == 0 || baseline == 0 || 100*delta/math.Abs(baseline) >= pct)
 				e.Current, e.Baseline = &current, &baseline
+				if !regression && failed != "" {
+					e.Status, e.Reason = "not_evaluated", failed
+					v.Unavailable++
+					v.Evidence = append(v.Evidence, e)
+					continue
+				}
 				e.Status = "passed"
 				v.Evaluated++
 				if regression {
@@ -614,7 +665,8 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 }
 
 // baselineDeviceFindings lists device step times that changed past the
-// latency thresholds, as transaction findings do.
+// latency thresholds, as transaction findings do, and device steps whose
+// failed share rose clearly (baselineDeviceFailedRise).
 func baselineDeviceFindings(out *BaselineComparisonSnapshot) []BaselineComparisonFinding {
 	var findings []BaselineComparisonFinding
 	for _, row := range out.Devices {
@@ -623,7 +675,22 @@ func baselineDeviceFindings(out *BaselineComparisonSnapshot) []BaselineCompariso
 		}
 		for _, b := range out.Baselines {
 			cell, ok := row.Baselines[b.ID]
-			if !ok || cell.Measurement == nil || cell.Delta == nil {
+			if !ok || cell.Measurement == nil {
+				continue
+			}
+			rose := baselineDeviceFailedRise(row.Current, cell.Measurement, out.Policy.ErrorPoints)
+			if rose != "" {
+				// What holds back a step's times does not hold back its
+				// failed share.
+				status := "changed"
+				if slices.ContainsFunc(cell.Qualification, func(q string) bool {
+					return q != rose && q != baselineDeviceTooFewSamples && !baselineTimesOnly(q)
+				}) {
+					status = "unverified"
+				}
+				findings = append(findings, BaselineComparisonFinding{BaselineID: b.ID, RowID: row.ID, Category: "device", Metric: "device failed runs", Message: fmt.Sprintf("%s / %s: %s", row.Device, row.Name, rose), Status: status})
+			}
+			if cell.Delta == nil {
 				continue
 			}
 			changed := math.Abs(*cell.Delta) >= out.Policy.LatencyMs && *cell.Delta != 0 && (cell.DeltaPct == nil || math.Abs(*cell.DeltaPct) >= out.Policy.LatencyPct)
@@ -640,9 +707,12 @@ func baselineDeviceFindings(out *BaselineComparisonSnapshot) []BaselineCompariso
 			}
 			status := "changed"
 			message := fmt.Sprintf("%s / %s: %s %s", row.Device, row.Name, metric, change)
-			if len(cell.Qualification) > 0 {
+			// A step that got slower although its slowest runs are missing
+			// got slower; one that got faster may only have lost them.
+			limits := slices.DeleteFunc(slices.Clone(cell.Qualification), func(q string) bool { return q == rose && *cell.Delta > 0 })
+			if len(limits) > 0 {
 				status = "unverified"
-				message += "; limited comparability (" + strings.Join(cell.Qualification, "; ") + ")"
+				message += "; limited comparability (" + strings.Join(limits, "; ") + ")"
 			}
 			findings = append(findings, BaselineComparisonFinding{BaselineID: b.ID, RowID: row.ID, Category: "device", Metric: metric, Message: message, Status: status})
 		}

@@ -1372,9 +1372,14 @@ so it begins once the load has ramped up. Its transactions appear in the run's
 report next to the load's, by group. One group can also measure several devices at
 once: see [Several devices in one group](#several-devices-in-one-group).
 
+For an iPad, Runtime settings › Target & identity starts with **iPad setup**: Appium server
+URL, device provider, iPad UDID, App bundle ID, **Keep the app signed in** and **Record the
+screen**. Entering the UDID sets the provider to Local when none is set. The other settings
+are under **Advanced** in each group.
+
 In the script's Runtime settings, set the Appium server (Runtime settings › Target &
-identity) and the capabilities that name the device and the app (Runtime settings ›
-Protocol behavior & session):
+identity) and the capabilities that name the device and the app (for an iPad, the setup
+fields; otherwise Runtime settings › Protocol behavior & session):
 
 - a device cloud's WebDriver hub, with its credentials as project-secret
   references, such as `https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub`;
@@ -1396,7 +1401,8 @@ fields next to the provider (`config.appium.app`):
   or a path or URL the Appium server can read. An app the capabilities name wins over
   it. To compare two builds, name the app here and not in the capabilities: the
   capabilities are part of the test setup, so a baseline comparison of two runs whose
-  capabilities name different apps gives no regression verdict.
+  capabilities name different apps gives no regression verdict. On an iPad,
+  `appium:noReset` true keeps the installed app: a new build named here is not installed.
 - **App file** (BrowserStack and Kobiton only): an `.apk` or `.ipa` of up to 256 MB.
   APEX keeps it with the project's import files. When a run, shakeout, replay or debug
   session starts, the controller sends it to the cloud the script names, and nowhere
@@ -1422,7 +1428,7 @@ fields next to the provider (`config.appium.app`):
 
 The report's **Device experience** section names each device's app ID, version and
 build, and where they came from: the cloud's session details, the Android device itself
-(local provider), or the script. When devices ran different builds of one app, the
+(local provider), a real iPad (local and generic providers), or the script. When devices ran different builds of one app, the
 report says so. A virtual user that opened many builds, over many sessions, may have
 more than the report keeps; the report then says that some builds are missing. It says
 the same when the run's session records could not be read.
@@ -1833,7 +1839,8 @@ asks after every step, before a step that waits for a still screen ends, about e
 nor the reading of the log is part of the step's time.
 
 - **What counts as stopped.** The app was in front, the script did not close it, and
-  two answers at least 300 ms apart say it is not running. The step ends at once
+  two answers at least 300 ms apart say it is not running (also checked before a step that
+  opens, closes or hides the app). The step ends at once
   instead of waiting out its time, fails with `app_crash:` and counts as an app
   crash, also when its own tap had passed. The text says that the app *stopped*, and
   when it was last seen in front. The next step starts the app again, as on Android.
@@ -2011,7 +2018,7 @@ video of each device session in the run archive.
   again the next time it is opened. Safe exports of the archive never
   include the files or the session list.
 - **Limits.** 64 MiB per segment, 256 MiB of video per session, 1 GiB of
-  device evidence per run, 2 MiB per screenshot and 200 screenshots per
+  device evidence per run, 8 MiB per screenshot and 200 screenshots per
   session. A generator also holds at most 1 GiB of evidence waiting for the
   archive. Anything past a limit is left out and counted with the reason.
   Once the run as a whole is full, a virtual user stops recording rather
@@ -2033,9 +2040,10 @@ video of each device session in the run archive.
   first step that types or sends a secret-store value to a device, also
   encoded (URL-escaped in a deep link, base64 in a clipboard), no more
   screenshots or video are kept for that virtual user, on any of its
-  devices: a parallel branch's device counts too. The session says why. A
-  secret used only in the Appium server URL, as a device cloud credential or
-  in an entry of the script's device list does not count. To keep them anyway, the script's author can turn on
+  devices: a parallel branch's device counts too. The report's device notes and the device's lane on the **Device** tab say why. A
+  secret used only in the Appium server URL, as a device cloud credential,
+  to choose the device (`appium:udid`, `appium:deviceName`, `appium:platformVersion`) or in
+  an entry of the script's device list does not count. To keep them anyway, the script's author can turn on
   **Keep screenshots and video after a secret is sent to the device**
   (`keep_pixels_after_sensitive_input`) in the script's Appium settings; it
   cannot be set by an import or a runtime override (a run or scenario that
@@ -2364,7 +2372,7 @@ screen. The app keeps its sign-in.
 | --- | --- |
 | `appium:udid` | the iPad's; `{{secret.NAME}}` works too |
 | `appium:bundleId` | the app's. Do not use `appium:app`: on a real iPad Appium may first remove the installed app and its data |
-| `appium:noReset` | `true`: keeps the app and its sign-in between sessions. The app also stays on its last screen, so begin each iteration from a known one |
+| `appium:noReset` | `true`: keeps the app and its sign-in between sessions. An installed app is never updated: put a new build on the iPad yourself. The app also stays on its last screen, so begin each iteration from a known one |
 | `appium:xcodeOrgId` | your team ID. It counts only together with `appium:xcodeSigningId` |
 | `appium:xcodeSigningId` | `Apple Development` |
 | `appium:updatedWDABundleId` | a bundle ID of your own for WebDriverAgent, which no other app has |
@@ -2404,9 +2412,11 @@ Generic providers). What you write yourself always wins.
 - **Long pauses.** APEX sets `appium:newCommandTimeout` to 300 seconds, and warns when a
   think time or the pacing can be longer. Appium ends a session that gets no command for
   that long. Do not count on the device metrics: on an iPad only the battery reading is a
-  command, and it can stop during a run. A simulator has none.
-- **The sign-in.** APEX warns when `appium:app` is set without `appium:noReset` true, and
-  when `appium:fullReset` is on. With `appium:enforceAppInstall` false the iPad normally
+  command, and it can stop during a run. A simulator has none. While an iPad session waits
+  for its group's start offset and ramp, APEX keeps it open.
+- **The sign-in and the build.** APEX warns when an app file is named without
+  `appium:noReset` true (the installed app is removed) or with it (the new build is not
+  measured), and when `appium:fullReset` is on. With `appium:enforceAppInstall` false the iPad normally
   keeps the app and its data, but not always, so APEX still warns.
 - **Again at launch.** The launch check gives these warnings for each group, with the
   scenario's and the group's own settings in place. It also warns when two groups on one
@@ -2752,8 +2762,13 @@ growth after a restart is measured from the earlier base.
 equal to 0" (or at most 0) that fails the run. A crashing step already fails its own
 transaction; the SLA also catches crashes between steps and gates CI on the count.
 It does not notice a lost device: when the device server dies mid-run, no crash was
-counted and the crash SLA passes. Add a sampled SLA beside it, such as a memory maximum,
-which is then not judged and leaves the run **Inconclusive**.
+counted and the crash SLA passes. Gate the steps themselves beside it, with transaction
+rules: for each device step `error_count` 0 and a `minimum_count`, and a rule on `session
+renewal`. [Device gates](CICD_INTEGRATION.md#device-gates) shows how to write
+them. On Android a sampled SLA, such as a memory maximum, also works: it is not judged when
+the device is lost, which leaves the run **Inconclusive**. Do not add one for an iPad or
+iPhone: APEX Load has no memory or CPU reading there, so the run is **Inconclusive** every
+time and `apexctl` exits 1.
 
 What a device SLA cannot judge depends on where the SLA comes from, as for other metric
 SLAs. A scenario's own SLA that cannot judge a device reports it: a **Fail the run** SLA
@@ -2802,8 +2817,7 @@ enough for a matrix of 20 devices.
 
 **Device rows in a baseline comparison.** When the compared runs have device observers,
 **Baseline comparison** adds a **Devices** table read from each run report's Device
-experience: for each device and step the UI time P90 (the launch time P90 on a launch
-step), and for each device's whole run its memory maximum and crash counts. Rows pair by
+experience: for each device and step the UI time P90 and median (launch times on a launch step), the samples behind them, the failed runs and the successful runs not timed, and for each device's whole run its memory maximum and crash counts. Rows pair by
 device label and step name; when the current run or a baseline gives one label to two
 devices (or a device has no label), their rows pair by label, group and virtual user
 instead. An iPad or iPhone on your own Appium server pairs by the 6-character tag at the
@@ -2822,7 +2836,11 @@ reason. The figures cover each whole run, not the selected load windows. Add **d
 p90** or **device launch p90** to the acceptance metrics to judge the step rows with the
 latency thresholds; acceptance groups select the device observer group. Each side needs
 100 UI times (launch times) of the step, and a step with fewer reports **Too few
-samples** instead of a verdict. A command-only step (one that never settles on a screen)
+samples** instead of a verdict. A step's times cover only the runs that succeeded. When its
+share of failed runs is up on the baseline's by the policy's error-rate threshold (1 point by
+default) or more, and by at least 3 runs, the row says **More runs failed than in the
+baseline** and does not pass: it is **Not evaluated**, or **Regressed** when its P90 got
+slower anyway. A command-only step (one that never settles on a screen)
 has no UI time and is not judged. A launch step is judged only by **device launch p90**;
 when all its launches failed in one run it has no launch time there and is **Not
 evaluated**. Each baseline counts on its own: a requested device metric that no step
@@ -3406,15 +3424,16 @@ The report is arranged as questions, one section each:
   the run's environment, or its first target ("Target: host:port") when no environment
   was recorded.
 - **Browser** — shown for runs with browser evidence.
-- **Device** — shown for runs with a device observer session or an Appium group. The
-  run's VUsers, response time and errors come first, then one lane per device in
+- **Device** — shown for runs with a device observer session or an Appium group. **Step timings** and **Device outcomes** come first, then the run's VUsers, response time, errors and device UI time (mean per interval), then one lane per device in
   device-label order on the same time axis, with one cursor across them all. A lane
   draws a bar per step, as long as its UI time, coloured by outcome (passed, failed,
   crashed or not responding); a bar timed from its command starts when the command was sent, after the
   element lookup or a launch's preparation (older archives: at the step's start).
   Markers show launches, crashes and not-responding events (also drawn on the graphs
   above); CPU and memory sparklines (battery or frames from **Lane metrics**) follow,
-  with a note when the device was too busy with steps to be sampled; and a network
+  with a note when the device was too busy with steps to be sampled (on an iPad or iPhone,
+  the reason a metric has no source; a run with one opens on the first view with samples,
+  else Battery); and a network
   profile strip when steps ran under one. A session with many steps shows one block
   per iteration; select a block to show its steps (an iteration with more than 500
   steps in view shows its first 500; zoom in for the rest). Steps load two lanes at a

@@ -98,6 +98,8 @@ describe('device timeline graphs', () => {
     expect(device).toEqual(['deviceUiTime', 'deviceCpu', 'deviceMemory'])
     expect(timelineGraphsForSection('device').map(item => item.id)).toEqual(expect.arrayContaining(device))
     expect(DEVICE_AREA_TIMELINE_GRAPHS.every(id => TIMELINE_GRAPHS.some(item => item.id === id))).toBe(true)
+    // The device area draws the devices' own times under the load curves.
+    expect(DEVICE_AREA_TIMELINE_GRAPHS).toContain('deviceUiTime')
   })
 
   it('resolves one series per device label, in label order, on the device graphs only', () => {

@@ -72,11 +72,12 @@ var (
 	providerVideoPoll         = 2 * time.Second
 )
 
-// segmentByteLimit and sessionVideoByteLimit are the D-K3 video limits
-// (tests lower them).
+// segmentByteLimit, sessionVideoByteLimit and sessionShotByteLimit are the
+// D-K3 video limits and a session's screenshot limit (tests lower them).
 var (
 	segmentByteLimit      = protocol.MaxDeviceVideoSegmentBytes
 	sessionVideoByteLimit = protocol.MaxDeviceVideoSessionBytes
+	sessionShotByteLimit  = protocol.MaxDeviceScreenshotSessionBytes
 )
 
 // minSegmentPull is the least budget a segment is pulled off the device
@@ -144,6 +145,7 @@ type deviceEvidence struct {
 	videoBytes       int64
 	shotSeq          int
 	shotsKept        int
+	shotBytes        int64
 	// tentative is a failed step's screenshot, kept only once the step is
 	// known not to be retried.
 	tentative *protocol.DeviceArtifact
@@ -456,7 +458,7 @@ func (a *Appium) beginEvidenceSession(ctx context.Context) {
 	a.publishTentative()
 	e.endWaiting()
 	e.recording = newRecordingName()
-	e.steps, e.videoSeq, e.videoBytes, e.shotSeq, e.shotsKept = 0, 0, 0, 0, 0
+	e.steps, e.videoSeq, e.videoBytes, e.shotSeq, e.shotsKept, e.shotBytes = 0, 0, 0, 0, 0, 0
 	e.active, e.retryAt, e.sessionFull = nil, time.Time{}, false
 	e.startFailures, e.videoUnavailable = 0, ""
 	if e.ios != nil {
@@ -464,7 +466,7 @@ func (a *Appium) beginEvidenceSession(ctx context.Context) {
 		e.ios.stopFailures, e.ios.recordings, e.ios.cleanUp = 0, 0, ""
 	}
 	// A secret that only chose the device is not on its screen.
-	if e.pixelsKept() && e.secretInCapabilities(a.device.WithoutEntry(a.capabilities)) {
+	if e.pixelsKept() && e.secretInCapabilities(deviceprovider.WithoutDeviceChoice(a.capabilities)) {
 		a.withholdPixels(ctx, protocol.DevicePixelsWithheldSecretCapability, false)
 	}
 	a.applyEvidenceRecord()
@@ -1072,6 +1074,10 @@ func (a *Appium) keepScreenshot(result *protocol.Result, encoded string, tentati
 		return
 	}
 	size := int64(len(decoded))
+	if e.shotBytes+size > sessionShotByteLimit {
+		a.omitArtifact(protocol.ArtifactDeviceScreenshot, protocol.DeviceEvidenceOmittedScreenshotLimit)
+		return
+	}
 	if !e.share.Use(size) {
 		a.omitArtifact(protocol.ArtifactDeviceScreenshot, protocol.DeviceEvidenceOmittedRunBytes)
 		return
@@ -1094,6 +1100,7 @@ func (a *Appium) keepScreenshot(result *protocol.Result, encoded string, tentati
 	}
 	e.shotSeq++
 	e.shotsKept++
+	e.shotBytes += size
 	artifact := a.newArtifact(protocol.ArtifactDeviceScreenshot, e.shotSeq)
 	artifact.Path, artifact.Bytes, artifact.Step, artifact.ScratchReserved = path, written, e.steps, size
 	artifact.StartedAt = time.Now().UTC()
@@ -1137,6 +1144,7 @@ func (a *Appium) dropTentative() {
 	protocol.DiscardDeviceArtifact(artifact)
 	e.shotSeq--
 	e.shotsKept--
+	e.shotBytes -= artifact.Bytes
 }
 
 // writeScratch writes one artifact to a new file in the evidence scratch

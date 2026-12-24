@@ -36,12 +36,27 @@ type fakeIOSDevice struct {
 	orientation   string
 	// hold, when set, is closed to let the held mobile: deviceInfo answer.
 	hold chan struct{}
+	// apps is what mobile: listApps answers, nil refusing it; listed counts
+	// the asks and listArgs holds the last one's arguments.
+	apps     map[string]any
+	listed   int
+	listArgs map[string]any
 }
 
-func (f *fakeAppium) answerIOSDevice(method, path, script string, reply func(int, any)) bool {
+func (f *fakeAppium) answerIOSDevice(method, path, script string, body map[string]any, reply func(int, any)) bool {
 	d := &f.xcui.device
 	unknown := map[string]any{"error": "unknown command", "message": "The requested resource could not be found"}
 	switch {
+	case script == "mobile: listApps":
+		d.listed++
+		if args, _ := body["args"].([]any); len(args) > 0 {
+			d.listArgs, _ = args[0].(map[string]any)
+		}
+		if d.apps == nil {
+			reply(500, map[string]any{"error": "unknown error", "message": "Listing apps can only be performed on a real device"})
+			return true
+		}
+		reply(200, d.apps)
 	case script == "mobile: deviceInfo":
 		var info map[string]any
 		if len(d.infos) > 0 {
@@ -1114,5 +1129,116 @@ func TestEndReadingComesAfterTheCrashCheck(t *testing.T) {
 	}
 	if fake.xcui.device.appAsks == 0 {
 		t.Error("the device was asked before the app's state")
+	}
+}
+
+// An iPad's session is opened before the load starts and waits out its
+// group's start offset: it is read often enough that Appium does not end it,
+// until the first step.
+func TestIPadSessionIsKeptAliveUntilItsFirstStep(t *testing.T) {
+	const read = "GET /session/s1/appium/settings"
+	reads := func(fake *fakeAppium) int {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		count := 0
+		for _, command := range fake.commands {
+			if command == read {
+				count++
+			}
+		}
+		return count
+	}
+	start := func(capabilities map[string]any) (*fakeAppium, *Appium) {
+		fake := &fakeAppium{}
+		capabilities = maps.Clone(capabilities)
+		capabilities["appium:newCommandTimeout"] = 0.3
+		device, err := startAppiumWith(t, fake, capabilities, local(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fake, device
+	}
+	fake, device := start(withUDID(realUDID))
+	opened := reads(fake)
+	for deadline := time.Now().Add(5 * time.Second); reads(fake) < opened+3; {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d reads while the session waited", reads(fake)-opened)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	run(t, device, quickStep)
+	stepped := reads(fake)
+	time.Sleep(400 * time.Millisecond)
+	if got := reads(fake); got != stepped {
+		t.Fatalf("%d reads after the first step", got-stepped)
+	}
+	// Android is left as it was.
+	android, _ := start(map[string]any{"platformName": "Android", "appium:automationName": "UiAutomator2", "appium:udid": "emulator-5554"})
+	opened = reads(android)
+	time.Sleep(400 * time.Millisecond)
+	if got := reads(android); got != opened {
+		t.Fatalf("Android: %d reads while the session waited", got-opened)
+	}
+}
+
+// An iPad is asked once per session which build of the app is installed, and
+// only that app's two version texts are kept. A simulator is not asked, and a
+// refusal leaves what the script declares and the session.
+func TestIPadAppBuildIsReadFromTheDevice(t *testing.T) {
+	installed := map[string]any{
+		"com.example.shop":  map[string]any{"CFBundleIdentifier": "com.example.shop", "CFBundleShortVersionString": "4.1", "CFBundleVersion": "410"},
+		"com.example.other": map[string]any{"CFBundleIdentifier": "com.example.other", "CFBundleShortVersionString": "9.9", "CFBundleVersion": "999"},
+	}
+	capabilities := withUDID(realUDID)
+	capabilities["appium:bundleId"] = "com.example.shop"
+	declared := local(map[string]any{deviceprovider.ConfigAppKey: map[string]any{"version": "4.2", "build": "420"}})
+	for _, provider := range []string{"local", "generic"} {
+		fake := heldIPad()
+		fake.xcui.device.apps = installed
+		config := maps.Clone(declared)
+		config["appium_provider"] = provider
+		device, err := startAppiumWith(t, fake, capabilities, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := device.record
+		if record.AppSource != deviceprovider.AppSourceDevice || record.AppVersion != "4.1" || record.AppBuild != "410" || record.AppID != "com.example.shop" {
+			t.Errorf("%s: %+v", provider, record)
+		}
+		run(t, device, quickStep)
+		run(t, device, quickStep)
+		if fake.xcui.device.listed != 1 {
+			t.Errorf("%s: asked %d times", provider, fake.xcui.device.listed)
+		}
+		if want := []any{"CFBundleShortVersionString", "CFBundleVersion"}; !reflect.DeepEqual(fake.xcui.device.listArgs["returnAttributes"], want) {
+			t.Errorf("%s: arguments %v", provider, fake.xcui.device.listArgs)
+		}
+		if text := fmt.Sprint(record.Evidence()); strings.Contains(text, "other") || strings.Contains(text, "9.9") {
+			t.Errorf("%s: the record holds another app: %s", provider, text)
+		}
+	}
+	for name, tc := range map[string]struct {
+		apps  map[string]any
+		info  map[string]any
+		asked int
+	}{
+		"refused":          {nil, realInfo(0), 1},
+		"not listed":       {map[string]any{}, realInfo(0), 1},
+		"no version texts": {map[string]any{"com.example.shop": map[string]any{"CFBundleVersion": 7}}, realInfo(0), 1},
+		"a simulator":      {installed, simulatorInfo(), 0},
+	} {
+		fake := heldIPad()
+		fake.xcui.device.apps, fake.xcui.device.infos = tc.apps, []map[string]any{tc.info}
+		device, err := startAppiumWith(t, fake, capabilities, declared)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		record := device.record
+		if record.AppSource != deviceprovider.AppSourceDeclared || record.AppVersion != "4.2" || fake.xcui.device.listed != tc.asked {
+			t.Errorf("%s: asked %d times, %+v", name, fake.xcui.device.listed, record)
+		}
+		if result := run(t, device, quickStep); !result.Success || device.SessionLost() {
+			t.Errorf("%s: step %q", name, result.ErrorMessage)
+		}
 	}
 }

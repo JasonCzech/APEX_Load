@@ -306,7 +306,7 @@ func TestCrashDuringLaunchHasItsReason(t *testing.T) {
 		t.Parallel()
 		fake := &fakeAppium{xcui: fakeXCUITest{syslog: early}}
 		device := startShop(t, fake, nil)
-		setStates(fake, appStateNotRunning)
+		setStates(fake, appStateForeground, appStateNotRunning)
 		if note := stopNote(t, run(t, device, activateShop)); note != trapReason {
 			t.Fatalf("%q", note)
 		}
@@ -315,7 +315,7 @@ func TestCrashDuringLaunchHasItsReason(t *testing.T) {
 		t.Parallel()
 		fake := &fakeAppium{readyAfter: 1_000_000, xcui: fakeXCUITest{syslog: early}}
 		device := startShop(t, fake, nil)
-		setStates(fake, appStateNotRunning)
+		setStates(fake, appStateForeground, appStateNotRunning)
 		if note := stopNote(t, run(t, device, launchAction(LaunchCold))); note != trapReason {
 			t.Fatalf("%q", note)
 		}
@@ -390,7 +390,7 @@ func TestScriptCloseReadsNoLog(t *testing.T) {
 	t.Parallel()
 	fake := &fakeAppium{}
 	device := startShop(t, fake, nil)
-	setStates(fake, appStateNotRunning)
+	setStates(fake, appStateForeground, appStateNotRunning)
 	for _, step := range []protocol.Action{terminateShop, snap()} {
 		if result := run(t, device, step); !result.Success {
 			t.Fatalf("%s: %q", step.Type, result.ErrorMessage)

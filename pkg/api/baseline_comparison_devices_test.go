@@ -575,7 +575,7 @@ func TestBaselineLaunchRowsThatMixModesAreNotJudged(t *testing.T) {
 			}
 		}
 	}
-	if got := baselineDeviceMeasurementText(&BaselineMeasurement{Device: &BaselineDeviceMeasurement{Step: "Launch app", Launch: true, LaunchP90Ms: p90(1500), UISamples: 200, LaunchCold: 30, LaunchWarm: 170}}); got != "launch P90 1,500 ms · 200 samples (30 cold, 170 warm)" {
+	if got := baselineDeviceMeasurementText(&BaselineMeasurement{Device: &BaselineDeviceMeasurement{Step: "Launch app", Launch: true, LaunchP90Ms: p90(1500), Runs: 200, UISamples: 200, LaunchCold: 30, LaunchWarm: 170}}); got != "launch P90 1,500 ms · 200 samples (30 cold, 170 warm) · 0 of 200 runs failed · 0 not timed" {
 		t.Fatalf("launch row text = %q", got)
 	}
 }
@@ -620,5 +620,78 @@ func TestAgentDeviceFindingIDIgnoresOtherBaselines(t *testing.T) {
 	alone := ids(deviceComparisonRun("b", one(600)))
 	if with := ids(deviceComparisonRun("b", one(600)), deviceComparisonRun("a", two)); with != alone {
 		t.Fatalf("the same regression has ID %s alone and %s beside a baseline that shares the label", alone, with)
+	}
+}
+
+// Runs that fail under load are missing from a step's times: the row names
+// them, and a clearly larger failed share does not pass.
+func TestBaselineDeviceStepWithMoreFailedRunsDoesNotPass(t *testing.T) {
+	experience := func(runs, failed int64, p50, ui float64) *RunArchiveDeviceExperience {
+		timing := deviceTiming("iPad", "devices/1", "Open order", runs, ui, false)
+		timing.Failed, timing.UIP50Ms = failed, p90(p50)
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: "iPad", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "iPad", Started: true, Steps: runs, FailedSteps: failed}}, timing)
+	}
+	compare := func(current, baseline *RunArchiveDeviceExperience) (*BaselineComparisonSnapshot, BaselineComparisonRow) {
+		out := compareBaselineRuns(deviceComparisonRun("current", current), []*baselineComparisonRun{deviceComparisonRun("baseline", baseline)},
+			BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}, defaultBaselineComparisonPolicy())
+		return out, deviceRowsByName(out)["iPad|Open order"]
+	}
+	finding := func(out *BaselineComparisonSnapshot, metric string) *BaselineComparisonFinding {
+		for i, f := range out.Findings {
+			if f.Category == "device" && f.Metric == metric {
+				return &out.Findings[i]
+			}
+		}
+		return nil
+	}
+	const rose = "More runs failed than in the baseline: 45 of 150 (30.0%) against 0 of 150 (0.0%). The times cover only the runs that succeeded"
+
+	out, row := compare(experience(150, 45, 500, 800), experience(150, 0, 480, 780))
+	if e := out.Verdict.Evidence[0]; out.Verdict.Status != "not_evaluated" || out.Verdict.Evaluated != 0 || e.Status != "not_evaluated" || e.Reason != rose {
+		t.Fatalf("45 failed runs do not pass: %+v", out.Verdict)
+	}
+	if !slices.Contains(row.Baselines["baseline"].Qualification, rose) {
+		t.Fatalf("the row says so: %q", row.Baselines["baseline"].Qualification)
+	}
+	if got, want := baselineDeviceMeasurementText(row.Current), "UI P90 800 ms · median 500 ms · 105 samples · 45 of 150 runs failed · 0 not timed"; got != want {
+		t.Fatalf("current %q, want %q", got, want)
+	}
+	if got, want := baselineDeviceMeasurementText(row.Baselines["baseline"].Measurement), "UI P90 780 ms · median 480 ms · 150 samples · 0 of 150 runs failed · 0 not timed"; got != want {
+		t.Fatalf("baseline %q, want %q", got, want)
+	}
+	if f := finding(out, "device failed runs"); f == nil || f.Status != "changed" || !strings.Contains(f.Message, "iPad / Open order: "+rose) {
+		t.Fatalf("finding: %+v", out.Findings)
+	}
+
+	// One or two stray failures are not a clear rise.
+	out, row = compare(experience(150, 2, 480, 780), experience(150, 0, 480, 780))
+	if out.Verdict.Status != "passed" || len(row.Baselines["baseline"].Qualification) != 0 || finding(out, "device failed runs") != nil {
+		t.Fatalf("2 failed runs: %+v %q", out.Verdict, row.Baselines["baseline"].Qualification)
+	}
+	// A baseline that failed as often is no rise.
+	if out, _ = compare(experience(150, 45, 480, 780), experience(150, 45, 480, 780)); out.Verdict.Evidence[0].Status == "regressed" || finding(out, "device failed runs") != nil {
+		t.Fatalf("equal shares: %+v", out.Verdict)
+	}
+	// Slower although the slowest runs are missing: it regressed.
+	out, _ = compare(experience(150, 45, 900, 1200), experience(150, 0, 480, 780))
+	if f := finding(out, "device UI P90"); out.Verdict.Status != "regressed" || f == nil || f.Status != "changed" {
+		t.Fatalf("slower with failures: %+v %+v", out.Verdict, out.Findings)
+	}
+	// Faster may only have lost the slow runs.
+	out, _ = compare(experience(150, 45, 300, 400), experience(150, 0, 480, 780))
+	if f := finding(out, "device UI P90"); out.Verdict.Status != "not_evaluated" || f == nil || f.Status != "unverified" {
+		t.Fatalf("faster with failures: %+v %+v", out.Verdict, out.Findings)
+	}
+	// With too few times as well, the reason names the failures first.
+	out, _ = compare(experience(150, 90, 500, 800), experience(150, 0, 480, 780))
+	if reason := out.Verdict.Evidence[0].Reason; !strings.HasPrefix(reason, "More runs failed than in the baseline: 90 of 150") || !strings.Contains(reason, "Too few samples") {
+		t.Fatalf("reason: %q", reason)
+	}
+	// Every run failed: no time, and the row still counts the failures.
+	all := experience(150, 150, 0, 0)
+	all.Timings[0].UIP50Ms, all.Timings[0].UIP90Ms, all.Timings[0].UIUnavailable = nil, nil, "no run of the step succeeded"
+	_, row = compare(all, experience(150, 0, 480, 780))
+	if got, want := baselineDeviceMeasurementText(row.Current), "no run of the step succeeded · 150 of 150 runs failed"; got != want {
+		t.Fatalf("all failed %q, want %q", got, want)
 	}
 }

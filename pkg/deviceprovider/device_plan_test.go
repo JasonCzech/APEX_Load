@@ -85,9 +85,9 @@ func TestDeviceSelectorKeepsTheDefaultVersion(t *testing.T) {
 	}
 }
 
-// WithoutEntry leaves out what the entry sent, under every provider's names,
-// and nothing the script wrote.
-func TestWithoutEntry(t *testing.T) {
+// WithoutDeviceChoice leaves out what only chooses the device, a list
+// entry's or the script's own, in every form, and nothing else.
+func TestWithoutDeviceChoice(t *testing.T) {
 	for _, tc := range []struct {
 		provider, hub string
 		entry         DeviceSelector
@@ -100,16 +100,31 @@ func TestWithoutEntry(t *testing.T) {
 		script := map[string]any{"platformName": "Android", "appium:pin": "v-udid", "bstack:options": map[string]any{"note": "v-name"}}
 		planned := plan(t, tc.provider, SessionRequest{ServerURL: tc.hub, Capabilities: script, Device: entry})
 		before, _ := json.Marshal(planned)
-		if got := entry.WithoutEntry(planned); !reflect.DeepEqual(got, script) {
+		got := WithoutDeviceChoice(planned)
+		// A provider may add an option map of its own, emptied here.
+		for key, value := range got {
+			if options, ok := value.(map[string]any); ok && len(options) == 0 {
+				delete(got, key)
+			}
+		}
+		if !reflect.DeepEqual(got, script) {
 			t.Errorf("%s: %v, want %v", tc.provider, got, script)
 		}
 		if after, _ := json.Marshal(planned); string(after) != string(before) {
 			t.Errorf("%s: the session's capabilities changed to %s", tc.provider, after)
 		}
 	}
-	written := map[string]any{"appium:udid": writtenUDID}
-	if got := (DeviceEntry{}).WithoutEntry(written); !reflect.DeepEqual(got, written) {
-		t.Errorf("without a list: %v", got)
+	written := map[string]any{
+		"udid": "u", "appium:deviceName": "n", "appium:avd": "a", "appium:platformVersion": "17",
+		"appium:options":  map[string]any{"udid": "u", "appium:deviceName": "n", "bundleId": "com.example.shop"},
+		"appium:bundleId": "com.example.shop",
+	}
+	want := map[string]any{"appium:options": map[string]any{"bundleId": "com.example.shop"}, "appium:bundleId": "com.example.shop"}
+	if got := WithoutDeviceChoice(written); !reflect.DeepEqual(got, want) {
+		t.Errorf("without a list: %v, want %v", got, want)
+	}
+	if written["udid"] != "u" || written["appium:options"].(map[string]any)["udid"] != "u" {
+		t.Errorf("the script's capabilities changed: %v", written)
 	}
 }
 

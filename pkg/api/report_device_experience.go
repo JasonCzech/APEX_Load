@@ -354,6 +354,9 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		if len(device.ParallelLabels) > 0 {
 			later = append(later, fmt.Sprintf("%s: the VUser's parallel branches drove other devices at the same time (%s); the row's counts include their steps.", device.Name, strings.Join(device.ParallelLabels, ", ")))
 		}
+		if device.PixelsNote != "" {
+			later = append(later, device.Name+": "+device.PixelsNote)
+		}
 		for _, note := range device.Evidence.VideoNotes {
 			if !strings.HasPrefix(note, deviceprovider.VideoCleanUpPrefix) {
 				later = append(later, device.Name+": "+note+".")
@@ -394,6 +397,9 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		csv(section, key, "crashes", deviceExperienceCSVCount(device.Crashes, device.CrashesUnavailable))
 		csv(section, key, "not_responding", deviceExperienceCSVCount(device.NotResponding, cmp.Or(device.NotRespondingUnavailable, device.CrashesUnavailable)))
 		csv(section, key, "evidence", evidence)
+		if device.PixelsNote != "" {
+			csv(section, key, "pixels_note", device.PixelsNote)
+		}
 		if len(device.Evidence.Files) > 0 {
 			csv(section, key, "evidence_files", deviceExperienceFilesText(device.Evidence.Files, device.Evidence.FilesOmitted))
 		}

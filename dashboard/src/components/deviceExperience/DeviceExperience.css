@@ -4,6 +4,36 @@
   gap: 12px;
 }
 
+.device-tables {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.device-tables caption {
+  padding: 8px 11px;
+  text-align: left;
+  font-weight: 600;
+}
+
+.device-tables caption span {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.device-tables .run-report-table td.device-table-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.device-tables .run-report-table td.device-table-reason {
+  min-width: 140px;
+  white-space: normal;
+}
+
 .device-lanes {
   display: flex;
   flex-direction: column;

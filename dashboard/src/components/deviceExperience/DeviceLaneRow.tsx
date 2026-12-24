@@ -47,6 +47,8 @@ interface Props {
   state: LaneStepsState
   /** Why the device has no video, or not all of it, and what may still be on it (evidence.video_notes). */
   videoNotes?: readonly string[]
+  /** Why screenshots and video were not kept after a secret reached the device (pixels_note). */
+  pixelsNote?: string
   /** The history points in the window (the timeline's), with the device series. */
   points: MetricsHistoryPoint[]
   from: number
@@ -74,7 +76,7 @@ interface Props {
  * sparkline chart shares the load graphs' hover, so one cursor crosses the
  * timeline and every lane.
  */
-function DeviceLaneRow({ lane, state, videoNotes, points, from, to, origin, clock = false, lead = 0, metricView, selectedEventId, expanded, onSelectStep, onToggleIteration, onLoadSteps, syncId = 'metrics' }: Props) {
+function DeviceLaneRow({ lane, state, videoNotes, pixelsNote, points, from, to, origin, clock = false, lead = 0, metricView, selectedEventId, expanded, onSelectStep, onToggleIteration, onLoadSteps, syncId = 'metrics' }: Props) {
   const steps = useMemo(() => state.steps ?? [], [state.steps])
   const allItems = useMemo(() => laneTrackItems(steps, from, to, expanded, lead), [steps, from, to, expanded, lead])
   const items = allItems.filter(item => item.kind !== 'capped')
@@ -108,6 +110,7 @@ function DeviceLaneRow({ lane, state, videoNotes, points, from, to, origin, cloc
         {facts && <span>{facts}</span>}
         {conditions && <span>{conditions}</span>}
         {heat && <span role="note">{heat}</span>}
+        {pixelsNote && <span role="note">{pixelsNote}</span>}
         {videoNotes?.map(note => <span key={note} role="note">{note}</span>)}
         {state.data?.truncated && <span>First {state.data.steps.length.toLocaleString()} of {state.data.total.toLocaleString()} steps</span>}
         {unreadable > 0 && <span role="note">{unreadable.toLocaleString()} {unreadable === 1 ? 'row' : 'rows'} of this device could not be read and {unreadable === 1 ? 'is' : 'are'} left out</span>}
@@ -238,7 +241,7 @@ function DeviceLaneRow({ lane, state, videoNotes, points, from, to, origin, cloc
             </ResponsiveContainer>
           </div>
         ) : !failure && (
-          <p className="device-lane-note run-report-muted">{laneSamplesEmptyText(metricView, points, deviceLabel)}</p>
+          <p className="device-lane-note run-report-muted">{laneSamplesEmptyText(metricView, points, deviceLabel, lane.session)}</p>
         )}
       </div>
     </div>

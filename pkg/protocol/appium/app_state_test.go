@@ -343,7 +343,9 @@ func TestIOSAppClosedByScriptIsNotACrash(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fake := &fakeAppium{}
 			device := startShop(t, fake, nil)
-			setStates(fake, test.states...)
+			// The app is in front as the first step looks before it closes
+			// or leaves it.
+			setStates(fake, append([]int{appStateForeground}, test.states...)...)
 			for _, step := range test.steps {
 				if result := run(t, device, step); isCrash(result) || appNote(result) == AppNotRunning {
 					t.Fatalf("%s: %q, note %v", step.Type, result.ErrorMessage, appNote(result))
@@ -359,7 +361,7 @@ func TestIOSAppClosedByScriptIsNotACrash(t *testing.T) {
 		"no space": execute("mobile:launchApp", map[string]any{"bundleId": mapsApp}), "simctl": execute("mobile: simctl", map[string]any{"command": "launch", "args": []any{"--terminate-running-process", mapsApp, "-v"}})} {
 		fake := &fakeAppium{}
 		device := startShop(t, fake, nil)
-		setStates(fake, appStateForeground, appStateNotRunning)
+		setStates(fake, appStateForeground, appStateForeground, appStateNotRunning)
 		run(t, device, step)
 		result := run(t, device, snap())
 		asked := fake.xcui.app.asked
@@ -370,7 +372,7 @@ func TestIOSAppClosedByScriptIsNotACrash(t *testing.T) {
 	// An app started again after it was closed can crash.
 	fake := &fakeAppium{}
 	device := startShop(t, fake, nil)
-	setStates(fake, appStateNotRunning, appStateForeground, appStateNotRunning)
+	setStates(fake, appStateForeground, appStateNotRunning, appStateForeground, appStateNotRunning)
 	run(t, device, terminate)
 	run(t, device, activate(shopApp))
 	if result := run(t, device, snap()); !isCrash(result) || device.crash.crashes != 1 {
@@ -396,7 +398,7 @@ func TestIOSAppEndedInBackgroundIsNotACrash(t *testing.T) {
 	// Sent there by the script, and gone before anything asked.
 	fake = &fakeAppium{}
 	device = startShop(t, fake, nil)
-	setStates(fake, appStateNotRunning)
+	setStates(fake, appStateForeground, appStateNotRunning)
 	hidden := run(t, device, protocol.Action{Type: "appium_execute", Params: map[string]any{"script": "mobile: backgroundApp", "args": map[string]any{"seconds": -1}}})
 	if !hidden.Success || appNote(hidden) != AppEndedInBackground || device.crash.crashes != 0 {
 		t.Fatalf("hidden: %q, note %v", hidden.ErrorMessage, appNote(hidden))
@@ -457,6 +459,10 @@ func TestIOSWarmLaunchFromAnUnknownState(t *testing.T) {
 		fake := &fakeAppium{launch: app}
 		device := startShop(t, fake, nil)
 		device.launchStateLimit = 350 * time.Millisecond
+		if unknown > 0 {
+			// The launch step looks once before it starts.
+			unknown++
+		}
 		fake.mu.Lock()
 		app.scripts, app.unknownReads = nil, unknown
 		fake.mu.Unlock()
@@ -467,7 +473,7 @@ func TestIOSWarmLaunchFromAnUnknownState(t *testing.T) {
 	result, commands := launch(t, &fakeLaunch{state: appStateForeground}, 2)
 	evidence := launchEvidence(t, result)
 	name, _ := launchMeasure(t, result)
-	if want := []string{"mobile: queryAppState", "mobile: backgroundApp", "mobile: queryAppState", "mobile: queryAppState", "mobile: activateApp"}; !slices.Equal(commands[:min(len(commands), len(want))], want) {
+	if want := []string{"mobile: queryAppState", "mobile: queryAppState", "mobile: backgroundApp", "mobile: queryAppState", "mobile: queryAppState", "mobile: activateApp"}; !slices.Equal(commands[:min(len(commands), len(want))], want) {
 		t.Fatalf("commands %v", commands)
 	}
 	if !result.Success || slices.Contains(result.WarningCodes, WarningLaunchStateUnknown) || name != protocol.DeviceMetricLaunchWarmMs || evidence["counted_from"] != "app_state" || evidence["backgrounded"] != true || evidence["app_state_before"] != appStateBackground {
@@ -1066,5 +1072,63 @@ func TestAndroidLaunchWithoutAStateFails(t *testing.T) {
 	}
 	if result := run(t, device, launchAction("cold")); result.Success || !strings.Contains(result.ErrorMessage, "read the state of "+contactsPackage) {
 		t.Fatalf("%q", result.ErrorMessage)
+	}
+}
+
+// An app that dies in a pause is counted when the next step would open, close
+// or hide it, which would hide the stop. One the script closed or hid is none.
+func TestIOSCrashInAPauseIsCountedBeforeAnAppStep(t *testing.T) {
+	execute := func(script string, args map[string]any) protocol.Action {
+		return protocol.Action{Name: script, Type: "appium_execute", Params: map[string]any{"script": script, "args": args}}
+	}
+	launch := func(mode string) protocol.Action {
+		return protocol.Action{Name: "Launch", Type: launchStep, Target: "Search", Params: map[string]any{"mode": mode}}
+	}
+	byBundle := func(kind, app string) protocol.Action {
+		return protocol.Action{Name: kind, Type: kind, Params: map[string]any{"bundle_id": app}}
+	}
+	for name, next := range map[string]protocol.Action{
+		"warm launch":        launch(LaunchWarm),
+		"cold launch":        launch(LaunchCold),
+		"activate":           byBundle("appium_activate_app", shopApp),
+		"activate another":   byBundle("appium_activate_app", mapsApp),
+		"terminate":          byBundle("appium_terminate_app", shopApp),
+		"Home button":        execute("mobile: pressButton", map[string]any{"name": "home"}),
+		"background":         execute("mobile: backgroundApp", map[string]any{"seconds": float64(-1)}),
+		"execute, terminate": execute("mobile: terminateApp", map[string]any{"bundleId": shopApp}),
+	} {
+		fake := &fakeAppium{}
+		device := startShop(t, fake, nil)
+		run(t, device, snap())
+		fake.mu.Lock()
+		fake.xcui.app.crashedAt = time.Now().Add(-time.Second)
+		fake.mu.Unlock()
+		result := run(t, device, next)
+		if !isCrash(result) || !strings.Contains(result.ErrorMessage, "before the step began") || device.crash.crashes != 1 {
+			t.Errorf("%s: %d crashes, step %v %q", name, device.crash.crashes, result.Success, result.ErrorMessage)
+		}
+	}
+	for name, first := range map[string]protocol.Action{
+		"terminated by the script": byBundle("appium_terminate_app", shopApp),
+		"hidden by the script":     execute("mobile: pressButton", map[string]any{"name": "home"}),
+	} {
+		fake := &fakeAppium{}
+		device := startShop(t, fake, nil)
+		run(t, device, snap())
+		if first.Type == "appium_execute" {
+			// Behind the Home screen.
+			setStates(fake, appStateBackground)
+		}
+		if result := run(t, device, first); !result.Success {
+			t.Fatalf("%s: %q", name, result.ErrorMessage)
+		}
+		// The closed or hidden app ends; the activate starts it again.
+		setStates(fake)
+		fake.mu.Lock()
+		fake.xcui.app.crashedAt = time.Now().Add(-time.Second)
+		fake.mu.Unlock()
+		if result := run(t, device, byBundle("appium_activate_app", shopApp)); !result.Success || device.crash.crashes != 0 {
+			t.Errorf("%s: %d crashes, %q", name, device.crash.crashes, result.ErrorMessage)
+		}
 	}
 }

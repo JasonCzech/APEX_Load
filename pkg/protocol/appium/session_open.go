@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -171,4 +172,62 @@ func (a *Appium) awaitLateSessions(ctx context.Context) {
 		}
 	}
 	a.lateSessions = nil
+}
+
+// awakeInterval is the longest gap between two reads that keep a session
+// alive before its first step.
+const awakeInterval = time.Minute
+
+// keepAwake keeps the session of an iPad alive until its virtual user's first
+// step: the engine opens it before the load starts, and it then waits out its
+// group's start offset and ramp, while Appium ends a session that gets no
+// command for appium:newCommandTimeout. It reads the session's settings, which
+// changes nothing, until endAwake. Only for iOS on the script's own server:
+// Android and device cloud sessions are left as they were.
+func (a *Appium) keepAwake() {
+	if a.endAwake != nil {
+		a.endAwake()
+	}
+	a.endAwake = func() {}
+	if !a.ownIOS || a.session == "" {
+		return
+	}
+	seconds, ok := deviceprovider.CapabilityNumber(a.capabilities, "newCommandTimeout")
+	if !ok {
+		seconds = 60 // Appium's own
+	}
+	if seconds <= 0 {
+		return // never ends
+	}
+	every := awakeInterval
+	if seconds < 3*awakeInterval.Seconds() {
+		every = max(time.Duration(seconds*float64(time.Second))/3, time.Millisecond)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	driver, path := a.driver.apart(), "/session/"+url.PathEscape(a.session)+"/appium/settings"
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			readCtx, stop := context.WithTimeout(ctx, hubProbeTimeout)
+			var settings map[string]any
+			err := driver.call(readCtx, http.MethodGet, path, nil, &settings)
+			stop()
+			if isSessionGone(err) {
+				return
+			}
+		}
+	}()
+	// Safe to call again, and from a teardown beside a step.
+	a.endAwake = func() {
+		cancel()
+		<-done
+	}
 }

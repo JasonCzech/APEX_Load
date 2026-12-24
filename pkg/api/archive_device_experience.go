@@ -200,6 +200,9 @@ type DeviceExperienceDevice struct {
 	CrashesFromMetrics       int64                    `json:"crashes_from_metrics,omitempty"`
 	NotRespondingFromMetrics int64                    `json:"not_responding_from_metrics,omitempty"`
 	Evidence                 DeviceExperienceEvidence `json:"evidence"`
+	// PixelsNote says why the device's screenshots and video were not kept:
+	// a secret-store value reached the device. Empty when none did.
+	PixelsNote string `json:"pixels_note,omitempty"`
 
 	// labelCrashes are Crashes and NotResponding by the device label of the
 	// rows that counted them (before the device metrics add any), so a
@@ -1069,6 +1072,7 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 			}
 		}
 		device.Evidence = deviceExperienceEvidenceFor(evidence[e.key], in.evidenceNote)
+		device.PixelsNote = deviceExperiencePixelsNote(e.session, evidence[e.key])
 		out.Devices = append(out.Devices, device)
 	}
 
@@ -1758,6 +1762,33 @@ func deviceExperienceVideoNotes(sessions []protocol.DeviceEvidenceSession) []str
 		cleanUps = append(cleanUps, reportCountNoun(recordings, "screen recording was taken on it", "screen recordings were taken on it"))
 	}
 	return append(cleanUps, reasons...)
+}
+
+// deviceExperiencePixelsNote says, from the VUser's latest session record
+// and the records its kept and left-out files carried (a renewed session has
+// one of its own), why screenshots and video were not kept. A record with no
+// file says it too: video that never started leaves none.
+func deviceExperiencePixelsNote(session *DeviceSession, sessions []protocol.DeviceEvidenceSession) string {
+	var reasons []string
+	if session != nil {
+		reasons = append(reasons, session.pixelsWithheld)
+	}
+	for _, evidence := range sessions {
+		if record, ok := deviceprovider.RecordFromEvidence(evidence.Record); ok {
+			reasons = append(reasons, record.PixelsWithheld)
+		}
+	}
+	var out []string
+	if slices.Contains(reasons, protocol.DevicePixelsWithheldSecretCapability) {
+		out = append(out, "No screenshots or video were kept: a session capability holds a value from the secret store, and the device's screen could show it.")
+	}
+	if slices.Contains(reasons, protocol.DevicePixelsWithheldSecret) {
+		out = append(out, "Screenshots and video are not kept from the step that sent a value from the secret store to the device, because the screen could show it.")
+	}
+	if len(out) == 0 && slices.ContainsFunc(reasons, func(reason string) bool { return reason != "" }) {
+		out = append(out, "Screenshots and video were not kept: a value from the secret store reached the device.")
+	}
+	return strings.Join(out, " ")
 }
 
 // deviceExperienceFilesText is a device's kept videos and logs by name, as

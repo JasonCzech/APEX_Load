@@ -509,6 +509,24 @@ export const LANE_METRIC_VIEWS: Record<LaneMetricView, { label: string; samples:
   frames: { label: 'Frames', samples: 'frame', series: [{ metric: 'janky_frames_pct', name: 'Janky frames', unit: '%', color: 'var(--chart-4)' }, { metric: 'frame_p90_ms', name: 'Frame time P90', unit: 'ms', color: 'var(--chart-6)' }] },
 }
 
+const isIOSSession = (session: Pick<DeviceSession, 'platform'>) => session.platform?.toLowerCase() === 'ios'
+
+/**
+ * The view the lanes open on until one is chosen: CPU and memory. An iPad or
+ * iPhone has no source for them, so a run with such a session opens on the
+ * first view any lane has samples of, and on battery when only iOS sessions
+ * ran and none has any.
+ */
+export function defaultLaneMetricView(lanes: readonly Pick<DeviceLane, 'label' | 'session'>[], points: readonly MetricsHistoryPoint[]): LaneMetricView {
+  const sessions = lanes.flatMap(lane => (lane.session ? [lane.session] : []))
+  if (!sessions.some(isIOSSession)) return 'cpu_memory'
+  const sampled = (Object.keys(LANE_METRIC_VIEWS) as LaneMetricView[]).find(view => {
+    const keys = lanes.flatMap(lane => LANE_METRIC_VIEWS[view].series.map(item => deviceSeriesKey(item.metric, lane.session?.device_label || lane.label)))
+    return points.some(point => keys.some(key => typeof point[key] === 'number'))
+  })
+  return sampled ?? (sessions.every(isIOSSession) ? 'battery' : 'cpu_memory')
+}
+
 /**
  * Why a lane's sparkline is empty in the window: no samples, or, when the
  * window's device summaries counted skipped sampling ticks and the device
@@ -516,7 +534,14 @@ export const LANE_METRIC_VIEWS: Record<LaneMetricView, { label: string; samples:
  * A device that was sampled has no battery or frame source for another
  * reason, so its skipped ticks do not explain those views.
  */
-export function laneSamplesEmptyText(view: LaneMetricView, points: readonly MetricsHistoryPoint[], deviceLabel: string): string {
+export function laneSamplesEmptyText(view: LaneMetricView, points: readonly MetricsHistoryPoint[], deviceLabel: string, session?: Pick<DeviceSession, 'platform' | 'metric_sources'>): string {
+  // An iPad or iPhone says which metrics it has no source for, which no busy step explains.
+  if (session && isIOSSession(session)) {
+    const { samples, series } = LANE_METRIC_VIEWS[view]
+    const reasons = series.map(item => session.metric_sources?.[item.metric]?.unavailable)
+    // Each metric is named when their reasons differ.
+    if (reasons.every(Boolean)) return new Set(reasons).size === 1 ? `No ${samples} samples: ${reasons[0]}.` : `No ${samples} samples. ${series.map((item, index) => `${item.name}: ${reasons[index]}`).join('. ')}.`
+  }
   const key = deviceSeriesKey('skipped_ticks', deviceLabel)
   const sampled = LANE_METRIC_VIEWS.cpu_memory.series.map(item => deviceSeriesKey(item.metric, deviceLabel))
   let skipped = 0

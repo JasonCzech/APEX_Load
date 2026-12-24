@@ -17010,6 +17010,8 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              pixels_note:
+                                type: string
                               provider:
                                 type: string
                               session_key:
@@ -576095,6 +576097,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            pixels_note:
+                              type: string
                             provider:
                               type: string
                             session_key:

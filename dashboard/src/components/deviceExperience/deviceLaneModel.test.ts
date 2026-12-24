@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { DeviceEvidenceSession, DeviceSession, DeviceStepRow, MetricsHistoryPoint } from '../../types'
 import { deviceSeriesKey } from '../deviceHistorySeries'
 import {
+  defaultLaneMetricView,
   deviceEventMarks,
   deviceEventOverlays,
   deviceLanes,
@@ -373,6 +374,35 @@ describe('lane sample notes', () => {
     expect(laneSamplesEmptyText('battery', sampled, 'Pixel 8')).toBe('No battery samples for this device in this window.')
     expect(laneSamplesEmptyText('frames', sampled, 'Pixel 8')).toBe('No frame samples for this device in this window.')
     expect(laneSamplesEmptyText('battery', points, 'Pixel 8')).toBe('No battery samples in this window: the device was busy with steps (5 sampling ticks skipped).')
+  })
+})
+
+describe('an iPad’s lane metrics', () => {
+  const none = 'APEX has no source for it on iOS'
+  const noLevel = 'mobile: batteryInfo: the device reports no battery level'
+  const ipad = { platform: 'iOS', device_label: 'iPad', metric_sources: { cpu_pct: { unavailable: none }, mem_pss_mb: { unavailable: none }, battery_pct: { source: 'mobile: batteryInfo' }, battery_temp_c: { unavailable: none }, frame_p90_ms: { unavailable: none }, janky_frames_pct: { unavailable: none } } } as unknown as DeviceSession
+  const phone = { platform: 'Android', device_label: 'Pixel 8' } as unknown as DeviceSession
+  const lane = (session: DeviceSession) => ({ label: session.device_label!, session })
+  const skipped = [{ time: '1', timestampMs: T0, [deviceSeriesKey('skipped_ticks', 'iPad')]: 12 }] as unknown as MetricsHistoryPoint[]
+
+  it('gives the source’s own reason, not busy steps, for a metric an iPad has no source for', () => {
+    expect(laneSamplesEmptyText('cpu_memory', skipped, 'iPad', ipad)).toBe(`No CPU and memory samples: ${none}.`)
+    expect(laneSamplesEmptyText('battery', skipped, 'iPad', ipad)).toBe('No battery samples in this window: the device was busy with steps (12 sampling ticks skipped).')
+    // A simulator: no level and no temperature, each with its own reason.
+    expect(laneSamplesEmptyText('battery', [], 'iPad', { platform: 'iOS', metric_sources: { battery_pct: { unavailable: noLevel }, battery_temp_c: { unavailable: none } } })).toBe(`No battery samples. Battery: ${noLevel}. Battery temperature: ${none}.`)
+    // An Android session keeps its text, and so does a session with no sources recorded.
+    expect(laneSamplesEmptyText('cpu_memory', skipped, 'iPad', { ...ipad, platform: 'Android' })).toContain('the device was busy with steps')
+    expect(laneSamplesEmptyText('cpu_memory', [], 'iPad', { platform: 'iOS' })).toBe('No CPU and memory samples for this device in this window.')
+  })
+
+  it('opens an iPad run on battery, or the first view with samples', () => {
+    const sample = (metric: 'cpu_pct' | 'battery_pct', label: string) => [{ time: '1', timestampMs: T0, [deviceSeriesKey(metric, label)]: 50 }] as unknown as MetricsHistoryPoint[]
+    expect(defaultLaneMetricView([lane(ipad)], [])).toBe('battery')
+    expect(defaultLaneMetricView([lane(ipad)], sample('battery_pct', 'iPad'))).toBe('battery')
+    expect(defaultLaneMetricView([lane(phone)], [])).toBe('cpu_memory')
+    expect(defaultLaneMetricView([lane(phone)], sample('battery_pct', 'Pixel 8'))).toBe('cpu_memory')
+    expect(defaultLaneMetricView([lane(phone), lane(ipad)], sample('cpu_pct', 'Pixel 8'))).toBe('cpu_memory')
+    expect(defaultLaneMetricView([], [])).toBe('cpu_memory')
   })
 })
 

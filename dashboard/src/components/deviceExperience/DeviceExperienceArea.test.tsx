@@ -149,6 +149,50 @@ describe('DeviceExperienceArea', () => {
     expect(await notes(device)).toEqual([[], []])
   })
 
+  it('answers per step above the lanes: the timings and outcomes tables, with the reasons for missing figures', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    const device = { name: 'iPad', session_key: '1.TW9iaWxl', group: 'Mobile', vuser_id: 1, started: true, steps: 160, failed_steps: 45, crashes: 0, not_responding_unavailable: 'not measured on iOS', evidence: { videos: 0, screenshots: 0, logs: 0, omitted: [{ kind: 'device_screenshot', reason: 'secret_withheld', count: 3 }] } }
+    const timings = [
+      { device: 'iPad', session_key: '1.TW9iaWxl', step: 'Open order', count: 150, failed: 45, ui_p50_ms: 500, ui_p90_ms: 800, ui_p95_ms: 1234, within_target_pct: 92.04, target_ms: 2000 },
+      { device: 'iPad', session_key: '1.TW9iaWxl', step: 'Type user', count: 10, failed: 0, no_ui_time: 10, ui_unavailable: 'no run settled on a screen (a command-only step)', target_unavailable: 'no response-time target applies' },
+    ]
+    await renderArea({ ...report, device_experience: { devices: [device], timings, device_notes: ['iPad was a simulator.'] } } as unknown as RunArchiveReport)
+    const [steps, outcomes] = Array.from(container.querySelectorAll('.device-tables table'))
+    expect(steps.querySelector('caption')?.textContent).toContain('Step timings')
+    expect(Array.from(steps.querySelectorAll('thead th')).map(cell => `${cell.getAttribute('scope')}:${cell.textContent}`)).toEqual(['Device', 'Step', 'Runs', 'Failed', 'No UI time', 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Within target', 'Target (ms)', 'Launch'].map(name => `col:${name}`))
+    const rows = Array.from(steps.querySelectorAll('tbody tr')).map(tr => Array.from(tr.children).map(cell => cell.textContent))
+    expect(rows).toEqual([
+      ['iPad', 'Open order', '150', '45', '0', '500', '800', '1,234', '92.0%', '2,000', '—'],
+      ['iPad', 'Type user', '10', '0', '10', 'not available: no run settled on a screen (a command-only step)', 'not available: no response-time target applies', '—'],
+    ])
+    expect(outcomes.querySelector('tbody tr')?.textContent).toBe('iPad160450not available: not measured on iOS0 videos, 0 screenshots, 0 device logs; left out: 3 screenshots (secret withheld)')
+    expect(container.querySelector('.device-tables')?.textContent).toContain('iPad was a simulator.')
+    const before = (selector: string) => Boolean(steps.compareDocumentPosition(container.querySelector(selector)!) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(before('[data-testid="section-timeline"]')).toBe(true)
+    expect(before('.device-lanes')).toBe(true)
+  })
+
+  it('opens an iPad’s lane on battery, gives the real reason for CPU, and says why no screenshots or video were kept', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    const none = 'APEX has no source for it on iOS'
+    const session = { ...report.device_sessions![0], platform: 'iOS', metric_sources: { cpu_pct: { unavailable: none }, mem_pss_mb: { unavailable: none }, battery_pct: { unavailable: 'the device reports no battery level' }, battery_temp_c: { unavailable: none } } }
+    const note = 'No screenshots or video were kept: a session capability holds a value from the secret store, and the device\'s screen could show it.'
+    const device = { name: 'iPad', session_key: '1.TW9iaWxl', group: 'Mobile', vuser_id: 1, started: true, steps: 2, failed_steps: 0, pixels_note: note, evidence: { videos: 0, screenshots: 0, logs: 0 } }
+    await renderArea({ device_sessions: [session], device_experience: { devices: [device] } } as unknown as RunArchiveReport)
+    const select = container.querySelector<HTMLSelectElement>('.device-lanes-toolbar select')!
+    const lane = () => container.querySelector('[data-testid="device-lane"]')!
+    expect(select.value).toBe('battery')
+    expect(lane().textContent).toContain(`No battery samples. Battery: the device reports no battery level. Battery temperature: ${none}.`)
+    expect(lane().querySelector('.run-report-lane-label')?.textContent).toContain(note)
+    // A chosen view stays, and says why it is empty.
+    await act(async () => {
+      select.value = 'cpu_memory'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(select.value).toBe('cpu_memory')
+    expect(lane().textContent).toContain(`No CPU and memory samples: ${none}.`)
+  })
+
   it('names a step whose screen was already there as not timed', async () => {
     api.sessions.mockResolvedValue(evidence(true))
     api.steps.mockResolvedValue({ ...steps, steps: [{ event_id: 'e3', name: 'open list', started_at: iso(1000), duration_ms: 410, settle: 'ready', ready_before_tap: true, recording, step: 1, success: true }] })

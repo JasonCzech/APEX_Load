@@ -529,9 +529,10 @@ describe('native protocol Author sections render catalog fields in their catalog
     { protocol: 'database', section: 'database', prefix: 'config.database.', testId: 'database-runtime-section', targetFields: ['config.database.driver'], config: { database: { driver: 'sqlite' } } },
     { protocol: 'network', section: 'network', prefix: 'config.network.', testId: 'network-runtime-section', targetFields: ['config.network.subprotocol', 'config.network.host', 'config.network.port'], config: { network: { subprotocol: 'smtp' } } },
     { protocol: 'appium', section: 'appium', prefix: 'config.appium.', testId: 'appium-runtime-section', targetFields: [], config: { appium: { provider: { name: 'browserstack' } } } },
+    { protocol: 'appium', section: 'appium', prefix: 'config.appium.', testId: 'appium-runtime-section', targetFields: [], config: { appium: { provider: { name: 'browserstack' }, capabilities: { platformName: 'iOS' } } } },
   ]
 
-  it.each(cases)('lays out every $protocol catalog field under its catalog group', ({ protocol, section, prefix, testId, targetFields, config }) => {
+  it.each(cases)('lays out every $protocol catalog field under its catalog group ($config.appium.capabilities.platformName)', ({ protocol, section, prefix, testId, targetFields, config }) => {
     render(script(protocol, config), section)
     // Each canonical group shows the section's part of that group only.
     const rendered = new Map<string, string | undefined>()
