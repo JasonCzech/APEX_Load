@@ -23,6 +23,7 @@ import {
   rcaOutcomeLabel,
   rcaRankingSentence,
   rcaReasonText,
+  rcaSeriesInWords,
   rcaSeriesLabel,
   rcaSignatureLabel,
   rcaStatusLabel,
@@ -97,7 +98,7 @@ function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, t
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     hypothesis.contradicting.length ? hypothesis.contradicting.map(ref => ref.locator).join(', ') : 'None found.',
     hypothesisOnset(assessment, hypothesis, time),
-    hypothesis.confidence_reasons.map(rcaReasonText).join('; ') || 'No reason recorded',
+    hypothesis.confidence_reasons.map(reason => rcaSeriesInWords(assessment, reason, rcaReasonText)).join('; ') || 'No reason recorded',
   ]
 }
 

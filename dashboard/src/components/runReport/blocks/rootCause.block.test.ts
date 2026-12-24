@@ -113,13 +113,15 @@ describe('root cause block', () => {
 
   it('gives each hypothesis its onset and confidence reasons, and says the validity reasons in words', async () => {
     const a = rcaTestAssessment()
+    a.hypotheses[1].confidence_reasons = [`${a.anomalies[0].series} is connected to the symptom through the run's graph`]
     const snapshot = await snapshotRootCause(context({}, { timeZone: 'UTC', rootCause: rootCause(true, normalizeRcaAssessment(a)) }))
     const [first] = snapshot.tables![0].rows
     expect(first[8]).toMatch(/12:03:20.* ± 10 s/)
     expect(first[9]).toBe("The evidence is connected to the symptom through the run's graph; The evidence began before the symptom by more than both onsets' uncertainty")
+    expect(snapshot.tables![0].rows[1][9]).toBe("builtin:service.cpu.time · Dynatrace is connected to the symptom through the run's graph")
     expect(snapshot.tables![0].rows).toHaveLength(2)
     expect(snapshot.notes).toContain('Load generator statistics are missing')
-    expect(snapshot.notes?.some(note => note.includes('ranked by confidence, then by strength of evidence'))).toBe(true)
+    expect(snapshot.notes?.some(note => note.includes('a cause comes before the dependency it lies behind'))).toBe(true)
     // Without a recorded anomaly there is no onset to give.
     const bare = await snapshotRootCause(context({}, { rootCause: rootCause(true) }))
     expect(bare.tables![0].rows[0].slice(8)).toEqual(['Not recorded', 'No reason recorded'])
@@ -128,7 +130,7 @@ describe('root cause block', () => {
     const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
     const steady = { ...a, state_symptoms: [{ target, state: 'no_onset' }], hypotheses: [{ ...a.hypotheses[0], symptoms: ['t'], confidence_reasons: ['the run was suspect from 10:00:00 to 10:01:00 (generator_gc), during the symptom'] }] } as unknown as RcaAssessment
     const undated = await snapshotRootCause(context({}, { rootCause: rootCause(true, normalizeRcaAssessment(steady)) }))
-    expect(undated.tables![0].rows[0].slice(8)).toEqual(['No onset: the target was breached without a detected change', 'The run was suspect from 10:00:00 to 10:01:00 (a load generator was often paused for garbage collection), during the symptom'])
+    expect(undated.tables![0].rows[0].slice(8)).toEqual(['No onset: the target was breached without a detected change', 'The run was suspect from 10:00:00 to 10:01:00 UTC (a load generator was often paused for garbage collection), during the symptom'])
   })
 
   it('says when no cause was supported', async () => {

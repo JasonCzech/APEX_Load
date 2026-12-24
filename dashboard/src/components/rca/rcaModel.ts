@@ -159,10 +159,11 @@ const RCA_VALIDITY_REASON_LABELS: Record<string, string> = {
 // rcaValidityReasonLabel says a run-validity reason code in words.
 export const rcaValidityReasonLabel = (reason: string) => RCA_VALIDITY_REASON_LABELS[reason] || humanize(reason)
 
-// rcaRankingSentence says how the supported hypotheses are ordered.
+// rcaRankingSentence says how the supported hypotheses are ordered (engine
+// rankDeeperFirst and rankConsequences, after the sort by confidence).
 export const rcaRankingSentence = (count: number) => count === 1
   ? 'One hypothesis is supported. It says what would disprove it.'
-  : `${count} hypotheses are ranked by confidence, then by strength of evidence. Each says what would disprove it.`
+  : `${count} hypotheses are listed, the highest confidence first, except that a cause comes before the dependency it lies behind, and what follows from a cause directly after it. Each says what would disprove it.`
 
 export type RcaTone = 'success' | 'warning' | 'danger' | 'info'
 
@@ -702,6 +703,42 @@ const SUCCESS_SHIFT_TEXT: Record<string, string> = {
   insufficient: 'Too few successful requests to say whether they slowed too',
 }
 
+const seriesPatterns = new WeakMap<RcaAssessment, RegExp>()
+
+// The series IDs an engine phrase may hold: those the assessment lists, the
+// longest first, and any other provider's or imported one, which ends in its
+// digest.
+function seriesPattern(assessment: RcaAssessment): RegExp {
+  let pattern = seriesPatterns.get(assessment)
+  if (!pattern) {
+    const ids = new Set([...(assessment.anomalies || []), ...(assessment.state_evidence || []), ...(assessment.load_response || [])].map(x => x.series).filter(id => id.includes('/')))
+    const known = [...ids].sort((a, b) => b.length - a.length).map(id => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    pattern = new RegExp([...known, '\\b(?:monitor|imported)/[^/\\s]+/.+?/[0-9a-f]{12}\\b'].join('|'), 'g')
+    seriesPatterns.set(assessment, pattern)
+  }
+  return pattern
+}
+
+// rcaSeriesInWords presents an engine phrase with say, its series in words. A
+// phrase that begins with a series keeps that name's own first letter (Go
+// rcaSeriesWords).
+export function rcaSeriesInWords(assessment: RcaAssessment, text: string, say: (text: string) => string): string {
+  const pattern = seriesPattern(assessment)
+  const trimmed = text.trim()
+  const named = trimmed.replace(pattern, id => rcaSeriesLabel(id))
+  if (trimmed.search(pattern) !== 0) return say(named)
+  const mark = '\u0000'
+  return say(mark + named).replace(mark, '')
+}
+
+// rcaLimitationDetail states a limitation of the analysis for people (Go
+// rcaLimitationText).
+export function rcaLimitationDetail(assessment: RcaAssessment, { code, detail }: { code: string; detail?: string }): string {
+  if (!detail) return ''
+  const text = code === 'generator_metrics_missing' ? detail.replace(/\b[a-z]+(?:_[a-z]+)*_pct\b/g, name => METRIC_LABELS[name] || name) : detail
+  return rcaSeriesInWords(assessment, text, rcaReasonCodesInWords)
+}
+
 // rcaReasonText states an engine reason for people, naming the signatures it
 // lists by their titles (Go rcaReasonText).
 export function rcaReasonText(reason: string): string {
@@ -982,7 +1019,8 @@ export function rcaCollapseLabels(labels: string[]): string[] {
 // Stored analyses keep the engine's wording, so this covers old ones too. Go's
 // rcaValidityPhrasePattern matches the same phrases.
 export const rcaReasonCodesInWords = (text: string) => text.replace(/(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)/g, (_match, phrase: string, codes: string) =>
-  `${phrase} (${codes.split(', ').map(rcaValidityReasonLabel).map(label => label[0].toLowerCase() + label.slice(1)).join('; ')})`)
+  // The engine writes the times of a doubt in UTC.
+  `${phrase}${phrase.startsWith('the run was ') ? ' UTC' : ''} (${codes.split(', ').map(rcaValidityReasonLabel).map(label => label[0].toLowerCase() + label.slice(1)).join('; ')})`)
 
 // rcaSentence capitalizes the first letter of an engine phrase, with its
 // validity reason codes in words.

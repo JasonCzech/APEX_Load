@@ -41,7 +41,8 @@ import {
   rcaOutcomeLabel,
   rcaReasonText,
   rcaRankingSentence,
-  rcaReasonCodesInWords,
+  rcaLimitationDetail,
+  rcaSeriesInWords,
   rcaSentence,
   rcaSeriesLabel,
   rcaSignatureLabel,
@@ -194,7 +195,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
       <div className="rca-hypothesis-heading">
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
-        <span title={hypothesis.confidence_reasons[0] ? rcaReasonText(hypothesis.confidence_reasons[0]) : undefined}><Badge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</Badge></span>
+        <span title={hypothesis.confidence_reasons[0] ? rcaSeriesInWords(assessment, hypothesis.confidence_reasons[0], rcaReasonText) : undefined}><Badge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</Badge></span>
         {selected
           ? <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close investigation</button>
           : <button type="button" className="btn btn-sm btn-secondary" onClick={onInvestigate}>Investigate</button>}
@@ -204,10 +205,10 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
       {hypothesis.explains_pct != null && <p><strong>Added time:</strong> {rcaAddedTimeText(hypothesis)}</p>}
       {path && <p><strong>Path:</strong> {path}</p>}
       {chain.length > 0 && <ul className="rca-chain" aria-label="Evidence chain">{chain.map(line => <li key={line.key}>{line.text}</li>)}</ul>}
-      {hypothesis.confidence_cap && <p><strong>Confidence limited:</strong> {rcaReasonText(hypothesis.confidence_cap.reason)}</p>}
+      {hypothesis.confidence_cap && <p><strong>Confidence limited:</strong> {rcaSeriesInWords(assessment, hypothesis.confidence_cap.reason, rcaReasonText)}</p>}
       <details>
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>
-        <ul>{hypothesis.confidence_reasons.map((reason, i) => <li key={i}>{rcaReasonText(reason)}</li>)}</ul>
+        <ul>{hypothesis.confidence_reasons.map((reason, i) => <li key={i}>{rcaSeriesInWords(assessment, reason, rcaReasonText)}</li>)}</ul>
       </details>
       <RcaUndecidedMappings assessment={assessment} hypothesis={hypothesis} onReviewMapping={onReviewMapping} />
       <p><strong>Contradicting evidence:</strong> {hypothesis.contradicting.length ? hypothesis.contradicting.map((ref, i) => <code key={i} className="rca-locator">{rcaEvidenceLabel(ref)}</code>) : 'None found.'}</p>
@@ -217,7 +218,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
       })}</ul></div>}
       {hypothesis.competing.length > 0 && <p><strong>Also supported:</strong> {hypothesis.competing.map(rcaSignatureLabel).join(', ')}</p>}
       <p className="rca-falsification"><strong>Would disprove it:</strong> {hypothesis.falsification || 'No falsification check is defined for this signature.'}</p>
-      {hypothesis.limitations.length > 0 && <ul className="rca-limitations" aria-label="Hypothesis limitations">{hypothesis.limitations.map((item, i) => <li key={i}>{rcaLimitationText(item)}</li>)}</ul>}
+      {hypothesis.limitations.length > 0 && <ul className="rca-limitations" aria-label="Hypothesis limitations">{hypothesis.limitations.map((item, i) => <li key={i}>{rcaSeriesInWords(assessment, item, rcaLimitationText)}</li>)}</ul>}
       {actions && <div className="rca-hypothesis-actions" role="group" aria-label={`Use hypothesis ${hypothesis.rank}`}>
         <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.recordFinding(hypothesis, assessment))}>Record as finding</button>
         <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.annotate(hypothesis, assessment))}>Annotate timeline</button>
@@ -315,7 +316,7 @@ function RcaCausesConsidered({ assessment }: { assessment: RcaAssessment }) {
               <tr key={s.signature}>
                 <th scope="row">{rcaSignatureLabel(s.signature)}</th>
                 <td>{VERDICT_LABELS[s.verdict] || rcaStatusLabel(s.verdict)}</td>
-                <td>{[...(s.reasons || []).map(rcaSentence), ...(s.missing?.length ? [`Not measured: ${s.missing.map(rcaStatusLabel).join(', ').toLowerCase()}`] : [])].join('; ')}</td>
+                <td>{[...(s.reasons || []).map(reason => rcaSeriesInWords(assessment, reason, rcaSentence)), ...(s.missing?.length ? [`Not measured: ${s.missing.map(rcaStatusLabel).join(', ').toLowerCase()}`] : [])].join('; ')}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -581,7 +582,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         {(assessment.limitations.length > 0 || assessment.validity.limitations.length > 0) && <details data-report-focus="rca-limitations">
           <summary>Limitations ({assessment.limitations.length + assessment.validity.limitations.length})</summary>
           <ul className="rca-limitations">
-            {assessment.limitations.map((l, i) => <li key={`${l.code}-${i}`}><strong>{rcaLimitationLabel(l.code)}</strong>{l.detail ? `: ${rcaReasonCodesInWords(l.detail)}` : ''}</li>)}
+            {assessment.limitations.map((l, i) => <li key={`${l.code}-${i}`}><strong>{rcaLimitationLabel(l.code)}</strong>{l.detail ? `: ${rcaLimitationDetail(assessment, l)}` : ''}</li>)}
             {assessment.validity.limitations.map((item, i) => <li key={`validity-${i}`}>{rcaLimitationLabel(item)}</li>)}
           </ul>
         </details>}

@@ -293,9 +293,9 @@ describe('RootCausePanel', () => {
     expect(note).not.toContain('not enabled')
   })
 
-  it('says the ranking is by confidence, then evidence', async () => {
+  it('says how the hypotheses are ordered, where a deeper cause or a consequence breaks the order by confidence', async () => {
     await render(model(rcaTestResponse()))
-    expect(container.querySelector('.rca-explanation')!.textContent).toBe('2 hypotheses are ranked by confidence, then by strength of evidence. Each says what would disprove it.')
+    expect(container.querySelector('.rca-explanation')!.textContent).toBe('2 hypotheses are listed, the highest confidence first, except that a cause comes before the dependency it lies behind, and what follows from a cause directly after it. Each says what would disprove it.')
   })
 
   it('cancels the pending analysis it shows, for editors only', async () => {

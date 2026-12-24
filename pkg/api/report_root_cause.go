@@ -998,6 +998,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		Validity: a.Validity.Verdict, ValidityReasons: append([]string{}, a.Validity.Reasons...), Acceptance: a.Acceptance.Status,
 		Hypotheses: []ReportRootCauseHypothesis{}, Coverage: append([]rca.Coverage{}, a.Coverage...),
 	}
+	words := newRCASeriesWords(a)
 	for _, h := range a.Hypotheses {
 		out := ReportRootCauseHypothesis{
 			ID: h.ID, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence,
@@ -1005,10 +1006,10 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		}
 		out.setSpan(h, anomalies, breached)
 		for _, reason := range h.ConfidenceReasons {
-			out.Reasons = append(out.Reasons, rcaReasonText(reason))
+			out.Reasons = append(out.Reasons, words.say(reason, rcaReasonText))
 		}
 		for _, limitation := range h.Limitations {
-			out.Limitations = append(out.Limitations, rcaLimitationSentence(limitation))
+			out.Limitations = append(out.Limitations, words.say(limitation, rcaLimitationSentence))
 		}
 		symptoms := make([]string, 0, len(h.Symptoms))
 		for _, id := range h.Symptoms {
@@ -1062,7 +1063,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		for _, v := range symptom.Signatures {
 			cause := ReportConsideredCause{Title: rcaSignatureTitle(v.Signature), Verdict: v.Verdict}
 			for _, reason := range v.Reasons {
-				cause.Reasons = append(cause.Reasons, rcaSentence(reason))
+				cause.Reasons = append(cause.Reasons, words.say(reason, rcaSentence))
 			}
 			if len(v.Missing) > 0 {
 				cause.Reasons = append(cause.Reasons, rcaSentence("not measured: "+strings.Join(v.Missing, ", ")))
@@ -1081,6 +1082,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	view.BrowserBaseline = reportBrowserBaselineFromV2(a.BrowserBaseline)
 	view.BrowserSelection = reportBrowserSelectionFromV2(a.BrowserSelection, a.Inputs.BrowserSelection)
 	for _, l := range a.Limitations {
+		l.Detail = words.say(l.Detail, strings.TrimSpace)
 		view.Limitations = append(view.Limitations, rcaLimitationText(l))
 	}
 	for _, code := range a.Validity.Limitations {
@@ -1403,6 +1405,9 @@ var rcaMessagingMetrics = map[string]struct{}{"offset_lag": {}, "age_ms": {}, "r
 // dashboard's rcaSeriesLabel does.
 func rcaSeriesTitle(id string) string {
 	parts := strings.Split(id, "/")
+	if parts[0] == "imported" && len(parts) >= 4 {
+		return strings.Join(parts[2:len(parts)-1], "/") + " · imported dataset " + parts[1][:min(len(parts[1]), 8)]
+	}
 	if parts[0] == "monitor" && len(parts) >= 5 {
 		provider := parts[1]
 		if d, ok := monitorprovider.ByProviderName(provider); ok && d.Label != "" {
@@ -1521,6 +1526,45 @@ func rcaReasonText(reason string) string {
 	return rcaSentence(reason)
 }
 
+// rcaSeriesWords puts the series IDs in an engine phrase in words: those the
+// assessment lists, and any other provider's or imported one, which ends in its
+// digest. The dashboard's rcaSeriesInWords does the same.
+type rcaSeriesWords struct{ ids *regexp.Regexp }
+
+func newRCASeriesWords(a *rca.Assessment) rcaSeriesWords {
+	var ids []string
+	for _, x := range a.Anomalies {
+		ids = append(ids, x.Series)
+	}
+	for _, e := range a.StateEvidence {
+		ids = append(ids, e.Series)
+	}
+	for _, r := range a.LoadResponse {
+		ids = append(ids, r.Series)
+	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return !strings.Contains(id, "/") })
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	// One may begin with another: the longest is the one meant.
+	slices.SortStableFunc(ids, func(a, b string) int { return len(b) - len(a) })
+	for i, id := range ids {
+		ids[i] = regexp.QuoteMeta(id)
+	}
+	return rcaSeriesWords{regexp.MustCompile(strings.Join(append(ids, `\b(?:monitor|imported)/[^/\s]+/.+?/[0-9a-f]{12}\b`), "|"))}
+}
+
+// say presents an engine phrase with say, its series in words. A phrase that
+// begins with a series keeps that name's own first letter.
+func (w rcaSeriesWords) say(text string, say func(string) string) string {
+	text = strings.TrimSpace(text)
+	named := w.ids.ReplaceAllStringFunc(text, rcaSeriesTitle)
+	if at := w.ids.FindStringIndex(text); at == nil || at[0] > 0 {
+		return say(named)
+	}
+	const mark = "\x00"
+	return strings.TrimPrefix(say(mark+named), mark)
+}
+
 // rcaValidityPhrasePattern matches the engine's phrases that list a run's
 // validity reason codes: for the whole run, or for the time of a symptom. The
 // dashboard's rcaReasonCodesInWords matches the same.
@@ -1535,7 +1579,12 @@ func rcaReasonCodesInWords(text string) string {
 		for i, reason := range texts {
 			texts[i] = strings.ToLower(reason[:1]) + reason[1:]
 		}
-		return parts[1] + " (" + strings.Join(texts, "; ") + ")"
+		phrase := parts[1]
+		if strings.HasPrefix(phrase, "the run was ") {
+			// The engine writes these times in UTC.
+			phrase += " UTC"
+		}
+		return phrase + " (" + strings.Join(texts, "; ") + ")"
 	})
 }
 
@@ -1645,11 +1694,19 @@ func rcaEffectText(a rca.Anomaly) string {
 	return sign + amount + " " + a.Unit
 }
 
+// rcaGeneratorMetricPattern matches the metrics a limitation says no generator
+// recorded.
+var rcaGeneratorMetricPattern = regexp.MustCompile(`\b[a-z]+(?:_[a-z]+)*_pct\b`)
+
 func rcaLimitationText(l rca.Limitation) string {
 	if l.Detail == "" {
 		return rcaHumanize(l.Code)
 	}
-	return rcaHumanize(l.Code) + ": " + rcaReasonCodesInWords(l.Detail)
+	detail := l.Detail
+	if l.Code == limitationGeneratorMetricsMissing {
+		detail = rcaGeneratorMetricPattern.ReplaceAllStringFunc(detail, func(name string) string { return firstNonEmpty(rcaMetricTitles[name], name) })
+	}
+	return rcaHumanize(l.Code) + ": " + rcaReasonCodesInWords(detail)
 }
 
 func rcaHumanize(value string) string {

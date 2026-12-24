@@ -349,7 +349,7 @@ func TestRCASentenceSaysReasonCodesInWords(t *testing.T) {
 	for phrase, want := range map[string]string{
 		"the run is suspect (generator_cpu, generator_memory) throughout, so its symptoms may come from the load generators": "The run is suspect (a load generator held high CPU; a load generator was near its memory limit) throughout, so its symptoms may come from the load generators",
 		"the run's validity is unknown (generator_stats_missing), so its symptoms may partly come from the load generators":  "The run's validity is unknown (load generator statistics are missing), so its symptoms may partly come from the load generators",
-		"the run was suspect from 10:00:00 to 10:01:30 (generator_gc), during the symptom":                                   "The run was suspect from 10:00:00 to 10:01:30 (a load generator was often paused for garbage collection), during the symptom",
+		"the run was suspect from 10:00:00 to 10:01:30 (generator_gc), during the symptom":                                   "The run was suspect from 10:00:00 to 10:01:30 UTC (a load generator was often paused for garbage collection), during the symptom",
 	} {
 		if got := rcaReasonText(phrase); got != want {
 			t.Errorf("reason %q, want %q", got, want)
@@ -394,5 +394,50 @@ func TestRCASummaryNamesTheSymptomItsConfidenceIsFor(t *testing.T) {
 	}
 	if got := reportRootCauseFromV2(a, nil).Summary; got != "Resource pressure is the leading hypothesis for browse · p95 latency (high confidence)." {
 		t.Errorf("with verdicts: %s", got)
+	}
+}
+
+// The engine names a series by its ID in its reasons and limitations; people
+// read its title, in the title's own case. rcaIntegration.test.ts has the same
+// phrases.
+func TestRCAReasonsNameSeriesInWords(t *testing.T) {
+	const cpu, unlisted = "monitor/dynatrace/dt-src/builtin:service.cpu.time/3f5b3652a6ab", "monitor/dynatrace/dt-src/builtin:service.pool usage/c1520d84bec2"
+	a := &rca.Assessment{
+		Outcome:   rca.OutcomeSupported,
+		Anomalies: []rca.Anomaly{{ID: "cpu", Series: cpu}, {ID: "slow", Series: "transaction/Add to cart/p95_ms"}},
+		Hypotheses: []rca.Hypothesis{{
+			ID: "h", Rank: 1, Signature: "resource_pressure", Confidence: rca.ConfidenceHigh, Symptoms: []string{"slow"},
+			ConfidenceReasons: []string{
+				cpu + " is connected to the symptom through the run's graph",
+				"the symptom's changes follow those of " + cpu + " by 10 s",
+				"transaction/Add to cart/p95_ms bends between 10 and 20 VUsers",
+				"the evidence began before the symptom",
+			},
+			Limitations: []string{"how many threads " + unlisted + " may leave idle is not known"},
+		}},
+		Verdicts: []rca.SymptomVerdicts{{Symptom: "slow", Signatures: []rca.SignatureVerdict{{Signature: "pool_exhaustion", Verdict: "missing_evidence", Reasons: []string{"the limit of " + unlisted + " is not known"}}}}},
+		Limitations: []rca.Limitation{
+			{Code: rca.LimitationStateBoundUnknown, Detail: "the limit of 2 monitored series is not known: " + cpu + ", " + unlisted + "; a decision settles it"},
+			{Code: limitationGeneratorMetricsMissing, Detail: "no load generator recorded memory_pct, gc_pause_pct, ephemeral_port_pct, so running short of that was not looked for"},
+		},
+	}
+	view := reportRootCauseFromV2(a, nil)
+	for what, tc := range map[string][2][]string{
+		"reasons": {view.Hypotheses[0].Reasons, {
+			"builtin:service.cpu.time · Dynatrace is connected to the symptom through the run's graph",
+			"The symptom's changes follow those of builtin:service.cpu.time · Dynatrace by 10 s",
+			"Add to cart · p95 latency bends between 10 and 20 VUsers",
+			"The evidence began before the symptom",
+		}},
+		"hypothesis limitations": {view.Hypotheses[0].Limitations, {"How many threads builtin:service.pool usage · Dynatrace may leave idle is not known"}},
+		"considered":             {view.Considered[0].Causes[0].Reasons, {"The limit of builtin:service.pool usage · Dynatrace is not known"}},
+		"limitations": {view.Limitations, {
+			"State bound unknown: the limit of 2 monitored series is not known: builtin:service.cpu.time · Dynatrace, builtin:service.pool usage · Dynatrace; a decision settles it",
+			"Generator metrics missing: no load generator recorded memory, garbage collection pauses, ephemeral ports in use, so running short of that was not looked for",
+		}},
+	} {
+		if !slices.Equal(tc[0], tc[1]) {
+			t.Errorf("%s: %q", what, tc[0])
+		}
 	}
 }

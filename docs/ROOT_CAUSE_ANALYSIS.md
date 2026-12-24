@@ -2002,7 +2002,9 @@ returning v1.
 - **Investigation.** Where a project presents v2, the run report's
   Diagnostics area leads with a Root cause panel: the analysis (automatic or
   requested, its revision), the run's validity, the series judged, a
-  sentence saying how to read the outcome, and the hypotheses, ranked by confidence and then by strength of evidence, with
+  sentence saying how to read the outcome, and the hypotheses in their ranked order (highest
+  confidence first, except that a cause ranks above the dependency it lies
+  behind and what follows from a cause directly after it), with
   their confidence reasons, evidence chain, contradicting evidence,
   competing hypotheses and the check that would disprove each. With no
   hypothesis open, the panel draws the run's largest changes (the anomalies

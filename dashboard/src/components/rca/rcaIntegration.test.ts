@@ -11,7 +11,9 @@ import {
   rcaChangeCount,
   rcaLargestChanges,
   rcaPathText,
+  rcaLimitationDetail,
   rcaReasonText,
+  rcaSeriesInWords,
   rcaPatternHypotheses,
   rcaSummaryLine,
   rcaTimelineOverlays,
@@ -152,6 +154,19 @@ describe('anomaly roles', () => {
 describe('reason and path text', () => {
   it('names signatures by their titles', () => {
     expect(rcaReasonText('a supported cause lies behind this dependency: database_wait, pool_exhaustion')).toBe('A supported cause lies behind this dependency: database wait, pool exhaustion')
+  })
+  // The Go test TestRCAReasonsNameSeriesInWords has the same phrases.
+  it('names series by their titles, in the title\'s own case', () => {
+    const [cpu] = assessment().anomalies
+    const a = { ...assessment(), anomalies: [cpu, { ...cpu, id: 'slow', series: 'transaction/Add to cart/p95_ms' }] }
+    const unlisted = 'monitor/dynatrace/dt-src/builtin:service.pool usage/c1520d84bec2'
+    expect(rcaSeriesInWords(a, `${cpu.series} is connected to the symptom`, rcaReasonText)).toBe('builtin:service.cpu.time · Dynatrace is connected to the symptom')
+    expect(rcaSeriesInWords(a, `the symptom's changes follow those of ${cpu.series} by 10 s`, rcaReasonText)).toBe("The symptom's changes follow those of builtin:service.cpu.time · Dynatrace by 10 s")
+    expect(rcaSeriesInWords(a, 'transaction/Add to cart/p95_ms bends between 10 and 20 VUsers', rcaReasonText)).toBe('Add to cart · p95 latency bends between 10 and 20 VUsers')
+    expect(rcaLimitationDetail(a, { code: 'state_bound_unknown', detail: `not known: ${cpu.series}, ${unlisted}; a decision settles it` }))
+      .toBe('not known: builtin:service.cpu.time · Dynatrace, builtin:service.pool usage · Dynatrace; a decision settles it')
+    expect(rcaLimitationDetail(a, { code: 'generator_metrics_missing', detail: 'no load generator recorded memory_pct, gc_pause_pct, ephemeral_port_pct' }))
+      .toBe('no load generator recorded memory, garbage collection pauses, ephemeral ports in use')
   })
   it('says a cause is not connected only when the engine did', () => {
     const a = assessment()
