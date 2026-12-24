@@ -889,6 +889,8 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		return nil, fmt.Errorf("%w: %v", errTestGroupSettingsPersist, err)
 	}
 
+	// A row read before this save must not take the edit away again.
+	test.grantStateSeq = tr.grantStateSeq.Add(1)
 	test.pinnedSecrets.invalidate(false)
 	changedFields := make([]string, 0, len(changes))
 	for field := range changes {
@@ -1195,6 +1197,8 @@ func (tr *TestRunner) UpdateTestGroupParameters(id string, groupName string, exp
 		return nil, fmt.Errorf("%w: %v", errTestGroupSettingsPersist, err)
 	}
 
+	// A row read before this save must not take the edit away again.
+	test.grantStateSeq = tr.grantStateSeq.Add(1)
 	test.pinnedSecrets.invalidate(false)
 	changed := make([]string, 0, len(changes))
 	for name := range changes {
