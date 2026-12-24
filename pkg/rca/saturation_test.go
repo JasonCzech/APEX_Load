@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"testing"
@@ -161,6 +162,9 @@ func TestWaitsOfAnotherDatabaseOfTheSameNameSayNothing(t *testing.T) {
 		"its own rose":                  {true, "prom", "east", rising, ConfidenceMedium, rose},
 		"another cluster's, one source": {true, "prom", "west", flat, ConfidenceMedium, notMeasured},
 		"one of the name, two sources":  {false, "other", "", flat, ConfidenceHigh, ""},
+		// The name is one source's only, so nothing says that several have it.
+		"another cluster's, unshared name": {false, "prom", "west", flat, ConfidenceMedium, notMeasured},
+		"its own, unshared name":           {false, "prom", "east", flat, ConfidenceHigh, ""},
 	} {
 		var shared []string
 		if c.shared {
@@ -177,6 +181,44 @@ func TestWaitsOfAnotherDatabaseOfTheSameNameSayNothing(t *testing.T) {
 		if confidenceOf(h) != c.confidence || !strings.Contains(reasons, c.reason) || c.reason == "" && reasons != "" {
 			t.Errorf("%s: %q %q %+v", name, confidenceOf(h), reasons, h)
 		}
+	}
+}
+
+// Two databases' exporters on one host differ only in the port, which no
+// host's name has.
+func TestWaitsOfAnotherDatabaseOnTheHostSayNothing(t *testing.T) {
+	for _, host := range []string{"localhost", "db1.shop.local", ""} {
+		preset := func(kind, unit string, from, to float64, port string) Series {
+			s := presetSeries(kind, unit, cmp.Or(host, "none"), 0, from, to, 45)
+			s.ID += port
+			s.Measured = &Measured{Source: "prom", Dimensions: map[string]string{"instance": host + port}}
+			if host == "" {
+				s.Nodes = nil
+			}
+			return s
+		}
+		statements := preset(signatures.KindDBQueryTime, "ms", 4, 50, ":9187")
+		deadlocks := preset(signatures.KindDBWait, "count", 0, 0, ":9187")
+		locks := preset(signatures.KindDBWait, "seconds/s", 0, 0, ":9104")
+		if h, v := judgePresets(t, "slow_query", statements, locks); confidenceOf(h) != ConfidenceMedium || !strings.Contains(strings.Join(v.Reasons, "; "), "waits were not measured") {
+			t.Errorf("%q: %+v %+v", host, h, v)
+		}
+		if _, v := judgePresets(t, "database_wait", deadlocks, locks); v.Verdict != signatures.MissingEvidence {
+			t.Errorf("%q: %+v", host, v)
+		}
+	}
+}
+
+// A pod is one thing whoever measured it, though each exporter is another.
+func TestAPodsCPUIsItsOwnFromAnotherExporter(t *testing.T) {
+	pod := func(kind string, from, to float64, at int, instance string) Series {
+		s := presetSeries(kind, "%", "payments-0", 100, from, to, at)
+		s.Nodes = []string{InfrastructureNodeID(InfraPod, "payments-0")}
+		s.Measured = &Measured{Source: "prom", Dimensions: map[string]string{"pod": "payments-0", "instance": instance}}
+		return s
+	}
+	if h, v := judgePresets(t, "cpu_throttling", pod(signatures.KindCPUThrottle, 1, 60, 45, "node-1:10250"), pod(signatures.KindCPU, 50, 10, 65, "10.0.0.5:8080")); confidenceOf(h) != ConfidenceMedium || len(v.Reasons) != 1 {
+		t.Errorf("%+v %+v", h, v)
 	}
 }
 

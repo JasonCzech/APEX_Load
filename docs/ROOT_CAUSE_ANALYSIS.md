@@ -1069,8 +1069,8 @@ errors, or falling throughput, on a transaction or action series.
   their queries, that the run's archive froze: a project source the run did not
   use is not known here. A provider asked for its events that answered without
   any is not a gap. One that refused some of them is (`check_source`, with what
-  it answered), as is one whose poll failed whole with no later poll reading
-  that window, and so are node conditions where a kubernetes source does not
+  it answered), as is one whose poll failed whole with no later poll finishing
+  its read of that window (a refused or pending one did not), and so are node conditions where a kubernetes source does not
   read the namespace `default`, which holds the events of nodes. The Root cause panel lists them under **Evidence
   coverage**, and the report model carries them as `coverage_guidance`. They
   are cut right after the coverage's source lists when an assessment is too
@@ -1154,9 +1154,12 @@ errors, or falling throughput, on a transaction or action series.
     nothing measures for it: check it.
   - `slow_query`: a database's mean statement time rose. That time includes
     waiting, so the waits of the same database (a graph node both name, or one
-    source where neither names one) decide. A name that several things have
-    (`localhost`, a pod of two clusters) shows it only within one source, when
-    no label both series have differs; otherwise they count as not measured. When they rose too it costs 0.5.
+    source where neither names one) decide. A host may run several databases,
+    so a host or a source shows it only when no label both series have differs
+    (`instance` has the exporter's port). A name that several things have
+    (`localhost`, a pod of two clusters) shows it only within one source
+    besides. Otherwise they count as not measured. When they rose too it costs
+    0.5.
     When they were not measured through the symptom's window, or only counted,
     the reasons say it cannot be told apart from `database_wait` and it is
     `medium` at most: a few long waits, or a lock held without a deadlock,

@@ -97,9 +97,10 @@ func onlyCounted(waits []Series, graph Graph) bool {
 }
 
 // sameThing reports whether two series measure one thing: a graph node both
-// name or, where neither names one, one metric source. A name that several
-// things have (localhost, a pod of two clusters) shows it only within one
-// source, and only when no label both have tells them apart.
+// name or, where neither names one, one metric source. A host may run several
+// things (a host's name has no port), so one shows it only when no label both
+// series have differs, and so does a source. A name that several things have
+// (localhost, a pod of two clusters) shows it only within one source besides.
 func sameThing(a, b Series, graph Graph) bool {
 	named := func(s Series) []string {
 		var out []string
@@ -113,25 +114,28 @@ func sameThing(a, b Series, graph Graph) bool {
 	oneSource := a.Measured != nil && b.Measured != nil && a.Measured.Source != "" && a.Measured.Source == b.Measured.Source
 	of, other := named(a), named(b)
 	if len(of) == 0 && len(other) == 0 {
-		return oneSource
+		return oneSource && !labelsDiffer(a, b)
 	}
-	ambiguous := false
-	for _, n := range of {
+	return slices.ContainsFunc(of, func(n string) bool {
 		if !slices.Contains(other, n) {
-			continue
+			return false
 		}
-		if graph.walk == nil || !graph.walk.shared[n] {
-			return true
-		}
-		ambiguous = true
-	}
-	if !ambiguous || !oneSource {
+		shared := graph.walk != nil && graph.walk.shared[n]
+		kind, _, _ := infrastructureNode(n)
+		return (!shared || oneSource) && (!shared && kind != InfraHost || !labelsDiffer(a, b))
+	})
+}
+
+// labelsDiffer reports whether a label both series have tells what they
+// measured apart. The statistic is how it was measured.
+func labelsDiffer(a, b Series) bool {
+	if a.Measured == nil || b.Measured == nil {
 		return false
 	}
 	for label, value := range a.Measured.Dimensions {
-		if v, both := b.Measured.Dimensions[label]; both && v != value {
-			return false
+		if v, both := b.Measured.Dimensions[label]; both && v != value && label != "statistic" {
+			return true
 		}
 	}
-	return true
+	return false
 }
