@@ -18,6 +18,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/hostnet"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/protocol/browser"
 	_ "github.com/jasonczech/apexload/pkg/protocol/builtin"
 	httpprotocol "github.com/jasonczech/apexload/pkg/protocol/http"
@@ -100,6 +101,7 @@ func main() {
 
 	cfg := config.LoadGeneratorConfigFromEnv(os.Getenv)
 	reclaimAbandonedBrowserHAR()
+	reclaimStaleDeviceEvidenceScratch()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -383,6 +385,21 @@ func loadLocalDotEnv() {
 			return
 		}
 		slog.Warn("failed to load local .env", "err", err)
+	}
+}
+
+// reclaimStaleDeviceEvidenceScratch removes the device evidence scratch
+// directories (screen recording segments, screenshots) a generator that
+// stopped mid-session left, untouched for an hour; a live session
+// refreshes its own, so another generator on the host never takes it.
+func reclaimStaleDeviceEvidenceScratch() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	reclaimed, err := protocol.ReclaimStaleDeviceEvidenceScratch(ctx, "", protocol.DeviceEvidenceScratchStaleAfter)
+	if err != nil {
+		slog.Warn("device evidence scratch cleanup incomplete", "reclaimed", reclaimed, "err", err)
+	} else if reclaimed > 0 {
+		slog.Info("reclaimed device evidence scratch directories", "reclaimed", reclaimed)
 	}
 }
 

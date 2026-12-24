@@ -1157,8 +1157,12 @@ errors, or falling throughput, on a transaction or action series.
   - `build` is the commit of the CI job that started the run (a pull request's
     head), 12 characters of it, and `environment` that job's. They are archived
     when the run starts, without the repository's name. Reports say the build
-    changed and leave the commit to the dashboard. The version of the
-    application under test is not recorded.
+    changed and leave the commit to the dashboard. Of the application under
+    test only a mobile app's build is recorded: a group whose devices ran
+    another version or build has a `build` change with the subject
+    `mobile app`, by what the devices reported, else by what the script
+    declares. The app is not part of what the settings and scripts are
+    compared by, so runs of two app builds stay comparable.
   - `workload` is a group added, removed or renamed, and what a comparable
     workload may still differ in: each group's VUsers, duration, ramps, start
     offset, initialization, load stages and generator placement, and the run's
@@ -1740,7 +1744,8 @@ request, such as connect, has no series and is `not_judged` too.
   says how many the run failed that nothing explains.
 - A target that matches nothing the analysis read keeps its name and has no
   node (`sla_target_unmatched`), as do most metric SLAs and monitor rules that
-  judge route probes. One that was not evaluated is in neither list and is no
+  judge route probes, and device SLAs on anything but crashes and
+  not-responding events, whose series are matched by the device label. One that was not evaluated is in neither list and is no
   pass. A warning is labelled, and never counts as a failure.
 - Between hypotheses of equal confidence and score, one that explains a
   failed target's change ranks first.

@@ -203,6 +203,7 @@ func TestScriptBuilderRoutesRetainStaticDomainFeatures(t *testing.T) {
 		{http.MethodPost, "/api/v1/scripts/import/import-1/assets/upload", "script_builder.imports"},
 		{http.MethodPost, "/api/v1/scripts/import/postman/assets/upload", "script_builder.imports"},
 		{http.MethodPost, "/api/v1/scripts/import/import-1/java-classpath/upload", "script_builder.imports"},
+		{http.MethodPost, "/api/v1/scripts/import/import-1/device-app/upload", "script_builder.imports"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {

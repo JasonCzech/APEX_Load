@@ -2,6 +2,7 @@ package appium
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -93,6 +94,9 @@ type fakeAppium struct {
 	logBlocked bool
 	logBatches [][]logEntry
 	logReads   int
+	// logFailNext makes the next log read fail after the server took its
+	// lines (the batch is used up), as a read the client timed out on.
+	logFailNext bool
 	// logOnScreenshot are log lines the next screenshot command writes: the
 	// next log read answers them (a step's own crash).
 	logOnScreenshot []logEntry
@@ -101,6 +105,38 @@ type fakeAppium struct {
 	// command.
 	appStates    []float64
 	appStateRead int
+	// Screen recording (evidence_test.go): recordStarts and recordStops
+	// count the commands, recordOptions are the last start's options,
+	// video is what each stop answers (nil: a small MP4), and
+	// recordingUnsupported answers the start as an unknown command.
+	recordStarts         int
+	recordStops          int
+	recordOptions        map[string]any
+	video                []byte
+	recordingUnsupported bool
+	// recordStartError, when set, is the WebDriver error code every start
+	// answers; stopDelay holds each stop's answer back.
+	recordStartError string
+	stopDelay        time.Duration
+	// screenshot, when set, is what the screenshot command answers.
+	screenshot string
+	// Device time (devlog_test.go): deviceClock answers mobile:
+	// getDeviceTime to the millisecond; with systemTimeOnly that command is
+	// unknown and the device system_time route answers to the second.
+	// Without deviceClock neither answers a time. deviceTimeReads counts
+	// the reads.
+	deviceClock     func() time.Time
+	systemTimeOnly  bool
+	deviceTimeReads int
+	// shellDate answers mobile: shell date (devlog_test.go): "nanos" with
+	// deviceClock to the nanosecond, "refused" as a server without
+	// adb_shell, "literal" as a date without %N; "" leaves it the generic
+	// execute. shellDateReads counts them.
+	shellDate      string
+	shellDateReads int
+	// logAfterCrash keeps the log routes answering while crashed (the
+	// server serves logcat through adb after the instrumentation died).
+	logAfterCrash bool
 }
 
 // fakeEvent is one command the fake answered: a device metric command or
@@ -188,6 +224,16 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			f.deleted = true
 			f.crashed = false
 			reply(200, nil)
+		case f.crashed && f.logAfterCrash && r.Method == http.MethodPost && path == "/session/s1/se/log":
+			var batch []logEntry
+			if f.logReads < len(f.logBatches) {
+				batch = f.logBatches[f.logReads]
+			}
+			f.logReads++
+			if batch == nil {
+				batch = []logEntry{}
+			}
+			reply(200, batch)
 		case f.crashed && strings.HasPrefix(path, "/session/s1"):
 			reply(500, map[string]any{"error": "unknown error", "message": "'GET /screenshot' cannot be proxied to UiAutomator2 server because the instrumentation process is not running (probably crashed). Check the server log and/or the logcat output for more details"})
 		case f.ended && strings.HasPrefix(path, "/session/s1"):
@@ -200,6 +246,10 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 				types = []string{"logcat", "bugreport", "server"}
 			}
 			reply(200, types)
+		case f.logFailNext && r.Method == http.MethodPost && path == "/session/s1/se/log":
+			f.logFailNext = false
+			f.logReads++
+			reply(500, map[string]any{"error": "unknown error", "message": "the log read timed out"})
 		case r.Method == http.MethodPost && path == "/session/s1/se/log":
 			var batch []logEntry
 			if f.logReads < len(f.logBatches) {
@@ -210,6 +260,31 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 				batch = []logEntry{}
 			}
 			reply(200, batch)
+		case f.shellDate != "" && r.Method == http.MethodPost && path == "/session/s1/execute/sync" && body["script"] == "mobile: shell" && shellCommand(body) == "date":
+			f.shellDateReads++
+			switch f.shellDate {
+			case "refused":
+				reply(500, map[string]any{"error": "unknown error", "message": "Potentially insecure feature 'adb_shell' has not been enabled. If you want to enable this feature and accept the security ramifications, please do so by following the documented instructions at http://appium.io/docs/en/2.0/guides/security/"})
+			case "literal":
+				reply(200, fmt.Sprintf("%d.N%s\n", f.deviceClock().Unix(), f.deviceClock().Format("-0700")))
+			default:
+				now := f.deviceClock()
+				reply(200, fmt.Sprintf("%d.%09d%s\n", now.Unix(), now.Nanosecond(), now.Format("-0700")))
+			}
+		case r.Method == http.MethodPost && path == "/session/s1/execute/sync" && body["script"] == "mobile: getDeviceTime":
+			f.deviceTimeReads++
+			if f.deviceClock == nil || f.systemTimeOnly {
+				reply(500, map[string]any{"error": "unknown method", "message": "Unsupported execute method 'mobile: getDeviceTime'"})
+				return
+			}
+			reply(200, f.deviceClock().Format("2006-01-02T15:04:05.000-07:00"))
+		case r.Method == http.MethodGet && path == "/session/s1/appium/device/system_time":
+			f.deviceTimeReads++
+			if f.deviceClock == nil {
+				reply(404, map[string]any{"error": "unknown command", "message": "The requested resource could not be found"})
+				return
+			}
+			reply(200, f.deviceClock().Format("2006-01-02T15:04:05-07:00"))
 		case len(f.appStates) > 0 && r.Method == http.MethodPost && path == "/session/s1/execute/sync" && body["script"] == "mobile: queryAppState":
 			state := f.appStates[min(f.appStateRead, len(f.appStates)-1)]
 			f.appStateRead++
@@ -293,6 +368,33 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			// An app launch or a gesture moves the screen too.
 			f.taps++
 			reply(200, "done")
+		case r.Method == http.MethodPost && path == "/session/s1/appium/start_recording_screen":
+			if f.recordingUnsupported {
+				reply(404, map[string]any{"error": "unknown command", "message": "The requested resource could not be found"})
+				return
+			}
+			if f.recordStartError != "" {
+				reply(500, map[string]any{"error": f.recordStartError, "message": "the recorder failed"})
+				return
+			}
+			f.recordStarts++
+			f.recordOptions, _ = body["options"].(map[string]any)
+			reply(200, nil)
+		case r.Method == http.MethodPost && path == "/session/s1/appium/stop_recording_screen":
+			f.recordStops++
+			if f.stopDelay > 0 {
+				delay := f.stopDelay
+				f.mu.Unlock()
+				time.Sleep(delay)
+				f.mu.Lock()
+			}
+			video := f.video
+			if video == nil {
+				video = fakeMP4(2048)
+			}
+			reply(200, base64.StdEncoding.EncodeToString(video))
+		case r.Method == http.MethodGet && path == "/session/s1/screenshot" && f.screenshot != "":
+			reply(200, f.screenshot)
 		case r.Method == http.MethodGet && path == "/session/s1/screenshot":
 			if len(f.logOnScreenshot) > 0 {
 				for len(f.logBatches) <= f.logReads {
@@ -319,12 +421,29 @@ func startAppium(t *testing.T, fake *fakeAppium, capabilities map[string]any) (*
 }
 
 // startAppiumWith starts a device with extra runtime config keys.
+// shellCommand is the command of a mobile: shell execute body.
+func shellCommand(body map[string]any) string {
+	args, _ := body["args"].([]any)
+	if len(args) == 0 {
+		return ""
+	}
+	options, _ := args[0].(map[string]any)
+	command, _ := options["command"].(string)
+	return command
+}
+
 func startAppiumWith(t *testing.T, fake *fakeAppium, capabilities map[string]any, extra map[string]any) (*Appium, error) {
+	t.Helper()
+	return startAppiumOn(t, fake, &Appium{}, capabilities, extra)
+}
+
+// startAppiumOn initializes device (which the test may have bound first)
+// against the fake.
+func startAppiumOn(t *testing.T, fake *fakeAppium, device *Appium, capabilities map[string]any, extra map[string]any) (*Appium, error) {
 	t.Helper()
 	server := httptest.NewServer(fake.handler(t))
 	t.Cleanup(server.Close)
 	serverURL := strings.Replace(server.URL, "http://", "http://cloud-user:cloud-key@", 1) + "/wd/hub"
-	device := &Appium{}
 	config := map[string]any{
 		"appium_server_url":         serverURL,
 		"appium_capabilities":       capabilities,
@@ -341,7 +460,29 @@ func run(t *testing.T, device *Appium, action protocol.Action) *protocol.Result 
 	if err != nil {
 		t.Fatalf("%s returned an error: %v", action.Type, err)
 	}
+	awaitHandoff(t, device)
 	return result
+}
+
+// awaitHandoff waits until the evidence loop handed off what the last step
+// put in the outbox (it does so right after the step, outside the step's
+// time). Without a loop running, the outbox waits for the teardown.
+func awaitHandoff(t *testing.T, device *Appium) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if device.busy.TryLock() {
+			looping := device.evidence != nil && device.evidence.loopNudge != nil
+			device.busy.Unlock()
+			if !looping || device.outbox.settledForTest() {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the step's artifacts were not handed off")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func TestAppiumDrivesTheDevice(t *testing.T) {

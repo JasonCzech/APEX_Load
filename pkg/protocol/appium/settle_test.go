@@ -700,3 +700,35 @@ func TestRunStopDuringCommandOrSettleIsNoTransition(t *testing.T) {
 		t.Fatalf("stopped during the settle: success %v, transition %v, %d taps after %s (%q)", result.Success, result.DeviceTransition, unchanged.taps, time.Since(started), result.ErrorMessage)
 	}
 }
+
+// A step's timing names when its command went out: after the lookup that
+// waited for its element, so the run report places its UI time from there.
+// A step whose command was never sent names no such time.
+func TestStepEvidenceNamesWhenItsCommandWasSent(t *testing.T) {
+	// "Search" shows on the third look.
+	fake := &fakeAppium{}
+	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, wall := timedRun(t, device, protocol.Action{Type: "appium_tap", Target: "Search"})
+	if !result.Success {
+		t.Fatalf("tap failed: %s", result.ErrorMessage)
+	}
+	evidence := stepEvidence(t, result)
+	offset := ms(evidence[DeviceStepSentOffsetKey])
+	if offset < 2*elementPollInterval || offset > wall {
+		t.Fatalf("sent %s after the start of a %s step whose element showed on the third look", offset, wall)
+	}
+	if ui := ms(evidence["ui_ms"]); offset+ui > wall+time.Millisecond {
+		t.Fatalf("sent at %s plus a UI time of %s is past the step's %s", offset, ui, wall)
+	}
+
+	missing, _ := timedRun(t, device, protocol.Action{Type: "appium_tap", Target: "Nowhere", Params: map[string]any{"timeout_ms": float64(300)}})
+	if missing.Success {
+		t.Fatal("a tap on a missing element succeeded")
+	}
+	if timing, _ := missing.ProtocolEvidence[DeviceStepEvidence].(map[string]any); timing[DeviceStepSentOffsetKey] != nil {
+		t.Fatalf("a step that sent nothing names a send time: %v", timing)
+	}
+}

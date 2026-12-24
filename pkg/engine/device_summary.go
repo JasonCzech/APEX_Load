@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"cmp"
 	"log/slog"
 	"slices"
@@ -231,8 +232,17 @@ func (vu *VUser) publishableDeviceSessionRecord(record map[string]any) map[strin
 	if len(record) == 0 || vu.runtimeCredentialRedactionError() != nil {
 		return nil
 	}
+	return publishableDeviceSessionRecordWith(record, vu.resultPublicationRedactionConfig())
+}
+
+// publishableDeviceSessionRecordWith scrubs a session record with a
+// published redaction snapshot.
+func publishableDeviceSessionRecordWith(record map[string]any, config *RedactionConfig) map[string]any {
+	if len(record) == 0 || config.publicationUnavailable() {
+		return nil
+	}
 	evidence := map[string]any{deviceprovider.EvidenceKey: record}
-	evidence = scrubSensitiveProtocolEvidence(evidence, vu.resultPublicationRedactionConfig())
+	evidence = scrubSensitiveProtocolEvidence(evidence, config)
 	evidence = protocol.BoundProtocolEvidence(evidence)
 	published, _ := evidence[deviceprovider.EvidenceKey].(map[string]any)
 	return published
@@ -240,9 +250,10 @@ func (vu *VUser) publishableDeviceSessionRecord(record map[string]any) map[strin
 
 // DeviceLogArtifactSink retains a device session's log (a
 // protocol.ArtifactDeviceLog artifact) in the run archive. The text it
-// receives is already scrubbed and within protocol.MaxDeviceLogBytes. No
-// protocol hands logs over yet and no sink exists: keeping the whole log,
-// its config key and its storage arrive together in MP4.3.
+// receives is already scrubbed and within protocol.MaxDeviceLogBytes. The
+// Appium protocol hands logs over when config.appium.evidence.device_log
+// is on; the run archive writers (controller and generator) keep them as
+// device artifacts.
 type DeviceLogArtifactSink interface {
 	RecordDeviceLogArtifact(ScrubbedDeviceLog) error
 }
@@ -257,14 +268,39 @@ type ScrubbedDeviceLog struct {
 	Platform    string
 	LogType     string
 	App         string
-	StartedAt   time.Time
-	EndedAt     time.Time
+	Apps        []string
+	// Recording names the device session and Sequence numbers its logs
+	// (protocol.DeviceLogArtifact).
+	Recording string
+	Sequence  int
+	Clock     protocol.DeviceLogClock
+	StartedAt time.Time
+	EndedAt   time.Time
 	// Text is the log, one line per line, with a marker line where the
 	// middle was left out.
 	Text []byte
 	// OmittedLines and OmittedBytes count what was left out.
 	OmittedLines int64
 	OmittedBytes int64
+}
+
+// Artifact is the log as a device artifact of the run archive: its
+// identity, its size and what describes it (protocol.DeviceLogInfo). The
+// text itself is the log's Text.
+func (log ScrubbedDeviceLog) Artifact() protocol.DeviceArtifact {
+	lines := int64(bytes.Count(log.Text, []byte{'\n'}))
+	if len(log.Text) > 0 && log.Text[len(log.Text)-1] != '\n' {
+		lines++
+	}
+	info := protocol.DeviceLogInfo{
+		Platform: log.Platform, LogType: log.LogType, App: log.App, Apps: slices.Clone(log.Apps),
+		Lines: lines, OmittedLines: log.OmittedLines, OmittedBytes: log.OmittedBytes, DeviceLogClock: log.Clock,
+	}.Clean()
+	return protocol.DeviceArtifact{
+		Kind: protocol.ArtifactDeviceLog, Recording: log.Recording, Sequence: log.Sequence,
+		Bytes: int64(len(log.Text)), ContentType: protocol.DeviceArtifactContentType(protocol.ArtifactDeviceLog),
+		StartedAt: log.StartedAt, EndedAt: log.EndedAt, Group: log.Group, VUserID: log.VUserID, Log: &info,
+	}
 }
 
 // handOffDeviceLogs takes the device logs a protocol kept and gives them,
@@ -280,7 +316,30 @@ func (vu *VUser) handOffDeviceLogs(sink ResultSink) {
 	if !ok {
 		return
 	}
-	logs := takeDeviceLogs(provider)
+	vu.recordDeviceLogs(sink, takeDeviceLogs(provider.TakeDeviceLogArtifacts))
+}
+
+// handOffClosedDeviceLogs gives the logs of the device sessions a renewal
+// replaced to the sink, as handOffDeviceLogs does, so a virtual user whose
+// session is renewed many times holds no closed session's log until it
+// ends.
+func (vu *VUser) handOffClosedDeviceLogs(sink ResultSink) {
+	if vu == nil {
+		return
+	}
+	provider, ok := vu.Proto.(protocol.ClosedDeviceLogArtifactProvider)
+	if !ok {
+		return
+	}
+	vu.recordDeviceLogs(sink, takeDeviceLogs(provider.TakeClosedDeviceLogArtifacts))
+}
+
+// recordDeviceLogs scrubs logs and gives them to the sink. A log the
+// protocol could not keep (OmittedReason), and every log while runtime
+// credentials cannot be redacted (handoff_failed), is counted in the
+// archive's device evidence as video and screenshots are, so the archive
+// says why a session has no log.
+func (vu *VUser) recordDeviceLogs(sink ResultSink, logs []protocol.DeviceLogArtifact) {
 	if len(logs) == 0 {
 		return
 	}
@@ -289,12 +348,42 @@ func (vu *VUser) handOffDeviceLogs(sink ResultSink) {
 		slog.Warn("device logs have no run archive to go to and were dropped", "vuser", vu.ID, "logs", len(logs))
 		return
 	}
+	countSink, _ := sink.(DeviceArtifactSink)
+	if countSink == nil {
+		countSink = vu.deviceArtifactSink()
+	}
+	omit := func(log protocol.DeviceLogArtifact, reason string) {
+		if countSink == nil {
+			return
+		}
+		// The omission carries no text, so it needs no scrubbing.
+		omitted := protocol.DeviceArtifact{Kind: protocol.ArtifactDeviceLog, Recording: log.Recording, Sequence: log.Sequence, Group: vu.Group, VUserID: vu.ID, OmittedReason: reason}
+		if err := countSink.RecordDeviceArtifact(omitted); err != nil {
+			slog.Warn("a device log left out could not be counted", "vuser", vu.ID, "err", err)
+		}
+	}
 	if err := vu.runtimeCredentialRedactionError(); err != nil {
 		slog.Warn("device logs were dropped: runtime credentials cannot be redacted", "vuser", vu.ID, "logs", len(logs))
+		for _, log := range logs {
+			reason := log.OmittedReason
+			if reason == "" {
+				reason = protocol.DeviceEvidenceOmittedHandoff
+			}
+			omit(log, reason)
+		}
 		return
 	}
 	for _, log := range logs {
+		if log.OmittedReason != "" {
+			omit(log, log.OmittedReason)
+			continue
+		}
 		scrubbed := vu.scrubDeviceLog(log)
+		if len(scrubbed.Text) == 0 {
+			// A log read but empty is no file: an archive keeps no
+			// empty device file.
+			continue
+		}
 		if err := logSink.RecordDeviceLogArtifact(scrubbed); err != nil {
 			slog.Warn("device log was not retained in the run archive", "vuser", vu.ID, "err", err)
 		}
@@ -313,19 +402,30 @@ func (vu *VUser) scrubDeviceLog(log protocol.DeviceLogArtifact) ScrubbedDeviceLo
 		return out
 	}
 	text, omittedLines, omittedBytes := protocol.ComposeDeviceLog(scrub(log.Head), scrub(log.Tail), log.OmittedLines, log.OmittedBytes, protocol.MaxDeviceLogBytes)
+	// The clock's reason holds server text (its error, the device's
+	// answer), and the apps come from the device: they are scrubbed as the
+	// session record's are.
+	clock := log.Clock
+	clock.Unavailable = scrubSensitiveTextWithConfig(clock.Unavailable, config)
+	var apps []string
+	if len(log.Apps) > 0 {
+		apps = scrub(log.Apps)
+	}
 	return ScrubbedDeviceLog{
 		Kind: log.Kind, VUserID: vu.ID, Group: vu.Group,
 		DeviceLabel: scrubSensitiveTextWithConfig(log.DeviceLabel, config), Platform: log.Platform,
-		LogType: log.LogType, App: log.App, StartedAt: log.StartedAt, EndedAt: log.EndedAt,
+		LogType: log.LogType, App: scrubSensitiveTextWithConfig(log.App, config), Apps: apps,
+		Recording: log.Recording, Sequence: log.Sequence, Clock: clock,
+		StartedAt: log.StartedAt, EndedAt: log.EndedAt,
 		Text: text, OmittedLines: omittedLines, OmittedBytes: omittedBytes,
 	}
 }
 
-func takeDeviceLogs(provider protocol.DeviceLogArtifactProvider) (out []protocol.DeviceLogArtifact) {
+func takeDeviceLogs(take func() []protocol.DeviceLogArtifact) (out []protocol.DeviceLogArtifact) {
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	return provider.TakeDeviceLogArtifacts()
+	return take()
 }

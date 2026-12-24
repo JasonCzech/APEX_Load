@@ -106,7 +106,9 @@ const (
 // archive.16: a metric names the one that measures its limit (a pool's size, a
 // container's memory limit), so its level is judged against that. An
 // automatic analysis chooses its baseline and the runs of a rolling one, and
-// how the run was set up is compared with the baseline's. Each transaction
+// how the run was set up, the mobile app builds its devices ran included, is
+// compared with the baseline's. A device SLA on crashes is matched with the
+// device's crash series. Each transaction
 // instance is joined with its requests, for what its time went to, and gives
 // its mean time in each phase as detail.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
@@ -343,6 +345,7 @@ func rcaEvidenceDigestOf(manifest *RunArchiveManifest, events bool) (string, err
 	read.TelemetryPolicySegments = nil
 	read.PhaseEventsFile, read.PhaseEventCount, read.PhaseEventsTruncated = "", 0, false
 	read.BrowserHARArtifacts, read.BrowserHARIncomplete, read.BrowserHAROmitted = nil, false, nil
+	read.DeviceArtifacts, read.DeviceEvidenceFile, read.DeviceEvidenceSessionCount, read.DeviceEvidenceArtifact, read.DeviceEvidenceIncomplete, read.DeviceEvidenceOmitted, read.DevicePixelsKeptAfterSecret = nil, "", 0, nil, false, nil, false
 	read.BrowserInteractionsFile, read.BrowserInteractionRecordCount, read.BrowserInteractionsIncomplete, read.BrowserInteractionsDropped, read.BrowserInteractionsArtifact = "", 0, false, 0, nil
 	inputs := map[string]bool{}
 	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.MonitorDiagnosticsFile, manifest.MonitorManagementFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {

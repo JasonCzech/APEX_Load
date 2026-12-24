@@ -115,6 +115,27 @@ func TestRCATargetMatching(t *testing.T) {
 	}
 }
 
+// A device SLA on crashes is matched with the crash series of the device that
+// breached it; what else devices report is no series.
+func TestRCATargetsOfDeviceSLAs(t *testing.T) {
+	breach := func(metric string) analysis.MetricSLAResult {
+		r := analysis.MetricSLAResult{Status: "fail", SeriesBreached: 1, Series: []analysis.MetricSLASeriesResult{{Dimensions: map[string]string{analysis.DeviceMetricSLADimension: "Pixel 8"}, Status: "fail"}}}
+		r.SLA.Family, r.SLA.Metric, r.SLA.Comparator, r.SLA.Unit = analysis.MetricSLAFamilyDevice, metric, "lte", "count"
+		return r
+	}
+	manifest := &RunArchiveManifest{MetricSLAResults: []analysis.MetricSLAResult{breach(analysis.DeviceSLAMetricAppCrashes), breach(analysis.DeviceSLAMetricMemPSS)}}
+	targets, _ := archiveTargets(manifest, newTargetNames(), []rca.Series{{ID: "device/Pixel 7/app_crashes", Kind: rca.SeriesDevice}, {ID: "device/Pixel 8/app_crashes", Kind: rca.SeriesDevice}})
+	if len(targets) != 2 {
+		t.Fatalf("targets %+v", targets)
+	}
+	if crash := targets[0]; crash.SeriesID != "device/Pixel 8/app_crashes" || !crash.Proxy || crash.Worsens() != rca.DirectionIncrease {
+		t.Errorf("crash target %+v", crash)
+	}
+	if memory := targets[1]; memory.SeriesID != "" || memory.Node != "" {
+		t.Errorf("memory target %+v", memory)
+	}
+}
+
 // No series measures the time between two tokens: a request's mean may hold
 // while it stalls.
 func TestRCAInterTokenTargetsHaveNoSeriesOfTheirOwn(t *testing.T) {

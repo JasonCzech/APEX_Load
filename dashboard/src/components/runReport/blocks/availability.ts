@@ -38,6 +38,11 @@ export function llmReportAvailable(report: Report): boolean {
   return Boolean(summary && summary.requests > 0)
 }
 
+/** At least one device session, opened or not (card.device_experience, MP7.1). */
+export function deviceExperienceReportAvailable(report: Report): boolean {
+  return (report?.device_experience?.devices?.length ?? 0) > 0
+}
+
 /** Resource peaks, host network facts or an HTTP/3 preflight (card.resource_peaks). */
 export function resourcePeaksReportAvailable(report: Report): boolean {
   const preflight = report?.http3_preflight

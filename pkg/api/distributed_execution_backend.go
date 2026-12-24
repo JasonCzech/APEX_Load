@@ -1290,24 +1290,24 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		test.remoteRunSupervisionToken = runSupervisionToken
 	}
 	clearDistributedRunSecretSnapshotsLocked(test)
-	if test.StopAt != nil && !test.StopAt.IsZero() {
-		if snap, stopErr := recomputeManagedTestDurationForStopAtLocked(test, atMicrosecond(time.Now().UTC())); stopErr != nil {
-			tr.mu.Unlock()
-			tr.failTestBeforeRunAndLog(test, stopErr.Error())
-			return
-		} else if snap.applied && test.Duration != snap.duration {
-			if saveErr := tr.saveManagedTestRecord(test); saveErr != nil {
-				restoreManagedTestDurationSnapshotLocked(test, snap)
-				tr.mu.Unlock()
-				tr.failTestBeforeRunAndLog(test, fmt.Sprintf("persist stop_at duration before provenance capture: %v", saveErr))
-				return
-			}
-		}
-	}
 	calibrationParent := test.executionCtx
 	tr.mu.Unlock()
 	if calibrationParent == nil {
 		calibrationParent = context.Background()
+	}
+
+	// The run's app files go to their device clouds before anything is
+	// staged: the generators get the reference, not the file.
+	uploadCtx, releaseUpload := tr.executionOperationContext(calibrationParent)
+	uploadErr := tr.uploadDeviceApps(uploadCtx, test)
+	releaseUpload()
+	if uploadErr != nil {
+		tr.failTestBeforeRunAndLog(test, "device app: "+uploadErr.Error())
+		return
+	}
+	if err := tr.settleStopAtDuration(test, "provenance capture"); err != nil {
+		tr.failTestBeforeRunAndLog(test, err.Error())
+		return
 	}
 
 	// Goal calibration probes each group from the controller before anything
@@ -1843,7 +1843,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 			return
 		}
 
-		scriptContent, contentHash, dataFiles, err := generatorrpc.PrepareDistributedScript(group.script)
+		scriptContent, contentHash, dataFiles, err := generatorrpc.PrepareDistributedScript(group.shippedScript())
 		if err != nil {
 			failStartup(fmt.Sprintf("stage script %q: %v", group.ScriptName, err))
 			return
@@ -2272,7 +2272,7 @@ func distributedGroupStagedScriptID(groups []TestGroup, groupName, scriptID, con
 		if group.script == nil {
 			return "", fmt.Errorf("group %q has no compiled script", group.Name)
 		}
-		_, hash, _, err := generatorrpc.PrepareDistributedScript(group.script)
+		_, hash, _, err := generatorrpc.PrepareDistributedScript(group.shippedScript())
 		if err != nil {
 			return "", fmt.Errorf("prepare the compiled script of group %q: %w", group.Name, err)
 		}

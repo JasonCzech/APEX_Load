@@ -42,6 +42,8 @@ export interface TestGroup {
   linked_data_pools?: LinkedDataPoolUse[]
   /** Live tables the group's script declared when the test was created. */
   declared_live_tables?: DeclaredLiveTableUse[]
+  /** The script's app file as this run uploaded it to its device cloud. */
+  device_app?: { provider: string; ref: string; sha256: string }
   /** How the scenario's enabled-by-default continue-on-error policy resolved
    *  for this group, and which layer supplied the winning value. */
   continue_on_error?: ContinueOnErrorResolution

@@ -15,6 +15,7 @@ const sources = import.meta.glob<string>([
   '../../docs/BROWSER_EVIDENCE_ARCHITECTURE.md',
   '../../docs/guides/BROWSER_INTELLIGENCE_WORKFLOWS.md',
   '../../docs/guides/HTTP3_AND_QUIC.md',
+  '../../docs/guides/DEVICE_PROVIDER_CAPABILITIES.md',
   '../../docs/guides/TELEMETRY_POLICY_RECEIPTS.md',
   '../../docs/guides/AUTHORING_SCENARIO_FIDELITY.md',
   '../../docs/OBSERVABILITY_INTEGRATIONS.md',

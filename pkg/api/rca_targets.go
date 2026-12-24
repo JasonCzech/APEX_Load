@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/rca"
 )
@@ -140,6 +141,10 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 			bySource[key] = append(bySource[key], i)
 		}
 	}
+	hasSeries := func(id string) bool {
+		_, ok := byID[id]
+		return ok
+	}
 	// Response-time results may spell a transaction as its SLA does.
 	folded := map[string][]string{}
 	for node := range names.groups {
@@ -265,6 +270,16 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 			t.ID, t.Status, t.Observed = fmt.Sprintf("%s.%d", base.ID, j+1), status, one.Observed
 			if of := targetDimensions(firstNonEmpty(one.SourceName, one.SourceID), one.Dimensions); of != "" {
 				t.Name += " (" + of + ")"
+			}
+			if sla.Family == analysis.MetricSLAFamilyDevice {
+				// Of what devices report, only their crash counts are series. An SLA
+				// judges the count so far and the series counts each window's own, so
+				// one stands in for the other.
+				if id := rca.SeriesDevice + "/" + one.Dimensions[analysis.DeviceMetricSLADimension] + "/" + sla.Metric; hasSeries(id) {
+					t.SeriesID, t.Proxy = id, true
+				}
+				out = append(out, t)
+				continue
 			}
 			provider(&t, rca.Measured{Source: firstNonEmpty(one.SourceID, sla.SourceID), Metric: sla.Metric, Unit: sla.Unit, Dimensions: one.Dimensions})
 			out = append(out, t)

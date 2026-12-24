@@ -1547,6 +1547,51 @@ describe('TestExecutionCharts context menu', () => {
     expect(totalRow?.textContent).toContain('100ms100ms100ms100ms')
   })
 
+  it('shows the Device tab only once a device chart has a series (MP4.2)', async () => {
+    const base = [
+      { time: '10:00:00', vusers: 5, tps: 2.5, avgMs: 115, errorPct: 0, p50: 105, p90: 132, p95: 145, p99: 180 },
+      { time: '10:01:00', vusers: 15, tps: 6.7, avgMs: 150, errorPct: 0.5, p50: 138, p90: 196, p95: 218, p99: 268 },
+    ]
+    const renderCharts = (filteredData: MetricsHistoryPoint[], runId = 'run-1') => root.render(
+      <TestExecutionCharts
+        filteredData={filteredData}
+        runId={runId}
+        latestMetrics={{ device: { sample_count: 0, skipped_ticks: 3, devices: { pixel: { device_label: 'Pixel 8', sample_count: 0, skipped_ticks: 3 } } } } as never}
+        expandedChart={null}
+        onExpandedChartChange={vi.fn()}
+        onChartMouseDown={vi.fn()}
+        onChartMouseMove={vi.fn()}
+        onZoom={vi.fn()}
+        onResetZoom={vi.fn()}
+        showRefArea={false}
+        refAreaLeft=""
+        refAreaEnd=""
+        timeRange="3m"
+        onTimeRangeChange={vi.fn()}
+        isMultiGroup={false}
+        groupNames={[]}
+        groupColors={['#00a3ff']}
+        enableGraphGroupTabs
+      />,
+    )
+    const deviceTab = () => Array.from(container.querySelectorAll('button[role="tab"]')).find(button => button.textContent?.includes('Device'))
+    // A device that has reported a window but no CPU or memory sample yet: no empty tab.
+    await act(async () => { renderCharts(base as MetricsHistoryPoint[]) })
+    expect(deviceTab()).toBeUndefined()
+    await act(async () => { renderCharts(base.map(point => ({ ...point, 'device:cpu_pct:Pixel%208': 30 })) as MetricsHistoryPoint[]) })
+    expect(deviceTab()).toBeDefined()
+    await act(async () => { (deviceTab() as HTMLButtonElement).click() })
+    expect(deviceTab()!.getAttribute('aria-selected')).toBe('true')
+    // A shorter time range whose slice has no CPU sample keeps the tab, and
+    // the viewer on it.
+    await act(async () => { renderCharts(base as MetricsHistoryPoint[]) })
+    expect(deviceTab()).toBeDefined()
+    expect(deviceTab()!.getAttribute('aria-selected')).toBe('true')
+    // Another run starts afresh.
+    await act(async () => { renderCharts(base as MetricsHistoryPoint[], 'run-2') })
+    expect(deviceTab()).toBeUndefined()
+  })
+
   it('scopes the Configure Graphs card list to the graph page in view', async () => {
     await act(async () => {
       root.render(

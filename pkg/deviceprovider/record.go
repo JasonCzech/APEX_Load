@@ -63,16 +63,23 @@ type SessionRecord struct {
 	Manufacturer    string `json:"manufacturer,omitempty"`
 	Screen          string `json:"screen,omitempty"`
 	// AppPackage is the app the device metrics describe, and AppPackageFrom
-	// where it came from: "capabilities" (appium:appPackage) or
-	// "current_package" (the app in front when the session opened).
+	// where it came from: "capabilities" (appium:appPackage), "app_id"
+	// (config.appium.app.id) or "current_package" (the app in front when the session opened).
 	AppPackage     string `json:"app_package,omitempty"`
 	AppPackageFrom string `json:"app_package_from,omitempty"`
+	// AppID, AppVersion and AppBuild name the build of the app the session
+	// opened, and AppSource where the version and build came from
+	// (AppSource*). A session that names no app has none of them.
+	AppID      string `json:"app_id,omitempty"`
+	AppVersion string `json:"app_version,omitempty"`
+	AppBuild   string `json:"app_build,omitempty"`
+	AppSource  string `json:"app_source,omitempty"`
 	// MetricSources says, for each device metric, which source the sampler
 	// kept, or why the metric is unavailable (nil: metrics off).
 	MetricSources map[string]MetricSource `json:"metric_sources,omitempty"`
 	// CrashWatchApp is the app crash detection watches (its process name
 	// must match) and CrashWatchFrom where it came from (capability,
-	// script_step, opened_app, sampler, app_in_front); CrashWatchReason
+	// app_id, script_step, opened_app, sampler, app_in_front); CrashWatchReason
 	// says why no app is watched. CrashLogSource is the WebDriver log read
 	// for crash and not-responding blocks (logcat), or CrashLogUnavailable
 	// why none is read, in which case only a failed step's app state can
@@ -87,6 +94,19 @@ type SessionRecord struct {
 	CrashLogSource      string `json:"crash_log_source,omitempty"`
 	CrashLogUnavailable string `json:"crash_log_unavailable,omitempty"`
 	CrashLogRecovered   string `json:"crash_log_recovered,omitempty"`
+	// PixelsWithheld says why the session's screenshots and video stopped
+	// being kept (protocol.DevicePixelsWithheld*): a secret-store value
+	// reached the device. KeepPixelsAfterSecret records the script's opt-in
+	// (config.appium.evidence.keep_pixels_after_sensitive_input), and
+	// PixelsKeptAfterSecret the reason pixels were kept although a secret
+	// reached the device under it.
+	PixelsWithheld        string `json:"pixels_withheld,omitempty"`
+	KeepPixelsAfterSecret bool   `json:"pixels_opt_in,omitempty"`
+	PixelsKeptAfterSecret string `json:"pixels_kept_despite,omitempty"`
+	// VideoUnavailable says why the session's screen stopped being
+	// recorded before it ended (the recorder would not start, again and
+	// again).
+	VideoUnavailable string `json:"video_unavailable,omitempty"`
 	// DeviceTag names one device without its serial: the first 6 hex
 	// characters of SHA-256 over deviceTagPrefix and the udid the server
 	// reported; empty when it reported none. See deviceTagBytes for what
@@ -141,6 +161,48 @@ func DescribeDevice(returned map[string]any) SessionRecord {
 	record.DeviceTag = deviceTag(returned)
 	record.DeviceLabel = deviceLabel(record)
 	return record
+}
+
+// WithDeviceOf fills in the model and OS version from another session's
+// record when both ran on the same device (one device tag). A server that
+// names no device udid gives no tag, so nothing says the device is the same.
+func (r SessionRecord) WithDeviceOf(other SessionRecord) SessionRecord {
+	if r.DeviceTag == "" || r.DeviceTag != other.DeviceTag {
+		return r
+	}
+	return r.fillDevice(other.Model, other.PlatformVersion)
+}
+
+// fillDevice sets the device model and OS version from the provider's API
+// where the session's own answer named none, and relabels the device.
+func (r SessionRecord) fillDevice(model, platformVersion string) SessionRecord {
+	if r.Model == "" {
+		r.Model = cleanField(model)
+	}
+	if r.PlatformVersion == "" {
+		r.PlatformVersion = cleanField(platformVersion)
+	}
+	r.DeviceLabel = deviceLabel(r)
+	return r
+}
+
+// providerDashboardURL keeps a provider's session link when it is https on
+// the provider's own domain, without its query and fragment, which may hold
+// an access token.
+func providerDashboardURL(raw, domain string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.User != nil {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host != domain && !strings.HasSuffix(host, "."+domain) {
+		return ""
+	}
+	parsed.RawQuery, parsed.Fragment, parsed.RawFragment, parsed.ForceQuery = "", "", "", false
+	if link := parsed.String(); safeDashboardURL(link) {
+		return link
+	}
+	return ""
 }
 
 // deviceTag is the short tag of the device's udid, or empty when the server
@@ -259,6 +321,10 @@ func (r SessionRecord) Evidence() map[string]any {
 	for key, value := range map[string]string{
 		"app_package":           r.AppPackage,
 		"app_package_from":      r.AppPackageFrom,
+		"app_id":                r.AppID,
+		"app_version":           r.AppVersion,
+		"app_build":             r.AppBuild,
+		"app_source":            r.AppSource,
 		"provider_ref":          r.ProviderRef,
 		"dashboard_url":         r.DashboardURL,
 		"device_label":          r.DeviceLabel,
@@ -274,11 +340,17 @@ func (r SessionRecord) Evidence() map[string]any {
 		"crash_log_recovered":   r.CrashLogRecovered,
 		"crash_log_source":      r.CrashLogSource,
 		"crash_log_unavailable": r.CrashLogUnavailable,
+		"pixels_withheld":       r.PixelsWithheld,
+		"pixels_kept_despite":   r.PixelsKeptAfterSecret,
+		"video_unavailable":     r.VideoUnavailable,
 		"device_tag":            r.DeviceTag,
 	} {
 		if value != "" {
 			out[key] = value
 		}
+	}
+	if r.KeepPixelsAfterSecret {
+		out["pixels_opt_in"] = true
 	}
 	if len(r.MetricSources) > 0 {
 		sources := make(map[string]any, len(r.MetricSources))
@@ -322,9 +394,21 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 		CrashWatchApp:   read("crash_watch_app"),
 		CrashWatchFrom:  read("crash_watch_from"),
 		CrashLogSource:  read("crash_log_source"),
+		PixelsWithheld:  read("pixels_withheld"),
 	}
+	if id, _ := fields["app_id"].(string); id != "" {
+		record.AppID = cleanFieldTo(id, MaxAppIDRunes)
+	}
+	if record.AppSource = appSource(read("app_source")); record.AppSource != "" {
+		record.AppVersion, record.AppBuild = read("app_version"), read("app_build")
+	}
+	record.PixelsKeptAfterSecret = read("pixels_kept_despite")
+	record.KeepPixelsAfterSecret, _ = fields["pixels_opt_in"].(bool)
 	if text, _ := fields["crash_log_unavailable"].(string); text != "" {
 		record.CrashLogUnavailable = cleanFieldTo(text, maxReasonRunes)
+	}
+	if text, _ := fields["video_unavailable"].(string); text != "" {
+		record.VideoUnavailable = cleanFieldTo(text, maxReasonRunes)
 	}
 	if text, _ := fields["crash_watch_reason"].(string); text != "" {
 		record.CrashWatchReason = cleanFieldTo(text, maxReasonRunes)

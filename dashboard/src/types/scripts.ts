@@ -819,6 +819,9 @@ export interface AppiumConfig {
   // the session as written; local marks a lab device or emulator next to
   // the generator. A script that sets it needs device_observer_v1.
   provider?: AppiumProviderConfig
+  // app is the app build under test; a script that sets it needs
+  // device_app_v1.
+  app?: AppiumAppConfig
   // timing is how device steps are timed (settle timing); a script that
   // sets it needs device_timing_v1.
   timing?: AppiumTimingConfig
@@ -837,17 +840,55 @@ export interface AppiumEvidenceConfig {
   // relaunch_after_crash starts the app again before the step after a
   // crash; on when unset.
   relaunch_after_crash?: boolean
+  // video records the device screen into the run archive as MP4 segments
+  // cut between steps (needs device_video_v1); off when unset.
+  video?: boolean
+  // video_segment_seconds is one segment's length, 10 to 170 (120 when
+  // unset); Android's recorder stops by itself at 180.
+  video_segment_seconds?: number
+  // keep_pixels_after_sensitive_input keeps screenshots and video after a step sends
+  // a secret-store value to the device; off when unset, and recorded with
+  // the run when on.
+  keep_pixels_after_sensitive_input?: boolean
+  // device_log keeps the device's whole log of each session in the run
+  // archive (needs device_log_v1); off when unset.
+  device_log?: boolean
 }
 
 export interface AppiumMetricsConfig {
-  // enabled: unset, on for the local provider and off for generic.
+  // enabled: unset, on for every provider but generic.
   enabled?: boolean
   // interval_ms: 5000 when unset, from 1000 to 600000.
   interval_ms?: number
 }
 
 export interface AppiumProviderConfig {
+  // name: generic (default, absent), local, browserstack or kobiton.
   name?: string
+  // options: the device cloud's session settings (device, os_version, name, ...).
+  options?: Record<string, unknown>
+}
+
+export interface AppiumAppConfig {
+  // ref: bs://<id>, kobiton-store:<id>, or a path or URL the Appium server
+  // can read. An app the capabilities name wins. Never with file.
+  ref?: string
+  // file: an uploaded .apk or .ipa the controller sends to the device cloud
+  // before a run (browserstack and kobiton).
+  file?: AppiumAppFile
+  // id: the bundle id or package name.
+  id?: string
+  // version and build are shown when neither the provider nor the device
+  // names one.
+  version?: string
+  build?: string
+}
+
+export interface AppiumAppFile {
+  file_name?: string
+  storage_ref?: string
+  sha256?: string
+  size_bytes?: number
 }
 
 export interface AppiumTimingConfig {

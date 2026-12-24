@@ -65,6 +65,17 @@ const (
 
 	// DeviceStepEvidence is the protocol evidence key of a step's timing.
 	DeviceStepEvidence = "device_step"
+	// DeviceStepRecordingKey and DeviceStepOrderKey place a step in its
+	// device session (on its DeviceStepEvidence): the session's recording
+	// (protocol.DeviceEvidenceSession Recording) and the step's order in
+	// it (protocol.DeviceVideoIndexEntry Step).
+	DeviceStepRecordingKey = "recording"
+	DeviceStepOrderKey     = "step"
+	// DeviceStepSentOffsetKey is the time in ms from the step's start
+	// (Result.StartTime) to its command being sent, after the element
+	// lookup or a launch's preparation: the step's UI time, and a launch's
+	// time, count from there, so the run report places them from it.
+	DeviceStepSentOffsetKey = "sent_offset_ms"
 	// WarningHubRTTExceedsUI marks a step whose perceived time was shorter
 	// than the measured hub round trip: its corrected time is 0 and the
 	// correction unreliable.
@@ -299,6 +310,7 @@ func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadl
 		if err == nil {
 			return settled{at: observed, lastPending: pending}, nil
 		}
+		lastErr = nil
 		if !errors.Is(err, errNoSuchElement) {
 			if !transientObservation(ctx, err) {
 				return settled{}, err
@@ -601,6 +613,29 @@ func (a *Appium) applyCommandTiming(result *protocol.Result, timing stepTiming) 
 		"settle":     SettleNone,
 		"command_ms": milliseconds(timing.answered.Sub(timing.sent)),
 	})
+}
+
+// noteSentOffset adds the time from the step's start to its command being
+// sent to its timing evidence (DeviceStepSentOffsetKey); a step whose
+// command was never sent gets none.
+func noteSentOffset(result *protocol.Result, sent time.Time) {
+	if sent.IsZero() || result.StartTime.IsZero() {
+		return
+	}
+	mergeStepEvidence(result, DeviceStepSentOffsetKey, milliseconds(max(0, sent.Sub(result.StartTime))))
+}
+
+// mergeStepEvidence adds one value to the step's timing evidence.
+func mergeStepEvidence(result *protocol.Result, key string, value any) {
+	if result.ProtocolEvidence == nil {
+		result.ProtocolEvidence = map[string]any{}
+	}
+	evidence, _ := result.ProtocolEvidence[DeviceStepEvidence].(map[string]any)
+	if evidence == nil {
+		evidence = map[string]any{}
+		result.ProtocolEvidence[DeviceStepEvidence] = evidence
+	}
+	evidence[key] = value
 }
 
 func (a *Appium) attachStepEvidence(result *protocol.Result, evidence map[string]any) {

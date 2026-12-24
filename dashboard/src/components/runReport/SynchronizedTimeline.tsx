@@ -458,7 +458,7 @@ const LaneChart = memo(function LaneChart({
                     strokeDasharray={overlay.kind === 'validity' ? '1 3' : undefined}
                   />
                 ) : (
-                  <ReferenceLine key={`overlay-${overlay.id}`} x={x1} stroke={OVERLAY_COLORS[overlay.tone]} strokeDasharray={overlay.kind === 'phase' ? '5 4' : undefined} />
+                  <ReferenceLine key={`overlay-${overlay.id}`} x={x1} stroke={OVERLAY_COLORS[overlay.tone]} strokeDasharray={overlay.kind === 'phase' ? '5 4' : overlay.kind === 'device_event' ? '2 3' : undefined} />
                 ))}
                 {annotationMarkers(annotations, data, timed).map((marker) => (
                   <ReferenceLine
@@ -1035,7 +1035,7 @@ export default function SynchronizedTimeline({
             />
           </label>
           <div className="run-report-timeline-catalog">
-            {(['Performance', 'Resources', 'Diagnostics'] as const).map((group) => {
+            {(['Performance', 'Resources', 'Diagnostics', 'Device'] as const).map((group) => {
               const graphs = filteredGraphs.filter((graph) => graph.group === group)
               return (
                 graphs.length > 0 && (
@@ -1233,10 +1233,10 @@ export default function SynchronizedTimeline({
         )}
       </div>
       {overlayBands.length > 0 && (
-        <ul className="run-report-timeline-overlays" aria-label="Root-cause markers">
+        <ul className="run-report-timeline-overlays" aria-label={overlayBands.every(({ overlay }) => overlay.kind === 'device_event') ? 'Device events' : 'Root-cause markers'}>
           {overlayBands.map(({ overlay }) => (
             <li key={overlay.id} data-kind={overlay.kind}>
-              <i style={{ borderColor: OVERLAY_COLORS[overlay.tone], borderTopStyle: overlay.kind === 'phase' ? 'dashed' : 'solid' }} aria-hidden="true" />
+              <i style={{ borderColor: OVERLAY_COLORS[overlay.tone], borderTopStyle: overlay.kind === 'phase' ? 'dashed' : overlay.kind === 'device_event' ? 'dotted' : 'solid' }} aria-hidden="true" />
               {onOverlaySelect && overlay.ref
                 ? <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOverlaySelect(overlay)}>{overlay.label}</button>
                 : <span>{overlay.label}</span>}

@@ -80,6 +80,7 @@ func parseEvidenceConfig(config map[string]any) evidenceConfig {
 // CrashWatchFrom).
 const (
 	crashWatchFromCapability = "capability"
+	crashWatchFromAppID      = "app_id"
 	crashWatchFromStep       = "script_step"
 	crashWatchFromOpenedApp  = "opened_app"
 	crashWatchFromSampler    = "sampler"
@@ -228,7 +229,7 @@ func (w *crashWatch) bringForward(pkg, from string) bool {
 	if index >= 0 {
 		app := w.apps[index]
 		w.apps = slices.Delete(w.apps, index, index+1)
-		if app.from == crashWatchFromCapability {
+		if app.pkg == w.pinned {
 			from = app.from
 		}
 	}
@@ -310,11 +311,17 @@ func (a *Appium) probeLog(ctx context.Context) {
 		default:
 			readCtx, cancelRead := context.WithTimeout(ctx, crashLogReadTimeout)
 			defer cancelRead()
-			if _, err := a.driver.readLog(readCtx, a.session, path, "logcat"); err != nil {
+			if entries, err := a.driver.readLog(readCtx, a.session, path, "logcat"); err != nil {
 				w.unavailable = boundReason("the device log could not be read: " + err.Error())
 			} else {
 				w.logType, w.logPath = "logcat", path
+				// Crash detection discards the backlog; the whole device
+				// log keeps the session's own lines from it.
+				a.keepDeviceLog(entries, w.logType, true)
 			}
+		}
+		if w.logType == "" {
+			a.noteDeviceLogUnreadable()
 		}
 	case "ios":
 		w.unavailable = "iOS crash logs are not parsed yet (unverified), so the syslog is not read; only a failed step's app state can show a crash"
@@ -390,8 +397,8 @@ func (a *Appium) watchable(app string) bool {
 }
 
 // watchSessionApp sets the apps crash detection watches as a session
-// opens: the session's app (appium:appPackage or appium:bundleId), in
-// front as the session opens, then the apps the script brought forward
+// opens: the session's app (appium:appPackage or appium:bundleId, else
+// config.appium.app.id), in front as the session opens, then the apps the script brought forward
 // before (kept across renewals); with neither, as a fallback, the app an
 // appium:app session opened with (launch.go), the app the sampler found,
 // or on Android the app in front as the session opened. System apps are
@@ -405,10 +412,14 @@ func (a *Appium) watchSessionApp(ctx context.Context) {
 		}
 	}
 	w.apps, w.pinned, w.appReason = nil, "", ""
-	if app := a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId"); app != "" {
+	app, from := a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId"), crashWatchFromCapability
+	if app == "" {
+		app, from = a.app.ID, crashWatchFromAppID
+	}
+	if app != "" {
 		if a.watchable(app) {
 			w.pinned = app
-			w.apps = []watchedApp{{pkg: app, from: crashWatchFromCapability}}
+			w.apps = []watchedApp{{pkg: app, from: from}}
 		} else {
 			w.appReason = boundReason(fmt.Sprintf("the session's app %q is a system app, which is never watched", app))
 		}
@@ -471,11 +482,23 @@ func (a *Appium) readCrashLog(ctx context.Context) []crashEvent {
 	}
 	var ready []*crashEvent
 	for read := 0; ; read++ {
+		if ctx.Err() != nil {
+			// Nothing is sent with a done context: the server keeps its
+			// lines for the next read, so no gap is marked.
+			break
+		}
 		readCtx, cancel := context.WithTimeout(ctx, crashLogReadTimeout)
 		entries, err := a.driver.readLog(readCtx, a.session, w.logPath, w.logType)
 		cancel()
 		if err != nil {
-			if isSessionGone(err) || ctx.Err() != nil {
+			if isSessionGone(err) {
+				break
+			}
+			// The read may have been served and its lines lost: the
+			// whole device log marks the stretch (a lost session is
+			// marked by its own line).
+			a.noteDeviceLogReadFailed()
+			if ctx.Err() != nil {
 				break
 			}
 			w.failures++
@@ -484,10 +507,14 @@ func (a *Appium) readCrashLog(ctx context.Context) []crashEvent {
 				w.logType, w.logPath = "", ""
 				w.probedAt, w.stepsSinceProbe = time.Now(), 0
 				a.noteCrashRecord()
+				a.noteDeviceLogUnreadable()
 			}
 			break
 		}
 		w.failures = 0
+		// Every line read goes to the whole device log, whatever process
+		// wrote it and whether or not an app is watched.
+		a.keepDeviceLog(entries, w.logType, false)
 		ready = append(ready, w.parser.parse(entries)...)
 		if !w.parser.unfinished || read >= maxFollowUpReads || pause(ctx, followUpPause) != nil {
 			break

@@ -573,12 +573,59 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	},
 	{
 		Path:         "config.appium.provider.name",
-		WhatItDoes:   "Names where the device lives. `generic` opens the session with the server URL and capabilities exactly as written; `local` does the same for a lab device, emulator or simulator the lab owner runs next to the generator, and marks the session local.",
+		WhatItDoes:   "Names where the device lives. `generic` opens the session with the server URL and capabilities exactly as written; `local` does the same for a lab device, emulator or simulator the lab owner runs next to the generator, and marks the session local. `browserstack` and `kobiton` open the session on that device cloud, with the settings in `config.appium.provider.options`.",
 		Implications: "The run report lists each device VUser's provider, device model and OS version, read from what the Appium server answered, and a device tag: 6 hex characters of a SHA-256 hash over a fixed prefix and the udid the server reported, so two devices of one model and OS version stay apart. The udid, serial and device name are never kept; a long udid cannot be recovered from the tag, but a short, predictable one (an emulator-5554 serial, a wireless adb ip:port) can be guessed. An emulator serial is unique only on its own host, so the first emulator on every Appium host gets the same tag; a wireless adb device's tag changes when it reconnects on a new port. Two devices can rarely share a tag. The generator starts no Appium server or emulator itself. A script that sets a provider needs a generator that advertises device_observer_v1.",
 		OptionNotes: map[string]string{
-			"generic": "The default: the session opens as the script writes it.",
-			"local":   "A lab device or emulator beside the generator; device sources that need local access may be tried.",
+			"generic":      "The default: the session opens as the script writes it.",
+			"local":        "A lab device or emulator beside the generator; device sources that need local access may be tried.",
+			"browserstack": "BrowserStack App Automate. Not yet verified on a live account.",
+			"kobiton":      "The Kobiton cloud. Not yet verified on a live account; reach a standalone Kobiton portal with generic.",
 		},
+	},
+	{
+		Path:         "config.appium.provider.options",
+		WhatItDoes:   "The device cloud's session settings, as a map. `browserstack` takes device, os_version, project, build, name, video, device_logs, network_logs and idle_timeout_seconds (1 to 300; the cloud ends a session after 90 idle seconds unless set). `kobiton` takes device, os_version, device_group (ANY, ORGANIZATION or KOBITON), runtime (xium, appium, appium2, appium3 or appium4), name and description. An option the provider does not have is refused, and {{secret.NAME}} is the only reference resolved in one.",
+		Implications: "The options become capabilities, and what the script writes in `config.appium.capabilities` wins over them. `config.appium.server_url` must be the cloud's own https hub with the account's user name and access key as user info, written as {{secret.NAME}} references: the same credentials read the session's details and recording from the cloud's API, and go to no other host. With `config.appium.evidence.video` on, the cloud's own recording is fetched when the virtual user ends, waiting up to two minutes for all its sessions together; the cloud keeps its copy under its own retention, even when the run withholds it because a secret was typed. A governed run fetches it only when its target policy also allows the cloud's API and download hosts. A script that sets a cloud or an option needs a generator that advertises device_cloud_v1. Both adapters are written from the clouds' public documentation and tested against fake servers only.",
+	},
+	{
+		Path:         "config.appium.app.ref",
+		WhatItDoes:   "Names the app build the device session opens, as `appium:app`. On `browserstack` it is `bs://<id>` or the app's custom id, on `kobiton` `kobiton-store:<app id>` or `kobiton-store:v<version id>`; with `generic` and `local` it is a path or URL the Appium server can read. {{secret.NAME}} is the only reference resolved in it.",
+		Implications: "An app that `config.appium.capabilities` names wins, even when it is another one, so remove it there before you set or override this. A reference the server or cloud no longer has fails the session when it opens, and the error names the reference. The run report shows a URL without its user info and query, and a path as its file name. Not together with `config.appium.app.file`; an override of the reference replaces the script's file for that run. A script that sets any `config.appium.app` key needs a generator that advertises device_app_v1.",
+	},
+	{
+		Path:         "config.appium.app.file.file_name",
+		WhatItDoes:   "An .apk or .ipa of at most 256 MiB uploaded to the project. The controller sends it to the script's device cloud after the run is admitted and before any generator starts, once per account and file however many groups and devices use it, and the sessions open the reference the cloud answers.",
+		Implications: "Only `browserstack` and `kobiton` take uploads; with `generic` or `local`, put the file where the Appium server can read it and use `config.appium.app.ref`. The file goes only to the provider the script names. Its size and SHA-256 are checked as it is sent: a file that changed or is missing fails the run before it starts, as a refused upload does. A governed run needs the cloud's API host in its target policy (and for kobiton the host of the upload link). Uploading follows the clouds' public documentation and is tested against fake servers only.",
+	},
+	{
+		Path:         "config.appium.app.file.storage_ref",
+		WhatItDoes:   "Names the app file in this controller's storage, in the script's own project.",
+		Implications: "The app upload answers it; do not write it by hand. A file of another project is refused.",
+	},
+	{
+		Path:         "config.appium.app.file.sha256",
+		WhatItDoes:   "The app file's SHA-256 in lowercase hex, as the upload answered it.",
+		Implications: "The controller checks it while it sends the file, and the provider never receives the whole of a file that differs. The run's provenance records it.",
+	},
+	{
+		Path:         "config.appium.app.file.size_bytes",
+		WhatItDoes:   "The app file's size in bytes, as the upload answered it.",
+		Implications: "At most 268435456 (256 MiB). Checked with the SHA-256 as the file is sent.",
+	},
+	{
+		Path:         "config.appium.app.id",
+		WhatItDoes:   "The app's bundle id (iOS) or package name (Android), such as com.example.shop.",
+		Implications: "An app launch step without a bundle_id, crash detection and the app metrics use it when the capabilities name no appium:appPackage or appium:bundleId. Plain text only: the run report shows it.",
+	},
+	{
+		Path:         "config.appium.app.version",
+		WhatItDoes:   "The app's version as your pipeline knows it, for the run report and baselines.",
+		Implications: "It is used only when nothing better is found: the device cloud's session details come first, then the version and build the Android device reports with the `local` provider (which needs mobile: shell on that server), then this. The report says which one it was. Plain text only, at most 64 characters.",
+	},
+	{
+		Path:         "config.appium.app.build",
+		WhatItDoes:   "The app's build number as your pipeline knows it, for the run report and baselines.",
+		Implications: "Used with `config.appium.app.version`, under the same rule: a version from the provider or device replaces both.",
 	},
 	{
 		Path:         "config.appium.timing.settle",
@@ -611,8 +658,8 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	},
 	{
 		Path:         "config.appium.metrics.enabled",
-		WhatItDoes:   "Samples the app's CPU, memory (PSS), the battery level and temperature, network bytes and frame statistics while the device session runs. Unset, it is on for the local provider and off for generic; set it to turn sampling on or off for either.",
-		Implications: "Each metric keeps the first source that works when the session opens, and the device session record (device_observer evidence, metric_sources) names it, or says why the metric is unavailable. Memory, battery and network come from Appium's mobile: getPerformanceData and mobile: batteryInfo. CPU (top), frames (dumpsys gfxinfo) and battery temperature (dumpsys thermalservice) need mobile: shell, which APEX sends only with the local provider and which works only when Appium was started with --allow-insecure=uiautomator2:adb_shell. Memory, CPU and frames are the app's own (appium:appPackage, else the app in front when the session opened); battery and network are the whole device's. Network bytes are the change since the previous sample, from Android's recorded statistics, which it updates in steps rather than live. iOS reports almost nothing: each missing metric says why. A source that fails three samples in a row is not tried again, and when three sample rounds in a row take more than 500 ms of commands, the third round's slowest optional source is dropped for the rest of the session (memory is never dropped).",
+		WhatItDoes:   "Samples the app's CPU, memory (PSS), the battery level and temperature, network bytes and frame statistics while the device session runs. Unset, it is on for every provider but generic; set it to turn sampling on or off for any.",
+		Implications: "Each metric keeps the first source that works when the session opens, and the device session record (device_observer evidence, metric_sources) names it, or says why the metric is unavailable. Memory, battery and network come from Appium's mobile: getPerformanceData and mobile: batteryInfo. CPU (top), frames (dumpsys gfxinfo) and battery temperature (dumpsys thermalservice) need mobile: shell, which APEX sends only with the local and kobiton providers; a local Appium must be started with --allow-insecure=uiautomator2:adb_shell. Memory, CPU and frames are the app's own (appium:appPackage, else the app in front when the session opened); battery and network are the whole device's. Network bytes are the change since the previous sample, from Android's recorded statistics, which it updates in steps rather than live. iOS reports almost nothing: each missing metric says why. A source that fails three samples in a row is not tried again, and when three sample rounds in a row take more than 500 ms of commands, the third round's slowest optional source is dropped for the rest of the session (memory is never dropped).",
 	},
 	{
 		Path:         "config.appium.metrics.interval_ms",
@@ -623,6 +670,26 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		Path:         "config.appium.evidence.relaunch_after_crash",
 		WhatItDoes:   "Starts the app again (mobile: activateApp) before the step that follows a crash or not-responding event, so the rest of the iteration runs against a live app.",
 		Implications: "The relaunch happens before the step's clock starts and is left out of the transactions around it; it is never counted as an app launch measurement. Set false to leave the app as the crash left it, for example when the script's next step starts the app itself. A step that launches, activates or closes the app is never preceded by a relaunch.",
+	},
+	{
+		Path:         "config.appium.evidence.video",
+		WhatItDoes:   "Records each device session's screen through Appium (start and stop screen recording) into the run archive as MP4 segments, and keeps a screenshot of every failed step.",
+		Implications: "A segment is cut only between steps, and the cut is left out of the step's time. Each segment carries an index from each step to its offset in the video. Limits: 64 MiB per segment, 256 MiB per session, 1 GiB of device evidence per run; a segment past a limit is left out and the archive says why. Recordings can show personal data, so downloading one needs editor access, and device evidence is kept for archive_retention.device_evidence_retention_days (7 by default). A device cloud whose provider records the session itself serves its own video instead. Needs a generator with device_video_v1.",
+	},
+	{
+		Path:         "config.appium.evidence.video_segment_seconds",
+		WhatItDoes:   "How long one recorded segment runs before it is cut (default 120, from 10 to 170 seconds).",
+		Implications: "The cut waits for the next gap between steps. Android's screen recorder stops by itself after 180 seconds, so a segment must stay shorter; a step that runs past that leaves the rest of its segment unrecorded, and the segment is marked partial. About 1 Mbit/s keeps a 120-second segment near 15 MB.",
+	},
+	{
+		Path:         "config.appium.evidence.keep_pixels_after_sensitive_input",
+		WhatItDoes:   "Keeps screenshots and video after a step types or sends a secret-store value to the device.",
+		Implications: "By default, the moment a step would send a secret-store value to the device (typed text, script arguments, or capabilities other than credentials), the recording is stopped before that step and no screenshot or video is kept for the rest of the virtual user's sessions; the session record says why. A secret used only in the hub URL or a provider credential never counts. Turning this on keeps the pixels anyway: the opt-in and the fact that a secret reached the device are recorded on the session record and in the run archive.",
+	},
+	{
+		Path:         "config.appium.evidence.device_log",
+		WhatItDoes:   "Keeps each device session's whole log (Android logcat: every process's lines, not only the app's) in the run archive, scrubbed like the rest of the run's evidence, and measures the device clock's offset from the load generator's so the log lines up with the session's steps.",
+		Implications: "The log is read in the gaps between steps, where crash detection already reads it, so keeping it adds no command to a step. Each session keeps at most 16 MiB: past it the start and the end are kept and a line marks what was left out. A renewed session starts a new log. Device logs can hold personal data, so reading one in the run report or downloading it needs editor access, it is never exported, and it is kept for archive_retention.device_evidence_retention_days (7 by default) like video. iOS sessions keep no log yet (their syslog is not read). Needs a generator with device_log_v1.",
 	},
 	{
 		Path:         "config.appium.element_timeout_ms",
