@@ -12,6 +12,8 @@ export interface LatencyHistogramSeries {
   count: number
   errors?: number
   over_sla_count?: number
+  /** In count, not in counts: attempts without a response time. */
+  not_timed?: number
   p50_ms?: number
   p95_ms?: number
   p99_ms?: number
@@ -58,6 +60,8 @@ export interface ArchiveLatencyDistribution {
   count: number
   errors: number
   over_sla_count?: number
+  /** In count, in no distribution: attempts without a response time (an iPad step whose screen was already there). */
+  not_timed?: number
   intervals: number
   quality: LatencyDistributionQuality | string
   incomplete?: boolean

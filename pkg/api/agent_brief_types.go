@@ -17,7 +17,7 @@ const (
 	// agentBriefBuilderVersion changes whenever the same archive would yield
 	// a different brief, so a consumer can tell a builder change from a run
 	// change.
-	agentBriefBuilderVersion = "2"
+	agentBriefBuilderVersion = "3"
 )
 
 // Detail levels.
@@ -38,16 +38,18 @@ const (
 
 // Finding kinds.
 const (
-	agentKindSLABreach     = "sla_breach"
-	agentKindRegression    = "regression"
-	agentKindErrorGroup    = "error_group"
-	agentKindEvidenceGap   = "evidence_gap"
-	agentKindValidity      = "validity"
-	agentKindThroughputGap = "throughput_gap"
-	agentKindEnvironment   = "environment"
-	agentKindAnomaly       = "anomaly"
-	agentKindRCAHypothesis = "rca_hypothesis"
-	agentKindAutoStop      = "auto_stop"
+	agentKindSLABreach        = "sla_breach"
+	agentKindRegression       = "regression"
+	agentKindErrorGroup       = "error_group"
+	agentKindEvidenceGap      = "evidence_gap"
+	agentKindValidity         = "validity"
+	agentKindThroughputGap    = "throughput_gap"
+	agentKindEnvironment      = "environment"
+	agentKindAnomaly          = "anomaly"
+	agentKindRCAHypothesis    = "rca_hypothesis"
+	agentKindAutoStop         = "auto_stop"
+	agentKindDeviceTiming     = "device_timing"
+	agentKindDeviceConditions = "device_conditions"
 )
 
 // Severities, worst first.
@@ -145,7 +147,7 @@ type agentCTRFInputs struct {
 }
 
 type agentCTRFGoal struct {
-	p95Failed, p95Warned, errorFailed bool
+	p95Failed, p95Warned, p95NotTimed, errorFailed bool
 }
 
 // AgentBriefProvenance identifies what the brief was built from.
@@ -258,11 +260,14 @@ type AgentMetricBaseline struct {
 // AgentFinding is one issue, under an id that stays the same for the same
 // issue in another run.
 type AgentFinding struct {
-	ID            string              `json:"id"`
-	Kind          string              `json:"kind" jsonschema:"enum=sla_breach,enum=regression,enum=error_group,enum=evidence_gap,enum=validity,enum=throughput_gap,enum=environment,enum=anomaly,enum=rca_hypothesis,enum=auto_stop"`
-	Severity      string              `json:"severity" jsonschema:"enum=blocker,enum=major,enum=minor,enum=info"`
-	Confidence    string              `json:"confidence" jsonschema:"enum=high,enum=medium,enum=low"`
-	Title         string              `json:"title"`
+	ID         string `json:"id"`
+	Kind       string `json:"kind" jsonschema:"enum=sla_breach,enum=regression,enum=error_group,enum=evidence_gap,enum=validity,enum=throughput_gap,enum=environment,enum=anomaly,enum=rca_hypothesis,enum=auto_stop,enum=device_timing,enum=device_conditions"`
+	Severity   string `json:"severity" jsonschema:"enum=blocker,enum=major,enum=minor,enum=info"`
+	Confidence string `json:"confidence" jsonschema:"enum=high,enum=medium,enum=low"`
+	Title      string `json:"title"`
+	// Detail is the controller's own text about the finding, when the title
+	// does not say it all. It quotes nothing from the system under test.
+	Detail        string              `json:"detail,omitempty"`
 	Scope         AgentScope          `json:"scope"`
 	Metric        *AgentFindingMetric `json:"metric,omitempty"`
 	BaselineState string              `json:"baseline_state" jsonschema:"enum=new,enum=recurring,enum=unknown"`

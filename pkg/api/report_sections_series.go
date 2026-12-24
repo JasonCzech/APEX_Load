@@ -110,7 +110,7 @@ func reportIntervalPointFrom(record IntervalSummaryRecord) reportIntervalPoint {
 		At: record.Timestamp, VUsers: record.ActiveVUsers, TPS: record.TPS, ErrorPct: record.ErrorPct, AvgMs: record.AvgResponseMs,
 		P50: record.P50Ms, P90: record.P90Ms, P95: record.P95Ms, P99: record.P99Ms,
 		Percentiles: archivePercentileAvailable(record.PercentileQuality) && record.TotalTx > 0,
-		HasAverage:  record.TotalTx > 0, HasRequest: true,
+		HasAverage:  record.TotalTx > 0 && !record.noResponseTime(), HasRequest: true,
 	}
 	// An absent phase is omitted from the archived row (unknown, not 0): a
 	// row with none carries no breakdown.

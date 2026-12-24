@@ -35,9 +35,12 @@ inputs:
     required: false
     default: oidc
   vusers:
-    description: Number of virtual users.
+    description: >-
+      Number of virtual users. Empty means 10, or one per device for a
+      script-path script with a device list (config.appium.devices). For a
+      script-id script with a device list, set it to the number of devices.
     required: false
-    default: "10"
+    default: ""
   duration:
     description: Test duration.
     required: false

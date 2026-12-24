@@ -88,7 +88,7 @@ func releaseTrendCSVRow(run releaseTrendRun) []string {
 		formatCSVInt(report.Overview.Transactions),
 		formatCSVInt(report.Overview.Errors),
 		formatCSVFloat(report.Overview.ErrorPct),
-		formatCSVFloat(report.Overview.AvgResponseMs),
+		csvResponseTime(report.Overview, report.Overview.AvgResponseMs),
 		formatCSVFloat(report.Overview.PeakTPS),
 		formatCSVInt(report.Overview.PeakActiveVUsers),
 		slaBreached,

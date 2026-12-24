@@ -289,5 +289,6 @@ func cloneClientMetrics(metrics *protocol.ClientMetrics) *protocol.ClientMetrics
 	cloned := *metrics
 	cloned.DocumentEvidence = metrics.DocumentEvidence.Clone()
 	cloned.RuntimeAvailability = metrics.RuntimeAvailability.Clone()
+	cloned.Device = metrics.Device.Clone()
 	return &cloned
 }

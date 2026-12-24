@@ -6271,6 +6271,15 @@ func (o *sqliteStoreOverlay) ListRunChangesAfter(a0 int64, a1 int) ([]storage.Ru
 	return o.base().ListRunChangesAfter(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListRunDeviceAfter(a0 context.Context, a1 string, a2 storage.RunLatencyCursor, a3 int) ([]storage.RunDeviceRow, error) {
+	if fake, ok := o.fake.(interface {
+		ListRunDeviceAfter(context.Context, string, storage.RunLatencyCursor, int) ([]storage.RunDeviceRow, error)
+	}); ok {
+		return fake.ListRunDeviceAfter(a0, a1, a2, a3)
+	}
+	return o.base().ListRunDeviceAfter(a0, a1, a2, a3)
+}
+
 func (o *sqliteStoreOverlay) ListRunEvidenceReceipts(a0 string) ([]storage.RunEvidenceReceipt, error) {
 	if fake, ok := o.fake.(interface {
 		ListRunEvidenceReceipts(string) ([]storage.RunEvidenceReceipt, error)

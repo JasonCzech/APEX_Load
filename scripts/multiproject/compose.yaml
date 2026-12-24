@@ -45,6 +45,8 @@ x-generator-env: &generator-env
 x-generator: &generator
   <<: *hardened
   image: ${MP_GENERATOR_IMAGE:?}
+  # A generator that is told to end can take about 45 seconds.
+  stop_grace_period: 60s
   restart: unless-stopped
   networks:
     default:

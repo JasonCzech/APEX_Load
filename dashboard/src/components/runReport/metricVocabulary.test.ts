@@ -135,7 +135,7 @@ describe('metric vocabulary', () => {
 
 describe('SLA status vocabulary', () => {
   it('gives each kind one label, with its detail', () => {
-    expect(SLA_STATUS_KINDS.map(kind => slaStatusLabel(kind))).toEqual(['Fail', 'Pass — near limit', 'Pass', 'Not observed', 'No SLA'])
+    expect(SLA_STATUS_KINDS.map(kind => slaStatusLabel(kind))).toEqual(['Fail', 'Pass — near limit', 'Pass', 'Not timed', 'Not observed', 'No SLA'])
     expect(slaStatusLabel('warn', { nearLimitPct: 94.4 })).toBe('Pass — near limit (94%)')
     expect(slaStatusLabel('fail', { errorRate: true })).toBe('Fail — error rate')
     expect(slaStatusLabel('warn', { warningOnly: true })).toBe('Missed — warning only')
@@ -144,6 +144,7 @@ describe('SLA status vocabulary', () => {
   it('reads a transaction row\'s kind, splitting the older `na`', () => {
     expect(slaRowStatusKind({ result_kind: 'warn' })).toBe('warn')
     expect(slaRowStatusKind({ result_kind: 'no_sla' })).toBe('no_sla')
+    expect(slaRowStatusLabel({ result_kind: 'not_timed', p95_ms: 480, sla_ms: 400, has_sla: true })).toBe('Not timed')
     expect(slaRowStatusKind({ result_kind: 'na', volume: 0 })).toBe('not_observed')
     expect(slaRowStatusKind({ result_kind: 'na', result: 'Not evaluated', volume: 3 })).toBe('not_observed')
     expect(slaRowStatusKind({ result_kind: 'na', result: '—', volume: 3 })).toBe('no_sla')

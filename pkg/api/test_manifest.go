@@ -143,6 +143,8 @@ type TestRunManifestScript struct {
 	RunLogicGoals   *RunLogicGoalSnapshot        `json:"run_logic_goals,omitempty"`
 	Initialization  string                       `json:"initialization,omitempty"`
 	ContinueOnError *ContinueOnErrorResolution   `json:"continue_on_error,omitempty"`
+	// DeviceProvider is TestGroup.DeviceProvider.
+	DeviceProvider string `json:"device_provider,omitempty"`
 	// ScriptConfig is the script's own runtime configuration as the run
 	// compiled it, before run, scenario and group overrides, masked as script
 	// reads mask it. With the recorded override rows it gives every setting's
@@ -208,8 +210,8 @@ func maskTestRunManifest(manifest *TestRunManifest) *TestRunManifest {
 	masked.CurrentConfiguration = maskTestRunManifestConfiguration(masked.CurrentConfiguration)
 	masked.Inputs = maskRunInputsSnapshot(masked.Inputs)
 	for i := range masked.Scripts {
-		masked.Scripts[i].RuntimeSettings = maskRuntimeSettings(masked.Scripts[i].RuntimeSettings)
-		masked.Scripts[i].ScriptConfig = maskGroupScriptRuntimeConfig(masked.Scripts[i].Protocol, masked.Scripts[i].ScriptConfig)
+		masked.Scripts[i].RuntimeSettings = maskRuntimeSettingsOn(masked.Scripts[i].RuntimeSettings, masked.Scripts[i].DeviceProvider)
+		masked.Scripts[i].ScriptConfig = maskGroupScriptRuntimeConfig(masked.Scripts[i].Protocol, masked.Scripts[i].DeviceProvider, masked.Scripts[i].ScriptConfig)
 	}
 	return &masked
 }
@@ -271,7 +273,7 @@ func maskTestRunManifestArchive(archive *TestRunManifestArchive) *TestRunManifes
 
 func maskTestRunManifestConfiguration(configuration TestRunManifestConfiguration) TestRunManifestConfiguration {
 	configuration.TrafficProfile = cloneTrafficProfile(configuration.TrafficProfile)
-	configuration.RuntimeSettings = maskRuntimeSettings(configuration.RuntimeSettings)
+	configuration.RuntimeSettings = maskRuntimeSettingsOn(configuration.RuntimeSettings, runDeviceProvider(configuration.Groups))
 	configuration.Groups = maskTestGroupsRuntimeSettings(configuration.Groups)
 	configuration.Inputs = maskRunInputsSnapshot(configuration.Inputs)
 	return configuration
@@ -552,7 +554,7 @@ func manifestConfigurationFromManagedTestWithInputs(test *ManagedTest, includeIn
 		GeneratorShards:       cloneGeneratorShardSummaries(test.GeneratorShards),
 		GoalConfig:            cloneGoalConfig(test.GoalConfig),
 		TrafficProfile:        cloneTrafficProfile(test.TrafficProfile),
-		RuntimeSettings:       maskRuntimeSettings(test.RuntimeSettings),
+		RuntimeSettings:       maskRuntimeSettingsOn(test.RuntimeSettings, runDeviceProvider(test.Groups)),
 		ELKCapture:            cloneELKCaptureConfig(test.ELKCapture),
 		DynatraceCapture:      cloneDynatraceCaptureConfig(test.DynatraceCapture),
 		RuntimeSettingsReview: cloneRuntimeSettingsReview(test.RuntimeSettingsReview),
@@ -582,7 +584,7 @@ func manifestConfigurationFromTestRecord(record *storage.TestRecord) TestRunMani
 		Assignment:       decodeStoredGeneratorAssignment(record.Assignment),
 		GoalConfig:       decodeStoredGoalConfig(record.GoalConfig),
 		TrafficProfile:   decodeStoredTrafficProfile(record.TrafficProfile),
-		RuntimeSettings:  maskRuntimeSettings(decodeStoredRuntimeSettings(record.RuntimeSettings)),
+		RuntimeSettings:  maskRuntimeSettingsOn(decodeStoredRuntimeSettings(record.RuntimeSettings), runDeviceProvider(groups)),
 		ELKCapture:       cloneELKCaptureConfig(decodeStoredELKCapture(record.ELKCapture)),
 		DynatraceCapture: cloneDynatraceCaptureConfig(decodeStoredDynatraceCapture(record.DynatraceCapture)),
 		Groups:           groups,
@@ -611,7 +613,7 @@ func manifestConfigurationFromProvenance(provenance RunArchiveProvenance, status
 		GeneratorShards:       cloneGeneratorShardSummaries(provenance.GeneratorShards),
 		GoalConfig:            cloneGoalConfig(provenance.GoalConfig),
 		TrafficProfile:        cloneTrafficProfile(provenance.TrafficProfile),
-		RuntimeSettings:       maskRuntimeSettings(provenance.RuntimeSettings),
+		RuntimeSettings:       maskRuntimeSettingsOn(provenance.RuntimeSettings, runDeviceProvider(provenance.Groups)),
 		ELKCapture:            cloneELKCaptureConfig(provenance.ELKCapture),
 		DynatraceCapture:      cloneDynatraceCaptureConfig(provenance.DynatraceCapture),
 		RuntimeSettingsReview: cloneRuntimeSettingsReview(provenance.RuntimeSettingsReview),
@@ -651,11 +653,12 @@ func manifestScriptsFromGroups(groups []TestGroup) []TestRunManifestScript {
 			StartOffset:           group.StartOffset,
 			Stages:                append([]storage.LoadStage(nil), group.Stages...),
 			Iterations:            cloneIntPtr(group.Iterations),
-			RuntimeSettings:       maskRuntimeSettings(group.RuntimeSettings),
+			RuntimeSettings:       maskRuntimeSettingsOn(group.RuntimeSettings, group.DeviceProvider),
 			Assignment:            cloneGeneratorAssignmentSettings(group.Assignment),
 			RunLogicGoals:         cloneRunLogicGoalSnapshot(group.RunLogicGoals),
 			Initialization:        group.Initialization,
 			ContinueOnError:       cloneContinueOnErrorResolution(group.ContinueOnError),
+			DeviceProvider:        group.DeviceProvider,
 			ScriptConfig:          scriptConfig,
 			ScriptVersion:         scriptVersion,
 			ScriptSavedAt:         scriptSavedAt,
@@ -935,6 +938,7 @@ func (tr *TestRunner) persistTestManifestArtifactWithPreparation(test *ManagedTe
 		return err
 	}
 	archiveManifest.SLAEvaluated = archiveManifest.SLAEvaluated || test.ciSLAEvaluated
+	archiveManifest.settleLatencyGoalNotTimed()
 	archiveManifest.SLABreached = archiveManifest.SLABreached || test.ciSLABreached
 	archiveManifest.SLADetails = compactNonEmptyStrings(append(archiveManifest.SLADetails, test.ciSLADetails...)...)
 	if err := validateImmutableArchiveArtifactIntegrity(record.ArchivePath, archiveManifest); err != nil {
@@ -952,6 +956,10 @@ func (tr *TestRunner) persistTestManifestArtifactWithPreparation(test *ManagedTe
 	}
 	if err := tr.persistRunMetricSLAs(metricSLACtx, record, archiveManifest); err != nil {
 		return err
+	}
+	if err := recordRunDeviceApps(metricSLACtx, record, archiveManifest); err != nil {
+		// The declared apps stay; a later refresh reads the sessions again.
+		slog.Warn("failed to record the devices' app builds", "test_id", test.ID, "error", err)
 	}
 	if err := tr.persistIntervalDistributionArchive(context.Background(), test.ID, record, archiveManifest); err != nil {
 		// The sidecar is additive evidence; a later adjunct refresh retries it.

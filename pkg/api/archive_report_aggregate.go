@@ -737,18 +737,7 @@ func mergeRunArchiveActionStats(stats RunArchiveActionStats, quantiles *archiveQ
 		protocol.MergeGRPCDiagnostic(&stats.GRPC, tx.ServerTelemetry.GRPC)
 		protocol.MergeWebSocketDiagnostic(&stats.WebSocket, tx.ServerTelemetry.WebSocket)
 	}
-	stats.Transactions++
-	stats.AvgResponseMs += tx.DurationMs
-	quantiles.Add(tx.DurationMs)
-	if !tx.Success {
-		stats.Errors++
-	}
-	if stats.Transactions == 1 || tx.DurationMs < stats.MinResponseMs {
-		stats.MinResponseMs = tx.DurationMs
-	}
-	if tx.DurationMs > stats.MaxResponseMs {
-		stats.MaxResponseMs = tx.DurationMs
-	}
+	stats.observe(tx, &stats.AvgResponseMs, quantiles)
 	return stats
 }
 
@@ -756,8 +745,9 @@ func finalizeRunArchiveActionStats(stats RunArchiveActionStats, quantiles *archi
 	stats.DiagnosticFindings = protocol.ProtocolDiagnosticFindings(stats.GRPC, stats.WebSocket)
 	if stats.Transactions > 0 {
 		stats.ErrorPct = float64(stats.Errors) / float64(stats.Transactions) * 100
-		stats.AvgResponseMs = stats.AvgResponseMs / float64(stats.Transactions)
-		if quantiles != nil {
+		if stats.timed() == 0 {
+			stats.PercentileQuality = archivePercentileQualityUnavailable
+		} else if stats.AvgResponseMs /= float64(stats.timed()); quantiles != nil {
 			stats.P50Ms = quantiles.Quantile(0.50)
 			stats.P90Ms = quantiles.Quantile(0.90)
 			stats.P95Ms = quantiles.Quantile(0.95)

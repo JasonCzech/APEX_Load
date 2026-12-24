@@ -148,7 +148,7 @@ func TestAppiumGroupAcceptsExplicitObserverRole(t *testing.T) {
 	}
 	if _, err := runner.PreflightLaunch(LaunchPreflightRequest{CreateTestRequest: CreateTestRequest{
 		Name: "Too many devices", Duration: "5m",
-		Groups: []CreateGroupEntry{{Name: "ipad", ScriptID: "ipad-script", VUsers: observerMaxVUsers + 1, Role: "observer"}},
+		Groups: []CreateGroupEntry{{Name: "ipad", ScriptID: "ipad-script", VUsers: observerVUserCap("appium") + 1, Role: "observer"}},
 	}}); err == nil || !strings.Contains(err.Error(), "capped at") {
 		t.Fatalf("an observer device group over the cap: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestPreflightWarnsAboutResizableAppiumLoadGroup(t *testing.T) {
 	test.TrafficProfile = &TrafficProfile{Mappings: []TrafficProfileMapping{{GroupName: "Watcher"}, {GroupName: "canary"}}}
 	warnings = appiumLoadGroupLaunchWarnings(test)
 	if len(warnings) != 2 || warnings[0].ResourceID != "watcher" || warnings[1].ResourceID != "canary" ||
-		warnings[0].Code != "observer_group_profile_mapped" || !strings.Contains(warnings[0].Message, "above 5 VUsers") {
+		warnings[0].Code != "observer_group_profile_mapped" || !strings.Contains(warnings[0].Message, "above 20 VUsers") {
 		t.Fatalf("a traffic profile that maps observers: %+v", warnings)
 	}
 	test.ScenarioMode = "goal_oriented"

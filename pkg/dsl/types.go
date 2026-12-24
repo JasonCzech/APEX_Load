@@ -573,8 +573,8 @@ type NetworkConfig struct {
 }
 
 // AppiumConfig connects a device observer script (protocol appium) to an
-// Appium server: one driving an iOS simulator on a Mac, or a device cloud's
-// hub driving a real device.
+// Appium server: one driving an iPad or iOS simulator on a Mac or an Android
+// device, or a device cloud's hub driving a real device.
 type AppiumConfig struct {
 	// ServerURL is the server's WebDriver URL, such as http://127.0.0.1:4723
 	// or a device cloud's hub; a cloud's credentials may ride in its user info
@@ -590,7 +590,177 @@ type AppiumConfig struct {
 	// ElementTimeoutMs is how long a step waits for its element unless it
 	// says otherwise; defaults to 15 seconds.
 	ElementTimeoutMs int `json:"element_timeout_ms,omitempty"`
+	// Provider is where the device lives (pkg/deviceprovider): generic, the
+	// default, opens the session as written; local marks a lab device or
+	// emulator next to the generator; browserstack and kobiton are device
+	// clouds. omitzero keeps the digest of a script
+	// that names none.
+	Provider AppiumProviderConfig `json:"provider,omitzero"`
+	// Devices gives each virtual user of a group its own device, in order:
+	// a group has as many virtual users as the list has entries. Empty, all
+	// of them open the session the capabilities and provider options name.
+	Devices []AppiumDevice `json:"devices,omitempty" jsonschema:"maxItems=20"`
+	// App is the build of the app under test.
+	App AppiumAppConfig `json:"app,omitzero"`
+	// Timing is how a step's time is measured: until the next screen is
+	// ready (settled), with the automation overhead left out.
+	Timing AppiumTimingConfig `json:"timing,omitzero"`
+	// Metrics samples the app's and device's CPU, memory, battery, network
+	// and frames between steps.
+	Metrics AppiumMetricsConfig `json:"metrics,omitzero"`
+	// Evidence is what a device session keeps besides its timings: the app
+	// relaunch after a crash, the screen recording, the pixel rule and the
+	// whole device log.
+	Evidence AppiumEvidenceConfig `json:"evidence,omitzero"`
 }
+
+// AppiumEvidenceConfig sets what follows an app crash and which pixels a
+// device session keeps. Crash and not-responding detection is always on.
+type AppiumEvidenceConfig struct {
+	// RelaunchAfterCrash starts the app again before the step after a
+	// crash or not-responding event; on by default.
+	RelaunchAfterCrash *bool `json:"relaunch_after_crash,omitempty"`
+	// Video records the device screen into the run archive, cut into
+	// segments between steps; off by default. A real iPad on the script's own
+	// Appium server needs iPadOS 18 and a root tunnel on its Mac for it.
+	Video *bool `json:"video,omitempty"`
+	// VideoSegmentSeconds is a segment's length (default 120, or 60 on an
+	// iPad of the script's own Appium server; 10 to 170:
+	// Android's recorder stops by itself at 180 s). 0 is the default, so
+	// the catalog's minimum stays 0; the published schema states the
+	// validator's bounds (0, or 10 to 170), set by pkg/dsl/schemagen.
+	VideoSegmentSeconds int `json:"video_segment_seconds,omitempty" jsonschema:"minimum=0,maximum=170"`
+	// KeepPixelsAfterSecret keeps screenshots and video after a step sends
+	// a secret-store value to the device; off by default (they stop being
+	// kept from that step). The opt-in is recorded with the run.
+	KeepPixelsAfterSecret *bool `json:"keep_pixels_after_sensitive_input,omitempty"`
+	// DeviceLog keeps each device session's whole log (Android logcat),
+	// scrubbed, in the run archive; off by default (a device log can hold
+	// personal data).
+	DeviceLog *bool `json:"device_log,omitempty"`
+}
+
+// IsZero reports an evidence block the script did not set.
+func (e AppiumEvidenceConfig) IsZero() bool {
+	return e.RelaunchAfterCrash == nil && e.Video == nil && e.VideoSegmentSeconds == 0 && e.KeepPixelsAfterSecret == nil && e.DeviceLog == nil
+}
+
+// AppiumMetricsConfig sets the device metrics sampler.
+type AppiumMetricsConfig struct {
+	// Enabled turns sampling on or off; unset, it is on for any provider
+	// but generic (a lab device the run owns) and off for generic.
+	Enabled *bool `json:"enabled,omitempty"`
+	// IntervalMs is how often a sample is due, in milliseconds; defaults to
+	// 5000, from 1000 to 600000 when set. Samples are taken only between
+	// steps.
+	IntervalMs int `json:"interval_ms,omitempty" jsonschema:"minimum=1000,maximum=600000"`
+}
+
+// IsZero reports a metrics block the script did not set.
+func (m AppiumMetricsConfig) IsZero() bool {
+	return m.Enabled == nil && m.IntervalMs == 0
+}
+
+// AppiumTimingConfig sets how device steps are timed. The schema enums and
+// bounds mirror the validator (a schemagen test checks); the validator and
+// the runtime trim and fold case, so the schema does too (x-apex-enum-fold).
+type AppiumTimingConfig struct {
+	// Settle is the default for steps that move to a new screen (taps and
+	// app launches): "auto" or empty (a tap waits for a stable screen, or
+	// for params.ready when it names one), "stable" (the same), or "none"
+	// (the whole step, finding the element included, as before settle
+	// timing). A step's
+	// params.settle overrides it.
+	Settle string `json:"settle,omitempty" jsonschema:"enum=,enum=auto,enum=stable,enum=none" jsonschema_extras:"x-apex-enum-fold=true"`
+	// StableMs is how far apart two identical screen reads must be for the
+	// screen to count as stable; defaults to 500.
+	StableMs int `json:"stable_ms,omitempty" jsonschema:"minimum=0,maximum=60000"`
+	// Probe is what a stable settle compares: "source" (the default, the
+	// page source) or "screenshot" (for apps whose page source does not
+	// reflect what is drawn).
+	Probe string `json:"probe,omitempty" jsonschema:"enum=,enum=source,enum=screenshot" jsonschema_extras:"x-apex-enum-fold=true"`
+	// HubCorrection subtracts the measured server round trip from a step's
+	// perceived time; on unless false.
+	HubCorrection *bool `json:"hub_correction,omitempty"`
+}
+
+// IsZero reports a timing block the script did not set.
+func (t AppiumTimingConfig) IsZero() bool {
+	return t.Settle == "" && t.StableMs == 0 && t.Probe == "" && t.HubCorrection == nil
+}
+
+// AppiumProviderConfig names a device provider and sets its options.
+type AppiumProviderConfig struct {
+	// Name is a deviceprovider registry name; empty means generic. Lookup
+	// trims and folds case, so the schema does too (x-apex-enum-fold); its
+	// values mirror deviceprovider.Names() (a schemagen test checks).
+	Name string `json:"name,omitempty" jsonschema:"enum=,enum=browserstack,enum=generic,enum=kobiton,enum=local" jsonschema_extras:"x-apex-enum-fold=true"`
+	// Options are the device cloud's session settings (device, os_version,
+	// name and more; each adapter lists its own and refuses any
+	// other). generic and local take none.
+	Options map[string]any `json:"options,omitempty"`
+}
+
+// IsZero reports a provider block the script did not set.
+func (p AppiumProviderConfig) IsZero() bool {
+	return p.Name == "" && len(p.Options) == 0
+}
+
+// AppiumDevice is one entry of config.appium.devices, with the fields of
+// deviceprovider.DeviceSelector (one converts to the other). Which fields a
+// provider takes, and what each becomes, is the provider's.
+type AppiumDevice struct {
+	Name            string `json:"name,omitempty" jsonschema:"maxLength=255"`
+	PlatformVersion string `json:"platform_version,omitempty" jsonschema:"maxLength=255"`
+	// UDID stays in the script: logs, errors and results show the device's
+	// tag (deviceprovider.DeviceTag) or its position in the list.
+	UDID string `json:"udid,omitempty" jsonschema:"maxLength=255"`
+	// Group is a Kobiton device group: ANY, ORGANIZATION or KOBITON.
+	Group string `json:"group,omitempty" jsonschema:"maxLength=255"`
+}
+
+// AppiumDevices is the script's device list; nil for a script without one
+// and for any script that is not a device observer's.
+func AppiumDevices(script *Script) []AppiumDevice {
+	if script == nil || !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") || len(script.Config.Appium.Devices) == 0 {
+		return nil
+	}
+	return script.Config.Appium.Devices
+}
+
+// AppiumAppConfig names the app build a device session opens and what the
+// run report calls it. An app the capabilities name wins over it.
+type AppiumAppConfig struct {
+	// Ref is a provider app reference (bs://…, kobiton-store:…), or for
+	// generic and local a path or URL the Appium server can read. It
+	// becomes appium:app.
+	Ref string `json:"ref,omitempty" jsonschema:"maxLength=1024"`
+	// File is an uploaded app file, sent to the device cloud before the run
+	// starts; not together with Ref.
+	File AppiumAppFile `json:"file,omitzero"`
+	// ID is the bundle id or package name: the default of app launches and
+	// of crash detection when neither a step nor a capability names one.
+	ID string `json:"id,omitempty" jsonschema:"maxLength=128"`
+	// Version and Build are reported when neither the provider nor the
+	// device says which build ran.
+	Version string `json:"version,omitempty" jsonschema:"maxLength=64"`
+	Build   string `json:"build,omitempty" jsonschema:"maxLength=64"`
+}
+
+// IsZero reports an app block the script did not set.
+func (a AppiumAppConfig) IsZero() bool { return a == AppiumAppConfig{} }
+
+// AppiumAppFile is an .apk or .ipa stored as a project file asset. SHA256
+// and SizeBytes are checked again as the file goes to the provider.
+type AppiumAppFile struct {
+	FileName   string `json:"file_name,omitempty" jsonschema:"maxLength=255"`
+	StorageRef string `json:"storage_ref,omitempty"`
+	SHA256     string `json:"sha256,omitempty"`
+	SizeBytes  int64  `json:"size_bytes,omitempty" jsonschema:"minimum=0"`
+}
+
+// IsZero reports a file the script did not set.
+func (f AppiumAppFile) IsZero() bool { return f == AppiumAppFile{} }
 
 type SAPGUIConfig struct {
 	ConnectionString string `json:"connection_string,omitempty"`

@@ -1,9 +1,11 @@
 /* eslint-disable react-refresh/only-export-components -- This module exposes the shared editor context and its field controls together. */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, request } from '../hooks/apiClient'
-import type { ScriptDefinition, ThinkTimeConfig } from '../types/scripts'
+import type { AppiumDevice, ScriptDefinition, ThinkTimeConfig } from '../types/scripts'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import type { EnterpriseArchiveFidelityReport, SecretBindingRequirement } from '../types/scriptImports'
+import DeviceListEditor from './DeviceListEditor'
+import { describeDeviceList } from './deviceListModel'
 import type { ImportFinding } from './importReviewIssues'
 import { IMPORT_RUNTIME_GROUP_ID_BY_LABEL, readSetting, resolveCanonicalRuntimeGroup, type CanonicalRuntimeGroup } from './importRuntimeSettingsModel'
 import { importRefusesRestoring } from './importSettingCredentialMaterial'
@@ -284,6 +286,7 @@ export function SettingValue({ category, path, parameter, value, label, type = '
  return <Shell className="import-setting-input" data-dsl-field={!parameter && path.startsWith('config.') ? path : undefined}>{Shell === 'label' && <span className="sr-only">{label}</span>}
   {clearOnly ? <span className="import-setting-value">{formatSettingValue(currentValue, path)}</span>
    : type === 'key_value_map' ? <KeyValueMapField label={label} path={path} value={stringMap(currentValue)} onChange={next => change(next ?? null)} keyPlaceholder="Name" valuePlaceholder="Value" addLabel="Add entry" />
+   : path === DEVICE_LIST ? <DeviceListSettingInput script={context?.script} changes={editor.changes} disabled={props.disabled} value={currentValue} onChange={change} />
    : type === 'object_list' || type === 'object' ? <JsonSettingInput {...props} kind={type} value={currentValue} onChange={change} />
    : type === 'boolean' ? <select {...props} value={currentValue == null ? '' : String(currentValue)} onChange={e => change(e.target.value === '' ? null : e.target.value === 'true')}><option value="">{importDefaultLabel(path)}</option><option value="true">Enabled</option><option value="false">Disabled</option></select>
    : type === 'select' ? <select {...props} value={String(currentValue ?? '')} onChange={e => change(importedOption !== null && e.target.value === importedOption ? undefined : (e.target.value || null))}><option value="">{importDefaultLabel(path)}</option>{preservedOption ? <option value={preservedOption}>{importedSelectOptionLabel(path, preservedOption)}</option> : null}{nonEmptyOptions?.map(option => <option key={option} value={option}>{runtimeSelectOptionLabel(path, option) ?? option.replace(/_/g, ' ')}</option>)}</select>
@@ -302,6 +305,20 @@ function clearOnlyHint(path: string): string {
  if (path.startsWith('config.kafka.')) return 'Raw Kafka client properties are not executable, and validation rejects any value. A stored value can only be removed. Use the typed Kafka settings instead.'
  if (path.startsWith('config.java_http.')) return 'Embedded Java over HTTP does not support this setting, and validation rejects any value. A stored value can only be removed.'
  return 'Validation rejects any value for this setting. A stored value can only be removed.'
+}
+
+const DEVICE_LIST = 'config.appium.devices'
+
+/** The Appium device list, whose rules read the provider and capabilities as this review has them. */
+function DeviceListSettingInput({ script, changes, disabled, value, onChange }: {
+ script?: ScriptDefinition; changes: Record<string, SettingChange>; disabled?: boolean; value: unknown; onChange: (next: unknown) => void
+}) {
+ const pending = (path: string) => changes[path] ? changes[path].value : script && readSetting(script, path)
+ const map = (path: string) => { const found = pending(path); return isPlainObject(found) ? found : undefined }
+ return <fieldset className="import-device-list" disabled={disabled}>
+  <DeviceListEditor devices={Array.isArray(value) ? value as AppiumDevice[] : []} provider={String(pending('config.appium.provider.name') ?? '')}
+   capabilities={map('config.appium.capabilities')} options={map('config.appium.provider.options')} rowClassName="import-device-row" onChange={next => onChange(next.length ? next : null)} />
+ </fieldset>
 }
 
 const stringMap = (value: unknown): Record<string, string> | undefined => isPlainObject(value)
@@ -478,6 +495,7 @@ export function formatSettingValueInUnit(value: unknown, unit: string | undefine
 export function formatSettingValue(value: unknown, path?: string): string {
  if (value == null || value === '') return path ? importDefaultLabel(path) : 'Default / not set'
  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
+ if (path === DEVICE_LIST && Array.isArray(value)) return describeDeviceList(value)
  if (Array.isArray(value)) {
   if (!value.some(item => item && typeof item === 'object')) return value.join(', ') || '(empty list)'
   // A list of objects: its size, and the names of the first entries.

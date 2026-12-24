@@ -179,6 +179,7 @@ func ValidationWarnings(script *dsl.Script) []string {
 		warnings = append(warnings, warning)
 	}
 	warnings = append(warnings, dsl.TransactionSLAUnmatchedNameWarnings(script)...)
+	warnings = append(warnings, dsl.AppiumIOSWarnings(script)...)
 
 	return warnings
 }

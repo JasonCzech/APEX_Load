@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -56,6 +58,7 @@ type RunArchiveAnalysisStats struct {
 	P95Ms         float64 `json:"p95_ms,omitempty"`
 	P99Ms         float64 `json:"p99_ms,omitempty"`
 	BytesReceived int64   `json:"bytes_received,omitempty"`
+	NotTimed      int64   `json:"not_timed,omitempty"` // in transactions, in none of the times
 }
 
 type RunArchiveTransactionDrilldown struct {
@@ -102,6 +105,30 @@ type archiveAnalysisStatsAccumulator struct {
 	MaxResponseMs float64
 	BytesReceived int64
 	Quantiles     *archiveQuantileAccumulator
+	NotTimed      int64 // in Transactions, not in the times
+}
+
+func (acc *archiveAnalysisStatsAccumulator) observe(tx TransactionEvent) {
+	acc.Transactions++
+	if !tx.Success {
+		acc.Errors++
+	}
+	acc.BytesReceived += tx.BytesReceived
+	if acc.Quantiles == nil {
+		acc.Quantiles = &archiveQuantileAccumulator{}
+	}
+	if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+		acc.NotTimed++
+		return
+	}
+	acc.TotalDuration += tx.DurationMs
+	if engine.TimedCount(acc.Transactions, acc.NotTimed) == 1 || tx.DurationMs < acc.MinResponseMs {
+		acc.MinResponseMs = tx.DurationMs
+	}
+	if tx.DurationMs > acc.MaxResponseMs {
+		acc.MaxResponseMs = tx.DurationMs
+	}
+	acc.Quantiles.Add(tx.DurationMs)
 }
 
 func buildRunArchiveAnalysis(current archiveAnalysisRun, baseline *archiveAnalysisRun, filter transactionEventFilter, page archivePage) RunArchiveAnalysisResponse {
@@ -291,22 +318,7 @@ func mergeArchiveAnalysisAccumulator(byKey map[string]map[string]*archiveAnalysi
 		acc = &archiveAnalysisStatsAccumulator{RunID: run.ID, RunName: run.Name}
 		byRun[run.ID] = acc
 	}
-	acc.Transactions++
-	if !tx.Success {
-		acc.Errors++
-	}
-	acc.TotalDuration += tx.DurationMs
-	if acc.Transactions == 1 || tx.DurationMs < acc.MinResponseMs {
-		acc.MinResponseMs = tx.DurationMs
-	}
-	if tx.DurationMs > acc.MaxResponseMs {
-		acc.MaxResponseMs = tx.DurationMs
-	}
-	acc.BytesReceived += tx.BytesReceived
-	if acc.Quantiles == nil {
-		acc.Quantiles = &archiveQuantileAccumulator{}
-	}
-	acc.Quantiles.Add(tx.DurationMs)
+	acc.observe(tx)
 }
 
 func finalizeArchiveAnalysisRuns(byRun map[string]*archiveAnalysisStatsAccumulator) []RunArchiveAnalysisStats {
@@ -332,10 +344,13 @@ func finalizeArchiveAnalysisStats(acc *archiveAnalysisStatsAccumulator) RunArchi
 		MinResponseMs: acc.MinResponseMs,
 		MaxResponseMs: acc.MaxResponseMs,
 		BytesReceived: acc.BytesReceived,
+		NotTimed:      acc.NotTimed,
 	}
 	if acc.Transactions > 0 {
 		stats.ErrorPct = float64(acc.Errors) / float64(acc.Transactions) * 100
-		stats.AvgResponseMs = acc.TotalDuration / float64(acc.Transactions)
+	}
+	if timed := engine.TimedCount(acc.Transactions, acc.NotTimed); timed > 0 {
+		stats.AvgResponseMs = acc.TotalDuration / float64(timed)
 	}
 	if acc.Quantiles != nil {
 		stats.P95Ms = acc.Quantiles.Quantile(0.95)
@@ -503,22 +518,7 @@ func mergeArchiveAnalysisRunAccumulator(values map[string]*archiveAnalysisStatsA
 		acc = &archiveAnalysisStatsAccumulator{RunID: run.ID, RunName: run.Name}
 		values[key] = acc
 	}
-	acc.Transactions++
-	if !tx.Success {
-		acc.Errors++
-	}
-	acc.TotalDuration += tx.DurationMs
-	if acc.Transactions == 1 || tx.DurationMs < acc.MinResponseMs {
-		acc.MinResponseMs = tx.DurationMs
-	}
-	if tx.DurationMs > acc.MaxResponseMs {
-		acc.MaxResponseMs = tx.DurationMs
-	}
-	acc.BytesReceived += tx.BytesReceived
-	if acc.Quantiles == nil {
-		acc.Quantiles = &archiveQuantileAccumulator{}
-	}
-	acc.Quantiles.Add(tx.DurationMs)
+	acc.observe(tx)
 }
 
 // compactArchiveAnalysisTransaction drops request/response snapshots and other

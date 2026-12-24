@@ -572,14 +572,18 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	if err != nil {
 		return nil, err
 	}
-	if err := validateTrafficProfile(req.TrafficProfile, groups, req.Duration, req.ScenarioMode, req.GoalConfig); err != nil {
-		return nil, err
-	}
 	effectiveShapeID := ""
 	if req.WorkloadShapeID != nil {
 		effectiveShapeID = strings.TrimSpace(*req.WorkloadShapeID)
 	} else if existing != nil {
 		effectiveShapeID = existing.WorkloadShapeID
+	}
+	markLoadShapeStages(groups, scenarioHasLoadShape(effectiveShapeID, req.GoalConfig))
+	if err := validateDeviceGroupProfile(req.TrafficProfile, effectiveShapeID, tr.deviceGroupEntryNamesLocked(groups, req.RuntimeSettings, nil)); err != nil {
+		return nil, err
+	}
+	if err := validateTrafficProfile(req.TrafficProfile, groups, req.Duration, req.ScenarioMode, req.GoalConfig); err != nil {
+		return nil, err
 	}
 	if err := validateTrafficProfileForWorkloadShape(effectiveShapeID, req.TrafficProfile, groups); err != nil {
 		return nil, err
@@ -660,6 +664,9 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 	if err := validateTrafficProfileCompiledGroups(req.TrafficProfile, testGroups); err != nil {
 		return nil, err
 	}
+	if err := validateDeviceGroups(req.TrafficProfile, req.GoalConfig, req.ScenarioMode, testGroups); err != nil {
+		return nil, err
+	}
 	if err := validateJointEvidenceCategories(jointEvidence, testGroups); err != nil {
 		return nil, err
 	}
@@ -732,6 +739,12 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 		if i < len(keptGroupRuntime) {
 			keptRuntime = keptGroupRuntime[i]
 		}
+		// A device group's count is its script's device list, which may
+		// change after this save: 0 says that none was given.
+		storedVUsers := group.VUsers
+		if isDeviceGroup(testGroups[i]) {
+			storedVUsers = 0
+		}
 		// compileManagedTestGroupsLocked validated and normalized the role
 		// (e.g. the "canary" alias), so persist the normalized value.
 		scripts = append(scripts, storage.ScenarioScript{
@@ -740,7 +753,7 @@ func (tr *TestRunner) storeScenarioLockedWithSources(id string, req CreateScenar
 			Name:                         group.Name,
 			ScriptID:                     tr.resolveRefKeyLocked(group.ScriptID),
 			Role:                         testGroups[i].Role,
-			VUsers:                       group.VUsers,
+			VUsers:                       storedVUsers,
 			RampUp:                       group.RampUp,
 			RampDown:                     group.RampDown,
 			StartOffset:                  group.StartOffset,

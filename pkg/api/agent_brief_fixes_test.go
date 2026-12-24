@@ -574,6 +574,7 @@ func TestAgentRegressionUnitsCoverEveryRegressionMetric(t *testing.T) {
 		"grpc_message_throughput": "per_s", "grpc_uncompressed_payload_bytes": "bytes", "grpc_client_call_rate": "per_s", "grpc_codec_overlap_ratio": "",
 		"websocket_message_throughput": "per_s", "websocket_reconnect_p95": "ms", "websocket_send_p95": "ms", "websocket_receive_p95": "ms",
 		"websocket_text_receive_p95": "ms", "websocket_binary_receive_p95": "ms", "ws_ping_pong_rtt_ms": "ms", "ws_receive_wait_ms": "ms", "ws_application_pending_writes": "count",
+		"device_ui_p90": "ms", "device_launch_p90": "ms",
 	}
 	for _, metric := range baselineRegressionMetrics {
 		unit, ok := want[metric]

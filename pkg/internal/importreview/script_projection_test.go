@@ -154,3 +154,14 @@ func TestMaskScriptSecretsGatesSecretGatedTextButNotTheCount(t *testing.T) {
 		t.Fatalf("binding requirements at %q, want %q", paths, want)
 	}
 }
+
+// The import and script responses keep the app's stored file as written, so
+// saving a masked view does not lose it.
+func TestMaskedScriptKeepsTheDeviceApp(t *testing.T) {
+	app := dsl.AppiumAppConfig{ID: "com.example.shop", Version: "4.2.0", Build: "120",
+		File: dsl.AppiumAppFile{FileName: "shop.apk", StorageRef: "file:///assets/project_a-1f/device-app/java-classpath/ab/shop.apk", SHA256: strings.Repeat("a1", 32), SizeBytes: 9}}
+	script := &dsl.Script{Name: "observer", Protocol: "appium", Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{App: app}}}
+	if got := MaskScriptSecretsWithMemo(script, nil).Config.Appium.App; got != app {
+		t.Fatalf("app = %+v, want %+v", got, app)
+	}
+}

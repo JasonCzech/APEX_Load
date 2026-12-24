@@ -129,7 +129,10 @@ func archiveEvidenceUsage() string {
 Writes archive-evidence.json and JSON stdout. Checks a terminal run, its archive
 manifest and the controller's integrity report, then rechecks the run/catalog.
 Exits nonzero for missing/unverified archives, changed identity, unknown/partial
-source coverage, or best-effort collection. Does not wait for run completion.
+source coverage, or best-effort collection. A verified_partial report passes
+only when every unchecked artifact is an object-store archive's device evidence
+file (screen recording or screenshot) not downloaded yet: status not_checked,
+counted in device_evidence_not_checked. Does not wait for run completion.
 A pass verifies the declared source snapshot, not zero measurement loss, SLA
 success, independent artifact hashing or production failover qualification.`
 }

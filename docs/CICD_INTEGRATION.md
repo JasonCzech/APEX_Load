@@ -113,13 +113,22 @@ matches no default is ignored without an error, so a mistyped id changes nothing
 - `id` is required: 1 to 64 characters of `a-z`, `0-9`, `_` or `-`.
 - `enabled` must be sent as `true`. `apexctl` refuses a file that omits it; a direct
   API request that omits it is accepted and the SLA is not applied.
-- `family` is `network_latency` or `monitor`, `statistic` is `avg`, `min` or `max`,
+- `family` is `network_latency`, `monitor` or `device`, `statistic` is `avg`, `min` or `max`,
   `comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`, and `severity` is `fail` or
   `warning`.
 - A `network_latency` SLA uses a route latency metric with its own unit (`ms`, or
   `percent` for `probe_success_pct`) and cannot carry `source_id` or `pack`.
+- A `device` SLA judges a device observer's series, one per device label: `app_crashes`
+  and `app_not_responding` (`count`, running totals), `mem_pss_mb` and
+  `mem_pss_growth_mb` (`MiB`), `cpu_pct`, `battery_drop_pct` and `janky_frames_pct`
+  (`percent`). It uses `avg` or `max` only, cannot carry `source_id` or `pack`, may
+  filter only on `device_label`, and needs no monitoring. `app_not_responding` is not
+  measured on iOS unless the script turned the freeze check on
+  (`appium:settings[accessibilityDeadline]`). Without the check, a `fail` SLA on it is not
+  evaluated for an iPad or iPhone, which ends the run `sla_incomplete`.
 - Optional fields are `name`, `source_id` (one attached monitor), `pack`,
-  `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95),
+  `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95, or 60 for a
+  `device` SLA),
   `start_offset_seconds` and `end_offset_seconds`. Both offsets count seconds from the
   start of load and bound the judged window, so the end offset must be greater than
   the start offset; it does not trim the tail of the run.
@@ -130,6 +139,52 @@ run monitoring is off for the project, or when its `source_id` is not in the req
 metric, a fail-severity SLA cannot be judged and the run ends `monitoring_incomplete`.
 
 The same object is `goals.metric_slas` on `POST /api/v1/ci/runs`.
+
+A crash gate for a run with a device observer group fails the run on any app crash on
+any device:
+
+```json
+{
+  "additional": [
+    {
+      "id": "no-app-crashes",
+      "family": "device",
+      "metric": "app_crashes",
+      "unit": "count",
+      "statistic": "max",
+      "comparator": "eq",
+      "threshold": 0,
+      "severity": "fail",
+      "enabled": true
+    }
+  ]
+}
+```
+
+A crash breaches it (`sla_breached`, exit 1). When the gate cannot judge a device (no
+device reported, a device session never opened or reported nothing, crash detection was
+off on a device, or an iPad's app was never seen in front),
+the run's SLA status carries `sla_incomplete: true` and `apexctl run --api` and
+`apexctl wait` exit 1; a CI run ends `monitoring_incomplete` (exit 3), as for any
+fail-severity SLA that could not be judged. A run without a device observer group leaves
+the gate not evaluated. A system default with the same rule instead ignores the devices
+it cannot judge (not applicable). A default on a sampled metric, such as memory, still
+makes the run incomplete when a device reported it for too little of the run.
+
+To compare two device runs, pin the earlier one as a baseline, then ask for the
+comparison on the later run, naming the baseline and the device acceptance metrics
+(`allow_other_scenarios` only when the two runs used different scenarios):
+
+```bash
+curl -sS -X POST "$APEX/api/v1/tests/$CURRENT/baseline-comparisons" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"baseline_ids":["'"$BASELINE"'"],"regression_metrics":["device_ui_p90","device_launch_p90"]}'
+```
+
+The response's `devices` rows hold each device's step times side by side and `verdict`
+the regression verdict; `GET .../baseline-comparisons/{comparison_id}?format=csv`
+exports them. App launch time is judged by a
+transaction SLA on the launch step (for example P90 at most 1,500 ms on `Launch app`).
 
 | Result | CI outcome | `apexctl ci run` exit |
 | --- | --- | --- |
@@ -209,6 +264,56 @@ the path grammar and rules.
   [follows `redact_run_evidence`](RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-follows-the-run-evidence-setting)
   like run evidence: script literals and token-shaped values print as written
   when it is off. Turn it on for scripts whose CI logs are shared widely.
+
+### Test a fresh app build
+
+A pipeline that builds a mobile app can run the device script on that build. Upload the
+app to the device cloud with the cloud's own API, then give the run the reference it
+answers:
+
+```
+apexctl run --api https://apexload.internal --script mobile-observer.json \
+  --runtime-overrides "{\"override_fields\":[\"appium.app.ref\",\"appium.app.version\",\"appium.app.build\"],\"appium\":{\"app\":{\"ref\":\"$APP_URL\",\"version\":\"$APP_VERSION\",\"build\":\"$BUILD_NUMBER\"}}}"
+```
+
+For BrowserStack, `APP_URL` is the `app_url` of the upload's answer (`bs://…`). An
+overridden reference replaces the script's app, a stored app file too, and drops the
+version and build the script declared, so pass the new ones. An app that the script's
+capabilities name still wins: name it in `config.appium.app` instead. The run and its
+report show the build, and a baseline comparison shows both runs' builds.
+
+### Test on several devices
+
+A script with a device list (`config.appium.devices`) runs one VUser per device; the user
+guide's [Several devices in one group](APPLICATION_USER_GUIDE.md#several-devices-in-one-group)
+section describes it. The VUser count must be left out or be the list's length; any other
+count is refused with both numbers.
+
+| Command | Without `--vusers` |
+| --- | --- |
+| `apexctl run`, `apexctl ci run --script-path` | One VUser per listed device. With `apexctl run --api`, a list in the runtime overrides counts too |
+| `apexctl ci run --script-id` | 10. `apexctl` does not see the script, so pass `--vusers` with the list's length |
+| The `apexload-run` action | The same as `apexctl ci run`: leave `vusers` empty with `script-path`; with `script-id`, set it to the list's length |
+
+The CI API (`POST /api/v1/ci/runs`) requires `execution.vusers`: send the list's length.
+The project's GitHub Actions policy limits this count as it does for any run.
+
+```yaml
+- uses: JasonCzech/Project_Stormrunner/.github/actions/apexload-run@v1
+  with:
+    controller-url: https://apexload.internal
+    project-id: project-a
+    script-id: mobile-observer
+    vusers: "3" # the script lists three devices; leave it out with script-path
+```
+
+The run fails before it starts when the device provider says that a listed device does
+not exist or is busy, or when the Appium server does not answer. When only some devices
+open, the run goes on with those, and each device that did not open counts as one error,
+so an error threshold can still fail the gate. A run in which no device opened ends
+`FAILED`. A local run (`apexctl run` without `--api`, or `--execution-mode=local`) is
+stricter: it opens the devices one after another, asks no provider first, and fails when
+one of them does not open.
 
 ## Patterns
 
