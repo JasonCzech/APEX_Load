@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +30,23 @@ type rcaE2E struct {
 	// slowFrom, when set, is the time from which the target answers in
 	// 60 ms instead of 4 ms.
 	slowFrom atomic.Int64
+	// failFrom, when set, is the time from which the target refuses every
+	// other request with a 503 in recurring bursts.
+	failFrom atomic.Int64
+	requests atomic.Int64
+}
+
+// The target's 503 bursts: how long each lasts and how far apart they start.
+const (
+	rcaE2EBurstLength = 12 * time.Second
+	rcaE2EBurstPeriod = 30 * time.Second
+)
+
+// refuses reports whether the target answers a request with a 503.
+func (h *rcaE2E) refuses() bool {
+	from := h.failFrom.Load()
+	since := time.Duration(time.Now().UnixNano() - from)
+	return from != 0 && since >= 0 && since%rcaE2EBurstPeriod < rcaE2EBurstLength && h.requests.Add(1)%2 == 0
 }
 
 func newRCAE2E(t *testing.T) *rcaE2E {
@@ -46,6 +65,10 @@ func newRCAE2E(t *testing.T) *rcaE2E {
 			delay = 60 * time.Millisecond
 		}
 		time.Sleep(delay)
+		if h.refuses() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(target.Close)
@@ -267,7 +290,67 @@ func TestRCAEndToEndFromARealRun(t *testing.T) {
 	}
 	if !qualified || !loadScoped || b.Inputs.Baseline == "" {
 		logAssessment(t, b)
-		t.Fatalf("against the baseline: qualified %t, load-scoped %t", qualified, loadScoped)
+		t.Fatalf("against the baseline: qualified %t, load-scoped %t; the baseline run's interval breaks (a busy host drops intervals, and a break ends a steady level): %v", qualified, loadScoped, h.intervalBreaks(baselineRun.ID))
+	}
+}
+
+// intervalBreaks lists where a run's archived intervals do not follow one
+// another, or their VUsers change.
+func (h *rcaE2E) intervalBreaks(testID string) []string {
+	h.t.Helper()
+	record, err := h.store.GetRunArchive(testID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	summaries, err := readAllArchiveSummaries(record)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var breaks []string
+	for i := 1; i < len(summaries); i++ {
+		step, window := summaries[i].Timestamp.Sub(summaries[i-1].Timestamp).Seconds(), summaries[i].SampleWindowSeconds
+		if math.Abs(step-window) > window*stableWindowContiguity || summaries[i].ActiveVUsers != summaries[i-1].ActiveVUsers {
+			breaks = append(breaks, fmt.Sprintf("interval %d: %.2f s after the last for a %.2f s window, %d VUsers", i, step, window, summaries[i].ActiveVUsers))
+		}
+	}
+	return breaks
+}
+
+// TestRCAEndToEndIntermittentErrors: a run whose target refuses half its
+// requests in two bursts. Each burst is an error-rate anomaly of its own
+// that starts with the burst and recovers after it. Nothing measured the
+// target, so no cause may be stated with high confidence. It takes about two
+// minutes.
+func TestRCAEndToEndIntermittentErrors(t *testing.T) {
+	h := newRCAE2E(t)
+	var firstBurst time.Time
+	run, _ := h.run(CreateTestRequest{Name: "RCA intermittent 503s", VUsers: 4, Duration: "115s"}, func() {
+		firstBurst = time.Now().Add(60 * time.Second)
+		h.failFrom.Store(firstBurst.UnixNano())
+	})
+	a := h.analyze(run.ID, map[string]any{}).Assessment
+	logAssessment(t, a)
+	if len(a.Detection.Levels) != 1 || a.Validity.Verdict != rca.ValidityValid {
+		t.Fatalf("levels %+v, validity %s; interval breaks (a busy host drops intervals, and a break ends a steady level): %v", a.Detection.Levels, a.Validity.Verdict, h.intervalBreaks(run.ID))
+	}
+	for burst := 0; burst < 2; burst++ {
+		start := firstBurst.Add(time.Duration(burst) * rcaE2EBurstPeriod)
+		found := false
+		for _, anomaly := range a.Anomalies {
+			if anomaly.Series != "action/orders/error_rate" || anomaly.Direction != rca.DirectionIncrease {
+				continue
+			}
+			gap, length := anomaly.Onset.Sub(start), anomaly.End.Sub(anomaly.Onset)
+			found = found || gap.Abs() <= 5*time.Second && anomaly.Recovered && anomaly.Effect > 25 && (length-rcaE2EBurstLength).Abs() <= 5*time.Second
+		}
+		if !found {
+			t.Fatalf("burst %d at %s has no error-rate anomaly of its own", burst+1, start)
+		}
+	}
+	for _, hypothesis := range a.Hypotheses {
+		if hypothesis.Confidence == rca.ConfidenceHigh {
+			t.Fatalf("a cause nothing measured is stated with high confidence: %+v", hypothesis)
+		}
 	}
 }
 
