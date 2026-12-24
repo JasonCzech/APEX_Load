@@ -1392,32 +1392,56 @@ func TestIOSVideoHardStopDuringTheDelete(t *testing.T) {
 	noDeviceText(t, "the log", logged())
 }
 
-// When the hard stop's wait is over before the delete is sent, nothing is saved
-// by leaving it: the end waits, and the next run finds a free iPad.
-func TestIOSVideoLateDeleteIsWaitedFor(t *testing.T) {
-	previous := hardStopDelete
-	hardStopDelete = time.Nanosecond
-	t.Cleanup(func() { hardStopDelete = previous })
-	fake := heldIPad()
-	hold := make(chan struct{})
-	fake.xcui.deleteHold = hold
-	device := startVideoIPad(t, fake, nil)
-	hard, stopHard := context.WithCancel(context.Background())
-	defer stopHard()
-	device.BindRunHardStop(hard)
-	stopHard()
-	<-device.evidence.ios.deleteOver.Done()
-	done := make(chan error, 1)
-	go func() { done <- device.Teardown(context.Background()) }()
-	select {
-	case <-done:
-		close(hold)
-		t.Fatal("the end left the delete")
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(hold)
-	if err := <-done; err != nil {
-		t.Fatal(err)
+// A delete that starts after the hard stop's wait for it is over is left at
+// once while a generator may still wait for the run. Later nothing is saved by
+// leaving it: the end waits, and the next run finds a free iPad.
+func TestIOSVideoLateDeleteAfterAHardStop(t *testing.T) {
+	for name, unwaited := range map[string]bool{"while a generator may wait": false, "when none waits any more": true} {
+		t.Run(name, func(t *testing.T) {
+			previousDelete, previousUnwaited := hardStopDelete, hardStopUnwaited
+			hardStopDelete, hardStopUnwaited = time.Nanosecond, time.Minute
+			if unwaited {
+				hardStopUnwaited = time.Nanosecond
+			}
+			t.Cleanup(func() { hardStopDelete, hardStopUnwaited = previousDelete, previousUnwaited })
+			fake := heldIPad()
+			hold := make(chan struct{})
+			release := sync.OnceFunc(func() { close(hold) })
+			defer release()
+			fake.xcui.deleteHold = hold
+			device := startVideoIPad(t, fake, nil)
+			hard, stopHard := context.WithCancel(context.Background())
+			defer stopHard()
+			device.BindRunHardStop(hard)
+			stopHard()
+			<-device.evidence.ios.deleteOver.Done()
+			if unwaited {
+				<-device.evidence.ios.unwaited.Done()
+			}
+			done := make(chan error, 1)
+			go func() { done <- device.Teardown(context.Background()) }()
+			if unwaited {
+				select {
+				case <-done:
+					t.Fatal("the end left the delete")
+				case <-time.After(200 * time.Millisecond):
+				}
+				release()
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the end waits for the delete")
+			}
+			waitFor(t, "the delete is sent", func() bool {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				return fake.deletes > 0
+			})
+		})
 	}
 }
 

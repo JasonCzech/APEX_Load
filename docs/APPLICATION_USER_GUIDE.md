@@ -1892,7 +1892,12 @@ video of each device session in the run archive.
   end of a run APEX stops the recording and fetches the last clip, which usually takes a few
   seconds. If the iPad does not answer, a run on the controller can take about 50
   seconds longer. The recording ends before the first teardown step, so clean-up steps
-  are never in the video of an iPad. A load generator stops a run hard when it has not
+  are never in the video of an iPad. If the iPad does not hand over its last clip, Appium
+  can stay busy with it for up to 2 minutes, and the teardown steps can then fail. Check
+  the state of the app before the next run. For runs on the controller,
+  `APEXLOAD_TEARDOWN_TIMEOUT=60s` in the controller's environment can help: it gives the
+  last clip and the teardown steps 60 seconds each instead of 30.
+  A load generator stops a run hard when it has not
   ended 5 seconds after its duration is over or after you pressed **Stop**. A hard stop
   leaves the recorder 3 seconds in all, counted from that moment, and then APEX closes
   the session. A last clip that does not arrive in time is lost, and the session says

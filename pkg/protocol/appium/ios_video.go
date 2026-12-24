@@ -51,17 +51,23 @@ const (
 	// generator waits longer for such a run
 	// (generatorrpc.RunSupervisionHardGrace).
 	HardStopDeleteLimit = 4500 * time.Millisecond
+	// HardStopUnwaitedLimit is when, counted from the hard stop, no generator
+	// waits for the run any more: a little after
+	// generatorrpc.RunSupervisionHardGrace. A delete that starts later is
+	// waited for.
+	HardStopUnwaitedLimit = 5500 * time.Millisecond
 )
 
 // recorderGrace is how long a recorder command goes on once the run stops,
 // and lastStopTimeout bounds the last try to stop a recording that may still
 // run. After a hard stop hardStopBudget bounds both (tests change them).
 var (
-	recorderGrace   = 10 * time.Second
-	lastStopTimeout = 5 * time.Second
-	hardStopBudget  = HardStopVideoLimit
-	handOffWait     = HardStopHandOffLimit
-	hardStopDelete  = HardStopDeleteLimit
+	recorderGrace    = 10 * time.Second
+	lastStopTimeout  = 5 * time.Second
+	hardStopBudget   = HardStopVideoLimit
+	handOffWait      = HardStopHandOffLimit
+	hardStopDelete   = HardStopDeleteLimit
+	hardStopUnwaited = HardStopUnwaitedLimit
 )
 
 // What a session record says when an iPad's screen is not recorded. Each
@@ -91,10 +97,11 @@ type iosVideo struct {
 	recordings int
 	cleanUp    string
 	// over ends hardStopBudget after the run's hard stop, deleteOver
-	// hardStopDelete after it, and unwatch stops waiting for that stop
-	// (watchHardStop); nil without one to watch.
-	over, deleteOver context.Context
-	unwatch          func() bool
+	// hardStopDelete after it and unwaited hardStopUnwaited after it, and
+	// unwatch stops waiting for that stop (watchHardStop); nil without one to
+	// watch.
+	over, deleteOver, unwaited context.Context
+	unwatch                    func() bool
 }
 
 // heldClip is a clip that is counted once it is known whether its recording
@@ -144,8 +151,8 @@ func (a *Appium) recorderContext(ctx context.Context) (context.Context, context.
 	}
 }
 
-// watchHardStop starts to count hardStopBudget and hardStopDelete when the run
-// is stopped hard.
+// watchHardStop starts to count hardStopBudget, hardStopDelete and
+// hardStopUnwaited when the run is stopped hard.
 func (a *Appium) watchHardStop() {
 	e := a.evidence
 	if e == nil || e.ios == nil || !e.video {
@@ -153,17 +160,19 @@ func (a *Appium) watchHardStop() {
 	}
 	v := e.ios
 	v.forgetHardStop()
-	v.over, v.deleteOver = nil, nil
+	v.over, v.deleteOver, v.unwaited = nil, nil, nil
 	if a.runHardStop == nil {
 		return
 	}
 	over, end := context.WithCancel(context.Background())
 	deleteOver, endDelete := context.WithCancel(context.Background())
-	budget, deleteLimit := hardStopBudget, hardStopDelete
-	v.over, v.deleteOver = over, deleteOver
+	unwaited, endWait := context.WithCancel(context.Background())
+	budget, deleteLimit, waitLimit := hardStopBudget, hardStopDelete, hardStopUnwaited
+	v.over, v.deleteOver, v.unwaited = over, deleteOver, unwaited
 	v.unwatch = context.AfterFunc(a.runHardStop, func() {
 		time.AfterFunc(budget, end)
 		time.AfterFunc(deleteLimit, endDelete)
+		time.AfterFunc(waitLimit, endWait)
 	})
 }
 
@@ -208,9 +217,11 @@ func (a *Appium) endIPadRecording() {
 	ctx, release := a.pullContext(ctx)
 	defer release()
 	a.FinishDeviceArtifacts(ctx)
-	a.busy.Lock()
-	a.lastStop(ctx)
-	a.busy.Unlock()
+	func() {
+		a.busy.Lock()
+		defer a.busy.Unlock()
+		a.lastStop(ctx)
+	}()
 	a.outbox.handOff()
 }
 
@@ -542,10 +553,11 @@ func (a *Appium) recordsOwnIPad() bool {
 // waited for until deleteOver only, also when the hard stop comes during the
 // delete, which then starts the hand-off: the delete also closes the app, and
 // the generator may end itself, with its other runs, while it waits. The delete
-// goes on within ctx's deadline, and left says so. With deleteOver already over
-// there is no such generator, and the delete is waited for.
+// goes on within ctx's deadline, and left says so. One that starts between
+// deleteOver and unwaited is left at once. From unwaited on no generator waits
+// any more, and the delete is waited for.
 func (a *Appium) deleteAtEnd(ctx context.Context, session string) (left bool, err error) {
-	if !a.recordsOwnIPad() || a.evidence.ios.deleteOver.Err() != nil {
+	if !a.recordsOwnIPad() || a.evidence.ios.unwaited.Err() != nil {
 		return false, a.driver.deleteSession(ctx, session)
 	}
 	over, hardStop := a.evidence.ios.deleteOver, a.runHardStop.Done()

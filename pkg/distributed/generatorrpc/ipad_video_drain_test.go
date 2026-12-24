@@ -144,6 +144,10 @@ func TestHardGraceIsLongerOnlyForAnIPadsVideo(t *testing.T) {
 	if appiumprotocol.HardStopDeleteLimit+500*time.Millisecond > service.runSupervisionIPadGrace {
 		t.Fatalf("an iPad's end takes %s after a hard stop, but the generator waits %s", appiumprotocol.HardStopDeleteLimit, service.runSupervisionIPadGrace)
 	}
+	// A delete is waited for again only when the generator waits no more.
+	if appiumprotocol.HardStopUnwaitedLimit <= service.runSupervisionIPadGrace {
+		t.Fatalf("a delete %s after a hard stop is waited for, but the generator still waits until %s", appiumprotocol.HardStopUnwaitedLimit, service.runSupervisionIPadGrace)
+	}
 	iPad, android := deviceVideoEngine(t, "iOS"), deviceVideoEngine(t, "Android")
 	for name, tc := range map[string]struct {
 		engines []*engine.MultiGroupEngine

@@ -1558,9 +1558,9 @@ func (a *Appium) FinishDeviceArtifacts(ctx context.Context) {
 	}()
 	a.stopEvidenceLoop(ctx)
 	a.busy.Lock()
+	defer a.busy.Unlock()
 	e := a.evidence
 	if e == nil {
-		a.busy.Unlock()
 		return
 	}
 	e.closing = true
@@ -1571,7 +1571,6 @@ func (a *Appium) FinishDeviceArtifacts(ctx context.Context) {
 	a.stopSegment(ctx, false, "")
 	// Handed off by the teardown, once the session was deleted.
 	a.outbox.put(a.takePending())
-	a.busy.Unlock()
 }
 
 // CollectDeviceVideos fetches a device cloud's own recordings of the
