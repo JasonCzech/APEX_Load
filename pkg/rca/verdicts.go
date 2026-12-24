@@ -43,7 +43,8 @@ type SignatureVerdict struct {
 	Contradicting []string `json:"contradicting,omitempty"`
 	Score         float64  `json:"score,omitempty"`
 	// HypothesisID names the hypothesis a supported verdict became, unless
-	// the hypothesis list was cut.
+	// the hypothesis list was cut, or nothing connects its evidence to this
+	// symptom, which a connected cause explains, but does to another.
 	HypothesisID string `json:"hypothesis_id,omitempty"`
 }
 

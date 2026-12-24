@@ -128,7 +128,8 @@ func (l *chainLinker) pieces(h Hypothesis) []evidencePiece {
 }
 
 // cluster takes each hypothesis into the best ranked one of its signature that
-// it, and all taken in before it, overlap in time and in most of their series.
+// it, and all taken in before it, overlap in time and in most of their series,
+// and that is connected to its symptoms if it is.
 // It returns those left, and where each of the others went.
 func (l *chainLinker) cluster(ranked []Hypothesis) ([]Hypothesis, map[string]string) {
 	type member struct {
@@ -142,7 +143,9 @@ func (l *chainLinker) cluster(ranked []Hypothesis) ([]Hypothesis, map[string]str
 	for _, h := range ranked {
 		this := member{h.decisive, l.pieces(h)}
 		home := slices.IndexFunc(bySignature[h.Signature], func(i int) bool {
-			return !slices.ContainsFunc(members[i], func(m member) bool {
+			// What nothing connects to its symptom is no finding of a cause that
+			// is connected to others.
+			return out[i].connected == h.connected && !slices.ContainsFunc(members[i], func(m member) bool {
 				return overlapShare(m.series, this.series) < ClusterOverlap || !overlapInTime(m.pieces, this.pieces)
 			})
 		})

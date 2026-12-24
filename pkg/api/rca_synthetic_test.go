@@ -245,6 +245,29 @@ func unexpectedHigh(run syntheticRun, a *rca.Assessment) []rca.Hypothesis {
 	return out
 }
 
+// checkOwnSymptoms wants every hypothesis of a labelled cause that is more than
+// a weak lead to explain only the transaction that calls its service, and the one-line summary to name that one
+// when the cause leads.
+func checkOwnSymptoms(a *rca.Assessment, want rcafixture.ExpectedSignature) error {
+	services := rcafixture.Services()
+	own := services[slices.IndexFunc(services, func(s rcafixture.Service) bool { return s.EntityID == want.TargetEntity })].Transaction
+	var problems []error
+	for _, h := range a.Hypotheses {
+		if !namesCause(a, h, want) || h.Confidence == rca.ConfidenceLow {
+			continue
+		}
+		for _, x := range a.Anomalies {
+			if slices.Contains(h.Symptoms, x.ID) && !strings.HasPrefix(x.Series, "transaction/"+own+"/") {
+				problems = append(problems, fmt.Errorf("%s on %s claims %s with %s confidence", want.Signature, want.TargetEntity, x.Series, h.Confidence))
+			}
+		}
+		if summary := reportRootCauseFromV2(a, nil).Summary; h.Rank == 1 && !strings.Contains(summary, "for "+own+" · ") {
+			problems = append(problems, fmt.Errorf("the summary names another symptom: %s", summary))
+		}
+	}
+	return errors.Join(problems...)
+}
+
 // syntheticShape is what the suite expects of one shape.
 type syntheticShape struct {
 	levels  int
@@ -311,17 +334,24 @@ func TestRCASyntheticShapes(t *testing.T) {
 			return errors.Join(problems...)
 		}},
 		// Both causes are found, each the root of a fault of its own that takes
-		// in the slow dependency in front of it.
+		// in the slow dependency in front of it and explains only the
+		// transaction that calls its service: the two have no path in common.
+		// A fall in throughput the pool does not explain may leave the other
+		// service's CPU as a lead of its own, with low confidence.
 		rcafixture.ShapeMultiFault: {levels: 1, finding: func(_ *testing.T, run syntheticRun, a *rca.Assessment) error {
 			problems := []error{checkTruth(run, a, 0)}
-			if len(a.Faults) != len(run.Truth.ExpectedSignatures) {
-				problems = append(problems, fmt.Errorf("%d faults: %+v", len(a.Faults), a.Faults))
+			faults := slices.DeleteFunc(slices.Clone(a.Faults), func(f rca.Fault) bool {
+				return slices.ContainsFunc(a.Hypotheses, func(h rca.Hypothesis) bool { return h.ID == f.Root && h.Confidence == rca.ConfidenceLow })
+			})
+			if len(faults) != len(run.Truth.ExpectedSignatures) {
+				problems = append(problems, fmt.Errorf("%d faults: %+v", len(faults), a.Faults))
 			}
 			for _, want := range run.Truth.ExpectedSignatures {
 				h := expectedHypothesis(a, want)
 				if h == nil || !slices.ContainsFunc(a.Faults, func(f rca.Fault) bool { return f.Root == h.ID }) {
 					problems = append(problems, fmt.Errorf("%s on %s is no fault's root", want.Signature, want.TargetEntity))
 				}
+				problems = append(problems, checkOwnSymptoms(a, want))
 			}
 			return errors.Join(problems...)
 		}},

@@ -207,6 +207,58 @@ func TestTwoUnrelatedFaults(t *testing.T) {
 	}
 }
 
+// One service's CPU and another's pool, each behind its own transaction. Both
+// changed before both transactions slowed, but neither explains the one it is
+// not connected to, however certain it is of the other.
+func TestAConnectedCauseDoesNotTakeInUnconnectedSymptoms(t *testing.T) {
+	causes := []chainCause{
+		{kind: signatures.KindCPU, entity: "SEARCH", from: 17 * minute, to: 30 * minute},
+		{kind: signatures.KindPool, entity: "ORDERS", from: 18 * minute, to: 30 * minute},
+	}
+	symptoms := map[string]time.Duration{"checkout": 20 * minute, "search": 21 * minute}
+	judge := func(causes []chainCause) ([]Hypothesis, []SymptomVerdicts) {
+		anomalies, series, graph := chainWorld(false, symptoms, causes)
+		hypotheses, verdicts, _, _ := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(360), DefaultParams, nil, nil, nil, runStates{})
+		return hypotheses, verdicts
+	}
+	hypotheses, verdicts := judge(causes)
+	cpu, pool := hypothesisFor(hypotheses, "resource_pressure"), hypothesisFor(hypotheses, "pool_exhaustion")
+	if len(hypotheses) != 2 || cpu.Confidence != ConfidenceHigh || !slices.Equal(cpu.Symptoms, []string{"search"}) || len(cpu.Chain) != 1 || len(cpu.Competing) != 0 ||
+		pool.Confidence != ConfidenceHigh || !slices.Equal(pool.Symptoms, []string{"checkout"}) || len(pool.Competing) != 0 {
+		t.Fatalf("%+v", hypotheses)
+	}
+	for _, symptom := range verdicts {
+		for _, v := range symptom.Signatures {
+			own := v.Signature == "resource_pressure" && symptom.Symptom == "search" || v.Signature == "pool_exhaustion" && symptom.Symptom == "checkout"
+			if v.Verdict == signatures.Supported && ((v.HypothesisID != "") != own || slices.Contains(v.Reasons, ReasonConnectedElsewhere) == own) {
+				t.Errorf("%s: %+v", symptom.Symptom, v)
+			}
+		}
+	}
+
+	// With nothing connected to explain checkout, the CPU stays a weak lead
+	// for it, apart from what it is certain of.
+	hypotheses, verdicts = judge(causes[:1])
+	if len(hypotheses) != 2 || hypotheses[0].Confidence != ConfidenceHigh || !slices.Equal(hypotheses[0].Symptoms, []string{"search"}) ||
+		hypotheses[1].Confidence != ConfidenceLow || !slices.Equal(hypotheses[1].Symptoms, []string{"checkout"}) || hypotheses[0].ID == hypotheses[1].ID {
+		t.Fatalf("%+v", hypotheses)
+	}
+	for _, symptom := range verdicts {
+		if i := slices.IndexFunc(symptom.Signatures, func(v SignatureVerdict) bool { return v.Signature == "resource_pressure" }); symptom.Signatures[i].HypothesisID != hypothesisExplaining(hypotheses, symptom.Symptom) {
+			t.Errorf("%s: %+v", symptom.Symptom, symptom.Signatures[i])
+		}
+	}
+}
+
+func hypothesisExplaining(hypotheses []Hypothesis, symptom string) string {
+	for _, h := range hypotheses {
+		if slices.Contains(h.Symptoms, symptom) {
+			return h.ID
+		}
+	}
+	return ""
+}
+
 func TestClusters(t *testing.T) {
 	changes := map[string]Anomaly{}
 	of := func(id, signature string, from time.Duration, series ...string) Hypothesis {

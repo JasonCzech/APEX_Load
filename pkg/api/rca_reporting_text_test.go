@@ -373,3 +373,26 @@ func TestCIValidityGateErrorNamesItsReasonsInWords(t *testing.T) {
 		t.Fatalf("reasons %v", response.Validity.Reasons)
 	}
 }
+
+// The confidence is what the evidence earns for one symptom, so the summary
+// names that one, not the first by ID.
+func TestRCASummaryNamesTheSymptomItsConfidenceIsFor(t *testing.T) {
+	a := &rca.Assessment{
+		Outcome:   rca.OutcomeSupported,
+		Anomalies: []rca.Anomaly{{ID: "a", Series: "transaction/checkout/p95_ms"}, {ID: "b", Series: "transaction/browse/p95_ms"}},
+		Hypotheses: []rca.Hypothesis{{
+			ID: "h", Rank: 1, Signature: "resource_pressure", Confidence: rca.ConfidenceHigh, Symptoms: []string{"a", "b"},
+		}},
+	}
+	if got := reportRootCauseFromV2(a, nil).Summary; got != "Resource pressure is the leading hypothesis for checkout · p95 latency (high confidence)." {
+		t.Errorf("without verdicts: %s", got)
+	}
+	for symptom, score := range map[string]float64{"a": 1.5, "b": 2.5} {
+		a.Verdicts = append(a.Verdicts, rca.SymptomVerdicts{Symptom: symptom, Signatures: []rca.SignatureVerdict{
+			{Signature: "resource_pressure", HypothesisID: "h", Score: score}, {Signature: "pool_exhaustion", HypothesisID: "other", Score: 9},
+		}})
+	}
+	if got := reportRootCauseFromV2(a, nil).Summary; got != "Resource pressure is the leading hypothesis for browse · p95 latency (high confidence)." {
+		t.Errorf("with verdicts: %s", got)
+	}
+}

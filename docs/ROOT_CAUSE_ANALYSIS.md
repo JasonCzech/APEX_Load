@@ -1618,7 +1618,8 @@ errors, or falling throughput, on a transaction or action series.
   adapter's version, so a change of adapter that moves scores needs a new fit too.
 - **Hypotheses** carry the symptoms they explain (one cause behind several
   symptoms, or seen both over time and against the baseline, is one
-  hypothesis: the same signature on the same evidence series), score, rank,
+  hypothesis: the same signature on the same evidence series, connected to each
+  of them), score, rank,
   chain of onsets, the supporting
   and contradicting evidence, the other supported signatures for the same
   symptoms, the falsification check, limitations naming competitors that
@@ -1647,6 +1648,12 @@ errors, or falling throughput, on a transaction or action series.
   says why the dependency slowed. The best 100 are kept.
 - **What is one cause.** A symptom's connected evidence identifies its cause, so
   two databases that wait behind different transactions are two hypotheses.
+  Evidence connected to one symptom and not to another says nothing certain of
+  the other, so the two never share a hypothesis or its confidence. Where a
+  connected cause of at least `medium` confidence (other than one that only
+  names a slow or failing dependency) explains the other symptom, the
+  unconnected evidence is no hypothesis for it: its verdict stays, without a
+  `hypothesis_id`. Otherwise it is a `low` hypothesis of its own.
   Hypotheses of one signature that overlap in time and share at least half of
   their series (of all that either has, `ClusterOverlap`) are one: the best
   ranked stays, takes in what the others explain, and lists them as `variants`.

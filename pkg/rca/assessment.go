@@ -358,6 +358,9 @@ type Hypothesis struct {
 	Variants []HypothesisVariant `json:"variants,omitempty"`
 	// decisive are the series that decide it: the connected ones, when any is.
 	decisive []string
+	// connected says the graph connects those to its symptoms, and apart that it
+	// connects them only to symptoms of another hypothesis.
+	connected, apart bool
 	// behind is the best ranked cause behind the dependency it only names.
 	behind string
 	// explained is the added time that is a share of, in ms.

@@ -559,6 +559,16 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	named := newEntities(graph)
 	all := signatures.All()
 	merged := map[string]*Hypothesis{}
+	// loose are those whose evidence nothing connects to their symptom: what
+	// they become depends on every other symptom's.
+	var loose []looseHypothesis
+	merge := func(h Hypothesis, r signatures.Result) string {
+		if support, connected := decidingSeries(r); len(support) > 0 && len(connected) == 0 {
+			loose = append(loose, looseHypothesis{h, r})
+			return ""
+		}
+		return mergeHypothesis(merged, h, r)
+	}
 	var limitations []Limitation
 	var verdicts []SymptomVerdicts
 	peak := map[string]float64{}
@@ -875,7 +885,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if attribution := states.attributions[symptom.ID]; attribution != nil {
 					h.explain(attribution, walk.located(r.Supporting, byID, reached, apart), slowedPhases(sig), graph.Resolve)
 				}
-				became[sig.Name] = mergeHypothesis(merged, h, r)
+				became[sig.Name] = merge(h, r)
 				if slices.Contains(corroborated.absorbed, sig.Name) && became[signatures.ProviderEvent.Name] == "" {
 					became[signatures.ProviderEvent.Name] = became[sig.Name]
 				}
@@ -910,7 +920,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		if r.Verdict == signatures.Supported {
 			h := states.load.capacityHypothesis(r, symptom, found, states.load.shiftedAt(symptom, bySeries[symptom.Series], levels, groups), walk, named)
 			h.capByValidity(validity, symptom)
-			became[r.Signature] = mergeHypothesis(merged, h, r)
+			became[r.Signature] = merge(h, r)
 		}
 		verdicts = append(verdicts, symptomVerdicts(symptom, all, results, became))
 		peak[symptom.ID] = math.Abs(symptom.PeakZ)
@@ -981,11 +991,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				h.Path = walk.path(nodes[best.ID])
 			}
 			h.capByValidity(validity, symptom.Anomaly)
-			became[sig.Name] = mergeHypothesis(merged, h, r)
+			became[sig.Name] = merge(h, r)
 		}
 		verdicts = append(verdicts, symptomVerdicts(symptom.Anomaly, all, results, became))
 		breached[symptom.ID] = s.Target.Status == TargetFail && !s.Target.Ambiguous
 	}
+	placeLoose(merged, loose, verdicts)
 	hypotheses := make([]Hypothesis, 0, len(merged))
 	explainsBreach := func(h Hypothesis) bool {
 		return slices.ContainsFunc(h.Symptoms, func(id string) bool { return breached[id] })
@@ -1364,12 +1375,91 @@ func confidenceOrder(c string) int {
 	return 2
 }
 
-// mergeHypothesis folds a symptom's hypothesis into the one with the same
-// signature and supporting series: one cause behind several symptoms, or
-// seen both over time and against the baseline, is one hypothesis, as
-// strong as its strongest instance.
-func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.Result) string {
-	var support, connected []string
+// ReasonConnectedElsewhere is why a supported verdict became no hypothesis.
+const ReasonConnectedElsewhere = "nothing connects this evidence to the symptom, which a connected cause explains; it is connected to another symptom"
+
+// looseHypothesis is a hypothesis for one symptom that nothing connects its
+// evidence to, with the verdict behind it.
+type looseHypothesis struct {
+	Hypothesis
+	result signatures.Result
+}
+
+// placeLoose merges the hypotheses nothing connects to their symptom, once every
+// other is known. One whose evidence is connected to another symptom never
+// joins that hypothesis, whose confidence is not for this symptom: it stays apart, or is
+// dropped when a connected cause already explains its symptom.
+func placeLoose(merged map[string]*Hypothesis, loose []looseHypothesis, verdicts []SymptomVerdicts) {
+	behind, explained := map[string]map[string]bool{}, map[string]bool{}
+	for _, h := range merged {
+		if !h.connected {
+			continue
+		}
+		if behind[h.Signature] == nil {
+			behind[h.Signature] = map[string]bool{}
+		}
+		for _, series := range h.decisive {
+			behind[h.Signature][series] = true
+		}
+		// One that only names the dependency leaves its cause open.
+		if h.Confidence != ConfidenceLow && aboutSystem(h.Signature) && !signatures.Downstream(h.Signature) {
+			for _, id := range h.Symptoms {
+				explained[id] = true
+			}
+		}
+	}
+	dropped := map[string]map[string]bool{}
+	for _, l := range loose {
+		support, _ := decidingSeries(l.result)
+		elsewhere := func(series string) bool { return behind[l.Signature][series] }
+		symptom, id := l.Symptoms[0], ""
+		if explained[symptom] && !slices.ContainsFunc(support, func(series string) bool { return !elsewhere(series) }) {
+			if dropped[l.Signature] == nil {
+				dropped[l.Signature] = map[string]bool{}
+			}
+			dropped[l.Signature][symptom] = true
+		} else {
+			l.apart = slices.ContainsFunc(support, elsewhere)
+			id = mergeHypothesis(merged, l.Hypothesis, l.result)
+		}
+		for i := range verdicts {
+			if verdicts[i].Symptom != symptom {
+				continue
+			}
+			for j := range verdicts[i].Signatures {
+				v := &verdicts[i].Signatures[j]
+				if v.Signature != l.Signature {
+					continue
+				}
+				if v.HypothesisID = id; id == "" {
+					v.Reasons = append(v.Reasons, ReasonConnectedElsewhere)
+				}
+			}
+		}
+	}
+	// A dropped one competes with none, unless it is supported for another
+	// symptom they share.
+	for _, h := range merged {
+		h.Competing = slices.DeleteFunc(h.Competing, func(name string) bool {
+			return slices.ContainsFunc(h.Symptoms, func(id string) bool { return dropped[name][id] }) && !anySharing(merged, name, h.Symptoms)
+		})
+	}
+}
+
+// anySharing reports whether a hypothesis of the signature explains one of the
+// symptoms.
+func anySharing(merged map[string]*Hypothesis, signature string, symptoms []string) bool {
+	for _, h := range merged {
+		if h.Signature == signature && shareAny(h.Symptoms, symptoms) {
+			return true
+		}
+	}
+	return false
+}
+
+// decidingSeries are the series a verdict rests on, and those of them connected
+// to its symptom: of its changes, or of its levels without any.
+func decidingSeries(r signatures.Result) (support, connected []string) {
 	add := func(series string, isConnected bool) {
 		support = append(support, series)
 		if isConnected {
@@ -1384,9 +1474,20 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 			add(state.Series, state.Connected)
 		}
 	}
-	support, connected = uniqueSorted(support), uniqueSorted(connected)
+	return uniqueSorted(support), uniqueSorted(connected)
+}
+
+// mergeHypothesis folds a symptom's hypothesis into the one with the same
+// signature and supporting series: one cause behind several symptoms, or
+// seen both over time and against the baseline, is one hypothesis, as
+// strong as its strongest instance.
+func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.Result) string {
+	support, connected := decidingSeries(r)
 	identity := []string{h.Signature, strings.Join(support, ",")}
-	h.decisive = support
+	h.decisive, h.connected = support, len(connected) > 0
+	if h.apart {
+		identity = append(identity, "unconnected")
+	}
 	if len(connected) > 0 && len(connected) < len(support) {
 		// The same series, connected to other symptoms otherwise, are another
 		// cause: each of two databases is behind what calls it.
