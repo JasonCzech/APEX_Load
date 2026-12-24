@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -73,6 +74,15 @@ func TestRCADeviceEvidence(t *testing.T) {
 	on := func(label string) func(*TransactionEvent) {
 		return func(tx *TransactionEvent) { tx.ClientMetrics.Device.DeviceLabel = label }
 	}
+	// named is the session's record, which a row may carry though it failed.
+	named := func(label string) func(*TransactionEvent) {
+		return func(tx *TransactionEvent) {
+			tx.ProtocolEvidence[deviceprovider.EvidenceKey] = map[string]any{"provider": "generic", "model": label}
+		}
+	}
+	notRenewed := func(tx *TransactionEvent) {
+		tx.ActionName, tx.ErrorMessage = "session renewal", protocol.SessionLostPrefix+" could not reopen the appium session (attempt 1): no device"
+	}
 	stopped := func(tx *TransactionEvent) { tx.Interrupted = true }
 	// both drives phones A and B side by side in the first iteration.
 	both := func(rows ...*TransactionEvent) []*TransactionEvent {
@@ -97,20 +107,35 @@ func TestRCADeviceEvidence(t *testing.T) {
 		"one branch's device of two":        {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 1, in(1), on("B")), step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 30, in(1), on("B"))}, 2, 0, "app VUser 1 10-31"},
 		"and the next iteration":            {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 1, in(1), on("B")), step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 30, in(2), on("A"))}, 2, 0, "app VUser 1 10-30 back"},
 		// Which device a failed row is of is not known: one more is lost only where
-		// the rows cannot be of one, or an iteration failed with no answer at all.
+		// two rows of an iteration cannot be of one session, and both were gone at once.
 		"both sessions ended":                {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1))), 2, 0, "app VUser 1 10-13,app VUser 1 12-13"},
-		"one after the other had answered":   {both(step(1, 10, ended, in(1)), step(1, 12, in(1), on("B")), step(1, 20, ended, in(1))), 2, 0, "app VUser 1 10-21,app VUser 1 20-21"},
+		"one after the other had answered":   {both(step(1, 10, ended, in(1)), step(1, 12, in(1), on("B")), step(1, 20, ended, in(1))), 2, 0, "app VUser 1 10-21"},
 		"both silent at once":                {both(step(1, 10, silent, in(1)), step(1, 10, silent, in(1))), 2, 0, "app VUser 1 10-11,app VUser 1 10-11"},
 		"silent in turn, maybe one":          {both(step(1, 10, silent, in(1)), step(1, 12, silent, in(1))), 2, 0, "app VUser 1 10-13"},
 		"one session, and its later step":    {both(step(1, 10, ended, in(1)), step(1, 12, endedEarlier, in(1))), 2, 0, "app VUser 1 10-13"},
-		"an iteration with no answer":        {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 30, silent, in(3))), 2, 0, "app VUser 1 10-31,app VUser 1 20-31"},
-		"one whose branches never opened":    {both(step(1, 10, silent, in(1)), step(1, 20, blocked, in(2))), 2, 0, "app VUser 1 10-21,app VUser 1 20-21"},
+		"an iteration with no answer":        {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 30, silent, in(3))), 2, 0, "app VUser 1 10-31"},
+		"one whose branches never opened":    {both(step(1, 10, silent, in(1)), step(1, 20, blocked, in(2))), 2, 0, "app VUser 1 10-21"},
 		"one the run's stop cut short":       {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 20, silent, stopped, in(2))), 2, 0, "app VUser 1 10-21"},
 		"one with an answer":                 {both(step(1, 10, silent, in(1)), step(1, 20, silent, in(2)), step(1, 22, in(2), on("B"))), 2, 0, "app VUser 1 10-23"},
 		"both back, in turn":                 {both(step(1, 10, silent, in(1)), step(1, 10, silent, in(1)), step(1, 20, in(1), on("B")), step(1, 30, in(1), on("A"))), 2, 0, "app VUser 1 10-20 back,app VUser 1 10-30 back"},
 		"one phone twice, in a loop":         {both(step(1, 10, ended, in(1)), step(1, 11, in(1), on("B")), step(1, 20, ended, in(1)), step(1, 21, in(1), on("B"))), 2, 0, "app VUser 1 10-22"},
 		"a renewal on another phone":         {[]*TransactionEvent{step(1, 0, in(1), on("A")), step(1, 10, ended, in(1)), step(1, 20, in(2), on("B"))}, 1, 0, "A 10-20 back"},
-		"a step cut short by the run's stop": {[]*TransactionEvent{step(1, 0), step(1, 10, silent, stopped)}, 1, 0, ""},
+		"both ended, and later both answer":  {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), step(1, 20, in(2), on("B")), step(1, 21, in(2), on("A"))), 2, 0, "app VUser 1 10-20 back,app VUser 1 12-20 back"},
+		"both ended, unless a step was cut":  {both(step(1, 10, ended, in(1)), step(1, 12, ended, in(1)), step(1, 13, stopped, in(1))), 2, 0, "app VUser 1 10-13"},
+		"a cut step before the second ended": {both(step(1, 10, ended, in(1)), step(1, 11, stopped, in(1)), step(1, 12, ended, in(1))), 2, 0, "app VUser 1 10-13"},
+		"two steps in turn, in whole ms":     {both(step(1, 10, silent, in(1), func(tx *TransactionEvent) { tx.DurationMs = 1000.8 }), step(1, 11, silent, in(1)), step(1, 13, in(1), on("B"))), 2, 0, "app VUser 1 10-14"},
+		"two names in one iteration":         {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1))), 2, 0, "A 10-13,B 12-13"},
+		"two names, one back":                {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1)), step(1, 14, in(1), on("A"))), 2, 0, "A 10-14 back,B 12-15"},
+		"two names, then both at once":       {both(step(1, 10, silent, named("A"), in(1)), step(1, 12, silent, named("B"), in(1)), step(1, 14, silent, named("A"), in(1)), step(1, 14, silent, named("B"), in(1)), step(1, 16, in(1), on("A"))), 2, 0, "A 10-16 back,B 12-17"},
+		// A phone cloud gives a renewed session another phone, with another name.
+		"one session, two phones in turn": {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2)), step(1, 21, in(2), on("B"))), 2, 0, "A 10-22"},
+		"and none answers":                {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2))), 2, 0, "A 10-21"},
+		"and a third, in one iteration":   {both(step(1, 10, ended, named("A"), in(1)), step(1, 20, ended, named("C"), in(2)), step(1, 22, silent, named("C"), in(2))), 2, 0, "A 10-23"},
+		// Rows that say nothing of the branches' devices.
+		"teardown after the VUser's own ended": {both(step(1, 5, in(1), on("M")), step(1, 10, in(1), on("A")), step(1, 10, in(1), on("B")), step(1, 20, ended, in(1)), step(1, 22, endedEarlier, in(0))), 3, 0, "app VUser 1 20-23"},
+		"the data ran out":                     {both(step(1, 10, silent, in(1)), step(1, 11, in(1), on("B")), step(1, 20, blocked, in(2))), 2, 0, "app VUser 1 10-21"},
+		"a session not renewed":                {both(step(1, 5, in(1), on("M")), step(1, 10, ended, in(1)), step(1, 20, ended, blocked, notRenewed, in(2))), 3, 0, "app VUser 1 10-21"},
+		"a step cut short by the run's stop":   {[]*TransactionEvent{step(1, 0), step(1, 10, silent, stopped)}, 1, 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newDeviceValidityCollector(manifest, deviceTestSummaries(3, func(i int, d *protocol.DeviceSummary) {

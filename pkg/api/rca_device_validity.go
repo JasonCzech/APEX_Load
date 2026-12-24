@@ -97,10 +97,11 @@ type deviceTrail struct {
 	iteration         int64
 	devices, answered map[string]bool
 	together          int
-	// failed is when the iteration's first row failed, reached that a device
-	// answered in it, and cut that the run's stop ended one of its rows.
-	failed       time.Time
-	reached, cut bool
+	// later are the losses that show another device lost only if no device answers
+	// until the iteration is over, and unsure says that one did since the first loss,
+	// or that the run's stop cut a step short.
+	later  []deviceLoss
+	unsure bool
 }
 
 // deviceLoss is a device a VUser is without, and the last row that showed it.
@@ -108,36 +109,70 @@ type deviceLoss struct {
 	fault     rca.DeviceFault
 	iteration int64
 	from, to  time.Time
-	// ended says that the row ended the device's session, which happens once in
-	// an iteration.
-	ended bool
+	// device is what the rows of that iteration named, and ended says that one
+	// of them ended the device's session.
+	device string
+	ended  bool
 }
 
-// another reports whether a row cannot be of the device lost: it names a different
-// one, it ended a second session in one iteration, or it ran at the same time.
-func (l deviceLoss) another(row deviceLoss) bool {
-	return l.fault.Device != "" && row.fault.Device != "" && l.fault.Device != row.fault.Device ||
-		l.ended && row.ended && l.iteration == row.iteration ||
-		row.from.Before(l.to) && l.from.Before(row.to)
+// overlaps reports whether two rows ran at the same time, as only the steps of
+// two sessions do. A generator sends when a row started in whole milliseconds, so
+// steps that follow each other may seem to overlap by less than one.
+func (l deviceLoss) overlaps(row deviceLoss) bool {
+	return l.to.Sub(row.from) > time.Millisecond && row.to.Sub(l.from) > time.Millisecond
+}
+
+// differs reports whether two rows of one iteration are of two sessions, by their
+// devices' names or because each ended one. Between iterations sessions are renewed,
+// maybe on another device.
+func (l deviceLoss) differs(row deviceLoss) bool {
+	return l.iteration == row.iteration && (l.device != "" && row.device != "" && l.device != row.device || l.ended && row.ended)
+}
+
+// with is the loss when a row shows it again.
+func (l deviceLoss) with(row deviceLoss) deviceLoss {
+	if l.iteration != row.iteration {
+		l.device, l.ended = "", false
+	}
+	l.iteration, l.from, l.to = row.iteration, row.from, row.to
+	l.device, l.ended = cmp.Or(l.device, row.device), l.ended || row.ended
+	l.fault.Device = cmp.Or(l.fault.Device, row.fault.Device)
+	return l
 }
 
 // lose notes a row that failed for want of its device. Rows do not say which of a
-// VUser's devices they are of, so one counts another device as lost only when it
-// cannot be of those that are.
+// VUser's sessions they are of, and a parallel block that runs again in an iteration
+// opens new ones. So one rule counts another device as lost: two rows of one
+// iteration are of two sessions, and both were gone at once. Rows that overlap show
+// that by themselves. Rows that only differ show it if no device answered from the
+// first of them to the iteration's end, for a healthy one would have. All else is
+// taken to be one lost device.
 func (t *deviceTrail) lose(row deviceLoss) {
-	of := slices.IndexFunc(t.open, func(l deviceLoss) bool { return !l.another(row) })
-	if of < 0 && len(t.open) < max(t.together, 1) {
+	overlaps := func(l deviceLoss) bool { return l.overlaps(row) }
+	same := func(l deviceLoss) bool { return !l.overlaps(row) && !l.differs(row) }
+	room, together := len(t.open)+len(t.later) < max(t.together, 1), slices.ContainsFunc(t.open, overlaps)
+	of := slices.IndexFunc(t.open, same)
+	if i := slices.IndexFunc(t.later, same); of < 0 && i >= 0 {
+		t.later[i] = t.later[i].with(row)
+		if together {
+			t.begin(t.later[i])
+			t.later = slices.Delete(t.later, i, i+1)
+		}
+		return
+	}
+	switch {
+	case of >= 0:
+	case len(t.open) == 0 || room && together:
 		clear(t.answered)
 		t.begin(row)
 		return
+	case room && !t.unsure:
+		t.later = append(t.later, row)
+		return
+	default:
+		of = max(slices.IndexFunc(t.open, func(l deviceLoss) bool { return !l.overlaps(row) }), 0)
 	}
-	if of < 0 {
-		of = len(t.open) - 1
-	}
-	l := &t.open[of]
-	l.ended = row.ended || l.ended && l.iteration == row.iteration
-	l.iteration, l.from, l.to = row.iteration, row.from, row.to
-	l.fault.Device = cmp.Or(l.fault.Device, row.fault.Device)
+	t.open[of] = t.open[of].with(row)
 }
 
 // begin opens a loss in the first place none of the open ones has.
@@ -152,28 +187,28 @@ func (t *deviceTrail) begin(l deviceLoss) {
 // for sessions are renewed between them; within one, no more devices are gone than
 // have not answered.
 func (t *deviceTrail) answer(label string, at time.Time) {
-	t.reached = true
 	if label != "" {
 		t.answered[label] = true
 	}
 	for i := len(t.open) - 1; i >= 0; i-- {
-		if l := t.open[i]; t.together <= 1 || l.iteration != t.iteration || label != "" && l.fault.Device == label {
+		if l := t.open[i]; t.together <= 1 || l.iteration != t.iteration || label != "" && l.device == label {
 			t.end(i, at)
 		}
 	}
 	for len(t.open) > max(t.together-len(t.answered), 0) {
 		i := len(t.open) - 1
-		for i > 0 && t.open[i].fault.Device != "" && !t.answered[t.open[i].fault.Device] {
+		for i > 0 && t.open[i].device != "" && !t.answered[t.open[i].device] {
 			i--
-		}
-		if t.open[i].ended && len(t.open) > 1 {
-			// A session that ended does not answer again in its iteration, so that
-			// loss was of a device already counted.
-			t.open = slices.Delete(t.open, i, i+1)
-			continue
 		}
 		t.end(i, at)
 	}
+	if len(t.open) == 0 {
+		// The one that answered may leave another of a different name lost.
+		if i := slices.IndexFunc(t.later, func(l deviceLoss) bool { return l.device != "" && label != "" && l.device != label }); i >= 0 {
+			t.begin(t.later[i])
+		}
+	}
+	t.later, t.unsure = nil, t.unsure || len(t.open) > 0
 }
 
 // end closes a loss when its device answered.
@@ -188,17 +223,13 @@ func (t *deviceTrail) end(i int, at time.Time) {
 	t.faults = append(t.faults, fault)
 }
 
-// next closes the iteration the trail is in. One that failed without an answer
-// from any device, while one was lost, shows that the VUser had none of them.
+// next closes the iteration the trail is in, in which no device answered after
+// the losses that are still in later.
 func (t *deviceTrail) next(iteration int64) {
-	if len(t.open) > 0 && !t.failed.IsZero() && !t.reached && !t.cut {
-		first := t.open[0]
-		for len(t.open) < t.together {
-			t.begin(deviceLoss{iteration: t.iteration, from: t.failed, to: t.failed,
-				fault: rca.DeviceFault{Session: first.fault.Session, Lifetime: first.fault.Lifetime, Host: first.fault.Host, Start: t.failed}})
-		}
+	for _, l := range t.later {
+		t.begin(l)
 	}
-	t.iteration, t.failed, t.reached, t.cut = iteration, time.Time{}, false, false
+	t.iteration, t.later, t.unsure = iteration, nil, false
 	clear(t.devices)
 	clear(t.answered)
 }
@@ -257,7 +288,7 @@ func (c *deviceValidityCollector) add(tx *TransactionEvent) {
 	}
 	if tx.Interrupted {
 		// The run stopped it, not the device.
-		trail.cut = true
+		trail.later, trail.unsure = nil, true
 		return
 	}
 	at := tx.Timestamp
@@ -276,9 +307,6 @@ func (c *deviceValidityCollector) add(tx *TransactionEvent) {
 		label = protocol.DeviceSummaryLabel(record.DeviceLabel)
 	}
 	lost := deviceRowLost(tx)
-	if !tx.Success && (trail.failed.IsZero() || at.Before(trail.failed)) {
-		trail.failed = at
-	}
 	if label != "" && !lost {
 		trail.devices[label] = true
 		trail.together = max(trail.together, len(trail.devices))
@@ -290,7 +318,7 @@ func (c *deviceValidityCollector) add(tx *TransactionEvent) {
 			// The row may not say which of them it was.
 			of = label
 		}
-		trail.lose(deviceLoss{iteration: tx.Iteration, from: at, to: end,
+		trail.lose(deviceLoss{iteration: tx.Iteration, from: at, to: end, device: label,
 			ended: strings.Contains(tx.ErrorMessage, protocol.SessionLostPrefix) && !strings.Contains(tx.ErrorMessage, protocol.SessionEndedEarlier),
 			fault: rca.DeviceFault{Session: session, Lifetime: tx.VUserLifetime, Device: of, Host: trail.host, Start: at}})
 	case step || device != nil:
