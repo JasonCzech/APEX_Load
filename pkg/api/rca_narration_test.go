@@ -222,3 +222,39 @@ func TestNarrationMayCiteARunChange(t *testing.T) {
 		t.Fatalf("%+v", check)
 	}
 }
+
+// A request that names no version is judged by version 1 for one release, and told
+// what version 2 would reject.
+func TestRCANarrationCheckVersions(t *testing.T) {
+	a := narrationCorpusBundle(rca.ConfidenceMedium).Assessment
+	server, _, path := rcaHandoffServer(t, &a, false, false)
+	path = strings.TrimSuffix(path, "/handoff")
+	grounded := narrationTrue[0] + " " + cited("Checkout p95 latency rose by 300 ms, consistent with resource pressure on cart-api (medium confidence)", narrationSlowed, narrationLead)
+	loose := "Login error rate rose by 300 ms."
+	for _, tc := range []struct {
+		body            map[string]any
+		check, critique int
+		ok, advised     bool
+		version         int
+	}{
+		{map[string]any{"narrative": loose}, 200, 201, true, true, narrationCheckV1},
+		{map[string]any{"narrative": loose, "check_version": 2}, 200, 422, false, false, narrationCheckV2},
+		{map[string]any{"narrative": grounded, "check_version": 2}, 200, 201, true, false, narrationCheckV2},
+		{map[string]any{"narrative": grounded, "check_version": 1}, 400, 400, false, false, 0},
+		{map[string]any{"narrative": grounded, "check_version": 3}, 400, 400, false, false, 0},
+	} {
+		body, _ := json.Marshal(tc.body)
+		reply := timeslotRequest(t, server, http.MethodPost, path+"/narration-check", tc.body)
+		var check RCANarrationCheck
+		_ = json.Unmarshal(reply.Body.Bytes(), &check)
+		if reply.Code != tc.check || check.OK != tc.ok || len(check.Advisories) > 0 != tc.advised || check.CheckVersion != tc.version {
+			t.Errorf("%s: %d %s", body, reply.Code, reply.Body.String())
+		}
+		stored := timeslotRequest(t, server, http.MethodPost, path+"/critiques", tc.body)
+		var critique RCACritique
+		_ = json.Unmarshal(stored.Body.Bytes(), &critique)
+		if stored.Code != tc.critique || stored.Code == http.StatusCreated && critique.Check.CheckVersion != tc.version {
+			t.Errorf("%s: %d %s", body, stored.Code, stored.Body.String())
+		}
+	}
+}

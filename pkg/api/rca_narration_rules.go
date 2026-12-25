@@ -15,11 +15,10 @@ import (
 // states must be cited, and its numbers, times, directions and causes are held
 // against the very things it cites, not against the bundle at large.
 //
-// It has two strengths. A person's or an agent's critique may hold opinions the
-// check does not read, so it is held to what the check does. What is published in
-// the analysis's own name (the narrator's text) is strict: each sentence is one of the
-// forms in narrationForms, or a text of the deterministic narrative word for word,
-// so nothing unread gets through.
+// It is for critiques: texts of a person or an agent, shown as theirs. They may hold
+// opinions the check does not read, and it does not know every wording by which a cause
+// can be claimed (TestNarrationClaimsKnownLimits), so passing it makes no text the
+// analysis's own. That is why nothing here has a model write one.
 
 // The kinds of issue version 2 adds.
 const (
@@ -111,44 +110,6 @@ const (
 	narrationFormNumber    = "§d"
 	narrationFormMoment    = "§t"
 )
-
-// narrationForms are the sentences a strict text may hold beside those of the
-// deterministic narrative. Each says no more than the rules below hold against
-// what is cited; a form is added only with its rule.
-var narrationForms = func() []*regexp.Regexp {
-	const (
-		series    = `(?:the )?§n`
-		signature = `(?:the |an? )?§s`
-		size      = `(?: by §d(?: \( §d \))?| from §d to §d(?: \( §d \))?| to §d from §d)`
-		pattern   = `(?: in (?:short )?bursts| for the slowest results(?: only)?)`
-		against   = `(?: (?:against|compared with|compared to|relative to) the baseline run)`
-		moment    = `(?: (?:at|from|since|starting at|beginning at) §t(?: ± §d)?)`
-		recovery  = `(?: and (?:(?:had )?recovered(?: (?:by|at) §t)?|had not recovered))`
-		sure      = `(?: \( (?:high|medium|low) confidence \)| with (?:high|medium|low) confidence)`
-		because   = `(?:(?: ,)?(?: and)?(?: which)?(?: is| was)? (?:most likely caused by|likely caused by|probably caused by|possibly caused by|consistent with|coincided with) ` + signature + `(?: on §k)?` + sure + `?)`
-		moved     = `(?:rose|fell|increased|decreased|dropped|climbed|grew|declined|slowed)`
-		movement  = `(?:rise|fall|increase|decrease|drop|slowdown|change)`
-	)
-	var out []*regexp.Regexp
-	for _, form := range []string{
-		series + ` (?:had )?` + moved + `(?:` + size + `|` + pattern + `|` + against + `|` + moment + `){0,4}` + recovery + `?` + because + `?`,
-		series + ` (?:began|started)(?: to (?:change|rise|fall|climb|slow|drop|increase|decrease))?` + moment + recovery + `?` + because + `?`,
-		series + ` (?:had )?` + moved + pattern + ` , by §d(?:` + against + `|` + moment + `){0,2}` + recovery + `?` + because + `?`,
-		series + ` (?:varied (?:more|less)(?:(?: ,)? by §d)?|changed)(?:` + against + `|` + moment + `){0,2}` + recovery + `?` + because + `?`,
-		series + ` (?:(?:had )?recovered(?: (?:by|at) §t)?|had not recovered)`,
-		signature + `(?: on §k)? (?:most likely caused|likely caused|probably caused|may have caused|could have caused|is consistent with|was consistent with|coincided with) (?:the |an? )?` + movement + ` (?:in|of) ` + series + sure + `?`,
-		signature + ` is (?:the leading hypothesis|one of the leading hypotheses)(?: for ` + series + `)?` + sure + `?`,
-		`(?:the )?confidence in ` + signature + ` is (?:high|medium|low)`,
-		signature + ` has (?:high|medium|low) confidence`,
-		series + ` (?:breached|failed|missed|exceeded) (?:its|the|an?) (?:§d )?(?:limit|target|sla|threshold)(?: of §d)?`,
-		series + ` (?:began|started|changed|began to change|started to change) (?:before|after) ` + series,
-		`(?:the )?analysis (?:found|ranked|lists|listed) §d (?:hypothesis|hypotheses)`,
-		`(?:the )?run (?:is|was) (?:valid|invalid|suspect)`,
-	} {
-		out = append(out, regexp.MustCompile(`^(?:(?:also|in addition|in this run|overall) , )?`+form+`$`))
-	}
-	return out
-}()
 
 const (
 	narrationStrong = `(?:caused|causes|cause|causing|because|due to|owing to|led to|leads to|leading to|lead to|results in|resulted in|resulting in|resulted from|results from|result of|results of|stems from|stemmed from|stem from|triggered|triggers|trigger|triggering|drove|drives|drive|driven|driving|explained|explains|explain|accounts for|accounted for|account for|responsible for|to blame|blamed|culprit|reason for|the reason|source of|origin of|originated|attributed to|attributable to|behind|thanks to|produced|induced|brought about|made|forced|pushed|sent|is why|was why|at fault|fault of|comes from|came from|coming from)`
@@ -330,18 +291,15 @@ func narrationConfidenceRank(confidence string) int {
 	return narrationSaysLow
 }
 
-// checkRCANarrationClaims is version 2 of the check. strict is for a text that
-// is published as the analysis's own.
-func checkRCANarrationClaims(bundle RCABundle, narrative string, strict bool) RCANarrationCheck {
-	return newNarrationFacts(bundle).check(narrative, bundle.Truncated, strict)
+// checkRCANarrationClaims is version 2 of the check.
+func checkRCANarrationClaims(bundle RCABundle, narrative string) RCANarrationCheck {
+	return newNarrationFacts(bundle).check(narrative, bundle.Truncated)
 }
 
-func (f *narrationFacts) check(narrative string, truncated, strict bool) RCANarrationCheck {
+func (f *narrationFacts) check(narrative string, truncated bool) RCANarrationCheck {
 	out := RCANarrationCheck{CheckVersion: narrationCheckV2, References: []string{}, Issues: []RCANarrationIssue{}, BundleTruncated: truncated}
-	var previous *narrationQuote
 	for _, c := range f.claims(narrative) {
-		j := narrationJudge{f: f, c: c, text: narrative, strict: strict, previous: previous}
-		previous = c.quote
+		j := narrationJudge{f: f, c: c, text: narrative}
 		j.judge()
 		for _, cite := range c.cites {
 			if !slices.Contains(out.References, cite.id) {
@@ -353,21 +311,14 @@ func (f *narrationFacts) check(narrative string, truncated, strict bool) RCANarr
 	}
 	slices.SortStableFunc(out.Issues, func(x, y RCANarrationIssue) int { return x.Offset - y.Offset })
 	out.OK = len(out.Issues) == 0
-	if strict && len(out.References) == 0 {
-		out.OK = false
-		out.Issues = append(out.Issues, RCANarrationIssue{Kind: narrationMissingCitation, Detail: "the text cites nothing"})
-	}
 	return out
 }
 
 // narrationJudge holds one claim against what it cites.
 type narrationJudge struct {
-	f      *narrationFacts
-	c      narrationClaim
-	text   string
-	strict bool
-	// previous is the text of the analysis that the claim before this one is.
-	previous *narrationQuote
+	f    *narrationFacts
+	c    narrationClaim
+	text string
 
 	changes    []rca.Anomaly
 	refs       map[string][]string
@@ -411,16 +362,12 @@ func (j *narrationJudge) judge() {
 				j.issue(narrationWrongBinding, cite.start, cite.start+len(cite.id), "this text of the analysis does not rest on the reference")
 			}
 		}
-		if j.strict && !j.placed() {
-			j.claimIssue(narrationUncheckedWording, "this text of the analysis stands under its own title, and one that leans on the text before it stands right after that")
-		}
 		return
 	}
 	if len(j.c.tokens) == 0 {
 		return
 	}
-	// In a strict text a title would colour the claims under it.
-	if !j.strict && len(j.c.cites) == 0 && j.heading() {
+	if len(j.c.cites) == 0 && j.heading() {
 		return
 	}
 	bad := false
@@ -457,9 +404,6 @@ func (j *narrationJudge) judge() {
 	j.cause()
 	j.states()
 	j.order()
-	if j.strict && len(j.issues) == 0 && !slices.ContainsFunc(narrationForms, func(form *regexp.Regexp) bool { return form.MatchString(j.form) }) {
-		j.claimIssue(narrationUncheckedWording, "the sentence has a form the check does not read; use one of the forms, or a sentence of the analysis as it stands")
-	}
 }
 
 // numeral reads a number in words as the same number in digits: where it counts
@@ -496,24 +440,6 @@ func (j *narrationJudge) numeral(i int) {
 	if vague || narrationUnitNames[t.text] != "" && before == "by" {
 		t.kind, t.bad, t.badKind = narrationNumber, "an amount is written in digits, with its unit", narrationUnsupportedNumber
 	}
-}
-
-// placed reports a text of the analysis that says there what it says in the
-// analysis's narrative.
-func (j *narrationJudge) placed() bool {
-	quote := j.c.quote
-	if quote.title != "" && !j.c.titled {
-		return false
-	}
-	if quote.alone {
-		return true
-	}
-	for i := range j.f.told[1:] {
-		if j.previous != nil && j.f.told[i].text == j.previous.text && j.f.told[i+1].text == quote.text {
-			return true
-		}
-	}
-	return false
 }
 
 // heading reports a title of the narrative's own.
@@ -692,9 +618,6 @@ func (j *narrationJudge) needs() string {
 	if j.moves() && (j.any(narrationAmount) || j.any(narrationFold) || narrationMagnitude.MatchString(j.form)) {
 		return "an amount"
 	}
-	if j.strict {
-		return "anything"
-	}
 	return ""
 }
 
@@ -829,7 +752,7 @@ func (j *narrationJudge) words() {
 		}
 	}
 	changed := len(directions) > 0 || j.any(narrationChanged)
-	if x.FDRRejected && (changed || j.strict || j.numbers > 0 || strings.Contains(j.form, narrationFormMoment)) {
+	if x.FDRRejected && (changed || j.numbers > 0 || strings.Contains(j.form, narrationFormMoment)) {
 		j.claimIssue(narrationWrongBinding, "chance explains the change the claim cites")
 	}
 	for _, t := range j.c.tokens {
@@ -884,7 +807,7 @@ func (j *narrationJudge) words() {
 		j.claimIssue(narrationWrongBinding, title+" is measured against "+rcaAgainstText(x)+", not the baseline run")
 	}
 	// A critique may say that a cause did not make the change.
-	if (len(directions) > 0 || j.numbers > 0) && (j.strict || !j.deniesOnlyACause()) {
+	if (len(directions) > 0 || j.numbers > 0) && !j.deniesOnlyACause() {
 		for _, t := range j.c.tokens {
 			if t.kind == narrationWord && narrationNegates(t.text) && !narrationNotOver.MatchString(j.form) {
 				j.tokenIssue(narrationWrongBinding, t, "the check does not read a change and a denial in one sentence; say them apart")
@@ -1445,7 +1368,12 @@ func (j *narrationJudge) statements() (r narrationReading) {
 			r.denials = append(r.denials, narrationDenial{by, end, at > by})
 			if narrationSettles(read, s, by, at, tied) {
 				causes[at] = true
-				if rest := read[s.end:]; len(rest) > len(r.after) {
+				// The clause's own words: "no supported cause" is blank in the form.
+				rest := read[s.end:]
+				if end := narrationPlainEnd.FindStringIndex(j.form[s.end:]); end != nil {
+					rest = rest[:end[0]]
+				}
+				if len(rest) > len(r.after) {
 					r.after = rest
 				}
 			}
@@ -1907,7 +1835,7 @@ func (j *narrationJudge) states() {
 			j.claimIssue(narrationWrongBinding, rcaSeriesTitle(x.Series)+" recovered")
 		}
 	}
-	if len(j.changes) > 1 && !narrationOrdered.MatchString(j.form) && (j.strict || j.any(narrationBreach) || j.any(narrationMet)) {
+	if len(j.changes) > 1 && !narrationOrdered.MatchString(j.form) && (j.any(narrationBreach) || j.any(narrationMet)) {
 		j.claimIssue(narrationWrongBinding, "the claim cites several changes, so it does not say which one it is of; state one change in a sentence")
 	}
 	if m := narrationInside.FindStringSubmatch(j.form); m != nil && len(j.limits()) > 0 && !narrationNegates(m[1]) {

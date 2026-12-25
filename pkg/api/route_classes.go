@@ -918,7 +918,6 @@ var routeClassificationAnySet = map[string]bool{
 	"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/cancel":                     true,
 	"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques":                  true,
 	"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check":            true,
-	"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narrative":                  true,
 	"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts":                   true,
 	"POST /api/v1/tests/{id}/baseline-comparisons":                                                 true,
 	"POST /api/v1/tests/{id}/github/check-run":                                                     true,

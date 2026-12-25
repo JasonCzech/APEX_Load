@@ -34,8 +34,8 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   })
   await page.route('**/api/v1/projects/*/monitor-sources', route => route.fulfill({ json: [{ id: 'elastic-1', name: 'Order logs', pack: 'elastic-query', revision: 1, collector_id: '', interval_seconds: 30, enabled: true }] }))
   // The lookup asks the project's gates first; this project has business keys on.
-  const gates = { root_cause: { enabled: true, present: true, auto_analyze: false, auto_enrich: false, narrate: false }, business_keys: { enabled: true } }
-  await page.route('**/api/v1/projects/*/analysis-settings', route => route.fulfill({ json: { project_id: workspace.projectId, settings: { ...gates, revision: 1 }, forced_by_env: { root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false, narrate: false }, business_keys: { enabled: false } }, effective: gates } }))
+  const gates = { root_cause: { enabled: true, present: true, auto_analyze: false, auto_enrich: false }, business_keys: { enabled: true } }
+  await page.route('**/api/v1/projects/*/analysis-settings', route => route.fulfill({ json: { project_id: workspace.projectId, settings: { ...gates, revision: 1 }, forced_by_env: { root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false }, business_keys: { enabled: false } }, effective: gates } }))
   await page.route('**/api/v1/projects/*/scenarios/nightly/root-cause/history?run=*', route => route.fulfill({ json: rcaTestHistory(runId) }))
   // The controller's part of verdicts and accepted causes.
   const verdicts: Array<Record<string, unknown>> = []

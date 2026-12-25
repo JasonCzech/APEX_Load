@@ -70,7 +70,7 @@ var (
 // checkRCANarrationAs checks a narrative as a request asks: by version 2, or, when
 // it names none, by version 1 with what version 2 rejects as advisories.
 func checkRCANarrationAs(bundle RCABundle, narrative string, version int) RCANarrationCheck {
-	second := checkRCANarrationClaims(bundle, narrative, false)
+	second := checkRCANarrationClaims(bundle, narrative)
 	if version == narrationCheckV2 {
 		return second
 	}

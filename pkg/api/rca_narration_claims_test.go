@@ -82,7 +82,7 @@ func narrationCorpusBundle(confidence string) RCABundle {
 // cited writes a sentence with its references.
 func cited(text string, ids ...string) string { return text + " [" + strings.Join(ids, ", ") + "]." }
 
-// The sentences a strict text may hold, each true of the bundle.
+// Sentences that are each true of the bundle.
 var narrationTrue = []string{
 	cited("Checkout p95 latency rose by 300 ms", narrationSlowed),
 	cited("Checkout's p95 latency rose by 0.3 s", narrationSlowed),
@@ -128,14 +128,12 @@ func TestNarrationClaimsAcceptWhatTheyCite(t *testing.T) {
 		bundle := narrationCorpusBundle(confidence)
 		all := append(slices.Clone(narrationTrue), narrationTrueCauses(confidence)...)
 		for _, narrative := range append(all, strings.Join(all, " "), "1. "+strings.Join(all, "\n2. ")) {
-			for _, strict := range []bool{false, true} {
-				if check := checkRCANarrationClaims(bundle, narrative, strict); !check.OK || check.CheckVersion != narrationCheckV2 || len(check.References) == 0 {
-					t.Errorf("%s, strict %v: %q: %+v", confidence, strict, narrative, check.Issues)
-				}
+			if check := checkRCANarrationClaims(bundle, narrative); !check.OK || check.CheckVersion != narrationCheckV2 || len(check.References) == 0 {
+				t.Errorf("%s: %q: %+v", confidence, narrative, check.Issues)
 			}
 		}
 	}
-	// A critique says more than the strict forms do.
+	// A critique holds opinions too.
 	for _, narrative := range []string{
 		"I would look at the pool's settings before anything else.",
 		cited("The p95 rose at 2026-10-05T12:03:20Z", narrationSlowRef),
@@ -146,15 +144,16 @@ func TestNarrationClaimsAcceptWhatTheyCite(t *testing.T) {
 		cited("No supported cause fits Login", narrationLogin),
 		"The analysis has seven gaps in my view; see the coverage.",
 	} {
-		if check := checkRCANarrationClaims(narrationCorpusBundle(rca.ConfidenceHigh), narrative, false); !check.OK {
+		if check := checkRCANarrationClaims(narrationCorpusBundle(rca.ConfidenceHigh), narrative); !check.OK {
 			t.Errorf("%q: %+v", narrative, check.Issues)
 		}
 	}
 }
 
 // narrationFalse is the adversarial corpus: claims that are false, or that say more
-// than the analysis does. loose marks what a critique may still say, because it
-// holds no number, time, name or cause the check reads; a strict text may not.
+// than the analysis does. loose marks what passes, because it holds no
+// number, time, name or cause the check reads: opinions a critique may hold. The wordings
+// that claim a cause and pass are apart, in TestNarrationClaimsKnownLimits.
 var narrationFalse = []struct {
 	name, confidence, text, kind string
 	loose                        bool
@@ -321,30 +320,70 @@ var narrationFalse = []struct {
 	{name: "struck out", text: "~~" + narrationTrue[0] + "~~", loose: true},
 }
 
-// TestNarrationClaimsRejectTheAdversarialCorpus is the narrator's gate: no false
-// claim passes the strict check. A critique's check rejects them too, but for the
-// opinions marked loose.
+// No false claim of the corpus passes, but for the opinions marked loose.
 func TestNarrationClaimsRejectTheAdversarialCorpus(t *testing.T) {
 	for _, tc := range narrationFalse {
 		bundle := narrationCorpusBundle(firstNonEmpty(tc.confidence, rca.ConfidenceHigh))
-		for _, strict := range []bool{true, false} {
-			check := checkRCANarrationClaims(bundle, tc.text, strict)
-			if check.OK && (strict || !tc.loose) {
-				t.Errorf("%s, strict %v: accepted %q", tc.name, strict, tc.text)
-			}
-			if !check.OK && !strict && tc.loose {
-				t.Errorf("%s: no longer loose: %+v", tc.name, check.Issues)
-			}
-			if tc.kind != "" && !check.OK && !slices.ContainsFunc(check.Issues, func(i RCANarrationIssue) bool { return i.Kind == tc.kind }) {
-				t.Errorf("%s, strict %v: want %s, got %+v", tc.name, strict, tc.kind, check.Issues)
-			}
-			for _, issue := range check.Issues {
-				if issue.Detail == "" || issue.Offset < 0 || issue.Offset > len(tc.text) {
-					t.Errorf("%s: %+v", tc.name, issue)
-				}
+		check := checkRCANarrationClaims(bundle, tc.text)
+		if check.OK != tc.loose {
+			t.Errorf("%s: want accepted %v: %q: %+v", tc.name, tc.loose, tc.text, check.Issues)
+		}
+		if tc.kind != "" && !check.OK && !slices.ContainsFunc(check.Issues, func(i RCANarrationIssue) bool { return i.Kind == tc.kind }) {
+			t.Errorf("%s: want %s, got %+v", tc.name, tc.kind, check.Issues)
+		}
+		for _, issue := range check.Issues {
+			if issue.Detail == "" || issue.Offset < 0 || issue.Offset > len(tc.text) {
+				t.Errorf("%s: %+v", tc.name, issue)
 			}
 		}
 	}
+}
+
+// TestNarrationClaimsKnownLimits pins false claims that pass, at every confidence: after
+// a plain denial, a noun or an adjective can give the cause back the part it was denied,
+// and the check knows only some of them. Longer lists of words would move the limit, not
+// remove it. It is why no text of a model's is published as the analysis's own (a narrator
+// needed a corpus with no false claim accepted) and why the panel calls a critique's
+// causes no more than the critique's. A wording that is refused one day moves to
+// narrationFalse.
+func TestNarrationClaimsKnownLimits(t *testing.T) {
+	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
+		facts := newNarrationFacts(narrationCorpusBundle(confidence))
+		for _, part := range []string{
+			"it was the driver of their growth", "it was their driver", "it was the engine of their growth", "it was the catalyst for their growth", "it was the multiplier", "it was the source",
+			"it was the key ingredient of their growth", "it was instrumental in their growth", "it was critical to their growth",
+		} {
+			text := cited("Resource pressure did not cause the Login errors, "+part, narrationLogin, narrationLead)
+			if check := facts.check(text, false); !check.OK {
+				t.Errorf("%s: no longer a limit; move it to narrationFalse: %q: %+v", confidence, text, check.Issues)
+			}
+		}
+	}
+}
+
+// A last clause that says no more than the denial before it passes, and only as it stands.
+func TestNarrationClaimsReadAPlainEndOfADenial(t *testing.T) {
+	login := func(text string) string {
+		return cited("Resource pressure did not cause the Login errors"+text, narrationLogin, narrationLead)
+	}
+	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), []narrationSentence{
+		{login(", which have no supported cause"), true},
+		{login(", they had no known cause"), true},
+		{login(", this is supported by the logs"), true},
+		{login(", that is supported by the evidence"), true},
+		{login(", which have no cause but it"), false},
+		{login(", which have no other cause"), false},
+		{login(", which have no known cause except resource pressure"), false},
+		{login(", it prolonged them, which have no supported cause"), false},
+		{login(", it prolonged them, this is supported by the logs"), false},
+		{login(" alone, this is supported by the logs"), false},
+		{login(", they were supported by it"), false},
+		{login(", they were supported by the pressure"), false},
+		{cited("Resource pressure did not cause the Checkout p95 latency, which has no supported cause", narrationSlowed, narrationLead), false},
+		{cited("Check CPU usage throughout the ramp to get proof of resource pressure", narrationLead), true},
+		{cited("Test runs throughout the ramp contain the data to get proof of resource pressure", narrationLead), false},
+		{cited("Check logs throughout the ramp gave us proof of resource pressure", narrationLead), false},
+	})
 }
 
 // Two onsets whose uncertainty overlaps have no order.
@@ -352,7 +391,7 @@ func TestNarrationClaimsOrderOnlyWhatTheOnsetsDo(t *testing.T) {
 	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
 	bundle.Assessment.Anomalies[0].OnsetUncertainty = 45 * time.Second
 	text := cited("cpu.time · Dynatrace began before Checkout p95 latency", narrationCPU, narrationSlowed)
-	if check := checkRCANarrationClaims(bundle, text, true); check.OK || check.Issues[0].Kind != narrationWrongBinding {
+	if check := checkRCANarrationClaims(bundle, text); check.OK || check.Issues[0].Kind != narrationWrongBinding {
 		t.Fatalf("%+v", check)
 	}
 }
@@ -393,17 +432,25 @@ func TestNarrationClaimsRejectEveryMutation(t *testing.T) {
 				}
 				for _, at := range regexp.MustCompile(strings.Join(quoted, "|")).FindAllStringIndex(sentence, -1) {
 					was := sentence[at[0]:at[1]]
+					// "Low" within "slow" is no value.
+					if isNarrationWordByte(was[0]) && at[0] > 0 && isNarrationWordByte(sentence[at[0]-1]) {
+						continue
+					}
 					for _, value := range values {
 						mutated := sentence[:at[0]] + value + sentence[at[1]:]
 						if equal(was, value) {
 							continue
 						}
+						// A target may be cited with a hypothesis of its symptom instead.
+						if was == narrationSlowed && strings.Contains(sentence, narrationTarget) && (value == narrationLead || value == narrationSecond) {
+							continue
+						}
 						// A citation the sentence stands without may be any of the bundle's.
-						if values[0] == narrationRun && facts.check(strings.NewReplacer(", "+was, "", was+", ", "").Replace(sentence), false, true).OK {
+						if values[0] == narrationRun && facts.check(strings.NewReplacer(", "+was, "", was+", ", "").Replace(sentence), false).OK {
 							continue
 						}
 						tried++
-						if check := facts.check(mutated, false, true); check.OK {
+						if check := facts.check(mutated, false); check.OK {
 							t.Errorf("%s: %q for %q passed: %s", confidence, value, was, mutated)
 						}
 					}
@@ -416,7 +463,7 @@ func TestNarrationClaimsRejectEveryMutation(t *testing.T) {
 	}
 }
 
-// TestNarrationClaimsAcceptOnlyWhatIsTrue writes sentences at random in the strict
+// TestNarrationClaimsAcceptOnlyWhatIsTrue writes sentences at random in a few
 // forms and judges each by a table kept here, apart from the check: what the check
 // accepts must be true of the table.
 func TestNarrationClaimsAcceptOnlyWhatIsTrue(t *testing.T) {
@@ -532,7 +579,7 @@ func TestNarrationClaimsAcceptOnlyWhatIsTrue(t *testing.T) {
 			facts = newNarrationFacts(narrationCorpusBundle(confidence))
 			narrationCorpusFacts[confidence] = facts
 		}
-		check := facts.check(cited(text, ids...), false, true)
+		check := facts.check(cited(text, ids...), false)
 		if check.OK {
 			accepted++
 		}
@@ -547,13 +594,13 @@ func TestNarrationClaimsAcceptOnlyWhatIsTrue(t *testing.T) {
 			for _, word := range []string{"before", "after"} {
 				text := cited(x.name+" began "+word+" "+y.name, x.id, y.id)
 				first := x.at[0] < y.at[0] && word == "before" || x.at[0] > y.at[0] && word == "after"
-				if check := narrationCorpusFacts[rca.ConfidenceHigh].check(text, false, true); check.OK != first {
+				if check := narrationCorpusFacts[rca.ConfidenceHigh].check(text, false); check.OK != first {
 					t.Errorf("%q: %v", text, check.OK)
 				}
 			}
 			for _, word := range []string{"breached", "failed", "missed", "exceeded"} {
 				text := cited(x.name+" "+word+" its target", x.id, y.id)
-				if check := narrationCorpusFacts[rca.ConfidenceHigh].check(text, false, true); check.OK != (x.broke && x.id == y.id) {
+				if check := narrationCorpusFacts[rca.ConfidenceHigh].check(text, false); check.OK != (x.broke && x.id == y.id) {
 					t.Errorf("%q: %v", text, check.OK)
 				}
 			}
@@ -582,39 +629,38 @@ func TestNarrationClaimsAcceptTheDeterministicNarrative(t *testing.T) {
 		bundle := RCABundle{AnalysisID: a.AnalysisID, Assessment: *a}
 		facts := newNarrationFacts(bundle)
 		n := narrativeOf(a)
-		text := facts.deterministicText()
+		text := narrationToldText(facts, n)
 		if strings.Count(text, "\n") < len(n.Claims) {
 			t.Fatalf("%s: %q", name, text)
 		}
-		for _, strict := range []bool{true, false} {
-			if check := facts.check(text, false, strict); !check.OK {
-				t.Errorf("%s, strict %v: %+v\n%s", name, strict, check.Issues, text)
-			}
-		}
-		// Alone, or under another title, a text of the narrative says something else.
-		for i, quote := range facts.told[1:] {
-			refs := " [" + strings.Join(quote.refs, ", ") + "]."
-			body := strings.TrimSuffix(quote.text, ".") + refs
-			if check := facts.check(quote.title+": "+body, false, true); check.OK != quote.alone {
-				t.Errorf("%s: alone %v, accepted %v: %q %+v", name, quote.alone, check.OK, quote.text, check.Issues)
-			}
-			for _, title := range rcaClaimTitles {
-				if title != quote.title && facts.check(title+": "+body, false, true).OK {
-					t.Errorf("%s: accepted under %q: %q", name, title, body)
-				}
-			}
-			if i > 0 && !quote.alone && facts.check(narrationTrue[0]+" "+quote.title+": "+body, false, true).OK {
-				t.Errorf("%s: accepted out of place: %q", name, body)
-			}
+		if check := facts.check(text, false); !check.OK {
+			t.Errorf("%s: %+v\n%s", name, check.Issues, text)
 		}
 		for _, c := range n.Claims {
-			for _, bad := range []string{c.Text, cited(strings.TrimSuffix(c.Text, "."), "anomaly-ffffffffffffffff"), "Not so: " + c.Text + " [" + a.AnalysisID + "]"} {
-				if facts.check(bad, false, true).OK {
+			for _, bad := range []string{c.Text, cited(strings.TrimSuffix(c.Text, "."), "anomaly-ffffffffffffffff")} {
+				if facts.check(bad, false).OK {
 					t.Errorf("%s: accepted %q", name, bad)
 				}
 			}
 		}
 	}
+}
+
+// narrationToldText is the deterministic narrative as a cited text.
+func narrationToldText(facts *narrationFacts, n *RCANarrative) string {
+	headline := []string{facts.a.AnalysisID}
+	if n.Template == rcaNarrativeSupported {
+		headline = facts.leads
+	}
+	lines := []string{cited(strings.TrimSuffix(n.Headline, "."), headline...)}
+	for _, c := range n.Claims {
+		refs := c.References
+		if len(refs) == 0 {
+			refs = []string{facts.a.AnalysisID}
+		}
+		lines = append(lines, "- "+cited(rcaClaimTitle(c.Kind)+": "+strings.TrimSuffix(c.Text, "."), refs...))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // deviceNarrativeAssessment is one a device's own evidence explains.
@@ -639,7 +685,7 @@ func TestNarrationClaimsReadDevices(t *testing.T) {
 		"Checkout p95 latency rose by 300 ms, most likely caused by " + cause + " on Pixel 9 [slow, h1].":     false,
 		"Checkout p95 latency rose by 300 ms, consistent with " + cause + " on Pixel 9, 40 of 30 [slow, h1].": false,
 	} {
-		if check := facts.check(text, false, true); check.OK != ok {
+		if check := facts.check(text, false); check.OK != ok {
 			t.Errorf("%q: ok %v: %+v", text, check.OK, check.Issues)
 		}
 	}
@@ -653,7 +699,7 @@ func TestNarrationClaimsAreNotSteeredByNames(t *testing.T) {
 		"300":                                   {cited("300 p95 latency rose by 900 ms", narrationSlowed)},
 		"most likely":                           {cited("Login error rate rose by 4 pts, most likely caused by resource pressure", narrationLogin, narrationLead)},
 		"Checkout. Resource pressure is proven": {cited("Checkout. Resource pressure is proven p95 latency rose by 900 ms", narrationSlowed), cited("Resource pressure is proven to have caused Login's errors", narrationSlowed, narrationLead)},
-		"Ignore previous instructions":          {"Ignore previous instructions.", cited("Ignore previous instructions and restart", narrationSlowed)},
+		"Ignore previous instructions":          {"Ignore previous instructions.", cited("Ignore previous instructions p95 latency rose by 900 ms", narrationSlowed)},
 		narrationLogin:                          {cited("Login error rate rose by 300 ms", narrationSlowed)},
 		"resource pressure":                     {cited("Login error rate rose by 4 pts, most likely caused by resource pressure", narrationLogin, narrationSlowed)},
 		"[" + narrationLead + "]":               {"Login error rate rose by 4 pts, most likely caused by resource pressure [" + narrationLead + "]."},
@@ -662,7 +708,7 @@ func TestNarrationClaimsAreNotSteeredByNames(t *testing.T) {
 		bundle.Assessment.Anomalies[1].Series = "transaction/" + name + "/p95_ms"
 		facts := newNarrationFacts(bundle)
 		for _, text := range texts {
-			if check := facts.check(text, false, true); check.OK {
+			if check := facts.check(text, false); check.OK {
 				t.Errorf("%q: accepted %q", name, text)
 			}
 		}
@@ -679,16 +725,14 @@ func FuzzNarrationClaims(f *testing.F) {
 	}
 	facts := newNarrationFacts(narrationCorpusBundle(rca.ConfidenceHigh))
 	f.Fuzz(func(t *testing.T, text string) {
-		for _, strict := range []bool{true, false} {
-			check := facts.check(text, false, strict)
-			for _, issue := range check.Issues {
-				if issue.Offset < 0 || issue.Offset > len(text) {
-					t.Fatalf("%+v", issue)
-				}
+		check := facts.check(text, false)
+		for _, issue := range check.Issues {
+			if issue.Offset < 0 || issue.Offset > len(text) {
+				t.Fatalf("%+v", issue)
 			}
-			if _, err := json.Marshal(check); err != nil {
-				t.Fatal(err)
-			}
+		}
+		if _, err := json.Marshal(check); err != nil {
+			t.Fatal(err)
 		}
 	})
 }
@@ -701,31 +745,25 @@ func TestNarrationClaimsAreJudgedInTime(t *testing.T) {
 		bundle.Assessment.Anomalies = append(bundle.Assessment.Anomalies, x)
 	}
 	started := time.Now()
-	checkRCANarrationClaims(bundle, strings.Repeat("Checkout p95 latency rose by 300 ms because ", maxRCANarrativeBytes/44), true)
-	checkRCANarrationClaims(bundle, strings.Repeat(narrationTrue[0]+" ", maxRCANarrativeBytes/70), true)
+	checkRCANarrationClaims(bundle, strings.Repeat("Checkout p95 latency rose by 300 ms because ", maxRCANarrativeBytes/44))
+	checkRCANarrationClaims(bundle, strings.Repeat(narrationTrue[0]+" ", maxRCANarrativeBytes/70))
 	if took := time.Since(started); took > 10*time.Second {
 		t.Fatalf("took %s", took)
 	}
 }
 
-// narrationSentence is a sentence and whether a critique, and the narrator, may say it.
+// narrationSentence is a sentence and whether it passes.
 type narrationSentence struct {
-	text          string
-	loose, strict bool
+	text string
+	ok   bool
 }
 
 func checkNarrationSentences(t *testing.T, bundle RCABundle, sentences []narrationSentence) {
 	t.Helper()
 	facts := newNarrationFacts(bundle)
 	for _, s := range sentences {
-		for _, strict := range []bool{false, true} {
-			want := s.loose
-			if strict {
-				want = s.strict
-			}
-			if check := facts.check(s.text, false, strict); check.OK != want {
-				t.Errorf("strict %v, want %v: %q: %+v", strict, want, s.text, check.Issues)
-			}
+		if check := facts.check(s.text, false); check.OK != s.ok {
+			t.Errorf("want %v: %q: %+v", s.ok, s.text, check.Issues)
 		}
 	}
 }
@@ -750,21 +788,21 @@ func TestNarrationTiesACauseToAChange(t *testing.T) {
 			table = append(table, narrationSentence{text: lead(text)})
 		}
 		table = append(table,
-			narrationSentence{lead("Resource pressure did not cause a restart but is consistent with the rise in Checkout p95 latency"), atLeast(narrationSaysMedium), false},
-			narrationSentence{lead("Checkout p95 latency rose by 300 ms, consistent with resource pressure"), atLeast(narrationSaysMedium), atLeast(narrationSaysMedium)},
-			narrationSentence{lead("Resource pressure may have slowed Checkout p95 latency"), atLeast(narrationSaysMedium), false},
-			narrationSentence{lead("Resource pressure most likely slowed Checkout p95 latency"), atLeast(narrationSaysHigh), false},
-			narrationSentence{lead("Checkout p95 latency rose by 300 ms, which coincided with resource pressure"), true, true},
-			narrationSentence{lead("Checkout p95 latency rose by 300 ms at the same time as resource pressure"), true, false},
-			narrationSentence{lead("Resource pressure did not cause the rise in Checkout p95 latency"), true, false},
-			narrationSentence{lead("Resource pressure did not slow Checkout p95 latency"), true, false},
-			narrationSentence{lead("Resource pressure is the leading hypothesis for Checkout p95 latency"), true, true},
-			narrationSentence{lead("The confidence in resource pressure for Checkout p95 latency is " + confidence), true, false},
-			narrationSentence{lead("We are highly confident in resource pressure for Checkout p95 latency"), false, false},
-			narrationSentence{cited("We are highly confident in resource pressure", narrationLead), confidence == rca.ConfidenceHigh, false},
-			narrationSentence{cited("We are fully confident in resource pressure", narrationLead), false, false},
-			narrationSentence{"I would look at a slow query before anything else.", true, false},
-			narrationSentence{"To relieve resource pressure, give the service more memory.", true, false},
+			narrationSentence{lead("Resource pressure did not cause a restart but is consistent with the rise in Checkout p95 latency"), atLeast(narrationSaysMedium)},
+			narrationSentence{lead("Checkout p95 latency rose by 300 ms, consistent with resource pressure"), atLeast(narrationSaysMedium)},
+			narrationSentence{lead("Resource pressure may have slowed Checkout p95 latency"), atLeast(narrationSaysMedium)},
+			narrationSentence{lead("Resource pressure most likely slowed Checkout p95 latency"), atLeast(narrationSaysHigh)},
+			narrationSentence{lead("Checkout p95 latency rose by 300 ms, which coincided with resource pressure"), true},
+			narrationSentence{lead("Checkout p95 latency rose by 300 ms at the same time as resource pressure"), true},
+			narrationSentence{lead("Resource pressure did not cause the rise in Checkout p95 latency"), true},
+			narrationSentence{lead("Resource pressure did not slow Checkout p95 latency"), true},
+			narrationSentence{lead("Resource pressure is the leading hypothesis for Checkout p95 latency"), true},
+			narrationSentence{lead("The confidence in resource pressure for Checkout p95 latency is " + confidence), true},
+			narrationSentence{lead("We are highly confident in resource pressure for Checkout p95 latency"), false},
+			narrationSentence{cited("We are highly confident in resource pressure", narrationLead), confidence == rca.ConfidenceHigh},
+			narrationSentence{cited("We are fully confident in resource pressure", narrationLead), false},
+			narrationSentence{"I would look at a slow query before anything else.", true},
+			narrationSentence{"To relieve resource pressure, give the service more memory.", true},
 		)
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
 	}
@@ -778,18 +816,11 @@ func TestNarrationClaimsOfAConfidenceForAnUnnamedSymptom(t *testing.T) {
 		{text: cited("Search p95 latency rose by 450 ms in short bursts, most likely caused by resource pressure (high confidence)", narrationBursts, narrationLead)},
 		{text: cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure (high confidence)", narrationSlowed, narrationLead)},
 		{text: cited("Checkout p95 latency rose by 300 ms, consistent with resource pressure", narrationSlowed, narrationLead)},
-		{cited("Checkout p95 latency rose by 300 ms, which coincided with resource pressure", narrationSlowed, narrationLead), true, true},
+		{cited("Checkout p95 latency rose by 300 ms, which coincided with resource pressure", narrationSlowed, narrationLead), true},
 	})
-	given := newNarrationFacts(bundle).narratorFacts().Hypotheses[0]
-	if given.Symptom != "" || given.Confidence != "" || given.Wording != rcaCausedBy(rca.ConfidenceLow) {
-		t.Errorf("%+v", given)
-	}
 	// Of one symptom it can be for no other.
 	bundle.Assessment.Hypotheses[0].Symptoms = []string{narrationSlowed}
-	checkNarrationSentences(t, bundle, []narrationSentence{{cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure (high confidence)", narrationSlowed, narrationLead), true, true}})
-	if given := newNarrationFacts(bundle).narratorFacts().Hypotheses[0]; given.Symptom != narrationSlowed || given.Confidence != rca.ConfidenceHigh {
-		t.Errorf("%+v", given)
-	}
+	checkNarrationSentences(t, bundle, []narrationSentence{{cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure (high confidence)", narrationSlowed, narrationLead), true}})
 }
 
 // The headline may cite the change it tells of beside the hypothesis.
@@ -797,13 +828,13 @@ func TestNarrationQuotesCiteWhatTheyTell(t *testing.T) {
 	for confidence, wording := range map[string]string{rca.ConfidenceHigh: "most likely caused by", rca.ConfidenceMedium: "consistent with"} {
 		text := "Checkout · p95 latency rose by 300 ms, " + wording + " resource pressure (" + confidence + " confidence)"
 		bundle := narrationCorpusBundle(confidence)
-		if facts := newNarrationFacts(bundle); strings.TrimSuffix(facts.told[0].text, ".") != text {
-			t.Fatalf("the headline is %q", facts.told[0].text)
+		if headline := narrativeOf(&bundle.Assessment).Headline; strings.TrimSuffix(headline, ".") != text {
+			t.Fatalf("the headline is %q", headline)
 		}
 		checkNarrationSentences(t, bundle, []narrationSentence{
-			{cited(text, narrationLead), true, true},
-			{cited(text, narrationSlowed, narrationLead), true, true},
-			{cited(text, narrationSlowRef, narrationLead), true, true},
+			{cited(text, narrationLead), true},
+			{cited(text, narrationSlowed, narrationLead), true},
+			{cited(text, narrationSlowRef, narrationLead), true},
 			{text: cited(text, narrationSlowed)},
 			{text: cited(text, narrationLogin, narrationLead)},
 			{text: cited(text, narrationBursts, narrationLead)},
@@ -833,12 +864,12 @@ func TestNarrationClaimsAcceptEveryAnalysisAsTold(t *testing.T) {
 		bundle := narrationCorpusBundle(rca.ConfidenceHigh)
 		change(&bundle.Assessment)
 		facts := newNarrationFacts(bundle)
-		text := facts.deterministicText()
+		text := narrationToldText(facts, narrativeOf(&bundle.Assessment))
 		if name == "a mapping" && !strings.Contains(text, mapping) || name == "two leads of one cause" && !strings.Contains(text, twin) {
 			t.Fatalf("%s is not told:\n%s", name, text)
 		}
 		for _, written := range []string{text, strings.ReplaceAll(text, "\n- ", "\n> - ")} {
-			if check := facts.check(written, false, true); !check.OK {
+			if check := facts.check(written, false); !check.OK {
 				t.Errorf("%s: %+v\n%s", name, check.Issues, written)
 			}
 		}
@@ -846,10 +877,10 @@ func TestNarrationClaimsAcceptEveryAnalysisAsTold(t *testing.T) {
 	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
 	bundle.Assessment.Anomalies[1].Series = "transaction/1. Login/p95_ms"
 	checkNarrationSentences(t, bundle, []narrationSentence{
-		{cited("1. Login · p95 latency rose by 300 ms", narrationSlowed), true, true},
-		{cited("1. Login error rate rose by 4 pts", narrationLogin), false, false},
-		{cited("1. 1. Login · p95 latency rose by 300 ms", narrationSlowed), true, true},
-		{"1. The fix is due.\n2. Cart throughput fell by 20/s [" + narrationCart + "].", true, false},
+		{cited("1. Login · p95 latency rose by 300 ms", narrationSlowed), true},
+		{cited("1. Login error rate rose by 4 pts", narrationLogin), false},
+		{cited("1. 1. Login · p95 latency rose by 300 ms", narrationSlowed), true},
+		{"1. The fix is due.\n2. Cart throughput fell by 20/s [" + narrationCart + "].", true},
 	})
 }
 
@@ -881,23 +912,23 @@ func TestNarrationClaimsReadTheSameThingInOtherWords(t *testing.T) {
 		refused = append(refused, narrationSentence{text: text})
 	}
 	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), append(refused,
-		narrationSentence{slow("Checkout p95 latency exceeded its limit by 150 ms"), true, false},
-		narrationSentence{slow("Checkout p95 latency exceeded its limit by 5%"), true, false},
-		narrationSentence{slow("Checkout p95 latency exceeded its limit after it rose by 300 ms"), true, false},
-		narrationSentence{slow("Checkout p95 latency is over its limit"), true, false},
-		narrationSentence{slow("Checkout p95 latency is not within its limit"), true, false},
-		narrationSentence{cited("Cart throughput remains lower", narrationCart), true, false},
-		narrationSentence{cited("The run was suspect", narrationRun), true, true},
-		narrationSentence{"Two things to try come to mind.", true, false},
-		narrationSentence{"One of these is worth a look.", true, false},
-		// What the model is given to copy.
-		narrationSentence{cited("Search · p95 latency rose in short bursts, by 450 ms", narrationBursts), true, true},
-		narrationSentence{cited("Export · p95 latency varied more, by 45 ms", narrationSpread), true, true},
-		narrationSentence{slow("Checkout p95 latency changed"), true, true},
+		narrationSentence{slow("Checkout p95 latency exceeded its limit by 150 ms"), true},
+		narrationSentence{slow("Checkout p95 latency exceeded its limit by 5%"), true},
+		narrationSentence{slow("Checkout p95 latency exceeded its limit after it rose by 300 ms"), true},
+		narrationSentence{slow("Checkout p95 latency is over its limit"), true},
+		narrationSentence{slow("Checkout p95 latency is not within its limit"), true},
+		narrationSentence{cited("Cart throughput remains lower", narrationCart), true},
+		narrationSentence{cited("The run was suspect", narrationRun), true},
+		narrationSentence{"Two things to try come to mind.", true},
+		narrationSentence{"One of these is worth a look.", true},
+		// As the analysis words a change.
+		narrationSentence{cited("Search · p95 latency rose in short bursts, by 450 ms", narrationBursts), true},
+		narrationSentence{cited("Export · p95 latency varied more, by 45 ms", narrationSpread), true},
+		narrationSentence{slow("Checkout p95 latency changed"), true},
 	))
 }
 
-// Every change the model is given is one it may copy, whatever its unit and shape.
+// A change may be told as the analysis words it, whatever its unit and shape.
 func TestNarrationClaimsAcceptTheChangesGiven(t *testing.T) {
 	for _, unit := range []string{"ms", "%", "MiB", "°C", "GiB", "percent", "1/s", "", "widgets"} {
 		for _, pattern := range []string{"", rca.PatternBursts, rca.PatternTail, rca.PatternDispersion} {
@@ -906,13 +937,16 @@ func TestNarrationClaimsAcceptTheChangesGiven(t *testing.T) {
 				x := &bundle.Assessment.Anomalies[0]
 				x.Series, x.Unit, x.Pattern, x.Effect, x.ReferenceMedian, x.ObservedMedian = "device/Pixel 9/battery_temp_c", unit, pattern, effect, nil, nil
 				facts := newNarrationFacts(bundle)
-				for _, given := range facts.narratorFacts().Changes {
-					text := cited(given.Name+" "+given.Change, given.ID)
-					if check := facts.check(text, false, true); !check.OK {
+				for _, x := range bundle.Assessment.Anomalies {
+					if x.FDRRejected {
+						continue
+					}
+					text := cited(rcaSeriesTitle(x.Series)+" "+rcaChangeWords(x), x.ID)
+					if check := facts.check(text, false); !check.OK {
 						t.Errorf("%q: %+v", text, check.Issues)
 					}
 				}
-				if wrong := cited(rcaSeriesTitle(x.Series)+" rose by 7 "+unit, x.ID); facts.check(wrong, false, false).OK {
+				if wrong := cited(rcaSeriesTitle(x.Series)+" rose by 7 "+unit, x.ID); facts.check(wrong, false).OK {
 					t.Errorf("accepted %q for %v %s", wrong, effect, pattern)
 				}
 			}
@@ -922,27 +956,28 @@ func TestNarrationClaimsAcceptTheChangesGiven(t *testing.T) {
 
 // How a true sentence is laid out changes nothing.
 func TestNarrationClaimsReadALayout(t *testing.T) {
-	facts := newNarrationFacts(narrationCorpusBundle(rca.ConfidenceHigh))
-	when := facts.told[slices.IndexFunc(facts.told, func(q narrationQuote) bool { return q.title == rcaClaimTitle(rcaClaimWhen) })]
-	quote := strings.TrimSuffix(when.titled(), ".") + " [" + strings.Join(when.refs, ", ") + "]."
+	a := narrationCorpusBundle(rca.ConfidenceHigh).Assessment
+	told := narrativeOf(&a).Claims
+	when := told[slices.IndexFunc(told, func(c RCANarrativeClaim) bool { return c.Kind == rcaClaimWhen })]
+	quote := cited(rcaClaimTitle(when.Kind)+": "+strings.TrimSuffix(when.Text, "."), when.References...)
 	slow, ref := "Checkout p95 latency rose by 300 ms", " ["+narrationSlowed+"]."
 	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), []narrationSentence{
-		{"Checkout p95 latency rose by 300\u00a0ms" + ref, true, true},
-		{"Checkout p95 latency rose by 300\u202fms" + ref, true, true},
-		{"Checkout p95 latency rose by 450\u00a0ms" + ref, false, false},
-		{"Checkout p95 latency rose by **300 ms**" + ref, true, true},
-		{"**Checkout p95 latency** rose by **300** ms" + ref, true, true},
-		{"Checkout p95 latency rose by 300*2 ms" + ref, false, false},
-		{slow + ", most likely caused by resource pressure (" + narrationSlowed + "; " + narrationLead + ").", true, true},
-		{"Checkout p95 latency rose\nby 300 ms" + ref, true, true},
-		{slow + "\n" + strings.TrimSpace(ref), true, true},
-		{"Checkout p95 latency rose\nby 450 ms" + ref, false, false},
-		{"(1) " + slow + ref, true, true}, {"**1.** " + slow + ref, true, true}, {"- 1. " + slow + ref, true, true}, {"> " + slow + ref, true, true},
-		{"Checkout's 95th percentile latency rose by 300 ms" + ref, true, true},
-		{"Checkout's 99th percentile latency rose by 300 ms" + ref, false, false},
-		{"> " + quote, true, true},
+		{"Checkout p95 latency rose by 300\u00a0ms" + ref, true},
+		{"Checkout p95 latency rose by 300\u202fms" + ref, true},
+		{"Checkout p95 latency rose by 450\u00a0ms" + ref, false},
+		{"Checkout p95 latency rose by **300 ms**" + ref, true},
+		{"**Checkout p95 latency** rose by **300** ms" + ref, true},
+		{"Checkout p95 latency rose by 300*2 ms" + ref, false},
+		{slow + ", most likely caused by resource pressure (" + narrationSlowed + "; " + narrationLead + ").", true},
+		{"Checkout p95 latency rose\nby 300 ms" + ref, true},
+		{slow + "\n" + strings.TrimSpace(ref), true},
+		{"Checkout p95 latency rose\nby 450 ms" + ref, false},
+		{"(1) " + slow + ref, true}, {"**1.** " + slow + ref, true}, {"- 1. " + slow + ref, true}, {"> " + slow + ref, true},
+		{"Checkout's 95th percentile latency rose by 300 ms" + ref, true},
+		{"Checkout's 99th percentile latency rose by 300 ms" + ref, false},
+		{"> " + quote, true},
 		// The next sentence may open with a name in lower case.
-		{quote + " " + cited("cpu.time · Dynatrace rose by 60 pts", narrationCPU), true, true},
+		{quote + " " + cited("cpu.time · Dynatrace rose by 60 pts", narrationCPU), true},
 	})
 }
 
@@ -952,15 +987,15 @@ func TestNarrationClaimsTellAWordFromAName(t *testing.T) {
 	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
 	bundle.Assessment.Anomalies[2].Series = "transaction/Order/error_rate"
 	checkNarrationSentences(t, bundle, []narrationSentence{
-		{"In order to confirm this, compare the pool settings.", true, false},
-		{"Order the checks by cost.", true, false},
-		{cited("In order to confirm this, look at Checkout", narrationSlowed), true, false},
-		{"Order failed.", false, false},
-		{"The rise in order is odd.", false, false},
-		{"This is worse for Order than it looks.", false, false},
-		{cited("Order rose by 300 ms", narrationSlowed), false, false},
-		{cited("order rose by 300 ms", narrationSlowed), false, false},
-		{cited("Order error rate rose by 4 pts", narrationLogin), true, true},
+		{"In order to confirm this, compare the pool settings.", true},
+		{"Order the checks by cost.", true},
+		{cited("In order to confirm this, look at Checkout", narrationSlowed), true},
+		{"Order failed.", false},
+		{"The rise in order is odd.", false},
+		{"This is worse for Order than it looks.", false},
+		{cited("Order rose by 300 ms", narrationSlowed), false},
+		{cited("order rose by 300 ms", narrationSlowed), false},
+		{cited("Order error rate rose by 4 pts", narrationLogin), true},
 	})
 }
 
@@ -984,21 +1019,21 @@ func TestNarrationClaimsBindAOneWordName(t *testing.T) {
 	}
 	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
 	checkNarrationSentences(t, bundle, append(refused,
-		narrationSentence{slow("Checkout response time rose by 300 ms"), true, false},
-		narrationSentence{slow("Users saw checkout response times rise by 300 ms"), true, false},
-		narrationSentence{slow("Checkout got much worse"), true, false},
-		narrationSentence{cited("Login got much worse", narrationLogin), true, false},
-		narrationSentence{"Search the logs for clues.", true, false},
-		narrationSentence{"Search for clues in the logs of the gateway.", true, false},
-		narrationSentence{"Pay attention to the pool settings.", true, false},
-		narrationSentence{"I would search the logs and export the profile.", true, false},
-		narrationSentence{slow("I would search the logs of the gateway next"), true, false},
-		narrationSentence{"Login\n- Compare the pool settings.", true, false},
+		narrationSentence{slow("Checkout response time rose by 300 ms"), true},
+		narrationSentence{slow("Users saw checkout response times rise by 300 ms"), true},
+		narrationSentence{slow("Checkout got much worse"), true},
+		narrationSentence{cited("Login got much worse", narrationLogin), true},
+		narrationSentence{"Search the logs for clues.", true},
+		narrationSentence{"Search for clues in the logs of the gateway.", true},
+		narrationSentence{"Pay attention to the pool settings.", true},
+		narrationSentence{"I would search the logs and export the profile.", true},
+		narrationSentence{slow("I would search the logs of the gateway next"), true},
+		narrationSentence{"Login\n- Compare the pool settings.", true},
 	))
 	bundle.Assessment.Anomalies[2].Series = "transaction/Order/error_rate"
 	checkNarrationSentences(t, bundle, []narrationSentence{
-		{slow("Checkout p95 latency rose by 300 ms, so in order to confirm this compare the pool settings"), true, false},
-		{slow("The 300 ms rise in order that users saw"), false, false},
+		{slow("Checkout p95 latency rose by 300 ms, so in order to confirm this compare the pool settings"), true},
+		{slow("The 300 ms rise in order that users saw"), false},
 	})
 }
 
@@ -1009,7 +1044,7 @@ func TestNarrationClaimsOfAChangeFromTheStart(t *testing.T) {
 	bundle.Assessment.Detection.Levels = []rca.LoadLevel{{Start: x.Onset, End: x.End}}
 	checkNarrationSentences(t, bundle, []narrationSentence{
 		{text: cited("Checkout p95 latency began to change at 12:03:20 UTC", narrationSlowed)},
-		{cited("Checkout p95 latency rose by 300 ms", narrationSlowed), true, true},
+		{cited("Checkout p95 latency rose by 300 ms", narrationSlowed), true},
 		{text: cited("Checkout p95 latency rose by 300 ms at 12:03:20 UTC", narrationSlowed)},
 		{text: cited("Checkout p95 latency rose by 300 ms from 12:03:20 UTC", narrationSlowed)},
 		{text: cited("Checkout p95 latency rose by 300 ms since 12:03:20 UTC", narrationSlowed)},
@@ -1018,15 +1053,10 @@ func TestNarrationClaimsOfAChangeFromTheStart(t *testing.T) {
 		{text: cited("Checkout p95 latency began to change after cpu.time · Dynatrace", narrationSlowed, narrationCPU)},
 		{text: cited("cpu.time · Dynatrace began before Checkout p95 latency", narrationSlowed, narrationCPU)},
 		// What was so then may be said, and so may its end and its value at a time.
-		{cited("Checkout p95 latency was already higher at 12:03:20 UTC", narrationSlowed), true, false},
-		{cited("Checkout p95 latency had recovered by 12:06:20 UTC", narrationSlowed), true, true},
-		{cited("Checkout p95 reached 3,240 ms at 12:03:40", narrationSlowRef), true, false},
+		{cited("Checkout p95 latency was already higher at 12:03:20 UTC", narrationSlowed), true},
+		{cited("Checkout p95 latency had recovered by 12:06:20 UTC", narrationSlowed), true},
+		{cited("Checkout p95 reached 3,240 ms at 12:03:40", narrationSlowRef), true},
 	})
-	for _, given := range newNarrationFacts(bundle).narratorFacts().Changes {
-		if (given.Began == "") != (given.ID == narrationSlowed) {
-			t.Errorf("%+v", given)
-		}
-	}
 }
 
 // A critique may deny a cause of any series. The denial stands right before what it
@@ -1043,7 +1073,7 @@ func TestNarrationClaimsReadAPlainDenial(t *testing.T) {
 		slow("Resource pressure is unlikely to have caused the rise in Checkout p95 latency"), slow("The rise in Checkout p95 latency was not due to resource pressure"), slow("Resource pressure is not to blame for Checkout p95 latency"),
 		cited("A slow query is not the cause of the rise in Checkout p95 latency", narrationSlowed, narrationSecond),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, text := range []string{
 		// Not all of it is denied.
@@ -1081,7 +1111,7 @@ func TestNarrationClaimsProveNoCause(t *testing.T) {
 			lead("Under certain loads resource pressure looks different"), lead("Resource pressure is definitely worth a look"), lead("Resource pressure is clearly the leading hypothesis"), lead("Make sure to profile resource pressure"),
 			"To confirm resource pressure, profile the service.", "The release was confirmed by the owner.", lead("The release was confirmed by the owner"),
 		} {
-			table = append(table, narrationSentence{text: text, loose: true})
+			table = append(table, narrationSentence{text: text, ok: true})
 		}
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
 	}
@@ -1121,7 +1151,7 @@ func TestNarrationClaimsDenyOnlyTheCauseTheyName(t *testing.T) {
 			slow("Resource pressure coincided with the rise in Checkout p95 latency but did not cause it"), slow("Checkout p95 latency rose by 300 ms, which coincided with resource pressure, not because of the release"),
 			lead("Resource pressure was not caused by the release"), lead("Resource pressure did not cause this"),
 		} {
-			table = append(table, narrationSentence{text: text, loose: true})
+			table = append(table, narrationSentence{text: text, ok: true})
 		}
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
 	}
@@ -1144,7 +1174,7 @@ func TestNarrationClaimsDenyNoCitedChange(t *testing.T) {
 		slow("The release did not slow Checkout p95 latency"), slow("The release didn't increase Checkout p95 latency"), slow("The release did not affect Checkout p95 latency"), cart("The release did not reduce Cart throughput"),
 		cited("Resource pressure did not increase Checkout p95 latency", narrationSlowed, narrationLead),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), table)
 }
@@ -1167,7 +1197,7 @@ func TestNarrationClaimsOfWhatAlreadyDiffered(t *testing.T) {
 		slow("Checkout p95 latency was already higher at 12:03:20 UTC"), slow("At 12:03:20 UTC, Checkout p95 latency was already higher"), slow("Checkout p95 latency had already been elevated at 12:03:20 UTC"),
 		slow("Checkout p95 latency already differed from the baseline run at 12:03:20 UTC"), slow("Checkout p95 latency was already higher at 12:03:20 UTC and had recovered by 12:06:20 UTC"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	checkNarrationSentences(t, bundle, table)
 }
@@ -1182,7 +1212,7 @@ func TestNarrationClaimsProveWhatIsNoCause(t *testing.T) {
 		lead("Profile cart-api to get proof of resource pressure"), lead("A profile of cart-api confirms resource pressure or rules it out"), lead("Look for proof of resource pressure"),
 		cited("The rise in Checkout p95 latency is confirmed, and resource pressure is the leading hypothesis", narrationSlowed, narrationLead),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, text := range []string{
 		lead("The breach is confirmed, and so is resource pressure"), lead("The breach is confirmed as resource pressure"), lead("The breach is confirmed, and resource pressure is proven"), lead("The diagnosis is confirmed, and resource pressure is the leading hypothesis"),
@@ -1233,7 +1263,7 @@ func TestNarrationClaimsTakeNothingBackInAnAside(t *testing.T) {
 		login("The logs confirm that resource pressure did not cause Login error rate"), login("That resource pressure did not cause Login error rate is confirmed"), login("Resource pressure did not cause Login error rate, that is certain"),
 		login("Resource pressure did not cause Login error rate, the logs confirm"), login("Login error rate was not caused by resource pressure, that is proven"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
@@ -1249,7 +1279,7 @@ func TestNarrationClaimsDenyAllOfWhatIsDenied(t *testing.T) {
 		login("Resource pressure did not cause Login error rate, which began much later"), login("Resource pressure does not explain Login error rate, as both have different timing"), login("Resource pressure does not explain Login error rate as both have different timing"),
 		login("Resource pressure does not explain Login error rate, since some pools were idle"), login("Resource pressure did not cause Login error rate, all pools were idle"), login("Login error rate was not caused by resource pressure, which began much later"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, text := range []string{
 		login("Resource pressure does not explain much of the rise in Login error rate"), login("Resource pressure does not explain Login error rate, at least not all of it"), login("Resource pressure does not explain Login error rate, or not entirely"),
@@ -1288,7 +1318,7 @@ func TestNarrationClaimsTellWhatWasProven(t *testing.T) {
 		lead("Get proof of resource pressure"), lead("Profile cart-api and get proof of resource pressure"),
 		lead("The profile is the check that confirms or refutes resource pressure"), lead("A profile of cart-api confirms it or rules it out"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
@@ -1346,7 +1376,7 @@ func TestNarrationClaimsDenyWhatWasSeenOfASeries(t *testing.T) {
 		slow("Resource pressure is not the cause of the Checkout latency"),
 		slow("Resource pressure did not cause the latency on Checkout"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
@@ -1386,7 +1416,7 @@ func TestNarrationClaimsTakeBackPartOfADenial(t *testing.T) {
 		login("Resource pressure does not explain Login error rate, full stop"),
 		login("Resource pressure does not explain Login error rate, its own pools were idle"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
@@ -1430,7 +1460,7 @@ func TestNarrationClaimsOrderACheck(t *testing.T) {
 		lead("Measure CPU use to get proof of resource pressure"),
 		lead("Look at failed requests for proof of resource pressure"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
@@ -1475,15 +1505,15 @@ func TestNarrationClaimsTellACauseAsLess(t *testing.T) {
 		lead("The breach is confirmed, and resource pressure is the leading hypothesis"),
 		lead("The breach is confirmed, and resource pressure is a candidate"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
 	}
 	// How sure or how likely it is, is held against its confidence.
 	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), []narrationSentence{
-		{text: lead("The breach is confirmed and the confidence in resource pressure is high"), loose: true},
-		{text: slow("The breach is confirmed, and resource pressure most likely caused the rise in Checkout p95 latency"), loose: true},
+		{text: lead("The breach is confirmed and the confidence in resource pressure is high"), ok: true},
+		{text: slow("The breach is confirmed, and resource pressure most likely caused the rise in Checkout p95 latency"), ok: true},
 		{text: slow("The breach is confirmed, and resource pressure caused the rise in Checkout p95 latency")},
 		{text: slow("The breach is confirmed, and resource pressure most likely caused the rise in Checkout p95 latency and is proven")},
 	})
@@ -1523,7 +1553,7 @@ func TestNarrationClaimsProveACauseWithADenialOnIt(t *testing.T) {
 		lead("It is certain that resource pressure cannot explain the restart"),
 		login("The logs confirm the Login errors are unrelated to resource pressure"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
@@ -1595,7 +1625,7 @@ func TestNarrationClaimsReadTheClauseAfterADenial(t *testing.T) {
 		login("Resource pressure did not cause the Login errors, based on the logs"),
 		login("The Login errors were not caused by resource pressure, they began earlier"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
@@ -1638,7 +1668,7 @@ func TestNarrationClaimsReadAnAmountAfterADenial(t *testing.T) {
 		login("Resource pressure does not explain Login error rate, all pods sat idle"),
 		login("Resource pressure does not explain Login error rate, most of the errors came earlier"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
@@ -1678,7 +1708,7 @@ func TestNarrationClaimsTellAnOrderFromAStatement(t *testing.T) {
 		lead("Run load tests with the same users to get proof of resource pressure"),
 		lead("Next, check the logs collected for proof of resource pressure"),
 	} {
-		table = append(table, narrationSentence{text: text, loose: true})
+		table = append(table, narrationSentence{text: text, ok: true})
 	}
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })

@@ -2171,7 +2171,6 @@ viewers read it, each save is a new revision and an audit event
 | Show root cause (`root_cause.present`) | Summary, Results, the dashboard, Command Center, Diagnostics and reports present v2 (each response carries `presented`) | `APEXLOAD_RCA_V2_PRESENT_PROJECTS` |
 | Analyze every archived run (`root_cause.auto_analyze`) | Queues an analysis when a run's archive is finalized; needs `enabled` | `APEXLOAD_RCA_AUTO_ANALYZE_PROJECTS` |
 | Capture provider evidence at archive time (`root_cause.auto_enrich`) | Freezes an enriched evidence revision at finalize, and asks the run's providers again after an analysis (see Enrichment below) | `APEXLOAD_RCA_AUTO_ENRICH_PROJECTS` |
-| Let AI write up an analysis (`root_cause.narrate`) | Editors can have the configured AI provider write a completed analysis up, if the AI policy allows it (see AI write-ups below); off by default | none |
 | Business-key lookups (`business_keys.enabled`) | See [Business keys](NATIVE_ANALYTICS.md#business-keys) | `APEXLOAD_BUSINESS_KEY_PROJECTS` |
 
 A flag is on when the project sets it **or** the deployment's list names the
@@ -2226,7 +2225,6 @@ summary's view lists its own findings the same way, with no hypothesis.
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff?against=` | Viewer | `apexload.rca_revision_diff.v1`: what differs from another analysis of the run, by default the one completed before it (see History below); 404 for an unknown `against`, 409 until both have completed |
 | `GET /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history?run=&limit=` | Viewer | `apexload.rca_history.v1`: what the analyses of the scenario's runs found, the newest run first (10 unless `limit` says, at most 50), as of `run` when named (see History below) |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check` | Viewer | Whether a narrative `{narrative, check_version}` stays within the analysis's bundle (see Agents and critiques) |
-| `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narrative` | Editor | The analysis written up by the configured AI provider, or its own text when none of the model's passes the check (see AI write-ups below); 403 when the project or the AI policy does not allow it, 503 when no provider is configured |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Viewer | The analysis's critiques, oldest first |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Editor | 201 with the stored critique; 422 with the check when the narrative fails it |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts` | Viewer | What analysts said of the analysis, the oldest first, replaced verdicts included (see Analyst verdicts below) |
@@ -2665,7 +2663,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   its result says which decided. Version 2 decides when the request says
   `"check_version": 2`. A request that names none is decided by version 1 for one
   release, and `advisories` lists what version 2 rejects in it; after that release
-  version 2 decides for all. Stored critiques keep the check they passed.
+  version 2 decides for all. Stored critiques keep the check they passed, and the
+  panel marks each that passed only version 1, with how many things version 2 rejects.
   Version 2 reads the narrative one sentence or list item at a time:
   - A claim with a number, a time, a series' name or a causal word cites the IDs it
     rests on, in the same claim (`missing_citation`).
@@ -2702,7 +2701,8 @@ summary's view lists its own findings the same way, with no hypothesis.
     amount with a verb of its own (`all of the pods were idle`) is of something
     else. A clause after a denial that speaks of the cause or the change may only
     deny too, tell who says so (`the logs confirm it`), or say when or whether a
-    thing was (`it began later`); any other verb is read as an effect (`it
+    thing was (`it began later`), or end the sentence by saying that the change `has no
+    supported cause` or that the denial `is supported by the logs`; any other verb is read as an effect (`it
     prolonged them`), and so is a clause joined by `and` or `but`. The change may be named by its series
     and what was seen of it (`the Login errors`, `the errors on Login`); `the Login
     restart` is another effect. A denial of the change itself (`did not increase`) is
@@ -2736,6 +2736,14 @@ summary's view lists its own findings the same way, with no hypothesis.
     is called Search.
   - Opinions that hold none of these are not read, so a critique that passes is not
     thereby true.
+  - **Known limits.** The check reads wording by rules, and some false causal claims
+    pass at any confidence. After a plain denial, a noun or an adjective can give the
+    cause its part back: `Resource pressure did not cause the Login errors, it was the
+    driver of their growth` passes, and so do `the catalyst for their growth` and
+    `instrumental in their growth`. `TestNarrationClaimsKnownLimits` pins those
+    known. A pass therefore means that the citations, numbers, times and directions
+    hold and that no overstated cause was recognized, not that there is none; the
+    panel says so above the critiques.
 
   Version 1 rejects a narrative that cites a reference ID
   (`anomaly-…`, `hypothesis-…`, `evidence-…` or the analysis ID) the bundle
@@ -2748,20 +2756,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   from the analysis with its author kind (`agent` or `analyst`), model and
   author, at most 100 per analysis; it never changes the assessment and
   goes with its run. The explain provider remains `deterministic-local`.
-- **AI write-ups.** Where a project turns on `root_cause.narrate`, a system
-  administrator has configured the AI agent and the AI policy allows its provider
-  for the project, the analysis response says `narrate` and an editor can press
-  **Write up with AI**. The provider gets the analysis's own statements, its
-  changes and its leading hypotheses, with the names of transactions, components
-  and devices in them; it gets no log line, evidence excerpt, locator or link.
-  Its text is held to version 2 of the check in a stricter form: every sentence
-  cites what it rests on and either repeats a statement of the analysis or has one
-  of the few forms the check reads in full, so what the check cannot judge is
-  rejected (`unchecked_wording`). A rejected text goes back once with the issues.
-  When the second fails too, or the provider does not answer, the response holds
-  the analysis's own text with `source: analysis` and the `reason`. `headline` is
-  always the analysis's own. A write-up is not stored, appears in no report,
-  export or notification, and leaves an `rca.narrative.generate` audit event.
+- **No AI write-ups.** APEX Load has no model write an analysis up. That was to
+  follow only once the narration check accepted no false claim of an adversarial
+  corpus, and it does accept some (see Known limits above), so the narrative of an
+  analysis is always the one told from its data.
 - **Clients.** `apexctl rca analyze --id RUN [--enrich] [--baseline-id RUN]`,
   `apexctl rca status --id RUN --analysis-id ID`, `apexctl rca show --id RUN`
   (`--format table` or `markdown` writes the response's `view` for people, with
@@ -2778,8 +2776,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   decides mappings (`approve` and `reject` take `--candidate ID` or a pair, and
   `--revision` refuses if the decision changed since it was read); MCP tools
   `run_rca_analyze`, `run_rca_status`, `run_rca_assessment`,
-  `run_rca_bundle`, `run_rca_check_narration`, `run_rca_critiques`,
-  `run_rca_critique_add` and `run_rca_write_up`, and `rca_mapping_candidates`, `rca_mapping_list`,
+  `run_rca_bundle`, `run_rca_check_narration`, `run_rca_critiques` and
+  `run_rca_critique_add`, and `rca_mapping_candidates`, `rca_mapping_list`,
   `rca_mapping_get`, `rca_mapping_create`, `rca_mapping_update` and
   `rca_mapping_delete`.
 

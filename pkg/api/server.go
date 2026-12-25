@@ -89,8 +89,6 @@ type Server struct {
 	// commentary saves.
 	archiveUnavailable archiveUnavailableTracker
 	prometheusClient   func(prometheus.Config, prometheus.Credentials) (*prometheus.Client, error)
-	// rcaNarratorProvider replaces the configured AI provider in tests.
-	rcaNarratorProvider func(AIAgentSettings) (aiAgentProvider, error)
 	// elasticHTTPClient replaces the allowlisted Elasticsearch query client in tests.
 	elasticHTTPClient *http.Client
 	// azureLogsHTTPClient replaces the client of Log Analytics sources in tests.

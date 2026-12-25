@@ -15,7 +15,6 @@ import RcaCauseTable from './RcaCauseTable'
 import RcaDevices from './RcaDevices'
 import RcaHistory from './RcaHistory'
 import RcaTimeline from './RcaTimeline'
-import RcaWriteUp from './RcaWriteUp'
 import RcaVerdicts, { RcaAcceptance, RcaAcceptedCauses, RcaCurrentVerdicts, useRcaVerdicts } from './RcaVerdicts'
 import {
   formatRcaDuration,
@@ -267,7 +266,8 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
 }
 
 // RcaCritiques lists the reviews stored for an analysis. Each passed the
-// narration check against the analysis's bundle; none changes it.
+// narration check against the analysis's bundle, and one that passed only its
+// older version says so; none changes the analysis.
 function RcaCritiques({ testId, analysisId }: { testId: string; analysisId: string }) {
   const api = useApi()
   const [critiques, setCritiques] = useState<RcaCritique[]>([])
@@ -283,11 +283,12 @@ function RcaCritiques({ testId, analysisId }: { testId: string; analysisId: stri
   return (
     <details className="rca-critiques">
       <summary>Critiques ({critiques.length})</summary>
-      <p className="run-report-muted">Reviews of this analysis by agents or analysts. Each was checked against the analysis's evidence; none changes it.</p>
+      <p className="run-report-muted">Reviews of this analysis by agents or analysts. The IDs, numbers and times in each were checked against the analysis's evidence. The check does not read every wording, so a cause a review states may still go further than the analysis does. None changes it.</p>
       <ul>{critiques.map(c => (
         <li key={c.id}>
           <strong>{c.author_kind === 'agent' ? `Agent${c.model ? ` (${c.model})` : ''}` : 'Analyst'}</strong>{c.created_by ? ` · ${c.created_by}` : ''} · {formatRcaTime(c.created_at)}
           <p>{c.narrative}</p>
+          {c.check?.check_version !== 2 && <p className="run-report-muted">Passed only the older check, which does not compare each statement with what it cites.{c.check?.advisories?.length ? ` The current check does not accept ${c.check.advisories.length === 1 ? 'one thing' : `${c.check.advisories.length} things`} in it.` : ''}</p>}
         </li>
       ))}</ul>
     </details>
@@ -599,7 +600,6 @@ export default function RootCausePanel({ testId, model, report, history, history
         {response?.analysis_id && <RcaHistory testId={testId} analysisId={response.analysis_id} projectId={projectId} scenarioId={scenarioId} />}
         {response?.analysis_id && <RcaVerdicts key={response.analysis_id} testId={testId} analysisId={response.analysis_id} hypotheses={assessment.hypotheses.map(h => ({ id: h.id, label: `#${h.rank} ${rcaSignatureLabel(h.signature)}` }))} model={verdicts} canGive={canAnalyze} />}
         {projectId && <RcaAcceptedCauses key={projectId} projectId={projectId} canAccept={canAcceptCauses} onChange={model.reload} />}
-        {canAnalyze && response?.narrate && response.analysis_id && <RcaWriteUp key={`write-up-${response.analysis_id}`} testId={testId} analysisId={response.analysis_id} />}
         {response?.analysis_id && <RcaCritiques testId={testId} analysisId={response.analysis_id} />}
         <p className="rca-provenance run-report-muted">Engine {assessment.inputs.engine} · evidence revision {assessment.inputs.evidence_revision}{assessment.inputs.baseline ? ' · with baseline' : ''}{assessment.inputs.browser_selection ? ` · browser selection receipt …${assessment.inputs.browser_selection.slice(-8)}` : ''}</p>
       </>}

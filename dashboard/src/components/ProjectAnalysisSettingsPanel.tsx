@@ -23,8 +23,8 @@ interface FlagRow {
   label: string
   description: string
   // env is the controller's environment list that turns the flag on for
-  // the projects it names; without one only the project does.
-  env?: string
+  // the projects it names.
+  env: string
 }
 
 const ROWS: FlagRow[] = [
@@ -32,7 +32,6 @@ const ROWS: FlagRow[] = [
   { flag: { group: 'root_cause', key: 'present' }, label: 'Show root cause in summaries and reports', description: 'Run summaries, Results, the dashboard, Command Center, Diagnostics and exported reports show the generated root cause. Run validity is shown either way.', env: 'APEXLOAD_RCA_V2_PRESENT_PROJECTS' },
   { flag: { group: 'root_cause', key: 'auto_analyze' }, label: 'Analyze every archived run automatically', description: 'An analysis is queued as soon as a run’s archive is finalized. Requested analyses still run first.', env: 'APEXLOAD_RCA_AUTO_ANALYZE_PROJECTS' },
   { flag: { group: 'root_cause', key: 'auto_enrich' }, label: 'Capture provider evidence when a run is archived', description: 'Freezes the monitor sources and datasets as they stand at archive time. After an analysis, the run\'s direct monitor sources are asked once more about the times it found, and the run is analyzed again.', env: 'APEXLOAD_RCA_AUTO_ENRICH_PROJECTS' },
-  { flag: { group: 'root_cause', key: 'narrate' }, label: 'Let AI write up an analysis', description: 'When an editor asks, the analysis’s statements and the names in them go to the AI provider a system administrator configured, if policy allows it. Only a text in which every sentence passes a check against the analysis is shown.' },
   { flag: { group: 'business_keys', key: 'enabled' }, label: 'Allow business-key lookups', description: 'Approved business-key mappings digest values such as order IDs, and editors can find a run’s requests and logs by them.', env: 'APEXLOAD_BUSINESS_KEY_PROJECTS' },
 ]
 

@@ -67,8 +67,6 @@ type narrationClaim struct {
 	cites      []narrationCite
 	// quote is the claim of the deterministic narrative it repeats word for word.
 	quote *narrationQuote
-	// titled says that text stands under its own title.
-	titled bool
 }
 
 type narrationCite struct {
@@ -83,9 +81,6 @@ type narrationQuote struct {
 	refs []string
 	// title is its claim's; the headline has none.
 	title string
-	// alone says it can be read by itself. The others lean on what the narrative
-	// tells just before them: "It covers", or a list of causes.
-	alone bool
 }
 
 // narrationFacts are what a bundle says, by what a narrative may cite.
@@ -105,8 +100,6 @@ type narrationFacts struct {
 	phrases map[byte][]string
 	units   []string
 	quotes  []narrationQuote
-	// told are the same texts as the narrative tells them, the headline first.
-	told []narrationQuote
 	// numbers are all of the bundle's, to tell a number bound to the wrong thing
 	// from one that is nowhere.
 	numbers []float64
@@ -197,16 +190,14 @@ func (f *narrationFacts) quote(n *RCANarrative) {
 	if n.Template == rcaNarrativeSupported {
 		headline = f.leads
 	}
-	f.quotes = append(f.quotes, narrationQuote{text: n.Headline, refs: headline, alone: true})
+	f.quotes = append(f.quotes, narrationQuote{text: n.Headline, refs: headline})
 	for _, c := range n.Claims {
 		refs := c.References
 		if len(refs) == 0 {
 			refs = []string{f.a.AnalysisID}
 		}
-		f.quotes = append(f.quotes, narrationQuote{text: c.Text, refs: refs, title: rcaClaimTitle(c.Kind),
-			alone: slices.Contains([]string{rcaClaimWhat, rcaClaimNextCheck, rcaClaimMissing}, c.Kind) || c.Kind == rcaClaimWhen && (strings.Contains(c.Text, " began to change at ") || strings.Contains(c.Text, " already differed from the baseline run "))})
+		f.quotes = append(f.quotes, narrationQuote{text: c.Text, refs: refs, title: rcaClaimTitle(c.Kind)})
 	}
-	f.told = slices.Clone(f.quotes)
 	slices.SortStableFunc(f.quotes, func(x, y narrationQuote) int { return len(y.text) - len(x.text) })
 }
 
@@ -527,7 +518,7 @@ func (r *narrationReader) quoted() bool {
 	for i := range r.f.quotes {
 		quote := &r.f.quotes[i]
 		// Under another title it would say something else.
-		rest, titled := strings.CutPrefix(r.text[r.pos:], quote.title+": ")
+		rest := strings.TrimPrefix(r.text[r.pos:], quote.title+": ")
 		body := strings.TrimSuffix(narrationSpaces(quote.text), ".")
 		if body == "" || !strings.HasPrefix(rest, body) {
 			continue
@@ -568,7 +559,7 @@ func (r *narrationReader) quoted() bool {
 			}
 		}
 		end := len(r.text) - len(tail)
-		r.out = append(r.out, narrationClaim{start: r.pos, end: end, cites: cites, quote: quote, titled: titled && quote.title != ""})
+		r.out = append(r.out, narrationClaim{start: r.pos, end: end, cites: cites, quote: quote})
 		r.pos, r.closed = end, -1
 		return true
 	}

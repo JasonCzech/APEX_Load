@@ -1239,15 +1239,12 @@ type ProjectAnalysisSettings struct {
 // ProjectRootCauseSettings gate root-cause v2 for a project. Enabled computes
 // analyses, Present shows them in summaries and reports, AutoAnalyze queues
 // one for every archived run (it needs Enabled) and AutoEnrich freezes an
-// enriched evidence revision when a run's archive is finalized. Narrate lets the
-// configured AI model write a completed analysis up when an editor asks; no
-// deployment list turns it on.
+// enriched evidence revision when a run's archive is finalized.
 type ProjectRootCauseSettings struct {
 	Enabled     bool `json:"enabled"`
 	Present     bool `json:"present"`
 	AutoAnalyze bool `json:"auto_analyze"`
 	AutoEnrich  bool `json:"auto_enrich"`
-	Narrate     bool `json:"narrate"`
 }
 
 // ProjectBusinessKeySettings gate business-key digests and lookups.

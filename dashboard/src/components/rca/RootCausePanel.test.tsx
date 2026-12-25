@@ -338,6 +338,24 @@ describe('RootCausePanel', () => {
     expect(critiques.textContent).toContain('Critiques (1)')
     expect(critiques.textContent).toContain('Agent (deterministic-local) · service-account:sa-1')
     expect(critiques.textContent).toContain('CPU rose 60 points before Checkout slowed.')
+    expect(critiques.textContent).toContain('may still go further than the analysis does')
+  })
+
+  it('says which critiques passed only the older narration check', async () => {
+    const critique = { analysis_id: 'rca-1', revision: 2, created_at: '2026-10-05T13:00:00Z', author_kind: 'agent', narrative: 'A review.' }
+    const advisory = { kind: 'missing_citation', text: 'A review.', offset: 0, detail: 'cites nothing' }
+    mocks.api.getRootCauseCritiques.mockResolvedValue({ critiques: [
+      { ...critique, id: 'current', check: { check_version: 2 } },
+      { ...critique, id: 'advised', check: { check_version: 1, advisories: [advisory, advisory] } },
+      { ...critique, id: 'before-versions', check: {} },
+    ] })
+    await render(model(rcaTestResponse()))
+    const [current, advised, before] = [...container.querySelectorAll('.rca-critiques li')].map(li => li.textContent)
+    expect(current).not.toContain('older check')
+    expect(advised).toContain('Passed only the older check')
+    expect(advised).toContain('does not accept 2 things in it')
+    expect(before).toContain('Passed only the older check')
+    expect(before).not.toContain('does not accept')
   })
 
   it('offers no analysis where the project computes none', async () => {

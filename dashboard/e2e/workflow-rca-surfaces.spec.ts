@@ -30,7 +30,7 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   await expect(settings.getByRole('status')).toHaveText('Saved as revision 1.')
   const saved = await json(await request.get(`/api/v1/projects/${workspace.projectId}/analysis-settings`)) as { effective: { root_cause: Record<string, boolean> }; settings: { revision: number } }
   expect(saved.settings.revision).toBe(1)
-  expect(saved.effective.root_cause).toEqual({ enabled: true, present: true, auto_analyze: true, auto_enrich: false, narrate: false })
+  expect(saved.effective.root_cause).toEqual({ enabled: true, present: true, auto_analyze: true, auto_enrich: false })
   await settings.screenshot({ path: testInfo.outputPath('project-analysis-settings.png') })
 
   const start = Date.parse('2026-10-05T12:00:00Z')

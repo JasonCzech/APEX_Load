@@ -6648,11 +6648,11 @@ describe('SettingsPage', () => {
                 project_id: 'project-1',
                 settings: {
                   revision: 'r1',
-                  root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false, narrate: false },
+                  root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
                   business_keys: { enabled: false },
                 },
                 forced_by_env: {
-                  root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false, narrate: false },
+                  root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
                   business_keys: { enabled: false },
                 },
               }
@@ -6752,11 +6752,11 @@ describe('SettingsPage', () => {
             project_id: 'project-1',
             settings: {
               revision: 'r1',
-              root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false, narrate: false },
+              root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
               business_keys: { enabled: false },
             },
             forced_by_env: {
-              root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false, narrate: false },
+              root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
               business_keys: { enabled: false },
             },
           }
@@ -7070,11 +7070,11 @@ describe('SettingsPage', () => {
         project_id: 'project-pool',
         settings: {
           revision: 'r1',
-          root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false, narrate: false },
+          root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
           business_keys: { enabled: false },
         },
         forced_by_env: {
-          root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false, narrate: false },
+          root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false },
           business_keys: { enabled: false },
         },
       }),

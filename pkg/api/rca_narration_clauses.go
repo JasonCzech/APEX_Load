@@ -38,10 +38,15 @@ var (
 	// An order's verb that is a thing too, and what follows only the verb.
 	narrationVerbOrThing = narrationWordSet("check profile run repeat record trace test capture measure use look rerun")
 	narrationDeterminers = narrationWordSet("the a an this that these those its their our your any all each every both some another more")
-	narrationPlaces      = narrationWordSet("of in into on at to from for with without by through via over under near between behind inside within across around during after before since until against per using including and or than as")
+	narrationPlaces      = narrationWordSet("of in into on at to from for with without by through via over under near between behind inside within across around during throughout after before since until against per using including and or than as")
 	// Verbs by which a thing holds a proof: "test runs contain the data for".
 	narrationHolds = narrationWordSet("contain contains hold holds show shows stand stands carry carries include includes have has reveal reveals indicate indicates sit sits lie lies remain remains give gives provide provides tell tells say says mean means")
 )
+
+// narrationPlainEnd is a last clause after a denial that says no more than it: that the
+// change has no known cause, or that the denial is supported. It is read whole and to the
+// end of the sentence, for "no cause but it" and "supported by the pressure" say more.
+var narrationPlainEnd = regexp.MustCompile(` [^\s\p{L}\p{N}§_]+ (?:(?:which|they|these|it) (?:has|have|had) no (?:(?:supported|known|likely) )?causes?|(?:this|that|which|it) (?:is|was) supported by (?:the )?(?:logs|metrics|data|evidence))[ .]*$`)
 
 // narrationRestates reports whether what follows a denial may say again that the cause
 // did something to the change. A clause that speaks of neither is of something else. One

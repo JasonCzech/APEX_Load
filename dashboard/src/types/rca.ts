@@ -762,8 +762,6 @@ export interface RcaAnalysisResponse {
   // analysis_enabled says whether the project computes new analyses; saved
   // ones stay readable when it does not.
   analysis_enabled?: boolean
-  // narrate says whether an editor can have the analysis written up by AI.
-  narrate?: boolean
   // auto_analyze says whether the project analyzes every archived run.
   auto_analyze?: boolean
   // origin is requested (asked for) or automatic (queued when the run's
@@ -826,30 +824,9 @@ export interface RcaCritique {
   author_kind: 'agent' | 'analyst'
   model?: string
   narrative: string
-}
-
-// RcaNarrationCheck is the check of a text against its analysis (Go RCANarrationCheck).
-export interface RcaNarrationCheck {
-  ok: boolean
-  check_version?: number
-  references: string[]
-  numbers: number
-  issues: Array<{ kind: string; text?: string; offset: number; detail: string }>
-}
-
-// RcaWriteUp is an analysis written up on request (Go RCAWriteUp). source is
-// analysis, with a reason, when no text of the model's passed the check.
-export interface RcaWriteUp {
-  analysis_id: string
-  revision: number
-  headline: string
-  narrative: string
-  source: 'model' | 'analysis'
-  reason?: string
-  provider?: string
-  model?: string
-  attempts: number
-  check: RcaNarrationCheck
+  // check is the check it passed (Go RCANarrationCheck). Without check_version 2
+  // that was the older check, and advisories are what version 2 rejects in it.
+  check?: { check_version?: number; advisories?: Array<{ kind: string; text: string; offset: number; detail: string }> }
 }
 
 // RcaNarrative tells an assessment in order (Go RCANarrative). Every surface
@@ -1358,7 +1335,7 @@ export interface RcaAcceptCauseRequest {
 
 // ProjectAnalysisGates are a project's analysis gates (Go AnalysisGates).
 export interface ProjectAnalysisGates {
-  root_cause: { enabled: boolean; present: boolean; auto_analyze: boolean; auto_enrich: boolean; narrate: boolean }
+  root_cause: { enabled: boolean; present: boolean; auto_analyze: boolean; auto_enrich: boolean }
   business_keys: { enabled: boolean }
 }
 

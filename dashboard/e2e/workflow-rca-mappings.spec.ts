@@ -15,7 +15,7 @@ test('an approved mapping raises a hypothesis\'s confidence once its run is anal
   const workspace = await createWorkspace(request)
   const project = `project_id=${encodeURIComponent(workspace.projectId)}`
   const settingsPath = `/api/v1/projects/${workspace.projectId}/analysis-settings`
-  await json(await request.put(settingsPath, { data: { expected_revision: 0, root_cause: { enabled: true, present: true, auto_analyze: false, auto_enrich: false, narrate: false }, business_keys: { enabled: false } } }))
+  await json(await request.put(settingsPath, { data: { expected_revision: 0, root_cause: { enabled: true, present: true, auto_analyze: false, auto_enrich: false }, business_keys: { enabled: false } } }))
   const scriptId = await seedScript(request, workspace)
   const runId = idOf(await json(await request.post('/api/v1/tests', { data: { project_id: workspace.projectId, application_id: workspace.applicationId, release_id: workspace.releaseId, name: 'Checkout soak', duration: '10m', groups: [{ name: 'checkout', script_id: scriptId, vusers: 20 }] } })))
 
