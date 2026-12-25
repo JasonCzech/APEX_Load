@@ -134,6 +134,33 @@ func TestRCAMetricSemanticsOfSelectors(t *testing.T) {
 	}
 }
 
+// An imported series that is not read has the role it would have had, and
+// says nothing of how its metric was read.
+func TestRCAImportedRoleOfAnUnreadSeriesIsTheReadOnes(t *testing.T) {
+	decision := func(id, metric, kind string) rcaMetricKind {
+		return rcaMetricKind{ID: id, rcaMetricKindDefinition: rcaMetricKindDefinition{SourceID: "prom", Metric: metric, Kind: kind}}
+	}
+	decisions := []rcaMetricKind{decision("a", "foo_total", "none"), decision("b", "foo_total", signatures.KindCPU), decision("c", "bar", signatures.KindLatency),
+		decision("d", "builtin:service.response.time", signatures.KindCPU)}
+	for _, c := range []struct{ source, metric, role string }{
+		{"prom", "foo_total", rca.RoleContext},
+		{"prom", "bar", rca.RoleContext},
+		{"prom", "builtin:service.response.time", ""},
+		{"other", "builtin:service.response.time", rca.RoleContext},
+		{"other", "foo_total", ""},
+		{"other", "cart_cpu_usage", ""},
+	} {
+		m := newRCAMetricSemantics(&RunArchiveManifest{}, decisions)
+		role := m.importedRole(c.source, c.metric, nil)
+		if limitations := m.limitations(); len(limitations) != 0 {
+			t.Errorf("%s/%s: %+v", c.source, c.metric, limitations)
+		}
+		if _, read := m.imported(c.source, c.metric, "", nil); role != c.role || read != c.role {
+			t.Errorf("%s/%s: unread %q, read %q, want %q", c.source, c.metric, role, read, c.role)
+		}
+	}
+}
+
 func TestRCAMetricKindDecisionsComeFirst(t *testing.T) {
 	bound := 40.0
 	decision := func(id string, kind rcaMetricKindDefinition) rcaMetricKind {

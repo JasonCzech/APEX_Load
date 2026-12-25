@@ -228,8 +228,8 @@ func (s *Server) rcaImportedSeries(ctx context.Context, project, testID string, 
 	}
 	longest, queries, unread := 0, 0, 0
 	drop := func(dataset string, key rcaImportedSeriesKey) {
-		_, role, _ := importedDeclares(key.metric, "", key.identity.Dimensions)
-		leftOut = append(leftOut, rca.Series{ID: "imported/" + dataset + "/" + key.sortKey(), Kind: rca.SeriesImported, Role: role})
+		leftOut = append(leftOut, rca.Series{ID: "imported/" + dataset + "/" + key.sortKey(), Kind: rca.SeriesImported,
+			Role: semantics.importedRole(key.identity.Source, key.metric, key.identity.Dimensions)})
 	}
 datasets:
 	for _, want := range frozen {

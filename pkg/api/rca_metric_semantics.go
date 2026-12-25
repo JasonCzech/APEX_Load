@@ -356,6 +356,16 @@ func (m *rcaMetricSemantics) imported(source, metric, unit string, dimensions ma
 	return semantics, role
 }
 
+// importedRole is the role imported gives a series, for one that is not read:
+// it notes nothing of how the metric was read.
+func (m *rcaMetricSemantics) importedRole(source, metric string, dimensions map[string]string) string {
+	if decision, ok := m.overrides[sourceMetric{source, metric}]; ok {
+		return seriesRole(metricsemantics.RoleOf(decision.Kind))
+	}
+	_, role, _ := importedDeclares(metric, "", dimensions)
+	return role
+}
+
 func importedDeclares(metric, unit string, dimensions map[string]string) (signatures.Semantics, string, bool) {
 	for _, namespace := range []string{metricsemantics.Canonical, metricsemantics.PrometheusMetric, metricsemantics.OTelMetric, metricsemantics.DynatraceSelector, metricsemantics.CloudWatch, metricsemantics.AzureMonitor} {
 		if entry, ok := metricsemantics.Metric(namespace, metric, metricsemantics.Labels(dimensions)); ok {
