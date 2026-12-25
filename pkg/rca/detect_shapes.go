@@ -340,7 +340,10 @@ func (o *detectOutput) slowerTail(in tailInput) {
 			}
 		}
 		if in.earlier != nil {
-			before = in.before.within(key, reference, width)
+			if before = in.before.within(key, reference, width); before.total() < p.TailSamples {
+				// Nothing to compare this load with, so it is no test.
+				continue
+			}
 		}
 		for _, index := range group {
 			pools := poolPoints(s, spans[index], p.TailSamples, p.minBaseline(s))
@@ -357,10 +360,10 @@ func (o *detectOutput) slowerTail(in tailInput) {
 				if len(burst) == 0 {
 					return
 				}
-				from, last := burst[0][0].At, burst[len(burst)-1]
-				end := last[len(last)-1].At.Add(s.Bucket)
-				moved := tailOf(before, in.run.within(key, slices.Concat(burst...), s.Bucket), p)
-				chance := moved.chance * float64(max(len(pools), 1))
+				points, tries := slices.Concat(burst...), float64(max(len(pools), 1))
+				from, end := points[0].At, points[len(points)-1].At.Add(s.Bucket)
+				moved := tailOf(before, in.run.within(key, points, s.Bucket), p)
+				chance := moved.chance * tries
 				pooled := time.Duration(len(burst[0])) * s.Bucket
 				burst = nil
 				if chance >= p.PatternP {
@@ -374,10 +377,17 @@ func (o *detectOutput) slowerTail(in tailInput) {
 					}
 				}
 				// It is told of once: by the rises found in it, or in their place. A
-				// fall of the p95 tells of something else, and stays beside it.
-				tail, changes := timeSpan{from, end}, []timeSpan(nil)
+				// fall of the p95 tells of something else, and stays beside it. So does
+				// a rise that began with typical results slower too: the tail is then
+				// judged without it.
+				tail, changes, whole := timeSpan{from, end}, []timeSpan(nil), []timeSpan(nil)
 				rise := func(a Anomaly) bool {
 					return a.Series == s.ID && a.Scope == scope && a.Direction == DirectionIncrease
+				}
+				without := func(points []SeriesPoint, spans []timeSpan) []SeriesPoint {
+					return slices.DeleteFunc(slices.Clone(points), func(point SeriesPoint) bool {
+						return slices.ContainsFunc(spans, func(c timeSpan) bool { return !point.At.Before(c.from) && point.At.Before(c.to) })
+					})
 				}
 				for _, a := range o.anomalies {
 					if rise(a) {
@@ -387,8 +397,30 @@ func (o *detectOutput) slowerTail(in tailInput) {
 				if toldBy(changes, tail) {
 					return
 				}
+				// Rises without which nothing looks slower are all there was of it. What
+				// is left of a pool need not fill one.
+				few := p
+				few.TailSamples = 1
+				if rest := without(points, changes); len(rest) < len(points) {
+					if tailOf(before, in.run.within(key, rest, s.Bucket), few).chance >= tailSuspect {
+						return
+					}
+					for _, c := range changes {
+						if tail.shared(c) > 0 && slowedWhole(before, in.run.within(key, firstPoints(s, spans[index], c, p.ConfirmBuckets), s.Bucket), p) {
+							whole = append(whole, c)
+						}
+					}
+				}
+				if len(whole) > 0 {
+					points = without(points, whole)
+					if moved = tailOf(before, in.run.within(key, points, s.Bucket), few); moved.chance*tries >= p.PatternP {
+						return
+					}
+					from, end = points[0].At, points[len(points)-1].At.Add(s.Bucket)
+				}
 				o.anomalies = slices.DeleteFunc(o.anomalies, func(a Anomaly) bool {
-					return rise(a) && tail.shared(timeSpan{a.Onset, a.End}) > 0
+					span := timeSpan{a.Onset, a.End}
+					return rise(a) && tail.shared(span) > 0 && !slices.Contains(whole, span)
 				})
 				a := o.anomaly(s, scope, 1, PatternTail, from, end, recovered)
 				a.OnsetUncertainty, a.Level, a.Baseline = pooled+s.clock(), in.levels[index].Label(), in.baseline
@@ -464,6 +496,34 @@ func poolPoints(s Series, points []SeriesPoint, samples, buckets int) [][]Series
 // tailMove is how one of the slow percentiles moved, and the chance of it.
 type tailMove struct{ was, is, chance float64 }
 
+// firstPoints are the first n usable points of a series within a span.
+func firstPoints(s Series, points []SeriesPoint, span timeSpan, n int) []SeriesPoint {
+	var out []SeriesPoint
+	for _, point := range points {
+		if len(out) < n && !point.At.Before(span.from) && point.At.Before(span.to) && usableForSeries(s, point) {
+			out = append(out, point)
+		}
+	}
+	return out
+}
+
+// slowedWhole reports whether typical results slowed, by more than chance, and
+// not only the slowest.
+func slowedWhole(before, after Distribution, p DetectParams) bool {
+	n, m := before.total(), after.total()
+	if m == 0 || after.quantile(.5) <= before.quantile(.5) || !typicalMoved(before, after, p) {
+		return false
+	}
+	then, now := before.beyond(before.quantile(.5)), after.beyond(before.quantile(.5))
+	return binomialTail(then+now, now, float64(m)/float64(n+m)) < p.PatternP
+}
+
+// typicalMoved reports whether the median of two sets moved past the floors.
+func typicalMoved(before, after Distribution, p DetectParams) bool {
+	was := before.quantile(.5)
+	return math.Abs(after.quantile(.5)-was) >= math.Max(p.RelativeFloor*was, p.LatencyFloorMs)
+}
+
 // tailOf compares the slowest results of two sets, and takes the likelier of a
 // slower p95 and p99 to be one. Its chance is 1 when neither rose past the
 // floors, or the median did.
@@ -474,7 +534,7 @@ func tailOf(before, after Distribution, p DetectParams) tailMove {
 	if n < p.TailSamples || m < p.TailSamples {
 		return out
 	}
-	if was := before.quantile(.5); math.Abs(after.quantile(.5)-was) >= floor(was) {
+	if typicalMoved(before, after, p) {
 		return out
 	}
 	for _, q := range []float64{.95, .99} {
