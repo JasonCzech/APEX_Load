@@ -373,6 +373,13 @@ func TestRCATrialCandidatesOfAProject(t *testing.T) {
 		}
 		return codes
 	}
+	// One an import brought is told, and is no second reviewer.
+	give("imported:author-1", rcaImportedAuthor, "h2", "confirmed", nil)
+	if again := readRCAReply[RCATrialCandidateList](t, timeslotRequest(t, server, http.MethodGet, "/api/v1/projects/"+storage.DefaultProjectID+"/root-cause/trial-candidates", nil), http.StatusOK); !slices.ContainsFunc(again.Candidates, func(c RCATrialCandidate) bool {
+		return c.HypothesisID == "h2" && len(c.Reviews) == 4 && slices.Equal(c.Reviewers, []string{"BOB", "ANN"})
+	}) {
+		t.Errorf("%+v", again.Candidates)
+	}
 	device := told["h2 confirmed"]
 	if device.Status != "candidate" || !slices.Equal(device.Reviewers, []string{"BOB", "ANN"}) || len(device.Reviews) != 3 || device.FaultStart == nil || !device.FaultStart.Equal(start) || !device.FaultEnd.Equal(end) ||
 		device.ActualSignature != "device_memory_growth" || device.TargetEntity != "device:"+rcaTestDevice || device.Place != rcaTestDevice || device.RunID != "night-1" || device.Revision != 1 || len(device.Evidence) != 0 ||
@@ -391,5 +398,27 @@ func TestRCATrialCandidatesOfAProject(t *testing.T) {
 		if strings.Contains(string(raw), field) {
 			t.Errorf("a candidate has %s", field)
 		}
+	}
+}
+
+// An analysis that found nothing but accepted causes is not announced.
+func TestRCAAcceptedCausesAloneAreNotAnnounced(t *testing.T) {
+	server, store, analysis, payload := rcaVerdictServer(t)
+	received := notificationCapture(t, server, notificationEventRCAAnalysisCompleted)
+	a := payload.Assessment
+	a.Validity.Verdict = rca.ValidityValid
+	for _, h := range a.Hypotheses {
+		if _, err := store.AcceptRCACause(storage.RCAAcceptedCause{ProjectID: storage.DefaultProjectID, CauseKey: h.CauseKey, Reason: "known", CreatedBy: "ann", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := &storage.RCAAnalysis{ID: analysis, ProjectID: storage.DefaultProjectID, TestID: "night-1", Revision: 1}
+	a.Acceptance.Status = rca.AcceptancePassed
+	server.notifyRCAAnalysisCompleted(done, a)
+	expectNoNotification(t, received)
+	a.Acceptance.Status = rca.AcceptanceBreached
+	server.notifyRCAAnalysisCompleted(done, a)
+	if text := fmt.Sprint(expectNotification(t, received)); !strings.Contains(text, "The run breached its acceptance criteria.") {
+		t.Fatal(text)
 	}
 }

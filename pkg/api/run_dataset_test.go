@@ -599,9 +599,18 @@ func createRichRunDatasetFixture(t *testing.T) datasetFixtureSeed {
 	}); err != nil {
 		t.Fatalf("CreateRCACritique: %v", err)
 	}
+	if _, err := store.CreateRCAVerdict(storage.RCAVerdict{ID: "verdict-alpha-b", ProjectID: "project-alpha", TestID: testID, AnalysisID: createdRCA.ID, Verdict: storage.RCAVerdictRejected,
+		EvidenceDigest: evDigest, CreatedAt: endedAt.Add(5 * time.Second), CreatedBy: "bob-login", AuthorKind: "user", AuthorName: "bob-login"}); err != nil {
+		t.Fatalf("CreateRCAVerdict: %v", err)
+	}
+	// The store takes what the API would not: an import must not.
+	if _, err := store.CreateRCAVerdict(storage.RCAVerdict{ID: "verdict-alpha-c", ProjectID: "project-alpha", TestID: testID, AnalysisID: createdRCA.ID, Verdict: storage.RCAVerdictActualCause, ActualSignature: "nonsense",
+		CreatedAt: endedAt.Add(6 * time.Second), CreatedBy: "cleo-login"}); err != nil {
+		t.Fatalf("CreateRCAVerdict: %v", err)
+	}
 	for i, verdict := range []string{storage.RCAVerdictConfirmed, storage.RCAVerdictRejected} {
 		if _, err := store.CreateRCAVerdict(storage.RCAVerdict{ID: fmt.Sprint("verdict-alpha-", i), ProjectID: "project-alpha", TestID: testID, AnalysisID: createdRCA.ID, Hypothesis: "hyp-1", Verdict: verdict,
-			EvidenceDigest: evDigest, CreatedAt: endedAt.Add(time.Duration(i) * time.Second), CreatedBy: "alice", AuthorKind: "user", AuthorName: "Alice Perf"}); err != nil {
+			EvidenceDigest: evDigest, CreatedAt: endedAt.Add(time.Duration(i) * time.Second), CreatedBy: "alice-login", AuthorKind: "user", AuthorName: "Alice Perf"}); err != nil {
 			t.Fatalf("CreateRCAVerdict: %v", err)
 		}
 	}
@@ -710,6 +719,9 @@ func TestRunDatasetCrossDomainRoundTrip(t *testing.T) {
 	var exportedEnv RunDatasetEnvelope
 	if err := json.Unmarshal(entries[runDatasetFileName], &exportedEnv); err != nil {
 		t.Fatalf("unmarshal %s: %v", runDatasetFileName, err)
+	}
+	if raw := string(entries[runDatasetFileName]); len(exportedEnv.RCAAnalyses) != 1 || len(exportedEnv.RCAAnalyses[0].Verdicts) != 4 || strings.Contains(raw, "alice-login") || strings.Contains(raw, "bob-login") {
+		t.Fatalf("exported verdicts: %+v", exportedEnv.RCAAnalyses)
 	}
 	if exportedEnv.Format != runDatasetFormat || exportedEnv.SchemaVersion != runDatasetSchemaVersion {
 		t.Fatalf("unexpected envelope header: %#v", exportedEnv)
@@ -976,7 +988,8 @@ func TestRunDatasetCrossDomainRoundTrip(t *testing.T) {
 		t.Fatalf("critiques response = %d %s", critResp.Code, critResp.Body.String())
 	}
 	verdicts, err := storeB.ListRCAVerdicts("project-beta", newID, rcaOut.AnalysisID)
-	if err != nil || len(verdicts) != 2 || verdicts[0].SupersededAt == nil || verdicts[1].SupersededAt != nil || verdicts[1].Verdict != storage.RCAVerdictRejected || verdicts[1].AuthorName != "Alice Perf" ||
+	if err != nil || len(verdicts) != 3 || verdicts[2].CreatedBy == verdicts[1].CreatedBy || verdicts[2].SupersededAt != nil ||
+		verdicts[1].AuthorKind != rcaImportedAuthor || rcaVerdictView(verdicts[1], 1).Author != "Alice Perf (imported)" || rcaVerdictView(verdicts[2], 1).Author != "author-2 (imported)" || verdicts[0].SupersededAt == nil || verdicts[1].SupersededAt != nil || verdicts[1].Verdict != storage.RCAVerdictRejected || verdicts[1].AuthorName != "Alice Perf" ||
 		verdicts[1].Hypothesis != "hyp-1" || verdicts[1].EvidenceDigest != rcaOut.Inputs.Archive {
 		t.Fatalf("verdicts not restored: %+v err=%v", verdicts, err)
 	}

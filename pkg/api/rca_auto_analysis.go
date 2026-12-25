@@ -218,6 +218,11 @@ func (s *Server) notifyRCAAnalysisCompleted(analysis *storage.RCAAnalysis, asses
 	if !notificationWanted(settings, notificationEventRCAAnalysisCompleted) || !rcaV2PresentEnabled(s.store, analysis.ProjectID) {
 		return
 	}
+	// Nothing but causes the project knows of is nothing to announce.
+	accepted := s.rcaAcceptedCauses(analysis.ProjectID, time.Now())
+	if rcaAnnouncementOf(assessment, analysis.CompletedAt, accepted).quiet {
+		return
+	}
 	if claims, ok := s.store.(storage.RunNotificationClaimStore); ok {
 		claimed, err := claims.ClaimRunNotification(analysis.TestID, notificationEventRCAAnalysisCompleted+":"+analysis.ID, time.Now())
 		if err != nil {
@@ -228,7 +233,7 @@ func (s *Server) notifyRCAAnalysisCompleted(analysis *storage.RCAAnalysis, asses
 			return
 		}
 	}
-	event := rcaAnalysisCompletedEvent(analysis, assessment, s.rcaAcceptedCauses(analysis.ProjectID, time.Now()))
+	event := rcaAnalysisCompletedEvent(analysis, assessment, accepted)
 	if test, ok := s.runner.GetTestSummary(analysis.TestID); ok && test != nil {
 		event.TestName = firstNonEmpty(test.Name, analysis.TestID)
 	}

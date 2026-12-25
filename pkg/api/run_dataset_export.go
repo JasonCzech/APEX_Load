@@ -83,7 +83,8 @@ type RunDatasetRCAEntry struct {
 // RunDatasetRCAVerdict preserves what an analyst said of an exported RCA
 // analysis, those superseded included.
 type RunDatasetRCAVerdict struct {
-	CreatedAt       time.Time  `json:"created_at"`
+	CreatedAt time.Time `json:"created_at"`
+	// CreatedBy tells the authors in one export apart, and is no account.
 	CreatedBy       string     `json:"created_by"`
 	AuthorKind      string     `json:"author_kind,omitempty"`
 	AuthorName      string     `json:"author_name,omitempty"`
@@ -382,6 +383,7 @@ func (s *Server) buildRunDatasetEnvelope(ctx context.Context, test *ManagedTest,
 					return ordered[i].Revision < ordered[j].Revision
 				})
 				entries := make([]RunDatasetRCAEntry, 0, len(ordered))
+				verdictAuthors := rcaVerdictAuthors{}
 				for _, analysis := range ordered {
 					if analysis == nil {
 						continue
@@ -407,7 +409,8 @@ func (s *Server) buildRunDatasetEnvelope(ctx context.Context, test *ManagedTest,
 					if verdictStore, ok := s.store.(storage.RCAVerdictStore); ok {
 						if verdicts, vErr := verdictStore.ListRCAVerdicts(projectID, test.ID, analysis.ID); vErr == nil {
 							for _, v := range verdicts {
-								entry.Verdicts = append(entry.Verdicts, RunDatasetRCAVerdict{CreatedAt: v.CreatedAt, CreatedBy: v.CreatedBy, AuthorKind: v.AuthorKind, AuthorName: v.AuthorName,
+								by, name := verdictAuthors.of(v.CreatedBy, v.AuthorName)
+								entry.Verdicts = append(entry.Verdicts, RunDatasetRCAVerdict{CreatedAt: v.CreatedAt, CreatedBy: by, AuthorKind: v.AuthorKind, AuthorName: name,
 									HypothesisID: v.Hypothesis, CauseKey: v.CauseKey, CauseLocus: v.CauseLocus, Signature: v.Signature, Place: v.Place,
 									Verdict: v.Verdict, ActualSignature: v.ActualSignature, ActualCause: v.ActualCause, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note, SupersededAt: v.SupersededAt})
 							}

@@ -62,7 +62,8 @@ type RCAVerdict struct {
 	Note            string     `json:"note,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	Author          string     `json:"author"`
-	// AuthorKind is user, service_account, dev_mode or anonymous.
+	// AuthorKind is user, service_account, dev_mode or anonymous, or imported for
+	// one who came with the run's dataset.
 	AuthorKind string `json:"author_kind,omitempty"`
 	// SupersededAt is when the author's next verdict took this one's place.
 	SupersededAt *time.Time `json:"superseded_at,omitempty"`
@@ -97,9 +98,13 @@ func rcaActualCauseText(signature, text string) string {
 }
 
 func rcaVerdictView(v storage.RCAVerdict, revision int64) RCAVerdict {
+	author := firstNonEmpty(v.AuthorName, strings.TrimPrefix(v.CreatedBy, rcaImportedAuthor+":"))
+	if v.AuthorKind == rcaImportedAuthor {
+		author += " (imported)"
+	}
 	out := RCAVerdict{ID: v.ID, AnalysisID: v.AnalysisID, Revision: revision, HypothesisID: v.Hypothesis, CauseKey: v.CauseKey, Signature: v.Signature, Place: v.Place,
 		Verdict: v.Verdict, ActualSignature: v.ActualSignature, ActualCause: v.ActualCause, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note,
-		CreatedAt: v.CreatedAt, Author: firstNonEmpty(v.AuthorName, v.CreatedBy), AuthorKind: v.AuthorKind, SupersededAt: v.SupersededAt}
+		CreatedAt: v.CreatedAt, Author: author, AuthorKind: v.AuthorKind, SupersededAt: v.SupersededAt}
 	if v.Signature != "" {
 		out.Title = rcaSignatureTitle(v.Signature)
 	}
@@ -172,6 +177,39 @@ func (v *rcaVerdictRequest) refusal(causes []rcaCause, started, ended *time.Time
 	return ""
 }
 
+func boundedRCAVerdictText(text string) string {
+	return boundedtext.TruncateUTF8(text, maxRCAVerdictTextBytes)
+}
+
+// stored is the verdict as it is kept, with what the analysis says of the cause
+// it judges. Who gave it and when is the caller's to add.
+func (v *rcaVerdictRequest) stored(causes []rcaCause, payload rcaAnalysisPayload) storage.RCAVerdict {
+	out := storage.RCAVerdict{Hypothesis: v.HypothesisID, EvidenceDigest: payload.Inputs.Archive, Engine: payload.Inputs.Engine,
+		Verdict: v.Verdict, ActualSignature: v.ActualSignature, ActualCause: v.ActualCause, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note}
+	if cause := rcaCauseByID(causes, v.HypothesisID); cause != nil {
+		out.CauseKey, out.CauseLocus, out.Signature, out.Place = cause.CauseKey, boundedRCAVerdictText(cause.Locus), cause.Signature, boundedRCAVerdictText(cause.Place)
+	}
+	return out
+}
+
+// rcaImportedAuthor is the kind of a verdict's author that came with a dataset:
+// whoever the file names, it is nobody this controller knows.
+const rcaImportedAuthor = "imported"
+
+// rcaVerdictAuthors names the authors of a run's verdicts for a dataset: apart
+// from each other, but not by their accounts.
+type rcaVerdictAuthors map[string]string
+
+func (a rcaVerdictAuthors) of(account, name string) (token, shown string) {
+	if a[account] == "" {
+		a[account] = fmt.Sprintf("author-%d", len(a)+1)
+	}
+	if name == account {
+		name = ""
+	}
+	return a[account], name
+}
+
 func rcaCauseByID(causes []rcaCause, id string) *rcaCause {
 	for i := range causes {
 		if causes[i].ID == id {
@@ -212,14 +250,9 @@ func (s *Server) handleCreateRCAVerdict(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	kind, actor, name := s.resolveAuditActor(r)
-	bounded := func(text string) string { return boundedtext.TruncateUTF8(text, maxRCAVerdictTextBytes) }
-	verdict := storage.RCAVerdict{ID: uuid.NewString(), ProjectID: analysis.ProjectID, TestID: analysis.TestID, AnalysisID: analysis.ID, Hypothesis: request.HypothesisID,
-		EvidenceDigest: payload.Inputs.Archive, Engine: payload.Inputs.Engine,
-		Verdict: request.Verdict, ActualSignature: request.ActualSignature, ActualCause: request.ActualCause, FaultStart: request.FaultStart, FaultEnd: request.FaultEnd, Note: request.Note,
-		CreatedAt: time.Now(), CreatedBy: actor, AuthorKind: kind, AuthorName: bounded(name)}
-	if cause := rcaCauseByID(causes, request.HypothesisID); cause != nil {
-		verdict.CauseKey, verdict.CauseLocus, verdict.Signature, verdict.Place = cause.CauseKey, bounded(cause.Locus), cause.Signature, bounded(cause.Place)
-	}
+	verdict := request.stored(causes, payload)
+	verdict.ID, verdict.ProjectID, verdict.TestID, verdict.AnalysisID = uuid.NewString(), analysis.ProjectID, analysis.TestID, analysis.ID
+	verdict.CreatedAt, verdict.CreatedBy, verdict.AuthorKind, verdict.AuthorName = time.Now(), actor, kind, boundedRCAVerdictText(name)
 	var saved *storage.RCAVerdict
 	err := s.runner.trackDurableWrite(func() (err error) {
 		saved, err = store.CreateRCAVerdict(verdict)

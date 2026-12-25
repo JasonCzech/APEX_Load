@@ -2578,7 +2578,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   200 are kept per analysis. A verdict belongs to its revision, is not carried to a
   re-analysis and changes neither the assessment nor any confidence shown. Verdicts
   are stored in `rca_verdicts` (migration 125), go with the run and travel in its
-  dataset export, where they keep the author's name and not the account.
+  dataset export, where they keep the author's name and, in place of the account, a
+  number that tells the authors apart. An import takes only what the API would, says
+  how many verdicts it left out, and marks the author `imported`: nobody of this
+  controller, and no reviewer of a trial candidate.
 - **Accepted causes.** A project administrator can accept a cause, by `cause_key`, for
   a reason and until a time at most 366 days ahead (`rca_accepted_causes`, at most 500
   per project). Until then it is labelled `accepted` wherever the hypothesis is shown:

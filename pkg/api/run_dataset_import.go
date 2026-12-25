@@ -1544,6 +1544,7 @@ func (s *Server) restoreImportedRunDatasetCompanions(
 	}
 
 	if rcaStore, ok := s.store.(runDatasetRCAStore); ok && len(envelope.RCAAnalyses) > 0 {
+		verdictAuthors := rcaVerdictAuthors{}
 		for _, entry := range envelope.RCAAnalyses {
 			payloadRaw := append(json.RawMessage(nil), entry.Payload...)
 			inputDigest := strings.TrimSpace(entry.InputDigest)
@@ -1568,10 +1569,23 @@ func (s *Server) restoreImportedRunDatasetCompanions(
 			}
 			imported := rcaAnalysisPayloadOf(analysis)
 			analysis.Index = rcaIndexOf(imported)
+			causes, refused := rcaCauseFactsOf(imported).causes, 0
 			for _, v := range entry.Verdicts {
-				analysis.Verdicts = append(analysis.Verdicts, storage.RCAVerdict{CreatedAt: v.CreatedAt, CreatedBy: v.CreatedBy, AuthorKind: v.AuthorKind, AuthorName: v.AuthorName,
-					Hypothesis: v.HypothesisID, CauseKey: v.CauseKey, CauseLocus: v.CauseLocus, Signature: v.Signature, Place: v.Place, EvidenceDigest: imported.Inputs.Archive, Engine: imported.Inputs.Engine,
-					Verdict: v.Verdict, ActualSignature: v.ActualSignature, ActualCause: v.ActualCause, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note, SupersededAt: v.SupersededAt})
+				// The file is held to what the API takes, and says of the cause what
+				// the analysis does.
+				request := rcaVerdictRequest{HypothesisID: v.HypothesisID, Verdict: v.Verdict, ActualSignature: v.ActualSignature, ActualCause: v.ActualCause, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note}
+				if request.refusal(causes, candidate.StartedAt, candidate.EndedAt) != "" || v.AuthorName != "" && !plainText(v.AuthorName, maxRCAVerdictTextBytes) {
+					refused++
+					continue
+				}
+				by, name := verdictAuthors.of(v.CreatedBy, v.AuthorName)
+				verdict := request.stored(causes, imported)
+				verdict.CreatedAt, verdict.SupersededAt = v.CreatedAt, v.SupersededAt
+				verdict.CreatedBy, verdict.AuthorKind, verdict.AuthorName = rcaImportedAuthor+":"+by, rcaImportedAuthor, name
+				analysis.Verdicts = append(analysis.Verdicts, verdict)
+			}
+			if refused > 0 {
+				warnings = append(warnings, fmt.Sprintf("%s of root-cause analyses that this controller would not take", reportCountNoun(int64(refused), "verdict was left out", "verdicts were left out")))
 			}
 			critiques := make([]storage.RCACritique, 0, len(entry.Critiques))
 			for _, critique := range entry.Critiques {

@@ -148,10 +148,11 @@ func newRCATrialCandidates(verdicts []storage.RCAProjectVerdict) []RCATrialCandi
 			at[key], groups = g, append(groups, g)
 		}
 		c := &g.candidate
-		name := firstNonEmpty(v.AuthorName, v.CreatedBy)
+		name := rcaVerdictView(v.RCAVerdict, v.Revision).Author
 		c.Reviews = append(c.Reviews, RCATrialReview{Reviewer: name, Kind: v.AuthorKind, ReviewedAt: v.CreatedAt, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note})
-		// An automation's verdict is nobody's review.
-		if v.AuthorKind != "service_account" && !g.people[v.CreatedBy] {
+		// An automation's verdict is nobody's review, and who an imported one is
+		// from is only what a file says.
+		if v.AuthorKind != "service_account" && v.AuthorKind != rcaImportedAuthor && !g.people[v.CreatedBy] {
 			g.people[v.CreatedBy] = true
 			c.Reviewers = append(c.Reviewers, name)
 		}
