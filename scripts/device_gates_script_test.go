@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -24,6 +25,9 @@ type deviceGatesHarness struct {
 	// of the controller does; putLost drops the change too.
 	putStatus int
 	putLost   bool
+	// mu orders the stand-in controller's handler with the test: the handler
+	// holds it, and exec takes it before and after each run of the script.
+	mu sync.Mutex
 }
 
 func newDeviceGatesHarness(t *testing.T, groups ...string) *deviceGatesHarness {
@@ -50,6 +54,8 @@ func newDeviceGatesHarness(t *testing.T, groups ...string) *deviceGatesHarness {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
 		if r.URL.Path != "/api/v1/scenarios/sc1" {
 			http.NotFound(w, r)
 			return
@@ -99,7 +105,11 @@ func (h *deviceGatesHarness) exec(args ...string) (string, error) {
 	cmd.Dir = h.dir
 	cmd.Env = append(os.Environ(), "APEXLOAD_API="+h.url, "APEXLOAD_API_KEY=test", "APEXLOAD_SCENARIO_ID=sc1",
 		"APEXLOAD_GATES_STATE=", "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1")
+	h.mu.Lock()
+	h.mu.Unlock() //nolint:staticcheck // only orders the test's writes before the handler
 	out, err := cmd.CombinedOutput()
+	h.mu.Lock()
+	h.mu.Unlock() //nolint:staticcheck // only orders the handler's writes before the test
 	return string(out), err
 }
 

@@ -666,9 +666,11 @@ func TestScheduledRunShowsHowItsAppUploadEnded(t *testing.T) {
 		uploadErr, shakeoutErr error
 		why                    string
 	}{
-		"uploaded":           {},
-		"the upload fails":   {uploadErr: errors.New("the app is not signed"), why: "the app is not signed"},
-		"its shakeout fails": {shakeoutErr: errors.New("no Login button"), why: "no Login button"},
+		"uploaded":         {},
+		"the upload fails": {uploadErr: errors.New("the app is not signed"), why: "the app is not signed"},
+		// A device script's shakeout error is not APEX's own text here, so the
+		// schedule shows the plain reason and not the words themselves.
+		"its shakeout fails": {shakeoutErr: errors.New("no Login button"), why: "the shakeout failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// The upload answers at once: it must not begin while the
