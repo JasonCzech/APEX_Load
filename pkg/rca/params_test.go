@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +65,19 @@ func goldenInputs(t *testing.T) map[string]AnalysisInput {
 type goldenAssessments struct {
 	Engine      string            `json:"engine"`
 	Assessments map[string]string `json:"assessments"`
+	// Says is what each concludes, for a review to see what a version changed.
+	Says map[string][]string `json:"says"`
+}
+
+func assessmentSays(a Assessment) []string {
+	says := []string{fmt.Sprintf("%s, %s", a.Outcome, a.Validity.Verdict)}
+	for _, h := range a.Hypotheses {
+		says = append(says, fmt.Sprintf("#%d %s %s %.2f %s", h.Rank, h.Signature, h.Confidence, h.Score, strings.Join(h.Nodes, " ")))
+	}
+	for _, x := range a.Anomalies {
+		says = append(says, fmt.Sprintf("%s %s %s %s to %s", x.Series, x.Scope, x.Direction, x.Onset.UTC().Format(time.TimeOnly), x.End.UTC().Format(time.TimeOnly)))
+	}
+	return says
 }
 
 // steadyDigest is of a JSON document with its numbers to six digits: how an
@@ -102,14 +118,17 @@ func steadyDigest(t *testing.T, document []byte) string {
 // The assessments of one engine version never change: a stored one answers for a
 // new one. The file was first written before the parameters became values an
 // analysis is given, so it also shows that DefaultParams are what was built in.
-// After a change that raises the engine version, write it again with
+// After a change that raises the engine version, write it again, and review what
+// changed in what the assessments say, with
 //
 //	APEXLOAD_RCA_GOLDEN=write go test ./pkg/rca -run TestAssessmentsOfAnEngineVersionStay
 func TestAssessmentsOfAnEngineVersionStay(t *testing.T) {
 	path := filepath.Join("testdata", "assessments.golden.json")
-	got := goldenAssessments{Engine: EngineVersion(), Assessments: map[string]string{}}
+	got := goldenAssessments{Engine: EngineVersion(), Assessments: map[string]string{}, Says: map[string][]string{}}
 	for name, input := range goldenInputs(t) {
-		body, err := json.Marshal(Analyze(input, NewBudgeter(DefaultBudget, nil, nil)))
+		assessment := Analyze(input, NewBudgeter(DefaultBudget, nil, nil))
+		got.Says[name] = assessmentSays(assessment)
+		body, err := json.Marshal(assessment)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,6 +154,9 @@ func TestAssessmentsOfAnEngineVersionStay(t *testing.T) {
 	}
 	if !maps.Equal(got.Assessments, want.Assessments) {
 		t.Fatalf("this engine version's assessments changed: raise the version of what changed, or undo it\n got %v\nwant %v", got.Assessments, want.Assessments)
+	}
+	if !maps.EqualFunc(got.Says, want.Says, slices.Equal) {
+		t.Fatalf("the file does not say what this engine version concludes: write it again (see the comment)\n got %q\nwant %q", got.Says, want.Says)
 	}
 }
 
