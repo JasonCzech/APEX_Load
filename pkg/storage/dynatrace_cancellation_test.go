@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"testing"
 	"time"
@@ -92,5 +93,60 @@ func TestDynatraceSingleControllerCancellationClearsOnlyTerminalCursor(t *testin
 	job, err := s.GetRunMonitorJob(source.ProjectID, jobs[0].ID)
 	if err != nil || job.ProviderCursor != "" || job.State != "stopped" {
 		t.Fatal(job, err)
+	}
+}
+
+func TestARunEndedByItsStatusAloneReconcilesItsMonitors(t *testing.T) {
+	s, source, start := dynatraceMonitorFixture(t)
+	checkRunEndedByItsStatusAlone(t, s, source, start)
+}
+
+// A run the controller executes itself ends through a status write, not a save.
+func checkRunEndedByItsStatusAlone(t *testing.T, s *SQLiteStore, source MonitorSource, start time.Time) {
+	t.Helper()
+	for _, withEnd := range []bool{true, false} {
+		run := fmt.Sprintf("status-only-%t", withEnd)
+		if err := s.SaveTest(&TestRecord{ID: run, ProjectID: source.ProjectID, Name: run, Status: "RUNNING", StartTime: start, StartedAt: &start,
+			MonitorBindings: &MonitorBindings{Sources: []MonitorBinding{{SourceID: source.ID}}}}); err != nil {
+			t.Fatal(run, err)
+		}
+		jobs, err := s.StartRunMonitors(source.ProjectID, run, "", start, start.Add(time.Hour))
+		if err != nil || len(jobs) != 1 {
+			t.Fatal(run, jobs, err)
+		}
+		closeAt := func(now time.Time) *RunMonitorJob {
+			t.Helper()
+			if err := s.CloseExpiredProviderMonitors(source.ProjectID, run, now); err != nil {
+				t.Fatal(run, err)
+			}
+			job, err := s.GetRunMonitorJob(source.ProjectID, jobs[0].ID)
+			if err != nil {
+				t.Fatal(run, err)
+			}
+			return job
+		}
+		end := start.Add(time.Minute)
+		if job := closeAt(end); job.State != "collecting" {
+			t.Fatalf("%s: a run that goes on has its monitors %s", run, job.State)
+		}
+		// Without an end of its own, the run's load ended when it was first found over.
+		ended, found := &end, end.Add(time.Second)
+		want := end
+		if !withEnd {
+			ended, want = nil, found
+		}
+		if result, err := s.UpdateTestStatusIfActive(run, "COMPLETE", ended, ""); err != nil || result != TestStatusTransitionUpdated {
+			t.Fatal(run, result, err)
+		}
+		// The second look must not move the end, or the deadline would never come.
+		for _, now := range []time.Time{found, found.Add(time.Minute)} {
+			job := closeAt(now)
+			if job.State != "reconciling" || job.LoadEndedAt == nil || !job.LoadEndedAt.Equal(want) || !job.ExpiresAt.Equal(want.Add(5*time.Minute)) {
+				t.Fatalf("%s: ended run's monitor: %+v", run, job)
+			}
+		}
+		if job := closeAt(want.Add(6 * time.Minute)); job.State != "incomplete" {
+			t.Fatalf("%s: past its deadline the monitor is %s", run, job.State)
+		}
 	}
 }

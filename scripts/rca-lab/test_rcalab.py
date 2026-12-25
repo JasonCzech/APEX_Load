@@ -22,7 +22,7 @@ class Host:
         self.commands, self.containers, self.images = [], {}, dict.fromkeys(PINS.values(), "sha256:pulled")
         self.images["postgres:16"] = "sha256:someone-elses"
         self.info = {"ID": "engine-1", "NCPU": 8, "MemTotal": 16 * GIB, "OSType": "linux", "Architecture": "aarch64"}
-        self.fail = None
+        self.fail, self.built = None, "sha256:built"
         self.generator = {"Id": GENERATOR, "Config": {"Labels": None}, "State": {"Running": True, "StartedAt": "t1"}, "HostConfig": {"NanoCpus": 0, "CpuQuota": 0}}
 
     def __call__(self, argv, *, timeout=60, check=True, text=None, env=None, cwd=None):
@@ -54,7 +54,7 @@ class Host:
         elif argv[:3] == ["docker", "image", "rm"]:
             del self.images[argv[3]]
         elif argv[:2] == ["docker", "build"]:
-            self.images[argv[argv.index("--tag") + 1]] = "sha256:built"
+            self.images[argv[argv.index("--tag") + 1]] = self.built
         elif argv[:3] == ["kind", "create", "cluster"]:
             self.containers[NODE] = argv[argv.index("--name") + 1]
             Path(argv[argv.index("--kubeconfig") + 1]).write_text("private")
@@ -126,6 +126,51 @@ class OwnershipTest(LabCase):
         self.assertEqual(self.host.ran("kind"), [["kind", "delete", "cluster", "--name", record["cluster"], "--kubeconfig", str(self.state / "kubeconfig")]])
         self.assertFalse(any("prune" in c or "--force" in c or "-f" in c for c in self.host.commands))
         self.assertFalse((self.state / "ownership.json").exists())
+
+    def agent(self, token="secret-token"):
+        self.lab().agent(18500, "collector-1", "a2V5", token, say=lambda _: None)
+
+    def test_the_agent_is_the_labs_and_goes_with_it(self):
+        before = dict(self.host.images)
+        self.up()
+        self.agent()
+        tag = "apexrca-lab/collector-agent:" + self.record()["run_id"]
+        self.assertEqual(self.record()["images"][tag], "sha256:built")
+        self.assertIn(tag, self.imported)
+        self.assertFalse(any("secret-token" in word for command in self.host.commands for word in command))
+        # A second one, for another token or after the source changed: built and loaded
+        # again, and the image before it does not stay behind without a name.
+        self.host.built = "sha256:changed"
+        self.agent("another")
+        self.assertEqual(self.record()["images"][tag], "sha256:changed")
+        self.assertEqual(self.imported.count(tag), 2)
+        self.assertEqual(self.host.ran("docker", "image", "rm"), [["docker", "image", "rm", tag]])
+        self.assertEqual(sum("delete" in c for c in self.host.ran("kubectl")), 2)
+        self.down()
+        self.assertEqual(self.host.images, before)
+
+    def test_an_agent_that_was_not_loaded_is_built_again_and_still_removed(self):
+        before = dict(self.host.images)
+        self.up()
+        with mock.patch.object(rcalab, "stream_import", side_effect=LabError("no")), self.assertRaises(LabError):
+            self.agent()
+        self.agent()
+        self.assertEqual(sum("collector-agent" in tag for tag in self.imported), 1)
+        self.down()
+        self.assertEqual(self.host.images, before)
+
+    def test_an_agent_does_not_replace_an_image_that_is_not_the_labs(self):
+        self.up()
+        self.agent()
+        tag = "apexrca-lab/collector-agent:" + self.record()["run_id"]
+        self.host.images[tag] = "sha256:another"
+        with self.assertRaisesRegex(LabError, "now another image"):
+            self.agent()
+        self.assertEqual(self.host.images[tag], "sha256:another")
+
+    def test_no_agent_without_a_lab(self):
+        with self.assertRaisesRegex(LabError, "no lab"):
+            self.agent()
 
     def test_a_second_up_is_refused(self):
         self.up()
@@ -320,6 +365,18 @@ class ObjectsTest(unittest.TestCase):
             ports = {p["containerPort"] for p in self.workloads[name]["spec"]["template"]["spec"]["containers"][0]["ports"]}
             self.assertTrue({p["targetPort"] for p in service["spec"]["ports"]} <= ports, name)
 
+    def test_the_agent_approves_the_labs_prometheus_only(self):
+        namespace, secret, config, workload = rcamanifests.agent_objects("image", "http://host.docker.internal:18500", "collector-1", "a2V5", "secret-token")
+        target, = json.loads(config["data"]["targets.json"])
+        self.assertEqual((target["pack"], target["destination"], target["prometheus"]["endpoint"]), ("prometheus-query", *[rcamanifests.PROMETHEUS_ORIGIN] * 2))
+        self.assertEqual(target["prometheus"]["approved_cidrs"], [rcamanifests.SERVICE_RANGE])
+        self.assertEqual(secret["stringData"], {"token": "secret-token"})
+        self.assertNotIn("secret-token", json.dumps([config, workload]))
+        # Nor is it in the namespace whose pods the queries read.
+        self.assertNotEqual(namespace["metadata"]["name"], rcamanifests.NAMESPACE)
+        self.assertEqual({o["metadata"]["namespace"] for o in (secret, config, workload)}, {namespace["metadata"]["name"]})
+        self.assertFalse(workload["spec"]["template"]["spec"]["automountServiceAccountToken"])
+
     def test_the_password_is_only_in_the_secret(self):
         holders = [o["kind"] for o in self.objects if "the-password" in json.dumps(o)]
         self.assertEqual(holders, ["Secret"])
@@ -332,6 +389,41 @@ class ObjectsTest(unittest.TestCase):
             memory += int(limits["memory"][:-2]) * (1024 if limits["memory"].endswith("Gi") else 1)
         self.assertLess(cpu, rcalab.MIN_CPUS * 1000)
         self.assertLess(memory, 0.7 * rcalab.MIN_MEMORY / 1024 ** 2)
+
+
+class QueriesTest(unittest.TestCase):
+    def test_a_container_rate_spans_two_of_the_kubelets_samples(self):
+        # The kubelet samples a container every 10 to 20 s, and Prometheus reads that
+        # every 5 s: a shorter window often has one sample, and a rate of it is nothing.
+        queries = json.loads((rcalab.HERE / "queries.json").read_text())
+        windows = [int(w) for q in queries for w in re.findall(r"rate\(container_[^[]*\[(\d+)s\]", q["expression"])]
+        self.assertEqual(len(windows), 3)
+        self.assertGreaterEqual(min(windows), 2 * 20 + 5)
+
+    def test_the_measuring_side_is_not_measured(self):
+        # An analysis that names one of the lab's own tools blames no part of the system.
+        measuring = {"prometheus", "otel-collector", "exporter", rcamanifests.AGENT}
+        tags = dict.fromkeys(("sut", *rcamanifests.THIRD_PARTY), "image")
+        kinds = {o["metadata"]["name"]: o["kind"] for o in rcamanifests.objects(tags, "") if o["kind"] in ("Deployment", "StatefulSet")}
+        queries = json.loads((rcalab.HERE / "queries.json").read_text())
+        checked = 0
+        for query in queries:
+            for metric, selector in re.findall(r"\b((?:container|go|kube_deployment)_\w+)\{([^}]*)\}", query["expression"]):
+                label = "deployment" if metric.startswith("kube_") else "pod"
+                pattern = re.search(rf'\b{label}=~"([^"]*)"', selector)[1]
+                seen = {name for name, kind in kinds.items() if (label == "pod" or kind == "Deployment")
+                        and re.fullmatch(pattern, name + "-7d9f-x2x" if label == "pod" else name)}
+                expected = {name for name, kind in kinds.items() if label == "pod" or kind == "Deployment"} - measuring
+                with self.subTest(query=query["name"], metric=metric):
+                    self.assertEqual(seen, expected)
+                checked += 1
+        self.assertEqual(checked, 7)
+
+    def test_a_count_of_waiting_sessions_is_read_over_a_window(self):
+        # Waits for the lock come and go within seconds: of the samples of a fault that
+        # was there all the time, four in five were 0.
+        expression = next(q["expression"] for q in json.loads((rcalab.HERE / "queries.json").read_text()) if q["name"] == "postgres_lock_wait_sessions")
+        self.assertRegex(expression, r"avg_over_time\(pg_lock_wait_sessions\{[^}]*\}\[30s\]\)")
 
 
 class MessageTest(unittest.TestCase):

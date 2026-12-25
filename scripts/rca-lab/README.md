@@ -4,11 +4,14 @@ A real system with known faults, for the
 [root-cause evaluation corpus](../../docs/qa/rca-eval/README.md). It runs on a
 disposable [kind](https://kind.sigs.k8s.io) cluster on this host.
 
-**Status: not yet run live.** Unit tests cover the scripts, on a fake Docker,
-kind and system, and [`cmd/apexrca-sut`](../../cmd/apexrca-sut), without
-PostgreSQL or Kafka. The first run has to confirm the manifests, the faults'
-defaults and the resource minimums below, which are estimates. Do not collect
-trials before `rcafaults.py cycle` passes.
+**Status: the lab, its faults and three pilot trials have run live (arm64).** `up` works: every
+pod gets ready, Prometheus scrapes every target and every query of `queries.json` returns
+data. With its default parameters every fault but `generator` showed and cleared three
+times, with no load but the probes' own. Under a run's steady load only `pool` and `lock`
+have been seen; the resource minimums below are estimates.
+Unit tests cover the scripts, on a fake Docker, kind and system, and
+[`cmd/apexrca-sut`](../../cmd/apexrca-sut), without PostgreSQL or Kafka. Do not collect
+trials on a new lab before `rcafaults.py cycle` passes.
 
 ```
 load generator (outside) -> gateway -> service -> PostgreSQL
@@ -28,9 +31,9 @@ You need Docker, kind, kubectl and Go, at least 6 CPUs and 10 GiB of memory for
 Docker, and 20 GiB of free disk. `preflight` refuses anything less.
 
 The lab downloads nothing by itself. `preflight` lists the images that are missing,
-with the `docker pull` command for each. The OpenTelemetry Collector has no pin yet:
-choose a release of `otel/opentelemetry-collector-contrib` (the configuration uses its
-`spanmetrics` connector) and put its digest in `images.json`.
+with the `docker pull` command for each. `images.json` pins them by digest. The
+OpenTelemetry Collector is release 0.167.0 of `otel/opentelemetry-collector-contrib`; a
+later one must still have the `spanmetrics` connector the configuration uses.
 
 ## Use
 
@@ -47,7 +50,15 @@ The gateway is at `http://127.0.0.1:18480` and Prometheus at
 `http://127.0.0.1:18490` (`--gateway-port`, `--prometheus-port`). Both listen on the
 loopback address only. Run the load generator outside the cluster, or a CPU fault
 starves it too. `queries.json` has the monitor queries for a `prometheus-query`
-source and the evidence kind of each; `kind` is not a field of the source.
+source and the evidence kind of each; `kind` is not a field of the source, and a query's
+`id` is its name.
+The container CPU rates are over 60 s, as the kubelet samples a container only every 10
+to 20 s; so they rise and fall up to a minute after the CPU does. Sessions that wait for a
+lock are averaged over 30 s, as each waits for a moment only and most samples find none.
+CPU, throttling, memory, garbage collection and replicas are read of the system only: the
+gateway, service, consumer, PostgreSQL and Kafka. Prometheus, the OpenTelemetry Collector
+and the exporter run in the same namespace, but they measure, and an analysis would take
+one of them for a suspect.
 
 ## What it may touch
 
@@ -101,6 +112,9 @@ beforehand. A fault that does not show within a minute is taken out, and the com
 - **It is gone** when its effect no longer shows and clients get only 200, or what the
   other faults still in force answer (429 of `rate_limit`, 503 of `retry_storm`). Clear
   several in the reverse of the order they went in, as `clear` without a kind does.
+- **A restart is over** when the median is also less than 20 ms over the one before it. The
+  cold service's delay falls evenly over its warm-up, so it is still there well after it is
+  too small to show the fault.
 - **A control** has no second look. It fails at the first one, before it, at its start or
   at its end, that finds a failed request, a median of 150 ms or more or 100 ms over the
   one before it, a setting in force, or a container that restarted.
@@ -152,7 +166,17 @@ In a plan, say what is right of both: the signature `load_generator`, and the va
 ## Collecting trials
 
 `collect.py` runs the trials of a plan, one after another, and records each in the
-corpus. **It has not been run live either.** Before the first trial you need:
+corpus. A pilot of three (`pool`, `lock`, `healthy`) was recorded with it, one of them after
+a stop.
+
+**The pilot is void for evaluation.** It tried out the lab, in a scratch corpus. The lab
+was then changed by what its trials showed: the lock query, which pods the queries read
+and where the collector agent runs. Two of the three, `pool-001` and `lock-001`, are
+`held_out` by their seeds, and reading them is in no ledger. Neither its trials nor its
+seed, `pilot-1`, may enter `docs/qa/rca-eval`. A real plan needs a new seed, and once its
+held-out trials exist, the lab and its queries must not be tuned by them.
+
+Before the first trial you need:
 
 - this lab, up, with `rcafaults.py cycle` passing;
 - a controller of this commit, outside the cluster and on this host, so that both have
@@ -163,6 +187,8 @@ corpus. **It has not been run live either.** Before the first trial you need:
   baselines;
 - `apexctl` of this commit, and `APEXLOAD_API_KEY` or `APEXLOAD_BEARER_TOKEN` if the
   controller asks for one;
+- a [collector agent](#the-collector-agent) in the lab, and through it the
+  `prometheus-query` source;
 - a run request: the JSON body of `POST /api/v1/tests`, for steady load on the lab's
   gateway with the sources of `queries.json`. Its duration must cover every phase and
   the probes: 20 minutes for the phases below. It must not stop early or fail
@@ -173,6 +199,40 @@ python3 scripts/rca-lab/collect.py --plan plan.json --dry-run    # check it, and
 python3 scripts/rca-lab/collect.py --plan plan.json --limit 3    # a first few
 python3 scripts/rca-lab/collect.py --plan plan.json              # the rest
 ```
+
+### The collector agent
+
+A controller connects to no loopback address, so it cannot ask the lab's Prometheus on
+this host's port 18490. The product's own collector agent asks it from inside the cluster:
+
+1. Start the controller with `APEXLOAD_MONITOR_SIGNING_SEED` (32 random bytes, base64;
+   keep it) and the project's ID in `APEXLOAD_RUN_MONITOR_PROJECTS`.
+2. Register a collector for the project with the pack `prometheus-query`
+   (`POST /api/v1/monitoring/collectors`). The answer has its ID and, only this once, its token.
+3. Run it in the lab. `--monitor-public-key` is the public half of the seed, base64:
+
+   ```bash
+   APEXLOAD_COLLECTOR_TOKEN=... python3 scripts/rca-lab/rcalab.py agent --controller-port 8080 \
+     --collector-id ID --monitor-public-key KEY
+   ```
+
+4. Create a Prometheus connection with `collection_mode` `collector`, that collector, the
+   endpoint `http://prometheus.rca-lab.svc.cluster.local:9090`, `allow_private_http` and the
+   approved range `10.96.0.0/16`. Test it, then enable it.
+5. Create the source on that connection, with the queries of `queries.json`.
+
+The agent reaches the controller as `host.docker.internal`, which Docker Desktop leads to
+this host's loopback address; on another Docker engine it may not. Its token goes that
+way unencrypted, but does not leave the host. The agent approves the lab's Prometheus and
+nothing else. `agent` again builds it from the source as it is now and replaces it: run it
+after you check out another commit, and for another token. `down` removes it and its image.
+It has a namespace of its own, apart from the system that is measured.
+
+After a run the agent reads the whole run again, twice, within five minutes. In the pilot
+the second pass did not fit, at the 60 requests a minute that are the most a connection may
+make and the source's default settling time of 120 s. The runs' monitoring is therefore
+`incomplete`, though no point was missing. A shorter `settle_seconds` leaves more time for
+it (Prometheus scrapes every 5 s here); that has not been tried.
 
 [`plan.example.json`](plan.example.json) (`apexload.rca_trial_plan.v1`) has the corpus's
 minimum of classes and controls. A plan has:

@@ -35,6 +35,7 @@ SETTLE = 3        # seconds between two looks
 HOLD_WAIT = 60    # seconds a fault may take to show
 CLEAR_WAIT = 150  # seconds its effect may take to go, a cold service's warm-up included
 CPU_WINDOW = 5
+WARM_SLACK_MS = 20  # how much slower than before it a restarted service may be, and be warm
 CONTROL_SLACK_MS = 100  # how much slower than before it a control may get
 THROTTLED_SHARE = 0.3   # of the generator's periods; the engine calls a run suspect from 0.1
 NETEM = ("tc", "qdisc", "show", "dev", "eth0")
@@ -410,7 +411,9 @@ def clear(lab: Lab, entry: dict, check: bool = True) -> dict:
     def gone(seen: dict) -> bool:
         if kind == "healthy":
             return holds(before, seen, params) and undisturbed(lab, entry)
-        return not holds(before, seen, params) and answering(seen, before, others)
+        # A warm-up fades: under what shows a restart, much of it can still be to come.
+        warm = kind != "restart" or not slower(before, seen, WARM_SLACK_MS)
+        return warm and not holds(before, seen, params) and answering(seen, before, others)
     entry["clear_verified"], entry["evidence"]["after"] = look_until(
         lambda: FAULTS[kind].measure(lab, params), gone, CLEAR_WAIT, once=kind == "healthy")
     entry["clear_verified_at"] = utc()

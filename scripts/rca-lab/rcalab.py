@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The root-cause reference-system lab on kind: create it, remove it, look at it.
 
-    rcalab.py preflight | up | status | manifests | down
+    rcalab.py preflight | up | agent | status | manifests | down
 
 `up` writes an ownership record before it creates anything: the random run ID, the
 Docker engine, the cluster, its node container and the image tags made for it. Every
@@ -370,12 +370,42 @@ class Lab:
             self.save()
         say(f"ready: gateway http://127.0.0.1:{ports['gateway']}, Prometheus http://127.0.0.1:{ports['prometheus']}")
 
-    def build(self, tag: str, arch: str) -> None:
+    def agent(self, controller_port: int, collector_id: str, public_key: str, token: str, say=print) -> None:
+        """Run the product's collector agent in the cluster, for a controller on this host."""
+        with self.lock():
+            if not self.nodes() or not self.owned["ready"]:
+                raise LabError("the lab is not running: rcalab.py up")
+            tag = f"apexrca-lab/{rcamanifests.AGENT}:{self.owned['run_id']}"
+            arch = ARCHITECTURES[self.engine()["Architecture"]]
+            say(f"building the collector agent for linux/{arch}")
+            # Every time, as the source may have changed since. The image before it goes
+            # first, or it would stay behind without a name.
+            if tag in self.owned["images"] and (left := self.remove_image(tag)):
+                raise LabError(left)
+            # Named before it is made, so that down finds it; one agent image for each lab.
+            self.owned["images"][tag] = None
+            self.save()
+            self.build(tag, arch, "apexload-collector-agent", HERE / "collector-agent.Dockerfile")
+            self.owned["images"][tag] = self.image_id(tag)
+            self.save()
+            with open(self.state / "images.log", "ab") as log:
+                stream_import(tag, arch, self.owned["node_id"], log)
+            # Docker Desktop's name for the host reaches its loopback address too.
+            objects = rcamanifests.agent_objects(tag, f"http://host.docker.internal:{controller_port}", collector_id, public_key, token)
+            # A pod reads its token when it starts, so another token takes another pod.
+            # Of two --namespace options kubectl takes the last.
+            place = ("--namespace", rcamanifests.AGENT_NAMESPACE)
+            self.kubectl("delete", "deployment", rcamanifests.AGENT, *place, "--ignore-not-found", "--wait", timeout=90)
+            self.kubectl("apply", *place, "-f", "-", text=json.dumps({"apiVersion": "v1", "kind": "List", "items": objects}), timeout=60)
+            self.kubectl("rollout", "status", "deployment/" + rcamanifests.AGENT, *place, "--timeout=60s", timeout=70)
+        say(f"the collector agent runs; its Prometheus is {rcamanifests.PROMETHEUS_ORIGIN}, in {rcamanifests.SERVICE_RANGE}")
+
+    def build(self, tag: str, arch: str, program: str = "apexrca-sut", dockerfile: Path = REPO / "cmd/apexrca-sut/Dockerfile") -> None:
         # From the module cache only: the lab fetches nothing by itself.
         env = {**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": arch, "GOPROXY": "off"}
         with tempfile.TemporaryDirectory() as context:
-            self.execute(["go", "build", "-trimpath", "-o", str(Path(context) / "apexrca-sut"), "./cmd/apexrca-sut"], timeout=600, env=env, cwd=REPO)
-            self.execute(["docker", "build", "--platform", "linux/" + arch, "--file", str(REPO / "cmd/apexrca-sut/Dockerfile"), "--tag", tag, context], timeout=300)
+            self.execute(["go", "build", "-trimpath", "-o", str(Path(context) / program), "./cmd/" + program], timeout=600, env=env, cwd=REPO)
+            self.execute(["docker", "build", "--platform", "linux/" + arch, "--file", str(dockerfile), "--tag", tag, context], timeout=300)
 
     def image_id(self, tag: str) -> str | None:
         result = self.execute(["docker", "image", "inspect", "--format", "{{.Id}}", tag], check=False)
@@ -384,6 +414,17 @@ class Lab:
         if "no such image" in result.stderr.lower():
             return None
         raise LabError(f"cannot look for image {tag}: {result.stderr.strip()[-300:]}")
+
+    def remove_image(self, tag: str) -> str | None:
+        """Remove a tag of the record's, unless it is another image now. Says why it was left."""
+        current = self.image_id(tag)
+        if current is None:
+            return None
+        if self.owned["images"][tag] not in (None, current):
+            return f"{tag} is now another image"
+        # Without force: an image something uses stays, and so does one with other tags.
+        result = self.execute(["docker", "image", "rm", tag], check=False)
+        return f"{tag}: {result.stderr.strip()[-200:]}" if result.returncode else None
 
     def wait_until_answering(self, timeout: float = 180) -> None:
         """Every route answers, as fast as it does once the service is warm."""
@@ -409,18 +450,7 @@ class Lab:
                 if self.nodes():
                     raise LabError("the cluster is still there; the ownership record was kept")
             self.close_journal()
-            kept = []
-            for tag, recorded in owned["images"].items():
-                current = self.image_id(tag)
-                if current is None:
-                    continue
-                if recorded not in (None, current):
-                    kept.append(f"{tag} is now another image")
-                    continue
-                # Without force: an image something uses stays, and so does one with other tags.
-                result = self.execute(["docker", "image", "rm", tag], check=False)
-                if result.returncode:
-                    kept.append(f"{tag}: {result.stderr.strip()[-200:]}")
+            kept = [left for tag in owned["images"] if (left := self.remove_image(tag))]
             if kept:
                 raise LabError("the cluster is gone, but these images were left and the ownership record kept:\n  " + "\n  ".join(kept))
             self.kubeconfig.unlink(missing_ok=True)
@@ -462,12 +492,17 @@ class Lab:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, text in (("preflight", "say whether the lab can start"), ("up", "create the lab"), ("status", "show the lab"),
+    for name, text in (("preflight", "say whether the lab can start"), ("up", "create the lab"),
+                       ("agent", "run a collector agent in the lab; its token is in APEXLOAD_COLLECTOR_TOKEN"), ("status", "show the lab"),
                        ("manifests", "print the lab's objects, applying nothing"), ("down", "remove the lab")):
         command = commands.add_parser(name, help=text)
         if name in ("preflight", "up"):
             for port, default in DEFAULT_PORTS.items():
                 command.add_argument(f"--{port}-port", type=int, default=default)
+        if name == "agent":
+            command.add_argument("--controller-port", type=int, default=8080, help="the controller's, on this host (%(default)s)")
+            command.add_argument("--collector-id", required=True)
+            command.add_argument("--monitor-public-key", required=True, help="base64 of the public half of APEXLOAD_MONITOR_SIGNING_SEED")
     args = parser.parse_args()
     lab = Lab()
     try:
@@ -480,6 +515,11 @@ def main() -> None:
             print("the lab can start")
         elif args.command == "up":
             lab.up(ports)
+        elif args.command == "agent":
+            token = os.environ.get("APEXLOAD_COLLECTOR_TOKEN", "").strip()
+            if not token:
+                raise LabError("set APEXLOAD_COLLECTOR_TOKEN to the token the controller gave when the collector was registered")
+            lab.agent(args.controller_port, args.collector_id, args.monitor_public_key, token)
         elif args.command == "down":
             lab.down()
         elif args.command == "manifests":

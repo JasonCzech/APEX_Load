@@ -5,8 +5,13 @@ import json
 
 NAMESPACE = "rca-lab"
 ROLES = ("gateway", "service", "consumer", "exporter")
+# The agent is the measuring side, so it is not in the namespace that is measured.
+AGENT, AGENT_NAMESPACE = "collector-agent", NAMESPACE + "-agent"
 THIRD_PARTY = ("postgres", "kafka", "prometheus", "otel-collector")
 GATEWAY_NODE_PORT, PROMETHEUS_NODE_PORT = 30080, 30090
+# Prometheus as the collector agent sees it: a controller refuses loopback addresses, so
+# it cannot ask the port on the host. The range is the one kind gives its Services.
+PROMETHEUS_ORIGIN, SERVICE_RANGE = f"http://prometheus.{NAMESPACE}.svc.cluster.local:9090", "10.96.0.0/16"
 # How long a new service pod takes to answer at all, and then to answer as fast
 # as usual (the restart fault).
 STARTUP_DELAY, WARMUP = "8s", "60s"
@@ -186,3 +191,25 @@ def objects(images: dict, password: str) -> list[dict]:
         role("consumer", "250m", "128Mi", []),
         role("exporter", "250m", "128Mi", [secret_url], account="exporter"),
     ]
+
+
+def agent_objects(image: str, controller: str, collector_id: str, public_key: str, token: str) -> list[dict]:
+    """The product's collector agent beside Prometheus, which is the only destination it approves."""
+    target = {"pack": "prometheus-query", "destination": PROMETHEUS_ORIGIN, "prometheus": {
+        "endpoint": PROMETHEUS_ORIGIN, "allow_private_http": True, "approved_cidrs": [SERVICE_RANGE]}}
+    env = _values(APEXLOAD_CONTROLLER_URL=controller, APEXLOAD_COLLECTOR_ID=collector_id, APEXLOAD_MONITOR_PUBLIC_KEY=public_key,
+                  APEXLOAD_COLLECTOR_PACKS="prometheus-query", APEXLOAD_COLLECTOR_ADAPTER_TARGETS="/etc/agent/targets.json",
+                  APEXLOAD_COLLECTOR_SPOOL_DIRECTORY="/state/spool",
+                  # The way from the node to the controller is within this host.
+                  APEXLOAD_COLLECTOR_ALLOW_INSECURE="true")
+    env.append({"name": "APEXLOAD_COLLECTOR_TOKEN", "valueFrom": {"secretKeyRef": {"name": AGENT, "key": "token"}}})
+    objects = [
+        _object("Secret", AGENT, type="Opaque", stringData={"token": token}),
+        _object("ConfigMap", AGENT, data={"targets.json": json.dumps([target])}),
+        _workload(AGENT, image, "250m", "128Mi", env=env, user=65532,
+                  volumes=[{"name": "config", "configMap": {"name": AGENT}}, {"name": "state", "emptyDir": {}}],
+                  mounts=[{"name": "config", "mountPath": "/etc/agent"}, {"name": "state", "mountPath": "/state"}]),
+    ]
+    for item in objects:
+        item["metadata"]["namespace"] = AGENT_NAMESPACE
+    return [_object("Namespace", AGENT_NAMESPACE, namespaced=False), *objects]

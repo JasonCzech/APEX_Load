@@ -43,6 +43,7 @@ func TestDynatraceDurablePostgresHeadsCursorScanAndOwnerFence(t *testing.T) {
 	}
 	defer store.Close()
 	_, source, start := seedDynatraceMonitorFixture(t, store.SQLiteStore)
+	checkRunEndedByItsStatusAlone(t, store.SQLiteStore, source, start)
 	checkDynatraceDurableOwnerFenceAndScan(t, store.SQLiteStore, source, start)
 	checkDynatraceDurableCanonicalCursorReconciliation(t, store.SQLiteStore, source, start)
 	now := time.Now().UTC()
