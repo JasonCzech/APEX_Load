@@ -11,7 +11,13 @@ const (
 	RoleTransaction = "transaction"
 	RoleDevice      = "device"
 	RoleGenerator   = "generator"
+	// RoleResource is what ran out, or came near its limit, as the load grew.
+	RoleResource = "resource"
 )
+
+// PlaybookNamed stands in a check's text for the name of what plays its role. A check
+// that is made on something else, to compare it with that, holds it.
+const PlaybookNamed = "{it}"
 
 // Playbook is what to do about a cause once a run supports it. It is advice, in
 // words alone: it judges nothing, so it is no part of the fingerprint and may
@@ -26,7 +32,7 @@ type Playbook struct {
 }
 
 // PlaybookCheck is one thing to look at. Text begins with a verb in lower case,
-// to follow the name of what plays Role.
+// to follow the name of what plays Role unless it holds PlaybookNamed.
 type PlaybookCheck struct {
 	Text string
 	// Kind is the evidence kind it looks at.
@@ -196,7 +202,7 @@ var playbooks = map[string]Playbook{
 		Owner: "Mobile app team",
 		Checks: []PlaybookCheck{
 			{Text: "open the device's log and video at the crash, and read the first error in the app's own code", Kind: KindAppCrash, Role: RoleDevice},
-			{Text: "repeat the step before the crash on the same model and app build", Kind: KindAppCrash, Role: RoleDevice},
+			{Text: "repeat the step before the crash on the same model and app build as {it}", Kind: KindAppCrash, Role: RoleDevice},
 		},
 		Fixes: []string{
 			"Fix the crash in the app and run again with that build",
@@ -251,7 +257,7 @@ var playbooks = map[string]Playbook{
 		Owner: "Performance test owner",
 		Checks: []PlaybookCheck{
 			{Text: "compare the generators' CPU, memory, ports and garbage collection with those that had room", Kind: KindGeneratorPressure, Role: RoleGenerator},
-			{Text: "run the same load from more generators and compare the results", Kind: KindGeneratorPressure, Role: RoleGenerator},
+			{Text: "run the same load from more generators than {it} and compare the results", Kind: KindGeneratorPressure, Role: RoleGenerator},
 		},
 		Fixes: []string{
 			"Add generators or give them more CPU, then run again: these results may describe the test",
@@ -383,7 +389,7 @@ var playbooks = map[string]Playbook{
 		Owner: "Service owner",
 		Checks: []PlaybookCheck{
 			{Text: "list what the deployment changed: version, settings and resources", Kind: KindDeployEvent, Role: RoleEvidence},
-			{Text: "run the same load against the previous version", Kind: KindDeployEvent, Role: RoleEvidence},
+			{Text: "run the same load against the previous version of {it}", Kind: KindDeployEvent, Role: RoleEvidence},
 		},
 		Fixes: []string{
 			"Roll the deployment back",
@@ -394,10 +400,10 @@ var playbooks = map[string]Playbook{
 		Owner: "Service owner",
 		Checks: []PlaybookCheck{
 			{Text: "run again with a small step on each side of the load where it bends", Kind: KindThroughput, Role: RoleTransaction},
-			{Text: "run again with more of the named resource and see whether the bend moves", Kind: KindThroughput, Role: RoleEvidence},
+			{Text: "run again with more room for {it} and see whether the bend moves", Kind: KindThroughput, Role: RoleResource},
 		},
 		Fixes: []string{
-			"Give the named resource more, or add replicas",
+			"Give more of the resource that ran out, or add replicas",
 			"Plan for load below the bend, and limit what is let in above it",
 		},
 	},
@@ -416,7 +422,7 @@ var playbooks = map[string]Playbook{
 		Owner: "Mobile app team",
 		Checks: []PlaybookCheck{
 			{Text: "profile the app's CPU on the device during the slow step", Kind: KindDeviceCPU, Role: RoleDevice},
-			{Text: "run the same step on a faster model and compare", Kind: KindDeviceCPU, Role: RoleDevice},
+			{Text: "run the same step on a faster model than {it} and compare", Kind: KindDeviceCPU, Role: RoleDevice},
 		},
 		Fixes: []string{
 			"Do less work during the step, and none of it on the main thread",
@@ -437,7 +443,7 @@ var playbooks = map[string]Playbook{
 	"device_thermal": {
 		Owner: "Mobile app team",
 		Checks: []PlaybookCheck{
-			{Text: "repeat the step on a cool device of the same model", Kind: KindDeviceTemperature, Role: RoleDevice},
+			{Text: "repeat the step on a cool device of the same model as {it}", Kind: KindDeviceTemperature, Role: RoleDevice},
 			{Text: "compare temperature with CPU and late frames over the run", Kind: KindDeviceTemperature, Role: RoleDevice},
 		},
 		Fixes: []string{
@@ -460,7 +466,7 @@ var playbooks = map[string]Playbook{
 		Owner: "Performance test owner",
 		Checks: []PlaybookCheck{
 			{Text: "compare the round trip to the device hub with the step times", Kind: KindDeviceHarness, Role: RoleDevice},
-			{Text: "run the same steps on a device attached to the load generator", Kind: KindDeviceHarness, Role: RoleDevice},
+			{Text: "run the same steps on a device attached to the load generator, and compare them with {it}", Kind: KindDeviceHarness, Role: RoleDevice},
 		},
 		Fixes: []string{
 			"Run the generator close to the device hub, or use devices attached to it",

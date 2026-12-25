@@ -83,6 +83,14 @@ type rcaPlan struct {
 	owner   string
 }
 
+// rcaUnnamedRoles stand for what plays a role where the analysis does not name it.
+var rcaUnnamedRoles = map[string]string{
+	signatures.RoleEvidence:  "what was deployed",
+	signatures.RoleDevice:    "the device this was seen on",
+	signatures.RoleGenerator: "this run used",
+	signatures.RoleResource:  "what ran out",
+}
+
 // rcaPlanOf makes a hypothesis's plan from its signature's playbook, naming what
 // the hypothesis is about.
 func rcaPlanOf(a *rca.Assessment, h rca.Hypothesis) rcaPlan {
@@ -90,7 +98,10 @@ func rcaPlanOf(a *rca.Assessment, h rca.Hypothesis) rcaPlan {
 	plan := rcaPlan{owner: book.Owner}
 	for _, check := range book.Checks {
 		text := capitalizeFirst(check.Text)
-		if names := rcaRoleNames(a, h, check.Role); names != "" {
+		names := rcaRoleNames(a, h, check.Role)
+		if strings.Contains(check.Text, signatures.PlaybookNamed) {
+			text = strings.ReplaceAll(text, signatures.PlaybookNamed, firstNonEmpty(names, rcaUnnamedRoles[check.Role]))
+		} else if names != "" {
 			on := "On "
 			if check.Role == signatures.RoleTransaction {
 				on = "For "
@@ -152,6 +163,19 @@ func rcaRoleNames(a *rca.Assessment, h rca.Hypothesis, role string) string {
 		plays = is(rca.NodeGenerator)
 	}
 	var names []string
+	if role == signatures.RoleResource {
+		for _, e := range a.StateEvidence {
+			if slices.Contains(h.States, e.ID) {
+				names = appendUniqueStrings(names, rcaSeriesTitle(e.Series))
+			}
+		}
+		for _, x := range a.Anomalies {
+			if slices.ContainsFunc(h.Chain, func(step rca.ChainStep) bool { return step.From == x.ID }) {
+				names = appendUniqueStrings(names, rcaSeriesTitle(x.Series))
+			}
+		}
+		from = nil
+	}
 	for _, id := range from {
 		i := slices.IndexFunc(a.Graph.Nodes, func(n rca.GraphNode) bool { return n.ID == id })
 		if i >= 0 && plays(a.Graph.Nodes[i]) && !slices.Contains(names, a.Graph.Nodes[i].Label) {
