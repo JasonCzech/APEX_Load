@@ -1895,7 +1895,10 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 // rest of the span, no shorter than a baseline takes nor than the time they were
 // down, has a mean within a standard error of the baseline's. They were down in each
 // bucket that is lower than all of the baseline's, and in as many in a row beyond K
-// as confirm an onset. Only the end of what was found anyway is moved.
+// as confirm an onset. It finds no dip of its own, but what is made of the end is
+// judged by it: the effect is that up to there, a second dip can be cut off
+// (arrival), and what follows is looked at for patterns, as after any change that
+// ended (shapes).
 func (d *detector) returned(dir *direction) int {
 	p := d.o.params
 	if d.series.Kind != SeriesThroughput || dir.sign > 0 || d.before == nil || d.newest != nil {

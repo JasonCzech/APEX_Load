@@ -822,8 +822,10 @@ evidence.
   rest of the level is no shorter than a baseline takes, nor than the time they were
   down, and its mean is no more than one standard error below the baseline's. Down
   is a bucket lower than all of the baseline's, or one of three or more in a row
-  beyond k. This moves only the end of a change that was found, and it is not done
-  against several earlier runs. A second dip in the same level keeps the first open
+  beyond k. It is not done against several earlier runs. It finds no dip that was not
+  found before, but the rest is judged by the new end, as after any change that
+  ended: the effect is that up to there, the anomaly can be cut in two before it (see
+  below), and bursts or a change of spread can be found after it. A second dip in the same level keeps the first open
   up to it, a loss smaller than that error can be taken for a return, and an anomaly
   that a pause or a gap ends sooner is judged up to there. A rate of a few completions
   a bucket is otherwise judged as any other series: a small lasting loss of one can go

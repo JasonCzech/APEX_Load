@@ -102,7 +102,7 @@ func AnalyzeProvisional(input ProvisionalInput, params Params, budgeter *Budgete
 		return over
 	}
 	states := runStates{series: judgeStates(detecting.Series, detection.Levels, params.Detect)}
-	states.temporal = newTemporalJudge(out.Changes, detecting.Series, detection.Levels, params.LeadMargin, budgeter)
+	states.temporal = newTemporalJudge(out.Changes, detecting.Series, graph, detection.Levels, params.LeadMargin, budgeter)
 	if spent(budgeter) {
 		return over
 	}

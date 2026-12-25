@@ -621,7 +621,7 @@ func analyze(input AnalysisInput, params Params, budgeter *Budgeter, confidence 
 	default:
 		hypothesized = true
 		var limitations []Limitation
-		states.temporal = newTemporalJudge(out.Anomalies, input.Detection.Series, out.Detection.Levels, params.LeadMargin, budgeter)
+		states.temporal = newTemporalJudge(out.Anomalies, input.Detection.Series, out.Graph, out.Detection.Levels, params.LeadMargin, budgeter)
 		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, params, input.Phases, changes, &out.Validity, states)
 		out.Limitations = append(out.Limitations, limitations...)
 		if len(out.Verdicts) > 0 {

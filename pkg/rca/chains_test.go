@@ -501,7 +501,7 @@ func TestLagOrdersTwoCauses(t *testing.T) {
 		if onsetOrder(cause, effect) != signatures.Unordered {
 			t.Fatalf("%s: the onsets say", name)
 		}
-		linker := newChainLinker([]Anomaly{cause, effect}, byID, graph, runStates{temporal: newTemporalJudge([]Anomaly{cause, effect}, series, levels, LeadMargin, nil)}, LeadMargin)
+		linker := newChainLinker([]Anomaly{cause, effect}, byID, graph, runStates{temporal: newTemporalJudge([]Anomaly{cause, effect}, series, graph, levels, LeadMargin, nil)}, LeadMargin)
 		steps, all := linker.follows([]evidencePiece{{cause.Series, &cause, cause.Onset, cause.End}}, []evidencePiece{{effect.Series, &effect, effect.Onset, effect.End}})
 		if all != tc.want || steps == nil || tc.want && (len(steps) != 1 || steps[0].Temporal == nil || steps[0].Relation != RelationLeadsTo) {
 			t.Fatalf("%s: %+v %v", name, steps, all)

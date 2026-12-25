@@ -316,6 +316,12 @@ func ownRequests(s Series) bool {
 	return s.Kind != SeriesBroker && ofRequests(s.ID)
 }
 
+// sameRequests reports whether a cause is measured on a symptom's own requests. That
+// a dependency's are the symptom's is known only where a call of it is (connected).
+func sameRequests(cause Series, symptom Anomaly, connected bool) bool {
+	return connected && ownRequests(cause) && !DeviceSeries(symptom.Series)
+}
+
 // ofRequests reports whether an ID is of a dependency's series, or of how many
 // requests of a transaction or an action were throttled.
 func ofRequests(id string) bool {
@@ -625,7 +631,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		byID[s.ID] = s
 	}
 	if states.temporal == nil {
-		states.temporal = newTemporalJudge(anomalies, series, levels, tuned.LeadMargin, nil)
+		states.temporal = newTemporalJudge(anomalies, series, graph, levels, tuned.LeadMargin, nil)
 	}
 	uncompared, unfinished := 0, false
 	walker := newGraphWalker(graph)
@@ -884,8 +890,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if walk.excludes(s.ID, evidence, connected) || walk.excludesDevice(s, connected) {
 				continue
 			}
-			// That its requests are the symptom's is known only where a call of it is.
-			shared := connected && ownRequests(s) && !DeviceSeries(symptom.Series)
+			shared := sameRequests(s, symptom, connected)
 			if reason := drained(a, symptom, evidence); reason != "" {
 				available := ctx.Available[evidence]
 				available.Slight = append(available.Slight, reason)

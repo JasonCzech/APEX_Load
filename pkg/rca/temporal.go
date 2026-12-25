@@ -107,7 +107,7 @@ type temporalPair struct {
 	onset, end     int64
 }
 
-func newTemporalJudge(anomalies []Anomaly, all []Series, levels []LoadLevel, lead time.Duration, budgeter *Budgeter) *temporalJudge {
+func newTemporalJudge(anomalies []Anomaly, all []Series, graph Graph, levels []LoadLevel, lead time.Duration, budgeter *Budgeter) *temporalJudge {
 	series := make(map[string]Series, len(all))
 	for _, s := range all {
 		series[s.ID] = s
@@ -127,10 +127,19 @@ func newTemporalJudge(anomalies []Anomaly, all []Series, levels []LoadLevel, lea
 		return cmp.Or(cmp.Compare(math.Abs(b.PeakZ), math.Abs(a.PeakZ)), cmp.Compare(a.ID, b.ID))
 	})
 	left := MaxTemporalPairs
+	walker := newGraphWalker(graph)
+	reached := map[string]map[string]bool{}
 	for _, symptom := range symptoms {
+		if reached[symptom.Series] == nil {
+			reached[symptom.Series] = walker.from(seriesNodes(series[symptom.Series])).reach()
+		}
 		offered := 0
 		for _, cause := range causes {
-			if s := series[cause.Series]; cause.Scope == symptom.Scope && !ownRequests(s) && onsetOrder(cause, symptom) == signatures.Unordered {
+			if cause.Scope != symptom.Scope || onsetOrder(cause, symptom) != signatures.Unordered {
+				continue
+			}
+			// grade leaves out what is measured on the symptom's own requests.
+			if s := series[cause.Series]; !sameRequests(s, symptom, walker.connected(seriesNodes(s), reached[symptom.Series])) {
 				offered++
 			}
 		}

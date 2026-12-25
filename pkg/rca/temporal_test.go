@@ -99,7 +99,7 @@ func (f temporalFixture) build(seed int64) (Anomaly, Anomaly, []Series, []LoadLe
 
 func (f temporalFixture) compare(seed int64) *Temporal {
 	cause, symptom, series, levels := f.build(seed)
-	j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, LeadMargin, nil)
+	j := newTemporalJudge([]Anomaly{cause, symptom}, series, Graph{}, levels, LeadMargin, nil)
 	return compareOverTime(cause, symptom, j.track(cause), j.track(symptom), LeadMargin)
 }
 
@@ -280,7 +280,7 @@ func BenchmarkCompareOverTime(b *testing.B) {
 	levels := []LoadLevel{{Start: detectStart, End: detectStart.Add(MaxSeriesPoints * time.Second), VUsers: 1}}
 	x, y := Anomaly{ID: "x", Series: cause.ID, Onset: detectStart.Add(time.Hour), End: levels[0].End}, Anomaly{ID: "y", Series: symptom.ID, Onset: detectStart.Add(time.Hour), End: levels[0].End}
 	for b.Loop() {
-		j := newTemporalJudge(nil, []Series{cause, symptom}, levels, LeadMargin, nil)
+		j := newTemporalJudge(nil, []Series{cause, symptom}, Graph{}, levels, LeadMargin, nil)
 		compareOverTime(x, y, j.track(x), j.track(y), LeadMargin)
 	}
 }
@@ -390,7 +390,7 @@ func TestLagIsOfTheWholeOfWhatTwoSeriesShare(t *testing.T) {
 				onset, end := detectStart.Add(20*time.Minute), detectStart.Add(30*time.Minute)
 				a := Anomaly{ID: "cpu", Series: cpuSeries, Onset: onset, End: end, OnsetUncertainty: tc.bucket, Scope: ScopeTime, Direction: DirectionIncrease}
 				b := Anomaly{ID: "symptom", Series: symptomSeries, Onset: onset, End: end, OnsetUncertainty: detectBucket, Scope: ScopeTime, Direction: DirectionIncrease}
-				j := newTemporalJudge([]Anomaly{a, b}, []Series{detectSeries(symptomSeries, symptom), cause}, temporalLevels(tc.levels), LeadMargin, nil)
+				j := newTemporalJudge([]Anomaly{a, b}, []Series{detectSeries(symptomSeries, symptom), cause}, Graph{}, temporalLevels(tc.levels), LeadMargin, nil)
 				if got := compareOverTime(a, b, j.track(a), j.track(b), LeadMargin); got != nil && got.OrderBasis == OrderByLag {
 					earned++
 				}
@@ -427,7 +427,7 @@ func TestReadingsOnABucketsEdgeHaveNoLag(t *testing.T) {
 		earned := 0
 		for seed := range int64(100) {
 			cause, symptom, series, levels := readAt(seed, 0, step, 0)
-			j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, LeadMargin, nil)
+			j := newTemporalJudge([]Anomaly{cause, symptom}, series, Graph{}, levels, LeadMargin, nil)
 			if got := compareOverTime(cause, symptom, j.track(cause), j.track(symptom), LeadMargin); got != nil && got.OrderBasis == OrderByLag {
 				earned++
 			}
@@ -453,7 +453,7 @@ func TestAClockThatIsOffOrdersNothing(t *testing.T) {
 		cause, symptom, series, levels := readAt(1, 0, 1, time.Minute)
 		tc.change(&series[1])
 		cause.OnsetUncertainty = 2 * time.Minute
-		j := newTemporalJudge([]Anomaly{cause, symptom}, series, levels, LeadMargin, nil)
+		j := newTemporalJudge([]Anomaly{cause, symptom}, series, Graph{}, levels, LeadMargin, nil)
 		if got := compareOverTime(cause, symptom, j.track(cause), j.track(symptom), LeadMargin); got == nil || got.OrderBasis != tc.order {
 			t.Errorf("%s: %+v", name, got)
 		}
@@ -463,9 +463,71 @@ func TestAClockThatIsOffOrdersNothing(t *testing.T) {
 	effect.OnsetUncertainty = 2 * time.Minute
 	for window, order := range map[time.Duration]string{0: OrderByLag, 5 * time.Minute: OrderUnknown} {
 		series[0].Observation, series[0].Window = ObservationSnapshot, window
-		j := newTemporalJudge([]Anomaly{cause, effect}, series, levels, LeadMargin, nil)
+		j := newTemporalJudge([]Anomaly{cause, effect}, series, Graph{}, levels, LeadMargin, nil)
 		if got := compareOverTime(cause, effect, j.track(cause), j.track(effect), LeadMargin); got == nil || got.OrderBasis != order {
 			t.Errorf("a window of %s: %+v", window, got)
+		}
+	}
+}
+
+// However many symptoms and dependencies slow at once, no more than
+// MaxTemporalPairs are compared, and those left out are said. A dependency the
+// symptom is known to call is not compared and takes nothing off.
+func TestTheBoundOnPairsHoldsForDependencies(t *testing.T) {
+	const symptoms, dependencies = 100, MaxTemporalCauses
+	when, end := detectStart.Add(20*time.Minute), detectStart.Add(30*time.Minute)
+	values := make([]float64, 180)
+	for i := range values {
+		values[i] = 100 + float64(i%7)
+	}
+	var anomalies []Anomaly
+	var series []Series
+	add := func(s Series) {
+		series = append(series, s)
+		anomalies = append(anomalies, Anomaly{ID: s.ID, Series: s.ID, Role: s.role(), Onset: when, End: end, OnsetUncertainty: detectBucket, Scope: ScopeTime, Direction: DirectionIncrease, PeakZ: 12, Effect: 900, Unit: "ms"})
+	}
+	calls := GraphInput{}
+	for i := range dependencies {
+		add(downstreamSeries(fmt.Sprintf("http:d%d", i), "server_ms", signatures.KindDownstreamLatency, values))
+	}
+	// So that a cause of another kind is left to compare where all calls are known.
+	cpu := detectSeries(cpuSeries, values)
+	cpu.Role, cpu.Kind, cpu.Measures, cpu.Unit = RoleCause, SeriesProvider, signatures.KindCPU, "%"
+	add(cpu)
+	for i := range symptoms {
+		name := fmt.Sprintf("t%d", i)
+		add(detectSeries("transaction/"+name+"/p95_ms", values))
+		for k := range dependencies {
+			calls.Calls = append(calls.Calls, call(name, fmt.Sprintf("GET /%d", k), fmt.Sprintf("d%d", k)))
+		}
+	}
+	for name, tc := range map[string]struct {
+		input    GraphInput
+		compared int
+		capped   bool
+	}{
+		"no call recorded": {GraphInput{}, MaxTemporalPairs, true},
+		"every call known": {calls, symptoms, false},
+	} {
+		graph, _ := BuildGraph(tc.input, nil)
+		levels := oneLevel(180)
+		judge := newTemporalJudge(anomalies, series, graph, levels, LeadMargin, nil)
+		compared, left := 0, 0
+		for _, limitation := range func() []Limitation {
+			_, _, _, limitations := hypothesize(anomalies, series, allJudged(series), graph, levels, DefaultParams, nil, nil, nil, runStates{temporal: judge})
+			return limitations
+		}() {
+			if limitation.Code == LimitationTemporalPairsCapped && strings.Contains(limitation.Detail, "as their symptom") {
+				left++
+			}
+		}
+		for pair := range judge.judged {
+			if strings.HasPrefix(pair.symptom, "transaction/") {
+				compared++
+			}
+		}
+		if compared != tc.compared || left > 0 != tc.capped {
+			t.Errorf("%s: %d pairs compared, %d limitations", name, compared, left)
 		}
 	}
 }
