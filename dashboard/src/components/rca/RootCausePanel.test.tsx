@@ -474,6 +474,23 @@ describe('RootCausePanel', () => {
     expect(reload).toHaveBeenCalled()
   })
 
+  it('asks for page metrics as symptoms, and says when the analysis shown was asked for them', async () => {
+    const request = vi.fn().mockResolvedValue(null)
+    await render(model(rcaTestResponse(), { request }))
+    expect(container.querySelector('.rca-facts')!.textContent).not.toContain('page metrics')
+    const box = Array.from(container.querySelectorAll('label')).find(l => l.textContent === ' Page metrics as symptoms')!.querySelector('input')!
+    await act(async () => box.click())
+    await act(async () => button('Re-analyze')!.click())
+    expect(request).toHaveBeenLastCalledWith({ enrich: false, browser_symptoms: true })
+    await act(async () => box.click())
+    await act(async () => button('Re-analyze')!.click())
+    expect(request).toHaveBeenLastCalledWith({ enrich: false })
+    const asked = rcaTestResponse()
+    asked.assessment!.inputs.browser_symptoms = true
+    await render(model(asked))
+    expect(container.querySelector('.rca-facts')!.textContent).toContain('page metrics asked for as symptoms')
+  })
+
   it('reports pending, empty and failed analyses and hides analysis for viewers', async () => {
     await render(model({ state: 'none', presented: true }), {}, false)
     expect(container.textContent).toContain('No root-cause analysis has completed for this run.')

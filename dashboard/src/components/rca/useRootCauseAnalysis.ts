@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useApi } from '../../hooks/useApi'
-import type { RcaAnalysisResponse } from '../../types/rca'
+import type { RcaAnalysisRequest, RcaAnalysisResponse } from '../../types/rca'
 import { getErrorMessage } from '../../utils/errorUtils'
 import { normalizeRcaResponse } from './rcaModel'
 
@@ -21,7 +21,7 @@ export interface RootCauseAnalysisModel {
   requestError: string
   // request queues an analysis and resolves to it, or null when the
   // controller refused it (requestError says why).
-  request: (body?: { enrich?: boolean; baseline_test_id?: string }) => Promise<RcaAnalysisResponse | null>
+  request: (body?: RcaAnalysisRequest) => Promise<RcaAnalysisResponse | null>
   // cancel stops a queued or running analysis, then reads the shown one
   // again. It resolves to the analysis as it ended (cancelled, or as it had
   // already ended when the controller refused for that), or null when it
@@ -99,7 +99,7 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
     }
   }, [api, analysisId, enabled, reloadKey, testId])
 
-  const request = useCallback(async (body: { enrich?: boolean; baseline_test_id?: string } = {}) => {
+  const request = useCallback(async (body: RcaAnalysisRequest = {}) => {
     setRequesting(true)
     setRequestError('')
     try {

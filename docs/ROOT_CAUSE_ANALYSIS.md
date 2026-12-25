@@ -348,7 +348,8 @@ evidence.
   decided about that host, and a baseline run's only database is compared with
   the run's only one when one of them has just the driver's name.
 - **Page metrics as symptoms.** LCP and INP are advisory. An analysis
-  requested with `browser_symptoms: true` reads them as latency symptoms of
+  requested with `browser_symptoms: true` (**Page metrics as symptoms** beside
+  Re-analyze in the Root cause panel, for that request only) reads them as latency symptoms of
   their group's browser actions, but only when no transaction or action of the
   run has values enough at one load to be judged itself
   (`browser_symptoms_unused` otherwise). They still need the qualified clocks

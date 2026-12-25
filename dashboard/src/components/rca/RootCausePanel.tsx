@@ -383,6 +383,7 @@ function RcaNarrativeText({ narrative }: { narrative: RcaNarrative }) {
 export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, projectId, canAcceptCauses = false, scenarioId, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
   const api = useApi()
   const [enrich, setEnrich] = useState(false)
+  const [browserSymptoms, setBrowserSymptoms] = useState(false)
   const [metricKindsOpen, setMetricKindsOpen] = useState(false)
   const [mappings, setMappings] = useState<{ open: boolean; linked?: RcaMappingCandidate }>({ open: false })
   // What a cancel here came to; it takes the focus the removed button had.
@@ -430,7 +431,7 @@ export default function RootCausePanel({ testId, model, report, history, history
   }
   const reanalyze = async () => {
     setCancelNotice(null)
-    const next = await model.request({ enrich, ...(baselineTestId ? { baseline_test_id: baselineTestId } : {}) })
+    const next = await model.request({ enrich, ...(browserSymptoms ? { browser_symptoms: true } : {}), ...(baselineTestId ? { baseline_test_id: baselineTestId } : {}) })
     if (!next?.analysis_id) return
     if (next.analysis_id === route.analysis) model.reload()
     else onRouteChange({ analysis: next.analysis_id, rev: next.revision ? String(next.revision) : undefined, hypothesis: undefined, window: undefined })
@@ -480,6 +481,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           {canAnalyze && !analysisEnabled && <span className="run-report-muted" role="note">New analyses are not enabled for this project; saved ones stay readable.</span>}
           {canAnalyze && analysisEnabled && <>
             <label className="rca-enrich" title="Freeze the archive, monitor sources and datasets as they are now, then analyze that copy. Use it after late monitoring evidence arrived."><input type="checkbox" checked={enrich} onChange={e => setEnrich(e.target.checked)} /> Capture evidence afresh</label>
+            <label className="rca-enrich" title="For a run of browser pages: judge how fast they showed their content (LCP) and answered input (INP) as latency. Used only when no transaction or action has enough results at one load to be judged itself."><input type="checkbox" checked={browserSymptoms} onChange={e => setBrowserSymptoms(e.target.checked)} /> Page metrics as symptoms</label>
             {baselineTestId && <span className="rca-enrich">Against baseline {baselineName || baselineTestId}</span>}
             <button type="button" className="btn btn-sm btn-secondary" disabled={model.requesting || pending || newerPending} onClick={() => void reanalyze()}>{model.requesting ? 'Starting…' : response?.state === 'none' ? 'Analyze' : 'Re-analyze'}</button>
           </>}
@@ -500,7 +502,7 @@ export default function RootCausePanel({ testId, model, report, history, history
       {response?.archive_changed && <p className="run-report-muted" role="note">This analysis judged an earlier revision of the run's archive; evidence archived since is not in it.{canAnalyze && analysisEnabled ? ' Re-analyze to include it.' : ''}</p>}
       {assessment && <>
         <dl className="rca-facts">
-          <div><dt>Analysis</dt><dd>{rcaOriginLabel(response?.origin)} · revision {response?.revision ?? assessment.revision}</dd></div>
+          <div><dt>Analysis</dt><dd>{rcaOriginLabel(response?.origin)} · revision {response?.revision ?? assessment.revision}{assessment.inputs.browser_symptoms ? ' · page metrics asked for as symptoms' : ''}</dd></div>
           <div><dt>Run validity</dt><dd><RcaBadge tone={rcaTone(assessment.validity.verdict)}>{rcaValidityLabel(assessment.validity.verdict)}</RcaBadge></dd></div>
           <div><dt>Series judged</dt><dd>{detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'}</dd></div>
           <div><dt>Anomalies</dt><dd>{rcaAnomalyCountText(assessment)}</dd></div>

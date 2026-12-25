@@ -756,6 +756,14 @@ export interface RcaBrowserBaseline {
   limitations: RcaLimitation[]
 }
 
+// RcaAnalysisRequest is what an analysis is asked with. browser_symptoms reads
+// the pages' LCP and INP as latency symptoms when nothing else can be judged.
+export interface RcaAnalysisRequest {
+  enrich?: boolean
+  baseline_test_id?: string
+  browser_symptoms?: boolean
+}
+
 export interface RcaAnalysisResponse {
   analysis_id?: string
   revision?: number
@@ -771,7 +779,7 @@ export interface RcaAnalysisResponse {
   // response; the page takes the narrative's words from it.
   view?: ReportRootCause
   // request is what the analysis was asked, for asking it again.
-  request?: { enrich?: boolean; baseline_test_id?: string; browser_symptoms?: boolean }
+  request?: RcaAnalysisRequest
   error?: string
   // presented says whether the project presents v2 in Summary and
   // Diagnostics.

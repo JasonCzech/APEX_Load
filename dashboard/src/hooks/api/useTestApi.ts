@@ -47,7 +47,7 @@ import type { GeneratorAssignmentSettings } from '../../types/testConfiguration'
 import type { RuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type { ScheduleClockChange } from '../../types/executionPlans'
 import type { PowerBIPublishResponse, PowerBIPublishStatusResponse } from '../../types/settings'
-import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisResponse, RcaCritique, RcaHistory, RcaHypothesisCharts, RcaRevisionDiff, RcaWindowLinks } from '../../types/rca'
+import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisRequest, RcaAnalysisResponse, RcaCritique, RcaHistory, RcaHypothesisCharts, RcaRevisionDiff, RcaWindowLinks } from '../../types/rca'
 import type { ArchiveTransactionWaterfall, ArchiveTransactionWaterfallParams } from '../../types/timeAnatomy'
 import type { ArchiveIterationWaterfall, ArchiveIterationWaterfallParams } from '../../types/iterationReplay'
 import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery } from '../../types/latencyDistribution'
@@ -833,7 +833,7 @@ export function useTestApi() {
   )
 
   const requestRootCauseAnalysis = useCallback(
-    (id: string, body: { enrich?: boolean; baseline_test_id?: string } = {}, options?: ApiCallOptions) =>
+    (id: string, body: RcaAnalysisRequest = {}, options?: ApiCallOptions) =>
       request<RcaAnalysisResponse>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses`, withCallOptions({ method: 'POST', body: JSON.stringify(body) }, options)),
     [],
   )
