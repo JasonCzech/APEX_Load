@@ -84,18 +84,21 @@ func (b latencyBucket) value() float64 {
 }
 
 // add counts a value and returns the bytes the histogram grew by.
-func (h *latencyHistogram) add(ms float64) int {
+func (h *latencyHistogram) add(ms float64) int { return h.addCount(ms, 1) }
+
+// addCount counts a value n times.
+func (h *latencyHistogram) addCount(ms float64, n int) int {
 	bucket := 0
 	if ms > latencyHistogramBase {
 		bucket = int(min(max(math.Round(math.Log(ms/latencyHistogramBase)/math.Log(latencyHistogramRatio)), 1), latencyMaxBucket))
 	}
 	i, found := slices.BinarySearchFunc(*h, bucket, func(b latencyBucket, target int) int { return cmp.Compare(b.bucket(), target) })
 	if found {
-		(*h)[i] = packLatency(bucket, (*h)[i].count()+1)
+		(*h)[i] = packLatency(bucket, (*h)[i].count()+n)
 		return 0
 	}
 	before := cap(*h)
-	*h = slices.Insert(*h, i, packLatency(bucket, 1))
+	*h = slices.Insert(*h, i, packLatency(bucket, n))
 	return (cap(*h) - before) * latencyBucketMem
 }
 

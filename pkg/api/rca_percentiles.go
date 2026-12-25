@@ -41,6 +41,8 @@ type percentileStats struct {
 	key, node    string
 	count, bytes int
 	cells        []*latencyHistogram
+	// stored says they are of the interval distributions, not the rows.
+	stored bool
 }
 
 func newPercentileCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *percentileCollector {
@@ -259,6 +261,9 @@ func (c *percentileCollector) measure(s *percentileStats, series rca.Series, qua
 	}
 	series.Bucket, series.Widths, series.Native = grid.widest, c.rows.levelWidths(grid), 0
 	series.Evidence = rca.EvidenceRef{Kind: "archive_row", Locator: c.file + "#" + s.node + "=" + s.key[len(s.node)+1:]}
+	if s.stored {
+		series.Evidence = rca.EvidenceRef{Kind: "interval", Locator: intervalDistributionsArchiveFileName + "#" + s.node + "=" + s.key[len(s.node)+1:]}
+	}
 	series.Points = make([]rca.SeriesPoint, len(windows))
 	for i, w := range windows {
 		series.Points[i].At = w.start

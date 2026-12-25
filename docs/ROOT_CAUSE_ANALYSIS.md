@@ -476,7 +476,14 @@ evidence.
   detail, on windows as wide as that takes and as the baseline run's
   (`pkg/api/rca_percentiles.go`). The 200 busiest are counted, within 64 MiB:
   windows widen (`row_windows_widened`) before a transaction is left out
-  (`percentiles_unavailable`).
+  (`percentiles_unavailable`). A run whose archive lacks a load generator's rows
+  (a generator lost before they were collected) reads the distributions its
+  intervals were stored with instead, for each transaction whose rows hold less
+  than 90% of its results (`pkg/api/rca_percentiles_stored.go`); these can be
+  joined as the rows' can, and cite the interval distributions. No other run
+  does: results a busy generator dropped are missing from the intervals and not
+  from the rows, and stored percentiles without a distribution are never
+  averaged.
   Detection weighs what a bucket adds to a latency's CUSUM by the square root
   of its results over the baseline's usual number, at most 1, and scales it by
   at least the distance between the baseline's median and its 90th percentile

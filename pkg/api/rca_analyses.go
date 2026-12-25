@@ -1458,6 +1458,9 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	}); err != nil {
 		return nil, readErr(err)
 	}
+	if err := rows.percentiles.fillFromIntervals(readCtx, record, manifest); err != nil {
+		return nil, readErr(err)
+	}
 	rows.instances.finish()
 	// So are the provider's problems, alerts and error logs.
 	observations := newGraphObservationCollector()
@@ -1929,6 +1932,9 @@ func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiv
 		b.rows.add(tx)
 		return ctx.Err()
 	})
+	if b.rowsErr == nil {
+		b.rowsErr = b.rows.percentiles.fillFromIntervals(ctx, record, baselineManifest)
+	}
 	b.rows.instances.finish()
 	return b
 }

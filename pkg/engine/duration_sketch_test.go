@@ -285,3 +285,29 @@ func benchmarkDurations(n int) []float64 {
 	}
 	return values
 }
+
+func TestDurationSketchBucketsHoldEveryDuration(t *testing.T) {
+	s := NewDurationSketch()
+	for _, v := range []float64{0, 0, 10, 10, 200, 3000} {
+		s.Add(v)
+	}
+	var values []float64
+	total := uint64(0)
+	for v, n := range s.Buckets {
+		values, total = append(values, v), total+n
+	}
+	if total != 6 || len(values) != 4 || values[0] != 0 {
+		t.Fatalf("%d durations at %v", total, values)
+	}
+	for i, want := range []float64{10, 200, 3000} {
+		if math.Abs(values[i+1]-want) > want*DurationSketchRelativeAccuracy*1.0001 {
+			t.Errorf("%v, want %v", values[i+1], want)
+		}
+	}
+	for range s.Buckets {
+		break
+	}
+	for range (*DurationSketch)(nil).Buckets {
+		t.Fatal("an empty sketch gave a value")
+	}
+}
