@@ -345,3 +345,34 @@ func TestRCAEnrichmentReadsPastAFailingNamespace(t *testing.T) {
 		}
 	})
 }
+
+// A reason is kept whole: what caused the first gap is left out when it would
+// be cut off.
+func TestRCAEnrichmentKubernetesReasonsFit(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)
+	for _, c := range []struct {
+		name, first string
+		others      int
+		cause       string
+	}{
+		{"three namespaces", "payments-production-eu-west-1-blue", 2, ": " + kubernetesTruncated},
+		{"the longest name", strings.Repeat("n", 63), 11, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fake := newFakeKubernetes(t)
+			namespaces := []string{c.first}
+			for range kubernetesEventPages + 1 {
+				fake.pages[c.first] = append(fake.pages[c.first], []map[string]any{kubernetesEventObject("u", "Evicted", "Pod", "web-1", "", at, at)})
+			}
+			for i := range c.others {
+				namespaces = append(namespaces, fmt.Sprintf("shop-%02d", i))
+			}
+			s, job := endedKubernetesFixture(t, fake, namespaces...)
+			got := s.pullRCAEnrichment(context.Background(), "second", enrichmentPlanAround(at), []storage.RunMonitorJob{job})
+			want := fmt.Sprintf("%s: %d of %d namespaces were not read in full, the first %s%s", errKubernetesCalls, len(namespaces), len(namespaces), c.first, c.cause)
+			if got.Sources[0].Reason != want {
+				t.Fatalf("got %q\nwant %q", got.Sources[0].Reason, want)
+			}
+		})
+	}
+}

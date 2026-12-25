@@ -41,7 +41,7 @@ const (
 	maxKubernetesTokenBytes = 16 << 10
 )
 
-var kubernetesTruncated = fmt.Sprintf("the namespace holds more than %d pages of events; the rest were not read", kubernetesEventPages)
+var kubernetesTruncated = fmt.Sprintf("only the first %d pages of events were read", kubernetesEventPages)
 
 // Types a kept event is archived under (Properties["event_type"]).
 const (

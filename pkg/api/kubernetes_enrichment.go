@@ -175,7 +175,17 @@ func (g kubernetesGaps) text(of int) string {
 	case 1:
 		return "namespace " + g.name + ": " + g.reason
 	}
-	return fmt.Sprintf("%d of %d namespaces were not read in full, the first %s: %s", g.count, of, g.name, g.reason)
+	return g.withFirst(fmt.Sprintf("%d of %d namespaces were not read in full", g.count, of))
+}
+
+// withFirst adds the first gap to a reason, without what caused it when that
+// would be cut off.
+func (g kubernetesGaps) withFirst(text string) string {
+	text += ", the first " + g.name
+	if full := text + ": " + g.reason; len(full) <= rcaEnrichmentReasonBytes {
+		return full
+	}
+	return text
 }
 
 // stopped says why the reading ended at names[at], and how many namespaces
@@ -187,7 +197,7 @@ func (g kubernetesGaps) stopped(why string, names []string, at int) string {
 	}
 	text := fmt.Sprintf("%s: %d of %d namespaces were not read in full", why, g.count+left, len(names))
 	if g.count > 0 && g.reason != why {
-		text += ", the first " + g.name + ": " + g.reason
+		return g.withFirst(text)
 	}
 	return text
 }

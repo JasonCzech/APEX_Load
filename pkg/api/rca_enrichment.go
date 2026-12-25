@@ -40,6 +40,8 @@ const (
 	rcaEnrichmentMaxDiagnostics = 500
 	rcaEnrichmentMaxEntities    = 400
 	rcaEnrichmentMaxBytes       = 1 << 20
+	// rcaEnrichmentReasonBytes bounds the reason kept for one source.
+	rcaEnrichmentReasonBytes = 200
 )
 
 // rcaEnrichmentMaxTime is a variable so tests can reach it.
@@ -378,7 +380,7 @@ func (s *Server) pullRCAEnrichment(parent context.Context, analysisID string, pl
 				state.State, state.Reason = enrichmentPartial, "more was recorded than is kept"
 			}
 			if answer.Missing != "" {
-				state.State, state.Reason = enrichmentPartial, scrubTextBounded(answer.Missing, 200)
+				state.State, state.Reason = enrichmentPartial, scrubTextBounded(answer.Missing, rcaEnrichmentReasonBytes)
 			}
 			switch {
 			case err == nil:
@@ -388,9 +390,9 @@ func (s *Server) pullRCAEnrichment(parent context.Context, analysisID string, pl
 				out.Stopped, state.State = "time", enrichmentPartial
 			case source.covered == 1 && len(answer.Diagnostics) == 0 && len(answer.Topology) == 0:
 				// One that answered some of it is asked about the other windows.
-				state.State, state.Reason = enrichmentUnavailable, scrubTextBounded(err.Error(), 200)
+				state.State, state.Reason = enrichmentUnavailable, scrubTextBounded(err.Error(), rcaEnrichmentReasonBytes)
 			default:
-				state.State, state.Reason = enrichmentPartial, scrubTextBounded(err.Error(), 200)
+				state.State, state.Reason = enrichmentPartial, scrubTextBounded(err.Error(), rcaEnrichmentReasonBytes)
 			}
 		}
 	}
