@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -209,6 +210,14 @@ func reportObservationOf(finding RootCauseFinding) (observation ReportObservatio
 // is one per action.
 const reportObservationRows = 20
 
+// observationsLeftOut ends the note that counts the observations over the bound.
+const observationsLeftOut = " more observations are left out."
+
+// notesWithoutObservations are the notes for a reader who is shown none.
+func (view *ReportRootCause) notesWithoutObservations() []string {
+	return slices.DeleteFunc(slices.Clone(view.Notes), func(note string) bool { return strings.HasSuffix(note, observationsLeftOut) })
+}
+
 // observe adds what the run's report shows beside a v2 analysis. findings are the
 // run summary's, all of them. The statistical ones are left out where detection
 // judged the same series with better baselines.
@@ -222,7 +231,7 @@ func (view *ReportRootCause) observe(report *RunArchiveReport, findings []RootCa
 	}
 	if omitted := len(view.Observations) - reportObservationRows; omitted > 0 {
 		view.Observations = view.Observations[:reportObservationRows]
-		view.Notes = append(view.Notes, fmt.Sprintf("%d more observations are left out.", omitted))
+		view.Notes = append(view.Notes, fmt.Sprintf("%d%s", omitted, observationsLeftOut))
 	}
 }
 

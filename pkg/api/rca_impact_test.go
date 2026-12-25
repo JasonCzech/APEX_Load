@@ -75,6 +75,66 @@ func TestRCAImpactText(t *testing.T) {
 	}
 }
 
+// What is not linked to a breached limit is said to have breached none only when the
+// run did not, which an analysis from before targets were recorded cannot tell.
+func TestRCAImpactWithoutABreachOfItsOwn(t *testing.T) {
+	failed := rca.Target{ID: "t", Status: rca.TargetFail}
+	for name, tc := range map[string]struct {
+		change func(*rca.Assessment)
+		want   string
+	}{
+		"passed":                         {func(a *rca.Assessment) { a.Acceptance.Status = rca.AcceptancePassed }, "no SLA was breached."},
+		"no criteria":                    {func(a *rca.Assessment) { a.Acceptance.Status = rca.AcceptanceNotConfigured }, "no SLA was breached."},
+		"breached, by what not recorded": {func(a *rca.Assessment) { a.Acceptance.Status = rca.AcceptanceBreached }, "the run breached an SLA, but nothing links that to what this explains."},
+		"another change breached":        {func(a *rca.Assessment) { a.Anomalies[2].Targets = []rca.Target{failed} }, "the run breached an SLA, but nothing links that to what this explains."},
+		"a limit without a change":       {func(a *rca.Assessment) { a.StateSymptoms = []rca.StateSymptom{{Target: failed}} }, "the run breached an SLA, but nothing links that to what this explains."},
+		"not known":                      {func(*rca.Assessment) {}, "whether an SLA was breached is not known."},
+	} {
+		a := narrativeTestAssessment(rca.ConfidenceHigh)
+		a.Anomalies[1].Targets = nil
+		tc.change(a)
+		view := reportRootCauseFromV2(a, nil)
+		if got := view.Hypotheses[0].Impact[0]; got != "Minor impact: "+tc.want || !strings.Contains(strings.Join(narrativeLines(view.Narrative), "\n"), got) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func TestRCANarrativeKeepsTheDoubtOfABreach(t *testing.T) {
+	a := narrativeTestAssessment(rca.ConfidenceHigh)
+	a.Anomalies[1].Targets[0].Ambiguous = true
+	if text := strings.Join(narrativeLines(narrativeOf(a)), "\n"); !strings.Contains(text, "400 ms (80%) past it, which may be another group's doing. Minor impact: no limit that fails the run was surely breached.") {
+		t.Error(text)
+	}
+}
+
+// Changes that recovered in between are told apart.
+func TestRCAImpactThatCameTwice(t *testing.T) {
+	at := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	span := func(id string, from, to float64, recovered bool) rca.Anomaly {
+		return rca.Anomaly{ID: id, Series: "transaction/Checkout/p95_ms", Onset: at.Add(time.Duration(from * float64(time.Minute))), End: at.Add(time.Duration(to * float64(time.Minute))), Recovered: recovered, Effect: 300, Unit: "ms"}
+	}
+	for name, tc := range map[string]struct {
+		anomalies []rca.Anomaly
+		want      string
+	}{
+		"once":          {[]rca.Anomaly{span("a", 5, 7, true)}, "It had recovered 2 min after it began."},
+		"twice":         {[]rca.Anomaly{span("b", 16, 18, true), span("a", 5, 7, true)}, "It came 2 times, for 4 min in all over 13 min, and had recovered each time."},
+		"twice, and on": {[]rca.Anomaly{span("a", 5, 7, true), span("b", 16, 18, false)}, "It came 2 times, for 4 min in all over 13 min, and had not recovered the last time when its load level ended."},
+		"overlapping":   {[]rca.Anomaly{span("a", 5, 12, true), span("b", 6, 18, true)}, "It had recovered 13 min after it began."},
+		"at two levels": {[]rca.Anomaly{span("a", 5, 10, false), span("b", 11, 18, true)}, "It had recovered 13 min after it began."},
+	} {
+		a := &rca.Assessment{Outcome: rca.OutcomeSupported, Anomalies: tc.anomalies, Hypotheses: []rca.Hypothesis{{ID: "h", Rank: 1, Signature: "slow_query"}}}
+		for _, x := range tc.anomalies {
+			a.Hypotheses[0].Symptoms = append(a.Hypotheses[0].Symptoms, x.ID)
+		}
+		lines := reportRootCauseFromV2(a, nil).Hypotheses[0].Impact
+		if got := lines[len(lines)-1]; got != tc.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
 func TestRCASizeText(t *testing.T) {
 	of := func(was, is float64, unit, pattern string) string {
 		return rcaSizeWords(rca.Anomaly{Effect: is - was, Unit: unit, ReferenceMedian: &was, ObservedMedian: &is, Pattern: pattern})

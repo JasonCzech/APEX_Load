@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,11 +40,42 @@ func rcaImpactShare(i *rca.Impact) *float64 {
 	return i.Reach.SharePct
 }
 
+// rcaSpan is a stretch of time in which something was changed, and whether it had
+// recovered at its end.
+type rcaSpan struct {
+	start, end time.Time
+	recovered  bool
+}
+
+// rcaSpansOf are the stretches in which what a hypothesis explains was changed, in
+// order. Only a recovery of everything parts one from the next.
+func rcaSpansOf(a *rca.Assessment, h rca.Hypothesis) []rcaSpan {
+	var all, out []rcaSpan
+	for _, x := range a.Anomalies {
+		if slices.Contains(h.Symptoms, x.ID) && !x.Onset.IsZero() && !x.End.IsZero() {
+			all = append(all, rcaSpan{x.Onset, x.End, x.Recovered})
+		}
+	}
+	slices.SortStableFunc(all, func(x, y rcaSpan) int { return x.start.Compare(y.start) })
+	for _, s := range all {
+		last := len(out) - 1
+		switch {
+		case last < 0 || out[last].recovered && s.start.After(out[last].end):
+			out = append(out, s)
+		case s.end.After(out[last].end):
+			out[last].end, out[last].recovered = s.end, s.recovered
+		case s.end.Equal(out[last].end):
+			out[last].recovered = out[last].recovered && s.recovered
+		}
+	}
+	return out
+}
+
 // rcaImpactLines say an impact: what it amounts to, the size of its primary
 // symptom, the SLA, the reach, the devices and how long it lasted. Its times are
 // the hypothesis's onset and window, which each surface writes in its own zone.
-func rcaImpactLines(i *rca.Impact, symptom rca.Anomaly) []string {
-	lines := []string{rcaImpactVerdict(i)}
+func rcaImpactLines(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact, symptom rca.Anomaly) []string {
+	lines := []string{rcaImpactVerdict(a, i)}
 	if symptom.ID != "" {
 		lines = append(lines, rcaSizeText(symptom))
 	}
@@ -52,11 +84,7 @@ func rcaImpactLines(i *rca.Impact, symptom rca.Anomaly) []string {
 		if i.SLA.Status != rca.TargetFail {
 			what = "Warning limit breached: "
 		}
-		line := what + rcaLimitText(i.SLA.Target)
-		if i.SLA.Ambiguous {
-			line += ", which may be another group's doing"
-		}
-		lines = append(lines, line+".")
+		lines = append(lines, what+rcaBreachText(i.SLA.Target)+".")
 	}
 	if i.Reach != nil {
 		lines = append(lines, rcaReachText(i))
@@ -64,7 +92,20 @@ func rcaImpactLines(i *rca.Impact, symptom rca.Anomaly) []string {
 	if i.Devices != nil {
 		lines = append(lines, "Devices: "+rcaImpactNames(*i.Devices)+".")
 	}
-	if i.Start != nil && i.End != nil {
+	if spans := rcaSpansOf(a, h); len(spans) > 1 {
+		var lasted time.Duration
+		for _, s := range spans {
+			lasted += s.end.Sub(s.start)
+		}
+		last := spans[len(spans)-1]
+		line := fmt.Sprintf("It came %d times, for %s in all over %s, and had ", len(spans), rcaLastedText(lasted), rcaLastedText(last.end.Sub(spans[0].start)))
+		if last.recovered {
+			line += "recovered each time."
+		} else {
+			line += "not recovered the last time when its load level ended."
+		}
+		lines = append(lines, line)
+	} else if i.Start != nil && i.End != nil {
 		lasted := i.End.Sub(*i.Start)
 		if i.Ongoing {
 			lines = append(lines, "It had not recovered when its load level ended, "+rcaLastedText(lasted)+" after it began.")
@@ -75,8 +116,23 @@ func rcaImpactLines(i *rca.Impact, symptom rca.Anomaly) []string {
 	return lines
 }
 
+// rcaNoBreachText says, of what a hypothesis explains and no breached limit is
+// linked to, what is known of the run's SLAs. A run that breached one may have done
+// so by something else, or its analysis may not say by what.
+func rcaNoBreachText(a *rca.Assessment) string {
+	failed := func(t rca.Target) bool { return t.Status == rca.TargetFail }
+	switch {
+	case a.Acceptance.Status == rca.AcceptanceBreached || slices.ContainsFunc(a.StateSymptoms, func(s rca.StateSymptom) bool { return failed(s.Target) }) ||
+		slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool { return slices.ContainsFunc(x.Targets, failed) }):
+		return "the run breached an SLA, but nothing links that to what this explains"
+	case a.Acceptance.Status == rca.AcceptancePassed || a.Acceptance.Status == rca.AcceptanceNotConfigured:
+		return "no SLA was breached"
+	}
+	return "whether an SLA was breached is not known"
+}
+
 // rcaImpactVerdict is an impact's severity and why.
-func rcaImpactVerdict(i *rca.Impact) string {
+func rcaImpactVerdict(a *rca.Assessment, i *rca.Impact) string {
 	failed := i.SLA != nil && i.SLA.Status == rca.TargetFail && !i.SLA.Ambiguous
 	why := ""
 	switch {
@@ -92,9 +148,9 @@ func rcaImpactVerdict(i *rca.Impact) string {
 	case i.SLA != nil:
 		why = "no limit that fails the run was surely breached"
 	case i.Severity == rca.ImpactInfo:
-		why = "the change is small and no SLA was breached"
+		why = "the change is small, and " + rcaNoBreachText(a)
 	default:
-		why = "no SLA was breached"
+		why = rcaNoBreachText(a)
 	}
 	return rcaImpactTitle(i.Severity) + ": " + why + "."
 }
@@ -199,6 +255,15 @@ func rcaSizeWords(x rca.Anomaly) string {
 		return verb + text + " for the slowest results only"
 	}
 	return verb + text
+}
+
+// rcaBreachText is rcaLimitText, with whose breach it may be instead.
+func rcaBreachText(t rca.Target) string {
+	text := rcaLimitText(t)
+	if t.Ambiguous {
+		text += ", which may be another group's doing"
+	}
+	return text
 }
 
 // rcaLimitText is a breached target and how far past its threshold it was.

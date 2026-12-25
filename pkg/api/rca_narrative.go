@@ -273,14 +273,14 @@ func (n *rcaNarrator) validityReasons() string {
 }
 
 // symptoms are what the run has to explain, the furthest from its baseline
-// first: the changes in its results that chance does not explain, then the
-// limits it breached without one, failures first.
+// first: the changes for the worse in its results that chance does not explain,
+// then the limits it breached without one, failures first.
 func (n *rcaNarrator) symptoms() []string {
 	var changes []rca.Anomaly
 	for _, x := range n.a.Anomalies {
 		// Assessments from before roles tell a result by its series.
 		result := x.Role == rca.RoleSymptom || x.Role == "" && slices.Contains([]string{rca.NodeTransaction, rca.NodeAction, rca.SeriesBrowserDocument}, strings.Split(x.Series, "/")[0])
-		if result && !x.FDRRejected {
+		if result && !x.FDRRejected && x.ForTheWorse() {
 			changes = append(changes, x)
 		}
 	}
@@ -351,13 +351,15 @@ func (n *rcaNarrator) happened(id string) string {
 
 // leads are the hypotheses no other is ranked above for a reason the evidence
 // gives: the first, and those of the same confidence and score that neither
-// follow from another nor only name what a cause lies behind.
+// follow from another nor only name what a cause lies behind. When the run's
+// validity limits the confidence of only one of two, the evidence for it earned
+// more.
 func (n *rcaNarrator) leads() []rca.Hypothesis {
 	top := n.a.Hypotheses[0]
 	leads := []rca.Hypothesis{top}
 	for _, h := range n.a.Hypotheses[1:] {
 		behind := slices.ContainsFunc(h.ConfidenceReasons, func(reason string) bool { return strings.HasPrefix(reason, rca.ReasonCauseBehind) })
-		if h.Confidence == top.Confidence && h.Score == top.Score && h.SecondaryTo == "" && !behind && len(leads) < rcaNarrativeLeads {
+		if h.Confidence == top.Confidence && h.Score == top.Score && (h.ConfidenceCap == nil) == (top.ConfidenceCap == nil) && h.SecondaryTo == "" && !behind && len(leads) < rcaNarrativeLeads {
 			leads = append(leads, h)
 		}
 	}
@@ -526,6 +528,14 @@ func rcaNumber(reference, field string, value float64, unit string) []RCANarrati
 	return []RCANarrativeValue{{Reference: reference, Field: field, Value: &value, Unit: unit}}
 }
 
+// rcaChangedThroughout reports whether a change against the baseline run was there
+// when its load level was first judged, so that nothing happened at its onset.
+func rcaChangedThroughout(a *rca.Assessment, x rca.Anomaly) bool {
+	return x.Scope == rca.ScopeLoad && slices.ContainsFunc(a.Detection.Levels, func(l rca.LoadLevel) bool {
+		return !x.Onset.Before(l.Start) && x.Onset.Before(l.End) && x.Onset.Sub(l.Start) <= a.Detection.Params.LevelSettle+2*x.OnsetUncertainty
+	})
+}
+
 // when says when a symptom began and whether it ended.
 func (n *rcaNarrator) when(hypothesis, id string) {
 	if x, ok := n.anomalies[id]; ok {
@@ -534,6 +544,9 @@ func (n *rcaNarrator) when(hypothesis, id string) {
 		}
 		began := rcaMoment(id, "onset", x.Onset)
 		text := rcaSeriesTitle(x.Series) + " began to change at " + began.Text + rcaUncertaintyText(x.OnsetUncertainty.Milliseconds())
+		if rcaChangedThroughout(n.a, x) {
+			text = rcaSeriesTitle(x.Series) + " already differed from the baseline run when its load level was first judged, at " + began.Text + rcaUncertaintyText(x.OnsetUncertainty.Milliseconds())
+		}
 		values := []RCANarrativeValue{began}
 		if ms := x.OnsetUncertainty.Milliseconds(); ms > 0 {
 			values = append(values, rcaNumber(id, "onset_uncertainty_ns", float64(x.OnsetUncertainty.Nanoseconds()), "ns")...)
@@ -583,7 +596,7 @@ func (n *rcaNarrator) magnitude(hypothesis, id string) {
 		if impact.SLA != nil && impact.SLA.Overshoot != nil {
 			values = append(values, rcaNumber(hypothesis, "impact.sla.overshoot", *impact.SLA.Overshoot, impact.SLA.Unit)...)
 		}
-		return " " + rcaImpactVerdict(impact), values
+		return " " + rcaImpactVerdict(n.a, impact), values
 	}
 	limits := func(t rca.Target) []RCANarrativeValue {
 		values := rcaNumber(t.ID, "threshold", t.Threshold, t.Unit)
@@ -608,7 +621,7 @@ func (n *rcaNarrator) magnitude(hypothesis, id string) {
 	text := rcaSizeText(x)
 	var breached []string
 	for _, t := range x.Targets {
-		breached = append(breached, rcaLimitText(t))
+		breached = append(breached, rcaBreachText(t))
 		if len(breached) <= rcaNarrativeItems {
 			refs, values = append(refs, t.ID), append(values, limits(t)...)
 		}
@@ -819,11 +832,11 @@ func (n *rcaNarrator) unsupported(template string, symptoms []string) string {
 	switch template {
 	case rcaNarrativeNoSymptom:
 		if judged := a.Detection.SeriesEvaluated; judged > 0 {
-			what = fmt.Sprintf("Of %s, none that measures the run's results changed beyond its own spread", reportCountNoun(int64(judged), "series judged", "series judged"))
+			what = fmt.Sprintf("Of %s, none that measures the run's results is known to have changed for the worse by more than chance explains", reportCountNoun(int64(judged), "series judged", "series judged"))
 			n.add(rcaClaimWhat, "", what, []string{a.AnalysisID}, rcaNumber(a.AnalysisID, "detection.series_evaluated", float64(judged), "")...)
 			break
 		}
-		n.add(rcaClaimWhat, "", "None of the run's results is known to have changed", []string{a.AnalysisID})
+		n.add(rcaClaimWhat, "", "None of the run's results is known to have changed for the worse", []string{a.AnalysisID})
 	case rcaNarrativeInsufficient:
 		what = "Too little was measured to say what caused a change"
 		if lead != "" {

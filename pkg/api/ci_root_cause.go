@@ -163,6 +163,9 @@ func (n *rcaNarrator) happenedLine(id string, x rca.Anomaly, completedAt *time.T
 	if completedAt != nil && completedAt.UTC().Format(time.DateOnly) == onset.Format(time.DateOnly) {
 		layout = "15:04 UTC"
 	}
+	if rcaChangedThroughout(n.a, x) {
+		return line + " since its load level began, judged from " + onset.Format(layout)
+	}
 	return line + " from " + onset.Format(layout)
 }
 

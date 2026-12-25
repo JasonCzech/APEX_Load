@@ -827,7 +827,9 @@ type ReportRootCauseHypothesis struct {
 	Severity   string `json:"severity,omitempty"`
 	// Impact says the size, the reach and the SLA consequence of what it
 	// explains, the severity's reason first.
-	Impact   []string `json:"impact,omitempty"`
+	Impact []string `json:"impact,omitempty"`
+	// breach says that an SLA was surely breached by what it explains.
+	breach   bool
 	Detail   string   `json:"detail,omitempty"`
 	Explains []string `json:"explains,omitempty"`
 	// Relation says what the hypothesis follows from, or may, and how many
@@ -1065,7 +1067,8 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		}
 		out.setSpan(h, anomalies, breached)
 		if impact := rcaImpactOf(a, h); impact != nil {
-			out.Severity, out.Impact = impact.Severity, rcaImpactLines(impact, anomalies[impact.Symptom])
+			out.Severity, out.Impact = impact.Severity, rcaImpactLines(a, h, impact, anomalies[impact.Symptom])
+			out.breach = impact.SLA != nil && impact.SLA.Status == rca.TargetFail && !impact.SLA.Ambiguous
 		}
 		if f := h.FalsificationResult; f != nil {
 			out.DisproofStatus, out.Disproof = f.Status, rcaDisproofText(f, words)

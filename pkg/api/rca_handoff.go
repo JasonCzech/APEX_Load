@@ -163,7 +163,7 @@ func newRCAHandoff(a *rca.Assessment, view *ReportRootCause, h ReportRootCauseHy
 		When:     RCAHandoffWhen{Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, End: h.WindowEnd},
 		Validity: rcaValidityTitle(view.Validity) + reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)), Acceptance: rcaHumanize(view.Acceptance),
 		Contradicting: h.Contradicting, Falsification: h.Falsification, Disproof: h.Disproof, NextSteps: []string{}, Owner: h.Owner,
-		Exemplars: []RCAHandoffExemplar{}, Links: []RCAHandoffLink{}, Notes: append(slices.Clone(view.Notes), h.Limitations...),
+		Exemplars: []RCAHandoffExemplar{}, Links: []RCAHandoffLink{}, Notes: append(view.notesWithoutObservations(), h.Limitations...),
 	}
 	if len(h.Explains) > 0 {
 		out.Title += ": " + h.Explains[0]

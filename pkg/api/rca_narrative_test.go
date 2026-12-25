@@ -117,7 +117,7 @@ func TestRCANarrativeGolden(t *testing.T) {
 				"next_check: Measure what could not be judged: for database wait, connect the database's monitoring.",
 			}, narrativeTestMissing...)},
 		"no symptom": {noSymptomNarrativeAssessment(), rcaNarrativeNoSymptom, "No change to explain was found in this run's results.",
-			[]string{"what: Of 12 series judged, none that measures the run's results changed beyond its own spread.", "certainty: Valid run."}},
+			[]string{"what: Of 12 series judged, none that measures the run's results is known to have changed for the worse by more than chance explains.", "certainty: Valid run."}},
 	} {
 		got := narrativeOf(tc.assessment)
 		if got.Version != rcaNarrativeVersion || got.Template != tc.template || got.Headline != tc.headline {
@@ -188,6 +188,20 @@ func TestRCANarrativeEdgeCases(t *testing.T) {
 		want   string
 	}{
 		"equal scores name both":        {func(a *rca.Assessment) { tie(a) }, lead + " or a slow query (high confidence)."},
+		"equal scores, one earned more": {func(a *rca.Assessment) { tie(a); a.Hypotheses[0].ConfidenceCap = &rca.ConfidenceCap{Reason: "suspect"} }, lead + " (high confidence)."},
+		"an improvement beside it": {func(a *rca.Assessment) {
+			*a = *unsupportedNarrativeAssessment(rca.OutcomeNoSupportedHypothesis)
+			a.Anomalies = append(a.Anomalies, rca.Anomaly{ID: "better", Role: rca.RoleSymptom, Series: "transaction/Search/p95_ms", Direction: rca.DirectionDecrease, Effect: -300, Unit: "ms", PeakZ: -90})
+		}, "Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for 1 other change or breached target."},
+		"only improvements": {func(a *rca.Assessment) {
+			*a = *noSymptomNarrativeAssessment()
+			a.Anomalies = []rca.Anomaly{{ID: "better", Role: rca.RoleSymptom, Series: "transaction/Search/p95_ms", Direction: rca.DirectionDecrease, Effect: -300, Unit: "ms", PeakZ: -90},
+				{ID: "more", Role: rca.RoleSymptom, Series: "transaction/Search/throughput", Direction: rca.DirectionIncrease, Effect: 3, Unit: "1/s", PeakZ: 9}}
+		}, "No change to explain was found in this run's results."},
+		"less throughput": {func(a *rca.Assessment) {
+			*a = *noSymptomNarrativeAssessment()
+			a.Anomalies = []rca.Anomaly{{ID: "less", Role: rca.RoleSymptom, Series: "transaction/Search/throughput", Direction: rca.DirectionDecrease, Effect: -3, Unit: "1/s", PeakZ: -9}}
+		}, "Search · throughput fell by 3/s, and the evidence supports no cause for it."},
 		"equal scores, another symptom": {func(a *rca.Assessment) { tie(a).ConfidenceSymptom = "login" }, lead + " (high confidence). As well supported: Login · error rate rose by 4 pts, most likely caused by a slow query (high confidence)."},
 		"a consequence is no equal":     {func(a *rca.Assessment) { tie(a).SecondaryTo = "h1" }, lead + " (high confidence)."},
 		"a dependency before its cause": {func(a *rca.Assessment) {
@@ -227,6 +241,31 @@ func TestRCANarrativeEdgeCases(t *testing.T) {
 	a.Anomalies, a.Verdicts = nil, nil
 	if body, _ := json.Marshal(narrativeLines(narrativeOf(a))); regexp.MustCompile(`\b(cpu|slow|login)\b[^ ]`).Match(body) {
 		t.Errorf("an ID is printed: %s", body)
+	}
+}
+
+// A change against the baseline run that was there from the start of its load level
+// did not begin at its onset.
+func TestRCANarrativeOfARunSlowThroughout(t *testing.T) {
+	a := narrativeTestAssessment(rca.ConfidenceHigh)
+	onset := a.Anomalies[1].Onset
+	a.Detection.Params.LevelSettle = 30 * time.Second
+	a.Detection.Levels = []rca.LoadLevel{{Start: onset.Add(-30 * time.Second), End: onset.Add(time.Hour)}}
+	said := func() (string, string) {
+		return strings.Join(narrativeLines(narrativeOf(a)), "\n"), rcaAnswerLine(a, &onset)
+	}
+	text, line := said()
+	if !strings.Contains(text, "already differed from the baseline run when its load level was first judged, at Oct 5, 2026, 12:03:20 PM UTC ± 10 s and had recovered") || strings.Contains(text, "began to change at") ||
+		!strings.Contains(line, "since its load level began, judged from 12:03 UTC") {
+		t.Errorf("%s\n%s", text, line)
+	}
+	a.Detection.Levels[0].Start = onset.Add(-10 * time.Minute)
+	if text, line := said(); !strings.Contains(text, "began to change at") || !strings.Contains(line, " from 12:03 UTC") {
+		t.Errorf("changed later: %s\n%s", text, line)
+	}
+	a.Detection.Levels[0].Start, a.Anomalies[1].Scope = onset.Add(-30*time.Second), rca.ScopeTime
+	if text, _ := said(); !strings.Contains(text, "began to change at") {
+		t.Errorf("within the run: %s", text)
 	}
 }
 

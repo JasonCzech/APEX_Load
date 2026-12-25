@@ -1472,7 +1472,11 @@ device's launch and screen times.
   `MaxHypotheses`; when the budget ran out it is listed as `stage_skipped`, and
   the size, the SLA and the severity are still told. An assessment from before
   has no `impact`: its severity is derived on read from its anomalies and targets,
-  so it is never `critical`.
+  so it is never `critical`. "No SLA was breached" is said only when the run
+  breached none. When it breached one that nothing links to the hypothesis (or its
+  analysis did not record the link, as before engine v11) the text says that.
+  Changes that recovered in between are counted and their times added up, not told
+  as one that lasted from the first to the last.
 - **Disproof check.** `falsification_result` on a hypothesis (engine v17,
   `pkg/rca/signatures/falsification.go`) says what became of the check its
   `falsification` text names, for the `confidence_symptom`. It changes neither
@@ -2453,7 +2457,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   it is. The wording follows the confidence: high is "most likely caused by",
   medium "consistent with", low "coincided with", and none says what the root
   cause is. Hypotheses of the same confidence and score that do not follow from
-  another are all named, up to three. Devices are named among what is affected:
+  another are all named, up to three, unless the run's validity limits the
+  confidence of only one. Only a change for the worse is a symptom to explain. A
+  change against the baseline run that was there when its load level was first
+  judged is said to have differed since then, not to have begun. Devices are named among what is affected:
   those that missed a target most, and those the cause was measured on. What was
   trimmed from an assessment is said to be missing, never named by its ID.
   `magnitude` gives what the symptom was and became, how far past its limits it
@@ -2510,11 +2517,14 @@ summary's view lists its own findings the same way, with no hypothesis.
   the observations of Oracle Database, telemetry, protocols and devices are
   `environment` findings, and the others have kinds of their own.
 - **Decision needed.** `decision` on the view says what the run leaves to be
-  decided, from its validity, its acceptance and the leading hypothesis's impact
-  and confidence: repeat an invalid run, accept a breach or hold the release (hold
+  decided, from its validity, its acceptance and a hypothesis's impact and
+  confidence: repeat an invalid run, accept a breach or hold the release (hold
   it, when the impact is critical), look into a large change that broke no
   criterion, or judge a run without criteria. Every format, the panel and the
-  page's report block print it. The run summary has none.
+  page's report block print it. A breach goes by the best ranked hypothesis that a
+  failed limit is surely linked to, for fixing another cause would not clear it, and
+  it says when there is none or when another breach has none; a pass goes by the
+  leading hypothesis. The run summary has none.
 - **Tickets.** `pkg/api/rca_handoff.go` writes one hypothesis for the people who can
   fix it: what changed, where (transactions, path, components, devices and the app
   build they opened), when, the impact, the evidence, the next steps and links. Any

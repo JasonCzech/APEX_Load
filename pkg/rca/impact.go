@@ -146,6 +146,24 @@ func (a Anomaly) ChangePct() *float64 {
 	return percentOf(a.Effect, *a.ReferenceMedian)
 }
 
+// ForTheWorse reports whether a change of a result is one there is something to
+// explain in: less throughput, or more of anything else. One whose direction is
+// not known, or that breached a limit, is.
+func (a Anomaly) ForTheWorse() bool {
+	direction := a.Direction
+	if direction == "" && a.Effect != 0 {
+		direction = DirectionIncrease
+		if a.Effect < 0 {
+			direction = DirectionDecrease
+		}
+	}
+	if direction == "" || len(a.Targets) > 0 {
+		return true
+	}
+	_, _, metric := splitSeriesID(a.Series)
+	return (direction == DirectionDecrease) == (metric == impactThroughput)
+}
+
 // material reports whether a change is worth telling on its own.
 func (a Anomaly) material() bool {
 	size := math.Abs(a.Effect)

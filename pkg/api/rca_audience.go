@@ -25,7 +25,7 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 	}
 	out := &ReportRootCause{
 		Summary: view.Summary, Decision: view.Decision, Confidence: view.Confidence, Validity: view.Validity, ValidityReasons: view.ValidityReasons,
-		Acceptance: view.Acceptance, CausesSummary: view.CausesSummary, Notes: view.Notes, Charts: view.Charts, Hypotheses: []ReportRootCauseHypothesis{},
+		Acceptance: view.Acceptance, CausesSummary: view.CausesSummary, Notes: view.notesWithoutObservations(), Charts: view.Charts, Hypotheses: []ReportRootCauseHypothesis{},
 	}
 	for _, h := range view.Hypotheses {
 		out.Hypotheses = append(out.Hypotheses, ReportRootCauseHypothesis{ID: h.ID, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact, Accepted: h.Accepted})
@@ -57,30 +57,42 @@ func reportRootCauseHypotheses(view *ReportRootCause, profile RunArchiveReportPr
 	return view.Hypotheses
 }
 
-// rcaDecision says what the run leaves to be decided, from its validity, its
-// acceptance and the leading hypothesis's impact.
+// rcaDecision says what the run leaves to be decided, from its validity and its
+// acceptance. A breach is decided on by the best ranked hypothesis an SLA breach is
+// surely linked to, for fixing another cause would not clear it; a pass by the
+// leading one's impact.
 func rcaDecision(a *rca.Assessment, hypotheses []ReportRootCauseHypothesis, unexplained []string) string {
 	if a.Validity.Verdict == rca.ValidityInvalid {
 		return "Repeat the run before deciding on the release: it is invalid, so its results cannot be relied on."
 	}
-	severity, confidence := "", ""
+	severity := ""
 	if len(hypotheses) > 0 {
-		severity, confidence = hypotheses[0].Severity, hypotheses[0].Confidence
+		severity = hypotheses[0].Severity
 	}
 	text := ""
 	switch a.Acceptance.Status {
 	case rca.AcceptanceBreached:
-		until := "while a cause is looked for"
-		switch confidence {
-		case "":
-		case rca.ConfidenceHigh:
-			until = "until the likely cause is fixed"
-		default:
-			until = "while the likely cause is confirmed"
+		until, critical, unlinked := "while a cause is looked for", false, len(hypotheses) > 0
+		if i := slices.IndexFunc(hypotheses, func(h ReportRootCauseHypothesis) bool { return h.breach }); i >= 0 {
+			critical, unlinked = hypotheses[i].Severity == rca.ImpactCritical, false
+			switch hypotheses[i].Confidence {
+			case "":
+			case rca.ConfidenceHigh:
+				until = "until the likely cause is fixed"
+			case rca.ConfidenceMedium:
+				until = "while the likely cause is confirmed"
+			default:
+				until = "while what coincided with it is looked into"
+			}
 		}
 		text = "Accept the breach or hold the release " + until + ": the run breached its acceptance criteria."
-		if severity == rca.ImpactCritical {
+		if critical {
 			text = "Hold the release " + until + ", unless the breach is accepted: the run breached its acceptance criteria, with critical impact."
+		}
+		if unlinked {
+			text += " No cause the analysis lists is linked to the breach."
+		} else if len(hypotheses) > 0 && rcaUnexplainedBreach(a) {
+			text += " It also breached a limit that no cause explains."
 		}
 	case rca.AcceptancePassed:
 		switch {
@@ -104,4 +116,12 @@ func rcaDecision(a *rca.Assessment, hypotheses []ReportRootCauseHypothesis, unex
 		text += " Whether the run is valid is not known."
 	}
 	return text
+}
+
+// rcaUnexplainedBreach reports whether something the run failed for has no
+// hypothesis.
+func rcaUnexplainedBreach(a *rca.Assessment) bool {
+	return len(rcaFailedStates(a)) > 0 || slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool {
+		return slices.Contains(a.UnexplainedSymptoms, x.ID) && slices.ContainsFunc(x.Targets, func(t rca.Target) bool { return t.Status == rca.TargetFail && !t.Ambiguous })
+	})
 }
