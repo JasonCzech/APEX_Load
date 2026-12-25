@@ -369,15 +369,14 @@ Labels come from the plan and the lab's fault journal only: they are fixed befor
 the run is analyzed, and nothing the engine says is one.
 [`scripts/rca-lab`](../../../scripts/rca-lab/README.md) is the system: a gateway, a
 service, PostgreSQL and Kafka on a kind cluster, with Prometheus and an
-OpenTelemetry Collector, and eleven faults that a probe independent of the
-engine verifies. It writes the fault journal that a trial's labels come from.
+OpenTelemetry Collector, and eleven faults and two controls that a probe independent
+of the engine verifies. It writes the fault journal that a trial's labels come from.
 It has not been run live yet, and it has no Dynatrace agent or Elasticsearch
 logs. Fault trials and healthy controls are interleaved on the shared
 environment. The set also includes misleading-correlation, missing-evidence
-and generator-bottleneck cases. The collector cannot make a generator bottleneck,
-which the lab has no fault for: write a fault journal for one, with the
-bottleneck verified by the generator's own measurements, and use `apexctl rca
-trial add`. Every provider the corpus uses needs a
+and generator-bottleneck cases. For the last, the lab
+[limits the CPU of the load generator's container](../../../scripts/rca-lab/README.md#a-saturated-load-generator),
+which you name, and leaves the system alone. Every provider the corpus uses needs a
 qualification record in [`../qualification`](../qualification).
 
 ### Candidates from analysts' verdicts

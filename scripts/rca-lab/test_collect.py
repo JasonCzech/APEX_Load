@@ -324,6 +324,7 @@ class CollectTest(unittest.TestCase):
 
     def test_a_plan_the_lab_cannot_follow(self):
         for trial, message in ((self.trial("x-001", "flood"), "no fault 'flood'"), (self.trial("x-001", "pool", delay_ms=3), "pool takes"),
+                               ({**self.trial("x-001", "generator"), "faults": [{"kind": "generator"}, {"kind": "pool"}]}, "goes with no other fault"),
                                ({**self.trial("x-001", "pool"), "run_request": "none.json"}, "cannot read the run request")):
             with self.subTest(message=message), self.assertRaisesRegex(LabError, message):
                 self.plan["trials"] = [trial]

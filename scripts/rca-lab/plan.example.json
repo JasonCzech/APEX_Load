@@ -17,6 +17,14 @@
     {"name": "rate-limit", "class": "rate_limit", "trials": 20, "faults": [{"kind": "rate_limit"}]},
     {"name": "retry-storm", "class": "retry_storm", "trials": 20, "faults": [{"kind": "retry_storm"}]},
     {
+      "name": "generator",
+      "class": "generator_saturated",
+      "case": "generator_bottleneck",
+      "trials": 20,
+      "faults": [{"kind": "generator"}],
+      "expect": {"signatures": [{"signature": "load_generator", "role": "root"}], "validity": "suspect"}
+    },
+    {
       "name": "pool-and-lag",
       "class": "pool_and_consumer_lag",
       "trials": 5,

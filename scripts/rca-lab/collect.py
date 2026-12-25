@@ -110,6 +110,8 @@ class Collection:
             for fault in trial["faults"]:
                 if fault["kind"] not in rcafaults.FAULTS:
                     raise LabError(f"{trial['id']}: the lab has no fault {fault['kind']!r}")
+                if fault["kind"] in rcafaults.ALONE and len(trial["faults"]) > 1:
+                    raise LabError(f"{trial['id']}: {fault['kind']} says that the system is well, so it goes with no other fault")
                 rcafaults.parameters(fault["kind"], self.changes(fault))
             self.request(trial, 1)
 

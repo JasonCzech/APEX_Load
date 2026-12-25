@@ -30,7 +30,25 @@ class FakeLab(Lab):
         self.broken, self.deaf = set(), False
         self.restarts, self.sick, self.slow = {}, 0, 0
         self.saturated = False
+        self.quota, self.generator_starts, self.idle, self.generator_ticks = 0, 1, False, 0
         self.counts, self.gc, self.usage = {"gateway": 0.0, "service": 0.0}, 0.0, 0
+
+    def generator(self):
+        return {"id": "c" * 64, "started_at": str(self.generator_starts), "quota_us": self.quota}
+
+    def generator_cpu(self, container):
+        # Reads are 5 seconds apart on the tests' clock: 0.2 of a CPU, or what it may have.
+        assert container == "c" * 64
+        self.generator_ticks += 1
+        cores = 0.001 if self.idle else 0.2
+        return {"usage_usec": round(self.generator_ticks * 5e6 * min(cores, self.quota / 100000 or cores)),
+                **({"nr_periods": self.generator_ticks * 50, "nr_throttled": self.generator_ticks * 40} if self.quota else {})}
+
+    def limit_generator(self, container, quota_us):
+        assert container == "c" * 64
+        if "generator" in self.broken:
+            raise LabError("generator is broken")
+        self.quota = quota_us if not self.deaf else self.quota
 
     def value(self, name):
         return self.set.get(name, 0)
@@ -191,7 +209,7 @@ class FaultsTest(unittest.TestCase):
                 saved, = self.lab.journal()
                 self.assertEqual((saved["verified"], saved["clear_verified"], "error" in saved), (held, True, not held))
         # Its cause decides, for every kind, whatever clients see by then.
-        for kind in (kind for kind in FAULTS if kind != "healthy"):
+        for kind in (kind for kind in FAULTS if kind not in rcafaults.ALONE):
             settings = [name for names in FAULTS[kind].settings.values() for name in names]
             for name, state, held in (("no request is answered any more", {"saturated": True}, True),
                                       ("the system was slower before it, and no longer is", {"slow": 0}, True),
@@ -223,8 +241,56 @@ class FaultsTest(unittest.TestCase):
         second = rcafaults.apply(self.lab, "restart", [], True)
         self.assertTrue(rcafaults.clear(self.lab, second)["verified"] and rcafaults.clear(self.lab, first)["verified"])
 
+    def test_a_generator_short_of_cpu_is_a_control(self):
+        entry = rcafaults.apply(self.lab, "generator", [])
+        during = entry["evidence"]["during"]
+        self.assertEqual((entry["target"], entry["expected_signatures"]), ("generator", ["load_generator"]))
+        self.assertEqual((self.lab.quota, during["throttled_share"], during["cpu_cores"]), (10000, 0.8, 0.1))
+        # The system is well, and nothing else may be put into it.
+        self.assertFalse(any(self.lab.set.values()) or self.lab.netem)
+        with self.assertRaisesRegex(LabError, "already in force"):
+            rcafaults.apply(self.lab, "cpu", [], True)
+        rcafaults.clear(self.lab, entry)
+        self.assertTrue(entry["verified"] and entry["clear_verified"], entry)
+        self.assertEqual((self.lab.quota, entry["evidence"]["after"]["throttled_share"]), (0, 0.0))
+        rcafaults.apply(self.lab, "cpu", [])
+        with self.assertRaisesRegex(LabError, "already in force"):
+            rcafaults.apply(self.lab, "generator", [], True)
+
+    def test_a_generator_fault_that_is_no_label(self):
+        # Nothing to limit, a limit that is not the lab's, or one that takes no hold.
+        for state, message in (({"idle": True}, "too little"), ({"quota": 5000}, "CPU limit already|not well"), ({"deaf": True}, "did not show")):
+            with self.subTest(message=message):
+                self.setUp()
+                vars(self.lab).update(state)
+                with self.assertRaisesRegex(LabError, message):
+                    rcafaults.apply(self.lab, "generator", [])
+                self.assertEqual(self.lab.quota, state.get("quota", 0))
+                self.assertFalse(any(f["verified"] for f in self.lab.journal()))
+        # A system that slowed down as well is no control.
+        self.setUp()
+        limit = FakeLab.limit_generator
+        with mock.patch.object(FakeLab, "limit_generator", lambda lab, *a: (limit(lab, *a), vars(lab).update(slow=200))), self.assertRaisesRegex(LabError, "did not show"):
+            rcafaults.apply(self.lab, "generator", [])
+        self.assertEqual(self.lab.quota, 0)
+        # Its container was started again, or somebody changed the limit.
+        for state in ({"generator_starts": 2}, {"quota": 0}, {"quota": 50000}):
+            with self.subTest(state=state):
+                self.setUp()
+                entry = rcafaults.apply(self.lab, "generator", [])
+                vars(self.lab).update(state)
+                rcafaults.clear(self.lab, entry)
+                self.assertEqual((entry["verified"], entry["clear_verified"], self.lab.quota), (False, True, 0))
+        # A limit that cannot be lifted stays open in the journal.
+        self.setUp()
+        entry = rcafaults.apply(self.lab, "generator", [])
+        self.lab.broken = {"generator"}
+        with self.assertRaisesRegex(LabError, "generator is broken"):
+            rcafaults.clear(self.lab, entry)
+        self.assertEqual([f["kind"] for f in rcafaults.open_faults(self.lab)], ["generator"])
+
     def test_every_pair_of_faults_clears_in_either_order(self):
-        kinds = [kind for kind in FAULTS if kind not in ("healthy", "restart")]
+        kinds = [kind for kind in FAULTS if kind not in (*rcafaults.ALONE, "restart")]
         for one in kinds:
             for other in kinds:
                 if one == other:
@@ -237,7 +303,7 @@ class FaultsTest(unittest.TestCase):
                         self.assertTrue(entry["verified"] and entry["clear_verified"], entry)
 
     def test_a_fault_put_into_a_cold_service_outlasts_its_warm_up(self):
-        for kind in (kind for kind in FAULTS if kind not in ("healthy", "restart")):
+        for kind in (kind for kind in FAULTS if kind not in (*rcafaults.ALONE, "restart")):
             with self.subTest(kind=kind):
                 self.setUp()
                 entries = [rcafaults.apply(self.lab, "restart", [])]
@@ -268,6 +334,8 @@ class FaultsTest(unittest.TestCase):
         for bad in ("pool_max=0", "pool_max=-1", "pool_max", "delay_ms=5", "pool_max=1;id"):
             with self.subTest(bad=bad), self.assertRaises(LabError):
                 rcafaults.parameters("pool", [bad])
+        with self.assertRaisesRegex(LabError, "under 100"):
+            rcafaults.parameters("generator", ["cpu_percent_of_used=100"])
 
     def test_a_probe_that_reads_nothing_says_so(self):
         with mock.patch.object(FakeLab, "scrape", lambda *_: "other 1\n"), self.assertRaisesRegex(LabError, "not exposed"):

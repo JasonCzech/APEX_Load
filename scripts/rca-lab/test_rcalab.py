@@ -23,6 +23,7 @@ class Host:
         self.images["postgres:16"] = "sha256:someone-elses"
         self.info = {"ID": "engine-1", "NCPU": 8, "MemTotal": 16 * GIB, "OSType": "linux", "Architecture": "aarch64"}
         self.fail = None
+        self.generator = {"Id": GENERATOR, "Config": {"Labels": None}, "State": {"Running": True, "StartedAt": "t1"}, "HostConfig": {"NanoCpus": 0, "CpuQuota": 0}}
 
     def __call__(self, argv, *, timeout=60, check=True, text=None, env=None, cwd=None):
         self.commands.append(argv)
@@ -31,6 +32,15 @@ class Host:
             code, err = 1, "it failed"
         elif argv[:2] == ["docker", "info"]:
             out = json.dumps(self.info)
+        elif argv[:3] == ["docker", "container", "inspect"]:
+            if self.generator and argv[-1] in ("gen", GENERATOR):
+                out = json.dumps([self.generator])
+            else:
+                code, err = 1, "Error response from daemon: No such container: " + argv[-1]
+        elif argv[:2] == ["docker", "update"]:
+            self.generator["HostConfig"]["CpuQuota"] = int(argv[argv.index("--cpu-quota") + 1])
+        elif argv[:2] == ["docker", "exec"] and argv[2] == GENERATOR:
+            out = "usage_usec 12\nnr_periods 3\nnr_throttled 1\n"
         elif argv[:2] == ["docker", "ps"]:
             cluster = next(a for a in argv if a.startswith("label=")).split("=")[-1]
             out = "\n".join(c for c, owner in self.containers.items() if owner == cluster)
@@ -56,6 +66,9 @@ class Host:
 
     def ran(self, *start):
         return [c for c in self.commands if c[:len(start)] == list(start)]
+
+
+GENERATOR = "c" * 64
 
 
 class LabCase(unittest.TestCase):
@@ -180,6 +193,40 @@ class OwnershipTest(LabCase):
         journal = json.loads(lab.journal_file.read_text())
         self.assertEqual(journal["schema"], rcalab.JOURNAL_SCHEMA)
         self.assertIsNotNone(journal["faults"][0]["cleared_at"])
+
+    def test_the_generator_is_the_one_that_was_named(self):
+        self.up()
+        lab = self.lab()
+        with mock.patch.dict("os.environ"):
+            rcalab.os.environ.pop("RCALAB_GENERATOR", None)
+            with self.assertRaisesRegex(LabError, "RCALAB_GENERATOR"):
+                lab.generator()
+        with mock.patch.dict("os.environ", {"RCALAB_GENERATOR": "gen"}):
+            self.assertEqual(lab.generator(), {"id": GENERATOR, "started_at": "t1", "quota_us": 0})
+            self.assertEqual(lab.generator_cpu(GENERATOR), {"usage_usec": 12, "nr_periods": 3, "nr_throttled": 1})
+            lab.limit_generator(GENERATOR, 5000)
+            self.assertEqual(lab.generator()["quota_us"], 5000)
+            lab.limit_generator(GENERATOR, 0)
+            self.assertEqual(lab.generator()["quota_us"], 0)
+            whole = json.dumps(self.host.generator)
+            for part, change, message in (("HostConfig", {"NanoCpus": 10 ** 9}, "limit of its own"), ("State", {"Running": False}, "not running"),
+                                          ("Config", {"Labels": {rcalab.CLUSTER_LABEL: "x"}}, "cluster's node")):
+                with self.subTest(message), self.assertRaisesRegex(LabError, message):
+                    self.host.generator = json.loads(whole)
+                    self.host.generator[part].update(change)
+                    lab.generator()
+
+    def test_down_lifts_the_generators_limit(self):
+        for there in (True, False):
+            with self.subTest(there=there):
+                self.up()
+                lab = self.lab()
+                self.host.generator = {"HostConfig": {"CpuQuota": 5000}} if there else None
+                lab.save_fault({"id": "1", "kind": "generator", "cleared_at": None, "evidence": {"before": {"container": GENERATOR}}})
+                self.host.commands.clear()
+                self.down()
+                self.assertEqual(self.host.ran("docker", "update"), [["docker", "update", "--cpu-quota", "-1", GENERATOR]] if there else [])
+                self.assertEqual(self.host.containers, {})
 
     def test_one_command_at_a_time(self):
         with self.lab().lock(), self.assertRaisesRegex(LabError, "another command"):

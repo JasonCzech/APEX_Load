@@ -62,6 +62,9 @@ the record does not name. A tag that now names another image is left. Images you
 stay, and so does Docker's network `kind`, which all kind clusters share. After an `up` that
 failed, run `down`: the record already names what there is.
 
+The one thing it changes that it did not make is the CPU limit of the load generator's
+container, when you name one for the [`generator`](#a-saturated-load-generator) control.
+
 Faults are set on a port that listens on the pod's own loopback address and is in no
 Service. The scripts reach it with `kubectl exec`.
 
@@ -82,6 +85,7 @@ Service. The scripts reach it with `kubectl exec`.
 | `network_db` | `tc netem`: 50 ms and 5% loss from the service to port 5432 | The kernel's count of delayed packets, and slower answers | `network_loss` |
 | `downstream` | 300 ms more in the service | Slower answers | `downstream_slowdown` |
 | `payload` | Catalog answers of 512 KiB | Bytes a client receives | `payload_growth` |
+| `generator` | The load generator's container gets half of the CPU it used: a control, as the system is left alone | The kernel's counters of that container: throttled in at least 30% of its periods, while another client is answered as before | `load_generator`, and the validity `suspect` |
 | `healthy` | Nothing: a control | No setting and no `netem` in force, every request answered, as fast as before | none |
 
 No probe uses the analysis engine, its evidence or Prometheus. Each measures before the
@@ -101,9 +105,33 @@ beforehand. A fault that does not show within a minute is taken out, and the com
   at its end, that finds a failed request, a median of 150 ms or more or 100 ms over the
   one before it, a setting in force, or a container that restarted.
 
-A generator-saturated control is not here: the generator belongs to whoever runs the
-trial, and this lab touches only what it made. Limit the generator's CPU for such a trial
-and check it with the generator's own measurements.
+### A saturated load generator
+
+`generator` shows whether the analysis takes the generator's trouble for the system's.
+The generator is not the lab's, so you name its container, and the lab changes nothing
+of it but its CPU limit:
+
+```bash
+export RCALAB_GENERATOR=apexload-generator       # the container's name or ID
+python3 scripts/rca-lab/rcafaults.py apply generator --set cpu_percent_of_used=50
+python3 scripts/rca-lab/rcafaults.py clear
+```
+
+- The generator must run in a container of its own on the lab's Docker engine, with `cat`
+  in it, and be the run's only generator. It must not have a CPU limit when the fault is
+  applied. One made with `--cpus` is refused, as the lab could not put that back.
+- It must be under steady load: the limit is a share of what it used just before, and
+  `apply` refuses when that is too little to limit. So `cycle generator` needs a run under
+  way too, and `cycle` without kinds leaves it out unless `RCALAB_GENERATOR` is set.
+- It goes with no other fault, as it says that the system is well.
+- `clear` lifts the limit, and `down` does if it is still there. The journal has the
+  container's ID, so neither needs `RCALAB_GENERATOR`. If the container was removed
+  meanwhile, only `down` closes the fault.
+- If the container restarted or its limit changed before `clear`, the fault was not there
+  all the time and is no label.
+
+In a plan, say what is right of both: the signature `load_generator`, and the validity
+`suspect` ([`plan.example.json`](plan.example.json)).
 
 ## The fault journal
 

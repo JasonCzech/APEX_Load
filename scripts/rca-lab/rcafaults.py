@@ -12,6 +12,9 @@ client of the gateway sees. The probe measures before the fault, after it was pu
 after it was cleared, and the journal keeps all three. The analysis engine, its evidence
 and Prometheus have no part in it.
 
+One fault is not the system's: `generator` limits the CPU of the load generator's
+container, which RCALAB_GENERATOR names.
+
 A fault shows by its effect, and lasts by its cause: once it was seen to work, it is there
 for as long as what was put in is still in. How slow clients are by then says nothing
 about that, since queues fill and cold services get warm.
@@ -21,17 +24,19 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import dataclasses
+import os
 import re
 import time
 from typing import Callable
 
-from rcalab import WARM_MS, Lab, LabError, utc
+from rcalab import CPU_PERIOD_US, LEAST_QUOTA_US, WARM_MS, Lab, LabError, utc
 
 SETTLE = 3        # seconds between two looks
 HOLD_WAIT = 60    # seconds a fault may take to show
 CLEAR_WAIT = 150  # seconds its effect may take to go, a cold service's warm-up included
 CPU_WINDOW = 5
 CONTROL_SLACK_MS = 100  # how much slower than before it a control may get
+THROTTLED_SHARE = 0.3   # of the generator's periods; the engine calls a run suspect from 0.1
 NETEM = ("tc", "qdisc", "show", "dev", "eth0")
 
 
@@ -145,6 +150,28 @@ def quiet(lab: Lab, _params: dict) -> dict:
     return {**network(lab, _params), "settings": settings}
 
 
+def generator(lab: Lab, _params: dict) -> dict:
+    """What the kernel gave the load generator, and how the system answers somebody else."""
+    burst, container = client(lab, _params), lab.generator()
+    began, first = time.monotonic(), lab.generator_cpu(container["id"])
+    time.sleep(CPU_WINDOW)
+    last, ended = lab.generator_cpu(container["id"]), time.monotonic()
+    grown = {name: last.get(name, 0) - first.get(name, 0) for name in ("usage_usec", "nr_periods", "nr_throttled")}
+    return {**burst, "container": container["id"], "container_started_at": container["started_at"], "quota_us": container["quota_us"],
+            "cpu_cores": round(grown["usage_usec"] / 1e6 / (ended - began), 4),
+            "throttled_share": round(grown["nr_throttled"] / grown["nr_periods"], 3) if grown["nr_periods"] else 0.0}
+
+
+def generator_quota(before: dict, params: dict) -> int:
+    """The limit, in microseconds of each period: a share of what the generator used."""
+    quota = int(before["cpu_cores"] * CPU_PERIOD_US * params["cpu_percent_of_used"] / 100)
+    if before["quota_us"]:
+        raise LabError("the load generator has a CPU limit already")
+    if quota < LEAST_QUOTA_US:
+        raise LabError(f"the load generator uses {before['cpu_cores']} of a CPU, too little to limit: have it run steady load first, or more of it")
+    return quota
+
+
 def slower(before: dict, now: dict, ms: float) -> bool:
     """Whether a client waits that much longer, by the median of what succeeded."""
     return before["median_ms"] is not None and now["median_ms"] is not None and now["median_ms"] >= before["median_ms"] + ms
@@ -202,11 +229,19 @@ FAULTS = {
     "payload": Fault("larger catalog answers", "service", {"payload_kib": 512},
                      ("payload_growth",), client,
                      lambda _b, n, p: (n["mean_bytes"] or 0) >= 0.9 * 1024 * p["payload_kib"], {"service": ("payload_kib",)}),
+    # A control too: the system is well, and what it is measured with is not.
+    "generator": Fault("the load generator gets half of the CPU it needs, and the system is left alone", "generator", {"cpu_percent_of_used": 50},
+                       ("load_generator",), generator,
+                       lambda b, n, _p: n["throttled_share"] >= THROTTLED_SHARE and n["statuses"] == {"200": 20} and not slower(b, n, CONTROL_SLACK_MS)),
     # A control is a stretch of time in which nothing was wrong.
     "healthy": Fault("nothing: a control", "none", {}, (), quiet,
                      lambda b, n, _p: not n["settings"] and not n["delayed_packets"] and n["statuses"] == {"200": 20}
                      and n["median_ms"] < WARM_MS and not slower(b, n, CONTROL_SLACK_MS)),
 }
+
+
+# Those that say the system itself is well, so that no other fault may be in force.
+ALONE = ("healthy", "generator")
 
 
 def netem(lab: Lab, delay_ms: int, loss_percent: int) -> None:
@@ -218,7 +253,7 @@ def netem(lab: Lab, delay_ms: int, loss_percent: int) -> None:
              "match", "ip", "protocol", "6", "0xff", "match", "ip", "dport", "5432", "0xffff", "flowid", "1:4")
 
 
-def put_in(lab: Lab, kind: str, params: dict) -> None:
+def put_in(lab: Lab, kind: str, params: dict, before: dict) -> None:
     fault = FAULTS[kind]
     for app, names in fault.settings.items():
         lab.admin(app, "set", *(f"{name}={params[name]}" for name in names))
@@ -226,9 +261,12 @@ def put_in(lab: Lab, kind: str, params: dict) -> None:
         lab.kubectl("delete", "pod", lab.pod("service")["metadata"]["name"], "--wait=false")
     elif kind == "network_db":
         netem(lab, params["netem_delay_ms"], params["netem_loss_percent"])
+    elif kind == "generator":
+        lab.limit_generator(before["container"], generator_quota(before, params))
 
 
-def take_out(lab: Lab, kind: str) -> None:
+def take_out(lab: Lab, entry: dict) -> None:
+    kind = entry["kind"]
     fault = FAULTS[kind]
     for app, names in fault.settings.items():
         lab.admin(app, "set", *(name + "=0" for name in names))
@@ -237,6 +275,8 @@ def take_out(lab: Lab, kind: str) -> None:
         # A pod that was replaced has a network of its own, with nothing to remove.
         if "qdisc prio 1:" in lab.node(*tc, *NETEM):
             lab.node(*tc, "tc", "qdisc", "del", "dev", "eth0", "root")
+    elif kind == "generator":
+        lab.limit_generator(entry["evidence"]["before"]["container"], 0)
 
 
 def look_until(look: Callable[[], dict], good: Callable[[dict], bool], wait: float, once: bool = False) -> tuple[bool, dict]:
@@ -284,6 +324,10 @@ def cause(lab: Lab, entry: dict) -> dict:
     if kind == "network_db":
         shown = lab.node("nsenter", "-t", str(lab.pid("service")), "-n", *NETEM)
         seen = {name: value for name, value in entry["parameters"].items() if "qdisc netem 40:" in shown}
+    elif kind == "generator":
+        before, now = entry["evidence"]["before"], lab.generator()
+        same = now["started_at"] == before["container_started_at"] and now["quota_us"] == generator_quota(before, entry["parameters"])
+        seen = entry["parameters"] if same else {}
     return {"in_force": seen, "undisturbed": undisturbed(lab, entry)}
 
 
@@ -300,6 +344,8 @@ def parameters(kind: str, changes: list[str]) -> dict:
         if name not in params or not re.fullmatch(r"[1-9][0-9]{0,5}", value):
             raise LabError(f"{change!r}: {kind} takes {', '.join(params) or 'no parameters'}, each a whole number over 0")
         params[name] = int(value)
+    if params.get("cpu_percent_of_used", 0) >= 100:
+        raise LabError("cpu_percent_of_used must be under 100, or it limits nothing")
     return params
 
 
@@ -309,13 +355,15 @@ def open_faults(lab: Lab) -> list[dict]:
 
 def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False) -> dict:
     fault, params, others = FAULTS[kind], parameters(kind, changes), open_faults(lab)
-    if others and (not with_others or kind == "healthy" or any(o["kind"] in (kind, "healthy") for o in others)):
+    if others and (not with_others or kind in ALONE or any(o["kind"] in (kind, *ALONE) for o in others)):
         raise LabError("already in force: " + ", ".join(o["kind"] for o in others))
     if kind == "restart" and any(o["target"] == "service" for o in others):
         raise LabError("a restart would undo the faults the service already has")
     before = fault.measure(lab, params)
     if fault.holds(before, before, params) != (kind == "healthy") or not others and not answering(before, before, []):
         raise LabError(f"the system is not well before the fault: {before}")
+    if kind == "generator":
+        generator_quota(before, params)  # Whether there is one, before anything is recorded.
     number = len(lab.journal()) + 1
     entry = {"id": f"{lab.owned['run_id']}-{number:04d}", "kind": kind, "target": fault.target, "parameters": params,
              "expected_signatures": list(fault.expected), "applied_at": utc(), "cleared_at": None, "verified": False,
@@ -323,7 +371,7 @@ def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False) ->
     # Recorded first: a fault that is in force is always in the journal.
     lab.save_fault(entry)
     try:
-        put_in(lab, kind, params)
+        put_in(lab, kind, params, before)
         entry["verified"], entry["evidence"]["during"] = look_until(
             lambda: fault.measure(lab, params), lambda seen: fault.holds(before, seen, params), HOLD_WAIT, once=kind == "healthy")
         if entry["verified"]:
@@ -352,7 +400,7 @@ def clear(lab: Lab, entry: dict, check: bool = True) -> dict:
         if not entry["verified"]:
             entry["error"] = "the fault was gone, or a container had restarted, before it was taken out"
             lab.save_fault(entry)
-    take_out(lab, kind)
+    take_out(lab, entry)
     # Nothing ends a restart but the warm-up, so it is over once that is seen to be.
     if kind != "restart":
         entry["cleared_at"] = utc()
@@ -431,7 +479,11 @@ def main() -> None:
                 unknown = [kind for kind in args.kinds if kind not in FAULTS]
                 if unknown or args.times < 1:
                     raise LabError("unknown kind: " + ", ".join(unknown) if unknown else "--times must be 1 or more")
-                failed = cycle(lab, args.kinds or list(FAULTS), args.times)
+                kinds = args.kinds or list(FAULTS)
+                if not args.kinds and not os.environ.get("RCALAB_GENERATOR"):
+                    kinds.remove("generator")
+                    print("generator: left out, as RCALAB_GENERATOR names no container")
+                failed = cycle(lab, kinds, args.times)
                 if failed:
                     raise LabError("not every time: " + ", ".join(failed))
     except LabError as err:

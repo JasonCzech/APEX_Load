@@ -48,6 +48,7 @@ MIN_CPUS, MIN_MEMORY, MIN_DISK = 6, 10 * GIB, 20 * GIB
 WARM_MS = 150  # a warm system answers faster than this
 DEFAULT_PORTS = {"gateway": 18480, "prometheus": 18490}
 ARCHITECTURES = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
+CPU_PERIOD_US, LEAST_QUOTA_US = 100_000, 1_000  # the kernel's own, and the least it takes
 PINNED = re.compile(r"[a-z0-9][a-z0-9./_-]*@sha256:[a-f0-9]{64}")
 
 
@@ -252,6 +253,48 @@ class Lab:
                 "median_ms": round(good[len(good) // 2][0], 1) if good else None,
                 "mean_bytes": round(sum(size for _, size in good) / len(good)) if good else None}
 
+    # --- the load generator, which is not the lab's -------------------------------------
+
+    def generator(self) -> dict:
+        """The load generator's container: the one a generator fault that is not over was
+        put into, or the one the operator names. It is the only thing the lab did not make
+        that it changes, and only its CPU limit."""
+        limited = [f["evidence"]["before"]["container"] for f in self.journal() if f["kind"] == "generator" and "clear_verified_at" not in f]
+        name = limited[-1] if limited else os.environ.get("RCALAB_GENERATOR", "")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
+            raise LabError("name the load generator's container in RCALAB_GENERATOR")
+        found = json.loads(self.execute(["docker", "container", "inspect", name]).stdout)[0]
+        if CLUSTER_LABEL in (found["Config"].get("Labels") or {}):
+            raise LabError(f"{name} is a kind cluster's node, not a load generator")
+        if not found["State"].get("Running"):
+            raise LabError(f"the load generator {name} is not running")
+        limits = found["HostConfig"]
+        if limits.get("NanoCpus"):
+            raise LabError(f"{name} was started with a CPU limit of its own (--cpus), which the lab would not know how to put back")
+        return {"id": found["Id"], "started_at": found["State"]["StartedAt"], "quota_us": max(limits.get("CpuQuota") or 0, 0)}
+
+    def generator_cpu(self, container: str) -> dict[str, int]:
+        """The kernel's own counters of the generator's CPU."""
+        lines = self.execute(["docker", "exec", container, "cat", "/sys/fs/cgroup/cpu.stat"], timeout=30).stdout.splitlines()
+        return {key: int(value) for key, value in (line.split() for line in lines if line)}
+
+    def limit_generator(self, container: str, quota_us: int) -> None:
+        """Give the generator so much CPU in every tenth of a second, or with 0 all it wants."""
+        self.execute(["docker", "update", "--cpu-period", str(CPU_PERIOD_US), "--cpu-quota", str(quota_us or -1), container])
+        if self.generator()["quota_us"] != quota_us:
+            raise LabError("Docker did not change the load generator's CPU limit")
+
+    def free_generator(self) -> None:
+        """Lift the limit of a generator fault that is still in force, if its container is there."""
+        for fault in self.journal():
+            if fault["kind"] == "generator" and fault["cleared_at"] is None:
+                container = fault["evidence"]["before"]["container"]
+                found = self.execute(["docker", "container", "inspect", "--format", "{{.Id}}", container], check=False)
+                if found.returncode == 0:
+                    self.execute(["docker", "update", "--cpu-quota", "-1", container])
+                elif "no such container" not in found.stderr.lower():
+                    raise LabError(f"cannot look for the load generator's container: {found.stderr.strip()[-300:]}")
+
     # --- preflight, up and down ---------------------------------------------------------
 
     def preflight(self, ports: dict, images: dict) -> tuple[dict, list[str]]:
@@ -357,7 +400,9 @@ class Lab:
         """Delete the recorded cluster and image tags, and only those."""
         with self.lock():
             owned = self.owned
-            if self.nodes():
+            running = self.nodes()
+            self.free_generator()
+            if running:
                 say("deleting cluster " + owned["cluster"])
                 self.execute(["kind", "delete", "cluster", "--name", owned["cluster"], "--kubeconfig", str(self.kubeconfig)], timeout=180,
                              env={**os.environ, "KIND_EXPERIMENTAL_PROVIDER": "docker"})
