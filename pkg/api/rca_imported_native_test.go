@@ -305,14 +305,14 @@ func TestRCAImportedReadsFailOnlyWhenBusyAndUnread(t *testing.T) {
 	for i := 1; i <= 12; i++ {
 		summaries = append(summaries, IntervalSummaryRecord{Timestamp: start.Add(time.Duration(i) * 10 * time.Second)})
 	}
-	read := func(budget time.Duration) ([]rca.Series, []rca.Limitation, error) {
+	read := func(budget time.Duration) (series, leftOut []rca.Series, limitations []rca.Limitation, err error) {
 		return server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), budget, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	}
 
 	// A bad resource configuration is not a busy slot: it is said once, for
 	// every dataset, without the cause's text.
 	t.Setenv("APEXLOAD_ANALYSIS_MEMORY_LIMIT", "not-a-size")
-	series, limitations, err := read(time.Second)
+	series, _, limitations, err := read(time.Second)
 	if err != nil || len(series) != 0 || strings.Count(limitationCodes(limitations), limitationImportedDatasetUnavailable) != 1 || strings.Contains(fmt.Sprint(limitations), "not-a-size") {
 		t.Fatalf("misconfigured: %+v %+v %v", series, limitations, err)
 	}
@@ -324,7 +324,7 @@ func TestRCAImportedReadsFailOnlyWhenBusyAndUnread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := read(300 * time.Millisecond); !errors.Is(err, errRCAImportedEvidenceBusy) {
+	if _, _, _, err := read(300 * time.Millisecond); !errors.Is(err, errRCAImportedEvidenceBusy) {
 		closeNativeAnalysisPipeline(held, heldDir)
 		t.Fatalf("held native slot: %v", err)
 	}
@@ -335,7 +335,7 @@ func TestRCAImportedReadsFailOnlyWhenBusyAndUnread(t *testing.T) {
 	rcaQueryImportedDataset = func(context.Context, *storage.AnalysisImport, analytics.SeriesQuery) ([]analysis.MetricPoint, error) {
 		return nil, errAnalyticalAdmissionUnavailable
 	}
-	if _, _, err := read(100 * time.Millisecond); !errors.Is(err, errRCAImportedEvidenceBusy) {
+	if _, _, _, err := read(100 * time.Millisecond); !errors.Is(err, errRCAImportedEvidenceBusy) {
 		t.Fatalf("busy before any read: %v", err)
 	}
 
@@ -354,8 +354,9 @@ func TestRCAImportedReadsFailOnlyWhenBusyAndUnread(t *testing.T) {
 		realMu.Unlock()
 		return points, err
 	}
-	if series, limitations, err = read(2 * time.Minute); err != nil || len(series) != 2 {
-		t.Fatalf("real reads: %+v %+v %v", series, limitations, err)
+	series, leftOut, limitations, err := read(2 * time.Minute)
+	if err != nil || len(series) != 2 || len(leftOut) != 0 {
+		t.Fatalf("real reads: %+v %+v %+v %v", series, leftOut, limitations, err)
 	}
 
 	calls := 0
@@ -366,9 +367,9 @@ func TestRCAImportedReadsFailOnlyWhenBusyAndUnread(t *testing.T) {
 		}
 		return nil, errAnalyticalAdmissionUnavailable
 	}
-	series, limitations, err = read(5 * time.Second)
-	if err != nil || len(series) != 1 || !strings.Contains(limitationCodes(limitations), limitationDetectionEvidenceCut) {
-		t.Fatalf("busy after a read: %+v %+v %v", series, limitations, err)
+	series, leftOut, limitations, err = read(5 * time.Second)
+	if err != nil || len(series) != 1 || len(leftOut) != 1 || !strings.Contains(limitationCodes(limitations), limitationDetectionEvidenceCut) {
+		t.Fatalf("busy after a read: %+v %+v %+v %v", series, leftOut, limitations, err)
 	}
 
 	calls = 0
@@ -381,9 +382,9 @@ func TestRCAImportedReadsFailOnlyWhenBusyAndUnread(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	began := time.Now()
-	series, limitations, err = read(5 * time.Second)
-	if err != nil || len(series) != 1 || !strings.Contains(limitationCodes(limitations), limitationDetectionEvidenceCut) || time.Since(began) > 15*time.Second {
-		t.Fatalf("slow read: %+v %+v %v after %s", series, limitations, err, time.Since(began))
+	series, leftOut, limitations, err = read(5 * time.Second)
+	if err != nil || len(series) != 1 || len(leftOut) != 1 || !strings.Contains(limitationCodes(limitations), limitationDetectionEvidenceCut) || time.Since(began) > 15*time.Second {
+		t.Fatalf("slow read: %+v %+v %+v %v after %s", series, leftOut, limitations, err, time.Since(began))
 	}
 }
 
