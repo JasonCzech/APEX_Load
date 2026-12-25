@@ -2697,19 +2697,26 @@ summary's view lists its own findings the same way, with no hypothesis.
     is the cause. So does a denial in an aside (`resource pressure, which does not
     explain it, is …`). Write the denial of a cause as its own sentence. Words such
     as `much` and `both` limit a denial only where they are of what is denied, not
-    in a clause after it. A denial of the change itself (`did not increase`) is
+    in a clause after it, unless that clause is no more than such a limit (`at
+    least not by itself`, `except in part`). The change may be named by its series
+    and what was seen of it (`the Login errors`, `the errors on Login`); `the Login
+    restart` is another effect. A denial of the change itself (`did not increase`) is
     refused beside the change it cites. Where an analysis with several symptoms
     does not record which one its confidence is for, only `coincided with` is
     allowed.
   - No hypothesis is called proven, confirmed or certain, at any confidence and
     whether or not the sentence names a series (`overstated_cause`); that it is not,
     or is yet to be, may be said. A word of proof is taken to be of the cause unless
-    it is of a denial (`it is certain that … did not cause …`), its own clause is of
+    it is of a denial (`it is certain that … did not cause …`; a denial with no verb,
+    as in `the logs confirm resource pressure unrelated to the release`, only says
+    which cause was proven), its own clause is of
     something seen (`the breach is confirmed, and …`), it leaves the result open
     (`the check that confirms or refutes it`), or the sentence is an order for a
     check (`profile cart-api to get proof of …`; `run data let us get proof of …`
     is none). A cause told as what was seen (`the breach is confirmed: resource
-    pressure`) is called confirmed too. Write other sentences of that kind with
+    pressure`) is called confirmed too, unless the words right on it say less: that
+    it is a hypothesis, how it ranks, or that it is likely (`with resource pressure
+    as the leading hypothesis`). Write other sentences of that kind with
     `would` or `could`.
   - A change that was there when its load level was first judged has no known start,
     so no time or order is accepted for when it rose, changed or began. That the
