@@ -401,6 +401,116 @@ func TestRCAEndToEndStagedRun(t *testing.T) {
 	}
 }
 
+// TestRCAEndToEndProvisionalReading: a run that slows within its first load
+// level. When the load steps up, the controller's own worker reads the ended
+// level while the run is still under way, in guarded words and with low
+// confidence at most. Neither the run's record nor its archive names the
+// reading, and the archive's analysis replaces it. It takes about four minutes.
+func TestRCAEndToEndProvisionalReading(t *testing.T) {
+	h := newRCAE2E(t)
+	h.server.startRCAProvisionalWorker()
+	stages := []storage.LoadStage{
+		{Type: "ramp_up", Duration: "2s", TargetVUsers: 2}, {Type: "hold", Duration: "140s", TargetVUsers: 2},
+		{Type: "ramp_up", Duration: "2s", TargetVUsers: 4}, {Type: "hold", Duration: "60s", TargetVUsers: 4},
+	}
+	var stepAt time.Time
+	var live RCAProvisionalResponse
+	get := func(id string) (out RCAProvisionalResponse) {
+		h.call(http.MethodGet, "/api/v1/tests/"+id+"/provisional-analysis", nil, http.StatusOK, &out)
+		return out
+	}
+	run, _ := h.run(CreateTestRequest{Name: "RCA provisional", Duration: "204s", Groups: []CreateGroupEntry{{Name: "buyers", ScriptID: "rca-e2e", VUsers: 4, Stages: stages}}}, func() {
+		stepAt = time.Now().Add(85 * time.Second)
+		h.slowFrom.Store(stepAt.UnixNano())
+		var id string
+		h.server.runner.mu.RLock()
+		for id = range h.server.runner.tests {
+		}
+		h.server.runner.mu.RUnlock()
+		for deadline := time.Now().Add(190 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+			if live = get(id); live.Available {
+				break
+			}
+			if live.Reason != rcaProvisionalNoneYet {
+				t.Fatalf("before a level ended: %+v", live)
+			}
+		}
+		if test, ok := h.server.runner.GetTest(id); !ok || test.Status != "RUNNING" {
+			t.Fatal("the run was over before a level of it was read")
+		}
+	})
+	encoded, _ := json.MarshalIndent(live, "", "  ")
+	t.Logf("provisional readings of the run in progress:\n%s", encoded)
+	if !live.Available || live.Reason != "" || len(live.Readings) != 1 {
+		t.Fatalf("no reading of the ended level; interval breaks (a busy host drops intervals, and a break ends a steady level): %v", h.intervalBreaks(run.ID))
+	}
+	reading := live.Readings[0]
+	assertNoRootCause(t, reading)
+	if reading.State != rcaProvisionalReadingState || reading.Label != "Provisional" || reading.Level.VUsers != 2 || reading.TestID != run.ID || len(reading.MissingEvidence) < len(rcaProvisionalAlwaysMissing) {
+		t.Fatalf("reading %+v", reading)
+	}
+	slowed := false
+	for _, change := range reading.Changes {
+		slowed = slowed || strings.HasSuffix(change.Title, "p95 latency") && change.Direction == rca.DirectionIncrease && change.Onset.Sub(stepAt).Abs() <= 15*time.Second
+	}
+	if !slowed {
+		t.Fatalf("the slowdown at %s is not among the changes", stepAt)
+	}
+	for _, explanation := range reading.PossibleExplanations {
+		if explanation.Confidence != rca.ConfidenceLow {
+			t.Fatalf("a provisional explanation is stated with more than low confidence: %+v", explanation)
+		}
+	}
+
+	// The run ended: its viewers may still see the reading, but no file or
+	// report of the run names it.
+	if ended := get(run.ID); !ended.Available || ended.Reason != rcaProvisionalEnded {
+		t.Fatalf("after the run: %+v", ended)
+	}
+	record, err := h.store.GetRunArchive(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unnamed := func(what string, data []byte) {
+		for _, name := range []string{rcaProvisionalSchema, rcaProvisionalMessage} {
+			if bytes.Contains(data, []byte(name)) {
+				t.Errorf("%s names a provisional reading", what)
+			}
+		}
+	}
+	files := 0
+	if err := filepath.WalkDir(record.ArchivePath, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		files++
+		unnamed(filepath.Base(path), data)
+		return err
+	}); err != nil || files == 0 {
+		t.Fatalf("read %d archive files: %v", files, err)
+	}
+	for _, path := range []string{"", "/archive/report", "/sla-status"} {
+		var body json.RawMessage
+		h.call(http.MethodGet, "/api/v1/tests/"+run.ID+path, nil, http.StatusOK, &body)
+		unnamed("GET "+path, body)
+	}
+
+	// The archive's analysis finds the same slowdown and replaces the reading.
+	a := h.analyze(run.ID, map[string]any{}).Assessment
+	found := false
+	for _, anomaly := range a.Anomalies {
+		found = found || strings.HasSuffix(anomaly.Series, "/p95_ms") && anomaly.Direction == rca.DirectionIncrease && anomaly.Onset.Sub(stepAt).Abs() <= 15*time.Second
+	}
+	if !found {
+		logAssessment(t, a)
+		t.Fatal("the archive's analysis did not find the slowdown the reading showed")
+	}
+	if replaced := get(run.ID); replaced.Available || replaced.Reason != rcaProvisionalReplaced {
+		t.Fatalf("after the analysis: %+v", replaced)
+	}
+}
+
 // TestRCAEndToEndAutomaticAnalysis: in a project that analyzes every
 // archived run, a real run's archive attach queues an automatic analysis
 // with no request, the worker completes it, the report's summary presents

@@ -248,7 +248,7 @@ run_suite "browser intelligence acceptance (BI-4: the golden page in Chromium an
   "--all and installed Playwright Chromium and WebKit (a missing runtime FAILS)" "[[ ${run_all} == 1 ]]" \
   run_browser_intelligence_acceptance
 
-run_suite "root-cause v2 end to end (real local runs, about ten minutes)" \
+run_suite "root-cause v2 end to end (real local runs, about fifteen minutes)" \
   "--all" "[[ ${run_all} == 1 ]]" \
   env APEXLOAD_RCA_E2E=1 go test -count=1 -timeout 30m -run TestRCAEndToEnd ./pkg/api
 
