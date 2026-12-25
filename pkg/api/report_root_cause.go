@@ -31,18 +31,21 @@ const (
 // ReportRootCause is the generated root-cause analysis as every report
 // format presents it: the dashboard, HTML, PDF, Word and CSV all render this
 // one model. It comes from the run's latest completed v2 assessment where
-// the project presents v2, and otherwise from the v1 summary. Analyst
+// the project presents v2, and otherwise from the run summary (v1), which has
+// observations and no hypothesis (resolveRootCause). Analyst
 // findings and run annotations are never part of it.
 type ReportRootCause struct {
 	// facts are what its causes are compared with another run's by.
-	facts         rcaCauseFacts
+	facts rcaCauseFacts
+	// detected says that detection judged the run's series.
+	detected      bool
 	Source        string     `json:"source"`
 	SchemaVersion string     `json:"schema_version"`
 	AnalysisID    string     `json:"analysis_id,omitempty"`
 	Revision      int64      `json:"revision,omitempty"`
 	CompletedAt   *time.Time `json:"completed_at,omitempty"`
 	Engine        string     `json:"engine,omitempty"`
-	// Outcome is v2's outcome or v1's status.
+	// Outcome is v2's outcome or v1's status, which is the run's health.
 	Outcome string `json:"outcome"`
 	// Summary is v1's summary or v2's narrative headline.
 	Summary string `json:"summary"`
@@ -57,6 +60,9 @@ type ReportRootCause struct {
 	ValidityReasons []string                    `json:"validity_reasons,omitempty"`
 	Acceptance      string                      `json:"acceptance,omitempty"`
 	Hypotheses      []ReportRootCauseHypothesis `json:"hypotheses"`
+	// Observations are what else the run showed: they name no cause and are
+	// ranked among none. They are read from the report, not from the analysis.
+	Observations []ReportObservation `json:"observations,omitempty"`
 	// Faults say which hypotheses follow from which, one line per fault, when
 	// any does.
 	Faults []string `json:"faults,omitempty"`
@@ -934,33 +940,15 @@ func (h *ReportRootCauseHypothesis) setSpan(source rca.Hypothesis, anomalies map
 	}
 }
 
-// attachRootCause sets the report's generated root cause: the latest
-// completed v2 assessment where the project presents v2, otherwise the v1
-// summary. Like the release trend it is attached here, at the storage-aware
-// layer, so buildRunArchiveReport stays a pure function of one archive.
+// attachRootCause sets the report's generated root cause, the run's one answer
+// (resolveRootCause). Like the release trend it is attached here, at the
+// storage-aware layer, so buildRunArchiveReport stays a pure function of one
+// archive.
 func (s *Server) attachRootCause(report *RunArchiveReport) {
 	if report == nil || report.Manifest == nil {
 		return
 	}
-	testID := strings.TrimSpace(report.Manifest.TestID)
-	project := normalizeProjectID(report.Manifest.Provenance.ProjectID)
-	var notes []string
-	if rcaV2PresentEnabled(s.store, project) {
-		view, err := s.latestRootCauseV2(project, testID)
-		switch {
-		case view != nil:
-			report.RootCauseView = view
-			return
-		case err != nil:
-			slog.Warn("archive report: root-cause v2 unavailable", "test", testID, "err", err)
-			notes = append(notes, "The run's root-cause v2 analyses could not be read; the v1 summary is shown.")
-		default:
-			notes = append(notes, "No root-cause v2 analysis has completed for this run; the v1 summary is shown.")
-		}
-	}
-	view := reportRootCauseFromV1(buildRunRootCauseSummary(testID, report))
-	view.Notes = notes
-	report.RootCauseView = &view
+	report.RootCauseView = s.resolveRootCause(strings.TrimSpace(report.Manifest.TestID), report).View
 }
 
 // attachRootCauseApplies records whether the run's rca section renders
@@ -1069,6 +1057,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	}
 	facts := rcaCauseFactsOf(rcaAnalysisPayload{Assessment: a})
 	view.facts = facts
+	view.detected = a.Detection.Status == rca.DetectionComplete || a.Detection.Status == rca.DetectionPartial
 	for i, h := range a.Hypotheses {
 		out := ReportRootCauseHypothesis{
 			ID: h.ID, CauseKey: facts.causes[i].CauseKey, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence,
@@ -1177,17 +1166,16 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	return view
 }
 
-// reportRootCauseFromV1 presents a v1 summary; its findings are its ranked
-// explanations.
+// reportRootCauseFromV1 presents a run summary. Its findings are what the run
+// showed, a breached SLA for one, so they are observations and never hypotheses.
 func reportRootCauseFromV1(summary RunRootCauseSummary) ReportRootCause {
 	view := ReportRootCause{
 		Source: reportRootCauseV1, SchemaVersion: summary.SchemaVersion, Outcome: summary.Status, Summary: summary.Summary,
 		Confidence: summary.Confidence, Hypotheses: []ReportRootCauseHypothesis{}, NextActions: append([]string{}, summary.NextActions...),
 	}
-	for i, finding := range summary.TopFindings {
-		view.Hypotheses = append(view.Hypotheses, ReportRootCauseHypothesis{
-			Rank: i + 1, Title: finding.Title, Severity: finding.Severity, Detail: finding.Detail, Evidence: append([]string{}, finding.Evidence...),
-		})
+	for _, finding := range summary.TopFindings {
+		observation, _ := reportObservationOf(finding)
+		view.Observations = append(view.Observations, observation)
 	}
 	return view
 }
@@ -1799,6 +1787,9 @@ func rcaHumanize(value string) string {
 	return strings.ToUpper(text[:1]) + text[1:]
 }
 
+// reportRunSummaryLabel names v1, the run summary, wherever it is shown.
+const reportRunSummaryLabel = "Run summary: how healthy the run was, not what caused it"
+
 // reportRootCauseSourceLabel describes where the generated root cause came
 // from.
 func reportRootCauseSourceLabel(view *ReportRootCause) string {
@@ -1808,5 +1799,5 @@ func reportRootCauseSourceLabel(view *ReportRootCause) string {
 	if view.Source == reportRootCauseV2 {
 		return fmt.Sprintf("Root-cause v2, analysis revision %d (%s)", view.Revision, view.Engine)
 	}
-	return "Root-cause v1 summary (" + view.SchemaVersion + ")"
+	return reportRunSummaryLabel
 }

@@ -223,6 +223,7 @@ describe('RootCausePanel', () => {
     expect(text).toContain('Validity caps confidence')
     // Rejected and unmeasured causes read differently.
     expect(text).toContain('Causes considered (2)')
+    expect(container.querySelector('ul[aria-label="Observations"]')?.textContent).toBe('Oracle DB: Oracle database telemetry needs review (warning)lock waits peaked at 4.0.')
     expect(text).toContain(rcaTestReportView().causes_summary!)
     expect([...container.querySelectorAll('table[aria-label="Causes considered"] tbody tr')].map(row => [...row.children].map(cell => cell.textContent))).toEqual([
       ['Resource pressure', 'Supported', 'Hypothesis #1 (medium confidence)'],

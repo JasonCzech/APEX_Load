@@ -106,7 +106,7 @@ intervals that were not valid and any limitations.
   dashboard, the reports, notification summaries and the CI gate's error say
   them in words ("A load generator held high CPU"); JSON fields and
   notification `reason:` conditions keep the codes for machines.
-- **Root-cause summary.** The verdict replaces the peak generator-CPU rule:
+- **Run summary.** The verdict replaces the peak generator-CPU rule:
   `suspect` is a warning resource finding, `invalid` a critical one, and every
   verdict appears as the `Run validity` signal.
 - **CI.** A CI run reports the verdict as `validity`. It stays advisory unless
@@ -2166,8 +2166,41 @@ A flag is on when the project sets it **or** the deployment's list names the
 project; the lists stay deployment-wide overrides, and the settings response
 says which flags they force (`forced_by_env`). Removing a project from a list
 leaves its own setting in force. The general project update never changes
-these settings. v1 routes, explain, AI root-cause and the v1 MCP tools keep
-returning v1.
+these settings.
+
+### One answer per run
+
+Everything that says what a run's root cause is asks one resolver
+(`resolveRootCause`, `pkg/api/rca_resolver.go`): the report and its exports, the
+run brief, AI explain, the run-summary routes and their MCP tools. The answer is
+the newest completed v2 analysis where the project shows root cause. Otherwise
+there is none, and the **run summary** stands in. The report's notes say why: no
+analysis has completed, it is still running, failed or was cancelled, the analyses
+could not be read, or one is saved but the project does not show root cause.
+
+The run summary is what the first root-cause analysis (`apexload.root_cause.v1`)
+is now called. Its status is the run's health, and its findings, such as a breached
+SLA, are observations: they are never hypotheses and never called causes. Its
+routes, schema name and MCP tools are unchanged apart from one added field:
+
+- `GET /archive/root-cause`, `GET /archive/ai-root-cause` and `POST /ai/explain` of
+  a report carry `resolved`: the `source` (`v2`, or `v1` for the run summary), the
+  `analysis_id`, the `headline`, the `top_hypothesis` and its `confidence` (absent
+  from the run summary, which names no cause) and the `reason` for the source.
+- Explain leads with the answer. A report given inline is explained from what it
+  holds: the run it names is never looked up.
+- `/archive/ai-root-cause` names the deterministic provider, which writes the text,
+  whichever `provider` the query asks for; the audit event keeps the one asked for.
+
+`observations` on `root_cause_view`, and on an analysis's `view`, are what else the
+run showed: the dominant error pattern, protocol diagnostics, Oracle Database,
+telemetry health, goal attainment, archive completeness and device sessions that did
+not open. Each has a `category`, `severity`, `title`, `text` and `evidence` (fields
+of the report). They are read from the report on each request and are not stored, so
+they are in no engine version and not in the bundle. The live statistical findings
+are among them only when detection did not run, as it judges the same series against
+better baselines. At most 20 are listed, and a note counts the rest. The run
+summary's view lists its own findings the same way, with no hypothesis.
 
 | Route | Access | Returns |
 | --- | --- | --- |
@@ -2427,8 +2460,11 @@ returning v1.
 - **Reports.** The report section `rca` renders the generated root cause in
   the dashboard's report preview, HTML, PDF, Word, PowerPoint, CSV, light
   HTML and the analysis ZIP from one model (`root_cause_view` on the report JSON): the latest
-  completed v2 assessment where the project presents v2, otherwise the v1
-  summary, with a note when v2 is presented but no analysis completed. Each
+  completed v2 assessment where the project presents v2, otherwise the run
+  summary, with a note that says why (see [One answer per run](#one-answer-per-run)).
+  Observations follow the hypotheses, apart from them; in the CSV they are
+  `observation_N` rows, as are the run summary's findings, which were
+  `hypothesis_N` rows before. Each
   v2 hypothesis carries its onset (its earliest symptom's), the onset's
   uncertainty and its confidence reasons in every format; the CSV and the
   ZIP's hypotheses table hold them, with the end of its window, and new
@@ -2445,7 +2481,8 @@ returning v1.
   tables only. The Executive profile (`root_cause_detail: decision`) says in every
   format the headline, the decision needed, the run's validity and acceptance, how
   many causes were considered, and the leading hypothesis's title, confidence,
-  impact and chart; no evidence, locator, identifier or z-score is in it. The view
+  impact and chart; no evidence, locator, identifier or z-score is in it. Of a run
+  summary it says what it is and the first finding's title. The view
   is cut before it is rendered (`pkg/api/rca_audience.go`), so no format has to
   know of it. Light HTML shows at
   most six hypotheses and twelve lines a list, and says how many more there
@@ -2460,13 +2497,15 @@ returning v1.
   agent brief ranks a hypothesis by the same severity, whatever its confidence or
   rank (`rca.top_hypotheses` keeps the rank). The brief and the findings have
   nothing between major and a blocker, so there a critical impact is major, and
-  the text says critical.
+  the text says critical. Only a v2 analysis gives the brief root-cause findings;
+  the observations of Oracle Database, telemetry, protocols and devices are
+  `environment` findings, and the others have kinds of their own.
 - **Decision needed.** `decision` on the view says what the run leaves to be
   decided, from its validity, its acceptance and the leading hypothesis's impact
   and confidence: repeat an invalid run, accept a breach or hold the release (hold
   it, when the impact is critical), look into a large change that broke no
   criterion, or judge a run without criteria. Every format, the panel and the
-  page's report block print it. v1 has none.
+  page's report block print it. The run summary has none.
 - **Tickets.** `pkg/api/rca_handoff.go` writes one hypothesis for the people who can
   fix it: what changed, where (transactions, path, components, devices and the app
   build they opened), when, the impact, the evidence, the next steps and links. Any

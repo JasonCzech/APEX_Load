@@ -2867,7 +2867,11 @@ builder, or the ones derived from the run when you curate none. The
 root-cause section is generated: a project that presents root-cause v2 shows
 the latest completed analysis, ranked hypotheses with their confidence and impact, the
 evidence that would contradict or disprove each, and its limitations;
-otherwise it shows the v1 summary. Every format renders it from the same
+otherwise it shows the run summary, which says how healthy the run was and names no
+cause, and why there is no analysis. Below an analysis's hypotheses, **Also observed
+in the run** lists what else the run showed, such as its dominant error, a missed
+throughput goal or device sessions that did not open; none is ranked as a cause.
+Every format renders it from the same
 model, and the analysis ZIP adds `root_cause_hypotheses.csv`,
 `root_cause_causes.csv` (what became of every cause) and
 `root_cause_details.csv`, which holds everything else the section says.

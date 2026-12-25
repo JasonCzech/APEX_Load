@@ -346,12 +346,11 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 		findings = normalizeReportFindings(findings)
 	}
 	inventoryRows, inventoryOverflow := manifestInventoryRows(manifest, 50)
-	// A report without an attached root cause renders the v1 summary, so the
+	// A report without an attached root cause renders the run summary, so the
 	// rca section is never blank.
 	rootCause := report.RootCauseView
 	if rootCause == nil && slices.Contains(profile.IncludedSections, "rca") {
-		v1 := reportRootCauseFromV1(buildRunRootCauseSummary(testID, report))
-		rootCause = &v1
+		rootCause = resolvedRootCauseOf(testID, report).View
 	}
 	rootCause = reportRootCauseForProfile(rootCause, profile)
 

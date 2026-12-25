@@ -66,6 +66,7 @@ func rcaCatalogTables() []rcaCatalogTable {
 		{"RCA_CLAIM_TITLES", "The question each claim of the narrative answers.", rcaClaimTitles},
 		{"RCA_OUTCOME_TITLES", "What an analysis concluded.", rcaOutcomeTitles},
 		{"RCA_CAUSE_STATUS_TITLES", "What became of a cause over the run's symptoms.", rcaCauseStatusTitles},
+		{"RCA_OBSERVATION_TITLES", "What an observation is about, where its code does not say it well.", observationCategoryTitles},
 		{"RCA_IMPACT_TITLES", "How much what a hypothesis explains cost the run.", rcaImpactTitles},
 		{"RCA_VALIDITY_TITLES", "A run's validity verdict.", rcaValidityTitles},
 		{"RCA_VALIDITY_REASON_TEXTS", "Why a run's validity is in doubt, by rule.", reasons},

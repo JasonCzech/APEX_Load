@@ -40,6 +40,7 @@ func collectAgentFindings(in agentFindingInputs) []AgentFinding {
 	findings = append(findings, agentValidityFindings(runID, report, in.ValidityGate)...)
 	findings = append(findings, agentThroughputFindings(runID, report)...)
 	findings = append(findings, agentEnvironmentFindings(runID, report)...)
+	findings = append(findings, agentObservationFindings(runID, report)...)
 	findings = append(findings, agentAnomalyFindings(runID, report)...)
 	findings = append(findings, agentRCAFindings(runID, report)...)
 	findings = append(findings, agentAutoStopFindings(runID, report)...)
@@ -534,6 +535,32 @@ func agentEnvironmentFindings(runID string, report *RunArchiveReport) []AgentFin
 	return findings
 }
 
+// agentObservationFindings are the root-cause view's observations that no other
+// adapter reads. The rest have a kind of their own.
+func agentObservationFindings(runID string, report *RunArchiveReport) []AgentFinding {
+	if report.RootCauseView == nil {
+		return nil
+	}
+	var findings []AgentFinding
+	for _, o := range report.RootCauseView.Observations {
+		switch o.Category {
+		case observationOracle, observationTelemetry, observationProtocol, observationDevices:
+		default:
+			continue
+		}
+		// Its text can quote the system under test and the script's names.
+		findings = append(findings, AgentFinding{
+			ID:   agentFindingID(agentKindEnvironment, append([]string{o.Category, o.Title}, o.Evidence...)...),
+			Kind: agentKindEnvironment, Severity: agentSeverityMinor, Confidence: agentConfidenceMedium,
+			Title:     agentSafeText(observationCategoryTitle(o.Category)+": "+o.Title, agentTitleMaxRunes),
+			Sources:   []string{o.Category},
+			Evidence:  []AgentEvidenceRef{{Ref: "report", URI: agentTestPath(runID, "/archive/report")}},
+			Untrusted: agentUntrustedText(o.Category, o.Text, 2048),
+		})
+	}
+	return findings
+}
+
 func agentAnomalyFindings(runID string, report *RunArchiveReport) []AgentFinding {
 	var findings []AgentFinding
 	for _, anomaly := range report.StatisticalFindings {
@@ -566,15 +593,11 @@ func abs(v float64) float64 {
 
 func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 	view := report.RootCauseView
-	if view == nil {
+	// The run summary (v1) names no cause.
+	if view == nil || view.Source != reportRootCauseV2 {
 		return nil
 	}
-	// A v1 view comes from the archive's own root-cause summary; only a v2
-	// view has an analysis, its assessment and bundle.
-	evidence := []AgentEvidenceRef{{Ref: "root_cause", URI: agentTestPath(runID, "/archive/root-cause")}}
-	if view.Source == reportRootCauseV2 {
-		evidence = []AgentEvidenceRef{{Ref: "root_cause_v2", URI: agentTestPath(runID, "/archive/root-cause/v2")}}
-	}
+	evidence := []AgentEvidenceRef{{Ref: "root_cause_v2", URI: agentTestPath(runID, "/archive/root-cause/v2")}}
 	next := []AgentNextStep(nil)
 	if view.AnalysisID != "" {
 		evidence = append(evidence, AgentEvidenceRef{Ref: "rca_bundle", URI: agentTestPath(runID, "/archive/root-cause/analyses/"+url.PathEscape(view.AnalysisID)+"/bundle")})
@@ -601,7 +624,7 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 			confidence = agentConfidenceMedium
 		}
 		impact := ""
-		if view.Source == reportRootCauseV2 && hypothesis.Severity != "" {
+		if hypothesis.Severity != "" {
 			impact = " (" + rcaLowerFirst(rcaImpactTitle(hypothesis.Severity)) + ")"
 		}
 		if hypothesis.Accepted != nil {
@@ -615,7 +638,7 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 		findings = append(findings, AgentFinding{
 			ID: agentRCAFindingID(hypothesis.CauseKey, title), Kind: agentKindRCAHypothesis, Severity: severity, Confidence: confidence,
 			Title:    fmt.Sprintf("Likely %s #%d: %s", role, hypothesis.Rank, title) + impact,
-			Sources:  []string{"rca_" + firstNonEmpty(view.Source, "v1")},
+			Sources:  []string{"rca_" + view.Source},
 			Evidence: evidence,
 			Next:     next,
 		})

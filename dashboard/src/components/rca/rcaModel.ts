@@ -25,8 +25,10 @@ import {
   RCA_UNCONNECTED_REASONS,
   RCA_VALIDITY_REASON_TEXTS,
   RCA_VALIDITY_TITLES,
+  RCA_OBSERVATION_TITLES,
 } from '../../types/generated/rcaCatalog'
 import type {
+  ReportObservation,
   RcaAnalysisResponse,
   RcaAnomaly,
   RcaAssessment,
@@ -130,6 +132,10 @@ export const rcaToldHypothesis = (response: Pick<RcaAnalysisResponse, 'view'> | 
 
 // rcaCauseStatusLabel is what became of a cause over the run's symptoms.
 export const rcaCauseStatusLabel = (status: string) => RCA_CAUSE_STATUS_TITLES[status] || humanize(status)
+
+// rcaObservationText names an observation, as the exports list it (Go
+// ReportObservation.line).
+export const rcaObservationText = (o: ReportObservation) => `${RCA_OBSERVATION_TITLES[o.category] || humanize(o.category)}: ${o.title} (${o.severity})`
 
 // rcaVerdictLabel is what one symptom's verdict says of a cause, in the same
 // words (Go rcaVerdictStatus). A contradiction rules a cause out only when it is
@@ -776,7 +782,7 @@ export function rcaPathText(assessment: RcaAssessment, hypothesis: Pick<RcaHypot
 export function rootCauseSourceLabel(view: ReportRootCause): string {
   return view.source === 'v2'
     ? `Root-cause v2, analysis revision ${view.revision ?? 0} (${view.engine || 'engine not recorded'})`
-    : `Root-cause v1 summary (${view.schema_version})`
+    : 'Run summary: how healthy the run was, not what caused it'
 }
 
 // formatRcaTime states a moment the way the rest of the app does, to the

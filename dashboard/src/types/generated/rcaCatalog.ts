@@ -175,6 +175,12 @@ export const RCA_CAUSE_STATUS_TITLES: Readonly<Record<string, string>> = {
   "supported": "Supported"
 }
 
+/** What an observation is about, where its code does not say it well. */
+export const RCA_OBSERVATION_TITLES: Readonly<Record<string, string>> = {
+  "oracle_db": "Oracle DB",
+  "sla": "SLA"
+}
+
 /** How much what a hypothesis explains cost the run. */
 export const RCA_IMPACT_TITLES: Readonly<Record<string, string>> = {
   "critical": "Critical impact",

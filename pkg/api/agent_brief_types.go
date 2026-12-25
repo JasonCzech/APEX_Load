@@ -17,7 +17,7 @@ const (
 	// agentBriefBuilderVersion changes whenever the same archive would yield
 	// a different brief, so a consumer can tell a builder change from a run
 	// change.
-	agentBriefBuilderVersion = "3"
+	agentBriefBuilderVersion = "4"
 )
 
 // Detail levels.

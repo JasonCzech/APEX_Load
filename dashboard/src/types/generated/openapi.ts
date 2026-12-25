@@ -8437,6 +8437,13 @@ export interface operations {
               }) | null;
               "next_actions"?: Array<string>;
               "notes"?: Array<string>;
+              "observations"?: Array<{
+                "category"?: string;
+                "evidence"?: Array<string>;
+                "severity"?: string;
+                "text"?: string;
+                "title"?: string;
+              }>;
               "outcome"?: string;
               "revision"?: number;
               "schema_version"?: string;
@@ -10942,6 +10949,14 @@ export interface operations {
             "next_actions"?: Array<string>;
             "project_id"?: string;
             "provider": string;
+            "resolved"?: ({
+              "analysis_id"?: string;
+              "confidence"?: string;
+              "headline": string;
+              "reason"?: string;
+              "source": string;
+              "top_hypothesis"?: string;
+            }) | null;
             "schema_version": string;
             "sections": Array<{
               "details"?: Array<string>;
@@ -37672,6 +37687,13 @@ export interface operations {
               }) | null;
               "next_actions"?: Array<string>;
               "notes"?: Array<string>;
+              "observations"?: Array<{
+                "category": string;
+                "evidence"?: Array<string>;
+                "severity": string;
+                "text": string;
+                "title": string;
+              }>;
               "outcome": string;
               "revision"?: number;
               "schema_version": string;
@@ -97672,6 +97694,13 @@ export interface operations {
               }) | null;
               "next_actions"?: Array<string>;
               "notes"?: Array<string>;
+              "observations"?: Array<{
+                "category": string;
+                "evidence"?: Array<string>;
+                "severity": string;
+                "text": string;
+                "title": string;
+              }>;
               "outcome": string;
               "revision"?: number;
               "schema_version": string;
@@ -98623,6 +98652,13 @@ export interface operations {
               }) | null;
               "next_actions"?: Array<string>;
               "notes"?: Array<string>;
+              "observations"?: Array<{
+                "category": string;
+                "evidence"?: Array<string>;
+                "severity": string;
+                "text": string;
+                "title": string;
+              }>;
               "outcome": string;
               "revision"?: number;
               "schema_version": string;
@@ -103362,12 +103398,28 @@ export interface operations {
             "limitations"?: Array<string>;
             "next_actions"?: Array<string>;
             "provider": string;
+            "resolved"?: ({
+              "analysis_id"?: string;
+              "confidence"?: string;
+              "headline": string;
+              "reason"?: string;
+              "source": string;
+              "top_hypothesis"?: string;
+            }) | null;
             "root_cause": {
               "confidence": string;
               "evidence"?: Array<string>;
               "generated_at": string;
               "next_actions"?: Array<string>;
               "report"?: Record<string, unknown>;
+              "resolved"?: ({
+                "analysis_id"?: string;
+                "confidence"?: string;
+                "headline": string;
+                "reason"?: string;
+                "source": string;
+                "top_hypothesis"?: string;
+              }) | null;
               "schema_version": string;
               "signals"?: Array<{
                 "name": string;
@@ -117074,6 +117126,13 @@ export interface operations {
               }) | null;
               "next_actions"?: Array<string>;
               "notes"?: Array<string>;
+              "observations"?: Array<{
+                "category": string;
+                "evidence"?: Array<string>;
+                "severity": string;
+                "text": string;
+                "title": string;
+              }>;
               "outcome": string;
               "revision"?: number;
               "schema_version": string;
@@ -117887,32 +117946,7 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": {
-            "confidence": string;
-            "evidence"?: Array<string>;
-            "generated_at": string;
-            "next_actions"?: Array<string>;
-            "report"?: Record<string, unknown>;
-            "schema_version": string;
-            "signals"?: Array<{
-              "name": string;
-              "score"?: number;
-              "severity"?: string;
-              "status": string;
-              "value"?: string;
-            }>;
-            "status": string;
-            "summary": string;
-            "test_id": string;
-            "top_findings"?: Array<{
-              "category": string;
-              "detail": string;
-              "evidence"?: Array<string>;
-              "score": number;
-              "severity": string;
-              "title": string;
-            }>;
-          };
+          "application/json": unknown;
         };
       };
       "401": {

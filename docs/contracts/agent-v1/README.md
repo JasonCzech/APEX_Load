@@ -113,9 +113,9 @@ Each finding has a `kind`, a `severity` (`blocker`, `major`, `minor`, `info`) an
 | `evidence_gap` | archive completeness findings; a fail-severity metric SLA the run could not judge |
 | `validity` | measurement validity and telemetry validity findings |
 | `throughput_gap` | throughput goal attainment |
-| `environment` | host network, HTTP/3 preflight and protocol-mix findings |
+| `environment` | host network, HTTP/3 preflight and protocol-mix findings; what the run's root-cause view observed of Oracle Database, telemetry, protocols and device sessions |
 | `anomaly` | advisory statistical anomalies |
-| `rca_hypothesis` | the presented root-cause hypotheses, ranked |
+| `rca_hypothesis` | the presented root-cause analysis's hypotheses, ranked; none from a run summary (`rca.source` `v1`), which names no cause |
 | `auto_stop` | the automatic stop rule that ended the run |
 
 ### Metric SLAs

@@ -36,6 +36,7 @@ import {
   rcaBaselineSelectionText,
   rcaLoadResponseText,
   rcaRunChangeText,
+  rcaObservationText,
   rcaScopeText,
   rcaSentence,
   rcaStepTexts,
@@ -180,6 +181,8 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (unexplained.length) notes.push(`Not explained: ${unexplained.join('; ')}.`)
   const chosen = rcaBaselineSelectionText(assessment.baseline_selection)
   if (chosen) notes.push(chosen)
+  const observed = response?.view?.observations || []
+  if (observed.length) notes.push(`Also observed in the run, not ranked as causes: ${observed.map(o => `${rcaObservationText(o)}. ${o.text}`).join(' ')}`)
   const contributions = snapshotTable(
     [{ label: 'Series' }, { label: 'Against' }, { label: 'Step' }],
     assessment.anomalies.flatMap(a => (a.contributions || []).map(c => [

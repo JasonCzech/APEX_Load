@@ -838,6 +838,7 @@ func (s *Server) handleCreateRCAAnalysis(w http.ResponseWriter, r *http.Request)
 	}
 	out := rcaAnalysisResponse(analysis, projectAnalysisGates(s.store, project))
 	s.markAccepted(project, out.View)
+	s.attachRCAObservations(r.Context(), test.ID, out.View)
 	s.attachRCAAnalysisTelemetry(r.Context(), test.ID, &out)
 	s.attachRCADeviceEvidence(w, r, analysis, &out)
 	writeJSON(w, status, out)
@@ -926,6 +927,7 @@ func (s *Server) currentRCAAnalysisResponse(ctx context.Context, analysis *stora
 		s.attachRCANextStepLinks(analysis.TestID, &out)
 	}
 	s.markAccepted(analysis.ProjectID, out.View)
+	s.attachRCAObservations(ctx, analysis.TestID, out.View)
 	s.attachRCAAnalysisTelemetry(ctx, analysis.TestID, &out)
 	return out
 }

@@ -14,6 +14,9 @@ import (
 
 const rootCauseSchemaVersion = "apexload.root_cause.v1"
 
+// RunRootCauseSummary is the run summary: how healthy an archived run was and what
+// it showed. The schema and its names are from when it was the only root-cause
+// analysis; what caused the run's symptoms is Resolved's to say.
 type RunRootCauseSummary struct {
 	SchemaVersion string                 `json:"schema_version"`
 	TestID        string                 `json:"test_id"`
@@ -26,6 +29,9 @@ type RunRootCauseSummary struct {
 	NextActions   []string               `json:"next_actions,omitempty"`
 	Evidence      []string               `json:"evidence,omitempty"`
 	Report        map[string]interface{} `json:"report,omitempty"`
+	// Resolved is the run's one root-cause answer. The summary beside it is the
+	// run's health: its status and findings name no cause.
+	Resolved *ResolvedRootCause `json:"resolved,omitempty"`
 }
 
 type RootCauseSignal struct {
@@ -53,13 +59,25 @@ func (s *Server) handleGetRunArchiveRootCause(w http.ResponseWriter, r *http.Req
 	defer lease.Release()
 	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to build root-cause summary: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "failed to build run summary: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, buildRunRootCauseSummary(r.PathValue("id"), report))
+	answer := s.resolveRootCause(r.PathValue("id"), report)
+	answer.Summary.Resolved = answer.resolved()
+	writeJSON(w, http.StatusOK, answer.Summary)
 }
 
+// dominantErrorPatternTitle titles the finding that quotes the commonest error.
+const dominantErrorPatternTitle = "Dominant error pattern detected"
+
 func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCauseSummary {
+	summary, _ := summarizeRunHealth(testID, report)
+	return summary
+}
+
+// summarizeRunHealth is the run summary and every finding behind it, of which the
+// summary lists the first.
+func summarizeRunHealth(testID string, report *RunArchiveReport) (RunRootCauseSummary, []RootCauseFinding) {
 	summary := RunRootCauseSummary{
 		SchemaVersion: rootCauseSchemaVersion,
 		TestID:        strings.TrimSpace(testID),
@@ -75,7 +93,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 		summary.Status = "unknown"
 		summary.Confidence = "low"
 		summary.Summary = "No archived report evidence is available for root-cause correlation."
-		return summary
+		return summary, nil
 	}
 	if report.TelemetryAcceptance != nil {
 		summary.Report["telemetry_acceptance"] = cloneTelemetryAcceptanceVerdict(report.TelemetryAcceptance)
@@ -165,7 +183,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 	}
 	if len(report.ErrorPatterns) > 0 {
 		pattern := report.ErrorPatterns[0]
-		addFinding("errors", "warning", "Dominant error pattern detected", fmt.Sprintf("%q occurred %d time(s).", pattern.Sample, pattern.Count), []string{"error_patterns[0]"}, 60)
+		addFinding("errors", "warning", dominantErrorPatternTitle, fmt.Sprintf("%q occurred %d time(s).", pattern.Sample, pattern.Count), []string{"error_patterns[0]"}, 60)
 	}
 	if telemetry := report.Overview.Telemetry; telemetry != nil {
 		addSignal("Telemetry", telemetry.Status, fmt.Sprintf("%d samples", telemetry.Samples), telemetrySeverity(telemetry.Status), telemetryScore(telemetry.Status))
@@ -272,6 +290,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 		summary.Status = "healthy"
 	}
 	summary.Confidence = rootCauseConfidence(report, summary.TopFindings)
+	findings := summary.TopFindings
 	omitted := 0
 	if len(summary.TopFindings) > rootCauseMaxTopFindings {
 		omitted = len(summary.TopFindings) - rootCauseMaxTopFindings
@@ -289,7 +308,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 	if len(summary.NextActions) == 0 {
 		summary.NextActions = []string{"Use the engineer report profile to review timeline, action, and resource evidence before closing the release gate."}
 	}
-	return summary
+	return summary, findings
 }
 
 const rootCauseMaxTopFindings = 6

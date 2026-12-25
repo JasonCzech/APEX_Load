@@ -339,11 +339,11 @@ func TestRCAHistoryInTheBrief(t *testing.T) {
 			t.Errorf("%s: %q, %d resolved", name, got, resolved)
 		}
 	}
-	old := &ReportRootCause{Source: reportRootCauseV1, Hypotheses: []ReportRootCauseHypothesis{{Rank: 1, Title: "Retries"}}}
+	old := &ReportRootCause{Source: reportRootCauseV1, Observations: []ReportObservation{{Title: "Retries"}}}
 	if got, resolved := states(view(both, orders), old); got != "unknown" || resolved != 0 {
-		t.Errorf("against a first-version summary: %q, %d resolved", got, resolved)
+		t.Errorf("against a run summary: %q, %d resolved", got, resolved)
 	}
-	if got, resolved := states(old, old); got != "recurring" || resolved != 0 {
-		t.Errorf("two first-version summaries: %q, %d resolved", got, resolved)
+	if got, resolved := states(old, old); got != "" || resolved != 0 {
+		t.Errorf("two run summaries, which name no cause: %q, %d resolved", got, resolved)
 	}
 }

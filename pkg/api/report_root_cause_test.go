@@ -157,18 +157,18 @@ func TestRootCauseSectionRendersOneModelInEveryFormat(t *testing.T) {
 			"Baseline run base-run partial: pacing changed", "Browser policy policy-1@3", "Excluded outside steady load: 4 buckets", "Unscored " + strings.ReplaceAll(rca.BrowserBaselineNoBaselineCohort, "_", " ") + ": 1 cohort"}},
 		{"v1", func(r *RunArchiveReport) *ReportRootCause {
 			view := reportRootCauseFromV1(buildRunRootCauseSummary("matrix-run", r))
-			if len(view.Hypotheses) == 0 {
-				t.Fatal("the matrix report yields no v1 findings")
+			if len(view.Observations) == 0 || len(view.Hypotheses) != 0 {
+				t.Fatalf("the matrix report's run summary = %+v, want observations and no hypothesis", view)
 			}
 			return &view
-		}, "", []string{"Root-cause v1 summary"}},
+		}, "", []string{reportRunSummaryLabel, "What the run showed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report := consistencyMatrixReport()
 			report.RootCauseView = tc.view(report)
 			title := tc.title
 			if title == "" {
-				title = report.RootCauseView.Hypotheses[0].Title
+				title = report.RootCauseView.Observations[0].Title
 			}
 			annotations := defaultReportAnnotations(report, "matrix-run", "engineer")
 			annotations.Findings = []ReportFinding{{ID: "F-1", Title: "Analyst-only finding", Severity: "major", Observed: "seen by the analyst"}}
@@ -215,7 +215,7 @@ func TestRootCauseSectionRendersOneModelInEveryFormat(t *testing.T) {
 				if row[0] == "rca" && row[1] == "browser_baseline" && row[2] == "qualification" {
 					qualification[row[3]] = true
 				}
-				if row[0] == "rca" && row[1] == "hypothesis_1" && row[2] == "title" && row[3] == title {
+				if row[0] == "rca" && row[1] == map[string]string{"v1": "observation_1", "v2": "hypothesis_1"}[tc.name] && row[2] == "title" && row[3] == title {
 					found = true
 				}
 				if row[0] == "rca" && row[1] == "browser_baseline" && row[2] == "finding" && strings.Contains(row[3], "p75 3100 ms") {
@@ -256,7 +256,7 @@ func TestExecutiveRootCauseShowsTheLeadingHypothesis(t *testing.T) {
 	if !strings.Contains(section, "Resource pressure") || strings.Contains(section, "GC pauses stay flat") || !strings.Contains(section, "1 more ranked in the Engineer report") {
 		t.Fatalf("executive rca section: %s", section)
 	}
-	// A report without an attached view renders v1, so the section is never
+	// A report without an attached view renders the run summary, so the section is never
 	// blank.
 	report.RootCauseView = nil
 	engineer, _ := lookupRunArchiveReportProfile("engineer")

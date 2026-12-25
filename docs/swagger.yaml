@@ -23198,6 +23198,23 @@ paths:
                           type: array
                           items:
                             type: string
+                        observations:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              category:
+                                type: string
+                              evidence:
+                                type: array
+                                items:
+                                  type: string
+                              severity:
+                                type: string
+                              text:
+                                type: string
+                              title:
+                                type: string
                         outcome:
                           type: string
                         revision:
@@ -29841,6 +29858,25 @@ paths:
                     type: string
                   provider:
                     type: string
+                  resolved:
+                    type: object
+                    properties:
+                      analysis_id:
+                        type: string
+                      confidence:
+                        type: string
+                      headline:
+                        type: string
+                      reason:
+                        type: string
+                      source:
+                        type: string
+                      top_hypothesis:
+                        type: string
+                    required:
+                      - headline
+                      - source
+                    nullable: true
                   schema_version:
                     type: string
                   sections:
@@ -543504,6 +543540,25 @@ paths:
                       type: string
                   provider:
                     type: string
+                  resolved:
+                    type: object
+                    properties:
+                      analysis_id:
+                        type: string
+                      confidence:
+                        type: string
+                      headline:
+                        type: string
+                      reason:
+                        type: string
+                      source:
+                        type: string
+                      top_hypothesis:
+                        type: string
+                    required:
+                      - headline
+                      - source
+                    nullable: true
                   root_cause:
                     type: object
                     properties:
@@ -543523,6 +543578,25 @@ paths:
                       report:
                         type: object
                         additionalProperties: {}
+                      resolved:
+                        type: object
+                        properties:
+                          analysis_id:
+                            type: string
+                          confidence:
+                            type: string
+                          headline:
+                            type: string
+                          reason:
+                            type: string
+                          source:
+                            type: string
+                          top_hypothesis:
+                            type: string
+                        required:
+                          - headline
+                          - source
+                        nullable: true
                       schema_version:
                         type: string
                       signals:
@@ -588612,6 +588686,28 @@ paths:
                         type: array
                         items:
                           type: string
+                      observations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            category:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: string
+                            severity:
+                              type: string
+                            text:
+                              type: string
+                            title:
+                              type: string
+                          required:
+                            - category
+                            - severity
+                            - text
+                            - title
                       outcome:
                         type: string
                       revision:
@@ -591080,84 +591176,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  confidence:
-                    type: string
-                  evidence:
-                    type: array
-                    items:
-                      type: string
-                  generated_at:
-                    type: string
-                    format: date-time
-                  next_actions:
-                    type: array
-                    items:
-                      type: string
-                  report:
-                    type: object
-                    additionalProperties: {}
-                  schema_version:
-                    type: string
-                  signals:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        name:
-                          type: string
-                        score:
-                          type: number
-                          format: double
-                        severity:
-                          type: string
-                        status:
-                          type: string
-                        value:
-                          type: string
-                      required:
-                        - name
-                        - status
-                  status:
-                    type: string
-                  summary:
-                    type: string
-                  test_id:
-                    type: string
-                  top_findings:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        category:
-                          type: string
-                        detail:
-                          type: string
-                        evidence:
-                          type: array
-                          items:
-                            type: string
-                        score:
-                          type: number
-                          format: double
-                        severity:
-                          type: string
-                        title:
-                          type: string
-                      required:
-                        - category
-                        - detail
-                        - score
-                        - severity
-                        - title
-                required:
-                  - confidence
-                  - generated_at
-                  - schema_version
-                  - status
-                  - summary
-                  - test_id
+                description: Operation-specific JSON response.
         "401":
           description: Authentication required or invalid.
           content:
@@ -594245,6 +594264,28 @@ paths:
                         type: array
                         items:
                           type: string
+                      observations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            category:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: string
+                            severity:
+                              type: string
+                            text:
+                              type: string
+                            title:
+                              type: string
+                          required:
+                            - category
+                            - severity
+                            - text
+                            - title
                       outcome:
                         type: string
                       revision:
@@ -599417,6 +599458,28 @@ paths:
                         type: array
                         items:
                           type: string
+                      observations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            category:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: string
+                            severity:
+                              type: string
+                            text:
+                              type: string
+                            title:
+                              type: string
+                          required:
+                            - category
+                            - severity
+                            - text
+                            - title
                       outcome:
                         type: string
                       revision:
@@ -603702,6 +603765,28 @@ paths:
                         type: array
                         items:
                           type: string
+                      observations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            category:
+                              type: string
+                            evidence:
+                              type: array
+                              items:
+                                type: string
+                            severity:
+                              type: string
+                            text:
+                              type: string
+                            title:
+                              type: string
+                          required:
+                            - category
+                            - severity
+                            - text
+                            - title
                       outcome:
                         type: string
                       revision:

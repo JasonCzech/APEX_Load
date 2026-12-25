@@ -72,13 +72,13 @@ The endpoint also returns a preview script for safe, mechanical fixes such as ad
 | `script` | Inline script or stored script ID, validation, runtime report path, AI guardrails |
 | `scenario` | Inline scenario draft or stored scenario ID, script composition, runtime report path |
 | `runtime_settings` | Unified runtime settings support matrix |
-| `report` | Inline archived report or run archive ID, root-cause summary, completeness |
+| `report` | Inline archived report or run archive ID, the run's resolved root cause, run summary, completeness |
 
 Every explanation includes citations and limitations so prose is grounded in local artifacts.
 
 ## AI Root Cause
 
-`GET /api/v1/tests/{id}/archive/ai-root-cause` wraps the deterministic archive root-cause engine in an AI workflow response. It cites the archive report, root-cause engine, and AI contract, and declares that conclusions are evidence-bound to local metrics, errors, resource samples, browser evidence, and imported telemetry.
+`GET /api/v1/tests/{id}/archive/ai-root-cause` wraps the deterministic run summary (`apexload.root_cause.v1`) in an AI workflow response. `status`, `summary` and `root_cause` are the run's health and name no cause; `resolved` is the run's [one root-cause answer](ROOT_CAUSE_ANALYSIS.md#one-answer-per-run). No provider writes the text, so `provider` is always the deterministic one, whichever the query asks for. The response cites the archive report, root-cause engine, and AI contract, and declares that conclusions are evidence-bound to local metrics, errors, resource samples, browser evidence, and imported telemetry.
 
 ## Review Queue
 

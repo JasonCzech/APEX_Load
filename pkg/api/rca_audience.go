@@ -1,6 +1,11 @@
 package api
 
-import "github.com/jasonczech/apexload/pkg/rca"
+import (
+	"fmt"
+	"slices"
+
+	"github.com/jasonczech/apexload/pkg/rca"
+)
 
 // reportRootCauseDecision is the root-cause detail of a report whose readers
 // decide on the release (RunArchiveReportProfile.RootCauseDetail). Without it a
@@ -12,7 +17,8 @@ const reportRootCauseDecision = "decision"
 // each hypothesis's title, confidence, impact and chart, and whether its cause is
 // accepted; what the evidence is,
 // where it is stored and how it was judged is the Engineer report's. Every
-// format renders the returned model, so none has to know of it.
+// format renders the returned model, so none has to know of it. A v2 analysis's
+// observations are the Engineer report's too.
 func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportProfile) *ReportRootCause {
 	if view == nil || profile.RootCauseDetail != reportRootCauseDecision {
 		return view
@@ -23,6 +29,19 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 	}
 	for _, h := range view.Hypotheses {
 		out.Hypotheses = append(out.Hypotheses, ReportRootCauseHypothesis{ID: h.ID, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact, Accepted: h.Accepted})
+	}
+	if view.Source == reportRootCauseV1 {
+		// The run summary has no hypothesis to lead with: the reader is told
+		// what it is and the first thing it found.
+		out.Source = view.Source
+		shown := view.Observations
+		if limit := profile.RootCauseHypothesisLimit; limit > 0 && len(shown) > limit {
+			out.Notes = append(slices.Clone(view.Notes), fmt.Sprintf("%d more in the Engineer report.", len(shown)-limit))
+			shown = shown[:limit]
+		}
+		for _, o := range shown {
+			out.Observations = append(out.Observations, ReportObservation{Category: o.Category, Severity: o.Severity, Title: o.Title})
+		}
 	}
 	return out
 }

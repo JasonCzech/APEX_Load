@@ -99,6 +99,7 @@ describe('root cause block', () => {
     ])
     expect(snapshot.notes).toContain(`Decision needed: ${rcaTestReportView().decision}`)
     expect(snapshot.notes).toContain(`Causes considered: ${rcaTestReportView().causes_summary}`)
+    expect(snapshot.notes).toContain('Also observed in the run, not ranked as causes: Oracle DB: Oracle database telemetry needs review (warning). lock waits peaked at 4.0.')
   })
 
   it('names the tables it has no room for', async () => {

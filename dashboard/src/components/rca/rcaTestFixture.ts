@@ -136,6 +136,7 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
         impact: rcaTestImpact,
         contradicting: ['monitor_points.jsonl#monitor/prometheus/prom/jvm_gc_seconds_rate/0123456789ab'], falsification: 'GC pauses stay flat while latency rises' },
     ],
+    observations: [{ category: 'oracle_db', severity: 'warning', title: 'Oracle database telemetry needs review', text: 'lock waits peaked at 4.0.', evidence: ['oracle_db'] }],
     causes_summary: '1 supported, 0 ruled out, 0 not supported (weak evidence), 1 not measured, 1 not applicable.',
     causes: [
       { signature: 'resource_pressure', title: 'Resource pressure', status: 'supported', reason: 'Hypothesis #1 (medium confidence)', symptom_count: 1, applicable_symptom_count: 1, references: ['hypothesis-cpu'] },

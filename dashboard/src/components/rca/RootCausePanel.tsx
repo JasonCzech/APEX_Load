@@ -69,6 +69,7 @@ import {
   rcaUnexplainedLabels,
   rcaTemporalText,
   rcaImpactLabel,
+  rcaObservationText,
   rcaToldHypothesis,
   rcaWebLink,
 } from './rcaModel'
@@ -446,6 +447,7 @@ export default function RootCausePanel({ testId, model, report, history, history
   const changes = assessment?.changes || []
   const chosen = rcaBaselineSelectionText(assessment?.baseline_selection)
   const bends = responses.map(r => rcaLoadResponseText(assessment!, r)).filter(Boolean)
+  const observations = response?.view?.observations || []
   const breached = assessment ? rcaBreachedTargets(assessment, formatRcaTime) : []
   const failed = (assessment?.anomalies || []).filter(a => rcaErrorDetails(a, formatRcaTime).length > 0)
 
@@ -562,6 +564,11 @@ export default function RootCausePanel({ testId, model, report, history, history
         </details>
         {response && <RcaDevices testId={testId} response={response} assessment={assessment} />}
         <RcaBrowserBaselineSection baseline={assessment.browser_baseline} selection={assessment.browser_selection} receiptDigest={assessment.inputs.browser_selection} />
+        {observations.length > 0 && <details open>
+          <summary>Also observed in the run ({observations.length})</summary>
+          <p className="run-report-muted">What the run's report shows beside this analysis. None of it is ranked as a cause.</p>
+          <ul aria-label="Observations">{observations.map((o, i) => <li key={i}>{rcaObservationText(o)}<br />{o.text}</li>)}</ul>
+        </details>}
         <RcaCauseTable assessment={assessment} view={response?.view} monitorSourcesHref={monitorSourcesHref} />
         <details data-report-focus="rca-coverage">
           <summary>Evidence coverage ({assessment.coverage.filter(c => c.status !== 'complete' && c.status !== 'not_used').length} gaps)</summary>

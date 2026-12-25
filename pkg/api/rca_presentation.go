@@ -55,8 +55,12 @@ func reportRootCauseFacts(view *ReportRootCause, location *time.Location) []repo
 	if view.CompletedAt != nil {
 		add("Analyzed", formatReportDateTimeIn(*view.CompletedAt, location))
 	}
+	outcome, confidence := "Outcome", "Confidence"
+	if view.Source == reportRootCauseV1 {
+		outcome, confidence = "Run health", "Evidence confidence"
+	}
 	if view.Outcome != "" {
-		add("Outcome", rcaOutcomeTitle(view.Outcome))
+		add(outcome, rcaOutcomeTitle(view.Outcome))
 	}
 	add("", view.Summary)
 	add("Decision needed", view.Decision)
@@ -66,7 +70,7 @@ func reportRootCauseFacts(view *ReportRootCause, location *time.Location) []repo
 		}
 	}
 	if view.Confidence != "" {
-		add("Confidence", rcaHumanize(view.Confidence))
+		add(confidence, rcaHumanize(view.Confidence))
 	}
 	if view.Validity != "" {
 		add("Run validity", rcaValidityTitle(view.Validity)+reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)))
@@ -176,7 +180,19 @@ func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHy
 	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
 		remark(fmt.Sprintf("%d more ranked in the Engineer report.", omitted))
 	}
+	var observed []reportRootCauseItem
+	for _, o := range view.Observations {
+		item := reportRootCauseItem{Text: o.line()}
+		if o.Text != "" {
+			item.Details = append(item.Details, o.Text)
+		}
+		if len(o.Evidence) > 0 {
+			item.Details = append(item.Details, "Archived evidence: "+strings.Join(o.Evidence, "; "))
+		}
+		observed = append(observed, item)
+	}
 	if view.Source != reportRootCauseV2 {
+		add("What the run showed", observed...)
 		// v2's are the leading hypothesis's next steps, printed with it.
 		add("Next actions", texts(view.NextActions)...)
 	}
@@ -237,6 +253,9 @@ func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHy
 		if c.Status != rca.CoverageComplete && c.Status != rca.CoverageNotUsed {
 			items = append(items, reportRootCauseItem{Text: rcaHumanize(c.Evidence) + ": " + reportCoverageText(c)})
 		}
+	}
+	if view.Source == reportRootCauseV2 {
+		add("Also observed in the run, not ranked as causes", observed...)
 	}
 	add("Evidence coverage gaps", items...)
 	add("Limitations", texts(view.Limitations)...)

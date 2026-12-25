@@ -238,6 +238,9 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	if view.Revision > 0 {
 		rows = append(rows, [3]string{"", "revision", fmt.Sprint(view.Revision)})
 	}
+	if view.Source == reportRootCauseV1 {
+		rows = append(rows, [3]string{"", "note", reportRunSummaryLabel})
+	}
 	for _, note := range view.Notes {
 		rows = append(rows, [3]string{"", "note", note})
 	}
@@ -264,6 +267,10 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	}
 	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
 		rows = append(rows, [3]string{"", "note", fmt.Sprintf("%d more ranked in the Engineer report.", omitted)})
+	}
+	for i, o := range view.Observations {
+		key := fmt.Sprintf("observation_%d", i+1)
+		rows = append(rows, [3]string{key, "category", o.Category}, [3]string{key, "severity", o.Severity}, [3]string{key, "title", o.Title}, [3]string{key, "detail", o.Text}, [3]string{key, "evidence", strings.Join(o.Evidence, "; ")})
 	}
 	for i, action := range view.NextActions {
 		rows = append(rows, [3]string{fmt.Sprintf("next_action_%d", i+1), "text", action})

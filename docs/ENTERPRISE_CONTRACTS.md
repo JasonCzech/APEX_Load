@@ -81,7 +81,7 @@ AI-assisted authoring now has a dedicated governed workflow envelope:
 | `POST /api/v1/ai/repairs` | Return deterministic repair suggestions and preview scripts for validation failures, data-source fit, correlation gaps, hard-coded data, missing assertions, unstable waits, and runtime parity warnings. |
 | `POST /api/v1/ai/explain` | Explain scripts, scenarios, runtime settings, and reports using local citations. |
 | `GET /api/v1/ai/review-queue?project_id=...` | List AI-generated or AI-repaired sessions waiting on diff review, validation, replay, and approval. |
-| `GET /api/v1/tests/{id}/archive/ai-root-cause` | Wrap archived root-cause evidence in an AI workflow response with citations and limitations. |
+| `GET /api/v1/tests/{id}/archive/ai-root-cause` | Wrap the run summary and the run's resolved root cause in an AI workflow response with citations and limitations. |
 
 SQLite-backed controllers persist these sessions in `authoring_sessions`. Controllers without a metadata store keep a local in-memory fallback for development and tests.
 

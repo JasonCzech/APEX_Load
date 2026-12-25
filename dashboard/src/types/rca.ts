@@ -858,7 +858,8 @@ export interface RcaNarrativeValue {
 
 // ReportRootCause is the generated root cause as every report format
 // presents it (Go ReportRootCause): from v2 where the project presents it,
-// else from v1. Analyst findings are never part of it.
+// else from the run summary (v1), which has observations and no hypothesis.
+// Analyst findings are never part of it.
 // ReportRootCauseCause is what became of one cause over all the run's symptoms
 // (Go ReportRootCauseCause).
 export interface ReportRootCauseCause {
@@ -874,6 +875,16 @@ export interface ReportRootCauseCause {
   measure_with?: string[]
 }
 
+// ReportObservation is something the run showed that is neither a cause nor
+// ranked among them (Go ReportObservation).
+export interface ReportObservation {
+  category: string
+  severity: 'critical' | 'warning' | string
+  title: string
+  text: string
+  evidence?: string[]
+}
+
 export interface ReportRootCause {
   source: 'v1' | 'v2'
   schema_version: string
@@ -882,7 +893,7 @@ export interface ReportRootCause {
   completed_at?: string
   engine?: string
   outcome: string
-  // summary is v1's summary or v2's narrative headline.
+  // summary is the run summary's (v1) or v2's narrative headline.
   summary: string
   // decision is what a v2 analysis leaves to be decided about the release.
   decision?: string
@@ -893,6 +904,8 @@ export interface ReportRootCause {
   validity_reasons?: string[]
   acceptance?: string
   hypotheses: ReportRootCauseHypothesis[]
+  // observations are what else the run showed; none is a cause.
+  observations?: ReportObservation[]
   coverage?: RcaCoverage[]
   // coverage_guidance is what to connect for the causes that could not be
   // judged.
@@ -988,7 +1001,7 @@ export interface ReportRootCauseHypothesis {
   title: string
   confidence?: string
   // severity is how much what a v2 hypothesis explains cost the run (an
-  // RcaImpactSeverity), and a v1 finding's own; impact says why and how large,
+  // RcaImpactSeverity); impact says why and how large,
   // how wide and past which limit it was.
   severity?: string
   impact?: string[]
