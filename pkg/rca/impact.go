@@ -13,8 +13,8 @@ import (
 // Impact severities: how much what a hypothesis explains cost the run. They say
 // nothing of how sure the hypothesis is.
 const (
-	// ImpactCritical: an SLA was breached for at least ImpactCriticalSharePct of
-	// what the run did meanwhile.
+	// ImpactCritical: an SLA was breached, and at least ImpactCriticalSharePct of
+	// what the run did meanwhile was affected, whether or not all of that has an SLA.
 	ImpactCritical = "critical"
 	// ImpactMajor: an SLA was breached.
 	ImpactMajor = "major"
@@ -163,7 +163,7 @@ func (a Anomaly) ForTheWorse() bool {
 		return true
 	}
 	_, _, metric := splitSeriesID(a.Series)
-	return (direction == DirectionDecrease) == (metric == impactThroughput)
+	return (direction == DirectionDecrease) == (metric == impactThroughput || metric == outputTokenRate)
 }
 
 // material reports whether a change is worth telling on its own.
@@ -388,6 +388,9 @@ func (a *Assessment) assessImpact(series []Series, targets []Target, budgeter *B
 
 // impactThroughput is the metric that counts what completed.
 const impactThroughput = "throughput"
+
+// outputTokenRate is the metric of the tokens a model gave per second.
+const outputTokenRate = "output_tokens_per_s"
 
 // impactMember is one transaction or action and its series by metric.
 type impactMember struct {

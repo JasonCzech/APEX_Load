@@ -277,6 +277,9 @@ const (
 	attributionMade attributed = iota
 	attributionThin
 	attributionSmall
+	// attributionTailThin: the mean did not rise, and too few of the slowest are
+	// known to compare them.
+	attributionTailThin
 )
 
 // divide compares two sides by their mean instance or, when that did not rise
@@ -296,6 +299,9 @@ func divide(after, before instanceSide) (*Attribution, attributed) {
 		now, enough := a.means(basis.least, basis.share)
 		then, enoughBefore := b.means(basis.least, basis.share)
 		if !enough || !enoughBefore {
+			if result == attributionSmall {
+				result = attributionTailThin
+			}
 			continue
 		}
 		change, deviation := now.duration-then.duration, math.Sqrt(now.variance+then.variance)
@@ -418,7 +424,7 @@ func attribute(anomalies []Anomaly, references map[string][]timeSpan, run, basel
 		rose = rose[:MaxAttributions]
 	}
 	var out []Attribution
-	thin, small, cut := 0, 0, 0
+	thin, small, tailThin, cut := 0, 0, 0, 0
 	for _, a := range rose {
 		if budgeter.Exhausted() {
 			limitations = append(limitations, Limitation{Code: LimitationStageSkipped, Detail: "attributions: the analysis budget ran out first"})
@@ -436,6 +442,9 @@ func attribute(anomalies []Anomaly, references map[string][]timeSpan, run, basel
 			continue
 		case attributionSmall:
 			small++
+			continue
+		case attributionTailThin:
+			tailThin++
 			continue
 		}
 		found.Symptom, found.Transaction, found.Against = a.ID, name, against
@@ -456,6 +465,7 @@ func attribute(anomalies []Anomaly, references map[string][]timeSpan, run, basel
 	}
 	add(LimitationAttributionThin, thin, fmt.Sprintf("%%d latency changes were not divided between phases and calls: one side had fewer than %d instances, or the requests of too few of them are known", PhaseMinInstances))
 	add(LimitationAttributionThin, small, "%d latency changes were not divided between phases and calls: neither the mean nor that of the slowest 5%% rose enough to tell from chance")
+	add(LimitationAttributionThin, tailThin, fmt.Sprintf("%%d latency changes were not divided between phases and calls: the mean did not rise enough to tell from chance, and the slowest 5%%%% were not compared, for one side had fewer than %d of them, or the requests of too few of them are known", AttributionMinTail))
 	add(LimitationAttributionTruncated, cut, fmt.Sprintf("%%d changes name only their %d largest calls; the others are in the remainder", MaxAttributionComponents))
 	return out, limitations
 }
