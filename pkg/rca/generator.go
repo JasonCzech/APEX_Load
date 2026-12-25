@@ -51,7 +51,7 @@ const (
 	GeneratorPacketRate = 10
 	// GeneratorUseLookback is how far before a time a generator's use then is
 	// read from, and GeneratorRiseShare of the pressing level how much it must
-	// have risen since for a use that began long before to be news.
+	// have risen, since then for a use that began long before, to be news.
 	GeneratorUseLookback = time.Minute
 	GeneratorRiseShare   = 0.1
 	// GeneratorRefusedPct is the least rise of the share of requests the
@@ -145,12 +145,20 @@ func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, win
 		default:
 			return fit(dependencyFit{})
 		}
+	} else if rose := usualDuring(s, a, symptom, reached, params.Detect.ConfirmBuckets) - a.from; rose < m.Pressing*GeneratorRiseShare {
+		reason := fmt.Sprintf("%s of %s rose by only %s, to %s, when the symptom began", metric, target, amount(rose, m.Unit), amount(reached, m.Unit))
+		if m.Limit > 0 && reached >= m.Limit {
+			return fit(dependencyFit{ceiling: ConfidenceLow, reason: reason})
+		}
+		return fit(dependencyFit{slight: true, reason: reason})
 	}
 	switch {
 	case m.Shared:
 		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: metric + " of " + target + " counts its whole host's packets, and the network or the system can cause it too"})
 	case generators > 1:
 		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: "the run had several load generators, and its results do not say which of them the symptom came through"})
+	case reached < m.Limit:
+		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: fmt.Sprintf("%s of %s was at %s when the symptom began, still within its limit of %s", metric, target, amount(reached, m.Unit), amount(m.Limit, m.Unit))})
 	}
 	return fit(dependencyFit{ceiling: ConfidenceHigh})
 }
@@ -237,6 +245,21 @@ func useBefore(s Series, at time.Time, n int) (float64, bool) {
 		return 0, false
 	}
 	return medianOf(pointValues(points)), true
+}
+
+// usualDuring is a series' usual use in the change's first minute with the symptom,
+// or else what is given. The highest that useAround finds holds some noise, which
+// is no rise.
+func usualDuring(s Series, a, symptom Anomaly, otherwise float64, n int) float64 {
+	from := latest(a.Onset, symptom.Onset.Add(-symptom.OnsetUncertainty))
+	to := from.Add(max(GeneratorUseLookback, time.Duration(n)*s.Bucket))
+	if a.End.Before(to) {
+		to = a.End
+	}
+	if points := usableBetween(s, from, to); len(points) >= n {
+		return medianOf(pointValues(points))
+	}
+	return otherwise
 }
 
 // passed is when a series first held a level between two times, or the later

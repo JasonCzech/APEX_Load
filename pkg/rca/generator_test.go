@@ -258,6 +258,9 @@ func TestGeneratorUseIsReadAtTheSymptomsOnset(t *testing.T) {
 		"ramp over six minutes":     {ramp(30, 96, 840, 1200), ConfidenceHigh},
 		"at its limit long before":  {step(30, 95, 600), ConfidenceLow},
 		"busy long before":          {step(30, 74, 600), ""},
+		"a small rise when busy":    {step(66, 71, 1140), ""},
+		"a small rise to its limit": {step(83, 88, 1140), ConfidenceLow},
+		"busy but within its limit": {step(30, 76, 1140), ConfidenceMedium},
 	} {
 		for seed := range int64(3) {
 			r := newGeneratorRun(20+seed, 1200, "gen-1")

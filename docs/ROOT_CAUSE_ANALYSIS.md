@@ -1477,7 +1477,11 @@ device's launch and screen times.
   How much of the symptom a dependency's change can account for limits its
   confidence: with the calling step's share of the change known, under 5% is
   no support and under a quarter is at most `low`; without it, the
-  dependency's change over an assumed five calls is judged the same way. A
+  dependency's change over an assumed five calls is judged the same way (its
+  points of failures for an error symptom). For throughput, a slower dependency
+  is held against how much longer the same transaction took meanwhile; without a
+  rise of that it is at most `medium`, as failures behind a slowdown or lost
+  throughput are unless the steps show the time they cost. A
   dependency other transactions also call (one around the symptom only when it
   calls it for itself), whose change this one's steps do
   not confirm, is at most `medium`. Only series detection judged in the symptom's scope
@@ -1974,7 +1978,10 @@ device's launch and screen times.
   before the symptom began, is a reason against it. What counts is the use
   around the symptom's onset, not over the whole rise: a later saturation
   explains nothing, and a use that climbed for long counts from when it passed
-  that level, however early it began to climb. For an error symptom, refused
+  that level, however early it began to climb. The use must also have risen by a
+  tenth of that level: a smaller rise is a reason against it, or `low` when the
+  use is over its limit. Between that level and the limit, where validity still
+  calls the generator healthy, it is at most `medium`. For an error symptom, refused
   requests are sized by the part they are of the added failures it began with
   (its first minute, or longer until 20 were added): a quarter or more allows
   `high`, less is `low`, and under 5% no cause. Where those

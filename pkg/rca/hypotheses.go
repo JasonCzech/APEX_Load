@@ -346,6 +346,24 @@ func sharedOrder(cause, symptom Anomaly) string {
 	return signatures.Unordered
 }
 
+// slowedMeanwhile is the largest rise of a latency of what a throughput symptom is
+// of, while it lasted, or nil.
+func slowedMeanwhile(symptom Anomaly, kind string, anomalies []Anomaly, byID map[string]Series) *Anomaly {
+	if kind != signatures.KindThroughput {
+		return nil
+	}
+	var out *Anomaly
+	nodes := seriesNodes(byID[symptom.Series])
+	for i := range anomalies {
+		a := &anomalies[i]
+		if a.Scope == symptom.Scope && a.Onset.Before(symptom.End) && a.End.After(symptom.Onset) && symptomKind(*a, byID[a.Series]) == signatures.KindLatency &&
+			slices.Equal(seriesNodes(byID[a.Series]), nodes) && (out == nil || a.Effect > out.Effect) {
+			out = a
+		}
+	}
+	return out
+}
+
 // connected reports whether any of a series' nodes, through the graph's
 // aliases, was reached.
 func (w graphWalker) connected(nodes []string, reached map[string]bool) bool {
@@ -870,6 +888,11 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		if names := validity.overlapping(symptom); len(names) > 0 {
 			ctx.Available[signatures.KindValidityAnomaly] = signatures.Availability{Any: true, Names: names}
 		}
+		slower := slowedMeanwhile(symptom, kind, anomalies, byID)
+		var slowerChange *stepChange
+		if slower != nil {
+			slowerChange = changes[slower.ID]
+		}
 		episodes := newEarlierEpisodes(symptom, anomalies)
 		causes := map[string]Anomaly{}
 		fits := map[string]dependencyFit{}
@@ -921,7 +944,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			if connected && callEvidence(s.ID, evidence) && observed(a, s) == DirectionIncrease {
-				fit := walk.fit(symptom, a, seriesNodes(s), kind, evidence, changes[symptom.ID])
+				fit := walk.fit(symptom, a, seriesNodes(s), kind, evidence, changes[symptom.ID], slower, slowerChange)
 				if fit.slight {
 					available := ctx.Available[evidence]
 					available.Slight = append(available.Slight, fit.reason)
