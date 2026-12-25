@@ -140,6 +140,40 @@ func TestRCAHistoryTellsChangesApart(t *testing.T) {
 	}
 }
 
+// deletedRCAHistoryStore lists an analysis that is gone when it is indexed.
+type deletedRCAHistoryStore struct {
+	storage.RCAHistoryStore
+	pending []*storage.RCAAnalysis
+}
+
+func (s deletedRCAHistoryStore) UnindexedRCAAnalyses(string, string, int) ([]*storage.RCAAnalysis, error) {
+	return s.pending, nil
+}
+
+func TestRCAHistoryBackfillPassesOverADeletedAnalysis(t *testing.T) {
+	server, store := baselineTestServer(t)
+	if _, err := server.backfillRCAHistory(deletedRCAHistoryStore{store, []*storage.RCAAnalysis{{ID: "gone"}}}, storage.DefaultProjectID, "scenario"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Runs that were not looked at may compare.
+func TestRCAHistorySaysWhenItStoppedLooking(t *testing.T) {
+	entry := func(id string, at int, level float64) rcaHistoryEntry {
+		payload := rcaHistoryPayload(t, "e2", []float64{level}, []string{"orders"}, [2]string{"retries", "orders"})
+		index := *rcaIndexOf(payload)
+		index.TestID, index.RunStartedAt = id, exemplarFixtureStart.Add(time.Duration(at)*time.Hour)
+		return rcaHistoryEntryOf(index)
+	}
+	entries := []rcaHistoryEntry{entry("night-2", 2, 5), entry("night-1", 1, 50)}
+	for cut, want := range map[bool]string{false: "No earlier analyzed run offered a comparable load.", true: "None of the earlier analyzed runs that were looked at offered a comparable load; older ones were not looked at."} {
+		run := newRCAHistory(entries, 1, cut, func(string) string { return "" }).Runs[0]
+		if run.Comparison != want || len(run.Found) != 1 || strings.Contains(run.Found[0].StatusText, "There is no earlier") == cut {
+			t.Errorf("cut %v: %+v", cut, run)
+		}
+	}
+}
+
 func TestRCAHistoryPlaces(t *testing.T) {
 	a := &rca.Assessment{Graph: rca.Graph{Nodes: []rca.GraphNode{{ID: "entity:dynatrace:SERVICE-1", Label: "checkout"}}}}
 	for locus, want := range map[string]string{

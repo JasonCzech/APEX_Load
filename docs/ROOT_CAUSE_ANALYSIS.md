@@ -341,6 +341,8 @@ evidence.
   `browser_dependencies_partial` says when resources were over the bound, not
   archived, or still loading as the action ended. The pages' console errors are
   the detail series `event/browser/console_error`.
+  An HTTP, WebSocket or SOAP dependency is one host whatever the letter case, and
+  with or without `:443` or `:80`.
   A database dependency is named by the hosts of its DSN, sorted and joined,
   never by its user, path or anything else of it; by its driver when it has no
   host, as SQLite. Older archives name the driver alone
@@ -2694,7 +2696,7 @@ summary's view lists its own findings the same way, with no hypothesis.
   when the fault began and ended if known. `rejected` without a hypothesis says that
   none was right. An author's next verdict on the same thing replaces the one before,
   which is kept with `superseded_at`; other authors' verdicts stand beside it. At most
-  200 are kept per analysis. A verdict belongs to its revision, is not carried to a
+  200 are kept per analysis, 50 of them of one author. A verdict belongs to its revision, is not carried to a
   re-analysis and changes neither the assessment nor any confidence shown. Verdicts
   are stored in `rca_verdicts` (migration 125), go with the run and travel in its
   dataset export, where they keep the author's name and, in place of the account, a

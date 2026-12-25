@@ -347,6 +347,9 @@ func TestRCAAnnouncementLeavesAcceptedCausesOut(t *testing.T) {
 	if invalid := event(rca.AcceptancePassed, rca.ValidityInvalid, keys...); invalid.Severity != "danger" || !strings.HasPrefix(invalid.Summary, "The run is invalid") {
 		t.Fatalf("%+v", invalid)
 	}
+	if suspect := event(rca.AcceptancePassed, rca.ValiditySuspect, keys...); !strings.HasPrefix(suspect.Summary, "The run is suspect") {
+		t.Fatalf("%+v", suspect)
+	}
 	if quiet := event(rca.AcceptancePassed, rca.ValidityValid, keys...); quiet.Severity != "info" || quiet.Summary != "Every cause found is accepted for now." || quiet.Status != rca.OutcomeSupported {
 		t.Fatalf("%+v", quiet)
 	}

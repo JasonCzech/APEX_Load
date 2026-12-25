@@ -145,10 +145,18 @@ func exerciseRCAVerdicts(t *testing.T, s *SQLiteStore, now time.Time) {
 		t.Fatalf("%+v %v", current, err)
 	}
 
-	for n < MaxRCAVerdictsPerAnalysis {
-		give(verdict("ann", "h1", RCAVerdictRejected))
+	// Nobody uses up what an analysis keeps.
+	for range MaxRCAVerdictsPerAuthor {
+		give(verdict("carl", "h1", RCAVerdictRejected))
 	}
-	if _, err := s.CreateRCAVerdict(verdict("ann", "h1", RCAVerdictRejected)); !errors.Is(err, ErrRCAVerdictLimit) {
+	if _, err := s.CreateRCAVerdict(verdict("carl", "h1", RCAVerdictRejected)); !errors.Is(err, ErrRCAVerdictLimit) {
+		t.Fatal(err)
+	}
+	n--
+	for n < MaxRCAVerdictsPerAnalysis {
+		give(verdict(fmt.Sprint("author-", n), "h1", RCAVerdictRejected))
+	}
+	if _, err := s.CreateRCAVerdict(verdict("dora", "h1", RCAVerdictRejected)); !errors.Is(err, ErrRCAVerdictLimit) {
 		t.Fatal(err)
 	}
 

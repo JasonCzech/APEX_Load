@@ -15,6 +15,9 @@ const (
 	// MaxRCAVerdictsPerAnalysis bounds the verdicts one analysis keeps, those
 	// superseded included.
 	MaxRCAVerdictsPerAnalysis = 200
+	// MaxRCAVerdictsPerAuthor bounds those of one author, so that nobody uses up
+	// an analysis's.
+	MaxRCAVerdictsPerAuthor = 50
 	// MaxRCAAcceptedCausesPerProject bounds the causes a project has accepted,
 	// those that lapsed included.
 	MaxRCAAcceptedCausesPerProject = 500
@@ -35,7 +38,7 @@ const (
 
 var (
 	// ErrRCAVerdictLimit means an analysis already holds the most verdicts it
-	// keeps.
+	// keeps, of the author or in all.
 	ErrRCAVerdictLimit = errors.New("analysis verdict limit reached")
 	// ErrRCAAcceptedCauseLimit means a project has accepted the most causes it may.
 	ErrRCAAcceptedCauseLimit = errors.New("accepted cause limit reached; remove one that lapsed")
@@ -99,7 +102,8 @@ type RCAAcceptedCause struct {
 type RCAVerdictStore interface {
 	// CreateRCAVerdict stores a verdict on an existing analysis in place of the
 	// author's earlier ones that it contradicts, which stay as history. It returns
-	// ErrRCAVerdictLimit when the analysis holds the most it keeps.
+	// ErrRCAVerdictLimit when the analysis holds the most it keeps, of the author
+	// or in all.
 	CreateRCAVerdict(RCAVerdict) (*RCAVerdict, error)
 	// ListRCAVerdicts are an analysis's verdicts, the oldest first.
 	ListRCAVerdicts(project, test, analysis string) ([]RCAVerdict, error)
@@ -199,11 +203,11 @@ func (s *SQLiteStore) CreateRCAVerdict(v RCAVerdict) (*RCAVerdict, error) {
 	if owner != v.TestID {
 		return nil, errors.New("root-cause analysis not found")
 	}
-	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM rca_verdicts WHERE analysis_id = ?`, v.AnalysisID).Scan(&n); err != nil {
+	var n, own int
+	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN created_by = ? THEN 1 ELSE 0 END), 0) FROM rca_verdicts WHERE analysis_id = ?`, v.CreatedBy, v.AnalysisID).Scan(&n, &own); err != nil {
 		return nil, err
 	}
-	if n >= MaxRCAVerdictsPerAnalysis {
+	if n >= MaxRCAVerdictsPerAnalysis || own >= MaxRCAVerdictsPerAuthor {
 		return nil, ErrRCAVerdictLimit
 	}
 	if err := insertRCAVerdictTx(tx, &v); err != nil {
