@@ -138,16 +138,33 @@ describe('root cause block', () => {
       recovered: false, level: '', effect: 30, unit: '%', peak_z: 9, baseline: {}, evidence: [],
       contributions: [{ action: 'POST /pay', node: 'action:POST /pay', delta_errors: 600, share_pct: 100, basis: 'baseline_run' }],
     } as RcaAssessment['anomalies'][number]
-    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ anomalies: [anomaly] })) }))
+    const snapshot = await snapshotRootCause(context({}, { timeZone: 'UTC', rootCause: rootCause(true, assessment({ anomalies: [anomaly] })) }))
     const table = snapshot.tables!.find(t => t.caption === 'Steps behind each change')
-    expect(table?.rows).toEqual([['Checkout · error rate', 'The baseline run', 'POST /pay: +600 failures, 100% of the change']])
+    expect(table?.rows).toEqual([['Checkout · error rate', 'The baseline run', expect.stringMatching(/12:03:20/), 'POST /pay: +600 failures, 100% of the change']])
   })
 
   it('lists where the added time went', async () => {
     const attributions = [{ symptom: 'a1', transaction: 'Checkout', basis: 'mean', against: 'earlier_intervals', reference_ms: 150, change_ms: 200, error_ms: 4, phases: [], components: [{ action: 'POST /pay', delta_ms: 150, share_pct: 75, calls: 1, reference_calls: 1, count_ms: 0, time_ms: 150 }], residual_ms: 0, instances: 100, reference_instances: 90 }]
     const anomalies = [{ id: 'a1', series: 'transaction/Checkout/p95_ms' }] as unknown as RcaAssessment['anomalies']
     const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ anomalies, attributions })) }))
-    expect(snapshot.tables!.find(t => t.caption === 'Where the added time went')?.rows.map(row => row[2])).toEqual(['The mean changed by +200 ms over 100 instances against 90', 'POST /pay: +150 ms, 75% of the added time'])
+    expect(snapshot.tables!.find(t => t.caption === 'Where the added time went')?.rows.map(row => row[3])).toEqual(['The mean changed by +200 ms over 100 instances against 90', 'POST /pay: +150 ms, 75% of the added time'])
+  })
+
+  it('tells two alike changes of one series apart, and says when a larger one took over', async () => {
+    const change = {
+      id: 'a1', series: 'transaction/Checkout/error_rate', onset: '2026-10-05T12:03:20Z', end: '2026-10-05T12:06:00Z', onset_uncertainty_ns: 0, scope: 'time', direction: 'increase',
+      recovered: false, superseded: true, level: '', effect: 30, unit: '%', peak_z: 9, baseline: {}, evidence: [], success_shift: 'failures_only',
+      contributions: [{ action: 'POST /pay', node: 'action:POST /pay', delta_errors: 600, share_pct: 100, basis: 'earlier_intervals' }],
+    } as unknown as RcaAssessment['anomalies'][number]
+    const anomalies = [change, { ...change, id: 'a2', onset: '2026-10-05T12:40:00Z', superseded: false }]
+    const attributions = anomalies.map(a => ({ symptom: a.id, transaction: 'Checkout', basis: 'mean', against: 'earlier_intervals', reference_ms: 150, change_ms: 200, error_ms: 4, phases: [], components: [], residual_ms: 0, instances: 100, reference_instances: 90 }))
+    const snapshot = await snapshotRootCause(context({}, { timeZone: 'UTC', rootCause: rootCause(true, assessment({ hypotheses: [], anomalies, attributions })) }))
+    for (const caption of ['Steps behind each change', 'Where the added time went', 'Results behind each change']) {
+      const table = snapshot.tables!.find(t => t.caption === caption)!
+      expect(table.columns[2].label).toBe('From')
+      expect(new Set(table.rows.map(row => String(row[2]).match(/12:\d\d:\d\d/)?.[0]))).toEqual(new Set(['12:03:20', '12:40:00']))
+    }
+    expect(snapshot.tables!.find(t => t.caption === 'Anomalies')!.rows.map(row => row[4])).toEqual(['No, a larger change took over', 'No'])
   })
 
   it('lists breached targets and does not say nothing was found', async () => {

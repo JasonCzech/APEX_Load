@@ -160,7 +160,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
       formatRcaEffect(a),
       `${rcaTime(a.onset)}${a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}`,
       rcaScopeText(a),
-      a.recovered ? 'Yes' : 'No',
+      a.recovered ? 'Yes' : a.superseded ? 'No, a larger change took over' : 'No',
     ]),
     { caption: 'Anomalies' },
   )
@@ -187,29 +187,33 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (chosen) notes.push(chosen)
   const observed = response?.view?.observations || []
   if (observed.length) notes.push(`Also observed in the run, not ranked as causes: ${observed.map(o => `${rcaObservationText(o)}. ${o.text}`).join(' ')}`)
+  // When each change began tells two alike changes of one series apart.
   const contributions = snapshotTable(
-    [{ label: 'Series' }, { label: 'Against' }, { label: 'Step' }],
+    [{ label: 'Series' }, { label: 'Against' }, { label: 'From' }, { label: 'Step' }],
     assessment.anomalies.flatMap(a => (a.contributions || []).map(c => [
       rcaSeriesLabel(assessment, a.series),
       rcaSentence(rcaAgainst(a)),
+      rcaTime(a.onset),
       rcaContributionText(a, c),
     ])),
     { caption: 'Steps behind each change' },
   )
   const attributions = snapshotTable(
-    [{ label: 'Series' }, { label: 'Against' }, { label: 'Part' }],
+    [{ label: 'Series' }, { label: 'Against' }, { label: 'From' }, { label: 'Part' }],
     (assessment.attributions || []).flatMap(x => rcaAttributionLines(x, rcaTime).map(line => [
       rcaSymptomLabel(assessment, x.symptom),
       x.against === 'baseline_run' ? 'The baseline run' : 'Earlier intervals at the same load',
+      rcaTime(assessment.anomalies.find(a => a.id === x.symptom)?.onset || ''),
       line,
     ])),
     { caption: 'Where the added time went' },
   )
   const failures = snapshotTable(
-    [{ label: 'Series' }, { label: 'Against' }, { label: 'Results' }],
+    [{ label: 'Series' }, { label: 'Against' }, { label: 'From' }, { label: 'Results' }],
     assessment.anomalies.flatMap(a => rcaErrorDetails(a, rcaTime).map(line => [
       rcaSeriesLabel(assessment, a.series),
       rcaSentence(rcaAgainst(a)),
+      rcaTime(a.onset),
       line,
     ])),
     { caption: 'Results behind each change' },
