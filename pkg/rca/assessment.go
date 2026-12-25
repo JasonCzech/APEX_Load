@@ -91,13 +91,13 @@ func (p Params) ScoringFingerprint() string {
 		Metrics    string
 	}{
 		DefaultBudget, p.Detect, p.Validity,
-		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, arrivalShare, completionStepShare, completionMaxSpread, completionScaleFloor, emptyRunChance, mostlyEmptyRunChance, maxDeviceBursts,
+		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, arrivalShare, maxDeviceBursts,
 			EventLead, eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
 			generatorMetrics(p.Validity), maxFindingDevices, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare, DeviceMetrics, MaxDeviceTimeLabels, DeviceMinSpread, DeviceApartSDs},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{p.KneeSlopeRatio, MinKneeLevels, KneeMinImprovement, KneeLevelError, KneeMinRise, KneeStrongLevels, MaxLoadResponses, MaxCapacityResources, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities, MaxCoverageGuidance, MaxCoverageSuggestions},
-		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, RowWindowMinShare, RatePoolRequests, RatePoolBaselineShare, MaxRowSeriesPoints, MaxRowDetailPoints, RowWindowRoom, DependencyMinShare, DependencyMaterialShare, DependencyMostShare, DependencyPlausibleShare, DependencyAssumedCalls},
+		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, RowWindowMinShare, RatePoolRequests, RatePoolBaselineShare, MaxRowSeriesPoints, MaxRowDetailPoints, RowWindowRoom, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
 		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct, ErrorOnsetMinFailures},
 		[]any{MaxMessagingDimensions, MaxMessagingCandidates, MaxBrokerEntities, BrokerMaxAgePolls},
@@ -353,8 +353,8 @@ type Hypothesis struct {
 	// were judged for; the evidence may earn less for the others.
 	ConfidenceSymptom string `json:"confidence_symptom,omitempty"`
 	// LocatesOnly says that all of its evidence that the graph connects to the
-	// symptom was measured on the symptom's own requests: it is sure, as far as Confidence goes, of where the change is, and
-	// says nothing of the cause there.
+	// symptom was measured on the symptom's own requests: at most it says where
+	// they changed, and nothing of the cause there.
 	LocatesOnly bool `json:"locates_only,omitempty"`
 	// Probability is how likely a leading cause that scored like this is right,
 	// by the ConfidenceModel. Absent without one, and on every hypothesis but

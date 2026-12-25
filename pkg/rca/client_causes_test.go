@@ -34,23 +34,18 @@ func TestPayloadGrowthMustAccountForTheDownload(t *testing.T) {
 		confidence    string
 		transfer      bool
 	}{
-		"doubled with its download": {50_000, 100_000, []PhaseAttribution{slowDownload(400)}, ConfidenceHigh, false},
-		// Nothing shows that the other dependency's responses did not grow.
-		"doubled, the other unmeasured": {50_000, 100_000, []PhaseAttribution{slowDownload(400)}, ConfidenceMedium, false},
-		"two more kilobytes":            {1_000, 3_000, []PhaseAttribution{slowDownload(2)}, ConfidenceMedium, true},
-		"a sixth more":                  {100_000, 115_000, []PhaseAttribution{slowDownload(400)}, ConfidenceMedium, true},
-		"download before not known":     {50_000, 100_000, []PhaseAttribution{tailAttribution(map[string]float64{"download": 380})}, ConfidenceMedium, true},
-		"no anatomy":                    {50_000, 100_000, nil, ConfidenceMedium, false},
-		"mixed without a download":      {50_000, 100_000, []PhaseAttribution{tailAttribution(map[string]float64{"server": 180, "connect": 180})}, ConfidenceMedium, false},
-		"the server's time dominates":   {50_000, 100_000, []PhaseAttribution{tailAttribution(map[string]float64{"server": 380})}, ConfidenceMedium, false},
+		"doubled with its download":   {50_000, 100_000, []PhaseAttribution{slowDownload(400)}, ConfidenceMedium, false},
+		"two more kilobytes":          {1_000, 3_000, []PhaseAttribution{slowDownload(2)}, ConfidenceMedium, true},
+		"a sixth more":                {100_000, 115_000, []PhaseAttribution{slowDownload(400)}, ConfidenceMedium, true},
+		"download before not known":   {50_000, 100_000, []PhaseAttribution{tailAttribution(map[string]float64{"download": 380})}, ConfidenceMedium, true},
+		"no anatomy":                  {50_000, 100_000, nil, ConfidenceMedium, false},
+		"mixed without a download":    {50_000, 100_000, []PhaseAttribution{tailAttribution(map[string]float64{"server": 180, "connect": 180})}, ConfidenceMedium, false},
+		"the server's time dominates": {50_000, 100_000, []PhaseAttribution{tailAttribution(map[string]float64{"server": 380})}, ConfidenceMedium, false},
 	} {
 		rng := rand.New(rand.NewSource(26))
 		series := []Series{
 			detectSeries("transaction/checkout/p95_ms", stepped(rng, 200, 100, 300, 800, 8)),
 			clientSeries("http:payments", "response_bytes", signatures.KindPayloadSize, "bytes", stepped(rng, 200, 90, c.before, c.after, 40)),
-		}
-		if name != "doubled, the other unmeasured" {
-			series = append(series, clientSeries("http:cart", "response_bytes", signatures.KindPayloadSize, "bytes", noisy(rng, 200, 20_000, 40)))
 		}
 		levels := oneLevel(200)
 		anomalies, detection, _ := detect(t, DetectionInput{Series: series, Levels: levels})
@@ -81,10 +76,10 @@ func TestPayloadGrowthIsWeighedByItsOwnDownload(t *testing.T) {
 	}{
 		"another's download": {map[string]float64{"POST /pay": 1, "GET /cart": 799}, nil, ConfidenceMedium, true},
 		"no download at all": {map[string]float64{"POST /pay": 0, "GET /cart": 800}, nil, ConfidenceMedium, true},
-		"its own":            {map[string]float64{"POST /pay": 700, "GET /cart": 100}, nil, ConfidenceHigh, false},
+		"its own":            {map[string]float64{"POST /pay": 700, "GET /cart": 100}, nil, ConfidenceMedium, false},
 		// Later calls' time is only known together with other actions'.
 		"its own, folded":          {map[string]float64{"POST /pay": 20, "": 680, "GET /cart": 100}, nil, ConfidenceMedium, true},
-		"its own, a little folded": {map[string]float64{"POST /pay": 700, "": 50, "GET /cart": 50}, nil, ConfidenceHigh, false},
+		"its own, a little folded": {map[string]float64{"POST /pay": 700, "": 50, "GET /cart": 50}, nil, ConfidenceMedium, false},
 		"not split":                {nil, nil, ConfidenceMedium, true},
 		"a tenth of the change": {map[string]float64{"POST /pay": 700, "GET /cart": 100},
 			stepSeconds("checkout", fromCause(900, 2100), map[string]func(int) float64{"POST /pay": fromCause(20, 140), "GET /cart": fromCause(850, 1930)}), ConfidenceLow, true},

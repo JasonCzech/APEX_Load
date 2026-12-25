@@ -6,8 +6,6 @@ import (
 	"iter"
 	"maps"
 	"slices"
-	"strings"
-	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
 )
@@ -38,14 +36,13 @@ type rcaRowCollectors struct {
 	names        *targetNames
 	devices      *deviceCollector
 	validity     *deviceValidityCollector
-	pauses       pauseCollector
 }
 
 // newRCARowCollectors reads a run whose load levels, those detection judges,
 // its arrival model decides.
 func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string) *rcaRowCollectors {
 	c := &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries),
-		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries), percentiles: newPercentileCollector(manifest, summaries), instances: newInstanceCollector(manifest, summaries), names: newTargetNames(), devices: newDeviceCollector(manifest, summaries), validity: newDeviceValidityCollector(manifest, summaries), pauses: pauseCollector{}}
+		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries), percentiles: newPercentileCollector(manifest, summaries), instances: newInstanceCollector(manifest, summaries), names: newTargetNames(), devices: newDeviceCollector(manifest, summaries), validity: newDeviceValidityCollector(manifest, summaries)}
 	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)
 	c.dependencies.rows.levels, c.errors.rows.levels, c.messaging.rows.levels = levels, levels, levels
 	c.percentiles.rows.levels, c.instances.rows.levels = levels, levels
@@ -68,7 +65,6 @@ func (c *rcaRowCollectors) add(tx *TransactionEvent) {
 	c.protocols.add(tx)
 	c.instances.add(tx)
 	c.names.add(tx)
-	c.pauses.add(tx)
 }
 
 // compareWith has two runs' collectors count each series on windows as wide.
@@ -81,45 +77,6 @@ func (c *rcaRowCollectors) compareWith(baseline *rcaRowCollectors) {
 	c.protocols.peer, baseline.protocols.peer = baseline.protocols, c.protocols
 	c.instances.peer, baseline.instances.peer = baseline.instances, c.instances
 	c.devices.peer, baseline.devices.peer, baseline.devices.baseline = baseline.devices, c.devices, true
-}
-
-// pauseCollector counts, for each transaction over the whole run, how long it was
-// paused inside: its times leave think time out, and what it called before a pause
-// is counted that much before it.
-type pauseCollector map[string]*latencyHistogram
-
-func (c pauseCollector) add(tx *TransactionEvent) {
-	if tx.ActionName == "" || tx.Interrupted || eventPopulation(tx.Population, tx.BusinessTransaction, tx.DependencyType) != "transaction" {
-		return
-	}
-	h := c[tx.ActionName]
-	if h == nil {
-		if len(c) >= maxRCAActionNames {
-			return
-		}
-		h = &latencyHistogram{}
-		c[tx.ActionName] = h
-	}
-	h.add(max(timeAnatomyPos(tx.ElapsedMs)-timeAnatomyPos(tx.DurationMs), 0))
-}
-
-// set gives each transaction's series its pauses. An action has none.
-func (c pauseCollector) set(series []rca.Series) {
-	for i := range series {
-		s := &series[i]
-		if strings.HasPrefix(s.ID, rca.NodeAction+"/") {
-			s.PausesKnown = true
-			continue
-		}
-		name, found := strings.CutPrefix(s.ID, rca.NodeTransaction+"/")
-		at := strings.LastIndex(name, "/")
-		if !found || at < 0 {
-			continue
-		}
-		if h := c[name[:at]]; h != nil {
-			s.Pauses, s.PausesKnown = time.Duration(timeAnatomyMsToNs(min(h.quantile(.95), timeAnatomyMaxSpanMs))), true
-		}
-	}
 }
 
 type stepKey struct{ transaction, action string }

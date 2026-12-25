@@ -331,172 +331,15 @@ func overBefore(cause, symptom Anomaly) bool {
 	return !cause.End.Add(cause.OnsetUncertainty + symptom.OnsetUncertainty).After(symptom.Onset)
 }
 
-// callLag is how long after a call the result of the transaction that made it may be
-// counted.
-type callLag struct {
-	// longest is how long the transactions took, with their pauses: the p95 as the
-	// symptom began, or before if that was longer. known says anything measured it,
-	// and paused that the pauses are in it.
-	longest       time.Duration
-	known, paused bool
-}
-
-// callLagOf is the lag of a symptom's own calls. A result is counted when it
-// completes, after the rest of the transaction's steps and pauses.
-func callLagOf(symptom Anomaly, series map[string]Series, confirm int) callLag {
-	s := series[symptom.Series]
-	if s.CountedAtStart {
-		return callLag{known: true, paused: true}
-	}
-	timed := s
-	if i := strings.LastIndex(s.ID, "/"); i >= 0 {
-		timed = series[s.ID[:i]+"/p95_ms"]
-	}
-	if timed.Kind != SeriesLatency || timed.Unit != "ms" {
-		return callLag{}
-	}
-	var usual []float64
-	longest, began := 0.0, 0
-	for _, p := range timed.Points {
-		if !usable(p) {
-			continue
-		}
-		if p.At.Before(symptom.Onset) {
-			usual = append(usual, p.Value)
-		} else if began < confirm {
-			began, longest = began+1, math.Max(longest, p.Value)
-		}
-	}
-	if len(usual) == 0 && began == 0 {
-		return callLag{}
-	}
-	sort.Float64s(usual)
-	longest = math.Max(longest, medianSorted(usual))
-	return callLag{longest: time.Duration(longest*float64(time.Millisecond)) + timed.Pauses, known: true, paused: timed.PausesKnown}
-}
-
-// holds reports whether the symptom's requests may hold a change that was over
-// before it began: a transaction can complete that long after its call.
-func (l callLag) holds(cause, symptom Anomaly) bool {
-	return l.known && !cause.End.Add(l.longest+cause.OnsetUncertainty+symptom.OnsetUncertainty).Before(symptom.Onset)
-}
-
-// stepsApart reports whether most calls the symptom's transactions made of a
-// dependency as they show in its windows may be from after its change: then how
-// these calls changed over those windows does not say what it added. It does where
-// most of the symptom is from after any call that it changed could complete.
-func (l callLag) stepsApart(cause, symptom Anomaly) bool {
-	return l.known && cause.End.Sub(symptom.Onset) < l.longest && cause.End.Before(symptom.End) &&
-		2*symptom.End.Sub(l.reach(cause, symptom)) <= symptom.End.Sub(symptom.Onset)
-}
-
-// reach is until when the symptom's transactions may complete that a cause's change
-// is in.
-func (l callLag) reach(cause, symptom Anomaly) time.Time {
-	return cause.End.Add(l.longest + cause.OnsetUncertainty + symptom.OnsetUncertainty)
-}
-
-// outlived says why a cause's change is not shown to be most of the symptom's, or "":
-// the symptom went on for longer after it than its transactions take. later are the
-// changes of the cause's series in time order. What it became, or came back as before
-// then, is still it, unless it was far less. Noise can put the end of a change off by
-// some buckets: slack is how much of that is let pass, up to a quarter of the symptom.
-func (l callLag) outlived(cause, symptom Anomaly, later []Anomaly, slack time.Duration) string {
-	last, reach := cause, l.reach(cause, symptom)
-	for _, e := range later {
-		if e.Scope == cause.Scope && e.Direction == cause.Direction && e.End.After(last.End) && !e.Onset.After(reach) && math.Abs(e.Effect) >= DependencyMostShare*math.Abs(cause.Effect) {
-			last, reach = e, l.reach(e, symptom)
-		}
-	}
-	if symptom.End.Sub(reach) <= min(slack, symptom.End.Sub(symptom.Onset)/4) {
-		return ""
-	}
-	was := " was back to usual "
-	if !last.Recovered {
-		was = " was last seen to be changed "
-	}
-	reason := cause.Series + was + symptom.End.Sub(last.End).Round(time.Second).String() + " before the symptom was over"
-	switch {
-	case !l.known:
-		reason += ", and how long the symptom's transactions take is not known"
-	case !l.paused:
-		reason += fmt.Sprintf(", longer than those transactions took (p95 %s without pauses, whose length is not known)", l.longest.Round(time.Millisecond))
-	default:
-		reason += fmt.Sprintf(", longer than those transactions took (p95 %s)", l.longest.Round(time.Millisecond))
-	}
-	return reason + ", so most of the change is not shown to be in those requests"
-}
-
-// ended says why a change that the symptom's requests do not hold is no evidence,
-// and whether it is evidence against its cause.
-func (l callLag) ended(cause, symptom Anomaly) (reason string, against bool) {
-	switch {
-	case !cause.Recovered:
-		// What ended with its load level, or in a gap, was not seen to go back.
-		return cause.Series + ReasonNotSeenAtOnset, false
-	case !l.known:
-		return cause.Series + ReasonOverBefore + ", and how long the symptom's transactions take is not known, so nothing shows the change to be in them", false
-	}
-	reason = fmt.Sprintf("%s%s by %s, longer than those transactions took (p95 %s", cause.Series, ReasonOverBefore, symptom.Onset.Sub(cause.End).Round(time.Second), l.longest.Round(time.Millisecond))
-	if !l.paused {
-		return reason + " without pauses, whose length is not known), so nothing shows the change to be in them", false
-	}
-	return reason + "), so the change is not shown to be in them", true
-}
-
 // sharedOrder is onsetOrder for a cause measured on the symptom's own requests.
 // Their series put those on different windows and in different numbers, so which
 // seems to begin first is chance. A dependency that changed only once the symptom
-// was under way is still not where that began. One that was back by then may be, for
-// as long as a transaction takes after its call (callLag).
+// was under way is still not where that began.
 func sharedOrder(cause, symptom Anomaly) string {
 	if order := onsetOrder(cause, symptom); order != signatures.Precedes {
 		return order
 	}
 	return signatures.Unordered
-}
-
-// beside looks at the dependencies the symptom calls besides those of nodes, by
-// their series of one evidence kind. steady names one that was judged throughout
-// and had not changed when the symptom began, changed those that had risen by
-// enough to matter to it, and unseen those of which nothing judged says either.
-func (w symptomWalk) beside(symptom Anomaly, nodes []string, kind, evidence string, series []Series, changes map[string][]Anomaly, unjudged func(Series) bool) (steady string, changed, unseen []string) {
-	seen := map[string]bool{}
-	comparable := kind == signatures.KindLatency && evidence == signatures.KindDownstreamLatency || kind == signatures.KindErrors && evidence == signatures.KindDownstreamErrors
-	for _, s := range series {
-		if !ownRequests(s, evidence) || measures(s) != evidence || s.role() != RoleCause {
-			continue
-		}
-		of := seriesNodes(s)
-		if len(of) == 0 || !slices.Contains(w.dependencies, of[0]) || slices.Contains(nodes, of[0]) {
-			continue
-		}
-		moved, rose := false, false
-		for _, a := range changes[s.ID] {
-			if a.Scope != symptom.Scope || !a.End.After(symptom.Onset.Add(-FlatLookback)) || onsetOrder(a, symptom) == signatures.Follows {
-				continue
-			}
-			moved = true
-			rose = rose || observed(a, s) == DirectionIncrease && (!comparable || a.Effect >= DependencyMinShare*symptom.Effect)
-		}
-		name := strings.TrimPrefix(of[0], NodeDependency+":")
-		seen[of[0]] = seen[of[0]] || moved || !unjudged(s)
-		switch {
-		case rose:
-			changed = append(changed, name)
-		case !moved && steady == "" && !unjudged(s):
-			steady = name
-		}
-	}
-	for _, name := range w.unmeasured(seen) {
-		if !slices.Contains(nodes, DependencyNodeID(name)) {
-			unseen = append(unseen, name)
-		}
-	}
-	if w.placementUnknown() {
-		unseen = append(unseen, "dependencies whose calls were not placed in a transaction")
-	}
-	return steady, uniqueSorted(changed), unseen
 }
 
 // connected reports whether any of a series' nodes, through the graph's
@@ -1002,7 +845,6 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			ctx.Available[signatures.KindValidityAnomaly] = signatures.Availability{Any: true, Names: names}
 		}
 		episodes := newEarlierEpisodes(symptom, anomalies)
-		lag := callLagOf(symptom, byID, params.ConfirmBuckets)
 		causes := map[string]Anomaly{}
 		fits := map[string]dependencyFit{}
 		causeNodes := map[string][]string{}
@@ -1046,24 +888,15 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 			// That its requests are the symptom's is known only where a call of it is.
 			shared := connected && ownRequests(s, evidence) && !DeviceSeries(symptom.Series)
-			reason, against := drained(a, symptom, evidence), connected
-			over := shared && overBefore(a, symptom)
-			if over && !lag.holds(a, symptom) {
-				reason, against = lag.ended(a, symptom)
-			}
-			if reason != "" {
+			if reason := drained(a, symptom, evidence); reason != "" {
 				available := ctx.Available[evidence]
 				available.Slight = append(available.Slight, reason)
-				available.SlightConnected = available.SlightConnected || against
+				available.SlightConnected = available.SlightConnected || connected
 				ctx.Available[evidence] = available
 				continue
 			}
 			if connected && callEvidence(s.ID, evidence) && observed(a, s) == DirectionIncrease {
-				steps := changes[symptom.ID]
-				if shared && lag.stepsApart(a, symptom) {
-					steps = walk.leftFor(DependencyNodeID(causeDependency(a.Series, seriesNodes(s))), kind, steps)
-				}
-				fit := walk.fit(symptom, a, seriesNodes(s), kind, evidence, steps)
+				fit := walk.fit(symptom, a, seriesNodes(s), kind, evidence, changes[symptom.ID])
 				if fit.slight {
 					available := ctx.Available[evidence]
 					available.Slight = append(available.Slight, fit.reason)
@@ -1145,20 +978,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			order := onsetOrder(a, symptom)
 			if shared {
 				order = sharedOrder(a, symptom)
-				fit := fits[a.ID]
-				if over {
-					fit.note = fmt.Sprintf("%s was back to usual %s before the symptom began, which a transaction that called it before then can take to complete (p95 %s)", a.Series, symptom.Onset.Sub(a.End).Round(time.Second), lag.longest.Round(time.Millisecond))
+				if overBefore(a, symptom) {
+					fits[a.ID] = fits[a.ID].capped(ConfidenceLow, fmt.Sprintf("%s%s by %s, so nothing shows the change to be in them", a.Series, ReasonOverBefore, symptom.Onset.Sub(a.End).Round(time.Second)))
 				}
-				fit.steady, fit.changed, fit.unseen = walk.beside(symptom, seriesNodes(s), kind, evidence, series, bySeries, func(other Series) bool {
-					return !judged.Judged(symptom.Scope, other.ID) || movementOf(other).Unjudged
-				})
-				if !fit.measured {
-					// Its steps would have said how much of the whole symptom it was.
-					of := byID[symptom.Series]
-					slack := max(time.Duration(params.minBaseline(of))*of.Bucket, time.Duration(params.minBaseline(s))*s.Bucket)
-					fit.outlived = lag.outlived(a, symptom, bySeries[a.Series], slack)
-				}
-				fits[a.ID] = fit
 			}
 			ctx.Observations = append(ctx.Observations, signatures.Observation{
 				AnomalyID: a.ID, Series: a.Series, Kind: evidence, Direction: observed(a, s), PeakZ: a.PeakZ,
@@ -1485,12 +1307,8 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	var qualifying *signatures.Observation
 	ceiling := ConfidenceLow
 	var sized, noted, lagged []string
-	// located is the strongest observation measured on the symptom's own requests
-	// that is shown to be where its change is. It stands in for one that came first.
-	// spread says of the others why they are not. apart says some connected evidence
-	// was measured on other things.
-	var located *signatures.Observation
-	var spread []string
+	// apart says some connected evidence was measured on other things than the
+	// symptom's own requests.
 	apart := false
 	for _, o := range r.Supporting {
 		apart = apart || o.Connected && !o.SameRequests
@@ -1529,16 +1347,6 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 			weights.Of(o) == weights.Of(*qualifying) && o.Series < qualifying.Series) {
 			qualifying = &o
 		}
-		if !o.SameRequests || o.Order == signatures.Follows {
-			continue
-		}
-		if !fit.located(r.PhaseShare(o.Kind)) {
-			if reason := fit.spread(causeDependency(o.Series, causeNodes[o.AnomalyID]), r.PhaseShare(o.Kind)); reason != "" {
-				spread = append(spread, reason)
-			}
-		} else if located == nil || weights.Of(o) > weights.Of(*located) || weights.Of(o) == weights.Of(*located) && o.Series < located.Series {
-			located = &o
-		}
 	}
 	h.LocatesOnly = connected && !apart && locates(sig.Name)
 	for _, o := range r.Contradicting {
@@ -1558,7 +1366,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		// Evidence that only began after the symptom's onset is never
 		// better than weak, whatever connects it.
 		h.Confidence = ConfidenceLow
-	case (qualifying != nil || located != nil) && clean:
+	case qualifying != nil && clean:
 		h.Confidence = ConfidenceHigh
 	case connected:
 		h.Confidence = ConfidenceMedium
@@ -1587,11 +1395,6 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonDeviceUnplaced)
 		} else {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonNoGraphPath)
-		}
-		if located != nil {
-			h.ConfidenceReasons = append(h.ConfidenceReasons, "most of the change is in the symptom's own requests to "+causeDependency(located.Series, causeNodes[located.AnomalyID])+": those to "+fits[located.AnomalyID].steady+" had not changed when it began")
-		} else {
-			h.ConfidenceReasons = append(h.ConfidenceReasons, uniqueSorted(spread)...)
 		}
 		switch {
 		case connected && !apart && !allFollow:
@@ -1630,11 +1433,10 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 
 // Reasons a hypothesis gives for evidence measured on the symptom's own requests.
 const (
-	ReasonLocatesOnly = "the evidence is measured on the symptom's own requests: it says where the change is, not what came first, and the cause inside the dependency is not known from it"
-	// ReasonOverBefore and ReasonNotSeenAtOnset follow the name of a series.
-	ReasonOverBefore     = " is measured on the symptom's own requests and was back to usual before the symptom began"
-	ReasonNotSeenAtOnset = " is measured on the symptom's own requests and was not seen to be changed when the symptom began, so nothing shows the change to be in them"
-	ReasonSameRequests   = "the evidence is measured on the symptom's own requests, so which of the two came first is not known"
+	ReasonLocatesOnly = "the evidence is measured on the symptom's own requests: it can say where they changed, not what came first, and the cause inside the dependency is not known from it"
+	// ReasonOverBefore follows the name of a series.
+	ReasonOverBefore   = " is measured on the symptom's own requests and was last seen to be changed before the symptom began,"
+	ReasonSameRequests = "the evidence is measured on the symptom's own requests, so which of the two came first is not known"
 )
 
 // locates reports whether what a signature is of is a place: a dependency, or a

@@ -162,10 +162,10 @@ func rcaCausedBy(confidence string) string {
 
 // rcaLocatesOnlyText qualifies a cause that is a place, known from the symptom's
 // own requests.
-const rcaLocatesOnlyText = "That is where the change is; what caused it there is not known."
+const rcaLocatesOnlyText = "That is where the run's own requests changed; what caused it there is not known."
 
-// rcaIsPlace reports whether a hypothesis is known to be where the change is, and
-// no more. One of low confidence only coincided with it.
+// rcaIsPlace reports whether a hypothesis is a place where the symptom's own
+// requests changed, and no more. One of low confidence only coincided with it.
 func rcaIsPlace(h rca.Hypothesis) bool {
 	return h.LocatesOnly && (h.Confidence == rca.ConfidenceHigh || h.Confidence == rca.ConfidenceMedium)
 }

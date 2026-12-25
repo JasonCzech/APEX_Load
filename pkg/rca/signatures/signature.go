@@ -193,8 +193,9 @@ type Observation struct {
 	// were larger together; CoRecovered, that they ended together.
 	Lagged, Dose, CoRecovered bool
 	// SameRequests says the graph connects it to the symptom and it was measured on
-	// the requests that is made of, so neither its onset nor anything else the two share speaks for its coming
-	// first: it is unordered with the symptom, or follows it.
+	// the requests that is made of, so neither its onset nor anything else the two
+	// share speaks for its coming first: it is unordered with the symptom, or
+	// follows it.
 	SameRequests bool
 	// LoadCoincident means the onset fell at a load step.
 	LoadCoincident bool
@@ -412,9 +413,6 @@ type Result struct {
 	// strengthened the signature; PhaseContradicted that it weakened it.
 	PhaseSupported    bool
 	PhaseContradicted bool
-	// PhaseShares are how much of the extra time went to each phase the signature
-	// is of, when PhaseSupported.
-	PhaseShares map[string]float64
 	// PhaseExplained says the size of the change accounts for the phase's
 	// growth, as payload_growth judges it.
 	PhaseExplained bool

@@ -142,12 +142,7 @@ func (s Signature) judgePhases(w Weights, shift *PhaseShift, r *Result) {
 			return
 		}
 		r.Score += w.BonusPhase
-		r.PhaseSupported, r.PhaseShares = true, map[string]float64{}
-		for _, g := range shift.Grown {
-			if _, ok := s.explains(g.Phase, shift); ok {
-				r.PhaseShares[g.Phase] = g.Share
-			}
-		}
+		r.PhaseSupported = true
 		note := shift.describe(g)
 		if indicator.NeedsHandshakes {
 			note += "; " + shift.HandshakeDetail
@@ -155,25 +150,6 @@ func (s Signature) judgePhases(w Weights, shift *PhaseShift, r *Result) {
 		r.Notes = append(r.Notes, note)
 		return
 	}
-}
-
-// PhaseShare is how much of the extra time went to the phase that evidence of a
-// kind is a measure of, among those the signature is of: a slower lookup does not
-// answer for the time of handshakes. It is 0 for a kind that is of no one phase.
-func (r Result) PhaseShare(kind string) float64 {
-	switch kind {
-	case KindDNS:
-		return r.PhaseShares[PhaseDNS]
-	case KindConnect:
-		return r.PhaseShares[PhaseConnect]
-	case KindTLS:
-		return r.PhaseShares[PhaseTLS]
-	case KindDownstreamLatency:
-		return r.PhaseShares[PhaseServer]
-	case KindPayloadSize:
-		return r.PhaseShares[PhaseDownload]
-	}
-	return 0
 }
 
 // explains returns the signature's indicator for a phase, honouring its

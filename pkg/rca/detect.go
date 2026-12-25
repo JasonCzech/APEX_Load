@@ -135,13 +135,6 @@ type Series struct {
 	// ClockUnmeasured says its clock was never compared with the controller's,
 	// and nothing bounds how far off it is.
 	ClockUnmeasured bool
-	// CountedAtStart says each result is counted when it started. All others are
-	// when they completed, which for a transaction can be long after a call it made.
-	CountedAtStart bool
-	// Pauses is how long a transaction was paused inside, for think time, which its
-	// times leave out: longer in one of twenty. PausesKnown says it was read.
-	Pauses      time.Duration
-	PausesKnown bool
 	// Window is what each value is a rate or an average over, where that is
 	// known and may be longer than Bucket.
 	Window time.Duration
@@ -1077,14 +1070,6 @@ type reference struct {
 	// apart is how far from the median a value may lie and say nothing: a
 	// device's place among its kind (Series.Between).
 	apart float64
-	// stepped says the values go up and down by single completions, so the
-	// location is their mean and a change of it is judged on several buckets
-	// together (completionSteps). unstepped is the scale without the steps, and
-	// empties how many buckets in a row may have nothing in them: one more than
-	// that is no step of the rate (detector.score).
-	stepped   bool
-	unstepped float64
-	empties   int
 }
 
 func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
@@ -1116,17 +1101,11 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 	if scale <= 0 {
 		scale = p.UnitFloor
 	}
-	out := reference{median: median, scale: scale, unstepped: scale, noise: s.Noise, spread: spread, buckets: len(points)}
-	if mean, deviation, ok := completionSteps(s, sorted, median, spread); ok {
-		least := math.Max(relative*mean, unitFloor(s, p))
-		out.median, out.spread, out.stepped, out.unstepped, out.empties = mean, deviation, true, least, emptyRun(points, p.ConfirmBuckets)
-		out.scale = math.Max(least, math.Max(deviation, completionScaleFloor/s.Bucket.Seconds()))
-	}
+	out := reference{median: median, scale: scale, noise: s.Noise, spread: spread, buckets: len(points)}
 	if s.Kind == SeriesLatency && !s.sampled() {
 		if n := len(sorted); n > 0 {
 			upper := sorted[int(p.UpperSpread*float64(n-1))] - median
 			out.scale, out.spread = math.Max(out.scale, upper), math.Max(out.spread, upper)
-			out.unstepped = out.scale
 		}
 		counts := sorted[:0]
 		for _, p := range points {
@@ -1307,88 +1286,6 @@ func unitFloor(s Series, p DetectParams) float64 {
 	return 0
 }
 
-// completionSteps is the mean and standard deviation of a rate's usual buckets
-// (sorted) when they go up and down by single completions, as those of a steady
-// rate that is no whole number per bucket do for good. The median and the deviation
-// from it are then those of whole completions: they jump by one, or say that nothing
-// varies. A rate that was always the same has no steps: one completion less is a
-// change of it. An incident among the buckets is left out. Where half of the buckets
-// or more have nothing in them, completions may come several at once, as those of
-// VUsers in lockstep do: the steps are then as large as such a group usually is. A
-// few buckets say little of how these vary, and it is taken to be by as much as
-// groups at random do, as if one more had come.
-func completionSteps(s Series, sorted []float64, usual, spread float64) (mean, deviation float64, ok bool) {
-	if s.Kind != SeriesThroughput || s.Unit != "1/s" || s.Bucket <= 0 || s.sampled() || usual < 0 || len(sorted) == 0 {
-		return 0, 0, false
-	}
-	one := 1 / s.Bucket.Seconds()
-	step, empty := one, sorted[(len(sorted)-1)/2] == 0
-	if empty {
-		held := sorted[sort.Search(len(sorted), func(i int) bool { return sorted[i] > 0 }):]
-		usual, spread, step = 0, 0, math.Max(one, medianSorted(held))
-	}
-	if spread > completionMaxSpread*one {
-		return 0, 0, false
-	}
-	stepped, n, sum, squares := 0, 0.0, 0.0, 0.0
-	for _, v := range sorted {
-		away := v - usual
-		if math.Abs(away) > baselineAdmitZ*math.Max(step, spread) {
-			continue
-		}
-		n, sum, squares = n+1, sum+away, squares+away*away
-		if math.Abs(away) > one/4 && (empty || math.Abs(away) < one*3/2) {
-			stepped++
-		}
-	}
-	if stepped == 0 || float64(stepped) < completionStepShare*float64(len(sorted)) {
-		return 0, 0, false
-	}
-	mean, deviation = usual+sum/n, math.Sqrt(math.Max(0, squares/n-sum/n*sum/n))
-	if empty {
-		deviation = math.Max(deviation, math.Sqrt((mean+step/n)*step))
-	}
-	return mean, deviation, true
-}
-
-// emptyRun is how many buckets in a row may have nothing in them: the most that
-// did, or as many as chance strings together where they fall anywhere. Where most
-// are empty such runs are common, and a longer one is asked for. One run that is
-// longer than that by the other buckets, and long enough to confirm a change, was an
-// outage, not what is usual. Two such are how the rate goes, and so is one that is
-// much of the baseline.
-func emptyRun(points []SeriesPoint, confirm int) int {
-	most, second, run, empty := 0, 0, 0, 0
-	for i, p := range points {
-		if p.Value == 0 {
-			run, empty = run+1, empty+1
-		}
-		if p.Value != 0 || i == len(points)-1 {
-			most, second, run = max(most, run), max(second, min(most, run)), 0
-		}
-	}
-	if empty == 0 || empty == len(points) {
-		return most
-	}
-	if most >= confirm && float64(most) <= incidentMaxShare*float64(len(points)) {
-		// As if one more had been empty: none in the rest is not never.
-		if usual := chanceEmptyRun(empty-most+1, len(points)-most+1); most > usual && second <= usual {
-			return usual
-		}
-	}
-	return max(most, chanceEmptyRun(empty, len(points)))
-}
-
-// chanceEmptyRun is the longest run of empty buckets that chance makes of so many
-// of n.
-func chanceEmptyRun(empty, n int) int {
-	share, chance := float64(empty)/float64(n), emptyRunChance
-	if share > 0.5 {
-		chance = mostlyEmptyRunChance
-	}
-	return int(math.Ceil(math.Log(chance)/math.Log(share))) - 1
-}
-
 // segments splits a series' time-ordered points into the level spans that
 // contain them, without copying. Points outside every span (ramps, pauses)
 // are never judged; a span's points still include gaps, which usable skips.
@@ -1532,7 +1429,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 					continue
 				}
 				d.ref = ref
-				z := d.score(ref, point)
+				z := o.score(ref, point)
 				onset := d.observe(point, z)
 				if !onset.IsZero() {
 					// Buckets from the onset on were never baseline.
@@ -1572,20 +1469,6 @@ const (
 	baselineAdmitZ = 3
 	onsetSupport   = 4
 	arrivalShare   = 0.5
-	// completionStepShare is the share of a baseline's buckets that differ by one
-	// completion where its rate goes up and down by them (completionSteps), and
-	// completionMaxSpread the robust spread, in completions, over which the steps
-	// no longer matter. completionScaleFloor is the least scale of such a rate, in
-	// completions a bucket: the buckets of a steady rate hardly vary where few of
-	// them differ, and one that comes late would then be a change.
-	completionStepShare  = 0.05
-	completionMaxSpread  = 1.5
-	completionScaleFloor = 0.4
-	// emptyRunChance is that of a run of empty buckets long enough to say that a
-	// rate stopped, were they independent, and mostlyEmptyRunChance that where most
-	// buckets are empty anyway.
-	emptyRunChance       = 0.01
-	mostlyEmptyRunChance = 0.001
 )
 
 // maxDeviceBursts bounds the bursts one device series keeps (plus its first
@@ -1715,7 +1598,7 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 		}
 		for _, point := range spans[index] {
 			if usableForSeries(s, point) {
-				d.observe(point, d.score(d.ref, point))
+				d.observe(point, o.score(d.ref, point))
 			}
 		}
 		d.done()
@@ -1752,8 +1635,6 @@ type detector struct {
 	// steps and excursions are what the current stretch of points held.
 	steps      []indexSpan
 	excursions []excursion
-	// empty counts the latest buckets with nothing in them.
-	empty int
 	// usual is what went before at this load, nil where that is another run's.
 	usual *usualExcursions
 	// newest is the baseline run's own usual value, where ref is that of
@@ -1773,10 +1654,6 @@ type direction struct {
 	// alarmRun counts consecutive buckets beyond K from the one that brought
 	// the sum to H, or alone added SpikeH.
 	alarmRun int
-	// high is the bucket since which the sum has been at H, -1 for none, and
-	// highSum the sum there.
-	high    int
-	highSum float64
 	// The first bucket of an excursion that may yet be a spike, -1 for none,
 	// and the sum and run before it.
 	spike    int
@@ -1795,8 +1672,8 @@ type direction struct {
 
 func (o *detectOutput) newDetector(s Series, scope, level string, baseline BaselineRef, capacity int) *detector {
 	d := &detector{o: o, series: s, scope: scope, level: level, baseline: baseline, beforeBucket: s.Bucket, points: make([]SeriesPoint, 0, capacity), zs: make([]float64, 0, capacity)}
-	d.dirs[0] = direction{sign: 1, lastZero: -1, spike: -1, high: -1}
-	d.dirs[1] = direction{sign: -1, lastZero: -1, spike: -1, high: -1}
+	d.dirs[0] = direction{sign: 1, lastZero: -1, spike: -1}
+	d.dirs[1] = direction{sign: -1, lastZero: -1, spike: -1}
 	return d
 }
 
@@ -1814,38 +1691,6 @@ func (d *detector) quiet() bool {
 	return true
 }
 
-// score is a bucket's robust z against a reference. With more buckets in a row
-// empty than its baseline ever had, a rate has stopped, however few completions a
-// bucket has: that is no step from one to the next.
-func (d *detector) score(ref reference, point SeriesPoint) float64 {
-	if d.empty++; point.Value != 0 {
-		d.empty = 0
-	}
-	if d.empty <= ref.empties {
-		return d.o.score(ref, point)
-	}
-	ref.scale = ref.unstepped
-	z := d.o.score(ref, point)
-	if d.empty == ref.empties+1 {
-		// It had stopped since the first of them, which is where the onset is.
-		for i := len(d.zs) - 1; i >= 0 && i > len(d.zs)-d.empty; i-- {
-			d.zs[i] = z
-		}
-		// Too few of them had looked unusual to keep the sum above zero, so the
-		// onset may lie before it last was, but in no earlier anomaly.
-		began := max(len(d.zs)-d.empty, -1)
-		for _, step := range d.steps {
-			began = max(began, step.to-1)
-		}
-		for k := range d.dirs {
-			if dir := &d.dirs[k]; dir.sign < 0 && !dir.active && dir.spike < 0 {
-				dir.lastZero = min(dir.lastZero, began)
-			}
-		}
-	}
-	return z
-}
-
 // observe tests one bucket and returns the onset time when it confirms one.
 func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 	p := d.o.params
@@ -1855,7 +1700,7 @@ func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 		d.finish()
 		d.points, d.zs, d.steps, d.excursions = d.points[:0], d.zs[:0], d.steps[:0], d.excursions[:0]
 		for i := range d.dirs {
-			d.dirs[i] = direction{sign: d.dirs[i].sign, lastZero: -1, spike: -1, high: -1}
+			d.dirs[i] = direction{sign: d.dirs[i].sign, lastZero: -1, spike: -1}
 		}
 	}
 	d.last = point.At
@@ -1900,8 +1745,8 @@ func (d *detector) step(dir *direction, i int, weight float64) bool {
 			dir.inBand = 0
 		}
 		if dir.inBand >= p.RecoveryBuckets {
-			d.close(dir, i-p.RecoveryBuckets+1, i, true)
-			dir.sum, dir.lastZero, dir.alarmRun, dir.high = 0, i, 0, -1
+			d.close(dir, i-p.RecoveryBuckets+1, true)
+			dir.sum, dir.lastZero, dir.alarmRun = 0, i, 0
 		}
 		return false
 	}
@@ -1919,7 +1764,7 @@ func (d *detector) step(dir *direction, i int, weight float64) bool {
 			dir.run = dir.spikeRun
 			dir.run.add(weight * x)
 			dir.lastZero = max(dir.lastZero, i-1)
-			dir.spike, dir.alarmRun, dir.high = -1, 0, -1
+			dir.spike, dir.alarmRun = -1, 0
 			if dir.sum == 0 {
 				dir.lastZero = i
 			}
@@ -1938,17 +1783,7 @@ func (d *detector) step(dir *direction, i int, weight float64) bool {
 	} else {
 		dir.alarmRun = 0
 	}
-	switch {
-	case dir.sum < p.H:
-		dir.high = -1
-	case dir.high < 0:
-		dir.high, dir.highSum = i, dir.sum
-	}
-	// Steps of single completions leave some buckets of a changed rate within K for
-	// good. There those after the alarm confirm it together: they are beyond K on
-	// average where the sum still grew.
-	together := d.ref.stepped && dir.high >= 0 && i-dir.high >= p.ConfirmBuckets && dir.sum > dir.highSum
-	opened := (dir.alarmRun >= p.ConfirmBuckets || together) && dir.sum >= p.H
+	opened := dir.alarmRun >= p.ConfirmBuckets && dir.sum >= p.H
 	switch {
 	case opened:
 		d.open(dir, i)
@@ -1988,7 +1823,7 @@ func (d *detector) open(dir *direction, i int) {
 		}
 	}
 	s := d.series
-	dir.active, dir.onset, dir.ref, dir.inBand, dir.alarmRun, dir.high = true, onset, d.ref, 0, 0, -1
+	dir.active, dir.onset, dir.ref, dir.inBand, dir.alarmRun = true, onset, d.ref, 0, 0
 	dir.spike = -1
 	dir.uncertainty = spread + s.Bucket + s.clock()
 	if _, _, ok := explainedSeries(s.ID); ok && d.before != nil {
@@ -2011,106 +1846,8 @@ func absDuration(d time.Duration) time.Duration {
 }
 
 // close ends an active anomaly at bucket end (exclusive); recovered says
-// whether in-band buckets ended it rather than the span. When the series was back
-// long before, it ends there instead, and the buckets from there to last are
-// watched again, so the side may be active once more.
-func (d *detector) close(dir *direction, end, last int, recovered bool) {
-	back := d.returned(dir, end, last)
-	if back > 0 {
-		end, recovered = back, true
-	}
-	if back > 0 && end-dir.onset < d.o.params.ConfirmBuckets {
-		// As short as this it is no change.
-		dir.spike = dir.onset
-		d.spikeAt(dir, end)
-	} else {
-		d.settle(dir, end, recovered)
-	}
-	dir.against, dir.active = nil, false
-	if back > 0 {
-		dir.sum, dir.run, dir.lastZero, dir.alarmRun, dir.spike, dir.high = 0, scoreRun{}, back-1, 0, -1, -1
-		for i := back; i <= last; i++ {
-			d.step(dir, i, countWeight(d.ref, d.points[i]))
-		}
-	}
-}
-
-// returned is the bucket from which a series was back at its reference before
-// its anomaly ended, 0 for none. An anomaly ends once RecoveryBuckets in a row are
-// back, which one that keeps going up and down about its usual level may never
-// have. It is back on average where as many buckets as a baseline takes are
-// within K of the baseline's own average, by a standard error more, and what
-// follows bears it out (stayedBack).
-func (d *detector) returned(dir *direction, end, last int) int {
-	p := d.o.params
-	n := p.minBaseline(d.series)
-	if last+1-n <= dir.onset {
-		return 0
-	}
-	usual := d.usualScore(dir)
-	most, sum, squares := usual+p.K, 0.0, 0.0
-	// away is the sum of the scores from the onset to the window.
-	away, next := dir.sign*d.zs[dir.onset], 0
-	for i := dir.onset + 1; i <= last; i++ {
-		x := dir.sign * d.zs[i]
-		sum, squares = sum+x, squares+x*x
-		from := i - n + 1
-		if from <= dir.onset {
-			continue
-		}
-		if from >= end {
-			return 0
-		}
-		mean := sum / float64(n)
-		if from >= next && mean+math.Sqrt(math.Max(0, squares/float64(n)-mean*mean)/float64(n)) <= most {
-			back, until := d.stayedBack(dir, from, last, usual, away/float64(from-dir.onset))
-			if back {
-				return from
-			}
-			// Nor is it back from any bucket up to there.
-			next = until + 1
-		}
-		x = dir.sign * d.zs[from]
-		sum, squares, away = sum-x, squares-x*x, away+x
-	}
-	return 0
-}
-
-// stayedBack reports whether the buckets from from on say that a series is at its
-// usual score rather than still at the level of its anomaly, and else the bucket
-// that spoke for the latter. A few of a mild change look usual by chance, or by
-// turns, so the less it was the more of them it takes: the likelihood of the one
-// against that of the other must reach what an onset takes (H).
-func (d *detector) stayedBack(dir *direction, from, last int, usual, level float64) (bool, int) {
-	apart, sum := level-usual, 0.0
-	for i := from; i <= last; i++ {
-		sum += apart * (usual + apart/2 - dir.sign*d.zs[i])
-		if sum >= d.o.params.H {
-			return true, i
-		}
-		if sum <= 0 {
-			return false, i
-		}
-	}
-	return false, last
-}
-
-// usualScore is how far to an anomaly's side its baseline's own buckets lie on
-// average, which is not nothing where they go up and down by steps, or further to
-// one side. Between several runs' baselines it is taken as nothing.
-func (d *detector) usualScore(dir *direction) float64 {
-	if d.before == nil || d.newest != nil {
-		return 0
-	}
-	points, sum := d.before(d.points[dir.onset].At), 0.0
-	for _, point := range points {
-		sum += math.Max(-baselineAdmitZ, math.Min(dir.sign*d.o.score(dir.ref, point), baselineAdmitZ))
-	}
-	return math.Max(0, sum/math.Max(1, float64(len(points))))
-}
-
-// settle records an anomaly that ended at bucket end (exclusive).
-func (d *detector) settle(dir *direction, end int, recovered bool) {
+// whether in-band buckets ended it rather than the span.
+func (d *detector) close(dir *direction, end int, recovered bool) {
 	s := d.series
 	onsetAt := d.points[dir.onset].At
 	var endAt time.Time
@@ -2121,6 +1858,15 @@ func (d *detector) settle(dir *direction, end int, recovered bool) {
 		end = len(d.points)
 	}
 	at, spread := d.arrival(dir, end)
+	if !recovered {
+		// Never before a change found up to the end of the span.
+		if back := d.returned(dir); back > max(at, dir.onset) {
+			end, endAt, recovered = back, d.points[back].At, true
+			if at == 0 {
+				at, spread = d.arrival(dir, end)
+			}
+		}
+	}
 	if at == 0 {
 		d.record(dir, dir.onset, end, onsetAt, endAt, recovered, dir.uncertainty, dir.peak)
 	} else {
@@ -2136,6 +1882,61 @@ func (d *detector) settle(dir *direction, end int, recovered bool) {
 		d.o.anomalies[len(d.o.anomalies)-1].Superseded = true
 		d.record(dir, at, end, changed, endAt, recovered, spread+s.Bucket+s.clock(), peakOf(at, end))
 	}
+	dir.against, dir.active = nil, false
+}
+
+// returned is the bucket from which completions were back as they were before a
+// dip that was still open when its span ended, 0 for none. Ones that go up and down
+// by steps may never have RecoveryBuckets in a row in band. They were back when the
+// rest of the span, no shorter than a baseline takes nor than the time they were
+// down, has a mean within a standard error of the baseline's. They were down in each
+// bucket that is lower than all of the baseline's, and in as many in a row beyond K
+// as confirm an onset. Only the end of what was found anyway is moved.
+func (d *detector) returned(dir *direction) int {
+	p := d.o.params
+	if d.series.Kind != SeriesThroughput || dir.sign > 0 || d.before == nil || d.newest != nil {
+		return 0
+	}
+	before := pointValues(d.before(d.points[dir.onset].At))
+	if len(before) == 0 {
+		return 0
+	}
+	lowest := slices.Min(before)
+	back, down, run := 0, 0, 0
+	for i := dir.onset; i < len(d.points); i++ {
+		if dir.sign*d.zs[i] > p.K {
+			run++
+		} else {
+			run = 0
+		}
+		switch {
+		case run == p.ConfirmBuckets:
+			back, down = i+1, down+run
+		case run > p.ConfirmBuckets || d.points[i].Value < lowest:
+			back, down = i+1, down+1
+		}
+	}
+	after := pointValues(d.points[back:])
+	if back == 0 || len(after) < max(p.minBaseline(d.series), down) {
+		return 0
+	}
+	usual, usualError := meanAndError(before)
+	now, nowError := meanAndError(after)
+	if usual-now > math.Hypot(usualError, nowError) {
+		return 0
+	}
+	return back
+}
+
+// meanAndError is the mean of some values and its standard error.
+func meanAndError(values []float64) (mean, standardError float64) {
+	for _, v := range values {
+		mean += v / float64(len(values))
+	}
+	for _, v := range values {
+		standardError += (v - mean) * (v - mean)
+	}
+	return mean, math.Sqrt(standardError) / float64(len(values))
 }
 
 // arrival is the bucket at which a change began in earnest within an anomaly
@@ -2200,12 +2001,7 @@ func (d *detector) record(dir *direction, from, end int, onsetAt, endAt time.Tim
 	values := pointValues(d.points[from:end])
 	sort.Float64s(values)
 	level := medianSorted(values)
-	if dir.ref.stepped {
-		level = 0
-		for _, v := range values {
-			level += v / float64(len(values))
-		}
-	} else if s.sampled() {
+	if s.sampled() {
 		level, _ = weightedMean(d.points[from:end])
 	}
 	d.steps = append(d.steps, indexSpan{from, end})
@@ -2262,8 +2058,8 @@ func (d *detector) done() {
 func (d *detector) finish() {
 	for k := range d.dirs {
 		dir := &d.dirs[k]
-		for dir.active {
-			d.close(dir, len(d.points), len(d.points)-1, false)
+		if dir.active {
+			d.close(dir, len(d.points), false)
 		}
 		if dir.spike >= 0 {
 			// No later bucket arrived; as far as the span shows, it was short.

@@ -814,65 +814,19 @@ evidence.
   complete it. The onset is the maximum-likelihood change point since the CUSUM
   last left zero. Its uncertainty spans every change point within two
   log-likelihood units, plus one bucket and the series' clock uncertainty
-  (WP2.2). Three in-band buckets end an anomaly as `recovered`. A series that
-  goes up and down about its usual level may never have three in a row, so an
-  anomaly also ends, as `recovered`, from the bucket where as many buckets as a
-  baseline takes are back: their average, and a standard error more, is within k
-  of the baseline's own average, and the buckets from there on are likelier by h
-  to be usual than to be at the anomaly's level. A change of about the noise, or of
-  every other bucket, looks usual for ten buckets now and then, so it takes more of
-  them to end. If that leaves fewer than three buckets it was a
-  spike. What follows is watched afresh. A rate of completions that goes up and
-  down by one completion in at least a twentieth of its baseline's buckets is
-  judged by their mean and standard deviation instead, with a scale of at least
-  0.4 completions a bucket, as 7, 7, 6 a second for good is a steady rate
-  (`detect.v8`). Some buckets of such a rate look as usual after it changed, so
-  three beyond k in a row are not required: the buckets after the one that brought
-  the CUSUM to h, at least three, must be beyond k on average. An evenly paced rate
-  that falls from 2.5 to 1.8 a second is found, and so is one from 0.9 to 0.6. A
-  change of less than a fifth of a completion a bucket is not, nor on any bucket
-  one of less than 0.05 a second (half of `throughput_floor_per_s`): from 0.9 a
-  second a fall of a quarter can go unseen. The more the arrivals vary by
-  themselves, the larger or longer a change must be. With arrivals at random on
-  one-second buckets, of 200 synthetic runs each, a drop was found in this many
-  (`TestDropsOfRandomArrivals`):
-
-  | Drop, a second | for 20 s | for 60 s | for 200 s |
-  |---|---|---|---|
-  | 5 to 0 | 200 | | |
-  | 5 to 1 | 174 | | |
-  | 5 to 2.5 | 54 | | |
-  | 5 to 3 | 27 | 93 | 169 |
-  | 4 to 2.4 | 14 | 91 | 122 |
-  | 8 to 6 | 5 | | 123 |
-  | 2.5 to 1.5 | | | 49 |
-
-  So a halving of 5 a second for 20 s goes unseen about three times in four, which
-  `detect.v7` found more often than not. It also reported changes of steady rates of
-  4 to 8 a second about twice as often or more: a smaller scale finds more of the drops
-  and brings those back. A rate that
-  was always the same keeps the scale above. So does a bucket with nothing in it
-  when more in a row are empty than ever were in the baseline, or than chance would
-  string together (1%): at one completion a second an outage of three seconds is
-  found, and where single seconds were empty all along, one of five. Where half of the
-  buckets or more are empty, the rate is judged by its mean too, and its
-  buckets are taken to vary at least as arrivals at random do. Completions may then
-  come several at once, as those of VUsers paced in lockstep do: they are taken to
-  arrive in groups as large as the median bucket that has any. Where more than half
-  are empty, chance is 0.1%: a completion, or a group, every third second that stops
-  is found after about 20 seconds, and one every tenth after about 65. The anomaly
-  begins at the first of the empty buckets. A shorter stop is not found, nor may be any
-  of a rate with something in fewer than about one bucket in ten. Where completions come
-  in groups, only a stop is found: groups that lose most of their completions for good,
-  as 20 every 5 s that become 2, or that come a third as often, are not, nor is a stop of
-  20 s among groups every 5 s (`TestAGroupedRateThatOnlyFallsIsNotFound`). An outage in
-  the baseline does not make later ones usual: one run of empty buckets of a quarter of
-  it or less, of three or more and longer than chance makes of the others, is left out.
-  Two such are taken for how the rate goes. With arrivals at
-  random, 200 s of nothing was found in 200 of 200 runs at 0.5 a second, 186 at 0.3,
-  155 at 0.2 and 82 at 0.1. A steady rate of 0.3 to 1 a second at random still shows
-  a change that is none in a fifth to two fifths of 400 s runs, mostly a rise from
-  the few buckets its baseline began with. A change that arrives while noise still holds an
+  (WP2.2). Three in-band buckets end an anomaly as `recovered`. Completions
+  that go up and down by one, as 7, 7, 6 a second, may never have three in a row in
+  band, so a short dip of theirs could stay open to the end of its level. One that is
+  still open there ends, as `recovered`, where they came back (`detect.v8`), if the
+  rest of the level is no shorter than a baseline takes, nor than the time they were
+  down, and its mean is no more than one standard error below the baseline's. Down
+  is a bucket lower than all of the baseline's, or one of three or more in a row
+  beyond k. This moves only the end of a change that was found, and it is not done
+  against several earlier runs. A second dip in the same level keeps the first open
+  up to it, a loss smaller than that error can be taken for a return, and an anomaly
+  that a pause or a gap ends sooner is judged up to there. A rate of a few completions
+  a bucket is otherwise judged as any other series: a small lasting loss of one can go
+  unseen, or be dated too early. A change that arrives while noise still holds an
   anomaly open gets its own: the anomaly is cut where two levels fit it best,
   when the first stays within three deviations of the baseline, the second is at
   least 5 (`spike_h`) further out, and at least half of that rise came at once,
@@ -1672,43 +1626,24 @@ device's launch and screen times.
   windows and in numbers of their own, so which seems to begin first is chance.
   Their order is unknown (`same_requests` in the chain), and neither a lag, a
   dose nor ending together counts for it. A dependency that changed only once the
-  symptom was under way still counts as later. A transaction is
-  counted when it completes, which can be long after the call that slowed or failed
-  it. A dependency that was back to usual before the symptom began, by more than both
-  onsets' uncertainty, is therefore still evidence for as long as a transaction takes:
-  its p95 before the symptom, or in its first three buckets if that is longer, and the
-  p95 of its pauses, which its times leave out and the run's rows tell. The reasons
-  say how long before it was back. Where its change ended less than that after the
-  symptom began, the transaction's steps in the symptom's windows may be of later
-  calls. They then say only what its other steps leave for the dependency, unless most of
-  the symptom is from after any call that changed could complete. One that was back longer before is
-  no evidence, and the verdict's reasons say so; it counts against the cause only when
-  the pauses are known. Distributions rebuilt from rows count a transaction where it
-  began, and allow for none of this. Such evidence says where the
-  change is. Connected and large enough, it is `medium`. It is `high` only when
-  most of the change is shown to be there. Unless its steps measured that, the symptom
-  must not have gone on after the dependency was back for longer than a transaction takes
-  (and both onsets' uncertainty, and, as noise puts ends off, a quarter of the symptom or
-  as many buckets as a baseline takes, whichever is less). The symptom's own calls to the
-  dependency must hold at least half of it (as its steps measured, else at one call
-  each where nobody else makes them, if that is not over one and a half times the
-  symptom's change, as then not every transaction made one and the share is not
-  known; only where neither is known, by the phase of
-  its time anatomy that the evidence measures). Unless its steps measured it, every
-  other dependency it calls must have been judged, as how often it called this one is
-  not known, and phases are of all its calls. In every case another dependency the
-  symptom calls must have been judged and not have changed when it began, and none
-  that it calls may have risen by then by enough to matter (a
-  twentieth of the symptom's change, where the two compare). Otherwise the
-  reasons name every dependency that had changed, or say how much of the change
-  is accounted for. A transaction with one dependency therefore gives `medium`.
+  symptom was under way still counts as later. Such evidence is never `high`: it
+  gives at most `medium`, whatever its share of the change, and however flat the
+  other dependencies were. It is `low` when it is little of the symptom's change
+  (as the symptom's steps measured, or by the size of the two), and when the
+  dependency was last seen to be changed before the symptom began, by more than both
+  onsets' uncertainty. The reasons then say how long before. A transaction is counted
+  when it completes, so a long one can show a slow call only after the dependency was
+  back: that too is `low`, and the transaction's steps, which are read over the
+  symptom's windows, can rule it out. One that changed longer before the symptom than
+  the lead margin (5 minutes) is no evidence.
   `locates_only` marks a hypothesis of a slow or failing dependency, a network
   phase or larger responses whose connected evidence is nothing else. Its reasons
-  and the narrative say that the cause there is not known, unless its confidence
-  is `low`. A dependency that nothing connects to the symptom, as when no calls
-  were recorded, is measured apart and keeps its order. What a provider measured
-  of the dependency, or a broker of its queue, is measured apart: it keeps its
-  order, its lag and the `high` they can give.
+  and the narrative say that the requests changed there and that the cause there is
+  not known, unless its confidence is `low`: then it is not called a place. How much
+  of the change is there is said only where it was measured. A dependency that nothing
+  connects to the symptom, as when no calls were recorded, is measured apart, keeps its
+  order and is `low`. What a provider measured of the dependency, or a broker of its
+  queue, is measured apart: it keeps its order, its lag and the `high` they can give.
 - **Order beyond the onsets** (`pkg/rca/temporal.go`). A cause polled every
   60 s must begin more than 70 s before a symptom on 10 s buckets for their
   onsets to tell. Where they do not, the two series are compared over all the
@@ -2107,8 +2042,8 @@ device's launch and screen times.
   empty path means nothing connects it, and the reasons say why: no graph
   path, no recorded call, or calls the archive cannot place.
   Confidence is `high` when one supporting series is both connected and
-  preceding, or is of the symptom's own requests and shown to be where its change
-  is (**The symptom's own requests**), and nothing contradicts; `medium` when connected; `low` otherwise, with the reasons. Validity caps
+  preceding, and nothing contradicts, which evidence of the symptom's own requests
+  never is (**The symptom's own requests**); `medium` when connected; `low` otherwise, with the reasons. Validity caps
   it where the symptom, with its onset's uncertainty, overlaps a stretch that
   was invalid (`low`) or suspect (`medium`), read from every such stretch and
   not only the 200 windows published: a generator busy in minute 2 says nothing

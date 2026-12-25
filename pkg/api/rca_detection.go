@@ -266,7 +266,6 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		var thin []rca.Limitation
 		percentiles, thin = rows.percentiles.percentileSeries(judged, [][]rca.Series{actionDetail, jointSeries}, input.Levels, budget.MaxSeriesPoints)
 		phases = rows.instances.phaseSeries(judged)
-		rows.pauses.set(judged)
 		limitations = slices.Concat(limitations, thin, rows.instances.limitations())
 	}
 	input.Limitations = append(input.Limitations, limitations...)
@@ -636,7 +635,6 @@ func (t *transactionSeries) widenStartClock() {
 		for _, s := range []*rca.Series{&templates.latency, &templates.errorRate, &templates.throughput, &templates.ttft, &templates.tpot, &templates.outputTokensPerSec, &templates.throttleRate} {
 			if kept := t.reader.series[s.ID]; kept != nil {
 				kept.ClockUncertainty += usual
-				kept.CountedAtStart = true
 			}
 		}
 	}
