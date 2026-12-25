@@ -55,11 +55,12 @@ func TestRCAEverySignatureHasItsOwnTitle(t *testing.T) {
 	}
 }
 
-// TestRCALimitationCodesReadAsWords: a code whose words are an abbreviation has
-// a title of its own.
+// TestRCALimitationCodesReadAsWords: a code whose words are an abbreviation, or
+// say what the engine did rather than what is missing, has a title of its own.
 func TestRCALimitationCodesReadAsWords(t *testing.T) {
 	declared := regexp.MustCompile(`(?m)^\s*(?:const )?[lL]imitation\w+\s*= "(\w+)"`)
 	abbreviation := regexp.MustCompile(`(^|_)(api|cpu|fdr|gc|id|rtt|sla|slas|url|vuser)(_|$)`)
+	jargon := regexp.MustCompile(`_(broad|capped|coarsened|cut|excluded|folded|keyword_only|omitted|rated|skipped|sparse|trimmed|uncalibrated|unenumerated|unjoined|unmeasured|unmodeled|unrecorded|widened)$`)
 	codes := 0
 	for _, pattern := range []string{"../rca/*.go", "*.go"} {
 		files, err := filepath.Glob(pattern)
@@ -76,7 +77,7 @@ func TestRCALimitationCodesReadAsWords(t *testing.T) {
 			}
 			for _, match := range declared.FindAllStringSubmatch(string(raw), -1) {
 				codes++
-				if abbreviation.MatchString(match[1]) && rcaCodeTitles[match[1]] == "" {
+				if (abbreviation.MatchString(match[1]) || jargon.MatchString(match[1])) && rcaCodeTitles[match[1]] == "" {
 					t.Errorf("%s: limitation %s has no title and reads %q", file, match[1], rcaHumanize(match[1]))
 				}
 			}

@@ -2628,7 +2628,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   in its definition (outside the fingerprint, so rewording one is no new
   signature set), the rest beside `reportRootCauseFromV2`. `cmd/rcacatalog`,
   the fourth `go generate ./pkg/api` step, writes them to
-  `dashboard/src/types/generated/rcaCatalog.ts`. Series names depend on the
+  `dashboard/src/types/generated/rcaCatalog.ts`. A limitation or reason code
+  whose words say what the engine did, or are an abbreviation, has a title in
+  `rcaCodeTitles` (a test names a new one without); any other reads as its
+  words. Series names depend on the
   run, so a completed analysis's response carries `series_titles`, a title for
   each series ID the assessment holds, also for those only its phrases name;
   the dashboard reads no ID for display. The titles are made on each read and

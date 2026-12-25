@@ -117,11 +117,7 @@ func rcaCausePlace(a *rca.Assessment, locus string) string {
 	case locus == rca.GeneratorsNodeID:
 		return "the load generators"
 	case strings.HasPrefix(locus, rca.CauseLocusChange):
-		changes := strings.Split(rest, "+")
-		for i := range changes {
-			changes[i] = rcaLowerFirst(rcaHumanize(changes[i]))
-		}
-		return strings.Join(changes, ", ")
+		return rcaCodesText(strings.Split(rest, "+"))
 	case kind == "series":
 		parts := strings.Split(rest, "/")
 		if parts[0] == "monitor" && len(parts) > 2 {
@@ -334,7 +330,7 @@ func newRCAHistory(entries []rcaHistoryEntry, limit int, name func(string) strin
 			previous, run.Previous = &earlier.facts, ref(earlier)
 			run.Comparison = "Compared with " + firstNonEmpty(run.Previous.TestName, run.Previous.TestID) + "."
 			if len(qualification.Reasons) > 0 {
-				run.Comparison = strings.TrimSuffix(run.Comparison, ".") + ", though not all of the load is known to be the same: " + rcaLowerFirst(rcaHumanize(strings.Join(qualification.Reasons, ", "))) + "."
+				run.Comparison = strings.TrimSuffix(run.Comparison, ".") + ", though not all of the load is known to be the same: " + rcaCodesText(qualification.Reasons) + "."
 			}
 			if run.EngineChanged = earlier.facts.engine != e.facts.engine; run.EngineChanged {
 				run.Comparison += " Another version of the engine analyzed that run, so nothing is said to be new or resolved."

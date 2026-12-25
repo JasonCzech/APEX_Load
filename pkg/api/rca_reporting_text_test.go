@@ -332,7 +332,7 @@ func TestRCASentenceSaysReasonCodesInWords(t *testing.T) {
 			t.Errorf("reason %q, want %q", got, want)
 		}
 	}
-	if got := rcaLimitationText(rca.Limitation{Code: rca.LimitationDeviceMetricSparse, Detail: "2 device metrics were not judged (cpu_pct of Pixel 8, frame_p90_ms of Pixel 8)"}); got != "Device metric sparse: 2 device metrics were not judged (CPU of Pixel 8, p90 frame time of Pixel 8)" {
+	if got := rcaLimitationText(rca.Limitation{Code: rca.LimitationDeviceMetricSparse, Detail: "2 device metrics were not judged (cpu_pct of Pixel 8, frame_p90_ms of Pixel 8)"}); got != "Too few device samples to judge: 2 device metrics were not judged (CPU of Pixel 8, p90 frame time of Pixel 8)" {
 		t.Errorf("sparse limitation %q", got)
 	}
 	if got := rcaSentence("the run is invalid (), so"); got != "The run is invalid (), so" {
@@ -418,12 +418,23 @@ func TestRCAReasonsNameSeriesInWords(t *testing.T) {
 		"hypothesis limitations": {view.Hypotheses[0].Limitations, {"How many threads builtin:service.pool usage · Dynatrace may leave idle is not known"}},
 		"considered":             {view.Considered[0].Causes[0].Reasons, {"The limit of builtin:service.pool usage · Dynatrace is not known"}},
 		"limitations": {view.Limitations, {
-			"State bound unknown: the limit of 2 monitored series is not known: builtin:service.cpu.time · Dynatrace, builtin:service.pool usage · Dynatrace; a decision settles it",
-			"Generator metrics missing: no load generator recorded memory, garbage collection pauses, ephemeral ports in use, so running short of that was not looked for",
+			"Resource limits not known: the limit of 2 monitored series is not known: builtin:service.cpu.time · Dynatrace, builtin:service.pool usage · Dynatrace; a decision settles it",
+			"Load generator metrics not recorded: no load generator recorded memory, garbage collection pauses, ephemeral ports in use, so running short of that was not looked for",
 		}},
 	} {
 		if !slices.Equal(tc[0], tc[1]) {
 			t.Errorf("%s: %q", what, tc[0])
 		}
+	}
+}
+
+// Several reason codes in one sentence read as their titles, not their words.
+func TestRCAReasonCodesTogetherReadAsWords(t *testing.T) {
+	if got := rcaCodesText([]string{rca.ReasonMixChanged, rca.ReasonSLANotPassed, "some_new_reason"}); got != "transaction mix changed, SLA not passed, some new reason" {
+		t.Error(got)
+	}
+	browser := reportBrowserBaselineFromV2(&rca.BrowserBaseline{Baseline: rca.BaselineRef{TestID: "base", Qualification: rca.BaselinePartial, Reasons: []string{rca.ReasonConfigChanged}}})
+	if len(browser.Qualification) != 1 || browser.Qualification[0] != "Baseline run base partial: runtime settings changed" {
+		t.Errorf("%q", browser.Qualification)
 	}
 }

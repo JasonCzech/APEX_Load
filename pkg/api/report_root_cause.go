@@ -748,11 +748,7 @@ func reportBrowserBaselineFromV2(b *rca.BrowserBaseline) *ReportBrowserBaseline 
 	if q := b.Baseline.Qualification; q != "" && q != rca.BaselineQualified {
 		line := fmt.Sprintf("Baseline run %s %s", b.Baseline.TestID, q)
 		if len(b.Baseline.Reasons) > 0 {
-			reasons := make([]string, 0, len(b.Baseline.Reasons))
-			for _, reason := range b.Baseline.Reasons {
-				reasons = append(reasons, strings.ReplaceAll(reason, "_", " "))
-			}
-			line += ": " + strings.Join(reasons, ", ")
+			line += ": " + rcaCodesText(b.Baseline.Reasons)
 		}
 		out.Qualification = append(out.Qualification, line)
 	}
@@ -1751,12 +1747,106 @@ func rcaLimitationText(l rca.Limitation) string {
 // rcaCodeTitles are the codes, mostly of limitations, that their own words do
 // not say well. Any other code reads as its words.
 var rcaCodeTitles = map[string]string{
-	rca.LimitationFDRNotApplied:           "Changes not tested against chance",
-	rca.LimitationTargetUnmatched:         "SLA target unmatched",
-	rca.LimitationDeviceSLAUnjoined:       "Device SLA not joined to its devices",
-	rca.LimitationDeviceHubRTTUnavailable: "Device hub round trip not measured",
-	rca.ReasonSLANotPassed:                "SLA not passed",
-	rca.ReasonSLANotConfigured:            "SLA not configured",
+	rca.LimitationFDRNotApplied:                  "Changes not tested against chance",
+	rca.LimitationTargetUnmatched:                "SLA target unmatched",
+	rca.LimitationDeviceSLAUnjoined:              "Device SLA not joined to its devices",
+	rca.LimitationDeviceHubRTTUnavailable:        "Device hub round trip not measured",
+	rca.ReasonSLANotPassed:                       "SLA not passed",
+	rca.ReasonSLANotConfigured:                   "SLA not configured",
+	limitationActionsJudged:                      "Actions judged instead of transactions",
+	limitationActionDetailCut:                    "Some actions' detail left out",
+	rca.LimitationAnomalyTargetsCut:              "Some breached targets not listed",
+	rca.LimitationAppBuildUnknown:                "App build not known",
+	rca.LimitationArrivalModelUnrecorded:         "Arrival model not recorded",
+	rca.LimitationAssessmentTrimmed:              "Stored analysis shortened",
+	rca.LimitationAttributionThin:                "Too few results to divide a change",
+	rca.LimitationAttributionTruncated:           "Some changes not divided among their calls",
+	rca.LimitationBaselineUnmatched:              "Nothing in the baseline run matches this run",
+	limitationBrokerEntityUnmatched:              "Broker queues not matched to the run",
+	limitationBrowserPartial:                     "Page requests only partly recorded",
+	limitationBrowserHostsCut:                    "Some page hosts left out",
+	rca.LimitationBrowserSymptomsUnused:          "Page metrics not used as symptoms",
+	rca.LimitationBudgetTruncated:                "Analysis budget reached",
+	limitationCallMembershipIncomplete:           "Which transaction made each call is not fully known",
+	rca.LimitationChainTruncated:                 "Chain of consequences cut short",
+	rca.LimitationConfidenceUncalibrated:         "Confidence not calibrated",
+	rca.LimitationConfidenceModelStale:           "Confidence model is of another engine",
+	limitationConnectionClassUnknown:             "New and reused connections not told apart",
+	rca.LimitationCumulativeExcluded:             "Running totals not judged",
+	limitationCumulativeSeriesRated:              "Counters read as rates",
+	rca.LimitationDataExhaustionUnrecorded:       "Test data running out not recorded",
+	limitationDependencyCandidatesCut:            "Some dependencies not measured",
+	limitationDependencySparse:                   "Dependencies with too few requests",
+	limitationDependencySeriesCut:                "Some dependencies' series left out",
+	limitationDependencyDetailCut:                "Some dependencies' detail left out",
+	limitationDetectionEvidenceCut:               "Some evidence not read",
+	limitationDetectionEvidenceUnreadable:        "Some evidence could not be read",
+	rca.LimitationDeviceCohortUnmatched:          "No comparable device in the baseline run",
+	rca.LimitationDeviceLabelShared:              "Several devices share one label",
+	rca.LimitationDeviceLabelsFolded:             "Some devices not told apart",
+	rca.LimitationDeviceLaunchSparse:             "Too few app launches to judge",
+	rca.LimitationDeviceLogOmitted:               "Device log not all shown",
+	rca.LimitationDeviceMetricSparse:             "Too few device samples to judge",
+	rca.LimitationDeviceSessionRowsExcluded:      "Failed device sessions left out",
+	rca.LimitationDroppedResultsUnrecorded:       "Dropped results not recorded",
+	limitationEnrichmentPartial:                  "Providers only partly answered",
+	limitationEnrichmentUnavailable:              "A provider could not be asked",
+	rca.LimitationErrorStructureCut:              "Some kinds of failure left out",
+	rca.LimitationGeneratorIdentityUnrecorded:    "Load generators not named in their samples",
+	limitationGeneratorFailures:                  "Failures the load generator caused itself",
+	limitationGeneratorMetricsMissing:            "Load generator metrics not recorded",
+	limitationGeneratorSeriesCut:                 "Some load generators left out",
+	rca.LimitationGraphAmbiguous:                 "Dependencies that match several entities",
+	limitationGraphEvidenceCut:                   "Run graph built from part of the evidence",
+	rca.LimitationGraphTruncated:                 "Run graph cut short",
+	rca.LimitationGraphUnapproved:                "Mappings awaiting approval",
+	limitationImportedSeriesUnenumerated:         "Imported data that could not be read as series",
+	rca.LimitationSharedNames:                    "Names shared by several clusters or environments",
+	limitationIntervalDistributionsReconstructed: "Interval distributions rebuilt from the rows",
+	rca.LimitationLoadLevelsInsufficient:         "Too few load levels",
+	limitationManagementSeriesCut:                "Some broker state left out",
+	rca.LimitationMappingOpportunitiesTruncated:  "More mappings to decide than shown",
+	limitationMessagingDimensionsCut:             "Some queues and topics left out",
+	limitationMetricSemanticsKeywordOnly:         "Metrics read from their names alone",
+	limitationMetricSemanticsOverrideConflict:    "Conflicting decisions on what a metric measures",
+	limitationMonitorKindUnsupported:             "Monitor data of a kind that is not read",
+	limitationMonitorSemanticsUnknown:            "Metrics whose meaning is not known",
+	rca.LimitationPhaseTransfer:                  "Download time not explained",
+	limitationProviderEventSample:                "Provider events only partly recorded",
+	limitationProviderEventsCut:                  "Some provider events left out",
+	limitationRollingBaselineCut:                 "Some earlier runs not read",
+	rca.LimitationRollingInsufficient:            "Too few comparable earlier runs",
+	limitationRowWindowsWidened:                  "Counted on wider windows",
+	rca.LimitationChangesTruncated:               "More changes since the baseline than listed",
+	rca.LimitationSeriesCoarsened:                "Long series judged on wider buckets",
+	rca.LimitationSharedDataGap:                  "Shared test data only partly observed",
+	rca.LimitationSharedGenerator:                "Load generator shared with another run",
+	rca.LimitationShedArrivalsUnrecorded:         "Arrivals not started were not recorded",
+	rca.LimitationVerdictsTruncated:              "Some signature verdicts not listed",
+	rca.LimitationSignaturesUnmeasured:           "No signature's evidence was measured",
+	rca.LimitationSourceBindingBroad:             "Monitor source covers too much to say which part",
+	rca.LimitationSourceBindingUnmatched:         "Monitor source bound to a dependency the run lacks",
+	rca.LimitationStageSkipped:                   "Analysis stage skipped",
+	rca.LimitationStateBoundUnknown:              "Resource limits not known",
+	rca.LimitationStateEvidenceTruncated:         "Some resource levels not listed",
+	rca.LimitationStateSymptomsCut:               "Some lasting breaches not judged",
+	rca.LimitationStepsCut:                       "Some steps not compared",
+	rca.LimitationStepsUnnamed:                   "Which requests made up a transaction is not recorded",
+	rca.LimitationTemporalPairsCapped:            "Some causes not ordered over the run",
+	rca.LimitationThinBuckets:                    "Too few results in some windows",
+	rca.LimitationThrottlePeriodsUnrecorded:      "CPU throttling not recorded",
+	rca.LimitationWindowsTruncated:               "Some doubtful stretches not listed",
+	rca.ReasonNotBeforeStart:                     "Ended after this run began",
+	rca.ReasonArchiveUnreadable:                  "Archive not available",
+	rca.ReasonRunNotValid:                        "Not a valid run",
+	rca.ReasonLevelsChanged:                      "Load levels changed",
+	rca.ReasonMixChanged:                         "Transaction mix changed",
+	rca.ReasonConfigChanged:                      "Runtime settings changed",
+	rca.ReasonConfigUnrecorded:                   "Runtime settings not recorded",
+	rca.ReasonPopulationChanged:                  "One run counts transactions and the other actions",
+	rca.ReasonScriptUnrecorded:                   "Script not recorded",
+	rca.ReasonWorkloadUnrecorded:                 "Workload not recorded",
+	rca.BaselineScenarioUnrecorded:               "Scenario not recorded",
 }
 
 // rcaOutcomeTitles name what an analysis concluded; v1's statuses read as their
@@ -1781,6 +1871,15 @@ var rcaValidityTitles = map[string]string{
 
 func rcaValidityTitle(verdict string) string {
 	return firstNonEmpty(rcaValidityTitles[verdict], rcaHumanize(verdict))
+}
+
+// rcaCodesText names several codes inside a sentence.
+func rcaCodesText(codes []string) string {
+	texts := make([]string, len(codes))
+	for i, code := range codes {
+		texts[i] = rcaLowerFirst(rcaHumanize(code))
+	}
+	return strings.Join(texts, ", ")
 }
 
 func rcaHumanize(value string) string {
