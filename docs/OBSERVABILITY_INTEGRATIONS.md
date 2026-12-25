@@ -33,7 +33,7 @@ Dynatrace, Elasticsearch, Prometheus query, Azure Log Analytics and Kubernetes e
 | Azure Log Analytics | `azure-log-analytics` | Windowed, re-reading a five-minute overlap | Interval buckets | 60 s / 60 s | Not used (controller only) |
 | Kubernetes events | `kubernetes` | Windowed, re-reading twelve minutes | Events (no metric points) | 60 s / 30 s | Not used (controller only) |
 
-After load ends a source has five minutes to be reconciled. An Elasticsearch query or Azure Log Analytics source has its overlap and four minutes more when that is longer, nine minutes by default: its rows count as settled only once the overlap has passed and two reads agree.
+After load ends a source has five minutes to be reconciled, counted from when the controller finds the run over if that is later, as when the archives of its generators took long to collect. An Elasticsearch query or Azure Log Analytics source has its overlap and four minutes more when that is longer, nine minutes by default: its rows count as settled only once the overlap has passed and two reads agree.
 
 Intervals may go up to 3,600 seconds. Dynatrace, Azure Log Analytics and Kubernetes default to direct execution. The registry marks Dynatrace and Elasticsearch query as trace-lookup providers: Dynatrace sources look up exemplar trace IDs, while Elasticsearch lookups run in the legacy ELK capture. An `elastic-query` search reserves room for a trace lookup but does not yet send exemplar trace IDs. Collectors must advertise the provider's capability (`elastic-query.v1`, `dynatrace.v1` or `prometheus-query.v1`); a job whose collector lacks it records that provider's `collector_*_contract_unavailable` coverage reason.
 

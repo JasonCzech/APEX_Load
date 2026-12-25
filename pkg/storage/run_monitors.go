@@ -69,7 +69,7 @@ func (s *SQLiteStore) SaveTestWithRunMonitors(test *TestRecord, leaseName, lease
 		if test.EndTime != nil {
 			at = test.EndTime.UTC()
 		}
-		if err = finishRunMonitorLoadTx(tx, test.ProjectID, test.ID, at); err != nil {
+		if err = finishRunMonitorLoadTx(tx, test.ProjectID, test.ID, at, at); err != nil {
 			return false, err
 		}
 	}

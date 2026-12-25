@@ -5614,6 +5614,15 @@ func (o *sqliteStoreOverlay) ListElasticSecretConsumers(a0 string, a1 string) ([
 	return o.base().ListElasticSecretConsumers(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) ListEndedRunsCollecting(a0 int) ([]storage.EndedRun, error) {
+	if fake, ok := o.fake.(interface {
+		ListEndedRunsCollecting(int) ([]storage.EndedRun, error)
+	}); ok {
+		return fake.ListEndedRunsCollecting(a0)
+	}
+	return o.base().ListEndedRunsCollecting(a0)
+}
+
 func (o *sqliteStoreOverlay) ListEntraGraphWork(a0 context.Context, a1 storage.EntraDirectory, a2 time.Time, a3 time.Duration, a4 int) ([]storage.EntraGraphUser, error) {
 	if fake, ok := o.fake.(interface {
 		ListEntraGraphWork(context.Context, storage.EntraDirectory, time.Time, time.Duration, int) ([]storage.EntraGraphUser, error)

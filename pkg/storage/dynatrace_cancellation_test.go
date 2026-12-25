@@ -3,6 +3,7 @@ package storage
 import (
 	"fmt"
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"slices"
 	"testing"
 	"time"
 )
@@ -138,15 +139,93 @@ func checkRunEndedByItsStatusAlone(t *testing.T, s *SQLiteStore, source MonitorS
 		if result, err := s.UpdateTestStatusIfActive(run, "COMPLETE", ended, ""); err != nil || result != TestStatusTransitionUpdated {
 			t.Fatal(run, result, err)
 		}
-		// The second look must not move the end, or the deadline would never come.
+		if ended, err := s.ListEndedRunsCollecting(10); err != nil || !slices.Contains(ended, EndedRun{source.ProjectID, run}) {
+			t.Fatalf("%s: ended runs whose monitors collect: %v, %v", run, ended, err)
+		}
+		// The sources have their whole time from when the run was found over, and a
+		// second look must not move that, or the deadline would never come.
 		for _, now := range []time.Time{found, found.Add(time.Minute)} {
 			job := closeAt(now)
-			if job.State != "reconciling" || job.LoadEndedAt == nil || !job.LoadEndedAt.Equal(want) || !job.ExpiresAt.Equal(want.Add(5*time.Minute)) {
+			if job.State != "reconciling" || job.LoadEndedAt == nil || !job.LoadEndedAt.Equal(want) || !job.ExpiresAt.Equal(found.Add(5*time.Minute)) {
 				t.Fatalf("%s: ended run's monitor: %+v", run, job)
 			}
 		}
-		if job := closeAt(want.Add(6 * time.Minute)); job.State != "incomplete" {
+		if job := closeAt(found.Add(6 * time.Minute)); job.State != "incomplete" {
 			t.Fatalf("%s: past its deadline the monitor is %s", run, job.State)
 		}
+	}
+}
+
+// A run may be found over long after it ended: its archives are collected first,
+// or the controller that ended it is gone. Its sources can still answer then.
+func TestARunFoundOverLateStillReconcilesItsMonitors(t *testing.T) {
+	s, source, start := dynatraceMonitorFixture(t)
+	jobs, err := s.StartRunMonitors(source.ProjectID, "monitor-run", "monitor-scenario", start, start.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := start.Add(time.Minute)
+	if ended, err := s.ListEndedRunsCollecting(10); err != nil || len(ended) != 0 {
+		t.Fatalf("a run that goes on is called over: %v, %v", ended, err)
+	}
+	if _, err := s.UpdateTestStatusIfActive("monitor-run", "FAILED", &end, "no archive"); err != nil {
+		t.Fatal(err)
+	}
+	if ended, err := s.ListEndedRunsCollecting(10); err != nil || len(ended) != 1 || ended[0] != (EndedRun{source.ProjectID, "monitor-run"}) {
+		t.Fatalf("ended runs whose monitors collect: %v, %v", ended, err)
+	}
+	found := end.Add(8 * time.Minute)
+	if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", found); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.GetRunMonitorJob(source.ProjectID, jobs[0].ID)
+	if err != nil || job.State != "reconciling" || !job.LoadEndedAt.Equal(end) || !job.ExpiresAt.Equal(found.Add(5*time.Minute)) || !job.DrainDeadline.Equal(job.ExpiresAt) {
+		t.Fatalf("monitor of a run found over late: %+v, %v", job, err)
+	}
+	if ended, err := s.ListEndedRunsCollecting(10); err != nil || len(ended) != 0 {
+		t.Fatalf("a run already put right is listed again: %v, %v", ended, err)
+	}
+	// Its pass is accepted.
+	acceptDynatraceFixture(t, s, source, 0, ProviderMonitorBatch{Points: []analysis.MetricPoint{dynatracePoint(source, start, 1)}, QueryFromUTC: start, QueryUntilUTC: end,
+		Progress: &analysis.ProviderQueryProgress{NextQuery: 0, TotalQueries: 1, Cursor: "reading"}}, found.Add(time.Second))
+}
+
+// A query window opened after the load ended, while the run still counted as
+// running, is given up: none of its batches would be accepted.
+func TestAWindowPastTheLoadEndDoesNotHoldUpReconciliation(t *testing.T) {
+	for _, past := range []bool{true, false} {
+		s, source, start := dynatraceMonitorFixture(t)
+		jobs, err := s.StartRunMonitors(source.ProjectID, "monitor-run", "monitor-scenario", start, start.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := start.Add(2 * time.Minute)
+		until := end.Add(-20 * time.Second)
+		if past {
+			until = end.Add(20 * time.Second)
+		}
+		acceptDynatraceFixture(t, s, source, 0, ProviderMonitorBatch{Points: []analysis.MetricPoint{dynatracePoint(source, start, 1)}, QueryFromUTC: start, QueryUntilUTC: until,
+			Progress: &analysis.ProviderQueryProgress{NextQuery: 1, TotalQueries: 2, Cursor: "of-the-window"}}, until)
+		if _, err := s.UpdateTestStatusIfActive("monitor-run", "COMPLETE", &end, ""); err != nil {
+			t.Fatal(err)
+		}
+		found := end.Add(time.Minute)
+		if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", found); err != nil {
+			t.Fatal(err)
+		}
+		job, err := s.GetRunMonitorJob(source.ProjectID, jobs[0].ID)
+		if err != nil || job.State != "reconciling" {
+			t.Fatal(job, err)
+		}
+		next := ProviderMonitorBatch{QueryFromUTC: start, QueryUntilUTC: until, Progress: &analysis.ProviderQueryProgress{NextQuery: 1, TotalQueries: 2, Cursor: "again"}}
+		if past {
+			if !job.QueryUntilUTC.IsZero() || job.QueryOffset != 0 || job.ProviderCursor != "" {
+				t.Fatalf("the window past the load's end stays: %+v", job)
+			}
+			next.QueryUntilUTC, next.Progress.NextQuery = end, 0
+		} else if !job.QueryUntilUTC.Equal(until) || job.QueryOffset != 1 || job.ProviderCursor != "of-the-window" {
+			t.Fatalf("the window within the load was given up: %+v", job)
+		}
+		acceptDynatraceFixture(t, s, source, 1, next, found.Add(time.Second))
 	}
 }

@@ -73,11 +73,21 @@ func lateDataSettleSeconds(source MonitorSource) int {
 	return 0
 }
 
+// providerDrain is how long a source has to be reconciled in, at least.
+const providerDrain = 5 * time.Minute
+
+func latestTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
 // providerDrainDeadline is when a source must have been reconciled: five
 // minutes after load, or once its late rows are in and two passes had time to
 // agree on them.
 func providerDrainDeadline(source MonitorSource, end time.Time) time.Time {
-	deadline := end.Add(5 * time.Minute)
+	deadline := end.Add(providerDrain)
 	if settle := lateDataSettleSeconds(source); settle > 0 {
 		// A pass may begin just before the rows count as settled, and its two
 		// successors each take most of a minute.
@@ -88,7 +98,12 @@ func providerDrainDeadline(source MonitorSource, end time.Time) time.Time {
 	return deadline
 }
 
-func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) error {
+// finishRunMonitorLoadTx ends the collection of a run whose load ended at at. now
+// is when it is found over, the same for one saved as it ends: a source has its
+// whole time to reconcile from then, for many a run is found over only once its
+// archives have been collected.
+func finishRunMonitorLoadTx(tx *storeTx, project, run string, at, now time.Time) error {
+	drainFrom := latestTime(at, now).UTC()
 	rows, err := tx.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE test_id=? AND project_id=? AND state='collecting'`, run, project)
 	if err != nil {
 		return err
@@ -106,7 +121,7 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) erro
 			if err = finalizePrometheusDiagnosticCoverageTx(tx, &j, end); err != nil {
 				return err
 			}
-			deadline := providerDrainDeadline(j.Source, end)
+			deadline := latestTime(providerDrainDeadline(j.Source, end), drainFrom.Add(providerDrain))
 			if j.Source.Pack == monitorprovider.PackElastic {
 				if j.ElasticContinuation != nil {
 					cursor := j.ElasticContinuation
@@ -123,8 +138,14 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) erro
 			j.ExpiresAt = deadline
 			j.State = "reconciling"
 			// Dynatrace may have an async request or a partially committed chunk
-			// sequence. Finish its frozen window before querying the terminal one.
-			if j.Source.Pack != monitorprovider.PackDynatrace || j.QueryUntilUTC.IsZero() {
+			// sequence. Finish its frozen window before querying the terminal one,
+			// unless it reaches past the load's end: no batch of such a window is
+			// accepted any more, and its request is about the wrong time. What that
+			// request may scan stays reserved.
+			if j.Source.Pack != monitorprovider.PackDynatrace || j.QueryUntilUTC.IsZero() || j.QueryUntilUTC.After(end) {
+				if j.Source.Pack == monitorprovider.PackDynatrace {
+					j.ProviderCursor = ""
+				}
 				j.QueryOffset = 0
 				j.QueryTime = nil
 				j.QueryFromUTC = time.Time{}
@@ -142,7 +163,7 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) erro
 			var packs []string
 			_ = json.Unmarshal([]byte(readinessJSON), &packs)
 			if slices.Contains(packs, "prometheus-scrape.v2") {
-				deadline := end.Add(30 * time.Second)
+				deadline := drainFrom.Add(30 * time.Second)
 				j.DrainDeadline = &deadline
 				j.ExpiresAt = deadline
 				j.FlushOnly = true
@@ -879,7 +900,29 @@ func finishEndedRunMonitorLoadTx(tx *storeTx, project, run string, now time.Time
 	if ended.Valid {
 		at = ended.Time
 	}
-	return finishRunMonitorLoadTx(tx, project, run, at)
+	return finishRunMonitorLoadTx(tx, project, run, at, now)
+}
+
+// EndedRun is a run that is over.
+type EndedRun struct{ ProjectID, RunID string }
+
+// ListEndedRunsCollecting are runs that are over and whose monitors still
+// collect, for CloseExpiredProviderMonitors to end.
+func (s *SQLiteStore) ListEndedRunsCollecting(limit int) ([]EndedRun, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT j.project_id,j.test_id FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id AND t.project_id=j.project_id WHERE j.state='collecting' AND t.status IN `+terminalRunStatusIn+` ORDER BY j.project_id,j.test_id LIMIT ?`, joinArgs(terminalRunStatusArgs, []any{limit})...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EndedRun
+	for rows.Next() {
+		var run EndedRun
+		if err := rows.Scan(&run.ProjectID, &run.RunID); err != nil {
+			return nil, err
+		}
+		out = append(out, run)
+	}
+	return out, rows.Err()
 }
 
 // CloseExpiredProviderMonitors ends what a run's monitors were still doing: the

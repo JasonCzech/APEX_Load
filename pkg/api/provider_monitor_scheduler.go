@@ -12,6 +12,37 @@ import (
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
+// endedMonitorsInterval is how often runs that are over are looked for whose
+// monitors still collect, and endedMonitorsLimit how many are put right at once.
+const (
+	endedMonitorsInterval = 10 * time.Second
+	endedMonitorsLimit    = 64
+)
+
+// endMonitorsOfEndedRuns has the monitors of runs that ended by a status write
+// alone reconcile. Finalizing the run's archive does so too, but that may be much
+// later, or never: a run may leave no archive, and its sources would be asked for
+// good.
+func (s *Server) endMonitorsOfEndedRuns() {
+	store, ok := s.store.(interface {
+		ListEndedRunsCollecting(int) ([]storage.EndedRun, error)
+		CloseExpiredProviderMonitors(string, string, time.Time) error
+	})
+	if !ok {
+		return
+	}
+	runs, err := store.ListEndedRunsCollecting(endedMonitorsLimit)
+	if err != nil {
+		slog.Warn("could not look for ended runs whose monitors still collect", "error", err)
+		return
+	}
+	for _, run := range runs {
+		if err := store.CloseExpiredProviderMonitors(run.ProjectID, run.RunID, time.Now().UTC()); err != nil {
+			slog.Warn("could not end the monitors of an ended run", "run", run.RunID, "error", err)
+		}
+	}
+}
+
 func (s *Server) startProviderMonitoring() {
 	if s == nil || s.runner == nil || s.store == nil || s.providerMonitoringCancel != nil {
 		return
@@ -25,6 +56,7 @@ func (s *Server) startProviderMonitoring() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		retiredEpoch := ""
+		var endedChecked time.Time
 		var mu sync.Mutex
 		busy := map[string]bool{}
 		next := map[string]time.Time{}
@@ -50,6 +82,10 @@ func (s *Server) startProviderMonitoring() {
 						continue
 					}
 					retiredEpoch = epoch
+				}
+				if time.Since(endedChecked) >= endedMonitorsInterval {
+					endedChecked = time.Now()
+					s.endMonitorsOfEndedRuns()
 				}
 				s.resumePrometheusInspections(ctx)
 				s.resumeDynatraceOperations(ctx)
