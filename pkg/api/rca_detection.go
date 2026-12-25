@@ -773,49 +773,14 @@ func automaticIterationTransactions(manifest *RunArchiveManifest) map[string]boo
 // separately; absence from a record of another version is not a zero.
 func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, budgeter *rca.Budgeter, limit, maxPoints int, detailActions map[string]bool, without string) (*rcaSeriesReader, *rcaSeriesReader, []rca.Series, []rca.Limitation, error) {
 	var limitations []rca.Limitation
-	scope := archiveIdentityScope(manifest)
-	transactions := newTransactionSeries("transaction", scope, limit, maxPoints)
-	actions := newTransactionSeries("action", scope, limit, maxPoints)
-	joint := newTransactionSeries(rcaJointDimension, scope, limit, maxPoints)
-	actions.without, joint.without = without, without
-	automatic := automaticIterationTransactions(manifest)
-	authored := func() bool {
-		for _, name := range transactions.names {
-			if !automatic[name] {
-				return true
-			}
-		}
-		return false
-	}
+	collected := newTransactionCollector(manifest, limit, maxPoints, detailActions, without)
 	read := 0
-	// Whether actions are detail, and the distinct ones seen, to say how
-	// many are left out.
-	asDetail := false
-	actionNames := map[string]bool{}
 	emit := func(r IntervalDistributionRecord) error {
 		if read%1000 == 999 && budgeter.Exhausted() {
 			return errRCADetectionStopped
 		}
 		read++
-		if r.WindowSeconds <= 0 || math.IsNaN(r.WindowSeconds) || math.IsInf(r.WindowSeconds, 0) {
-			return nil
-		}
-		bucket := time.Duration(r.WindowSeconds * float64(time.Second))
-		current := distributionInterval{start: r.Timestamp.UTC().Add(-bucket), complete: !r.Incomplete}
-		transactions.add(r, current, bucket)
-		if r.EvidenceVersion >= 3 {
-			joint.add(r, current, bucket)
-		}
-		for name := range r.Dimensions["action"] {
-			if name != without && len(actionNames) < maxRCAActionNames {
-				actionNames[name] = true
-			}
-		}
-		if !asDetail && authored() {
-			asDetail = true
-			actions.restrict(detailActions)
-		}
-		actions.add(r, current, bucket)
+		collected.add(r)
 		return ctx.Err()
 	}
 	var err error
@@ -841,12 +806,73 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 		return nil, nil, nil, nil, err
 	}
 	if manifest.IntervalDistributionsFile == "" || manifest.IntervalDistributionsSource == intervalDistributionSourceRows {
-		transactions.widenStartClock()
+		collected.transactions.widenStartClock()
 	}
+	reader, detail, more := collected.finish()
+	return reader, collected.joint.reader, detail, append(limitations, more...), nil
+}
+
+// transactionCollector builds a run's transaction series from its intervals,
+// given one at a time and in order.
+type transactionCollector struct {
+	transactions, actions, joint *transactionSeries
+	automatic                    map[string]bool
+	detailActions                map[string]bool
+	without                      string
+	// asDetail says the actions are detail; actionNames are the distinct ones
+	// seen, to say how many are left out.
+	asDetail    bool
+	actionNames map[string]bool
+}
+
+// newTransactionCollector starts a collector; readTransactionSeries says what
+// detailActions and without do.
+func newTransactionCollector(manifest *RunArchiveManifest, limit, maxPoints int, detailActions map[string]bool, without string) *transactionCollector {
+	scope := archiveIdentityScope(manifest)
+	c := &transactionCollector{
+		transactions: newTransactionSeries("transaction", scope, limit, maxPoints), actions: newTransactionSeries("action", scope, limit, maxPoints), joint: newTransactionSeries(rcaJointDimension, scope, limit, maxPoints),
+		automatic: automaticIterationTransactions(manifest), detailActions: detailActions, without: without, actionNames: map[string]bool{},
+	}
+	c.actions.without, c.joint.without = without, without
+	return c
+}
+
+// authored reports whether a transaction the script defined was seen.
+func (c *transactionCollector) authored() bool {
+	return slices.ContainsFunc(c.transactions.names, func(name string) bool { return !c.automatic[name] })
+}
+
+func (c *transactionCollector) add(r IntervalDistributionRecord) {
+	if r.WindowSeconds <= 0 || math.IsNaN(r.WindowSeconds) || math.IsInf(r.WindowSeconds, 0) {
+		return
+	}
+	bucket := time.Duration(r.WindowSeconds * float64(time.Second))
+	current := distributionInterval{start: r.Timestamp.UTC().Add(-bucket), complete: !r.Incomplete}
+	c.transactions.add(r, current, bucket)
+	if r.EvidenceVersion >= 3 {
+		c.joint.add(r, current, bucket)
+	}
+	for name := range r.Dimensions["action"] {
+		if name != c.without && len(c.actionNames) < maxRCAActionNames {
+			c.actionNames[name] = true
+		}
+	}
+	if !c.asDetail && c.authored() {
+		c.asDetail = true
+		c.actions.restrict(c.detailActions)
+	}
+	c.actions.add(r, current, bucket)
+}
+
+// finish returns the series that are judged, those that are detail, and what
+// was left out.
+func (c *transactionCollector) finish() (*rcaSeriesReader, []rca.Series, []rca.Limitation) {
+	transactions, actions := c.transactions, c.actions
+	var limitations []rca.Limitation
 	var detail []rca.Series
 	chosen := transactions
 	switch {
-	case asDetail:
+	case c.asDetail:
 		detail = actions.reader.list()
 		for i := range detail {
 			detail[i].Role = rca.RoleDetail
@@ -868,9 +894,9 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 		maps.Copy(transactions.reader.left, actions.reader.left)
 		limitations = append(limitations, rca.Limitation{Code: limitationActionsJudged, Detail: "the run's scripts defined no business transactions, so its actions were judged beside their automatic per-iteration transactions"})
 	}
-	if left := len(actionNames) - len(actions.names); asDetail && left > 0 {
+	if left := len(c.actionNames) - len(actions.names); c.asDetail && left > 0 {
 		count := strconv.Itoa(left)
-		if len(actionNames) == maxRCAActionNames {
+		if len(c.actionNames) == maxRCAActionNames {
 			count = "at least " + count
 		}
 		limitations = append(limitations, rca.Limitation{Code: limitationActionDetailCut, Detail: count + " of the least busy actions have no detail series; the transactions they belong to were judged"})
@@ -881,7 +907,7 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 	if len(chosen.reader.left) > 0 {
 		limitations = append(limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d %s series", len(chosen.reader.left), chosen.dimension)})
 	}
-	return chosen.reader, joint.reader, detail, limitations, nil
+	return chosen.reader, detail, limitations
 }
 
 func finiteNonNegative(value float64) bool {
@@ -906,16 +932,11 @@ type monitorRead struct {
 // A collector may send every metric an exporter has. Its series therefore take
 // what the providers' leave of the budget, those that can be causes first.
 func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, reader *rcaSeriesReader, budgeter *rca.Budgeter, semantics *rcaMetricSemantics, observe func(analysis.MetricPoint)) (monitorRead, error) {
-	out := monitorRead{unknown: skippedMonitors{}, unsupported: skippedMonitors{}}
+	collected := newMonitorCollector(manifest, reader, semantics, observe)
 	if manifest.MonitorEvidenceFile == "" {
-		return out, nil
+		return collected.out, nil
 	}
 	read := 0
-	collectors := collectorSources(manifest)
-	causes, others := newRCASeriesReader(reader.limit, reader.maxPoints), newRCASeriesReader(reader.limit, reader.maxPoints)
-	project := archiveIdentityScope(manifest).project
-	// Series identities repeat for every bucket; derive each series once.
-	templates := map[string]*rca.Series{}
 	err := forEachArchiveRecordContext(ctx, record, func(m *RunArchiveManifest) string { return m.MonitorEvidenceFile }, func(point *analysis.MetricPoint) error {
 		read++
 		if read%10000 == 0 {
@@ -930,92 +951,128 @@ func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, ma
 			// readBrokerSeries reads the snapshots these repeat.
 			return nil
 		}
-		if point.Provider == nil {
-			source := collectors[point.Source]
-			key := monitorSeriesKey(*point)
-			template, cached := templates[key]
-			if !cached {
-				built, reason := source.template(*point, project, manifest.MonitorEvidenceFile, semantics)
-				if reason != "" {
-					out.unknown.add(point.Source, source.name, reason)
-					return nil
-				}
-				if built.ID != "" {
-					template = &built
-					if observe != nil {
-						observe(*point)
-					}
-				}
-				templates[key] = template
-			}
-			if template == nil {
-				out.unsupported.add(point.Source, source.name, "kind "+firstNonEmpty(point.Kind, analysis.KindUnknown))
-				return nil
-			}
-			to := others
-			if template.Measures != "" && template.Role == "" {
-				to = causes
-			}
-			// A collector can send a value again that its source has not
-			// changed since.
-			if s := to.series[template.ID]; s != nil && len(s.Points) > 0 && s.Points[len(s.Points)-1].At.Equal(point.TimestampUTC) {
-				return nil
-			}
-			// Late is how a value arrived; it still holds for its time.
-			addMonitorPoint(to, template, point, point.Quality == analysis.QualityValid || point.Quality == analysis.QualityStale)
-			return nil
-		}
-		if observe != nil {
-			observe(*point)
-		}
-		key := monitorSeriesKey(*point)
-		template, cached := templates[key]
-		if !cached {
-			built, ok := monitorSeriesTemplate(*point, project, manifest.MonitorEvidenceFile, semantics)
-			if ok {
-				template = &built
-			}
-			templates[key] = template
-		}
-		if template == nil {
-			out.unknown.add(point.Source, collectors[point.Source].name, "no observation semantics")
-			return nil
-		}
-		if len(point.Provider.EntityIDs) > 0 {
-			// Entity IDs are not part of a series' identity; a later point
-			// may name more of what the series measures.
-			if nodes := addSeriesNodes(template.Nodes, pointNodes(*point)); len(nodes) != len(template.Nodes) {
-				template.Nodes = nodes
-				if s := reader.series[template.ID]; s != nil {
-					s.Nodes = slices.Clone(nodes)
-				}
-			}
-		}
-		addMonitorPoint(reader, template, point, point.Quality == analysis.QualityValid)
+		collected.add(point)
 		return nil
 	})
-	out.cut = errors.Is(err, errRCADetectionStopped)
-	if out.cut {
+	cut := errors.Is(err, errRCADetectionStopped)
+	if cut {
 		err = nil
 	}
-	for _, collected := range []*rcaSeriesReader{causes, others} {
+	out := collected.finish()
+	out.cut = cut
+	return out, err
+}
+
+// monitorCollector builds a run's monitor series from its points, each
+// series' given in time order.
+type monitorCollector struct {
+	reader *rcaSeriesReader
+	// causes and others are the collectors' series, which take what the
+	// providers' leave.
+	causes, others *rcaSeriesReader
+	collectors     map[string]collectorSource
+	project, file  string
+	semantics      *rcaMetricSemantics
+	observe        func(analysis.MetricPoint)
+	// templates are the series by key: their identities repeat for every
+	// bucket, so each is derived once.
+	templates map[string]*rca.Series
+	out       monitorRead
+}
+
+func newMonitorCollector(manifest *RunArchiveManifest, reader *rcaSeriesReader, semantics *rcaMetricSemantics, observe func(analysis.MetricPoint)) *monitorCollector {
+	return &monitorCollector{
+		reader: reader, causes: newRCASeriesReader(reader.limit, reader.maxPoints), others: newRCASeriesReader(reader.limit, reader.maxPoints),
+		collectors: collectorSources(manifest), project: archiveIdentityScope(manifest).project, file: manifest.MonitorEvidenceFile,
+		semantics: semantics, observe: observe, templates: map[string]*rca.Series{}, out: monitorRead{unknown: skippedMonitors{}, unsupported: skippedMonitors{}},
+	}
+}
+
+func (c *monitorCollector) add(point *analysis.MetricPoint) {
+	if point.Provider == nil {
+		source := c.collectors[point.Source]
+		key := monitorSeriesKey(*point)
+		template, cached := c.templates[key]
+		if !cached {
+			built, reason := source.template(*point, c.project, c.file, c.semantics)
+			if reason != "" {
+				c.out.unknown.add(point.Source, source.name, reason)
+				return
+			}
+			if built.ID != "" {
+				template = &built
+				if c.observe != nil {
+					c.observe(*point)
+				}
+			}
+			c.templates[key] = template
+		}
+		if template == nil {
+			c.out.unsupported.add(point.Source, source.name, "kind "+firstNonEmpty(point.Kind, analysis.KindUnknown))
+			return
+		}
+		to := c.others
+		if template.Measures != "" && template.Role == "" {
+			to = c.causes
+		}
+		// A collector can send a value again that its source has not
+		// changed since.
+		if s := to.series[template.ID]; s != nil && len(s.Points) > 0 && s.Points[len(s.Points)-1].At.Equal(point.TimestampUTC) {
+			return
+		}
+		// Late is how a value arrived; it still holds for its time.
+		addMonitorPoint(to, template, point, point.Quality == analysis.QualityValid || point.Quality == analysis.QualityStale)
+		return
+	}
+	if c.observe != nil {
+		c.observe(*point)
+	}
+	key := monitorSeriesKey(*point)
+	template, cached := c.templates[key]
+	if !cached {
+		built, ok := monitorSeriesTemplate(*point, c.project, c.file, c.semantics)
+		if ok {
+			template = &built
+		}
+		c.templates[key] = template
+	}
+	if template == nil {
+		c.out.unknown.add(point.Source, c.collectors[point.Source].name, "no observation semantics")
+		return
+	}
+	if len(point.Provider.EntityIDs) > 0 {
+		// Entity IDs are not part of a series' identity; a later point
+		// may name more of what the series measures.
+		if nodes := addSeriesNodes(template.Nodes, pointNodes(*point)); len(nodes) != len(template.Nodes) {
+			template.Nodes = nodes
+			if s := c.reader.series[template.ID]; s != nil {
+				s.Nodes = slices.Clone(nodes)
+			}
+		}
+	}
+	addMonitorPoint(c.reader, template, point, point.Quality == analysis.QualityValid)
+}
+
+// finish settles what was collected into the reader.
+func (c *monitorCollector) finish() monitorRead {
+	for _, collected := range []*rcaSeriesReader{c.causes, c.others} {
 		for _, s := range collected.series {
 			settleSampledBucket(s)
 		}
-		reader.take(collected)
+		c.reader.take(collected)
 	}
 	// A counter accumulates from an origin and cannot be compared bucket to
 	// bucket; what it counted in each bucket can.
-	for _, s := range reader.series {
+	for _, s := range c.reader.series {
 		if s.Observation != rca.ObservationCumulative {
 			continue
 		}
 		if derived, ok := rateCumulativeSeries(*s); ok {
 			*s = derived
-			out.rated++
+			c.out.rated++
 		}
 	}
-	return out, err
+	return c.out
 }
 
 // addMonitorPoint adds a point to its series, which is as uncertain in time as

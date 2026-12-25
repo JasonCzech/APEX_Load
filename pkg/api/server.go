@@ -459,6 +459,10 @@ type Server struct {
 	rcaJobs     *leasedJobRunner[storage.RCAAnalysis]
 	rcaCancel   context.CancelFunc
 
+	// Provisional readings of runs in progress (rca_provisional.go).
+	rcaProvisional       *rcaProvisionalService
+	rcaProvisionalCancel context.CancelFunc
+
 	evaluationJobsOnce sync.Once
 	evaluationJobs     *leasedJobRunner[storage.EvaluationJob]
 	evaluationCancel   context.CancelFunc
@@ -1107,6 +1111,7 @@ func NewServer(cfg ServerConfig) *Server {
 		tracing:                 cfg.TracingStatus,
 		semaphores:              newServerSemaphores(),
 	}
+	s.rcaProvisional = newRCAProvisionalService(s)
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
 	runner.scaleOutEnabled = cfg.ScaleOutEnabled
 	runner.scaleOutMaxSlots = cfg.ScaleOutMaxSlots
@@ -1590,6 +1595,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.mux.Handle("GET /api/v1/tests/{id}", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}", auth(http.HandlerFunc(s.handleGetTest))))))
 	s.mux.Handle("GET /api/v1/tests/{id}/manifest", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/manifest", auth(http.HandlerFunc(s.handleGetTestManifest))))))
 	s.mux.Handle("GET /api/v1/tests/{id}/sla-status", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/sla-status", auth(http.HandlerFunc(s.handleGetTestSLAStatus))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/provisional-analysis", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/provisional-analysis", auth(http.HandlerFunc(s.handleGetRCAProvisional))))))
 	s.mux.Handle("GET /api/v1/tests/{id}/report", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/report", auth(http.HandlerFunc(s.handleGetTestHTMLReport))))))
 	s.mux.Handle("GET /api/v1/tests/{id}/report/annotations", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/report/annotations", auth(http.HandlerFunc(s.handleGetReportAnnotations))))))
 	s.mux.Handle("PUT /api/v1/tests/{id}/report/annotations", cors(log(s.withOwnerRouting("PUT /api/v1/tests/{id}/report/annotations", auth(http.HandlerFunc(s.handleSaveReportAnnotations))))))
@@ -2351,6 +2357,7 @@ func (s *Server) Start() (startErr error) {
 	s.startArchiveFinalizationRetry()
 	s.startProviderMonitoring()
 	s.startRCAAnalysisWorker()
+	s.startRCAProvisionalWorker()
 	s.startEvaluationWorker()
 	s.startAccessReviewNotifierCadence()
 	s.startTelemetryNotificationWorker()
@@ -3027,6 +3034,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 		&s.providerMonitoringCancel,
 		&s.evaluationCancel,
 		&s.rcaCancel,
+		&s.rcaProvisionalCancel,
 	)
 	stopBackgroundWorkerWithDone(ctx, &s.archiveFinalizationCancel, &s.archiveFinalizationDone)
 	s.stopRemoteRunCleanupRetry(ctx)

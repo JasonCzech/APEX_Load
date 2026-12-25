@@ -8567,6 +8567,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/tests/{id}/provisional-analysis",
+      "operationId": "handleGetRCAProvisional",
+      "summary": "Get RCA Provisional",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/tests/{id}/publish/confluence",
       "operationId": "handleGetConfluencePublicationStatus",
       "summary": "Get Confluence Publication Status",

@@ -1698,7 +1698,11 @@ func rcaReasonText(reason string) string {
 type rcaSeriesWords struct{ ids *regexp.Regexp }
 
 func newRCASeriesWords(a *rca.Assessment) rcaSeriesWords {
-	ids := rcaNamedSeries(a)
+	return seriesWordsOf(rcaNamedSeries(a))
+}
+
+func seriesWordsOf(ids []string) rcaSeriesWords {
+	slices.Sort(ids)
 	// One may begin with another: the longest is the one meant.
 	slices.SortStableFunc(ids, func(a, b string) int { return len(b) - len(a) })
 	for i, id := range ids {

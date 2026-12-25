@@ -730363,6 +730363,194 @@ paths:
       tags:
         - Tests
       x-handler: handlePreparation
+  /api/v1/tests/{id}/provisional-analysis:
+    get:
+      summary: Get RCA Provisional
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleGetRCAProvisional
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available:
+                    type: boolean
+                  readings:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        changes:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              amount:
+                                type: string
+                              direction:
+                                type: string
+                              onset:
+                                type: string
+                                format: date-time
+                              title:
+                                type: string
+                            required:
+                              - amount
+                              - direction
+                              - onset
+                              - title
+                        computed_at:
+                          type: string
+                          format: date-time
+                        evidence_through:
+                          type: string
+                          format: date-time
+                        generation:
+                          type: integer
+                          format: int64
+                        label:
+                          type: string
+                        level:
+                          type: object
+                          properties:
+                            end:
+                              type: string
+                              format: date-time
+                            label:
+                              type: string
+                            rate:
+                              type: number
+                              format: double
+                            start:
+                              type: string
+                              format: date-time
+                            vusers:
+                              type: number
+                              format: double
+                          required:
+                            - end
+                            - label
+                            - start
+                        missing_evidence:
+                          type: array
+                          items:
+                            type: string
+                        more_changes:
+                          type: integer
+                          format: int64
+                        possible_explanations:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              confidence:
+                                type: string
+                              evidence:
+                                type: array
+                                items:
+                                  type: string
+                              reasons:
+                                type: array
+                                items:
+                                  type: string
+                              title:
+                                type: string
+                            required:
+                              - confidence
+                              - evidence
+                              - reasons
+                              - title
+                        project_id:
+                          type: string
+                        schema_version:
+                          type: string
+                        sequence:
+                          type: integer
+                          format: int64
+                        skipped_reason:
+                          type: string
+                        state:
+                          type: string
+                        test_id:
+                          type: string
+                        validity:
+                          type: object
+                          properties:
+                            reasons:
+                              type: array
+                              items:
+                                type: string
+                            verdict:
+                              type: string
+                          required:
+                            - reasons
+                            - verdict
+                          nullable: true
+                      required:
+                        - changes
+                        - computed_at
+                        - evidence_through
+                        - generation
+                        - label
+                        - level
+                        - missing_evidence
+                        - possible_explanations
+                        - project_id
+                        - schema_version
+                        - sequence
+                        - state
+                        - test_id
+                  reason:
+                    type: string
+                  schema_version:
+                    type: string
+                required:
+                  - available
+                  - readings
+                  - schema_version
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleGetRCAProvisional
   /api/v1/tests/{id}/publish/confluence:
     get:
       summary: Get Confluence Publication Status

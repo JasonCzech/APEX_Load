@@ -13,6 +13,7 @@ Run validity, evidence budgets, onset detection, browser anomalies, graph constr
 - [Root-cause hypotheses and capacity](#root-cause-hypotheses-and-capacity)
 - [Root-cause evaluation](#root-cause-evaluation)
 - [Root-cause analysis service](#root-cause-analysis-service)
+- [Provisional readings of a run in progress](#provisional-readings-of-a-run-in-progress)
 - [Baseline comparison](#baseline-comparison)
 
 ## Qualified diagnostics and dependency evidence
@@ -2853,6 +2854,61 @@ The schema holds `rca_evidence_revisions`, `rca_analyses` (with its
 `origin` column) and `rca_critiques` (added by pre-baseline releases 40, 42
 and 55; the fresh baseline creates them). The project
 analysis settings ride the project's settings JSON and need no release.
+
+## Provisional readings of a run in progress
+
+When a steady load level of a run ends, the controller that drives the run reads
+that level once: what changed within it, which changed first and what might
+explain it. The result is a **provisional reading**. It is a display aid only.
+The analysis of the finished run's archive replaces it.
+
+A project gets readings when its root-cause analyses are both computed and shown
+(`root_cause.enabled` and `root_cause.present`). There is no separate setting.
+
+**When one appears.** Levels are found with the rule the archive uses: load
+within 5% of its mean, with no pause or missed interval, for about 90 seconds or
+more (the first 30 are left out). The end of an authored stage at which the load
+does not change is no boundary. A run that ends while its load is steady gets no
+reading of its last level. If a newer level ends while one is waiting, only the
+newer one is read.
+
+**What it uses.** The intervals the controller holds in memory (transactions,
+load generators, devices and model latencies), read with the archive's own code,
+and what the run's monitors have delivered. Every reading lists what it lacks:
+
+- comparison with a baseline run
+- request-level evidence (calls, dependencies, errors and phases)
+- approved system mappings
+- monitor data that arrives later
+
+It also names a monitor source it left out because that source could not be read
+or holds more than one reading takes, and says when the run's oldest intervals are
+no longer in memory. Changes that chance explains are not listed. A possible
+explanation is never more than `low` confidence, whatever the evidence, and has no
+probability. `nothing_found` means that no change was found, not that the run is
+healthy.
+
+**Limits.** A controller reads one level at a time, apart from the publication of
+metrics, which never waits for it. A reading may take 5 seconds and 64 MiB of heap
+growth, over 300 series of 3,600 points; its monitor reads may take 200 batches,
+50,000 points and 2 seconds. Out of time or memory it keeps nothing it had found:
+the reading is `skipped`, with the reason, and the level is not tried again. A
+reading is at most 32 KiB.
+
+**What it never does.** No stop rule, SLA, CI result, Check, notification, report,
+critique, bundle, history or export reads one, and none is stored. Tests hold the
+code to that (`TestRCAProvisionalIsNamedNowhereElse`,
+`TestRCAProvisionalTypesAreUnreachable`).
+
+**Where it is kept.** In the memory of the controller that drives the run: the
+latest 5 readings of up to 64 runs. They are dropped when the run is deleted,
+started again or moves to another controller, when the project turns the feature
+off, once the run's own analysis completes, and 30 minutes after the run ends.
+After a restart or a failover the next level to end gives the next reading.
+
+`GET /api/v1/tests/{id}/provisional-analysis` returns them, and each is sent to the
+run's viewers as an `rca_provisional` WebSocket message. See the
+[API user guide](API_USER_GUIDE.md).
 
 ## Baseline comparison
 

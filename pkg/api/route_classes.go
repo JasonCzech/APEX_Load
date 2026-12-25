@@ -298,6 +298,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"GET /api/v1/tests/{id}/live-tables/{tableID}/rows":        {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
 	"GET /api/v1/tests/{id}/messaging-progress":                {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
 	"GET /api/v1/tests/{id}/metrics":                           {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable},
+	"GET /api/v1/tests/{id}/provisional-analysis":              {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"GET /api/v1/tests/{id}/sla-status":                        {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},
 	"GET /api/v1/tests/{id}/stream":                            {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestLocalDurable, DirectFanoutIfHealthy: true},
 	"GET /api/v1/tests/{id}/transactions/live/{event_id}":      {Class: routeClassTestOwner, AuthProfile: routeAuthGeneric, TerminalPolicy: terminalTestPreferSlotFallbackLocal},

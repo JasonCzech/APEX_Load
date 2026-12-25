@@ -221,6 +221,9 @@ type TestRunner struct {
 	// runs (display only; see metric_sla_live.go).
 	metricSLALiveOnce  sync.Once
 	metricSLALiveCache *metricSLALiveCache
+	// rcaProvisionalObserver sees the load of each published interval (display
+	// only; see rca_provisional.go); nil on a controller that serves no viewers.
+	rcaProvisionalObserver atomic.Pointer[func(rcaProvisionalSample)]
 	// telemetrySegmentMu serializes telemetry policy changes (TEL-B).
 	telemetrySegmentMu sync.Mutex
 	grantStateSeq      atomic.Uint64

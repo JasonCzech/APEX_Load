@@ -99705,6 +99705,85 @@ export interface operations {
       };
     };
   };
+  "handleGetRCAProvisional": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "available": boolean;
+            "readings": Array<{
+              "changes": Array<{
+                "amount": string;
+                "direction": string;
+                "onset": string;
+                "title": string;
+              }>;
+              "computed_at": string;
+              "evidence_through": string;
+              "generation": number;
+              "label": string;
+              "level": {
+                "end": string;
+                "label": string;
+                "rate"?: number;
+                "start": string;
+                "vusers"?: number;
+              };
+              "missing_evidence": Array<string>;
+              "more_changes"?: number;
+              "possible_explanations": Array<{
+                "confidence": string;
+                "evidence": Array<string>;
+                "reasons": Array<string>;
+                "title": string;
+              }>;
+              "project_id": string;
+              "schema_version": string;
+              "sequence": number;
+              "skipped_reason"?: string;
+              "state": string;
+              "test_id": string;
+              "validity"?: ({
+                "reasons": Array<string>;
+                "verdict": string;
+              }) | null;
+            }>;
+            "reason"?: string;
+            "schema_version": string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetRCARevisionDiff": {
     parameters: {
       "path": {
@@ -276431,6 +276510,9 @@ export interface paths {
     "get": operations["handlePreparation_2"];
     "post": operations["handlePreparation_3"];
     "delete": operations["handlePreparation"];
+  };
+  "/api/v1/tests/{id}/provisional-analysis": {
+    "get": operations["handleGetRCAProvisional"];
   };
   "/api/v1/tests/{id}/publish/confluence": {
     "get": operations["handleGetConfluencePublicationStatus"];

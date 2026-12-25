@@ -839,6 +839,7 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	testID := test.ID
 	testName := test.Name
 	projectID := normalizeProjectID(test.ProjectID)
+	provisionalIdentity := rcaProvisionalIdentityOf(test)
 	goalConfig := cloneGoalConfig(test.GoalConfig)
 	scrubber := newManagedTestTelemetryTextScrubber(test)
 	tr.mu.Unlock()
@@ -876,6 +877,7 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	if emitSheddingWarning {
 		tr.broadcastOpenWorkloadShedding(test, sheddedArrivals, now)
 	}
+	tr.observeRCAProvisionalLoad(testID, provisionalIdentity, publishedLive)
 	return true
 }
 

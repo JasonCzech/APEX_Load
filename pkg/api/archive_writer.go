@@ -515,19 +515,10 @@ func (w *runArchiveWriter) RecordTransaction(result *protocol.Result) error {
 	return w.RecordResult(result)
 }
 
-func (w *runArchiveWriter) RecordResourceSample(timestamp time.Time, activeVUsers int64, resources *engine.SystemResources) error {
-	if resources == nil {
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.flushErr != nil {
-		return w.flushErr
-	}
-	record := ResourceSample{
+// resourceSampleFromLive is a load generator's resource use as a run archives it.
+func resourceSampleFromLive(timestamp time.Time, activeVUsers int64, resources *engine.SystemResources) ResourceSample {
+	return ResourceSample{
 		Timestamp:                         timestamp,
-		TestID:                            w.manifest.TestID,
-		TestName:                          w.manifest.TestName,
 		ActiveVUsers:                      activeVUsers,
 		CPUProcessPct:                     resources.CPUProcessPct,
 		CPUFreePct:                        resources.CPUFreePct,
@@ -574,12 +565,59 @@ func (w *runArchiveWriter) RecordResourceSample(timestamp time.Time, activeVUser
 		External:                          cloneFloat64Map(resources.External),
 		ContainerCPUPeriodsDelta:          resources.ContainerCPUPeriodsDelta,
 	}
+}
+
+func (w *runArchiveWriter) RecordResourceSample(timestamp time.Time, activeVUsers int64, resources *engine.SystemResources) error {
+	if resources == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.flushErr != nil {
+		return w.flushErr
+	}
+	record := resourceSampleFromLive(timestamp, activeVUsers, resources)
+	record.TestID, record.TestName = w.manifest.TestID, w.manifest.TestName
 	if err := w.resourceEncoder.Encode(record); err != nil {
 		w.flushErr = err
 		return err
 	}
 	w.manifest.ResourceSampleCount++
 	return nil
+}
+
+// intervalMeasuresFromLive is what a published interval measured of the run as a
+// whole, as a run archives it; its breakdowns are left out.
+func intervalMeasuresFromLive(live *LiveMetrics) IntervalSummaryRecord {
+	activeRuntimeSeconds := live.ActiveRuntimeSeconds
+	intervalAttempts := live.TotalTx + live.TotalErrors
+	return IntervalSummaryRecord{
+		ObservationState:       live.ObservationState,
+		CompletedIterations:    live.CompletedIterations,
+		Timestamp:              live.Timestamp,
+		ActiveVUsers:           live.ActiveVUsers,
+		TPS:                    live.TPS,
+		TargetTPS:              live.TargetTPS,
+		AttemptedTPS:           live.AttemptedTPS,
+		ThroughputGapPct:       live.ThroughputGapPct,
+		ThroughputTargetMissed: live.ThroughputTargetMissed,
+		AvgResponseMs:          live.AvgResponseMs,
+		ErrorPct:               live.ErrorPct,
+		TotalTx:                live.TotalTx,
+		TotalErrors:            live.TotalErrors,
+		P50Ms:                  live.P50Ms,
+		P90Ms:                  live.P90Ms,
+		P95Ms:                  live.P95Ms,
+		P99Ms:                  live.P99Ms,
+		AvgDNSMs:               live.AvgDNSMs,
+		AvgConnectMs:           live.AvgConnectMs,
+		AvgTLSMs:               live.AvgTLSMs,
+		AvgTTFBMs:              live.AvgTTFBMs,
+		AvgWaitMs:              live.AvgWaitMs,
+		SampleWindowSeconds:    live.SampleWindowSeconds,
+		IntervalAttempts:       &intervalAttempts,
+		ActiveRuntimeSeconds:   &activeRuntimeSeconds,
+	}
 }
 
 func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
@@ -591,61 +629,33 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 	if w.flushErr != nil {
 		return w.flushErr
 	}
-	activeRuntimeSeconds := live.ActiveRuntimeSeconds
-	intervalAttempts := live.TotalTx + live.TotalErrors
-	record := IntervalSummaryRecord{
-		LLM:                      live.LLM.Clone(),
-		JavaHTTP:                 live.JavaHTTP.Retained(),
-		MessagingProgress:        live.MessagingProgress.Clone(),
-		Messaging:                protocol.CloneMessagingSummaries(live.Messaging),
-		ObservationState:         live.ObservationState,
-		CompletedIterations:      live.CompletedIterations,
-		Timestamp:                live.Timestamp,
-		TestID:                   w.manifest.TestID,
-		TestName:                 w.manifest.TestName,
-		ActiveVUsers:             live.ActiveVUsers,
-		TPS:                      live.TPS,
-		TargetTPS:                live.TargetTPS,
-		AttemptedTPS:             live.AttemptedTPS,
-		ThroughputGapPct:         live.ThroughputGapPct,
-		ThroughputTargetMissed:   live.ThroughputTargetMissed,
-		AvgResponseMs:            live.AvgResponseMs,
-		ErrorPct:                 live.ErrorPct,
-		TotalTx:                  live.TotalTx,
-		TotalErrors:              live.TotalErrors,
-		IntervalAttempts:         &intervalAttempts,
-		SLAEligible:              cloneInt64Ptr(live.SLAEligible),
-		SLAMissed:                cloneInt64Ptr(live.SLAMissed),
-		P50Ms:                    live.P50Ms,
-		P90Ms:                    live.P90Ms,
-		P95Ms:                    live.P95Ms,
-		P99Ms:                    live.P99Ms,
-		AvgDNSMs:                 live.AvgDNSMs,
-		AvgConnectMs:             live.AvgConnectMs,
-		AvgTLSMs:                 live.AvgTLSMs,
-		AvgTTFBMs:                live.AvgTTFBMs,
-		AvgWaitMs:                live.AvgWaitMs,
-		PhaseObserved:            live.PhaseObserved.Clone(),
-		PhasePercentiles:         live.PhasePercentiles.Clone(),
-		AvgServerMs:              cloneFloat64Ptr(live.AvgServerMs),
-		AvgNoResponseMs:          cloneFloat64Ptr(live.AvgNoResponseMs),
-		LoadLevels:               append([]ActiveLoadLevel(nil), live.LoadLevels...),
-		ActiveRuntimeSeconds:     &activeRuntimeSeconds,
-		SampleWindowSeconds:      live.SampleWindowSeconds,
-		LoadLevelDurationDigests: loadLevelDurationDigests(live.GroupMetrics),
-		Groups:                   cloneGroupLiveMetricsMap(live.GroupMetrics),
-		Transactions:             intervalTransactionsFromLive(live.Transactions),
-		ByRegion:                 intervalTransactionsFromLive(live.ByRegion),
-		Browser:                  cloneBrowserLiveMetrics(live.Browser),
-		BrowserDocuments:         live.BrowserDocuments.Clone(),
-		BrowserByDevice:          cloneBrowserByDeviceMetrics(live.BrowserByDevice),
-		Device:                   live.Device.Clone(),
-		Telemetry:                archivedTelemetryHealth(live.Telemetry),
-		TelemetryStatus:          cloneTelemetryRunHealth(live.TelemetryStatus),
-		ELK:                      cloneELKCaptureStatus(live.ELK),
-		Dynatrace:                cloneDynatraceCaptureStatus(live.Dynatrace),
-		Latency:                  cloneNetworkLatency(live.Latency),
-	}
+	record := intervalMeasuresFromLive(live)
+	record.LLM = live.LLM.Clone()
+	record.JavaHTTP = live.JavaHTTP.Retained()
+	record.MessagingProgress = live.MessagingProgress.Clone()
+	record.Messaging = protocol.CloneMessagingSummaries(live.Messaging)
+	record.TestID = w.manifest.TestID
+	record.TestName = w.manifest.TestName
+	record.SLAEligible = cloneInt64Ptr(live.SLAEligible)
+	record.SLAMissed = cloneInt64Ptr(live.SLAMissed)
+	record.PhaseObserved = live.PhaseObserved.Clone()
+	record.PhasePercentiles = live.PhasePercentiles.Clone()
+	record.AvgServerMs = cloneFloat64Ptr(live.AvgServerMs)
+	record.AvgNoResponseMs = cloneFloat64Ptr(live.AvgNoResponseMs)
+	record.LoadLevels = append([]ActiveLoadLevel(nil), live.LoadLevels...)
+	record.LoadLevelDurationDigests = loadLevelDurationDigests(live.GroupMetrics)
+	record.Groups = cloneGroupLiveMetricsMap(live.GroupMetrics)
+	record.Transactions = intervalTransactionsFromLive(live.Transactions)
+	record.ByRegion = intervalTransactionsFromLive(live.ByRegion)
+	record.Browser = cloneBrowserLiveMetrics(live.Browser)
+	record.BrowserDocuments = live.BrowserDocuments.Clone()
+	record.BrowserByDevice = cloneBrowserByDeviceMetrics(live.BrowserByDevice)
+	record.Device = live.Device.Clone()
+	record.Telemetry = archivedTelemetryHealth(live.Telemetry)
+	record.TelemetryStatus = cloneTelemetryRunHealth(live.TelemetryStatus)
+	record.ELK = cloneELKCaptureStatus(live.ELK)
+	record.Dynatrace = cloneDynatraceCaptureStatus(live.Dynatrace)
+	record.Latency = cloneNetworkLatency(live.Latency)
 	record.LoadLevelDurationSketches = loadLevelDurationSketches(live.GroupMetrics)
 	if err := w.summaryEncoder.Encode(record); err != nil {
 		w.flushErr = err

@@ -25,6 +25,62 @@ func baselineStableWindows(summaries []IntervalSummaryRecord, started time.Time,
 // start may sit from the previous interval's end and still continue a span.
 const stableWindowContiguity = 0.25
 
+// steadySpan is a stretch of consecutive intervals at one load. A live run
+// follows its load with it too, one interval at a time.
+type steadySpan struct {
+	intervals                     int
+	start, end                    float64
+	sum, weight, minimum, maximum float64
+}
+
+// ends reports whether an interval does not continue the span: its load is off
+// the span's weighted mean, or takes another interval's off it, by over 5%, or
+// it does not follow the span's last interval.
+func (s *steadySpan) ends(start, duration, load float64) bool {
+	if s.intervals == 0 {
+		return false
+	}
+	mean := (s.sum + load*duration) / (s.weight + duration)
+	low, high := math.Min(s.minimum, load), math.Max(s.maximum, load)
+	if math.Abs(low-mean) > mean*.05+1e-9 || math.Abs(high-mean) > mean*.05+1e-9 {
+		return true
+	}
+	// A missed interval leaves a gap of about an interval; the jitter
+	// between a summary's timestamp and its measured window is a few
+	// milliseconds and must not end a steady span.
+	return math.Abs(start-s.end) > math.Max(.001, duration*stableWindowContiguity)
+}
+
+// add takes in an interval that continues the span or begins it.
+func (s *steadySpan) add(start, duration, load float64) {
+	if s.intervals == 0 {
+		s.start, s.minimum, s.maximum = start, load, load
+	}
+	s.intervals++
+	s.end = start + duration
+	s.sum += load * duration
+	s.weight += duration
+	s.minimum, s.maximum = math.Min(s.minimum, load), math.Max(s.maximum, load)
+}
+
+// steadyIntervalPaused reports whether an interval includes a pause: its
+// active-runtime clock did not advance by the interval's length.
+func steadyIntervalPaused(active, previous, duration float64) bool {
+	return active-previous < duration-.5
+}
+
+// steadyIntervalUsable reports whether an interval can be part of a steady span.
+func steadyIntervalUsable(estimated, paused bool, duration, load float64, vusers int64) bool {
+	return !estimated && !paused && duration > 0 && load > 0 && vusers > 0
+}
+
+const (
+	// steadySettleSeconds of each span are left out, and steadyMinimumSeconds
+	// must be left after that for it to be a window.
+	steadySettleSeconds  = 30
+	steadyMinimumSeconds = 60
+)
+
 // stableLoadWindows finds the steady spans of the load loadOf measures; an
 // interval it cannot measure ends a span.
 func stableLoadWindows(summaries []IntervalSummaryRecord, started time.Time, group string, selection BaselineComparisonWindow, loadOf func(IntervalSummaryRecord) (float64, bool)) []BaselineLoadWindow {
@@ -38,12 +94,12 @@ func stableLoadWindows(summaries []IntervalSummaryRecord, started time.Time, gro
 	}
 	var pending []interval
 	previousLoad := 0.0
-	sum, weight, minimum, maximum := 0.0, 0.0, math.Inf(1), math.Inf(-1)
+	var span steadySpan
 	flush := func() {
 		if len(pending) == 0 {
 			return
 		}
-		settle := pending[0].start + 30
+		settle := pending[0].start + steadySettleSeconds
 		var kept []interval
 		for _, v := range pending {
 			if v.start >= settle && v.start >= selection.StartSeconds && (selection.EndSeconds == 0 || v.end <= selection.EndSeconds) {
@@ -61,13 +117,13 @@ func stableLoadWindows(summaries []IntervalSummaryRecord, started time.Time, gro
 		}
 		previousLoad = rawLoad
 		pending = nil
-		sum, weight, minimum, maximum = 0, 0, math.Inf(1), math.Inf(-1)
+		span = steadySpan{}
 		if len(kept) == 0 {
 			return
 		}
 		w := BaselineLoadWindow{BaselineComparisonWindow: BaselineComparisonWindow{kept[0].start, kept[len(kept)-1].end}, Group: group, Direction: direction, Mix: map[string]float64{}}
 		seconds := w.EndSeconds - w.StartSeconds
-		if seconds < 60 {
+		if seconds < steadyMinimumSeconds {
 			return
 		}
 		// Weights are each interval's share of the measured time, not of the
@@ -97,9 +153,8 @@ func stableLoadWindows(summaries []IntervalSummaryRecord, started time.Time, gro
 			flush()
 			continue
 		}
-		// An active-runtime clock that did not advance means this interval includes a pause.
-		paused := i > 0 && s.ActiveRuntimeSeconds != nil && summaries[i-1].ActiveRuntimeSeconds != nil && *s.ActiveRuntimeSeconds-*summaries[i-1].ActiveRuntimeSeconds < duration-.5
-		if estimated || paused || duration <= 0 || load <= 0 || s.ActiveVUsers <= 0 {
+		paused := i > 0 && s.ActiveRuntimeSeconds != nil && summaries[i-1].ActiveRuntimeSeconds != nil && steadyIntervalPaused(*s.ActiveRuntimeSeconds, *summaries[i-1].ActiveRuntimeSeconds, duration)
+		if !steadyIntervalUsable(estimated, paused, duration, load, s.ActiveVUsers) {
 			flush()
 			continue
 		}
@@ -110,23 +165,11 @@ func stableLoadWindows(summaries []IntervalSummaryRecord, started time.Time, gro
 			}
 		}
 		v := interval{start, end, load, float64(s.ActiveVUsers), mix}
-		if len(pending) > 0 {
-			mean := (sum + load*duration) / (weight + duration)
-			low, high := math.Min(minimum, load), math.Max(maximum, load)
-			valid := math.Abs(low-mean) <= mean*.05+1e-9 && math.Abs(high-mean) <= mean*.05+1e-9
-
-			// A missed interval leaves a gap of about an interval; the jitter
-			// between a summary's timestamp and its measured window is a few
-			// milliseconds and must not end a steady span.
-			if !valid || math.Abs(start-pending[len(pending)-1].end) > math.Max(.001, duration*stableWindowContiguity) {
-				flush()
-			}
+		if span.ends(start, duration, load) {
+			flush()
 		}
 		pending = append(pending, v)
-		sum += load * duration
-		weight += duration
-		minimum = math.Min(minimum, load)
-		maximum = math.Max(maximum, load)
+		span.add(start, duration, load)
 	}
 	flush()
 	return result
