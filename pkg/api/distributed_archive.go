@@ -2426,6 +2426,15 @@ func messageDetailBudgetsForTest(test *ManagedTest) map[string]*controllerMessag
 	return budgets
 }
 
+// groupRetainsRunEvidence reports whether the group's script leaves
+// config.log.redact_run_evidence off, also once the run ended and dropped it.
+func groupRetainsRunEvidence(group TestGroup) bool {
+	if group.script == nil {
+		return group.retainsRunEvidence
+	}
+	return !engine.ScriptRedactsRunEvidence(group.script)
+}
+
 // authoredRequestRetentionForTest maps each group of test to whether its
 // staged script leaves config.log.redact_run_evidence off. Groups sharing a
 // name retain authored requests only when every such script does.
@@ -2436,7 +2445,7 @@ func authoredRequestRetentionForTest(test *ManagedTest) map[string]bool {
 	out := make(map[string]bool, len(test.Groups))
 	for _, group := range test.Groups {
 		name := strings.TrimSpace(group.Name)
-		retains := group.script != nil && !engine.ScriptRedactsRunEvidence(group.script)
+		retains := groupRetainsRunEvidence(group)
 		if previous, ok := out[name]; ok {
 			retains = retains && previous
 		}

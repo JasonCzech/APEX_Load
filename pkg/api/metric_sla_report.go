@@ -709,14 +709,21 @@ func compareBaselineMetricSLAs(current *baselineComparisonRun, baselines []*base
 // literal text: secrets are scrubbed, line breaks and control characters
 // become spaces, and Markdown and HTML punctuation is backslash-escaped, so a
 // metric name or message cannot start a heading, a link, an image or markup.
+// A bare address is not linked, and an @ notifies nobody: a zero-width space
+// follows it, for a host resolves mentions after it has read the escapes.
 func ciMarkdownLineText(value string, limit int) string {
 	value = sanitizeCIExternalText(value, limit)
 	var b strings.Builder
-	for _, r := range value {
+	for i, r := range value {
 		switch {
 		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029:
 			b.WriteRune(' ')
 		case strings.ContainsRune("\\`*_{}[]()<>#!|~&", r):
+			b.WriteRune('\\')
+			b.WriteRune(r)
+		case r == '@':
+			b.WriteString("@\u200b")
+		case r == ':' && strings.HasPrefix(value[i:], "://"), r == '.' && i >= 3 && strings.EqualFold(value[i-3:i], "www"):
 			b.WriteRune('\\')
 			b.WriteRune(r)
 		default:

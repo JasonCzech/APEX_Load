@@ -74,6 +74,8 @@ func rcaHandoffServer(t *testing.T, a *rca.Assessment, exemplars, redact bool) (
 	server.runner.mu.Lock()
 	server.runner.tests[rcaHandoffRun] = &ManagedTest{ID: rcaHandoffRun, Name: "Nightly *soak*", ProjectID: storage.DefaultProjectID, Status: "COMPLETE", DynatraceCapture: &DynatraceCaptureConfig{ConnectionID: "dt-links"},
 		Groups: []TestGroup{{Name: "shop", script: &dsl.Script{Config: dsl.ScriptConfig{Log: dsl.LogConfig{RedactRunEvidence: &redact}}}}}}
+	// A run's analysis follows its end, by when it dropped its scripts.
+	compactTerminalManagedTestLocked(server.runner.tests[rcaHandoffRun])
 	server.runner.mu.Unlock()
 	created, _, err := store.CreateRCAAnalysis(storage.DefaultProjectID, rcaHandoffRun, strings.Repeat("a", 64), []byte(`{}`), exemplarFixtureStart)
 	if err != nil {
@@ -142,6 +144,25 @@ func TestRCAHandoffGoldens(t *testing.T) {
 				t.Errorf("%+v", x)
 			}
 		}
+	}
+}
+
+// The actions of a transaction inside the one that changed are its too.
+func TestRCAHandoffOfANestedTransaction(t *testing.T) {
+	a := rcaHandoffAssessment()
+	inner := "transaction:Pay"
+	a.Graph.Nodes = append(a.Graph.Nodes, rca.GraphNode{ID: inner, Kind: rca.NodeTransaction, Label: "Pay"})
+	for i, edge := range a.Graph.Edges {
+		if edge.Kind == rca.EdgeContains && strings.HasPrefix(edge.To, "action:") {
+			a.Graph.Edges[i].From = inner
+			a.Graph.Edges = append(a.Graph.Edges, rca.GraphEdge{Kind: rca.EdgeContains, From: edge.From, To: inner, Used: true},
+				rca.GraphEdge{Kind: rca.EdgeContains, From: inner, To: edge.From, Used: true})
+			break
+		}
+	}
+	server, _, path := rcaHandoffServer(t, a, true, false)
+	if out, _ := rcaHandoffOf(t, server, path); len(out.Exemplars) != maxRCAHandoffExemplars {
+		t.Fatalf("%q", out.ExemplarNote)
 	}
 }
 

@@ -160,6 +160,63 @@ func TestRCAChartWithoutAnOnset(t *testing.T) {
 	}
 }
 
+// A value is drawn for its own bucket and no longer: a step nothing was measured
+// in is null, and so is what lies between the samples of an excerpt.
+func TestRCAChartValuesHoldForTheirBucket(t *testing.T) {
+	at := func(seconds int) time.Time { return rcaChartRun.Add(time.Duration(seconds) * time.Second) }
+	s := rca.Series{ID: "s", Bucket: 10 * time.Second}
+	for _, second := range []int{0, 10, 30, 40} {
+		s.Points = append(s.Points, rca.SeriesPoint{At: at(second), Value: float64(second + 1), Valid: true})
+	}
+	line := func(values []*float64) string {
+		var out []string
+		for _, v := range values {
+			if v == nil {
+				out = append(out, "-")
+			} else {
+				out = append(out, fmt.Sprint(*v))
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	for name, tc := range map[string]struct {
+		sampled        bool
+		start, step, n int
+		want           string
+	}{
+		"a missing bucket":        {false, 0, 10, 5, "1 11 - 31 41"},
+		"steps off the buckets":   {false, 7, 10, 4, "11 - 31 41"},
+		"finer steps":             {false, 0, 5, 10, "1 1 11 11 - - 31 31 41 41"},
+		"finer steps of a sample": {true, 0, 5, 10, "1 - 11 - - - 31 - 41 -"},
+	} {
+		if got := line(rcaChartValues(s, tc.sampled, at(tc.start), time.Duration(tc.step)*time.Second, tc.n)); got != tc.want {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+	}
+	// Sampled every 100 s or 200 s, and changed between two samples.
+	onset := at(550)
+	v := func(x float64) *float64 { return &x }
+	excerpt := RCAEvidenceExcerpt{Series: "transaction/a/p95_ms", Sampled: true}
+	for _, second := range []int{0, 100, 200, 400, 500, 700, 800, 1000, 1100} {
+		value := 1.0
+		if second > 550 {
+			value = 9
+		}
+		excerpt.Points = append(excerpt.Points, RCAExcerptPoint{At: at(second), Value: v(value)})
+	}
+	a := &rca.Assessment{Anomalies: []rca.Anomaly{{ID: "s", Series: excerpt.Series, Onset: onset, End: at(1100)}}, Hypotheses: []rca.Hypothesis{{ID: "h", Rank: 1, Symptoms: []string{"s"}, ConfidenceSymptom: "s"}}}
+	charts := rcaChartsOf(rcaAnalysisPayload{Assessment: a, Excerpts: []RCAEvidenceExcerpt{excerpt}})
+	if len(charts) != 1 || charts[0].StepMs != 200_000 {
+		t.Fatalf("%+v", charts)
+	}
+	for i, value := range charts[0].Series[0].Values {
+		from := charts[0].Start.Add(time.Duration(i) * 200 * time.Second)
+		if value == nil && !from.After(at(1100)) || value != nil && (*value == 9) != !from.Before(onset) {
+			t.Errorf("at %s: %s", from, line(charts[0].Series[0].Values))
+		}
+	}
+}
+
 // An analysis from before charts were stored is drawn from its excerpts.
 func TestRCAChartsFallBackToExcerpts(t *testing.T) {
 	a, series, levels := rcaChartFixture()
@@ -194,6 +251,12 @@ func TestStoredRCAChartsGoBeforeTheExcerpts(t *testing.T) {
 	payload.Charts[0].Series[0].Title = strings.Repeat("x", storage.MaxRCAPayloadBytes)
 	if _, err := boundStoredRCAPayload(&payload); err != nil || payload.Charts != nil || len(payload.Excerpts) != excerpts || len(a.Hypotheses) != 1 || !rcaLimitation(a, limitationAssessmentTrimmed) {
 		t.Fatalf("over it: %v, %d charts, %d excerpts", err, len(payload.Charts), len(payload.Excerpts))
+	}
+	// What was cut before does not spare the SLA details that must go too.
+	payload.Charts = rcaHypothesisCharts(a, series, levels, nil)
+	a.Acceptance.Details = []string{strings.Repeat("x", storage.MaxRCAPayloadBytes), "y"}
+	if _, err := boundStoredRCAPayload(&payload); err != nil || len(a.Acceptance.Details) != 0 {
+		t.Fatalf("%v, %d details", err, len(a.Acceptance.Details))
 	}
 }
 

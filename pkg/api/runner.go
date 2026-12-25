@@ -1484,6 +1484,9 @@ type TestGroup struct {
 	// Command Center edits apply the same rule to a run without a plan link,
 	// such as a revised copy of a plan entry run.
 	literalRuntimeIdentities bool
+	// retainsRunEvidence keeps, once compaction dropped the group's script, that
+	// it left config.log.redact_run_evidence off. False when unknown.
+	retainsRunEvidence bool
 }
 
 type GeneratorShardSummary struct {

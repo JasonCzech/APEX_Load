@@ -324,6 +324,7 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 			requiredRuntimeFeatureKnown:     true,
 			BrowserDocumentCaptureRequested: groupRequestsBrowserDocumentCapture(group),
 			browserHARCaptureRequested:      groupRequestsBrowserHARCapture(group),
+			retainsRunEvidence:              groupRetainsRunEvidence(group),
 			NoDeviceTransitionTransactions:  groupCannotEmitDeviceTransitionTransaction(group),
 		}
 	}

@@ -31,8 +31,15 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 		if err := csvWriter.Write(header); err != nil {
 			return err
 		}
-		if err := csvWriter.WriteAll(rows); err != nil {
-			return err
+		// Names come from the system under test, so none may start a formula.
+		for _, row := range rows {
+			safe := make([]string, len(row))
+			for i, cell := range row {
+				safe[i] = reportCSVSafeCell(cell)
+			}
+			if err := csvWriter.Write(safe); err != nil {
+				return err
+			}
 		}
 		csvWriter.Flush()
 		return csvWriter.Error()

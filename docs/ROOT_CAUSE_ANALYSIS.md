@@ -2640,7 +2640,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   `cause` or `contradicting`), its onset and that onset's uncertainty, and the
   steady `load`. All share one window (from before the earliest change to after
   the last, or the whole run when a change has no onset) of at most 120 steps.
-  A step holds its results' median, and is null without any; the step a change
+  A step holds its results' median, or the value of a wider bucket that covers its
+  middle, and is null without either; the step a change
   began in holds the onset's own value, so a change that lasted hours still
   shows where it began. `load_steps` say when the load changed. A series with
   `flat` is an indicator of the same cause that was judged from when the cause
@@ -2648,7 +2649,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   does not lower the confidence. The panel, HTML, light HTML, PDF, Word and
   PowerPoint draw one panel per series on one time axis, each on its own
   scale, for the hypotheses the report profile shows. An analysis stored
-  before `archive.18` is drawn from its excerpts, marked `sampled`. When an
+  before `archive.18` is drawn from its excerpts, marked `sampled`, in steps wide
+  enough for each to hold a sample, for a sample says nothing of the time after it. When an
   analysis is too large to store, its charts are cut before its excerpts.
 - **Agents and critiques.** An agent narrates an analysis from its bundle.
   What the devices logged and showed is not part of what the check reads: a time

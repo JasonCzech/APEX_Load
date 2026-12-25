@@ -15,8 +15,8 @@
 ## Where
 
 - **Changed:** Checkout
-- **Path:** Checkout → GET /cart → cart\]\(https://evil.example\) \<b\>\|\*svc\*
-- **Components:** cart\]\(https://evil.example\) \<b\>\|\*svc\*
+- **Path:** Checkout → GET /cart → cart\]\(https\://evil.example\) \<b\>\|\*svc\*
+- **Components:** cart\]\(https\://evil.example\) \<b\>\|\*svc\*
 - **Devices:** Pixel 8, Pixel 9
 - **App build:** 4.2.0 \(120\)
 - **In the report, for editors:** Pixel 9: 4 device log lines, a crash or not-responding report among them
@@ -38,8 +38,8 @@
 
 ## Next steps
 
-- On Pixel 9 and cart\]\(https://evil.example\) \<b\>\|\*svc\*, compare CPU and memory with their limits and requests, before and during the symptom.
-- On Pixel 9 and cart\]\(https://evil.example\) \<b\>\|\*svc\*, find the process or container that uses the most and whether its work per request grew.
+- On Pixel 9 and cart\]\(https\://evil.example\) \<b\>\|\*svc\*, compare CPU and memory with their limits and requests, before and during the symptom.
+- On Pixel 9 and cart\]\(https\://evil.example\) \<b\>\|\*svc\*, find the process or container that uses the most and whether its work per request grew.
 - To judge database wait too: connect the database's monitoring.
 - Likely fix: give it more CPU or memory, or add replicas.
 - Likely fix: reduce the work each request does there.

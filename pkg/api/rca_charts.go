@@ -95,12 +95,20 @@ type rcaChartPick struct {
 	series *rca.Series
 	change *rca.Anomaly
 	flat   bool
+	// gap is the widest distance between the points of a sampled series, whose
+	// points say nothing of what lies between them; zero for a whole series.
+	gap time.Duration
 }
 
 // rcaHypothesisCharts makes the charts of an analysis's leading hypotheses
 // from the series it judged. flat names the indicators of a hypothesis that did
 // not move.
 func rcaHypothesisCharts(a *rca.Assessment, series []rca.Series, levels []rca.LoadLevel, flat func(rca.Hypothesis) []string) []RCAHypothesisChart {
+	return rcaChartsFrom(a, series, nil, levels, flat)
+}
+
+// rcaChartsFrom is rcaHypothesisCharts with the sampled series' widest gaps.
+func rcaChartsFrom(a *rca.Assessment, series []rca.Series, gaps map[string]time.Duration, levels []rca.LoadLevel, flat func(rca.Hypothesis) []string) []RCAHypothesisChart {
 	byID := make(map[string]*rca.Series, len(series))
 	for i := range series {
 		byID[series[i].ID] = &series[i]
@@ -111,7 +119,11 @@ func rcaHypothesisCharts(a *rca.Assessment, series []rca.Series, levels []rca.Lo
 		if flat != nil {
 			quiet = flat(h)
 		}
-		if chart, ok := rcaHypothesisChart(h, rcaChartPicks(a, h, byID, quiet), levels, a.Detection.Params.LevelSettle); ok {
+		picks := rcaChartPicks(a, h, byID, quiet)
+		for i := range picks {
+			picks[i].gap = gaps[picks[i].series.ID]
+		}
+		if chart, ok := rcaHypothesisChart(h, picks, levels, a.Detection.Params.LevelSettle); ok {
 			out = append(out, chart)
 		}
 	}
@@ -213,7 +225,7 @@ func rcaHypothesisChart(h rca.Hypothesis, picks []rcaChartPick, levels []rca.Loa
 			*at = t
 		}
 	}
-	finest, widest := time.Duration(0), time.Duration(0)
+	finest, widest, gap := time.Duration(0), time.Duration(0), time.Duration(0)
 	undated := false
 	for _, pick := range picks {
 		points := pick.series.Points
@@ -234,7 +246,7 @@ func rcaHypothesisChart(h rca.Hypothesis, picks []rcaChartPick, levels []rca.Loa
 		if finest == 0 || bucket < finest {
 			finest = bucket
 		}
-		widest = max(widest, bucket)
+		widest, gap = max(widest, bucket), max(gap, pick.gap)
 	}
 	if from.IsZero() || undated {
 		from, to = first, last
@@ -253,7 +265,8 @@ func rcaHypothesisChart(h rca.Hypothesis, picks []rcaChartPick, levels []rca.Loa
 	}
 	// A step boundary falls on the first symptom's onset, which costs up to one
 	// more step at either end.
-	step := max(finest.Truncate(time.Millisecond), time.Millisecond)
+	// Each step of a sampled series is as wide as holds a sample.
+	step := max(finest.Truncate(time.Millisecond), gap, time.Millisecond)
 	if need := to.Sub(from) / (maxRCAChartPoints - 2); need > step {
 		step *= (need + step - 1) / step
 	}
@@ -265,13 +278,17 @@ func rcaHypothesisChart(h rca.Hypothesis, picks []rcaChartPick, levels []rca.Loa
 	}
 	chart := RCAHypothesisChart{HypothesisID: h.ID, Start: start.UTC(), StepMs: step.Milliseconds(), Series: []RCAChartSeries{}}
 	for _, pick := range picks {
-		s := RCAChartSeries{Role: pick.role, Series: pick.series.ID, Unit: pick.series.Unit, Flat: pick.flat, Values: rcaChartValues(*pick.series, start, step, n)}
+		s := RCAChartSeries{Role: pick.role, Series: pick.series.ID, Unit: pick.series.Unit, Flat: pick.flat, Values: rcaChartValues(*pick.series, pick.gap > 0, start, step, n)}
 		if x := pick.change; x != nil {
 			onset := x.Onset.UTC()
 			s.Onset, s.OnsetUncertaintyMs = &onset, x.OnsetUncertainty.Milliseconds()
 			at := int(x.Onset.Sub(start) / step)
-			if value := rcaChartValueAt(*pick.series, x.Onset); value != nil && !x.Onset.Before(start) && at < n {
-				s.Values[at] = value
+			if !x.Onset.Before(start) && at < n {
+				if pick.gap > 0 {
+					s.Values[at] = rcaChartFirst(*pick.series, x.Onset, start.Add(time.Duration(at+1)*step))
+				} else if value := rcaChartValueAt(*pick.series, x.Onset); value != nil {
+					s.Values[at] = value
+				}
 			}
 		}
 		if slices.ContainsFunc(s.Values, func(v *float64) bool { return v != nil }) {
@@ -326,9 +343,10 @@ func rcaChartLoadSeries(levels []rca.LoadLevel, start time.Time, step time.Durat
 }
 
 // rcaChartValues are a series's values on a grid of n steps. A step holds the
-// median of the points that began in it, or the value of a wider bucket that
-// still covers it; it is null where neither has a value.
-func rcaChartValues(s rca.Series, start time.Time, step time.Duration, n int) []*float64 {
+// median of the points that began in it, or the value of a bucket from before
+// that covers its middle; it is null where neither has a value. A sampled
+// series' points hold for no longer than their own moment.
+func rcaChartValues(s rca.Series, sampled bool, start time.Time, step time.Duration, n int) []*float64 {
 	out := make([]*float64, n)
 	next, _ := slices.BinarySearchFunc(s.Points, start, func(p rca.SeriesPoint, at time.Time) int { return p.At.Compare(at) })
 	for i := range out {
@@ -348,21 +366,31 @@ func rcaChartValues(s rca.Series, start time.Time, step time.Duration, n int) []
 				median = (median + values[len(values)/2-1]) / 2
 			}
 			out[i] = rcaChartNumber(median)
-		case next == first:
-			out[i] = rcaChartValueAt(s, end.Add(-step))
+		case next == first && !sampled:
+			out[i] = rcaChartValueAt(s, end.Add(-step/2))
 		}
 	}
 	return out
 }
 
+// rcaChartFirst is the first value a series has in a span.
+func rcaChartFirst(s rca.Series, from, to time.Time) *float64 {
+	for _, p := range s.Points {
+		if rcaChartUsable(p) && !p.At.Before(from) && p.At.Before(to) {
+			return rcaChartNumber(p.Value)
+		}
+	}
+	return nil
+}
+
 // rcaChartValueAt is what a series says of a moment: the value of the point
-// before it, unless that is over half a bucket out of date.
+// whose bucket covers it.
 func rcaChartValueAt(s rca.Series, at time.Time) *float64 {
 	i, found := slices.BinarySearchFunc(s.Points, at, func(p rca.SeriesPoint, at time.Time) int { return p.At.Compare(at) })
 	if !found {
 		i--
 	}
-	if i < 0 || !rcaChartUsable(s.Points[i]) || at.Sub(s.Points[i].At) >= rcaChartBucket(s, s.Points[i].At)*3/2 {
+	if i < 0 || !rcaChartUsable(s.Points[i]) || at.Sub(s.Points[i].At) >= rcaChartBucket(s, s.Points[i].At) {
 		return nil
 	}
 	return rcaChartNumber(s.Points[i].Value)
@@ -394,7 +422,8 @@ func rcaChartsOf(payload rcaAnalysisPayload) []RCAHypothesisChart {
 	}
 	leading := a.Hypotheses[:min(len(a.Hypotheses), maxRCAChartHypotheses)]
 	if slices.ContainsFunc(leading, func(h rca.Hypothesis) bool { return len(stored[h.ID].Series) == 0 }) && len(payload.Excerpts) > 0 {
-		for _, chart := range rcaHypothesisCharts(a, rcaExcerptSeries(payload.Excerpts), a.Detection.Levels, nil) {
+		series, gaps := rcaExcerptSeries(payload.Excerpts)
+		for _, chart := range rcaChartsFrom(a, series, gaps, a.Detection.Levels, nil) {
 			if _, ok := stored[chart.HypothesisID]; !ok {
 				chart.Sampled = true
 				stored[chart.HypothesisID] = chart
@@ -424,8 +453,9 @@ func rcaChartsOf(payload rcaAnalysisPayload) []RCAHypothesisChart {
 }
 
 // rcaExcerptSeries are the excerpts as series, each with the usual distance
-// between its points as its bucket.
-func rcaExcerptSeries(excerpts []RCAEvidenceExcerpt) []rca.Series {
+// between its points as its bucket, and the widest gap of each that was sampled.
+func rcaExcerptSeries(excerpts []RCAEvidenceExcerpt) ([]rca.Series, map[string]time.Duration) {
+	sampled := map[string]time.Duration{}
 	points := map[string][]rca.SeriesPoint{}
 	units := map[string]string{}
 	var order []string
@@ -434,6 +464,9 @@ func rcaExcerptSeries(excerpts []RCAEvidenceExcerpt) []rca.Series {
 			order = append(order, e.Series)
 		}
 		units[e.Series] = e.Unit
+		for i := 1; e.Sampled && i < len(e.Points); i++ {
+			sampled[e.Series] = max(sampled[e.Series], e.Points[i].At.Sub(e.Points[i-1].At))
+		}
 		for _, p := range e.Points {
 			point := rca.SeriesPoint{At: p.At, Valid: p.Value != nil}
 			if p.Value != nil {
@@ -458,7 +491,7 @@ func rcaExcerptSeries(excerpts []RCAEvidenceExcerpt) []rca.Series {
 		}
 		out = append(out, s)
 	}
-	return out
+	return out, sampled
 }
 
 // halveRCACharts drops charts from the end, the lowest-ranked hypotheses',

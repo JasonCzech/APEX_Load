@@ -380,10 +380,14 @@ func (s *Server) addRCAHandoffExemplars(out *RCAHandoff, a *rca.Assessment, test
 		out.ExemplarNote = "No exemplar traces were captured for this run. They need trace context on its requests."
 		return
 	}
+	// A nested transaction's actions are below its children.
 	wanted := map[string]bool{symptom.node: true}
-	for _, edge := range a.Graph.Edges {
-		if edge.Kind == rca.EdgeContains && edge.Used && edge.From == symptom.node {
-			wanted[edge.To] = true
+	for grew := true; grew; {
+		grew = false
+		for _, edge := range a.Graph.Edges {
+			if edge.Kind == rca.EdgeContains && edge.Used && wanted[edge.From] && !wanted[edge.To] {
+				wanted[edge.To], grew = true, true
+			}
 		}
 	}
 	top := &exemplarTopK{k: maxRCAHandoffExemplars}
