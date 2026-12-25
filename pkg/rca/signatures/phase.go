@@ -143,6 +143,11 @@ func (s Signature) judgePhases(w Weights, shift *PhaseShift, r *Result) {
 		}
 		r.Score += w.BonusPhase
 		r.PhaseSupported = true
+		for _, g := range shift.Grown {
+			if _, ok := s.explains(g.Phase, shift); ok {
+				r.PhaseShare += g.Share
+			}
+		}
 		note := shift.describe(g)
 		if indicator.NeedsHandshakes {
 			note += "; " + shift.HandshakeDetail

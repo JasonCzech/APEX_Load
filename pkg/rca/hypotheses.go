@@ -336,25 +336,37 @@ func sharedOrder(cause, symptom Anomaly) string {
 	return signatures.Unordered
 }
 
-// steadyBeside names a dependency the symptom calls besides those of nodes, whose
-// series of one evidence kind was judged throughout and had not changed when the
-// symptom began, or returns "".
-func (w symptomWalk) steadyBeside(symptom Anomaly, nodes []string, evidence string, series []Series, changes map[string][]Anomaly, unjudged func(Series) bool) string {
+// beside looks at the dependencies the symptom calls besides those of nodes, by
+// their series of one evidence kind. steady names one that was judged throughout
+// and had not changed when the symptom began, changed those that had risen by
+// enough to matter to it.
+func (w symptomWalk) beside(symptom Anomaly, nodes []string, kind, evidence string, series []Series, changes map[string][]Anomaly, unjudged func(Series) bool) (steady string, changed []string) {
+	comparable := kind == signatures.KindLatency && evidence == signatures.KindDownstreamLatency || kind == signatures.KindErrors && evidence == signatures.KindDownstreamErrors
 	for _, s := range series {
 		if !ownRequests(s, evidence) || measures(s) != evidence || s.role() != RoleCause {
 			continue
 		}
 		of := seriesNodes(s)
-		if len(of) == 0 || !slices.Contains(w.dependencies, of[0]) || slices.Contains(nodes, of[0]) || unjudged(s) {
+		if len(of) == 0 || !slices.Contains(w.dependencies, of[0]) || slices.Contains(nodes, of[0]) {
 			continue
 		}
-		if !slices.ContainsFunc(changes[s.ID], func(a Anomaly) bool {
-			return a.Scope == symptom.Scope && a.End.After(symptom.Onset.Add(-FlatLookback)) && onsetOrder(a, symptom) != signatures.Follows
-		}) {
-			return strings.TrimPrefix(of[0], NodeDependency+":")
+		moved, rose := false, false
+		for _, a := range changes[s.ID] {
+			if a.Scope != symptom.Scope || !a.End.After(symptom.Onset.Add(-FlatLookback)) || onsetOrder(a, symptom) == signatures.Follows {
+				continue
+			}
+			moved = true
+			rose = rose || observed(a, s) == DirectionIncrease && (!comparable || a.Effect >= DependencyMinShare*symptom.Effect)
+		}
+		name := strings.TrimPrefix(of[0], NodeDependency+":")
+		switch {
+		case rose:
+			changed = append(changed, name)
+		case !moved && steady == "" && !unjudged(s):
+			steady = name
 		}
 	}
-	return ""
+	return steady, uniqueSorted(changed)
 }
 
 // connected reports whether any of a series' nodes, through the graph's
@@ -559,10 +571,25 @@ func newEarlierEpisodes(symptom Anomaly, anomalies []Anomaly) earlierEpisodes {
 	return out
 }
 
+// accountsFor reports whether an episode of a symptom is what became of a cause's:
+// they overlapped, and it lasted as long as the cause did, or through most of it. A
+// brief one early in a long cause leaves the rest of that to explain what came
+// later.
+func accountsFor(symptom, cause Anomaly) bool {
+	if !cause.Onset.Before(symptom.End) || !symptom.Onset.Before(cause.End) {
+		return false
+	}
+	if !symptom.End.Add(symptom.OnsetUncertainty + cause.OnsetUncertainty).Before(cause.End) {
+		return true
+	}
+	from := latest(symptom.Onset, cause.Onset)
+	return 2*symptom.End.Sub(from) > cause.End.Sub(cause.Onset)
+}
+
 // explain reports whether an episode was over when the symptom began, and either
-// its series had changed again, the same way, by then, or the symptom had an
-// episode of its own at that time, which reason then says. Without either it may
-// be what the symptom came of, later.
+// its series had changed again, the same way, by then, or an earlier episode of the
+// symptom accounts for it, which reason then says. Without either it may be what
+// the symptom came of, later.
 func (e earlierEpisodes) explain(a Anomaly) (explained bool, reason string) {
 	if a.End.After(e.symptom.Onset) {
 		return false, ""
@@ -571,7 +598,7 @@ func (e earlierEpisodes) explain(a Anomaly) (explained bool, reason string) {
 		return true, ""
 	}
 	if !a.End.Add(a.OnsetUncertainty+e.symptom.OnsetUncertainty).After(e.symptom.Onset) && slices.ContainsFunc(e.before, func(b Anomaly) bool {
-		return a.Onset.Before(b.End) && b.Onset.Before(a.End)
+		return accountsFor(b, a)
 	}) {
 		return true, a.Series + " changed with an earlier episode of the symptom, and was back when this one began"
 	}
@@ -973,16 +1000,15 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 			causes[a.ID] = a
 			causeNodes[a.ID] = named.nodesOf(s)
-			order, shared := onsetOrder(a, symptom), ownRequests(s, evidence) && !DeviceSeries(symptom.Series)
+			// That its requests are the symptom's is known only where a call of it is.
+			order, shared := onsetOrder(a, symptom), connected && ownRequests(s, evidence) && !DeviceSeries(symptom.Series)
 			if shared {
 				order = sharedOrder(a, symptom)
-				if connected {
-					fit := fits[a.ID]
-					fit.steady = walk.steadyBeside(symptom, seriesNodes(s), evidence, series, bySeries, func(other Series) bool {
-						return !judged.Judged(symptom.Scope, other.ID) || movementOf(other).Unjudged
-					})
-					fits[a.ID] = fit
-				}
+				fit := fits[a.ID]
+				fit.steady, fit.changed = walk.beside(symptom, seriesNodes(s), kind, evidence, series, bySeries, func(other Series) bool {
+					return !judged.Judged(symptom.Scope, other.ID) || movementOf(other).Unjudged
+				})
+				fits[a.ID] = fit
 			}
 			ctx.Observations = append(ctx.Observations, signatures.Observation{
 				AnomalyID: a.ID, Series: a.Series, Kind: evidence, Direction: observed(a, s), PeakZ: a.PeakZ,
@@ -1309,13 +1335,15 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	var qualifying *signatures.Observation
 	ceiling := ConfidenceLow
 	var sized, noted, lagged []string
-	// located is the strongest connected observation measured on the symptom's own
-	// requests that those show to be where its change is. It stands in for one that
-	// came first. apart says some evidence was measured on other things.
+	// located is the strongest observation measured on the symptom's own requests
+	// that is shown to be where its change is. It stands in for one that came first.
+	// spread says of the others why they are not. apart says some connected evidence
+	// was measured on other things.
 	var located *signatures.Observation
-	apart := len(r.Supporting) == 0
+	var spread []string
+	apart := false
 	for _, o := range r.Supporting {
-		apart = apart || !o.SameRequests
+		apart = apart || o.Connected && !o.SameRequests
 		allFollow = allFollow && o.Order == signatures.Follows
 		h.Nodes = append(h.Nodes, causeNodes[o.AnomalyID]...)
 		relation := o.Order
@@ -1351,12 +1379,18 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 			weights.Of(o) == weights.Of(*qualifying) && o.Series < qualifying.Series) {
 			qualifying = &o
 		}
-		if o.Connected && o.SameRequests && o.Order != signatures.Follows && fit.steady != "" && (fit.own || r.PhaseSupported) &&
-			(located == nil || weights.Of(o) > weights.Of(*located) || weights.Of(o) == weights.Of(*located) && o.Series < located.Series) {
+		if !o.SameRequests || o.Order == signatures.Follows {
+			continue
+		}
+		if !fit.located(r.PhaseShare) {
+			if reason := fit.spread(causeDependency(o.Series, causeNodes[o.AnomalyID])); reason != "" {
+				spread = append(spread, reason)
+			}
+		} else if located == nil || weights.Of(o) > weights.Of(*located) || weights.Of(o) == weights.Of(*located) && o.Series < located.Series {
 			located = &o
 		}
 	}
-	h.LocatesOnly = !apart && locates(sig.Name)
+	h.LocatesOnly = connected && !apart && locates(sig.Name)
 	for _, o := range r.Contradicting {
 		h.Contradicting = append(h.Contradicting, causes[o.AnomalyID].Evidence...)
 	}
@@ -1404,12 +1438,14 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		} else {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonNoGraphPath)
 		}
+		if located != nil {
+			h.ConfidenceReasons = append(h.ConfidenceReasons, "most of the change is in the symptom's own requests to "+causeDependency(located.Series, causeNodes[located.AnomalyID])+": those to "+fits[located.AnomalyID].steady+" had not changed when it began")
+		} else {
+			h.ConfidenceReasons = append(h.ConfidenceReasons, uniqueSorted(spread)...)
+		}
 		switch {
-		case !apart && !allFollow:
-			if located != nil {
-				h.ConfidenceReasons = append(h.ConfidenceReasons, "the change is in the symptom's own requests to "+strings.TrimPrefix(causeNodes[located.AnomalyID][0], NodeDependency+":")+": those to "+fits[located.AnomalyID].steady+" had not changed when it began")
-			}
-			if h.LocatesOnly {
+		case connected && !apart && !allFollow:
+			if h.LocatesOnly && h.Confidence != ConfidenceLow {
 				h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonLocatesOnly)
 			} else {
 				h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonSameRequests)

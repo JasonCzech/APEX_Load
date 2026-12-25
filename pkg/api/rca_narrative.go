@@ -164,6 +164,12 @@ func rcaCausedBy(confidence string) string {
 // own requests.
 const rcaLocatesOnlyText = "That is where the change is; what caused it there is not known."
 
+// rcaIsPlace reports whether a hypothesis is known to be where the change is, and
+// no more. One of low confidence only coincided with it.
+func rcaIsPlace(h rca.Hypothesis) bool {
+	return h.LocatesOnly && (h.Confidence == rca.ConfidenceHigh || h.Confidence == rca.ConfidenceMedium)
+}
+
 // rcaListed joins the first few items and counts the others.
 func rcaListed(items []string, separator string) string {
 	if more := len(items) - rcaNarrativeItems; more > 0 {
@@ -427,7 +433,7 @@ func (n *rcaNarrator) supported() string {
 		}
 		sentences = append(sentences, text+sure+".")
 	}
-	if !slices.ContainsFunc(leads, func(h rca.Hypothesis) bool { return !h.LocatesOnly }) {
+	if !slices.ContainsFunc(leads, func(h rca.Hypothesis) bool { return !rcaIsPlace(h) }) {
 		sentences = append(sentences, rcaLocatesOnlyText)
 	}
 	for _, h := range leads {
@@ -509,7 +515,7 @@ func (n *rcaNarrator) explained(h rca.Hypothesis, several bool) {
 		text += ": " + rcaListed(lines, "; ")
 	}
 	text += "."
-	if h.LocatesOnly {
+	if rcaIsPlace(h) {
 		text += " " + rcaLocatesOnlyText
 	}
 	var following []string

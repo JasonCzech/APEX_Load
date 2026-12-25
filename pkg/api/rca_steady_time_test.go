@@ -41,6 +41,12 @@ func TestSteadyTimeInNoLevelIsSaid(t *testing.T) {
 		said      []string
 	}{
 		"broken up to the end": {steadyRun(started, 600, steady, often), []string{"5m0s", "12 times", "2026-10-05T12:05:00Z", "0.5 s"}},
+		"a peak stage broken up from its start": {steadyRun(started, 600, func(i int) int64 {
+			if i < 300 {
+				return 50
+			}
+			return 100
+		}, often), []string{"another 4m31s", "4m31s of it at a load that was not judged at all: vusers=100)", "11 times", "2026-10-05T12:05:25Z"}},
 		"missing intervals": {steadyRun(started, 600, func(i int) int64 {
 			if i > 300 && i%40 == 0 {
 				return -1

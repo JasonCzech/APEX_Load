@@ -360,8 +360,13 @@ func TestRCANarrativeIsInTheAnalysisResponse(t *testing.T) {
 
 // A cause known from the symptom's own requests is a place: the answer says so.
 func TestRCANarrativeSaysThatAPlaceIsNoCause(t *testing.T) {
-	for _, only := range []bool{true, false} {
-		a := narrativeTestAssessment(rca.ConfidenceMedium)
+	for _, tc := range []struct {
+		only       bool
+		confidence string
+		said       bool
+	}{{true, rca.ConfidenceHigh, true}, {true, rca.ConfidenceMedium, true}, {true, rca.ConfidenceLow, false}, {false, rca.ConfidenceMedium, false}} {
+		only := tc.only
+		a := narrativeTestAssessment(tc.confidence)
 		a.Hypotheses[0].Signature, a.Hypotheses[0].LocatesOnly = "downstream_slowdown", only
 		a.Hypotheses[0].ConfidenceReasons = []string{rca.ReasonLocatesOnly}
 		a.Hypotheses[0].Chain[0].Relation = rca.RelationSameRequests
@@ -372,8 +377,8 @@ func TestRCANarrativeSaysThatAPlaceIsNoCause(t *testing.T) {
 				what += c.Text
 			}
 		}
-		if strings.HasSuffix(n.Headline, rcaLocatesOnlyText) != only || strings.Contains(what, rcaLocatesOnlyText) != only || !strings.Contains(what, "is measured on the same requests as") {
-			t.Errorf("only %v: %q %q", only, n.Headline, what)
+		if strings.HasSuffix(n.Headline, rcaLocatesOnlyText) != tc.said || strings.Contains(what, rcaLocatesOnlyText) != tc.said || !strings.Contains(what, "is measured on the same requests as") {
+			t.Errorf("%+v: %q %q", tc, n.Headline, what)
 		}
 	}
 }

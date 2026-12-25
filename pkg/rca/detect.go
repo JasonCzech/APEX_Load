@@ -1070,6 +1070,11 @@ type reference struct {
 	// apart is how far from the median a value may lie and say nothing: a
 	// device's place among its kind (Series.Between).
 	apart float64
+	// unstepped is the scale without completionFloor, and empties how many buckets
+	// in a row usually have nothing in them: one more than that is no step of the
+	// rate (detector.score).
+	unstepped float64
+	empties   int
 }
 
 func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
@@ -1086,7 +1091,6 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 	sort.Float64s(deviations)
 	o.sorted, o.deviations = sorted, deviations
 	p := o.params
-	floor := math.Max(unitFloor(s, p), completionFloor(s, median))
 	relative := p.RelativeFloor
 	if s.Measures == signatures.KindPayloadSize {
 		relative = p.PayloadRelativeFloor
@@ -1098,15 +1102,21 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 		of = math.Min(of, whole-of)
 	}
 	spread := p.MADScale * medianSorted(deviations)
-	scale := math.Max(spread, math.Max(relative*of, floor))
+	scale := math.Max(spread, math.Max(relative*of, unitFloor(s, p)))
 	if scale <= 0 {
 		scale = p.UnitFloor
 	}
-	out := reference{median: median, scale: scale, noise: s.Noise, spread: spread, buckets: len(points)}
+	unstepped, empties := scale, 0
+	if floor := completionFloor(s, sorted, median); floor > scale {
+		// The spread is that of the steps too.
+		scale, unstepped, empties = floor, math.Max(relative*of, unitFloor(s, p)), emptyRun(points)
+	}
+	out := reference{median: median, scale: scale, unstepped: unstepped, empties: empties, noise: s.Noise, spread: spread, buckets: len(points)}
 	if s.Kind == SeriesLatency && !s.sampled() {
 		if n := len(sorted); n > 0 {
 			upper := sorted[int(p.UpperSpread*float64(n-1))] - median
 			out.scale, out.spread = math.Max(out.scale, upper), math.Max(out.spread, upper)
+			out.unstepped = out.scale
 		}
 		counts := sorted[:0]
 		for _, p := range points {
@@ -1287,14 +1297,37 @@ func unitFloor(s Series, p DetectParams) float64 {
 	return 0
 }
 
-// completionFloor is one completion in a bucket, for a rate of them: the least it
-// can change by, and what a steady rate that is no whole number per bucket goes up
-// and down by for good. It is never over the rate itself, so an outage stays one.
-func completionFloor(s Series, usual float64) float64 {
+// completionFloor is one completion in a bucket, for a rate whose usual buckets
+// (sorted) go up and down by one: a steady rate that is no whole number per bucket
+// does for good, though most of its buckets may be the same. A rate that was always
+// the same has none: one completion less is a change of it. The floor is never over
+// the rate itself.
+func completionFloor(s Series, sorted []float64, usual float64) float64 {
 	if s.Kind != SeriesThroughput || s.Unit != "1/s" || s.Bucket <= 0 {
 		return 0
 	}
-	return math.Min(1/s.Bucket.Seconds(), math.Abs(usual))
+	one, stepped := 1/s.Bucket.Seconds(), 0
+	for _, v := range sorted {
+		if away := math.Abs(v - usual); away > one/4 && away < one*3/2 {
+			stepped++
+		}
+	}
+	if stepped == 0 || float64(stepped) < completionStepShare*float64(len(sorted)) {
+		return 0
+	}
+	return math.Min(one, math.Abs(usual))
+}
+
+// emptyRun is the most buckets in a row with nothing in them.
+func emptyRun(points []SeriesPoint) int {
+	most, run := 0, 0
+	for _, p := range points {
+		if run++; p.Value != 0 {
+			run = 0
+		}
+		most = max(most, run)
+	}
+	return most
 }
 
 // segments splits a series' time-ordered points into the level spans that
@@ -1440,7 +1473,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 					continue
 				}
 				d.ref = ref
-				z := o.score(ref, point)
+				z := d.score(ref, point)
 				onset := d.observe(point, z)
 				if !onset.IsZero() {
 					// Buckets from the onset on were never baseline.
@@ -1480,6 +1513,9 @@ const (
 	baselineAdmitZ = 3
 	onsetSupport   = 4
 	arrivalShare   = 0.5
+	// completionStepShare is the share of a baseline's buckets that differ by one
+	// completion where its rate goes up and down by them (completionFloor).
+	completionStepShare = 0.05
 )
 
 // maxDeviceBursts bounds the bursts one device series keeps (plus its first
@@ -1609,7 +1645,7 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 		}
 		for _, point := range spans[index] {
 			if usableForSeries(s, point) {
-				d.observe(point, o.score(d.ref, point))
+				d.observe(point, d.score(d.ref, point))
 			}
 		}
 		d.done()
@@ -1646,6 +1682,8 @@ type detector struct {
 	// steps and excursions are what the current stretch of points held.
 	steps      []indexSpan
 	excursions []excursion
+	// empty counts the latest buckets with nothing in them.
+	empty int
 	// usual is what went before at this load, nil where that is another run's.
 	usual *usualExcursions
 	// newest is the baseline run's own usual value, where ref is that of
@@ -1700,6 +1738,19 @@ func (d *detector) quiet() bool {
 		}
 	}
 	return true
+}
+
+// score is a bucket's robust z against a reference. With more buckets in a row
+// empty than its baseline ever had, a rate has stopped, however few completions a
+// bucket has: that is no step from one to the next.
+func (d *detector) score(ref reference, point SeriesPoint) float64 {
+	if d.empty++; point.Value != 0 {
+		d.empty = 0
+	}
+	if d.empty > ref.empties {
+		ref.scale = ref.unstepped
+	}
+	return d.o.score(ref, point)
 }
 
 // observe tests one bucket and returns the onset time when it confirms one.

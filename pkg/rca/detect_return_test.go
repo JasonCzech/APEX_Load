@@ -3,6 +3,7 @@ package rca
 import (
 	"math/rand"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -78,6 +79,54 @@ func TestARateThatStaysAwayStaysOpen(t *testing.T) {
 		}
 		if a := anomalies[0]; test.effect != 0 && (a.Effect > test.effect*.8 || a.Effect < test.effect*1.2) {
 			t.Errorf("%s: effect %g", name, a.Effect)
+		}
+	}
+}
+
+// However few completions a bucket has, one with none after them all had some is an
+// outage: it is found within three buckets, at a rate that is a whole number per
+// bucket or one that goes up and down by one.
+func TestAShortOutageOfALowRateIsFound(t *testing.T) {
+	patterns := map[string][]float64{"0.8": {1, 1, 1, 1, 0}, "0.9": {1, 1, 1, 1, 1, 1, 1, 1, 1, 0}, "1.5": {2, 1}, "1.67": {2, 2, 1}, "2.33": {2, 2, 3}}
+	for _, rate := range []float64{1, 2, 3, 4, 5} {
+		patterns[strconv.FormatFloat(rate, 'f', -1, 64)] = []float64{rate}
+	}
+	for name, pattern := range patterns {
+		shortest := 3
+		if slices.Contains(pattern, 0) {
+			// The first empty bucket may be one of its own.
+			shortest = 5
+		}
+		for long := shortest; long <= 20; long++ {
+			values := repeating(400, pattern...)
+			for i := 200; i < 200+long; i++ {
+				values[i] = 0
+			}
+			anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(values)}})
+			if len(anomalies) != 1 || !anomalies[0].Recovered || anomalies[0].Direction != DirectionDecrease ||
+				(anomalies[0].Onset.Sub(detectStart)-200*time.Second).Abs() > 2*time.Second || (anomalies[0].End.Sub(detectStart)-time.Duration(200+long)*time.Second).Abs() > 3*time.Second {
+				t.Errorf("%s a second, none for %d s: %+v", name, long, anomalies)
+			}
+		}
+	}
+}
+
+// A rate that was always the same and then misses completions for good changed; one
+// that missed them all along did not.
+func TestALowRateThatDropsForGoodIsFound(t *testing.T) {
+	for name, test := range map[string]struct{ before, after []float64 }{
+		"1 to 0.5": {[]float64{1}, []float64{1, 0}}, "1 to 0.33": {[]float64{1}, []float64{1, 0, 0}},
+		"2 to 1.5": {[]float64{2}, []float64{2, 1}}, "3 to 2.33": {[]float64{3}, []float64{3, 2, 2}},
+	} {
+		values := append(repeating(200, test.before...), repeating(200, test.after...)...)
+		anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(values)}})
+		if !slices.ContainsFunc(anomalies, func(a Anomaly) bool { return a.Direction == DirectionDecrease && !a.Recovered }) {
+			t.Errorf("%s: %+v", name, anomalies)
+		}
+		for what, pattern := range map[string][]float64{"before": test.before, "after": test.after} {
+			if anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(repeating(400, pattern...))}}); len(anomalies) != 0 {
+				t.Errorf("%s, always as %s: %+v", name, what, anomalies)
+			}
 		}
 	}
 }

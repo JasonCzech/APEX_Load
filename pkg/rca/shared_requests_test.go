@@ -57,6 +57,45 @@ func TestADependencysOwnRequestsLocateASymptomAndDoNotOrderIt(t *testing.T) {
 	}
 }
 
+// With nothing that says the symptom called it, a dependency's requests are not
+// the symptom's: it keeps its order, and is no place of the change.
+func TestAnUnconnectedDependencyIsNotTheSymptomsOwnRequests(t *testing.T) {
+	_, series := sharedCase(60, false)
+	h := hypothesisFor(analyzeCalls(GraphInput{}, nil, series...).Hypotheses, "downstream_slowdown")
+	if h == nil || h.Confidence != ConfidenceLow || h.LocatesOnly || len(h.Path) != 0 || h.Chain[0].Relation != RelationPrecedes {
+		t.Fatalf("%+v", h)
+	}
+	if !reasonWith(h.ConfidenceReasons, ReasonNoCallRecorded) || reasonWith(h.ConfidenceReasons, "own requests") {
+		t.Fatalf("%v", h.ConfidenceReasons)
+	}
+}
+
+// High confidence is for a change shown to be in the calls to one dependency: the
+// others were flat, and those calls hold most of it.
+func TestAChangeInSeveralPlacesIsNotLocatedInOne(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments"), call("checkout", "GET /stock", "inventory"), call("checkout", "GET /cart", "cart")}}
+	for name, tc := range map[string]struct {
+		symptom, payments, inventory float64
+		confidence, reason           string
+	}{
+		"one":                    {900, 680, 40, ConfidenceHigh, "most of the change is in the symptom's own requests to http:payments: those to http:"},
+		"one, and another by 1%": {900, 680, 46, ConfidenceHigh, "most of the change is in the symptom's own requests to http:payments: those to http:cart"},
+		"two":                    {1500, 680, 640, ConfidenceMedium, "those to http:inventory, http:payments had all changed by then"},
+		"a quarter":              {2700, 700, 40, ConfidenceMedium, "those to http:payments account for 26% of the symptom's change"},
+	} {
+		rng := rand.New(rand.NewSource(23))
+		h := hypothesisFor(analyzeCalls(graph, nil, symptomP95(rng, "checkout", 300, tc.symptom), serverTime(rng, "http:payments", 80, tc.payments),
+			serverTime(rng, "http:inventory", 40, tc.inventory), serverTime(rng, "http:cart", 60, 60)).Hypotheses, "downstream_slowdown")
+		if h == nil || h.Confidence != tc.confidence || !h.LocatesOnly || !reasonWith(h.ConfidenceReasons, tc.reason) {
+			t.Errorf("%s: %+v", name, h)
+			continue
+		}
+		if tc.confidence != ConfidenceHigh && reasonWith(h.ConfidenceReasons, "most of the change") {
+			t.Errorf("%s: %v", name, h.ConfidenceReasons)
+		}
+	}
+}
+
 // Failures of a dependency are the transaction's failures.
 func TestADependencysFailuresLocateTheSymptoms(t *testing.T) {
 	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments")}}
@@ -112,6 +151,8 @@ func TestACausesEndedEpisodes(t *testing.T) {
 		"over with an earlier episode of the symptom": {[]episode{{6, 7}, {10, 15}}, []episode{{6.5, 7.5}}, []string{RelationUnordered}, ConfidenceMedium},
 		"each symptom's own episode":                  {[]episode{{6, 7}, {9, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh},
 		"explained by the earlier episode alone":      {[]episode{{6, 7}}, []episode{{6.5, 7.5}}, nil, ""},
+		"a brief early effect of a long cause":        {[]episode{{6, 9.7}}, []episode{{6.2, 6.6}}, []string{RelationPrecedes}, ConfidenceHigh},
+		"most of a cause, whose end is its own":       {[]episode{{6, 9}}, []episode{{6.2, 8.5}}, nil, ""},
 		"apart from the symptom's earlier episode":    {[]episode{{8, 8.5}}, []episode{{6, 7}}, []string{RelationPrecedes}, ConfidenceHigh},
 		"under way since before both":                 {[]episode{{6, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh},
 	} {

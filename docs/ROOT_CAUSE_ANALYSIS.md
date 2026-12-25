@@ -773,9 +773,10 @@ evidence.
   gets `load_levels_unavailable` and no anomalies. Levels whose load is within
   5% are the same level. An interval summary that comes late (by over a quarter
   of an interval) or not at all ends a level. `steady_time_not_judged` says when
-  the run went on at a judged load, within 5%, for a minute or more in all that is
-  in no level because of that: for how long, how many summaries were late or
-  missing, and when and by how much the first was. The stretches are not joined.
+  the run held a load, within 5%, for a minute or more that is in no level because
+  of that: for how long, how many summaries were late or missing, and when and by
+  how much the first was. It names the loads that no level is of, as a peak stage
+  broken up from its start is not judged at all. The stretches are not joined.
   Ramps, pauses, the 30 s a level settles, and stages too short for a level even
   with every summary in time are not counted.
 - **Two baselines.** A `time` anomaly compares each bucket with earlier buckets
@@ -806,31 +807,36 @@ evidence.
   requests, not medians of buckets: at 1% retries most one-second buckets hold
   none, and one in ten requests is no change. Those means leave out a brief
   incident in the baseline: buckets more than five standard errors (and one
-  event) from the rest, while they are at most a quarter of it. A small rise of a low rate, such
-  as 1% to 5% at 20 requests per second, can therefore go unseen. Two-sided CUSUM with k = 0.5 and h = 8. An onset needs three
-  consecutive buckets beyond k while the alarm is on, so noise just before a
-  change cannot complete it. The onset is the maximum-likelihood change point
-  since the CUSUM last left zero. Its uncertainty spans every change point
-  within two log-likelihood units, plus one bucket and the series' clock
-  uncertainty (WP2.2). Three in-band buckets end an anomaly as `recovered`. A
-  series that goes up and down about its usual level may never have three in a
-  row, so an anomaly also ends, as `recovered`, from the bucket where as many
-  buckets as a baseline takes are back: their average, and a standard error more,
-  is within k of the baseline's own average. If that leaves fewer than three
-  buckets it was a spike. What follows is watched afresh. A rate of completions
-  has a scale of at least one completion per bucket, and never more than the rate
-  itself, as 7, 7, 6 a second for good is a steady rate (`detect.v8`). A
-  change that arrives while noise still holds an anomaly open gets its own: the
-  anomaly is cut where two levels fit it best, when the first stays within
-  three deviations of the baseline, the second is at least 5 (`spike_h`)
-  further out, and at least half of that rise came at once, from the three
-  buckets before to the three after. A gradual change is not cut. The first part
-  is marked `superseded`: a larger change took over at its end, not the end of its
-  load level, so the texts do not say that it lasted that long. An
-  excursion of one or two buckets that starts more than 5 (`spike_h`) beyond k is a
-  spike: listed under `detection.spikes` with its largest value, how many
-  buckets it lasted and when it ended, never an onset. It is over once a bucket
-  is within k, or within a fifth of how far it went. A gap of more
+  event) from the rest, while they are at most a quarter of it. A small rise of a
+  low rate, such as 1% to 5% at 20 requests per second, can therefore go unseen.
+  Two-sided CUSUM with k = 0.5 and h = 8. An onset needs three consecutive
+  buckets beyond k while the alarm is on, so noise just before a change cannot
+  complete it. The onset is the maximum-likelihood change point since the CUSUM
+  last left zero. Its uncertainty spans every change point within two
+  log-likelihood units, plus one bucket and the series' clock uncertainty
+  (WP2.2). Three in-band buckets end an anomaly as `recovered`. A series that
+  goes up and down about its usual level may never have three in a row, so an
+  anomaly also ends, as `recovered`, from the bucket where as many buckets as a
+  baseline takes are back: their average, and a standard error more, is within k
+  of the baseline's own average. If that leaves fewer than three buckets it was a
+  spike. What follows is watched afresh. A rate of completions that goes up and
+  down by one completion in at least a twentieth of its baseline's buckets has a
+  scale of at least that one, and never more than the rate itself, as 7, 7, 6 a
+  second for good is a steady rate (`detect.v8`). A rate that was always the same
+  has no such floor, and the floor is not for a bucket with nothing in it when
+  more in a row are empty than ever were in the baseline: at one completion a
+  second an outage of three seconds is found, and where single seconds were empty
+  all along, one of five. A change that arrives while noise still holds an
+  anomaly open gets its own: the anomaly is cut where two levels fit it best,
+  when the first stays within three deviations of the baseline, the second is at
+  least 5 (`spike_h`) further out, and at least half of that rise came at once,
+  from the three buckets before to the three after. A gradual change is not cut.
+  The first part is marked `superseded`: a larger change took over at its end,
+  not the end of its load level, so the texts do not say that it lasted that
+  long. An excursion of one or two buckets that starts more than 5 (`spike_h`)
+  beyond k is a spike: listed under `detection.spikes` with its largest value,
+  how many buckets it lasted and when it ended, never an onset. It is over once a
+  bucket is within k, or within a fifth of how far it went. A gap of more
   than three buckets (give or take half of one) resets the CUSUM.
 - **Patterns.** Not every change is a step. An anomaly's `pattern` (absent for
   a step) says how else a series changed (`pkg/rca/detect_shapes.go`); `shape`
@@ -1616,20 +1622,27 @@ device's launch and screen times.
 - **The symptom's own requests.** A dependency's server time, error rate, DNS,
   connection and TLS time, response size, retries and throttling are measured on
   the run's own requests, and so is the time of the transaction that made them.
-  The two are one measurement read twice, on windows and in numbers of their own,
-  so which seems to begin first is chance. Their order is unknown
-  (`same_requests` in the chain), and neither a lag, a dose nor ending together
-  counts for it. A dependency that changed only once the symptom was under way
-  still counts as later. Such evidence says where the change is. Connected and
-  large enough, it is `medium`. It is `high` only when it is shown that the change
-  went there and nowhere else: the symptom's own calls to the dependency (or, for
-  a phase, its time anatomy) hold at least a quarter of it, and another dependency
-  the symptom calls was judged and had not changed when it began. A transaction with
-  one dependency therefore gives `medium`. `locates_only` marks a hypothesis of a
-  slow or failing dependency, a network phase or larger responses that rests on
-  nothing else, and its reasons and the narrative say that the cause there is not
-  known. What a provider measured of the dependency, or a broker of its queue, is
-  measured apart: it keeps its order, its lag and the `high` they can give.
+  Where the graph connects the two they are one measurement read twice, on
+  windows and in numbers of their own, so which seems to begin first is chance.
+  Their order is unknown (`same_requests` in the chain), and neither a lag, a
+  dose nor ending together counts for it. A dependency that changed only once the
+  symptom was under way still counts as later. Such evidence says where the
+  change is. Connected and large enough, it is `medium`. It is `high` only when
+  most of the change is shown to be there: the symptom's own calls to the
+  dependency hold at least half of it (as its steps measured, else at one call
+  each where nobody else makes them, else by the phases of its time anatomy),
+  another dependency the symptom calls was judged and had not changed when it
+  began, and none that it calls had risen by then by enough to matter (a
+  twentieth of the symptom's change, where the two compare). Otherwise the
+  reasons name every dependency that had changed, or say how much of the change
+  is accounted for. A transaction with one dependency therefore gives `medium`.
+  `locates_only` marks a hypothesis of a slow or failing dependency, a network
+  phase or larger responses whose connected evidence is nothing else. Its reasons
+  and the narrative say that the cause there is not known, unless its confidence
+  is `low`. A dependency that nothing connects to the symptom, as when no calls
+  were recorded, is measured apart and keeps its order. What a provider measured
+  of the dependency, or a broker of its queue, is measured apart: it keeps its
+  order, its lag and the `high` they can give.
 - **Order beyond the onsets** (`pkg/rca/temporal.go`). A cause polled every
   60 s must begin more than 70 s before a symptom on 10 s buckets for their
   onsets to tell. Where they do not, the two series are compared over all the
@@ -1672,10 +1685,11 @@ device's launch and screen times.
   had changed again the same way by the time the symptom began, before it or too
   close to it to order, its earlier episodes that were over by then are no
   evidence for that symptom, so they do not make the cause come first. Nor is an
-  episode that was over by then and overlapped an earlier episode of the same
-  symptom, which it already explains. An episode that was over with neither still
-  precedes: its effect may come later. Events are over at once and keep their own
-  rule.
+  episode that was over by then and that an earlier episode of the same symptom
+  accounts for: the two overlapped, and the symptom's ended with it or later, or
+  covered more than half of it. A brief early effect of a long cause does not. An
+  episode that was over with neither still precedes: its effect may come later.
+  Events are over at once and keep their own rule.
 
   A cause that began later than its symptom is never compared, nor are discrete
   events. At most 32 causes of a symptom, connected ones and then the strongest
@@ -2541,24 +2555,26 @@ summary's view lists its own findings the same way, with no hypothesis.
   `insufficient_evidence`; an invalid run's narrative leads with that, whichever
   it is. The wording follows the confidence: high is "most likely caused by",
   medium "consistent with", low "coincided with", and none says what the root
-  cause is. A cause that is only a place (`locates_only`) is said to be one, in the
-  headline and where it is explained (`rca_narrative.v2`). Hypotheses of the same confidence and score that do not follow from
-  another are all named, up to three, unless the run's validity limits the
-  confidence of only one. Only a change for the worse is a symptom to explain. A
-  change against the baseline run that was there when its load level was first
-  judged is said to have differed since then, not to have begun. Devices are named among what is affected:
-  those that missed a target most, and those the cause was measured on. What was
-  trimmed from an assessment is said to be missing, never named by its ID.
-  `magnitude` gives what the symptom was and became, how far past its limits it
-  was, and the impact's severity and why; `affected` gives the reach. The
-  narrative is built on each read and is not stored, so it is in no engine
-  version and older analyses have it too; the dataset bundle does not carry it.
-  Its times are in UTC in the API, the CSV and PowerPoint; a value's `text` is how the claim
-  writes its moment, which the dashboard and the documents replace with their
-  own zone's. `certainty` says whether what would disprove a leading hypothesis was
-  found; when that was not checked, `next_check` says what to look for and why it is
-  open, followed by the playbook's checks (one for each of several leads) and what
-  would connect the evidence or judge a competing cause.
+  cause is. A cause of medium or high confidence that is only a place
+  (`locates_only`) is said to be one, in the headline and where it is explained
+  (`rca_narrative.v2`). Hypotheses of the same confidence and score that do not
+  follow from another are all named, up to three, unless the run's validity
+  limits the confidence of only one. Only a change for the worse is a symptom to
+  explain. A change against the baseline run that was there when its load level
+  was first judged is said to have differed since then, not to have begun.
+  Devices are named among what is affected: those that missed a target most, and
+  those the cause was measured on. What was trimmed from an assessment is said to
+  be missing, never named by its ID. `magnitude` gives what the symptom was and
+  became, how far past its limits it was, and the impact's severity and why;
+  `affected` gives the reach. The narrative is built on each read and is not
+  stored, so it is in no engine version and older analyses have it too; the
+  dataset bundle does not carry it. Its times are in UTC in the API, the CSV and
+  PowerPoint; a value's `text` is how the claim writes its moment, which the
+  dashboard and the documents replace with their own zone's. `certainty` says
+  whether what would disprove a leading hypothesis was found; when that was not
+  checked, `next_check` says what to look for and why it is open, followed by the
+  playbook's checks (one for each of several leads) and what would connect the
+  evidence or judge a competing cause.
 - **Reports.** The report section `rca` renders the generated root cause in
   the dashboard's report preview, HTML, PDF, Word, PowerPoint, CSV, light
   HTML and the analysis ZIP from one model (`root_cause_view` on the report JSON): the latest

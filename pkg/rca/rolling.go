@@ -71,14 +71,16 @@ func (o *detectOutput) rolling(refs []reference) (reference, int) {
 	if len(refs) < RollingMinRuns {
 		return refs[0], 0
 	}
-	centres, within := make([]float64, len(refs)), make([]float64, len(refs))
+	centres, within, unstepped := make([]float64, len(refs)), make([]float64, len(refs)), make([]float64, len(refs))
 	out := refs[0]
 	for i, r := range refs {
-		centres[i], within[i] = r.median, r.scale
+		centres[i], within[i], unstepped[i] = r.median, r.scale, r.unstepped
 		out.noise = math.Max(out.noise, r.noise)
+		out.empties = max(out.empties, r.empties)
 	}
 	sort.Float64s(centres)
 	sort.Float64s(within)
+	sort.Float64s(unstepped)
 	out.median = medianSorted(centres)
 	between := make([]float64, len(refs))
 	for i, c := range centres {
@@ -86,6 +88,7 @@ func (o *detectOutput) rolling(refs []reference) (reference, int) {
 	}
 	sort.Float64s(between)
 	out.scale = math.Hypot(medianSorted(within), o.params.MADScale*medianSorted(between))
+	out.unstepped = math.Hypot(medianSorted(unstepped), o.params.MADScale*medianSorted(between))
 	out.spread = math.Min(out.spread, out.scale)
 	return out, len(refs)
 }

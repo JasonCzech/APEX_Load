@@ -18,6 +18,9 @@ const (
 	// DependencyMaterialShare is the least that allows more than low
 	// confidence.
 	DependencyMaterialShare = 0.25
+	// DependencyMostShare is the least that shows a symptom's change to be in its
+	// requests to one dependency (dependencyFit.located).
+	DependencyMostShare = 0.5
 	// DependencyAssumedCalls is how often a transaction is taken to call a
 	// dependency when only the two changes are known, not its own calls.
 	DependencyAssumedCalls = 5
@@ -405,10 +408,34 @@ type dependencyFit struct {
 	ceiling, reason string
 	// note is what else is to be said of it.
 	note string
-	// own says the symptom's own calls account for a material share of its change,
-	// and steady names another dependency it calls that had not changed.
-	own    bool
-	steady string
+	// share is how much of the symptom's change its own calls account for, 0 when
+	// not known: as its steps measured, or else at one call each.
+	share    float64
+	measured bool
+	// steady names another dependency it calls that had not changed, and changed
+	// those that had.
+	steady  string
+	changed []string
+}
+
+// located reports whether the symptom's change is shown to be in its calls to the
+// dependency: they, or the phases of its time that the signature is of, hold most
+// of it, and of the others it calls one was flat and none had changed.
+func (f dependencyFit) located(phases float64) bool {
+	return f.steady != "" && len(f.changed) == 0 && (f.share >= DependencyMostShare || !f.measured && phases >= DependencyMostShare)
+}
+
+// spread says why a change is not located, or "".
+func (f dependencyFit) spread(dependency string) string {
+	switch {
+	case len(f.changed) > 0:
+		return "the change is not in the symptom's requests to one dependency alone: those to " + nameSome(uniqueSorted(append([]string{dependency}, f.changed...))) + " had all changed by then"
+	case f.measured && f.share < DependencyMostShare:
+		return fmt.Sprintf("the symptom's own requests to %s account for %.0f%% of its change; where the rest is was not found", dependency, f.share*100)
+	case f.share > 0 && f.share < DependencyMostShare:
+		return fmt.Sprintf("at one request each, those to %s account for %.0f%% of the symptom's change; where the rest is was not found", dependency, f.share*100)
+	}
+	return ""
 }
 
 // capped lowers what a fit allows, and keeps what else is to be said of it.
@@ -436,7 +463,10 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 		case share < DependencyMaterialShare:
 			return dependencyFit{ceiling: ConfidenceLow, reason: reason}
 		}
-		return dependencyFit{ceiling: ConfidenceHigh, own: known}
+		if !known {
+			return dependencyFit{ceiling: ConfidenceHigh}
+		}
+		return dependencyFit{ceiling: ConfidenceHigh, share: share, measured: true}
 	}
 	shared := dependencyFit{ceiling: ConfidenceHigh}
 	if others > 0 {
@@ -445,6 +475,11 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 	if queueState(evidence) {
 		// A queue's state is the same for all of its clients.
 		shared = dependencyFit{ceiling: ConfidenceHigh}
+	}
+	// One call each, where nobody else makes them.
+	alone := 0.0
+	if others == 0 && symptom.Effect > 0 {
+		alone = math.Max(0, cause.Effect/symptom.Effect)
 	}
 	slowed := evidence == signatures.KindDownstreamLatency || evidence == signatures.KindPayloadSize
 	failed := evidence == signatures.KindDownstreamErrors
@@ -458,15 +493,14 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 		// Pooled with other callers, a small rise may hide the symptom's own.
 		f := bySize(cause.Effect*DependencyAssumedCalls/symptom.Effect, fmt.Sprintf("%s rose by %s against the symptom's %s, too little to explain it unless each transaction calls it many times", name, millis(cause.Effect), millis(symptom.Effect)), others == 0)
 		if f.ceiling == ConfidenceHigh {
-			// One call each is enough, and nobody else makes them.
-			shared.own = others == 0 && cause.Effect >= DependencyMaterialShare*symptom.Effect
+			shared.share = alone
 			return shared
 		}
 		return f
 	case others > 0 && known && (slowed && evidence == signatures.KindDownstreamLatency && ms >= cause.Effect*DependencyMaterialShare || failed && failures >= ContributionMinFailures):
 		return dependencyFit{ceiling: ConfidenceHigh}
 	case kind == signatures.KindErrors && failed:
-		shared.own = others == 0 && cause.Effect >= DependencyMaterialShare*symptom.Effect
+		shared.share = alone
 	}
 	return shared
 }

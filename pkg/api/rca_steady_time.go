@@ -3,13 +3,14 @@ package api
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
 )
 
-// limitationSteadyTimeNotJudged: the run held a judged load for a time that is in
-// no steady level, as interval summaries that came late or not at all broke it up.
+// limitationSteadyTimeNotJudged: the run held a load for a time that is in no steady
+// level, as interval summaries that came late or not at all broke it up.
 const limitationSteadyTimeNotJudged = "steady_time_not_judged"
 
 // heldLoad is a stretch at one load, across the summaries missing from it.
@@ -30,9 +31,9 @@ type steadyCut struct {
 	missing     bool
 }
 
-// steadyTimeLimitations says how long the run held a load it was judged at, within
-// 5%, without that being in any level, when late or missing interval summaries are
-// why and it is at least as long as a level. A ramp, a pause, the time a level
+// steadyTimeLimitations says how long the run held a load without that being in any
+// level, when late or missing interval summaries are why and it is at least as long
+// as a level, and names the loads no level is of, within 5%. A ramp, a pause, the time a level
 // takes to settle and stages planned shorter than a level are not that: they would
 // be in no level had every summary come in time.
 func steadyTimeLimitations(summaries []IntervalSummaryRecord, started time.Time, arrivalModel string, levels []rca.LoadLevel) []rca.Limitation {
@@ -49,24 +50,31 @@ func steadyTimeLimitations(summaries []IntervalSummaryRecord, started time.Time,
 		}
 		return []float64{vusers}
 	}
-	var lost float64
+	var lost, unjudged float64
+	var never []rca.LoadLevel
 	var cuts []steadyCut
 	judge := func(held heldLoad) {
 		from := held.start + steadySettleSeconds
 		if len(held.cuts) == 0 || held.end-from < steadyMinimumSeconds {
 			return
 		}
-		judged := false
-		for _, l := range levels {
-			same := true
-			for i, load := range loads(l.VUsers, l.Rate) {
-				mean := held.spans[i].sum / held.spans[i].weight
-				same = same && math.Abs(mean-load) <= load*.05+1e-9
+		at := rca.LoadLevel{}
+		for i, span := range held.spans {
+			if mean := span.sum / span.weight; open || i > 0 {
+				at.Rate = mean
+			} else {
+				at.VUsers = mean
 			}
-			judged = judged || same
 		}
-		if !judged {
-			return
+		// A level's own load has whichever the arrival model does not hold too.
+		same := func(l rca.LoadLevel) bool {
+			of := loads(l.VUsers, l.Rate)
+			for i, mean := range loads(at.VUsers, at.Rate) {
+				if math.Abs(mean-of[i]) > of[i]*.05+1e-9 {
+					return false
+				}
+			}
+			return true
 		}
 		seconds := 0.0
 		for _, v := range held.intervals {
@@ -79,6 +87,12 @@ func steadyTimeLimitations(summaries []IntervalSummaryRecord, started time.Time,
 		if seconds >= steadyMinimumSeconds {
 			lost += seconds
 			cuts = append(cuts, held.cuts...)
+			if !slices.ContainsFunc(levels, same) {
+				unjudged += seconds
+				if !slices.ContainsFunc(never, same) {
+					never = append(never, at)
+				}
+			}
 		}
 	}
 	held := heldLoad{}
@@ -147,7 +161,16 @@ func steadyTimeLimitations(summaries []IntervalSummaryRecord, started time.Time,
 	} else if first.seconds != 0 {
 		what = fmt.Sprintf("an interval summary came %.1f s off its time", math.Abs(first.seconds))
 	}
+	long := func(seconds float64) string { return (time.Duration(math.Round(seconds)) * time.Second).String() }
+	missed := ""
+	if len(never) > 0 {
+		var labels []string
+		for _, l := range never {
+			labels = append(labels, l.Label())
+		}
+		missed = fmt.Sprintf(" (%s of it at a load that was not judged at all: %s)", long(unjudged), rcaListed(labels, "; "))
+	}
 	return []rca.Limitation{{Code: limitationSteadyTimeNotJudged, Detail: fmt.Sprintf(
-		"the run held a load it was judged at for another %s that no steady level holds, so changes then were not looked for: interval summaries were late or missing %d times, each of which ends a level, first at %s, where %s",
-		(time.Duration(math.Round(lost)) * time.Second).String(), len(cuts), started.Add(time.Duration(first.at*float64(time.Second))).UTC().Format(time.RFC3339), what)}}
+		"the run held its load for another %s that no steady level holds%s, so changes then were not looked for: interval summaries were late or missing %d times, each of which ends a level, first at %s, where %s",
+		long(lost), missed, len(cuts), started.Add(time.Duration(first.at*float64(time.Second))).UTC().Format(time.RFC3339), what)}}
 }
