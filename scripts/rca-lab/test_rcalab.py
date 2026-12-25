@@ -334,6 +334,16 @@ class ObjectsTest(unittest.TestCase):
         self.assertLess(memory, 0.7 * rcalab.MIN_MEMORY / 1024 ** 2)
 
 
+class QueriesTest(unittest.TestCase):
+    def test_a_container_rate_spans_two_of_the_kubelets_samples(self):
+        # The kubelet samples a container every 10 to 20 s, and Prometheus reads that
+        # every 5 s: a shorter window often has one sample, and a rate of it is nothing.
+        queries = json.loads((rcalab.HERE / "queries.json").read_text())
+        windows = [int(w) for q in queries for w in re.findall(r"rate\(container_[^[]*\[(\d+)s\]", q["expression"])]
+        self.assertEqual(len(windows), 3)
+        self.assertGreaterEqual(min(windows), 2 * 20 + 5)
+
+
 class MessageTest(unittest.TestCase):
     def test_a_command_that_fails_does_not_name_the_operators_files(self):
         argv = ["kubectl", "--kubeconfig", "/Users/someone/.state/kubeconfig", "--context", "kind-x", "--namespace", "n", "exec", "pod-1", "--", "x"]

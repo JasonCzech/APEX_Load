@@ -4,10 +4,11 @@ A real system with known faults, for the
 [root-cause evaluation corpus](../../docs/qa/rca-eval/README.md). It runs on a
 disposable [kind](https://kind.sigs.k8s.io) cluster on this host.
 
-**Status: not yet run live.** Unit tests cover the scripts, on a fake Docker,
-kind and system, and [`cmd/apexrca-sut`](../../cmd/apexrca-sut), without
-PostgreSQL or Kafka. The first run has to confirm the manifests, the faults'
-defaults and the resource minimums below, which are estimates. Do not collect
+**Status: the lab has run live (arm64), its faults have not.** `up` works: every pod gets
+ready, Prometheus scrapes every target and every query of `queries.json` returns data.
+The faults' defaults are not confirmed, and the resource minimums below are estimates.
+Unit tests cover the scripts, on a fake Docker, kind and system, and
+[`cmd/apexrca-sut`](../../cmd/apexrca-sut), without PostgreSQL or Kafka. Do not collect
 trials before `rcafaults.py cycle` passes.
 
 ```
@@ -48,6 +49,8 @@ The gateway is at `http://127.0.0.1:18480` and Prometheus at
 loopback address only. Run the load generator outside the cluster, or a CPU fault
 starves it too. `queries.json` has the monitor queries for a `prometheus-query`
 source and the evidence kind of each; `kind` is not a field of the source.
+The container CPU rates are over 60 s, as the kubelet samples a container only every 10
+to 20 s; so they rise and fall up to a minute after the CPU does.
 
 ## What it may touch
 

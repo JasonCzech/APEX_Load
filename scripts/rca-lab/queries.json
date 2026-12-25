@@ -1,7 +1,7 @@
 [
   {
     "name": "pod_cpu_cores",
-    "expression": "sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[30s]))",
+    "expression": "sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[60s]))",
     "unit": "cores",
     "semantics": "rate",
     "allowed_labels": [
@@ -13,7 +13,7 @@
   },
   {
     "name": "pod_cpu_throttled_percent",
-    "expression": "100 * sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[30s])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[30s]))",
+    "expression": "100 * sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[60s])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[60s]))",
     "unit": "percent",
     "semantics": "gauge",
     "allowed_labels": [
