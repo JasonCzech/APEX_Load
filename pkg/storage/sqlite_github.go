@@ -1701,6 +1701,8 @@ func (s *SQLiteStore) saveGitHubCheckLink(link *GitHubCheckLink, creationClaiman
 			return false, fmt.Errorf("github check link %q has pending terminal conclusion %q", link.ID, currentPendingConclusion)
 		}
 	}
+	// Two that completed the Check at once each sent a summary, and which one
+	// GitHub kept is not known: without a marker it is published again.
 	result, err := tx.Exec(`INSERT INTO github_check_links
 		(id, kind, test_id, script_id, owner, repo, commit_sha, check_run_id, check_run_url, status, conclusion, pending_conclusion, summary_analysis_id, published_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1714,7 +1716,8 @@ func (s *SQLiteStore) saveGitHubCheckLink(link *GitHubCheckLink, creationClaiman
 			status=excluded.status,
 			conclusion=excluded.conclusion,
 			pending_conclusion=excluded.pending_conclusion,
-			summary_analysis_id=CASE WHEN excluded.summary_analysis_id = '' THEN github_check_links.summary_analysis_id ELSE excluded.summary_analysis_id END,
+			summary_analysis_id=CASE WHEN LOWER(github_check_links.status) = 'completed' AND github_check_links.summary_analysis_id <> excluded.summary_analysis_id
+				THEN '' ELSE excluded.summary_analysis_id END,
 			updated_at=excluded.updated_at
 		WHERE COALESCE(github_check_links.kind, excluded.kind) = excluded.kind
 			AND COALESCE(github_check_links.test_id, '') = excluded.test_id
@@ -1915,8 +1918,9 @@ func (s *SQLiteStore) ClaimGitHubCheckConclusion(id string, conclusion string) (
 // ListGitHubCheckSummaryRefreshes lists the completed controller Checks whose
 // summary lacks the run's newest ended root-cause analysis (the newest completed
 // one, or without one the newest that failed or was cancelled), if that ended
-// after endedSince. The least recently tried come first.
-func (s *SQLiteStore) ListGitHubCheckSummaryRefreshes(endedSince time.Time, limit int) ([]GitHubCheckSummaryRefresh, error) {
+// after endedSince. The least recently tried come first. Those skip names are left
+// out and do not count, so ones that wait keep no others from being listed.
+func (s *SQLiteStore) ListGitHubCheckSummaryRefreshes(endedSince time.Time, limit int, skip func(GitHubCheckSummaryRefresh) bool) ([]GitHubCheckSummaryRefresh, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 1000
 	}
@@ -1927,19 +1931,21 @@ func (s *SQLiteStore) ListGitHubCheckSummaryRefreshes(endedSince time.Time, limi
 			AND a.id <> l.summary_analysis_id AND a.completed_at > ?
 			AND a.id = (SELECT b.id FROM rca_analyses b WHERE b.test_id = l.test_id AND b.state IN (?, ?, ?)
 				ORDER BY CASE WHEN b.state = ? THEN 0 ELSE 1 END, b.revision DESC LIMIT 1)
-		ORDER BY l.updated_at ASC, l.published_at ASC LIMIT ?`,
-		endedSince.UTC(), RCAStateCompleted, RCAStateFailed, RCAStateCancelled, RCAStateCompleted, limit)
+		ORDER BY l.updated_at ASC, l.published_at ASC`,
+		endedSince.UTC(), RCAStateCompleted, RCAStateFailed, RCAStateCancelled, RCAStateCompleted)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []GitHubCheckSummaryRefresh
-	for rows.Next() {
+	for len(out) < limit && rows.Next() {
 		var refresh GitHubCheckSummaryRefresh
 		if refresh.Link, err = scanGitHubCheckLink(rows, &refresh.AnalysisID); err != nil {
 			return nil, err
 		}
-		out = append(out, refresh)
+		if skip == nil || !skip(refresh) {
+			out = append(out, refresh)
+		}
 	}
 	return out, rows.Err()
 }

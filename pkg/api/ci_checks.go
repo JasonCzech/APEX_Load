@@ -772,6 +772,12 @@ func ciGitHubCheckConclusion(response ciRunResponse) string {
 	}
 }
 
+// ciGitHubCheckOutcomeRow is the summary's line that says the outcome, by which a
+// refresh knows what a failed Check failed for.
+func ciGitHubCheckOutcomeRow(outcome string) string {
+	return "| Outcome | `" + firstNonEmpty(outcome, "running") + "` |"
+}
+
 func ciGitHubCheckSummary(test *ManagedTest, response ciRunResponse, metadata ciRunMetadata) string {
 	lines := []string{
 		"APEX Load controller-backed performance gate.",
@@ -779,7 +785,7 @@ func ciGitHubCheckSummary(test *ManagedTest, response ciRunResponse, metadata ci
 		"| Field | Value |",
 		"|---|---:|",
 		"| Status | `" + strings.ToUpper(strings.TrimSpace(response.Status)) + "` |",
-		"| Outcome | `" + firstNonEmpty(response.Outcome, "running") + "` |",
+		ciGitHubCheckOutcomeRow(response.Outcome),
 		fmt.Sprintf("| Transactions | %d |", response.Transactions),
 		fmt.Sprintf("| Errors | %d |", response.Errors),
 		fmt.Sprintf("| TPS | %.2f |", response.TPS),

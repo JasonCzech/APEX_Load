@@ -512,7 +512,10 @@ type githubCheckRun struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	ExternalID string `json:"external_id"`
-	App        struct {
+	Output     struct {
+		Summary string `json:"summary"`
+	} `json:"output"`
+	App struct {
 		ID int64 `json:"id"`
 	} `json:"app"`
 }
@@ -681,6 +684,21 @@ func (c *githubClient) FindCheckRunByExternalID(ctx context.Context, owner, repo
 		}
 	}
 	return nil, fmt.Errorf("github check recovery exceeded %d pages", maxRecoveryPages)
+}
+
+// GetCheckRun reads a Check, with the summary it shows.
+func (c *githubClient) GetCheckRun(ctx context.Context, owner, repo string, checkRunID int64) (*githubCheckRun, error) {
+	if err := validateGitHubRepositoryCoordinates(owner, repo); err != nil {
+		return nil, err
+	}
+	if checkRunID <= 0 {
+		return nil, fmt.Errorf("github check run id is required")
+	}
+	var result githubCheckRun
+	if err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/check-runs/%d", url.PathEscape(owner), url.PathEscape(repo), checkRunID), nil, nil, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 func (c *githubClient) UpdateCheckRun(ctx context.Context, owner, repo string, checkRunID int64, name, status, conclusion, summary, detailsURL string) (*githubCheckRun, error) {

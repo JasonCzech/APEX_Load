@@ -91,7 +91,12 @@ func (s *Server) refreshCIGitHubCheckSummaries(ctx context.Context) {
 			delete(refresher.retries, key) // Published since, or no longer listed.
 		}
 	}
-	refreshes, err := store.ListGitHubCheckSummaryRefreshes(now.Add(-ciCheckSummaryWindow), ciCheckSummaryBatch)
+	attemptKey := func(refresh storage.GitHubCheckSummaryRefresh) string {
+		return refresh.Link.ID + "/" + refresh.AnalysisID
+	}
+	refreshes, err := store.ListGitHubCheckSummaryRefreshes(now.Add(-ciCheckSummaryWindow), ciCheckSummaryBatch, func(refresh storage.GitHubCheckSummaryRefresh) bool {
+		return now.Before(refresher.retries[attemptKey(refresh)].next)
+	})
 	if err != nil {
 		slog.Warn("failed to list GitHub Checks whose summary lacks an analysis", "error", err)
 		return
@@ -102,11 +107,8 @@ func (s *Server) refreshCIGitHubCheckSummaries(ctx context.Context) {
 		if phaseCtx.Err() != nil {
 			return
 		}
-		key := refresh.Link.ID + "/" + refresh.AnalysisID
+		key := attemptKey(refresh)
 		attempt := refresher.retries[key]
-		if now.Before(attempt.next) {
-			continue
-		}
 		attemptCtx, cancel := context.WithTimeout(phaseCtx, ciGitHubCheckAttemptTimeout)
 		err := s.refreshCIGitHubCheckSummary(attemptCtx, store, refresh)
 		cancel()
@@ -168,9 +170,6 @@ func (s *Server) refreshCIGitHubCheckSummary(ctx context.Context, store storage.
 		return err
 	}
 	settleCIGitHubCheckResponse(&response, metadata)
-	if response.Outcome == "monitoring_pending" || !strings.EqualFold(ciGitHubCheckConclusion(response), conclusion) {
-		return fmt.Errorf("the run is now judged %q, which is not the Check's conclusion %q", response.Outcome, conclusion)
-	}
 	published, err := ciCheckSummaryAnalysis(response.RootCause, refresh.AnalysisID)
 	if err != nil {
 		return err
@@ -184,6 +183,11 @@ func (s *Server) refreshCIGitHubCheckSummary(ctx context.Context, store storage.
 	}
 	client, err := s.githubInstallationClient(ctx, settings, metadata.CheckInstallationID, link.Owner, link.Repo)
 	if err != nil {
+		return err
+	}
+	if err := ciCheckSummaryRefusal(response, conclusion, func() (*githubCheckRun, error) {
+		return client.GetCheckRun(ctx, link.Owner, link.Repo, link.CheckRunID)
+	}); err != nil {
 		return err
 	}
 	updated, err := client.UpdateCheckRun(ctx, link.Owner, link.Repo, link.CheckRunID, ciGitHubCheckName, "completed", conclusion, ciGitHubCheckSummary(test, response, metadata), response.ReportURL)
@@ -200,6 +204,32 @@ func (s *Server) refreshCIGitHubCheckSummary(ctx context.Context, store storage.
 		}
 		return err
 	})
+}
+
+// ciCheckSummaryRefusal says why a settled response may not replace a completed
+// Check's summary, or is nil: the run must still be judged what the Check says it
+// was. current reads the Check; it is asked only when its conclusion does not tell,
+// for runs fail for several reasons and the link keeps only that it did.
+func ciCheckSummaryRefusal(response ciRunResponse, conclusion string, current func() (*githubCheckRun, error)) error {
+	if !response.terminalEvidenceVerified || response.Outcome == "monitoring_pending" {
+		// An archive that cannot be read for now says nothing of the run.
+		return errCICheckSummaryWaits
+	}
+	now := ciGitHubCheckConclusion(response)
+	if !strings.EqualFold(now, conclusion) {
+		return fmt.Errorf("the run is now judged %q, which is not the Check's conclusion %q", response.Outcome, conclusion)
+	}
+	if now != "failure" {
+		return nil
+	}
+	check, err := current()
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(check.Output.Summary, ciGitHubCheckOutcomeRow(response.Outcome)) {
+		return fmt.Errorf("the run is now judged %q, which is not what the Check says", response.Outcome)
+	}
+	return nil
 }
 
 // ciCheckSummaryAnalysis is the analysis a summary with this root cause has: the

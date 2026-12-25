@@ -27,7 +27,7 @@ func exerciseGitHubCheckSummaryRefreshes(t *testing.T, s *SQLiteStore, now time.
 	}
 	pending := func(since time.Time) string {
 		t.Helper()
-		refreshes, err := s.ListGitHubCheckSummaryRefreshes(since, 10)
+		refreshes, err := s.ListGitHubCheckSummaryRefreshes(since, 10, nil)
 		if err != nil || len(refreshes) > 1 {
 			t.Fatalf("%+v %v", refreshes, err)
 		}
@@ -91,13 +91,50 @@ func exerciseGitHubCheckSummaryRefreshes(t *testing.T, s *SQLiteStore, now time.
 	if got := pending(now.Add(time.Hour)); got != "" {
 		t.Fatalf("an analysis that ended before is listed: %s", got)
 	}
+	// One that waits takes no place in the list from another, though it is older.
+	second := *link
+	second.ID, second.TestID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("apexload-ci-check:rca-other-run")).String(), "rca-other-run"
+	if err := s.SaveGitHubCheckLink(&second); err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := s.CreateRCAAnalysis("rca-other", "rca-other-run", strings.Repeat("e", 64), []byte(`{}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for claimed := ""; claimed != other.ID; {
+		next, err := s.ClaimRCAAnalysis("w", now, time.Minute)
+		if err != nil || next == nil {
+			t.Fatal(next, err)
+		}
+		claimed = next.ID
+	}
+	if ok, err := s.CompleteRCAAnalysisFenced(other.ID, "w", RCAStateCompleted, []byte(`{}`), now, "", "", 0); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	for name, tc := range map[string]struct {
+		waits, want string
+	}{"none waits": {"", first}, "the older waits": {first, other.ID}} {
+		listed, err := s.ListGitHubCheckSummaryRefreshes(since, 1, func(r GitHubCheckSummaryRefresh) bool { return r.AnalysisID == tc.waits })
+		if err != nil || len(listed) != 1 || listed[0].AnalysisID != tc.want {
+			t.Fatalf("%s: %+v %v", name, listed, err)
+		}
+	}
+	if ok, err := s.MarkGitHubCheckSummaryPublished(second.ID, "failure", other.ID); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
 	mark("FAILURE", first, true)
-	// A save that does not know the analysis keeps it.
-	link.SummaryAnalysisID = ""
+	// A save that knows the same analysis keeps it.
+	link.SummaryAnalysisID = first
 	save()
 	stored, err := s.GetGitHubCheckLink(link.ID)
 	if err != nil || stored.SummaryAnalysisID != first || stored.Status != "completed" || stored.Conclusion != "failure" || pending(since) != "" {
 		t.Fatalf("%+v %v", stored, err)
+	}
+	// Another completion sent its summary without the analysis, perhaps last.
+	link.SummaryAnalysisID = ""
+	save()
+	if got := pending(since); got != first {
+		t.Fatalf("after a concurrent completion: listed %q, want %s", got, first)
 	}
 	if _, err := s.MarkGitHubCheckSummaryPublished(link.ID, "failure", ""); err == nil {
 		t.Fatal("no analysis was recorded")

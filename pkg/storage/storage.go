@@ -707,7 +707,7 @@ type GitHubEnterpriseStore interface {
 	ListIncompleteGitHubCheckLinks(limit int) ([]*GitHubCheckLink, error)
 	TouchGitHubCheckLink(id string, updatedAt time.Time) error
 	ClaimGitHubCheckConclusion(id string, conclusion string) (*GitHubCheckLink, error)
-	ListGitHubCheckSummaryRefreshes(endedSince time.Time, limit int) ([]GitHubCheckSummaryRefresh, error)
+	ListGitHubCheckSummaryRefreshes(endedSince time.Time, limit int, skip func(GitHubCheckSummaryRefresh) bool) ([]GitHubCheckSummaryRefresh, error)
 	MarkGitHubCheckSummaryPublished(id string, conclusion string, analysisID string) (bool, error)
 	SaveGitHubCheckIntent(intent *GitHubCheckIntent) error
 	GetGitHubCheckIntent(testID string) (*GitHubCheckIntent, error)

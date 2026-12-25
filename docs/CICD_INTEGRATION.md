@@ -735,7 +735,8 @@ when the run's archive is finalized and usually completes after the Check
 has. The controller then publishes the completed Check's summary again with the
 analysis in it, once per analysis, a re-analysis included. The conclusion never
 changes: the refresh resends the one the Check has, and leaves the Check alone
-if the run would now be judged otherwise. A refresh that fails is tried again
+if the run would now be judged otherwise, also when it would fail for another
+reason than the Check gives, or while the run's archive cannot be read. A refresh that fails is tried again
 for three days after the analysis ended, and one GitHub's rate limit refused
 waits as long as GitHub asks. `apexctl ci run --wait-analysis 5m` (the action's `wait-analysis` input;
 at most `10m`, default no wait) polls after the run ends until the analysis

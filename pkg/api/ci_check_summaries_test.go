@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -169,6 +170,40 @@ func exerciseCICheckSummaryRefresh(t *testing.T, server *Server, store *storage.
 	retryNow()
 	if got := refreshed(); len(got) != 1 || link().SummaryAnalysisID != third {
 		t.Fatalf("%d refreshes, marker %q", len(got), link().SummaryAnalysisID)
+	}
+}
+
+// A refresh may add the analysis to what a Check says, and change nothing else.
+func TestCICheckSummaryRefusal(t *testing.T) {
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/repos/octo/apex/check-runs/7") {
+			http.Error(w, r.Method+" "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": 7, "output": map[string]any{"summary": "a\n" + ciGitHubCheckOutcomeRow("sla_failed") + "\nb"}})
+	}))
+	defer stub.Close()
+	client := &githubClient{http: stub.Client(), apiBase: stub.URL, allowed: map[string]struct{}{"127.0.0.1": {}}}
+	for name, tc := range map[string]struct {
+		outcome, conclusion string
+		unverified          bool
+		check               int64
+		want                string
+	}{
+		"passed":                   {"passed", "success", false, 0, ""},
+		"the same failure":         {"sla_failed", "failure", false, 7, ""},
+		"another failure":          {"execution_error", "failure", false, 7, "not what the Check says"},
+		"the Check cannot be read": {"sla_failed", "failure", false, 8, "404"},
+		"passed now":               {"passed", "failure", false, 7, "not the Check's conclusion"},
+		"no evidence now":          {"execution_error", "failure", true, 7, errCICheckSummaryWaits.Error()},
+		"pending":                  {"monitoring_pending", "failure", false, 7, errCICheckSummaryWaits.Error()},
+	} {
+		err := ciCheckSummaryRefusal(ciRunResponse{Outcome: tc.outcome, terminalEvidenceVerified: !tc.unverified}, tc.conclusion, func() (*githubCheckRun, error) {
+			return client.GetCheckRun(context.Background(), "octo", "apex", tc.check)
+		})
+		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
 	}
 }
 

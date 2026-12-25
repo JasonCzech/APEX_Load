@@ -5857,13 +5857,13 @@ func (o *sqliteStoreOverlay) ListGitHubCheckLinks(a0 string, a1 string, a2 int) 
 	return o.base().ListGitHubCheckLinks(a0, a1, a2)
 }
 
-func (o *sqliteStoreOverlay) ListGitHubCheckSummaryRefreshes(a0 time.Time, a1 int) ([]storage.GitHubCheckSummaryRefresh, error) {
+func (o *sqliteStoreOverlay) ListGitHubCheckSummaryRefreshes(a0 time.Time, a1 int, a2 func(storage.GitHubCheckSummaryRefresh) bool) ([]storage.GitHubCheckSummaryRefresh, error) {
 	if fake, ok := o.fake.(interface {
-		ListGitHubCheckSummaryRefreshes(time.Time, int) ([]storage.GitHubCheckSummaryRefresh, error)
+		ListGitHubCheckSummaryRefreshes(time.Time, int, func(storage.GitHubCheckSummaryRefresh) bool) ([]storage.GitHubCheckSummaryRefresh, error)
 	}); ok {
-		return fake.ListGitHubCheckSummaryRefreshes(a0, a1)
+		return fake.ListGitHubCheckSummaryRefreshes(a0, a1, a2)
 	}
-	return o.base().ListGitHubCheckSummaryRefreshes(a0, a1)
+	return o.base().ListGitHubCheckSummaryRefreshes(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) ListGitHubSyncJobs(a0 string, a1 int) ([]*storage.GitHubSyncJob, error) {
