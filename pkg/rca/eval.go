@@ -113,6 +113,46 @@ type EvalLab struct {
 	PlanSHA256 string `json:"plan_sha256"`
 }
 
+// EvalField is what makes a run whose cause was established after the fact a
+// trial. A field trial has all of it, or the manifest is not valid.
+type EvalField struct {
+	// AnalysisID is the analysis the verdicts were on.
+	AnalysisID string            `json:"analysis_id"`
+	Reviews    []EvalFieldReview `json:"reviews"`
+	// CauseEvidence shows the cause without the analysis.
+	CauseEvidence []EvalCauseEvidence `json:"cause_evidence"`
+	// IdentifiersRemoved says that the names of customers, their systems and their
+	// people are neither in the trial nor in its assessment and archive.
+	IdentifiersRemoved bool `json:"identifiers_removed"`
+}
+
+// EvalFieldReview is one person's verdict on the cause. Reviewer stands for them
+// and need not be their name. Independent says that they judged without knowing
+// what another had.
+type EvalFieldReview struct {
+	Reviewer    string    `json:"reviewer"`
+	ReviewedAt  time.Time `json:"reviewed_at"`
+	Independent bool      `json:"independent"`
+}
+
+// Kinds of evidence of a cause that no analysis made.
+const (
+	EvidenceIncidentRecord = "incident_record"
+	EvidenceChangeLog      = "change_log"
+	EvidenceMetric         = "metric"
+)
+
+// EvalCauseEvidence is where one piece of such evidence is found, and what it shows.
+type EvalCauseEvidence struct {
+	Kind      string `json:"kind"`
+	Reference string `json:"reference"`
+	Shows     string `json:"shows,omitempty"`
+}
+
+// MinFieldReviewers is how many people have to have judged a field trial's cause,
+// each on their own.
+const MinFieldReviewers = 2
+
 // EvalTrial is one labelled run of the corpus.
 type EvalTrial struct {
 	ID string `json:"id"`
@@ -158,6 +198,8 @@ type EvalTrial struct {
 	// Faults are the journal's entries the labels were taken from.
 	Faults []EvalFault `json:"faults,omitempty"`
 	Lab    *EvalLab    `json:"lab,omitempty"`
+	// Field is what a field trial's label rests on.
+	Field *EvalField `json:"field,omitempty"`
 	// Assessment is the trial's assessment file, relative to the corpus.
 	Assessment string `json:"assessment"`
 	// Split, when recorded, must be the one the seed fixes.
@@ -259,6 +301,68 @@ func (t EvalTrial) checkContext(schema string) error {
 	return nil
 }
 
+// checkField fails unless a field trial has all that a label established after the
+// fact rests on, and names everything it lacks. Any other trial has none of it.
+func (t EvalTrial) checkField() error {
+	if t.origin() != OriginField {
+		if t.Field != nil {
+			return fmt.Errorf("field goes with the origin %s", OriginField)
+		}
+		return nil
+	}
+	if t.Class == HealthyClass || len(t.Faults) > 0 || t.Lab != nil {
+		return errors.New("a field trial is of a fault nobody injected: it is no healthy control and has no faults or lab")
+	}
+	field := EvalField{}
+	if t.Field != nil {
+		field = *t.Field
+	}
+	var missing []string
+	reviewers, independent := map[string]bool{}, 0
+	for _, r := range field.Reviews {
+		name := strings.ToLower(strings.TrimSpace(r.Reviewer))
+		if name == "" || r.ReviewedAt.IsZero() || reviewers[name] {
+			return errors.New("a review needs a reviewer of its own and a time")
+		}
+		reviewers[name] = true
+		if r.Independent {
+			independent++
+		}
+	}
+	if independent < MinFieldReviewers {
+		missing = append(missing, fmt.Sprintf("%d reviewers who each judged on their own", MinFieldReviewers))
+	}
+	for _, e := range field.CauseEvidence {
+		switch {
+		case e.Kind != EvidenceIncidentRecord && e.Kind != EvidenceChangeLog && e.Kind != EvidenceMetric:
+			return fmt.Errorf("cause evidence %q: kind must be %s, %s or %s", e.Kind, EvidenceIncidentRecord, EvidenceChangeLog, EvidenceMetric)
+		case strings.TrimSpace(e.Reference) == "":
+			return fmt.Errorf("the %s that shows the cause needs a reference", e.Kind)
+		case field.AnalysisID != "" && strings.Contains(e.Reference, field.AnalysisID):
+			return errors.New("the analysis is no evidence of the cause it found")
+		}
+	}
+	if len(field.CauseEvidence) == 0 {
+		missing = append(missing, "evidence of the cause that is not from the analysis")
+	}
+	if t.FaultStart == nil || t.FaultEnd == nil || !t.FaultEnd.After(*t.FaultStart) {
+		missing = append(missing, "a fault start and a later fault end")
+	}
+	if t.RunID == "" || t.EvidenceDigest == "" {
+		missing = append(missing, "a run with a retained archive, pinned by evidence_digest")
+	}
+	if !field.IdentifiersRemoved {
+		missing = append(missing, "customers' identifiers removed")
+	}
+	if field.AnalysisID == "" {
+		missing = append(missing, "the analysis the verdicts were on")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("a field trial needs %s", strings.Join(missing, "; "))
+	}
+	return nil
+}
+
 // checkEvidence checks what a trial says of its run, evidence and faults.
 func (t EvalTrial) checkEvidence(schema string) error {
 	if schema == EvalManifestSchemaV1 && (t.EvidenceDigest != "" || t.BaselineEvidenceDigest != "" || len(t.Faults) > 0 || t.Lab != nil) {
@@ -338,7 +442,8 @@ func EvalSplit(seed string) string {
 }
 
 // Validate checks a manifest: unique trial IDs, seeds, runs and assessments, a
-// recorded split that matches its seed, labels a fault trial needs, and that no
+// recorded split that matches its seed, labels a fault trial needs, what a field
+// trial's label rests on, and that no
 // calibration trial is compared with a held-out one's run.
 func (m EvalManifest) Validate() error {
 	if m.Schema != EvalManifestSchema && m.Schema != EvalManifestSchemaV1 {
@@ -355,7 +460,7 @@ func (m EvalManifest) Validate() error {
 		if err := t.checkExpected(m.Schema, known); err != nil {
 			return fmt.Errorf("trial %s: %w", t.ID, err)
 		}
-		if err := errors.Join(t.checkContext(m.Schema), t.checkEvidence(m.Schema)); err != nil {
+		if err := errors.Join(t.checkContext(m.Schema), t.checkEvidence(m.Schema), t.checkField()); err != nil {
 			return fmt.Errorf("trial %s: %w", t.ID, err)
 		}
 		switch {

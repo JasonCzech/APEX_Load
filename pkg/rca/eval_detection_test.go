@@ -158,7 +158,7 @@ func TestBreakdownsByProviderAndOrigin(t *testing.T) {
 	manifest.Trials[0].Providers = []string{"dynatrace", "prometheus"} // right
 	manifest.Trials[1].Providers = []string{"prometheus"}              // third
 	manifest.Trials[5].Providers = []string{"prometheus"}              // a control with a hypothesis
-	manifest.Trials[2].Origin = OriginField                            // wrong, at high confidence
+	manifest.Trials[2] = fieldTrial(manifest.Trials[2])                // wrong, at high confidence
 	scores, err := ScoreEvaluation(manifest, assessments, SplitAll)
 	if err != nil {
 		t.Fatal(err)

@@ -2140,7 +2140,9 @@ changing anything, and also fails unless they are logged and of this build's eng
 the weekly workflow `rca-accuracy.yml` runs it. The default split is calibration, so held-out
 labels are scored only when asked for. `apexctl rca trial add` records a finished
 run as a trial, labelled from a trial plan and the lab's fault journal and never
-from an analysis, and `scripts/rca-lab/collect.py` runs a whole plan. The digest
+from an analysis, and `scripts/rca-lab/collect.py` runs a whole plan. A trial with
+the origin `field` comes from `apexctl rca trial promote`; without all that its label
+rests on, the manifest is not valid. The digest
 they pin is the analysis's `inputs.archive`, which `GET
 /api/v1/tests/{id}/archive/verify` also states as `evidence_digest`, with what
 engines that read less of the archive took it to be
@@ -2769,7 +2771,12 @@ summary's view lists its own findings the same way, with no hypothesis.
   and `apexctl rca bundle --id RUN --analysis-id ID`, and `apexctl rca eval`
   and `apexctl rca trial plan|add` for the evaluation corpus, and `apexctl rca
   trial candidates --project ID --out FILE` for the project's verdicts, in a file kept
-  outside it (see the [corpus README](qa/rca-eval/README.md#candidates-from-analysts-verdicts)); `--wait DURATION` (at most 10m) on `analyze`,
+  outside it (see the [corpus README](qa/rca-eval/README.md#candidates-from-analysts-verdicts)),
+  and `apexctl rca trial promote --corpus DIR --candidates FILE --promotion FILE`,
+  which records one of them as a field trial and fails when a second reviewer,
+  independent evidence of the cause, the fault's window, the archive or the removal
+  of customers' names is missing
+  ([Promoting a candidate](qa/rca-eval/README.md#promoting-a-candidate)); `--wait DURATION` (at most 10m) on `analyze`,
   `status` and `show` polls until the analysis ends (`show`: until an
   automatic analysis completes), and exits 3 (controller or transport
   failure) when a poll fails or answers with something unreadable, rather

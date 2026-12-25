@@ -65,6 +65,9 @@ Each trial records:
   or a control beside one, `field` for a run whose cause was established after
   the fact. Field trials have their own row in `per_origin` and count toward no
   other measure, minimum or bar.
+- `field`, for a `field` trial and only one: what its label rests on
+  ([Promoting a candidate](#promoting-a-candidate)). The manifest is not valid
+  when any of it is missing.
 - `evidence_digest`: the digest of the archive evidence the trial's analysis read
   (its `inputs.archive`), and `baseline_evidence_digest` that of its baseline. A
   replay of anything else fails, and so does scoring an assessment that read anything
@@ -364,8 +367,52 @@ it.
 A candidate is not a trial. Its `needs` list what it lacks: a second reviewer who judged
 on their own, evidence of the cause that is not from the analysis, the fault's start and
 end, the run's archive, and customers' names removed. `disputed` marks one that another
-analyst contradicts. Someone who has all of that writes the trial by hand, with
-`origin` `field` ([Trial labels](#trial-labels)), which counts toward no release bar. Customers' archives never enter the repository.
+analyst contradicts. Customers' archives never enter the repository.
+
+### Promoting a candidate
+
+```bash
+apexctl rca trial promote --corpus docs/qa/rca-eval --candidates FILE --promotion FILE --api https://controller.example
+```
+
+It records the candidate's run as a trial with the `origin` `field`, which counts
+toward no release bar. The promotion file adds what the candidates lack. Keep it
+outside the repository, as it lists the names that were removed:
+
+```json
+{
+  "schema": "apexload.rca_trial_promotion.v1",
+  "analysis_id": "rca-1",
+  "reviewers": [
+    {"name": "Ann Example", "as": "analyst-1", "independent": true},
+    {"name": "Bob Example", "as": "analyst-2", "independent": true}
+  ],
+  "cause_evidence": [{"kind": "incident_record", "reference": "INC-17", "shows": "the pool at its limit"}],
+  "removed_names": ["Example & Sons"],
+  "trial": {
+    "id": "field-pool-001",
+    "class": "pool_exhaustion",
+    "expected_signatures": [{"signature": "pool_exhaustion", "role": "root"}]
+  }
+}
+```
+
+It fails and records nothing when any of these is missing:
+
+| Needed | How it is judged |
+| --- | --- |
+| A second reviewer | Two people whose verdicts in the candidates name each root the trial expects (one of them, where `any` is right), by its signature or in their own words, both `independent`: they judged without knowing the other's verdict. Verdicts of service accounts and imported ones do not count, and neither does a disputed one. `name` is the candidates' name for the person, `as` the corpus's |
+| Evidence of the cause that is not from the analysis | At least one `incident_record`, `change_log` or `metric`, with a reference that is not the analysis itself |
+| A known fault window | `fault_start` and a later `fault_end`, of one reviewer's verdict or of `trial`, that overlap the run |
+| A retained archive | The controller has the run's archive, and it matches its own hashes. Its digest is pinned. `run_id` names another run than the candidate's, where a cleaned copy is what is kept |
+| Customers' identifiers removed | None of `removed_names` is in the trial or in the assessment, in capitals or not |
+
+A program cannot tell whether the reviewers were independent, whether the evidence
+shows the cause, or whether `removed_names` is complete: whoever promotes the
+candidate answers for those. Only the names listed are looked for, and only in what
+enters the corpus, not in the archive's other files. Of the analysis, only the
+assessment is saved, without device logs. The run may have failed. The rest of
+`trial` is as in [Trial labels](#trial-labels), and the seed is `field/` and the ID.
 
 Verdicts are of the runs somebody chose to judge, usually after reading the analysis.
 No share of them is an accuracy rate.

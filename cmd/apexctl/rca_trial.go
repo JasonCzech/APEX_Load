@@ -30,6 +30,8 @@ const rcaTrialUsage = `Usage:
   apexctl rca trial add --corpus DIR --plan FILE --trial ID --run RUN_ID
       --journal FILE [--timeout DURATION]
   apexctl rca trial candidates --project ID --out FILE
+  apexctl rca trial promote --corpus DIR --candidates FILE --promotion FILE
+      [--timeout DURATION]
 
 plan checks a trial plan (apexload.rca_trial_plan.v1) and prints its trials, in
 the order they are to be run. add records one finished run as a trial: it
@@ -43,6 +45,13 @@ candidates writes what the project's analysts say its runs' causes were to a new
 file, each with what it lacks to be a trial. They are not trials: the file is
 refused in a corpus. It can name customers' systems and people, so it is
 refused in a Git repository too.
+
+promote records the run of such a candidate as a field trial. It fails, and
+names what is missing, unless the promotion file (apexload.rca_trial_promotion.v1)
+and the candidates give two reviewers who judged on their own, evidence of the
+cause that is not from the analysis, and the fault's start and end; the run's
+archive is kept; and none of the names the promotion file lists is left in the
+trial or its assessment. Field trials count toward no release bar.
 
 Common flags: --api URL --api-key KEY --bearer-token TOKEN`
 
@@ -171,6 +180,9 @@ func executeRCATrialCommand(ctx context.Context, args []string, out io.Writer) e
 	if verb == "candidates" {
 		return executeRCATrialCandidates(ctx, args[1:], out)
 	}
+	if verb == "promote" {
+		return executeRCATrialPromote(ctx, args[1:], out)
+	}
 	flags := newAnalysisCLIFlags("rca trial " + verb)
 	planFile := flags.set.String("plan", "", "trial plan")
 	var corpus, trialID, runID, journalFile string
@@ -184,7 +196,7 @@ func executeRCATrialCommand(ctx context.Context, args []string, out io.Writer) e
 		flags.set.StringVar(&journalFile, "journal", "", "the lab's fault journal")
 		flags.set.DurationVar(&timeout, "timeout", timeout, "how long the run, its archive and its analysis may take to settle")
 	default:
-		return fmt.Errorf("unknown rca trial command %q (plan, add or candidates)", verb)
+		return fmt.Errorf("unknown rca trial command %q (plan, add, candidates or promote)", verb)
 	}
 	if done, err := flags.parse(args[1:], rcaTrialUsage, out); done || err != nil {
 		return err
@@ -215,6 +227,10 @@ func executeRCATrialCommand(ctx context.Context, args []string, out io.Writer) e
 	if err != nil {
 		return fmt.Errorf("trial %s: %w", trialID, err)
 	}
+	return writeRCATrial(out, added, trial)
+}
+
+func writeRCATrial(out io.Writer, added bool, trial rca.EvalTrial) error {
 	data, err := json.Marshal(map[string]any{"added": added, "trial": trial})
 	if err != nil {
 		return err
@@ -487,7 +503,13 @@ func addRCATrial(ctx context.Context, client *ApiClient, corpus string, plan *rc
 	if _, _, err := withRCATrial(manifest, trial); err != nil {
 		return false, trial, err
 	}
-	analysis, err := settledRCAAnalysis(ctx, client, runID, trial.BaselineRunID)
+	return recordRCATrial(ctx, client, corpus, trial, func(analysis rcaTrialAnalysis) ([]byte, error) { return analysis.body, nil })
+}
+
+// recordRCATrial has a labelled trial's run analyzed, saves what assessmentOf
+// makes of the analysis and adds the trial to the manifest.
+func recordRCATrial(ctx context.Context, client *ApiClient, corpus string, trial rca.EvalTrial, assessmentOf func(rcaTrialAnalysis) ([]byte, error)) (bool, rca.EvalTrial, error) {
+	analysis, err := settledRCAAnalysis(ctx, client, trial.RunID, trial.BaselineRunID)
 	if err != nil {
 		return false, trial, err
 	}
@@ -499,11 +521,15 @@ func addRCATrial(ctx context.Context, client *ApiClient, corpus string, plan *rc
 			return false, trial, fmt.Errorf("baseline: %w", err)
 		}
 	}
+	body, err := assessmentOf(analysis)
+	if err != nil {
+		return false, trial, err
+	}
 	path, err := corpusPath(corpus, trial.Assessment)
 	if err != nil {
 		return false, trial, err
 	}
-	if err := replaceFile(path, analysis.body); err != nil {
+	if err := replaceFile(path, body); err != nil {
 		return false, trial, err
 	}
 	added, err := appendRCATrial(corpus, trial)
@@ -573,8 +599,17 @@ func rcaTrialPause(ctx context.Context) error {
 }
 
 // finishedRCARun waits for a run to end and says when it ran. One that did not
-// complete is no trial.
+// complete is no trial of a lab.
 func finishedRCARun(ctx context.Context, client *ApiClient, runID string) (started, ended time.Time, err error) {
+	status, started, ended, err := endedRCARun(ctx, client, runID)
+	if err == nil && !strings.EqualFold(status, "COMPLETE") {
+		err = fmt.Errorf("run %s ended as %s", runID, status)
+	}
+	return started, ended, err
+}
+
+// endedRCARun waits for a run to end and says how it did and when it ran.
+func endedRCARun(ctx context.Context, client *ApiClient, runID string) (status string, started, ended time.Time, err error) {
 	last := ""
 	for {
 		data, err := client.workflowRequest(ctx, http.MethodGet, "/api/v1/tests/"+url.PathEscape(runID), nil, "")
@@ -582,7 +617,7 @@ func finishedRCARun(ctx context.Context, client *ApiClient, runID string) (start
 			if ctx.Err() != nil && last != "" {
 				err = fmt.Errorf("run %s is still %s: %w", runID, last, err)
 			}
-			return started, ended, err
+			return last, started, ended, err
 		}
 		var run struct {
 			Status    string     `json:"status"`
@@ -590,20 +625,17 @@ func finishedRCARun(ctx context.Context, client *ApiClient, runID string) (start
 			EndedAt   *time.Time `json:"ended_at"`
 		}
 		if err := json.Unmarshal(data, &run); err != nil {
-			return started, ended, err
+			return last, started, ended, err
 		}
 		if runcontract.IsTerminalTestStatus(run.Status) {
-			if !strings.EqualFold(run.Status, "COMPLETE") {
-				return started, ended, fmt.Errorf("run %s ended as %s", runID, run.Status)
-			}
 			if run.StartedAt == nil || run.EndedAt == nil {
-				return started, ended, fmt.Errorf("run %s does not say when it ran", runID)
+				return last, started, ended, fmt.Errorf("run %s ended as %s and does not say when it ran", runID, run.Status)
 			}
-			return *run.StartedAt, *run.EndedAt, nil
+			return run.Status, *run.StartedAt, *run.EndedAt, nil
 		}
 		last = run.Status
 		if err := rcaTrialPause(ctx); err != nil {
-			return started, ended, fmt.Errorf("run %s is still %s: %w", runID, run.Status, err)
+			return last, started, ended, fmt.Errorf("run %s is still %s: %w", runID, run.Status, err)
 		}
 	}
 }

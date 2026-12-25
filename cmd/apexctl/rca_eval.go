@@ -300,7 +300,13 @@ func replayRCATrial(ctx context.Context, client *ApiClient, corpus string, t rca
 	if err := t.CheckAssessment(rca.Assessment{Inputs: analysis.Inputs}); err != nil {
 		return fmt.Errorf("analysis %s read other evidence than the trial pins: %w", analysis.AnalysisID, err)
 	}
-	if err := replaceFile(path, analysis.body); err != nil {
+	body := analysis.body
+	if t.Origin == rca.OriginField {
+		if body, err = fieldRCAAssessment(analysis); err != nil {
+			return err
+		}
+	}
+	if err := replaceFile(path, body); err != nil {
 		return err
 	}
 	return noteReplayedDigests(corpus, t)

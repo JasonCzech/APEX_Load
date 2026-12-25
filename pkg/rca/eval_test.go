@@ -326,3 +326,50 @@ func TestExpectedSignaturesAreChecked(t *testing.T) {
 		t.Error("v1 accepted several signatures")
 	}
 }
+
+// fieldTrial is a trial with all that a field trial's label rests on.
+func fieldTrial(trial EvalTrial) EvalTrial {
+	end := trial.FaultStart.Add(5 * time.Minute)
+	trial.Origin, trial.FaultEnd, trial.EvidenceDigest = OriginField, &end, strings.Repeat("a", 64)
+	trial.Field = &EvalField{AnalysisID: "rca-1", IdentifiersRemoved: true,
+		Reviews:       []EvalFieldReview{{Reviewer: "a", ReviewedAt: end, Independent: true}, {Reviewer: "b", ReviewedAt: end, Independent: true}},
+		CauseEvidence: []EvalCauseEvidence{{Kind: EvidenceIncidentRecord, Reference: "INC-1"}}}
+	return trial
+}
+
+func TestFieldTrialNeedsEverythingItsLabelRestsOn(t *testing.T) {
+	check := func(change func(*EvalTrial)) error {
+		manifest, _ := evalCorpus()
+		trial := fieldTrial(manifest.Trials[0])
+		change(&trial)
+		manifest.Trials[0] = trial
+		return manifest.Validate()
+	}
+	if err := check(func(*EvalTrial) {}); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		change func(*EvalTrial)
+		want   string
+	}{
+		"nothing but the origin":     {func(t *EvalTrial) { t.Field = nil }, "2 reviewers who each judged on their own; evidence of the cause"},
+		"one reviewer":               {func(t *EvalTrial) { t.Field.Reviews = t.Field.Reviews[:1] }, "2 reviewers"},
+		"one who followed the other": {func(t *EvalTrial) { t.Field.Reviews[1].Independent = false }, "2 reviewers"},
+		"one person twice":           {func(t *EvalTrial) { t.Field.Reviews[1].Reviewer = " A" }, "reviewer of its own"},
+		"no evidence":                {func(t *EvalTrial) { t.Field.CauseEvidence = nil }, "evidence of the cause"},
+		"the analysis as evidence":   {func(t *EvalTrial) { t.Field.CauseEvidence[0].Reference = "analyses/rca-1" }, "no evidence of the cause it found"},
+		"evidence of no known kind":  {func(t *EvalTrial) { t.Field.CauseEvidence[0].Kind = "rca" }, "kind must be"},
+		"evidence found nowhere":     {func(t *EvalTrial) { t.Field.CauseEvidence[0].Reference = " " }, "needs a reference"},
+		"no fault end":               {func(t *EvalTrial) { t.FaultEnd = nil }, "fault end"},
+		"a fault of no length":       {func(t *EvalTrial) { t.FaultEnd = t.FaultStart }, "fault end"},
+		"no pinned archive":          {func(t *EvalTrial) { t.EvidenceDigest = "" }, "retained archive"},
+		"identifiers":                {func(t *EvalTrial) { t.Field.IdentifiersRemoved = false }, "identifiers removed"},
+		"no analysis":                {func(t *EvalTrial) { t.Field.AnalysisID = "" }, "the analysis"},
+		"a control":                  {func(t *EvalTrial) { t.Class, t.ExpectedSignature = HealthyClass, "" }, "no healthy control"},
+		"another origin":             {func(t *EvalTrial) { t.Origin = "" }, "origin field"},
+	} {
+		if err := check(tc.change); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
