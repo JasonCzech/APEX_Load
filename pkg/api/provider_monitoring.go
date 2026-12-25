@@ -69,7 +69,7 @@ func init() {
 			ValidateSubmission: validateLogAnalyticsSubmission,
 		}),
 		monitorprovider.PackKubernetes: describe(monitorprovider.PackKubernetes, providerDescriptor{
-			Ingest: (*Server).ingestKubernetesBatch, CollectDirect: (*Server).collectDirectKubernetes,
+			Ingest: (*Server).ingestKubernetesBatch, CollectDirect: (*Server).collectDirectKubernetes, PullDiagnostics: (*Server).pullKubernetesDiagnostics,
 			PopulateGrant: populateKubernetesGrant, GrantUnavailable: "Kubernetes event sources run in the controller", ContractLabel: "Kubernetes events",
 			ValidateSubmission: validateKubernetesSubmission,
 		}),

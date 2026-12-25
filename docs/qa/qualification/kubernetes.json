@@ -2,7 +2,7 @@
   "schema": "apexload.provider_qualification.v1",
   "provider": "kubernetes",
   "pack": "kubernetes",
-  "updated": "2026-12-23",
+  "updated": "2026-12-25",
   "required_permissions": [
     "A service-account token bound by a Role in each named namespace to list events (verbs: list; resources: events); no other resource, verb or cluster-wide binding"
   ],
@@ -22,7 +22,9 @@
       "evidence": [
         "pkg/api/kubernetes_events_test.go#TestKubernetesEventsAreCollectedByReasonWithoutTheirMessages",
         "pkg/api/kubernetes_events_test.go#TestKubernetesEventsAreCappedPerRun",
-        "pkg/api/kubernetes_events_test.go#TestKubernetesEventsKeepTheClusterDialGuard"
+        "pkg/api/kubernetes_events_test.go#TestKubernetesEventsKeepTheClusterDialGuard",
+        "pkg/api/kubernetes_enrichment_test.go#TestRCAEnrichmentReadsKubernetesEvents",
+        "pkg/api/kubernetes_enrichment_test.go#TestRCAEnrichmentKubernetesFailures"
       ],
       "remaining": "No live cluster was read. A supported Kubernetes version and a managed one (AKS or EKS): paging of a busy namespace, events written through events.k8s.io, node events in the default namespace, and the wording of ScalingReplicaSet messages"
     }

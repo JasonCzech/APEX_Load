@@ -2371,13 +2371,16 @@ summary's view lists its own findings the same way, with no hypothesis.
   by it without asking anyone. Its completion is announced only when it changed
   the outcome or the leading cause.
   Only sources the controller queries directly can be asked: Dynatrace answers
-  with problems, events and classic topology, within the source's selectors.
+  with problems, events and classic topology, within the source's selectors, and
+  a Kubernetes source with the events its cluster still holds of its namespaces.
   A collector's source is `enrichment_provider_unavailable`, as is one whose
   connection was changed, disabled or removed since the run, or that refused. One
   that answers only some of what it is asked is `enrichment_partial` and is
   still asked about the other times.
   `enrichment_partial` says that the requests or the time ran out, or that more
-  was recorded than the 500 diagnostics, 400 entities and 1 MiB kept. A provider
+  was recorded than the 500 diagnostics, 400 entities and 1 MiB kept. A cluster
+  that may have forgotten a time (more than an hour ago, and no event as old is
+  left) is `enrichment_partial` too; another provider
   whose retention has passed answers with nothing, which is not told from
   nothing having happened. Only the times of the changes are asked about, so
   error logs, which are judged by how many there were at other times too, are

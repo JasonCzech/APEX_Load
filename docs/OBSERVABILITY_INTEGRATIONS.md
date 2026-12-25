@@ -558,12 +558,16 @@ a live system by this project unless its qualification record says so.
   wider. The connection must still exist, be enabled and be at the revision the
   run used. Requests go through the provider's own governed client, with its
   address checks, rate limits, quotas and project secrets.
-- **Asked.** Dynatrace problems, events and classic entities. Prometheus is not
+- **Asked.** Dynatrace problems, events and classic entities, and Kubernetes
+  events: those written or repeated after the last poll that could see them, and
+  those of polls that failed. Prometheus is not
   asked: its alerts and targets are current state only. Elasticsearch is not:
   logs found only where a change was looked for would look like a rise there.
-  Grail and Smartscape are not: they are charged by what they scan.
+  Grail and Smartscape are not: they are charged by what they scan. Log
+  Analytics sources hold metrics only, and IBM MQ is reached by collectors only.
 - **Bounds.** Five windows padded by two minutes, 20 requests, 60 seconds, 500
-  diagnostics, 400 entities, 1 MiB. A token exchange is not counted.
+  diagnostics, 400 entities, 1 MiB. A token exchange is not counted. Clusters
+  take at most ten of the requests together.
 - **Storage.** The answers are scrubbed as collected evidence is and kept in the
   run's root-cause evidence revision, deleted with the run. The bundle carries
   which sources were asked, not the records.
@@ -624,6 +628,13 @@ a live system by this project unless its qualification record says so.
   lower bounds. A namespace the token may not read is `unavailable` by itself.
 - **Retention.** A cluster keeps events for an hour by default. Poll at least
   that often.
+- **After an analysis.** Post-analysis enrichment lists each namespace once
+  more, for all the times it asks about, and keeps the events of those times by
+  the same rules. The API has no filter by time and does not say how far back it
+  goes: a time more than an hour ago is `enrichment_partial` unless the cluster
+  still holds an event as old. A registration changed after the run ended is not
+  used, because it may name another cluster. A namespace that cannot be read
+  leaves the others' events.
 - **Qualification.** Fixture-tested only (`docs/qa/qualification/kubernetes.json`).
 
 A source is created through the API; the dashboard has no form for it:

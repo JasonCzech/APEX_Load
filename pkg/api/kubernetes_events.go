@@ -34,9 +34,14 @@ const (
 	// kubernetesRolloutSpan is how near a Deployment's replica sets are scaled
 	// to one another in one rollout.
 	kubernetesRolloutSpan = 10 * time.Minute
+	// kubernetesEventRetention is how long an API server keeps an event unless
+	// its cluster says otherwise.
+	kubernetesEventRetention = time.Hour
 	// maxKubernetesTokenBytes bounds a service-account token.
 	maxKubernetesTokenBytes = 16 << 10
 )
+
+var kubernetesTruncated = fmt.Sprintf("the namespace holds more than %d pages of events; the rest were not read", kubernetesEventPages)
 
 // Types a kept event is archived under (Properties["event_type"]).
 const (
@@ -153,8 +158,9 @@ func kubernetesDiagnostics(records []kubeops.EventRecord, namespace string, from
 // kubernetesClient reads the source's cluster with the project's own token.
 // The cluster registration, which only an administrator can change, gives the
 // address and its CA as they are now; connections to it are checked by the
-// guard every registered cluster's are.
-func (s *Server) kubernetesClient(ctx context.Context, source storage.MonitorSource) (*kubeops.Client, error) {
+// guard every registered cluster's are. call, when there is one, is asked before
+// every request.
+func (s *Server) kubernetesClient(ctx context.Context, source storage.MonitorSource, call func() error) (*kubeops.Client, error) {
 	if source.Kubernetes == nil || s.clusterStore == nil {
 		return nil, errors.New("Kubernetes cluster connections are unavailable")
 	}
@@ -168,12 +174,28 @@ func (s *Server) kubernetesClient(ctx context.Context, source storage.MonitorSou
 	}
 	client, err := kubeops.NewRemoteClient(kubeops.Config{
 		Namespace: source.Kubernetes.Namespaces[0], APIServerURL: connection.APIServerURL, CAPEM: connection.CACertificatePEM, TLSMode: connection.TLSMode,
-		TokenSource: kubeops.StaticTokenSource{Value: token}, DialGuard: s.clusterDialGuard(), RequestTimeout: 10 * time.Second,
+		TokenSource: kubernetesTokenSource{StaticTokenSource: kubeops.StaticTokenSource{Value: token}, call: call}, DialGuard: s.clusterDialGuard(), RequestTimeout: 10 * time.Second,
 	})
 	if err != nil {
 		return nil, errors.New("the registered cluster's address or certificate is not usable")
 	}
 	return client, nil
+}
+
+// kubernetesTokenSource gives the token to each request, a repeated one
+// included, so that is where they are counted.
+type kubernetesTokenSource struct {
+	kubeops.StaticTokenSource
+	call func() error
+}
+
+func (t kubernetesTokenSource) Token(ctx context.Context) (string, error) {
+	if t.call != nil {
+		if err := t.call(); err != nil {
+			return "", err
+		}
+	}
+	return t.StaticTokenSource.Token(ctx)
 }
 
 func kubernetesToken(ctx context.Context, resolver engine.SecretResolver, name string) (string, error) {
@@ -200,27 +222,35 @@ func kubernetesFailure(err error) string {
 	return "the Kubernetes API could not be read"
 }
 
+// listKubernetesEvents reads a namespace's events, with those read before an
+// error. truncated says that there were more pages than are read.
+func listKubernetesEvents(ctx context.Context, client *kubeops.Client, namespace string) (records []kubeops.EventRecord, truncated bool, err error) {
+	next := ""
+	for range kubernetesEventPages {
+		var batch []kubeops.EventRecord
+		if batch, next, err = client.ListEvents(ctx, namespace, next); err != nil {
+			return records, false, err
+		}
+		if records = append(records, batch...); next == "" {
+			return records, false, nil
+		}
+	}
+	return records, true, nil
+}
+
 // readKubernetesEvents reads each allowed namespace. One that fails is
 // unavailable and leaves the others' events.
 func (s *Server) readKubernetesEvents(ctx context.Context, source storage.MonitorSource, from, to time.Time) ([]monitorprovider.Diagnostic, map[string]monitorprovider.Coverage) {
 	coverage := map[string]monitorprovider.Coverage{}
-	client, clientErr := s.kubernetesClient(ctx, source)
+	client, clientErr := s.kubernetesClient(ctx, source, nil)
 	var evidence []monitorprovider.Diagnostic
 	for _, namespace := range source.Kubernetes.Namespaces {
 		row := monitorprovider.Coverage{Status: "complete", From: from, To: to}
 		var records []kubeops.EventRecord
-		err, next := clientErr, ""
-		for page := 0; err == nil; page++ {
-			if page == kubernetesEventPages {
-				row.Status, row.Truncated, row.Message = "partial", true, fmt.Sprintf("the namespace holds more than %d pages of events; the rest were not read", kubernetesEventPages)
-				break
-			}
-			var batch []kubeops.EventRecord
-			if batch, next, err = client.ListEvents(ctx, namespace, next); err == nil {
-				records = append(records, batch...)
-				if next == "" {
-					break
-				}
+		err := clientErr
+		if err == nil {
+			if records, row.Truncated, err = listKubernetesEvents(ctx, client, namespace); row.Truncated {
+				row.Status, row.Message = "partial", kubernetesTruncated
 			}
 		}
 		if err != nil {

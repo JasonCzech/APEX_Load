@@ -128,14 +128,18 @@ type providerPull struct {
 	// Call is asked before every request to the provider. An error means that
 	// no more may be made.
 	Call func() error
+	// Kubernetes holds what clusters listed, which answers for every window.
+	Kubernetes *kubernetesListings
 }
 
 // providerAnswer is what a source recorded, cut to what the pack may keep.
-// Partial says that there was more.
+// Partial says that there was more, and Missing why some of what was asked could
+// not be read.
 type providerAnswer struct {
 	Diagnostics []monitorprovider.Diagnostic
 	Topology    []monitorprovider.Entity
 	Partial     bool
+	Missing     string
 }
 
 // enrichmentPuller is the hook of a source that enrichment can ask, or nil.
@@ -344,6 +348,7 @@ func (s *Server) pullRCAEnrichment(parent context.Context, analysisID string, pl
 		out.Sources = append(out.Sources, source)
 	}
 	kept := &enrichmentRoom{seen: map[string]bool{}}
+	kubernetes := &kubernetesListings{}
 	for i := range out.Windows {
 		for _, source := range sources {
 			state := &out.Sources[source.at]
@@ -367,10 +372,13 @@ func (s *Server) pullRCAEnrichment(parent context.Context, analysisID string, pl
 				state.State = enrichmentPartial
 				continue
 			}
-			answer, err := source.pull(s, ctx, source.job, providerPull{From: from, To: to, Topology: source.covered == 0, Call: call})
+			answer, err := source.pull(s, ctx, source.job, providerPull{From: from, To: to, Topology: source.covered == 0, Call: call, Kubernetes: kubernetes})
 			source.covered++
 			if kept.keep(out, source.job.Source.ID, answer) || answer.Partial {
 				state.State, state.Reason = enrichmentPartial, "more was recorded than is kept"
+			}
+			if answer.Missing != "" {
+				state.State, state.Reason = enrichmentPartial, scrubTextBounded(answer.Missing, 200)
 			}
 			switch {
 			case err == nil:
