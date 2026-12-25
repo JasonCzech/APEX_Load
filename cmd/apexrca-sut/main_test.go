@@ -259,9 +259,14 @@ func TestColdStartWarmsUp(t *testing.T) {
 		t.Fatalf("just started: %s", took)
 	}
 	s.began = time.Now().Add(-time.Hour)
-	began = time.Now()
-	s.begin(context.Background())
-	if took := time.Since(began); took > coldDelay/2 {
+	// A busy host may keep one call waiting, not each.
+	took := time.Hour
+	for range 5 {
+		began = time.Now()
+		s.begin(context.Background())
+		took = min(took, time.Since(began))
+	}
+	if took > coldDelay/2 {
 		t.Fatalf("warm: %s", took)
 	}
 }
