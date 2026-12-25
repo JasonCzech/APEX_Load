@@ -324,7 +324,9 @@ Kafka record still buffered in an open transaction all archive
 protocols that do not record it, omit `trace_sent`.
 
 These behaviours are covered by unit and engine tests against local HTTP
-servers; they have not yet been qualified against a live APM tenant.
+servers; they have not yet been qualified against a live APM tenant. What sending
+the context costs the generator is [measured by a script](PERFORMANCE_BENCHMARKS.md#tracing-overhead);
+no result and no limit are recorded yet.
 
 ### Trace exemplars and provider lookups
 

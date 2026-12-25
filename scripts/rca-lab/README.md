@@ -211,6 +211,12 @@ nothing is discarded. No reason has to do with what an analysis said. Look at th
 discards of each class: a fault that often makes its runs fail leaves a class of mild
 cases.
 
+## Tracing overhead
+
+`trace_overhead.py` measures what sending trace context costs the load generator, on this
+lab or any other target. It puts in no fault. See
+[Performance benchmarks](../../docs/PERFORMANCE_BENCHMARKS.md#tracing-overhead).
+
 ## Tests
 
 ```bash
