@@ -192,7 +192,16 @@ func changed(a Assessment, role string, target EvalSignature) bool {
 }
 
 // IsEntity reports whether a node is an entity: by its whole ID, or by the
-// entity ID that ends it.
+// entity ID that ends it. A pod is its workload too: a label is written before
+// Kubernetes gives the pod its name.
 func IsEntity(node, entity string) bool {
-	return node == entity || strings.HasSuffix(node, ":"+entity)
+	if node == entity || strings.HasSuffix(node, ":"+entity) {
+		return true
+	}
+	kind, value, _ := infrastructureNode(node)
+	namespace, pod, both := strings.Cut(value, "/")
+	return kind == InfraPod && both && slices.ContainsFunc(PodWorkloads(pod), func(name string) bool {
+		workload := namespace + "/" + name
+		return entity == workload || entity == InfrastructureNodeID(InfraWorkload, workload)
+	})
 }

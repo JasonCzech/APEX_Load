@@ -8,34 +8,77 @@
   "providers": ["prometheus"],
   "entries": [
     {"name": "healthy", "class": "healthy", "trials": 100},
-    {"name": "cpu", "class": "cpu", "trials": 20, "faults": [{"kind": "cpu"}]},
-    {"name": "gc", "class": "garbage_collection", "trials": 20, "faults": [{"kind": "gc"}]},
-    {"name": "pool", "class": "pool_exhaustion", "trials": 20, "faults": [{"kind": "pool", "set": {"pool_max": 2, "pool_hold_ms": 200}}]},
-    {"name": "lock", "class": "lock", "trials": 20, "faults": [{"kind": "lock"}]},
-    {"name": "restart", "class": "restart", "trials": 20, "faults": [{"kind": "restart"}]},
-    {"name": "consumer-lag", "class": "consumer_lag", "trials": 20, "faults": [{"kind": "consumer_lag"}]},
-    {"name": "rate-limit", "class": "rate_limit", "trials": 20, "faults": [{"kind": "rate_limit"}]},
-    {"name": "retry-storm", "class": "retry_storm", "trials": 20, "faults": [{"kind": "retry_storm"}]},
     {
-      "name": "generator",
-      "class": "generator_saturated",
-      "case": "generator_bottleneck",
-      "trials": 20,
-      "faults": [{"kind": "generator"}],
-      "expect": {"signatures": [{"signature": "load_generator", "role": "root"}], "validity": "suspect"}
+      "name": "cpu", "class": "cpu", "trials": 20, "faults": [{"kind": "cpu"}],
+      "targets": [{"entity": "catalog", "role": "symptom"}, {"entity": "orders", "role": "symptom"}, {"entity": "fulfil", "role": "symptom"}],
+      "expect": {"match": "any", "signatures": [
+        {"signature": "resource_pressure", "target_entity": "workload:rca-lab/service", "role": "root"},
+        {"signature": "cpu_throttling", "target_entity": "workload:rca-lab/service", "role": "root"}
+      ]}
     },
     {
-      "name": "pool-and-lag",
-      "class": "pool_and_consumer_lag",
-      "trials": 5,
-      "faults": [{"kind": "pool"}, {"kind": "consumer_lag"}],
-      "expect": {
-        "match": "all",
-        "signatures": [
-          {"signature": "pool_exhaustion", "role": "root", "fault": "pool"},
-          {"signature": "consumer_lag", "role": "root", "fault": "consumer_lag"}
-        ]
-      }
+      "name": "gc", "class": "garbage_collection", "trials": 20, "faults": [{"kind": "gc"}],
+      "targets": [{"entity": "catalog", "role": "symptom"}, {"entity": "orders", "role": "symptom"}, {"entity": "fulfil", "role": "symptom"}],
+      "expect": {"signatures": [
+        {"signature": "garbage_collection", "target_entity": "workload:rca-lab/service", "role": "root"}
+      ]}
+    },
+    {
+      "name": "pool", "class": "pool_exhaustion", "trials": 20, "faults": [{"kind": "pool", "set": {"pool_max": 2, "pool_hold_ms": 200}}],
+      "targets": [{"entity": "catalog", "role": "symptom"}, {"entity": "orders", "role": "symptom"}],
+      "expect": {"signatures": [
+        {"signature": "pool_exhaustion", "target_entity": "workload:rca-lab/service", "role": "root"}
+      ]}
+    },
+    {
+      "name": "lock", "class": "lock", "trials": 20, "faults": [{"kind": "lock"}],
+      "targets": [{"entity": "orders", "role": "symptom"}],
+      "expect": {"signatures": [
+        {"signature": "database_wait", "target_entity": "workload:rca-lab/postgres", "role": "root"}
+      ]}
+    },
+    {
+      "name": "restart", "class": "restart", "trials": 20, "faults": [{"kind": "restart"}],
+      "targets": [{"entity": "catalog", "role": "symptom"}, {"entity": "orders", "role": "symptom"}, {"entity": "fulfil", "role": "symptom"}],
+      "expect": {"signatures": [
+        {"signature": "cold_start", "target_entity": "workload:rca-lab/service", "role": "root"}
+      ]}
+    },
+    {
+      "name": "consumer-lag", "class": "consumer_lag", "trials": 20, "faults": [{"kind": "consumer_lag"}],
+      "targets": [{"entity": "fulfil", "role": "symptom"}],
+      "expect": {"signatures": [
+        {"signature": "consumer_lag", "target_entity": "fulfilments", "role": "root"}
+      ]}
+    },
+    {
+      "name": "rate-limit", "class": "rate_limit", "trials": 20, "faults": [{"kind": "rate_limit"}],
+      "targets": [{"entity": "catalog", "role": "symptom"}, {"entity": "orders", "role": "symptom"}, {"entity": "fulfil", "role": "symptom"}],
+      "expect": {"signatures": [
+        {"signature": "rate_limited", "target_entity": "workload:rca-lab/gateway", "role": "root"}
+      ]}
+    },
+    {
+      "name": "retry-storm", "class": "retry_storm", "trials": 20, "faults": [{"kind": "retry_storm"}],
+      "targets": [{"entity": "catalog", "role": "symptom"}, {"entity": "orders", "role": "symptom"}, {"entity": "fulfil", "role": "symptom"}],
+      "expect": {"signatures": [
+        {"signature": "retries", "target_entity": "workload:rca-lab/gateway", "role": "root"}
+      ]}
+    },
+    {
+      "name": "generator", "class": "generator_saturated", "case": "generator_bottleneck", "trials": 20, "faults": [{"kind": "generator"}],
+      "targets": [{"entity": "catalog", "role": "symptom"}, {"entity": "orders", "role": "symptom"}, {"entity": "fulfil", "role": "symptom"}],
+      "expect": {"validity": "suspect", "signatures": [
+        {"signature": "load_generator", "target_entity": "generator:local", "role": "root"}
+      ]}
+    },
+    {
+      "name": "pool-and-lag", "class": "pool_and_consumer_lag", "trials": 5, "faults": [{"kind": "pool"}, {"kind": "consumer_lag"}],
+      "targets": [{"entity": "catalog", "role": "symptom"}, {"entity": "orders", "role": "symptom"}, {"entity": "fulfil", "role": "symptom"}],
+      "expect": {"match": "all", "signatures": [
+        {"signature": "pool_exhaustion", "target_entity": "workload:rca-lab/service", "role": "root", "fault": "pool"},
+        {"signature": "consumer_lag", "target_entity": "fulfilments", "role": "root", "fault": "consumer_lag"}
+      ]}
     }
   ]
 }

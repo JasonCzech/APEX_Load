@@ -145,12 +145,14 @@ type rcaPlannedTrial struct {
 
 // rcaPlannedTrials is what the collector works through.
 type rcaPlannedTrials struct {
-	Schema         string            `json:"schema"`
-	PlanSHA256     string            `json:"plan_sha256"`
-	Phases         rcaTrialPhases    `json:"phases_seconds"`
-	Attempts       int               `json:"attempts"`
-	DiscardReasons []string          `json:"discard_reasons"`
-	Trials         []rcaPlannedTrial `json:"trials"`
+	Schema         string         `json:"schema"`
+	PlanSHA256     string         `json:"plan_sha256"`
+	Phases         rcaTrialPhases `json:"phases_seconds"`
+	Attempts       int            `json:"attempts"`
+	DiscardReasons []string       `json:"discard_reasons"`
+	// Warnings are what the trials could not be scored on.
+	Warnings []string          `json:"warnings,omitempty"`
+	Trials   []rcaPlannedTrial `json:"trials"`
 }
 
 // rcaFaultJournal is what scripts/rca-lab writes; its README has the fields.
@@ -166,10 +168,12 @@ type rcaJournalledOne struct {
 	Target             string         `json:"target"`
 	Parameters         map[string]int `json:"parameters"`
 	ExpectedSignatures []string       `json:"expected_signatures"`
-	AppliedAt          time.Time      `json:"applied_at"`
-	ClearedAt          *time.Time     `json:"cleared_at"`
-	Verified           bool           `json:"verified"`
-	ClearVerified      bool           `json:"clear_verified"`
+	// ExpectedConsequences are what the fault may bring about besides.
+	ExpectedConsequences []string   `json:"expected_consequences"`
+	AppliedAt            time.Time  `json:"applied_at"`
+	ClearedAt            *time.Time `json:"cleared_at"`
+	Verified             bool       `json:"verified"`
+	ClearVerified        bool       `json:"clear_verified"`
 }
 
 func executeRCATrialCommand(ctx context.Context, args []string, out io.Writer) error {
@@ -211,7 +215,7 @@ func executeRCATrialCommand(ctx context.Context, args []string, out io.Writer) e
 	}
 	if verb == "plan" {
 		data, err := json.Marshal(rcaPlannedTrials{Schema: "apexload.rca_planned_trials.v1", PlanSHA256: plan.digest, Phases: plan.Phases,
-			Attempts: plan.Attempts, DiscardReasons: plan.DiscardReasons, Trials: plan.trials()})
+			Attempts: plan.Attempts, DiscardReasons: plan.DiscardReasons, Warnings: plan.warnings(), Trials: plan.trials()})
 		if err != nil {
 			return err
 		}
@@ -344,6 +348,35 @@ func (p *rcaTrialPlan) checkEntry(e *rcaTrialEntry) error {
 	return rca.EvalManifest{Schema: rca.EvalManifestSchema, Trials: []rca.EvalTrial{trial}}.Validate()
 }
 
+// warnings name the entries whose trials could be recorded, but not scored for
+// where the cause is or for the onsets that were missed.
+func (p *rcaTrialPlan) warnings() []string {
+	var out []string
+	for _, e := range p.Entries {
+		if e.Class == rca.HealthyClass {
+			continue
+		}
+		has := map[string]bool{}
+		for _, target := range e.Targets {
+			has[target.Role] = true
+		}
+		if e.Expect != nil {
+			for _, s := range e.Expect.Signatures {
+				has[rca.RoleCause] = has[rca.RoleCause] || s.Role == rca.EvalRoleRoot && s.TargetEntity != ""
+			}
+		}
+		for _, role := range []string{rca.RoleSymptom, rca.RoleCause} {
+			if !has[role] {
+				out = append(out, fmt.Sprintf("entry %s names no %s target: missed %s onsets are not scored on its trials", e.Name, role, role))
+			}
+		}
+		if e.Expect == nil || slices.ContainsFunc(e.Expect.Signatures, func(s rcaExpectedSignature) bool { return s.Role == rca.EvalRoleRoot && s.TargetEntity == "" }) {
+			out = append(out, fmt.Sprintf("entry %s has a root without a target_entity: its signature is right on any entity", e.Name))
+		}
+	}
+	return out
+}
+
 // trials are the plan's trials in the order to run them. Those of an entry are
 // spread evenly over the whole, each at a place in its share the seed decides,
 // so that what drifts in the lab falls on every class alike.
@@ -388,7 +421,7 @@ func (p *rcaTrialPlan) label(planned rcaPlannedTrial, runID string, journal rcaF
 		Targets: e.Targets, Providers: e.Providers, Origin: rca.OriginControlled, Assessment: "assessments/" + planned.ID + ".json",
 		Lab: &rca.EvalLab{RunID: journal.Lab, PlanSHA256: p.digest}}
 	starts := map[string]time.Time{}
-	var suggested []string
+	var suggested, consequences []string
 	for _, f := range journal.Faults {
 		if !f.AppliedAt.Before(ended) || f.ClearedAt != nil && !f.ClearedAt.After(started) {
 			continue
@@ -412,6 +445,7 @@ func (p *rcaTrialPlan) label(planned rcaPlannedTrial, runID string, journal rcaF
 		}
 		starts[f.Kind] = f.AppliedAt
 		suggested = append(suggested, f.ExpectedSignatures...)
+		consequences = append(consequences, f.ExpectedConsequences...)
 		trial.Faults = append(trial.Faults, rca.EvalFault{ID: f.ID, Kind: f.Kind, Target: f.Target, Parameters: f.Parameters, AppliedAt: f.AppliedAt, ClearedAt: *f.ClearedAt, Verified: true, ClearVerified: true})
 	}
 	for _, want := range e.Faults {
@@ -438,7 +472,7 @@ func (p *rcaTrialPlan) label(planned rcaPlannedTrial, runID string, journal rcaF
 		if len(suggested) > 1 {
 			trial.ExpectedMatch = rca.EvalMatchAny
 		}
-		return trial, nil
+		return withRCAConsequences(trial, consequences), nil
 	}
 	trial.ExpectedMatch, trial.ExpectedOutcome, trial.ExpectedValidity = e.Expect.Match, e.Expect.Outcome, e.Expect.Validity
 	for _, s := range e.Expect.Signatures {
@@ -452,7 +486,22 @@ func (p *rcaTrialPlan) label(planned rcaPlannedTrial, runID string, journal rcaF
 		}
 		trial.ExpectedSignatures = append(trial.ExpectedSignatures, expected)
 	}
-	return trial, nil
+	return withRCAConsequences(trial, consequences), nil
+}
+
+// withRCAConsequences adds what the trial's faults are known to bring about,
+// which is no wrong conclusion, unless the trial says something of that signature
+// already. A trial that expects no signature gets none.
+func withRCAConsequences(trial rca.EvalTrial, names []string) rca.EvalTrial {
+	if len(trial.ExpectedSignatures) == 0 {
+		return trial
+	}
+	for _, name := range names {
+		if !slices.ContainsFunc(trial.ExpectedSignatures, func(s rca.EvalSignature) bool { return s.Signature == name }) {
+			trial.ExpectedSignatures = append(trial.ExpectedSignatures, rca.EvalSignature{Signature: name, Role: rca.EvalRoleConsequence})
+		}
+	}
+	return trial
 }
 
 // withRCATrial is the manifest with a trial added, or with it already there.

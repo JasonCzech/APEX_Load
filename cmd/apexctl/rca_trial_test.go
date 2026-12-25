@@ -200,6 +200,11 @@ func TestRCATrialAddTakesLabelsFromPlanAndJournal(t *testing.T) {
 	}
 }
 
+func consequential(f rcaJournalledOne, names ...string) rcaJournalledOne {
+	f.ExpectedConsequences = names
+	return f
+}
+
 func TestRCATrialAddLabels(t *testing.T) {
 	control := journalled(rcaControlKind, 8, nil)
 	for name, tc := range map[string]struct {
@@ -209,6 +214,12 @@ func TestRCATrialAddLabels(t *testing.T) {
 	}{
 		"several right answers": {"cpu-001", []rcaJournalledOne{journalled("cpu", 8, nil, "resource_pressure", "cpu_throttling")}, func(got rca.EvalTrial) bool {
 			return len(got.ExpectedSignatures) == 2 && got.ExpectedMatch == rca.EvalMatchAny
+		}},
+		"what a fault brings about": {"pool-001", []rcaJournalledOne{consequential(poolFault(), "retries", "pool_exhaustion")}, func(got rca.EvalTrial) bool {
+			return len(got.ExpectedSignatures) == 2 && got.ExpectedSignatures[1] == rca.EvalSignature{Signature: "retries", Role: rca.EvalRoleConsequence} && got.ExpectedMatch == ""
+		}},
+		"what the plan says comes first": {"both-001", []rcaJournalledOne{consequential(journalled("consumer_lag", 9, nil, "consumer_lag"), "retries", "pool_exhaustion", "cold_start"), poolFault()}, func(got rca.EvalTrial) bool {
+			return len(got.ExpectedSignatures) == 4 && got.ExpectedSignatures[0].Role == rca.EvalRoleRoot && got.ExpectedSignatures[3].Signature == "cold_start"
 		}},
 		"a control": {"healthy-001", []rcaJournalledOne{control}, func(got rca.EvalTrial) bool {
 			return got.FaultStart == nil && len(got.ExpectedSignatures) == 0 && len(got.Faults) == 1
@@ -324,9 +335,33 @@ func TestRCATrialPlan(t *testing.T) {
 			t.Errorf("%s was accepted", name)
 		}
 	}
-	// The committed example is a plan.
-	if _, err := readRCATrialPlan(filepath.Join("..", "..", "scripts", "rca-lab", "plan.example.json")); err != nil {
-		t.Error(err)
+	// The committed example is a plan, and all of it can be scored.
+	example, err := readRCATrialPlan(filepath.Join("..", "..", "scripts", "rca-lab", "plan.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings := example.warnings(); len(warnings) != 0 {
+		t.Errorf("the example: %q", warnings)
+	}
+	// A plan whose trials say too little for that is accepted, and says so.
+	f.write(t, f.plan, []byte(trialPlanJSON))
+	var out bytes.Buffer
+	if err := executeWorkflowCommand(context.Background(), "rca", []string{"trial", "plan", "--plan", f.plan}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var poor rcaPlannedTrials
+	if err := json.Unmarshal(out.Bytes(), &poor); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"entry pool names no cause target", "entry cpu names no symptom target", "entry cpu names no cause target", "entry both has a root without"} {
+		if !slices.ContainsFunc(poor.Warnings, func(w string) bool { return strings.HasPrefix(w, want) }) {
+			t.Errorf("no %q in %q", want, poor.Warnings)
+		}
+	}
+	if slices.ContainsFunc(poor.Warnings, func(w string) bool {
+		return strings.HasPrefix(w, "entry healthy") || strings.HasPrefix(w, "entry pool names no symptom")
+	}) {
+		t.Errorf("%q", poor.Warnings)
 	}
 }
 
