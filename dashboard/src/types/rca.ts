@@ -963,6 +963,12 @@ export interface ReportRootCause {
   baseline_selection?: string
   // changes say what differs in how the run and its baseline were set up.
   changes?: string[]
+  // changes_with_build are changes with the commit a changed build came from.
+  // Only the page may show a commit; reports use changes.
+  changes_with_build?: string[]
+  // considered is what each cause that could explain a symptom came to, one
+  // entry per symptom.
+  considered?: { symptom: string; not_applicable?: number; causes: { title: string; verdict: string; status: string; reasons?: string[] }[] }[]
   // targets are the limits the run breached, failures first, each with the
   // changes that breached it or that there was none.
   targets?: { target: string; status: string; findings: string[] }[]

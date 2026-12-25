@@ -403,9 +403,6 @@ export const RCA_UNCONNECTED_REASONS: readonly string[] = [
 /** How the reason begins that names, by signature, the causes behind a dependency. */
 export const RCA_REASON_CAUSE_BEHIND: string = "a supported cause lies behind this dependency: "
 
-/** Why a supported verdict became no hypothesis. */
-export const RCA_REASON_CONNECTED_ELSEWHERE: string = "nothing connects this evidence to the symptom, which a connected cause explains; it is connected to another symptom"
-
 /** The fewest earlier runs whose spread judges a run's levels. */
 export const RCA_ROLLING_MIN_RUNS: number = 3
 

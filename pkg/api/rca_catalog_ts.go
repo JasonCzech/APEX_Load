@@ -112,9 +112,6 @@ func GenerateRCACatalogTS() ([]byte, error) {
 	if err := write("How the reason begins that names, by signature, the causes behind a dependency.", "RCA_REASON_CAUSE_BEHIND", "string", rca.ReasonCauseBehind); err != nil {
 		return nil, err
 	}
-	if err := write("Why a supported verdict became no hypothesis.", "RCA_REASON_CONNECTED_ELSEWHERE", "string", rca.ReasonConnectedElsewhere); err != nil {
-		return nil, err
-	}
 	if err := write("The fewest earlier runs whose spread judges a run's levels.", "RCA_ROLLING_MIN_RUNS", "number", rca.RollingMinRuns); err != nil {
 		return nil, err
 	}

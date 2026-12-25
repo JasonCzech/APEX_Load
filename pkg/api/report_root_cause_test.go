@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -491,6 +492,39 @@ func TestReportRCAEffectOfPatternsAndChance(t *testing.T) {
 		if got := rcaEffectText(a); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
+	}
+}
+
+// Each symptom's causes are told for a report's reader: when the change began,
+// what became of each cause, and how many could not explain it.
+func TestReportConsideredCausesOfEachSymptom(t *testing.T) {
+	at := time.Date(2026, 10, 5, 10, 5, 0, 0, time.UTC)
+	change := rca.Anomaly{ID: "a", Series: "transaction/Checkout/p95_ms", Scope: rca.ScopeTime, Onset: at, Effect: 300, Unit: "ms"}
+	again := change
+	again.ID, again.Onset = "b", at.Add(35*time.Minute)
+	verdict := func(v, contradiction string, reasons, missing []string) rca.SignatureVerdict {
+		return rca.SignatureVerdict{Signature: "pool_exhaustion", Verdict: v, Contradiction: contradiction, Reasons: reasons, Missing: missing}
+	}
+	view := reportRootCauseFromV2(&rca.Assessment{Anomalies: []rca.Anomaly{change, again}, Verdicts: []rca.SymptomVerdicts{
+		{Symptom: "a", NotApplicable: []string{"cold_start", "retries"}, Signatures: []rca.SignatureVerdict{
+			verdict(signatures.Supported, "", nil, nil), verdict(signatures.Supported, "", []string{rca.ReasonConnectedElsewhere}, nil),
+			verdict(signatures.Contradicted, rca.ContradictionConnected, nil, nil), verdict(signatures.Contradicted, rca.ContradictionWeak, nil, nil), verdict(signatures.Contradicted, "", nil, nil),
+			verdict(signatures.MissingEvidence, "", nil, []string{"pool_wait"})}},
+		{Symptom: "b"}, {Symptom: "trimmed", Series: "transaction/Login/p95_ms"},
+	}}, nil)
+	var symptoms, statuses []string
+	for _, c := range view.Considered {
+		symptoms = append(symptoms, c.Symptom)
+	}
+	for _, c := range view.Considered[0].Causes {
+		statuses = append(statuses, c.Status)
+	}
+	const named = "Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from "
+	if !slices.Equal(symptoms, []string{named + "2026-10-05 10:05:00 UTC", named + "2026-10-05 10:40:00 UTC", "Login · p95 latency"}) || view.Considered[0].NotApplicable != 2 {
+		t.Fatalf("%q %+v", symptoms, view.Considered[0])
+	}
+	if !slices.Equal(statuses, []string{rcaCauseSupported, rcaCauseNotSupported, rcaCauseRuledOut, rcaCauseNotSupported, rcaCauseNotSupported, rcaCauseNotMeasured}) || !slices.Equal(view.Considered[0].Causes[5].Reasons, []string{"Not measured: pool wait"}) {
+		t.Fatalf("%q %+v", statuses, view.Considered[0].Causes[5])
 	}
 }
 

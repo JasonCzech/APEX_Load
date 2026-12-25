@@ -35,7 +35,6 @@ import {
   rcaAgainst,
   rcaBaselineSelectionText,
   rcaLoadResponseText,
-  rcaRunChangeText,
   rcaObservationText,
   rcaScopeText,
   rcaSentence,
@@ -176,7 +175,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   )
   const changes = snapshotTable(
     [{ label: 'What changed' }],
-    (assessment.changes || []).map(change => [rcaRunChangeText(change, true)]),
+    (response?.view?.changes || []).map(change => [change]),
     { caption: 'Changed since the baseline' },
   )
   const faults = rcaFaultLines(assessment)

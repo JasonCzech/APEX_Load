@@ -257,7 +257,8 @@ type RCAAnalysisResponse struct {
 	// They are made for the response and are not stored.
 	SeriesTitles map[string]string `json:"series_titles,omitempty"`
 	// View is the completed assessment as every report presents it, its
-	// narrative included; it is made for the response too.
+	// narrative included, and the commits of a changed build, which reports
+	// leave out; it is made for the response too.
 	View  *ReportRootCause `json:"view,omitempty"`
 	Error string           `json:"error,omitempty"`
 	// Presented says whether the project presents v2 in Summary,
@@ -584,6 +585,7 @@ func rcaAnalysisResponse(analysis *storage.RCAAnalysis, gates AnalysisGates) RCA
 		out.Assessment, out.SeriesTitles = payload.Assessment, rcaSeriesTitles(payload.Assessment)
 		if payload.Assessment != nil {
 			view := reportRootCauseFromV2(payload.Assessment, analysis.CompletedAt)
+			view.ChangesWithBuild = rcaRunChangeTexts(payload.Assessment.Changes, true)
 			out.View = &view
 		}
 	}

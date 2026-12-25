@@ -145,6 +145,10 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
       { signature: 'resource_pressure', title: 'Resource pressure', status: 'supported', reason: 'Hypothesis #1 (medium confidence)', symptom_count: 1, applicable_symptom_count: 1, references: ['hypothesis-cpu'] },
       { signature: 'database_wait', title: 'Database wait', status: 'not_measured', reason: 'Nothing measured database waits', symptom_count: 1, applicable_symptom_count: 1 },
     ],
+    considered: [{ symptom: 'Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05 12:03:20 UTC', not_applicable: 1, causes: [
+      { title: 'Resource pressure', verdict: 'supported', status: 'supported' },
+      { title: 'Database wait', verdict: 'missing_evidence', status: 'not_measured', reasons: ['Not measured: db wait'] },
+    ] }],
     limitations: ['Validity caps confidence: run validity is unknown, so confidence is at most medium'],
     ...overrides,
   }

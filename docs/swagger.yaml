@@ -22999,6 +22999,10 @@ paths:
                           type: array
                           items:
                             type: string
+                        changes_with_build:
+                          type: array
+                          items:
+                            type: string
                         completed_at:
                           type: string
                           format: date-time
@@ -23020,6 +23024,9 @@ paths:
                                   type: object
                                   description: 'Go type: ReportConsideredCause'
                                   additionalProperties: true
+                              not_applicable:
+                                type: integer
+                                format: int64
                               symptom:
                                 type: string
                         contributions:
@@ -588461,6 +588468,10 @@ paths:
                         type: array
                         items:
                           type: string
+                      changes_with_build:
+                        type: array
+                        items:
+                          type: string
                       completed_at:
                         type: string
                         format: date-time
@@ -588481,6 +588492,9 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            not_applicable:
+                              type: integer
+                              format: int64
                             symptom:
                               type: string
                           required:
@@ -594060,6 +594074,10 @@ paths:
                         type: array
                         items:
                           type: string
+                      changes_with_build:
+                        type: array
+                        items:
+                          type: string
                       completed_at:
                         type: string
                         format: date-time
@@ -594080,6 +594098,9 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            not_applicable:
+                              type: integer
+                              format: int64
                             symptom:
                               type: string
                           required:
@@ -599282,6 +599303,10 @@ paths:
                         type: array
                         items:
                           type: string
+                      changes_with_build:
+                        type: array
+                        items:
+                          type: string
                       completed_at:
                         type: string
                         format: date-time
@@ -599302,6 +599327,9 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            not_applicable:
+                              type: integer
+                              format: int64
                             symptom:
                               type: string
                           required:
@@ -603660,6 +603688,10 @@ paths:
                         type: array
                         items:
                           type: string
+                      changes_with_build:
+                        type: array
+                        items:
+                          type: string
                       completed_at:
                         type: string
                         format: date-time
@@ -603680,6 +603712,9 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            not_applicable:
+                              type: integer
+                              format: int64
                             symptom:
                               type: string
                           required:

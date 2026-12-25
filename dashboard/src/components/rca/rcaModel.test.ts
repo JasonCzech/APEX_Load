@@ -12,7 +12,6 @@ import {
   rcaBreachedTargets,
   rcaLoadResponseText,
   rcaBaselineSelectionText,
-  rcaRunChangeText,
   rcaScopeText,
   rcaAgainst,
   rcaErrorPatterns,
@@ -243,17 +242,7 @@ describe('rcaModel', () => {
     expect(rcaTimelineRows([point('2026-10-05T12:00:10Z', 1)], null).map(row => new Date(row.t).toISOString())).toEqual(['2026-10-05T12:00:10.000Z'])
   })
 
-  it('says what changed since the baseline, and which run that is', () => {
-    const build = { kind: 'build', scope: 'run', before: 'aaaa', after: 'bbbb', evidence: [] }
-    expect(rcaRunChangeText(build)).toBe('Build changed from aaaa to bbbb')
-    expect(rcaRunChangeText(build, true)).toBe('Build changed')
-    expect(rcaRunChangeText({ ...build, after: 'unrecorded' })).toBe('Build: not recorded for both runs, so it is not known whether it changed')
-    expect(rcaRunChangeText({ kind: 'runtime_setting', scope: 'shop', subject: 'http.timeout_ms', evidence: [] })).toBe('Runtime setting http.timeout_ms of shop changed')
-    expect(rcaRunChangeText({ kind: 'script', scope: 'shop', before: 'a', after: 'b', uncertain: true, evidence: [] })).toBe('Script of shop changed from a to b, which may be of no consequence')
-    const app = { kind: 'app_build', scope: 'phones', subject: 'com.example.shop', before: '4.2.0 (120)', after: '4.3.0 (131)', evidence: [] }
-    expect(rcaRunChangeText(app, true)).toBe('App build com.example.shop of phones changed from 4.2.0 (120) to 4.3.0 (131)')
-    expect(rcaRunChangeText({ ...app, uncertain: true })).toBe('App build com.example.shop of phones changed from 4.2.0 (120) to 4.3.0 (131), though nothing confirms that this is what the devices ran')
-    expect(rcaRunChangeText({ kind: 'runtime_setting', scope: 'phones', subject: 'web_runtime.network_profiles', context: true, evidence: [] })).toBe('Runtime setting web_runtime.network_profiles of phones changed, for context: it shapes the load generators\' own traffic, not the devices\' link')
+  it('says which run is the baseline', () => {
     const selection = { version: 'baseline_selection.v1', status: 'selected', inventory_count: 4, inspected: 3, selected_test_id: 'base', acceptance: 'passed', rolling: [1, 2, 3].map(n => ({ test_id: `r${n}`, digest: 'd' })) }
     expect(rcaBaselineSelectionText(selection)).toBe('Run base was chosen as the baseline: the newest valid earlier run of the scenario at this load that passed its SLA. Its levels are judged by how 3 such runs differ.')
     expect(rcaBaselineSelectionText({ ...selection, status: 'no_qualified_baseline' })).toBe('No baseline was chosen: none of the scenario\'s earlier runs qualified (4 listed, 3 opened).')

@@ -647,13 +647,28 @@ func TestTrimRCABaselineSelectionAndChanges(t *testing.T) {
 func TestReportSaysWhatChangedSinceTheBaseline(t *testing.T) {
 	a := &rca.Assessment{
 		Changes: []rca.RunChange{{Kind: rca.ChangeScript, Scope: "shop", Before: "aaaa", After: "bbbb", Uncertain: true}, {Kind: rca.ChangeBuild, Scope: rca.ChangeScopeRun, Before: "cafecafe", After: "beefbeef"},
-			{Kind: rca.ChangeRuntimeSetting, Scope: "shop", Subject: "http.timeout_ms"}, {Kind: rca.ChangeGenerators, Scope: rca.ChangeScopeRun, Before: rca.ChangeUnrecorded, After: "x"}},
+			{Kind: rca.ChangeRuntimeSetting, Scope: "shop", Subject: "http.timeout_ms"}, {Kind: rca.ChangeGenerators, Scope: rca.ChangeScopeRun, Before: rca.ChangeUnrecorded, After: "x"},
+			{Kind: rca.ChangeAppBuild, Scope: "phones", Subject: "com.example.shop", Before: "4.2.0 (120)", After: "4.3.0 (131)", Uncertain: true}, {Kind: rca.ChangeRuntimeSetting, Scope: "phones", Subject: "web_runtime.network_profiles", Context: true}},
 		BaselineSelection: &rca.RunBaselineSelection{Status: rca.BaselineSelected, SelectedTestID: "base", Acceptance: rca.AcceptancePassed, Rolling: make([]rca.BaselineRun, 3)},
 	}
 	view := reportRootCauseFromV2(a, nil)
-	want := []string{"Script of shop changed from aaaa to bbbb, which may be of no consequence", "Build changed", "Runtime setting http.timeout_ms of shop changed", "Generators: not recorded for both runs, so it is not known whether it changed"}
+	want := []string{"Script of shop changed from aaaa to bbbb, which may be of no consequence", "Build changed", "Runtime setting http.timeout_ms of shop changed", "Generators: not recorded for both runs, so it is not known whether it changed",
+		"App build com.example.shop of phones changed from 4.2.0 (120) to 4.3.0 (131), though nothing confirms that this is what the devices ran", "Runtime setting web_runtime.network_profiles of phones changed, for context: it shapes the load generators' own traffic, not the devices' link"}
 	if !slices.Equal(view.Changes, want) {
 		t.Fatalf("%q", view.Changes)
+	}
+	// Only the analysis's own response names the commits; a report's view has
+	// no such list.
+	if view.ChangesWithBuild != nil {
+		t.Fatalf("%q", view.ChangesWithBuild)
+	}
+	payload, err := json.Marshal(rcaAnalysisPayload{Assessment: a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want[1] = "Build changed from cafecafe to beefbeef"
+	if own := rcaAnalysisResponse(&storage.RCAAnalysis{State: storage.RCAStateCompleted, Payload: payload}, AnalysisGates{}).View; !slices.Equal(own.ChangesWithBuild, want) || own.Changes[1] != "Build changed" {
+		t.Fatalf("%q %q", own.ChangesWithBuild, own.Changes)
 	}
 	const chosen = "Run base was chosen as the baseline: the newest valid earlier run of the scenario at this load that passed its SLA. Its levels are judged by how 3 such runs differ."
 	var printed []string

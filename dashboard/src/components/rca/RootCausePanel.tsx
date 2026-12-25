@@ -45,7 +45,6 @@ import {
   rcaTone,
   rcaValidityConcerns,
   rcaValidityLabel,
-  rcaRunChangeText,
   rcaScopeText,
   rcaValidityReasonLabel,
   sameRcaWindow,
@@ -425,7 +424,7 @@ export default function RootCausePanel({ testId, model, report, history, history
   const attributed = view?.attributions || []
   const limitations = view?.limitations || []
   const responses = assessment?.load_response || []
-  const changes = assessment?.changes || []
+  const changes = view?.changes_with_build || []
   const bends = view?.load_response || []
   const observations = view?.observations || []
   const breached = view?.targets || []
@@ -576,7 +575,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         {view?.baseline_selection && <p className="run-report-muted">{view.baseline_selection}</p>}
         {changes.length > 0 && <details>
           <summary>Changed since the baseline ({changes.length})</summary>
-          <ul>{changes.map((c, i) => <li key={i}>{rcaRunChangeText(c)}</li>)}</ul>
+          <ul>{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
         </details>}
         {responses.length > 0 && <details open={bends.length > 0}>
           <summary>As the load grew ({bends.length})</summary>

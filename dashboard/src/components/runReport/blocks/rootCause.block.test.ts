@@ -117,9 +117,8 @@ describe('root cause block', () => {
     a.anomalies[1].contributions = [{ action: 'POST /pay', node: 'action:POST /pay', delta_ms: 270, share_pct: 90, basis: 'earlier_intervals' }]
     a.anomalies[1].success_shift = 'failures_only'
     a.state_symptoms = [{ target, state: 'no_onset' }] as unknown as RcaAssessment['state_symptoms']
-    a.changes = [{ kind: 'build', scope: 'run', before: 'cafe', after: 'beef', evidence: [] }] as unknown as RcaAssessment['changes']
     const presented = rootCause(true, normalizeRcaAssessment(a))
-    presented.response.view = rcaTestReportView()
+    presented.response.view = rcaTestReportView({ changes: ['Build changed'] })
     const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
     expect(snapshot.tables).toHaveLength(6)
     expect(snapshot.notes?.[0]).toBe('On the page only: results behind each change; anomalies, left out.')
@@ -175,8 +174,10 @@ describe('root cause block', () => {
   })
 
   it('lists what changed since the baseline, without a commit', async () => {
-    const changes = [{ kind: 'build', scope: 'run', before: 'cafe', after: 'beef', evidence: [] }, { kind: 'pacing', scope: 'shop', evidence: [] }]
-    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ changes, baseline_selection: { version: 'baseline_selection.v1', status: 'scenario_unrecorded', inventory_count: 0, inspected: 0 } })) }))
+    const presented = rootCause(true, assessment({ baseline_selection: { version: 'baseline_selection.v1', status: 'scenario_unrecorded', inventory_count: 0, inspected: 0 } }))
+    presented.response.view = rcaTestReportView({ changes: ['Build changed', 'Pacing of shop changed'], changes_with_build: ['Build changed from cafe to beef', 'Pacing of shop changed'] })
+    const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
+    expect(JSON.stringify(snapshot)).not.toContain('cafe')
     expect(snapshot.tables!.find(t => t.caption === 'Changed since the baseline')?.rows).toEqual([['Build changed'], ['Pacing of shop changed']])
     expect(snapshot.notes).toContain('No baseline was chosen: the run is of no saved scenario.')
   })

@@ -1323,7 +1323,9 @@ device's launch and screen times.
   - `build` is the commit of the CI job that started the run (a pull request's
     head), 12 characters of it, and `environment` that job's. They are archived
     when the run starts, without the repository's name. Reports say the build
-    changed and leave the commit to the dashboard. Of the application under
+    changed and leave the commit to the dashboard: an analysis's own response
+    has it in `view.changes_with_build`, and `view.changes` is what reports
+    print. Of the application under
     test only a mobile app's build is recorded (`app_build`).
   - `app_build` compares what the device sessions of a group opened
     (`pkg/api/rca_device_baseline.go`), joined on the group and the app's id. An

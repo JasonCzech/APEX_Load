@@ -2993,7 +2993,7 @@ the run's changes, with the reason:
 
 When the changes differ, the reason says so ("Ruled out for 2 of 3 symptoms").
 Causes that can explain none of the run's changes are only counted. **By symptom**
-has each change's own results. An older analysis says to re-analyze the run
+has each change's own results, under when it began. An older analysis says to re-analyze the run
 instead. The Engineer exports list the causes too; the Executive ones count them.
 
 **Decision needed** says what the run leaves you to decide about the release, such as

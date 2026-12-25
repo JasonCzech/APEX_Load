@@ -100,6 +100,9 @@ type ReportRootCause struct {
 	// Changes say what differs in how the run and its baseline were set up,
 	// the likeliest cause first: settings by name alone, and no commit.
 	Changes []string `json:"changes,omitempty"`
+	// ChangesWithBuild are Changes with the commit a changed build came from.
+	// Only an analysis's own response has them: no report prints a commit.
+	ChangesWithBuild []string `json:"changes_with_build,omitempty"`
 	// CausesSummary counts what became of every known cause, or says why the
 	// analysis does not tell.
 	CausesSummary string `json:"causes_summary,omitempty"`
@@ -268,9 +271,17 @@ func rcaStateEvidenceText(e rca.StateEvidence) string {
 	return fmt.Sprintf("%s stayed at %d%% of its limit at %s", rcaSeriesTitle(e.Series), int(math.Floor(e.Utilization*100+.5)), e.Level)
 }
 
-// rcaRunChangeText says what changed since the baseline run, as the
-// dashboard's rcaRunChangeText does for a report.
-func rcaRunChangeText(c rca.RunChange) string {
+// rcaRunChangeTexts say what changed since the baseline run. withBuild names
+// the commits of a changed build, which no report does.
+func rcaRunChangeTexts(changes []rca.RunChange, withBuild bool) []string {
+	var out []string
+	for _, c := range changes {
+		out = append(out, rcaRunChangeText(c, withBuild))
+	}
+	return out
+}
+
+func rcaRunChangeText(c rca.RunChange, withBuild bool) string {
 	text := rcaHumanize(c.Kind)
 	if c.Subject != "" {
 		text += " " + c.Subject
@@ -281,7 +292,7 @@ func rcaRunChangeText(c rca.RunChange) string {
 	switch {
 	case c.Before == rca.ChangeUnrecorded || c.After == rca.ChangeUnrecorded:
 		return text + ": not recorded for both runs, so it is not known whether it changed"
-	case c.Kind == rca.ChangeBuild || c.Before == "" || c.After == "":
+	case c.Kind == rca.ChangeBuild && !withBuild || c.Before == "" || c.After == "":
 		text += " changed"
 	default:
 		text += " changed from " + c.Before + " to " + c.After
@@ -642,15 +653,20 @@ func rcaContributionText(c rca.Contribution, failures bool) string {
 // ReportConsideredCauses is what each applicable signature concluded about
 // one symptom.
 type ReportConsideredCauses struct {
+	// Symptom names the change and when it began, or the target missed.
 	Symptom string                  `json:"symptom"`
 	Causes  []ReportConsideredCause `json:"causes"`
+	// NotApplicable is how many causes cannot explain this kind of change.
+	NotApplicable int `json:"not_applicable,omitempty"`
 }
 
-// ReportConsideredCause is one signature's conclusion: supported,
-// contradicted or missing_evidence.
+// ReportConsideredCause is one signature's conclusion: Verdict is the engine's
+// (supported, contradicted or missing_evidence), and Status what that makes of
+// the cause, as in ReportRootCauseCause.
 type ReportConsideredCause struct {
 	Title   string   `json:"title"`
 	Verdict string   `json:"verdict"`
+	Status  string   `json:"status"`
 	Reasons []string `json:"reasons,omitempty"`
 }
 
@@ -1240,20 +1256,24 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		}
 	}
 	view.BaselineSelection = rcaBaselineSelectionText(a.BaselineSelection)
-	for _, c := range a.Changes {
-		view.Changes = append(view.Changes, rcaRunChangeText(c))
-	}
+	view.Changes = rcaRunChangeTexts(a.Changes, false)
 	causes, notApplicable := rcaCauseFates(a, words)
 	view.Causes, view.CausesSummary = causes, rcaCausesSummary(a, causes, notApplicable)
 	for _, symptom := range a.Verdicts {
-		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}}
+		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}, NotApplicable: len(symptom.NotApplicable)}
+		if anomaly, ok := anomalies[symptom.Symptom]; ok {
+			considered.Symptom = rcaChangeFromText(anomaly)
+		} else if _, ok := breached[symptom.Symptom]; !ok && symptom.Series != "" {
+			// The change itself was trimmed away.
+			considered.Symptom = rcaSeriesTitle(symptom.Series)
+		}
 		for _, v := range symptom.Signatures {
-			cause := ReportConsideredCause{Title: rcaSignatureTitle(v.Signature), Verdict: v.Verdict}
+			cause := ReportConsideredCause{Title: rcaSignatureTitle(v.Signature), Verdict: v.Verdict, Status: rcaVerdictStatus(v)}
 			for _, reason := range v.Reasons {
 				cause.Reasons = append(cause.Reasons, words.say(reason, rcaSentence))
 			}
 			if len(v.Missing) > 0 {
-				cause.Reasons = append(cause.Reasons, rcaSentence("not measured: "+strings.Join(v.Missing, ", ")))
+				cause.Reasons = append(cause.Reasons, "Not measured: "+rcaCodesText(v.Missing))
 			}
 			considered.Causes = append(considered.Causes, cause)
 		}

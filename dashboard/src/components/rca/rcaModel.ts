@@ -15,7 +15,6 @@ import {
   RCA_PHASE_TITLES,
   RCA_PROVIDER_TITLES,
   RCA_REASON_CAUSE_BEHIND,
-  RCA_REASON_CONNECTED_ELSEWHERE,
   RCA_RELATION_TEXTS,
   RCA_ROLLING_MIN_RUNS,
   RCA_SHAPE_TEXTS,
@@ -42,9 +41,7 @@ import type {
   RcaNarrativeClaim,
   RcaBaselineSelection,
   RcaLoadResponse,
-  RcaRunChange,
   RcaOrigin,
-  RcaSignatureVerdict,
   RcaValidityWindow,
   ReportRootCause,
   ReportRootCauseHypothesis,
@@ -136,15 +133,6 @@ export const rcaCauseStatusLabel = (status: string) => RCA_CAUSE_STATUS_TITLES[s
 // rcaObservationText names an observation, as the exports list it (Go
 // ReportObservation.line).
 export const rcaObservationText = (o: ReportObservation) => `${RCA_OBSERVATION_TITLES[o.category] || humanize(o.category)}: ${o.title} (${o.severity})`
-
-// rcaVerdictLabel is what one symptom's verdict says of a cause, in the same
-// words (Go rcaVerdictStatus). A contradiction rules a cause out only when it is
-// connected to the symptom.
-export function rcaVerdictLabel(v: Pick<RcaSignatureVerdict, 'verdict' | 'contradiction' | 'hypothesis_id' | 'reasons'>): string {
-  if (v.verdict === 'supported') return rcaCauseStatusLabel(!v.hypothesis_id && v.reasons?.includes(RCA_REASON_CONNECTED_ELSEWHERE) ? 'not_supported' : 'supported')
-  if (v.verdict === 'contradicted') return rcaCauseStatusLabel(v.contradiction === 'connected' ? 'ruled_out' : 'not_supported')
-  return v.verdict === 'missing_evidence' ? rcaCauseStatusLabel('not_measured') : humanize(v.verdict)
-}
 
 // rcaValidityReasonLabel says a run-validity reason code in words.
 export const rcaValidityReasonLabel = (reason: string) => RCA_VALIDITY_REASON_TEXTS[reason] || humanize(reason)
@@ -683,18 +671,6 @@ export function rcaAgainst(a: Pick<RcaAnomaly, 'scope'>): string {
 export function rcaScopeText(a: Pick<RcaAnomaly, 'scope' | 'level'>): string {
   if (a.scope === 'load') return `Against baseline${a.level ? ` (${a.level})` : ''}`
   return a.scope === 'level' ? `As the load grew${a.level ? ` (from ${a.level})` : ''}` : 'Over time'
-}
-
-// rcaRunChangeText says what changed since the baseline run. A report leaves
-// out a build's commit (Go rcaRunChangeText).
-export function rcaRunChangeText(c: RcaRunChange, forReport = false): string {
-  const text = `${humanize(c.kind)}${c.subject ? ` ${c.subject}` : ''}${c.scope !== 'run' ? ` of ${c.scope}` : ''}`
-  if (c.before === 'unrecorded' || c.after === 'unrecorded') return `${text}: not recorded for both runs, so it is not known whether it changed`
-  const amounts = c.before && c.after && !(forReport && c.kind === 'build') ? ` from ${c.before} to ${c.after}` : ''
-  const doubt = c.context ? ', for context: it shapes the load generators\' own traffic, not the devices\' link'
-    : c.uncertain && c.kind === 'app_build' ? ', though nothing confirms that this is what the devices ran'
-      : c.uncertain ? ', which may be of no consequence' : ''
-  return `${text} changed${amounts}${doubt}`
 }
 
 // rcaBaselineSelectionText says which run was chosen as the baseline, or why

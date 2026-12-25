@@ -212,20 +212,33 @@ describe('RootCausePanel', () => {
 
   it('says why an analysis stored without verdicts lists no causes', async () => {
     const causes_summary = 'Not recorded by this analysis. Re-analyze the run to see ruled-out causes.'
-    const response = rcaTestResponse({ view: rcaTestReportView({ causes: undefined, causes_summary }) })
-    delete response.assessment!.verdicts
+    const response = rcaTestResponse({ view: rcaTestReportView({ causes: undefined, considered: undefined, causes_summary }) })
     await render(model(response))
     const causes = container.querySelector('[data-report-focus="rca-causes"]')!
     expect(causes.textContent).toBe(`Causes considered${causes_summary}`)
     expect(causes.querySelector('table')).toBeNull()
   })
 
-  it('calls a cause ruled out only when connected evidence contradicts it', async () => {
-    const response = rcaTestResponse()
-    const rejected = (signature: string, contradiction?: string) => ({ signature, verdict: 'contradicted', contradiction })
-    response.assessment!.verdicts![0].signatures = [rejected('pool_exhaustion', 'connected'), rejected('garbage_collection', 'weak'), rejected('retries')]
-    await render(model(response))
-    expect([...container.querySelectorAll('[data-report-focus="rca-causes"] details tbody tr')].map(row => row.children[1].textContent)).toEqual(['Ruled out', 'Not supported (weak evidence)', 'Not supported (weak evidence)'])
+  it('tells each symptom\'s causes in the server\'s words, and when its change began in the page\'s zone', async () => {
+    const cause = (title: string, status: string, reason: string) => ({ title, verdict: 'contradicted', status, reasons: [reason] })
+    const change = (began: string) => `Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from ${began}`
+    const view = rcaTestReportView({ considered: [
+      { symptom: change('2026-10-05 12:03:20 UTC'), causes: [cause('Pool exhaustion', 'ruled_out', '60% headroom'), cause('Retries', 'not_supported', 'Retries stayed flat')] },
+      { symptom: change('2026-10-05 12:40:00 UTC'), causes: [cause('Pool exhaustion', 'ruled_out', '55% headroom')] },
+    ] })
+    await render(model(rcaTestResponse({ view })))
+    const tables = [...container.querySelectorAll('[data-report-focus="rca-causes"] details table')]
+    expect(tables.map(table => table.querySelector('caption')!.textContent)).toEqual([change(formatRcaTime('2026-10-05T12:03:20Z')), change(formatRcaTime('2026-10-05T12:40:00Z'))])
+    expect([...tables[0].querySelectorAll('tbody tr')].map(row => [...row.children].map(cell => cell.textContent))).toEqual([
+      ['Pool exhaustion', 'Ruled out', '60% headroom'], ['Retries', 'Not supported (weak evidence)', 'Retries stayed flat'],
+    ])
+  })
+
+  it('names the commits of a changed build as the server does', async () => {
+    const view = rcaTestReportView({ changes: ['Build changed'], changes_with_build: ['Build changed from aaaa to bbbb'] })
+    await render(model(rcaTestResponse({ view })))
+    const changed = [...container.querySelectorAll('details')].find(d => d.querySelector('summary')?.textContent === 'Changed since the baseline (1)')!
+    expect([...changed.querySelectorAll('li')].map(li => li.textContent)).toEqual(['Build changed from aaaa to bbbb'])
   })
 
   it('pins the analysis, hypothesis and window in the route when investigating', async () => {

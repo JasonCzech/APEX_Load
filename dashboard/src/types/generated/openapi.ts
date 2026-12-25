@@ -8372,11 +8372,13 @@ export interface operations {
               "causes_summary"?: string;
               "change_tests"?: Array<string>;
               "changes"?: Array<string>;
+              "changes_with_build"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes"?: Array<Record<string, unknown>>;
+                "not_applicable"?: number;
                 "symptom"?: string;
               }>;
               "contributions"?: Array<{
@@ -37618,11 +37620,13 @@ export interface operations {
               "causes_summary"?: string;
               "change_tests"?: Array<string>;
               "changes"?: Array<string>;
+              "changes_with_build"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes": Array<Record<string, unknown>>;
+                "not_applicable"?: number;
                 "symptom": string;
               }>;
               "contributions"?: Array<{
@@ -97648,11 +97652,13 @@ export interface operations {
               "causes_summary"?: string;
               "change_tests"?: Array<string>;
               "changes"?: Array<string>;
+              "changes_with_build"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes": Array<Record<string, unknown>>;
+                "not_applicable"?: number;
                 "symptom": string;
               }>;
               "contributions"?: Array<{
@@ -98613,11 +98619,13 @@ export interface operations {
               "causes_summary"?: string;
               "change_tests"?: Array<string>;
               "changes"?: Array<string>;
+              "changes_with_build"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes": Array<Record<string, unknown>>;
+                "not_applicable"?: number;
                 "symptom": string;
               }>;
               "contributions"?: Array<{
@@ -117098,11 +117106,13 @@ export interface operations {
               "causes_summary"?: string;
               "change_tests"?: Array<string>;
               "changes"?: Array<string>;
+              "changes_with_build"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes": Array<Record<string, unknown>>;
+                "not_applicable"?: number;
                 "symptom": string;
               }>;
               "contributions"?: Array<{
