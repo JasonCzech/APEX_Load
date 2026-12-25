@@ -389,11 +389,13 @@ UNTRUSTED_OPEN, UNTRUSTED_CLOSE = "<untrusted_sut_data>", "</untrusted_sut_data>
 
 
 def fence_device_lines(data: Any) -> Any:
-    """A root-cause analysis with each device log line inside the untrusted
-    boundary. Any app on a device can write its log. The controller fences the
-    lines of a bundle only (a dashboard reads the same analysis as it is), so a
-    line it fenced is taken out of its boundary, cleaned and put back."""
-    if not isinstance(data, dict) or not isinstance(data.get("device_excerpts"), list):
+    """A root-cause analysis with each device log line, and the text of each
+    observation, inside the untrusted boundary. Any app on a device can write its
+    log, and an observation quotes error samples and why a device failed. The
+    controller fences the lines of a bundle only (a dashboard reads the same
+    analysis as it is), so a line it fenced is taken out of its boundary, cleaned
+    and put back."""
+    if not isinstance(data, dict):
         return data
 
     def line(item: Any) -> Any:
@@ -407,7 +409,13 @@ def fence_device_lines(data: Any) -> Any:
             return item
         return {**item, "lines": [line(entry) for entry in item["lines"]]}
 
-    return {**data, "device_excerpts": [excerpt(item) for item in data["device_excerpts"]]}
+    out = dict(data)
+    if isinstance(data.get("device_excerpts"), list):
+        out["device_excerpts"] = [excerpt(item) for item in data["device_excerpts"]]
+    view = data.get("view")
+    if isinstance(view, dict) and isinstance(view.get("observations"), list):
+        out["view"] = {**view, "observations": [line(item) for item in view["observations"]]}
+    return out
 
 
 def sanitize_untrusted_value(value: Any, limit: int = 512) -> Any:
