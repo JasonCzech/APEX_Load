@@ -77,6 +77,13 @@ describe('root cause block', () => {
     presented.response.view.hypotheses[0].id = 'h1'
     const [first] = (await snapshotRootCause(context({}, { rootCause: presented }))).tables![0].rows
     expect(first[4]).toBe(rcaTestImpact.join(' '))
+    // How likely a cause is and what that rests on, once it is measured.
+    expect(first[10]).not.toContain('were right')
+    presented.response.view.hypotheses[0].probability_text = 'about 81.5% of such causes were right'
+    presented.response.view.confidence_model = ['Model m1 was fitted to 48 labelled trials.']
+    const calibrated = await snapshotRootCause(context({}, { rootCause: presented }))
+    expect(calibrated.tables![0].rows[0][10]).toContain('about 81.5% of such causes were right')
+    expect(calibrated.notes).toContain('How confidence was measured: Model m1 was fitted to 48 labelled trials.')
     // A link is of no use on paper.
     expect(first.slice(-3)).toEqual([
       'not met. builtin:service.cpu.time · Dynatrace changed as the cause would.',

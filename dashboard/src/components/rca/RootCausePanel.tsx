@@ -238,6 +238,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>
         <ul>{hypothesis.confidence_reasons.map((reason, i) => <li key={i}>{rcaSeriesInWords(assessment, reason, rcaReasonText)}</li>)}</ul>
       </details>
+      {told?.probability_text && <p><strong>Probability:</strong> {told.probability_text}</p>}
       <RcaUndecidedMappings assessment={assessment} hypothesis={hypothesis} onReviewMapping={onReviewMapping} />
       <p><strong>Contradicting evidence:</strong> {hypothesis.contradicting.length ? hypothesis.contradicting.map((ref, i) => <code key={i} className="rca-locator">{rcaEvidenceLabel(ref)}</code>) : 'None found.'}</p>
       {events.length > 0 && <div><strong>Recorded events:</strong><ul aria-label="Recorded events">{events.map((ref, i) => {
@@ -516,6 +517,10 @@ export default function RootCausePanel({ testId, model, report, history, history
               acceptance={(told => told && response?.analysis_id && <RcaAcceptance hypothesis={told} projectId={projectId} testId={testId} analysisId={response.analysis_id} canAccept={canAcceptCauses} onChange={model.reload} />)(rcaToldHypothesis(response, h.id))}
               onReviewMapping={projectId && analysisEnabled ? opportunity => setMappings({ open: true, linked: rcaLinkedCandidate(opportunity, testId, response) }) : undefined}
               onInvestigate={() => investigate(h)} onClose={() => onRouteChange({ ...pinned, hypothesis: undefined, window: undefined })} />)}</ol>}
+        {(response?.view?.confidence_model?.length ?? 0) > 0 && <details>
+          <summary>How confidence was measured</summary>
+          <ul aria-label="How confidence was measured">{response!.view!.confidence_model!.map(line => <li key={line}>{line}</li>)}</ul>
+        </details>}
         {faults.length > 0 && <div><strong>Faults and what follows from them:</strong><ul aria-label="Faults">{faults.map(line => <li key={line}>{line}</li>)}</ul></div>}
         {unexplained.length > 0 && <p><strong>Not explained:</strong> {unexplained.join('; ')}</p>}
         {route.hypothesis && !selected && <p className="run-report-muted" role="note">The linked hypothesis is not in this analysis.</p>}

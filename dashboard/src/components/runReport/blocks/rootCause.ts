@@ -88,7 +88,7 @@ function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, t
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     hypothesis.contradicting.length ? hypothesis.contradicting.map(ref => ref.locator).join(', ') : 'None found.',
     hypothesisOnset(assessment, hypothesis, time),
-    hypothesis.confidence_reasons.map(reason => rcaSeriesInWords(assessment, reason, rcaReasonText)).join('; ') || 'No reason recorded',
+    [...hypothesis.confidence_reasons.map(reason => rcaSeriesInWords(assessment, reason, rcaReasonText)), ...(told?.probability_text ? [told.probability_text] : [])].join('; ') || 'No reason recorded',
     told?.disproof || 'Not recorded',
     rcaStepTexts(told).join(' ') || 'None',
     told?.owner || 'Not known',
@@ -138,6 +138,8 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   )
   const notes = [...(narrative ? [narrative.headline] : []), ...(response?.view?.decision ? [`Decision needed: ${response.view.decision}`] : []), ...(assessment.hypotheses.length ? [rcaRankingSentence(assessment.hypotheses.length)] : []), ...assessment.validity.reasons.map(rcaValidityReasonLabel)]
   const unfiltered = unfilteredNote(ctx, 'the root-cause analysis')
+  const measured = response?.view?.confidence_model || []
+  if (measured.length) notes.push(`How confidence was measured: ${measured.join(' ')}`)
   if (response?.view?.causes_summary) notes.push(`Causes considered: ${response.view.causes_summary}`)
   if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')

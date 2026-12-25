@@ -8266,6 +8266,8 @@ export interface operations {
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
                 "path"?: Array<string>;
+                "probability"?: (number) | null;
+                "probability_text"?: string;
                 "rank"?: number;
                 "reasons"?: Array<string>;
                 "relation"?: Array<string>;
@@ -8312,6 +8314,8 @@ export interface operations {
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
                 "path"?: Array<string>;
+                "probability"?: (number) | null;
+                "probability_text"?: string;
                 "rank"?: number;
                 "reasons"?: Array<string>;
                 "relation"?: Array<string>;
@@ -8369,6 +8373,7 @@ export interface operations {
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
+              "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes"?: Array<Record<string, unknown>>;
                 "symptom"?: string;
@@ -8420,6 +8425,8 @@ export interface operations {
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
                 "path"?: Array<string>;
+                "probability"?: (number) | null;
+                "probability_text"?: string;
                 "rank"?: number;
                 "reasons"?: Array<string>;
                 "relation"?: Array<string>;
@@ -37608,6 +37615,7 @@ export interface operations {
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
+              "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes": Array<Record<string, unknown>>;
                 "symptom": string;
@@ -37664,6 +37672,8 @@ export interface operations {
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
                 "path"?: Array<string>;
+                "probability"?: (number) | null;
+                "probability_text"?: string;
                 "rank": number;
                 "reasons"?: Array<string>;
                 "relation"?: Array<string>;
@@ -97631,6 +97641,7 @@ export interface operations {
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
+              "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes": Array<Record<string, unknown>>;
                 "symptom": string;
@@ -97687,6 +97698,8 @@ export interface operations {
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
                 "path"?: Array<string>;
+                "probability"?: (number) | null;
+                "probability_text"?: string;
                 "rank": number;
                 "reasons"?: Array<string>;
                 "relation"?: Array<string>;
@@ -98589,6 +98602,7 @@ export interface operations {
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
+              "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes": Array<Record<string, unknown>>;
                 "symptom": string;
@@ -98645,6 +98659,8 @@ export interface operations {
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
                 "path"?: Array<string>;
+                "probability"?: (number) | null;
+                "probability_text"?: string;
                 "rank": number;
                 "reasons"?: Array<string>;
                 "relation"?: Array<string>;
@@ -116945,6 +116961,8 @@ export interface operations {
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
                 "path"?: Array<string>;
+                "probability"?: (number) | null;
+                "probability_text"?: string;
                 "rank": number;
                 "reasons"?: Array<string>;
                 "relation"?: Array<string>;
@@ -117002,6 +117020,8 @@ export interface operations {
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
                 "path"?: Array<string>;
+                "probability"?: (number) | null;
+                "probability_text"?: string;
                 "rank": number;
                 "reasons"?: Array<string>;
                 "relation"?: Array<string>;
@@ -117063,6 +117083,7 @@ export interface operations {
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
+              "confidence_model"?: Array<string>;
               "considered"?: Array<{
                 "causes": Array<Record<string, unknown>>;
                 "symptom": string;
@@ -117119,6 +117140,8 @@ export interface operations {
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
                 "path"?: Array<string>;
+                "probability"?: (number) | null;
+                "probability_text"?: string;
                 "rank": number;
                 "reasons"?: Array<string>;
                 "relation"?: Array<string>;

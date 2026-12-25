@@ -907,6 +907,9 @@ export interface ReportRootCause {
   validity?: string
   validity_reasons?: string[]
   acceptance?: string
+  // confidence_model says how often each confidence word was right on labelled
+  // trials; absent while that is not measured.
+  confidence_model?: string[]
   hypotheses: ReportRootCauseHypothesis[]
   // observations are what else the run showed; none is a cause.
   observations?: ReportObservation[]
@@ -1004,6 +1007,10 @@ export interface ReportRootCauseHypothesis {
   rank: number
   title: string
   confidence?: string
+  // probability is how likely a cause that scored like this one is right;
+  // probability_text says it. Absent without a confidence model.
+  probability?: number
+  probability_text?: string
   // severity is how much what a v2 hypothesis explains cost the run (an
   // RcaImpactSeverity); impact says why and how large,
   // how wide and past which limit it was.

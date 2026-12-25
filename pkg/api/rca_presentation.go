@@ -143,6 +143,7 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 	add("Path", strings.Join(h.Path, " → "))
 	add("Evidence", h.Chain...)
 	add("Confidence", h.Reasons...)
+	add("Probability", h.ProbabilityText)
 	if view.Source == reportRootCauseV2 {
 		add("Contradicting evidence", reportListOr(h.Contradicting, "none found"))
 		add("Would disprove it", reportProvidedValue(h.Falsification))
@@ -196,6 +197,7 @@ func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHy
 		// v2's are the leading hypothesis's next steps, printed with it.
 		add("Next actions", texts(view.NextActions)...)
 	}
+	add("How confidence was measured", texts(view.ConfidenceModel)...)
 	add("Faults and what follows from them", texts(view.Faults)...)
 	add("Not explained", texts(view.Unexplained)...)
 	for at := 0; at < len(view.Causes); {

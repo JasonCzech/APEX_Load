@@ -57,10 +57,14 @@ type ReportRootCause struct {
 	// Narrative tells a v2 assessment claim by claim; v1 has none.
 	Narrative *RCANarrative `json:"narrative,omitempty"`
 	// Confidence is v1's overall confidence; v2 states it per hypothesis.
-	Confidence      string                      `json:"confidence,omitempty"`
-	Validity        string                      `json:"validity,omitempty"`
-	ValidityReasons []string                    `json:"validity_reasons,omitempty"`
-	Acceptance      string                      `json:"acceptance,omitempty"`
+	Confidence      string   `json:"confidence,omitempty"`
+	Validity        string   `json:"validity,omitempty"`
+	ValidityReasons []string `json:"validity_reasons,omitempty"`
+	Acceptance      string   `json:"acceptance,omitempty"`
+	// ConfidenceModel says what the hypotheses' probabilities come from and how
+	// often each confidence word was right on labelled trials; absent while that
+	// is not measured.
+	ConfidenceModel []string                    `json:"confidence_model,omitempty"`
 	Hypotheses      []ReportRootCauseHypothesis `json:"hypotheses"`
 	// Observations are what else the run showed: they name no cause and are
 	// ranked among none. They are read from the report, not from the analysis.
@@ -823,6 +827,10 @@ type ReportRootCauseHypothesis struct {
 	// its confidence, and a v1 finding's own.
 	Confidence string `json:"confidence,omitempty"`
 	Severity   string `json:"severity,omitempty"`
+	// Probability is how likely a cause that scored like this one is right, by
+	// ConfidenceModel, and ProbabilityText says it; absent without a model.
+	Probability     *float64 `json:"probability,omitempty"`
+	ProbabilityText string   `json:"probability_text,omitempty"`
 	// Impact says the size, the reach and the SLA consequence of what it
 	// explains, the severity's reason first.
 	Impact []string `json:"impact,omitempty"`
@@ -1020,6 +1028,59 @@ func (s *Server) latestRootCauseV2(project, testID string) (*ReportRootCause, er
 	return &view, nil
 }
 
+// rcaShareText is a share as a percentage, to at most a tenth.
+func rcaShareText(share float64) string {
+	return strconv.FormatFloat(math.Round(share*1000)/10, 'f', -1, 64) + "%"
+}
+
+// rcaConfidenceModelLines say what a confidence model was fitted to and what
+// each word stands for, or nothing without one.
+func rcaConfidenceModelLines(m *rca.ConfidenceModel) []string {
+	if m == nil {
+		return nil
+	}
+	lines := []string{fmt.Sprintf("Model %s was fitted to %d labelled trial%s and checked on %d other%s.", m.Version, m.CalibrationTrials, pluralSuffix(m.CalibrationTrials), m.HeldOutTrials, pluralSuffix(m.HeldOutTrials))}
+	for _, word := range []string{rca.ConfidenceHigh, rca.ConfidenceMedium, rca.ConfidenceLow} {
+		name := rcaHumanize(word) + " confidence"
+		at := slices.IndexFunc(m.Tiers, func(t rca.ConfidenceTier) bool { return t.Word == word })
+		if at < 0 {
+			if word != rca.ConfidenceLow {
+				lines = append(lines, name+": not given, for the labelled trials do not support it.")
+			}
+			continue
+		}
+		tier := m.Tiers[at]
+		text := name + ": "
+		if tier.MinimumProbability > 0 {
+			text += "a probability of at least " + rcaShareText(tier.MinimumProbability) + "; "
+		}
+		if p := tier.Precision; p != nil {
+			text += fmt.Sprintf("right in %d of the %d other trials that had it (%s, 95%% interval %s to %s).", p.Successes, p.Total, rcaShareText(p.Value), rcaShareText(p.Low), rcaShareText(p.High))
+		} else {
+			text += fmt.Sprintf("how often it is right was not measured, for fewer than %d of the other trials had it.", rca.MinWordTrials)
+		}
+		lines = append(lines, text)
+	}
+	return lines
+}
+
+// rcaProbabilityText is a hypothesis's probability in words, or nothing without
+// one.
+func rcaProbabilityText(probability *float64) string {
+	if probability == nil {
+		return ""
+	}
+	return "about " + rcaShareText(*probability) + " of the labelled trials' causes that scored like this one were right"
+}
+
+// probabilityCell is the hypothesis's probability for a table: a share of one.
+func (h ReportRootCauseHypothesis) probabilityCell() string {
+	if h.Probability == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*h.Probability, 'f', -1, 64)
+}
+
 // reportRootCauseFromV2 presents a v2 assessment.
 func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRootCause {
 	anomalies := make(map[string]rca.Anomaly, len(a.Anomalies))
@@ -1053,14 +1114,15 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		Source: reportRootCauseV2, SchemaVersion: a.SchemaVersion, AnalysisID: a.AnalysisID, Revision: a.Revision, CompletedAt: completedAt,
 		Engine: a.Inputs.Engine, Outcome: a.Outcome, Summary: narrative.Headline, Narrative: narrative,
 		Validity: a.Validity.Verdict, ValidityReasons: append([]string{}, a.Validity.Reasons...), Acceptance: a.Acceptance.Status,
-		Hypotheses: []ReportRootCauseHypothesis{}, Coverage: append([]rca.Coverage{}, a.Coverage...),
+		ConfidenceModel: rcaConfidenceModelLines(a.ConfidenceModel),
+		Hypotheses:      []ReportRootCauseHypothesis{}, Coverage: append([]rca.Coverage{}, a.Coverage...),
 	}
 	facts := rcaCauseFactsOf(rcaAnalysisPayload{Assessment: a})
 	view.facts = facts
 	view.detected = a.Detection.Status == rca.DetectionComplete || a.Detection.Status == rca.DetectionPartial
 	for i, h := range a.Hypotheses {
 		out := ReportRootCauseHypothesis{
-			ID: h.ID, CauseKey: facts.causes[i].CauseKey, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence,
+			ID: h.ID, CauseKey: facts.causes[i].CauseKey, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence, Probability: h.Probability, ProbabilityText: rcaProbabilityText(h.Probability),
 			Falsification: h.Falsification, AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
 		}
 		out.setSpan(h, anomalies, breached)

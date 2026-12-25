@@ -1952,6 +1952,9 @@ device's launch and screen times.
   hypothesis of its score is right (a logistic curve, of the score before it is
   halved for following from another), and `confidence_model` gives the model,
   its trials, and the least probability and held-out precision of each word. The
+  panel and every Engineer export then say each hypothesis's probability and "How
+  confidence was measured", with a word fewer than 10 held-out trials had as not
+  measured; without a model they show neither. The
   model only lowers a word; the rules and the validity caps stay as ceilings,
   and what comes from what is still decided by the evidence. A model records the
   scoring fingerprint it was fitted to (`rca.ScoringFingerprint`: the engine

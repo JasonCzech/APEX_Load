@@ -252,7 +252,7 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	for _, h := range hypotheses {
 		key := fmt.Sprintf("hypothesis_%d", h.Rank)
 		rows = append(rows,
-			[3]string{key, "title", h.Title}, [3]string{key, "confidence", h.Confidence}, [3]string{key, "severity", h.Severity}, [3]string{key, "impact", strings.Join(h.Impact, " ")},
+			[3]string{key, "title", h.Title}, [3]string{key, "confidence", h.Confidence}, [3]string{key, "probability", h.probabilityCell()}, [3]string{key, "probability_basis", h.ProbabilityText}, [3]string{key, "severity", h.Severity}, [3]string{key, "impact", strings.Join(h.Impact, " ")},
 			[3]string{key, "detail", h.Detail}, [3]string{key, "explains", strings.Join(h.Explains, "; ")}, [3]string{key, "added_time", h.AddedTime}, [3]string{key, "relation", strings.Join(h.Relation, "; ")},
 			[3]string{key, "path", strings.Join(h.Path, " > ")}, [3]string{key, "chain", strings.Join(h.Chain, "; ")}, [3]string{key, "competing", strings.Join(h.Competing, "; ")},
 			[3]string{key, "falsification", h.Falsification}, [3]string{key, "limitations", strings.Join(h.Limitations, "; ")},
@@ -267,6 +267,9 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	}
 	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
 		rows = append(rows, [3]string{"", "note", fmt.Sprintf("%d more ranked in the Engineer report.", omitted)})
+	}
+	for i, line := range view.ConfidenceModel {
+		rows = append(rows, [3]string{fmt.Sprintf("confidence_model_%d", i+1), "text", line})
 	}
 	for i, o := range view.Observations {
 		key := fmt.Sprintf("observation_%d", i+1)

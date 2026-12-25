@@ -22706,6 +22706,12 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
+                            probability_text:
+                              type: string
                             rank:
                               type: integer
                               format: int64
@@ -22836,6 +22842,12 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
+                            probability_text:
+                              type: string
                             rank:
                               type: integer
                               format: int64
@@ -22989,6 +23001,10 @@ paths:
                           nullable: true
                         confidence:
                           type: string
+                        confidence_model:
+                          type: array
+                          items:
+                            type: string
                         considered:
                           type: array
                           items:
@@ -23147,6 +23163,12 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              probability:
+                                type: number
+                                format: double
+                                nullable: true
+                              probability_text:
+                                type: string
                               rank:
                                 type: integer
                                 format: int64
@@ -588066,6 +588088,12 @@ paths:
                             type: array
                             items:
                               type: string
+                          probability:
+                            type: number
+                            format: double
+                            nullable: true
+                          probability_text:
+                            type: string
                           rank:
                             type: integer
                             format: int64
@@ -588230,6 +588258,12 @@ paths:
                             type: array
                             items:
                               type: string
+                          probability:
+                            type: number
+                            format: double
+                            nullable: true
+                          probability_text:
+                            type: string
                           rank:
                             type: integer
                             format: int64
@@ -588425,6 +588459,10 @@ paths:
                         nullable: true
                       confidence:
                         type: string
+                      confidence_model:
+                        type: array
+                        items:
+                          type: string
                       considered:
                         type: array
                         items:
@@ -588609,6 +588647,12 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
+                            probability_text:
+                              type: string
                             rank:
                               type: integer
                               format: int64
@@ -594003,6 +594047,10 @@ paths:
                         nullable: true
                       confidence:
                         type: string
+                      confidence_model:
+                        type: array
+                        items:
+                          type: string
                       considered:
                         type: array
                         items:
@@ -594187,6 +594235,12 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
+                            probability_text:
+                              type: string
                             rank:
                               type: integer
                               format: int64
@@ -599197,6 +599251,10 @@ paths:
                         nullable: true
                       confidence:
                         type: string
+                      confidence_model:
+                        type: array
+                        items:
+                          type: string
                       considered:
                         type: array
                         items:
@@ -599381,6 +599439,12 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
+                            probability_text:
+                              type: string
                             rank:
                               type: integer
                               format: int64
@@ -603554,6 +603618,10 @@ paths:
                         nullable: true
                       confidence:
                         type: string
+                      confidence_model:
+                        type: array
+                        items:
+                          type: string
                       considered:
                         type: array
                         items:
@@ -603738,6 +603806,12 @@ paths:
                               type: array
                               items:
                                 type: string
+                            probability:
+                              type: number
+                              format: double
+                              nullable: true
+                            probability_text:
+                              type: string
                             rank:
                               type: integer
                               format: int64
