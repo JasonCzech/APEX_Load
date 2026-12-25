@@ -4,7 +4,7 @@ import { ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis
 import type { DeviceSessionSteps, MetricsHistoryPoint } from '../../types'
 import { chartTooltipContentStyle, chartTooltipLabelStyle } from '../chartTooltipTheme'
 import { appBuildText } from '../deviceAppText'
-import { deviceHeatText, deviceModelText, deviceSystemName, deviceWindowText } from '../deviceConditions'
+import { deviceHeatText, deviceModelText, deviceSystemName, deviceTemperatureUnknownText, deviceWindowText } from '../deviceConditions'
 import { deviceSeriesKey } from '../deviceHistorySeries'
 import { reportTime } from '../runReport/metricVocabulary'
 import { nearestTimelineTick } from '../runReport/timelineSampling'
@@ -97,7 +97,7 @@ function DeviceLaneRow({ lane, state, videoNotes, pixelsNote, points, from, to, 
     appBuildText(session.app_version, session.app_build) && `app ${appBuildText(session.app_version, session.app_build)}`,
     deviceWindowText(session),
   ].filter(Boolean).join(' · ') : ''
-  const heat = session ? deviceHeatText(session) : ''
+  const heat = session ? deviceHeatText(session) || deviceTemperatureUnknownText(session) : ''
   // The server names a failure only when no row reached the device and none
   // passed; the lane shows it only when every row it got failed.
   const failure = lane.emptyReason || (state.status === 'ready' && state.data?.steps.every(row => !row.success) ? state.data.failure_reason : undefined)

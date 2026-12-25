@@ -676,3 +676,27 @@ func TestLateSessionCountsForNoStep(t *testing.T) {
 		t.Fatalf("%d deletes; the counts went from %d, %+v to %d, %+v", slow.deletes(), answered, exchanges, device.driver.answered.Load(), device.driver.exchanges.snapshot())
 	}
 }
+
+// XCTest's own texts hold the app's process id: an iOS script's errors do not.
+func TestIOSErrorsHoldNoProcessID(t *testing.T) {
+	for _, message := range []string{
+		"Original error: Lost connection to the application (pid 4521).",
+		"Failed to get matching snapshot: Application com.x.shop is not running {pid=4521}",
+		"No process identifier 4521 was found; PID: 4521, processIdentifier=4521, process id 4521",
+	} {
+		device, err := startAppiumWith(t, &fakeAppium{}, ipad, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := device.driver.answeredError(500, "unknown error", message).Error(); strings.Contains(got, "4521") || !strings.Contains(got, "[hidden]") {
+			t.Fatalf("%q", got)
+		}
+		android, err := startAppiumWith(t, &fakeAppium{}, androidTablet, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := android.driver.answeredError(500, "unknown error", message).Error(); !strings.Contains(got, "4521") {
+			t.Fatalf("Android: %q", got)
+		}
+	}
+}

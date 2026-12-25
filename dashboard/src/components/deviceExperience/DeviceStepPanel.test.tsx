@@ -37,7 +37,7 @@ describe('DeviceStepPanel timing notes', () => {
     const shown = await text({ settle: 'ready', command_ms: 350, transition: 'not_timed' })
     expect(shown).toContain('UI timeNot timed: when its screen came is not known')
     expect(shown).not.toContain('already there')
-    expect(shown).not.toContain('Until the ready element appeared')
+    expect(shown).not.toContain('Timing ended when')
   })
 
   it('explains a first look that found the screen, an included wait and a whole-screen read', async () => {
@@ -46,7 +46,7 @@ describe('DeviceStepPanel timing notes', () => {
     expect(shown).toContain('The first look after the command already found the screen.')
     expect(shown).toContain('wait for the app to be still')
     expect(shown).toContain('the server refused the quicker read')
-    expect(shown).toContain('One screen change')
+    expect(shown).toContain('Screen changesOne')
   })
 
   it('says where the app was when it was not in front, and why a stop has no reason', async () => {

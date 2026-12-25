@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppiumConfig, ScriptDefinition } from '../types/scripts'
 import RuntimeFields from './AppiumRuntimeFields'
+import { ipadFreezeCheck, withIPadFreezeCheck } from './appiumIPadModel'
 import { appiumAppFileProblem, appiumAppWith, appiumDeviceSummary, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
 import { CanonicalGroupFilterContext } from './runtime-settings/canonicalGroupFilter'
 import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
@@ -348,15 +349,27 @@ describe('AppiumRuntimeFields', () => {
   it('says what video of an iPad needs, and its shorter default segment', async () => {
     const shown = async (config: AppiumConfig) => {
       await act(async () => root.render(<AppiumRuntimeFields config={config} onChange={() => {}} />))
-      return container.querySelector('[data-catalog-path="config.appium.evidence.video_segment_seconds"]') as HTMLElement
+      const video = Array.from(container.querySelectorAll('label')).find(item => /^Record the (device )?screen$/.test(item.textContent || ''))!.querySelector('input')!
+      return {
+        // Said at the switch itself, not at the segment length that is off until video is on.
+        note: container.querySelector(`[id="${video.getAttribute('aria-describedby')}"]`)!,
+        segment: container.querySelector<HTMLInputElement>('[data-catalog-path="config.appium.evidence.video_segment_seconds"] input')!,
+      }
     }
     const server_url = 'http://127.0.0.1:4723'
-    const field = await shown({ server_url, capabilities: { platformName: 'iOS' }, provider: { name: 'local' } })
-    expect(field.querySelector('input')!.placeholder).toBe('60')
-    expect(field.textContent).toContain('iPadOS 18 or newer and a root tunnel')
-    expect(field.textContent).toContain('use synthetic data')
-    expect((await shown({ server_url, capabilities: { platformName: 'Android' } })).querySelector('input')!.placeholder).toBe('120')
-    expect((await shown({ server_url, capabilities: { platformName: 'iOS' }, provider: { name: 'kobiton' } })).querySelector('input')!.placeholder).toBe('120')
+    const ipad = await shown({ server_url, capabilities: { platformName: 'iOS' }, provider: { name: 'local' } })
+    expect(ipad.segment.placeholder).toBe('60')
+    expect(ipad.note.textContent).toContain('iPadOS 18 or newer and a root tunnel')
+    expect(ipad.note.textContent).toContain('use synthetic data')
+    const link = ipad.note.querySelector('a')!
+    expect(link.getAttribute('href')).toBe('#/docs?guide=user-guide&article=scenarios&section=held-ipads')
+    expect(link.getAttribute('target')).toBe('_blank')
+    const android = await shown({ server_url, capabilities: { platformName: 'Android' } })
+    expect(android.segment.placeholder).toBe('120')
+    expect(android.note.textContent).toContain('use synthetic data')
+    const cloud = await shown({ server_url, capabilities: { platformName: 'iOS' }, provider: { name: 'kobiton' } })
+    expect(cloud.segment.placeholder).toBe('120')
+    expect(cloud.note.querySelector('a')).toBeNull()
   })
 
   it('edits device video and the pixel opt-in, keeping only what is on', async () => {
@@ -597,6 +610,47 @@ describe('the iPad setup', () => {
     expect(box('Keep the device log').disabled).toBe(false)
     await click(box('Keep the device log'))
     expect(config.evidence).toBeUndefined()
+  })
+
+  it('detects a frozen app by writing the setting, and clears it again', async () => {
+    await mount(NEW_IPAD)
+    const freeze = () => box('Detect a frozen app')
+    expect(freeze().checked).toBe(false)
+    await click(freeze())
+    expect(config.capabilities).toEqual({ ...NEW_IPAD.capabilities, 'appium:settings[accessibilityDeadline]': 5 })
+    expect(freeze().checked).toBe(true)
+    expect(advanced()[2].querySelector('summary')!.textContent).toContain('Frozen app check')
+    await click(freeze())
+    expect(config.capabilities).toEqual(NEW_IPAD.capabilities)
+    expect(container.textContent).toContain('compare only runs with the same setting')
+  })
+
+  it('keeps what the author wrote about the freeze check and the other settings', async () => {
+    // A limit that works stays as written; only the box's own removal takes it away.
+    const written = { ...NEW_IPAD.capabilities, 'appium:settings': { accessibilityDeadline: 8, snapshotMaxDepth: 60 } }
+    await mount({ ...NEW_IPAD, capabilities: written })
+    expect(box('Detect a frozen app').checked).toBe(true)
+    expect(container.textContent).toContain('This script sets 8 seconds')
+    await click(box('Detect a frozen app'))
+    expect(config.capabilities).toEqual({ ...NEW_IPAD.capabilities, 'appium:settings': { snapshotMaxDepth: 60 } })
+
+    // One that leaves the check off is said so and replaced where it is; the
+    // bracket form counts over the map.
+    expect(withIPadFreezeCheck({ capabilities: { 'appium:settings': { accessibilityDeadline: 5 }, 'settings[accessibilityDeadline]': '3' } }, true).capabilities)
+      .toEqual({ 'appium:settings': { accessibilityDeadline: 5 }, 'settings[accessibilityDeadline]': 5 })
+    expect(ipadFreezeCheck({ capabilities: { 'appium:settings[accessibilityDeadline]': 3 } })).toMatchObject({ on: false, ignored: true })
+    expect(ipadFreezeCheck({ capabilities: { 'appium:settings[accessibilityDeadline]': 0 } })).toMatchObject({ on: false, ignored: false })
+    expect(ipadFreezeCheck({ capabilities: { 'settings': { accessibilityDeadline: ' 600 ' } } }).on).toBe(true)
+    expect(withIPadFreezeCheck({ capabilities: { settings: { accessibilityDeadline: 5 }, 'settings[accessibilityDeadline]': 5 } }, false).capabilities).toEqual({})
+  })
+
+  it('offers no freeze check where APEX has none', async () => {
+    await mount({ ...NEW_IPAD, provider: { name: 'kobiton' } })
+    expect(container.textContent).not.toContain('Detect a frozen app')
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await mount({ capabilities: { platformName: 'Android' } })
+    expect(container.textContent).not.toContain('Detect a frozen app')
   })
 
   it('leaves an Android script as it was', async () => {

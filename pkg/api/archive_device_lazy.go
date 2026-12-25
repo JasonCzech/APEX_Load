@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -219,6 +220,10 @@ func ensureLazyArchiveArtifact(ctx context.Context, record *storage.RunArchiveRe
 	}
 	if !strings.EqualFold(actual, descriptor.SHA256) {
 		return runArchiveUnreadableErrorf("archive device artifact %s SHA-256 does not match manifest", descriptor.Name)
+	}
+	if err := os.Chmod(tempPath, deviceArtifactFileMode); err != nil {
+		// A volume that refuses the change keeps the file, readable as before.
+		slog.Warn("could not restrict a device artifact's permissions", "artifact", descriptor.Name, "error", err)
 	}
 	if err := os.Rename(tempPath, path); err != nil {
 		return err

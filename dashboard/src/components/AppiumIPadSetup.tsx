@@ -5,7 +5,24 @@ import {
   ipadAppDataWarning, ipadBundleID, ipadUDID, capabilitySwitchedOn, withIPadBundleID, withIPadKeepSignedIn, withIPadUDID,
 } from './appiumIPadModel'
 import { appiumDeviceCloud, appiumEvidenceWith } from './appiumRuntimeModel'
+import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import { secretReferenceNames } from './protocolRuntimeOptions'
+
+/** Where the guide says how to set up a held iPad; a new tab keeps the script being edited. */
+const HELD_IPADS_HELP = '#/docs?guide=user-guide&article=scenarios&section=held-ipads'
+
+/** What a video shows and, outside a device cloud, what a real iPad needs for one. */
+export function AppiumVideoNote({ id, cloud }: { id: string; cloud: boolean }) {
+  return (
+    <span id={id} className="field-hint">
+      The video shows everything on the screen, the sign-in and notifications too, so use synthetic data and a test account.
+      {!cloud && <>
+        {' '}A real iPad on your own Appium server needs iPadOS 18 or newer and a root tunnel on its Mac. Recording may slow the iPad.{' '}
+        <a href={preserveWorkspaceScopeHref(HELD_IPADS_HELP, window.location.hash)} target="_blank" rel="noreferrer">Set up video: Held iPads in Help</a>
+      </>}
+    </span>
+  )
+}
 
 /**
  * What an iPad script needs, first and in one place. Every field reads and
@@ -115,13 +132,10 @@ export default function AppiumIPadSetup({ config, connection, localChosen, onCha
             />
             <span>Record the screen</span>
           </label>
-          <span id={`${id}-video-hint`} className="field-hint">
-            The video shows everything on the screen, the sign-in and notifications too, so use a test account.
-            {!cloud && ' A real iPad needs iPadOS 18 or newer and a root tunnel on its Mac (Help, Held iPads). Recording may slow the iPad.'}
-          </span>
+          <AppiumVideoNote id={`${id}-video-hint`} cloud={!!cloud} />
         </div>
         {!cloud && <span className="full-width field-hint">
-          The first start on an iPad builds a helper app and can take minutes. If it times out, set Session start timeout (under Advanced, in Transport &amp; connections) to 600000 ms. Signing settings such as appium:xcodeOrgId go in Capabilities (under Advanced, in Protocol behavior &amp; session); Help, Held iPads has a complete example.
+          The first start on an iPad builds a helper app and can take minutes. If it times out, set Session start timeout (under Advanced, in Transport &amp; connections) to 600000 ms. Opening time counts as the group&apos;s run time, so give the group that long on top of what it measures. Signing settings such as appium:xcodeOrgId go in Capabilities (under Advanced, in Protocol behavior &amp; session); Help, Held iPads has a complete example.
         </span>}
       </div>
     </div>

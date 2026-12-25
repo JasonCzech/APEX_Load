@@ -74,3 +74,30 @@ func TestMetricSLASentenceNamesDeviceMetrics(t *testing.T) {
 		t.Fatalf("sentence = %q", got)
 	}
 }
+
+// A system default device gate that judged nothing does not change the exit
+// code, so apexctl says so in its output and in a skipped JUnit testcase. A
+// run without a device observer says nothing about device defaults.
+func TestUnjudgedDefaultDeviceSLAIsShown(t *testing.T) {
+	result := func(id, severity, message string) analysis.MetricSLAResult {
+		sla := analysis.MetricSLA{ID: id, Family: analysis.MetricSLAFamilyDevice, Metric: analysis.DeviceSLAMetricAppCrashes, Unit: "count", Statistic: "max", Comparator: "eq", Severity: severity, Enabled: true}
+		return analysis.MetricSLAResult{SLA: analysis.ResolvedMetricSLA{MetricSLA: sla, Provenance: analysis.MetricSLAProvenanceSystemDefault}, Unit: "count", Status: analysis.MetricSLAStatusNotApplicable, Message: message}
+	}
+	results := []analysis.MetricSLAResult{
+		result("crashes", "fail", "no device reported device metrics or crash counts in this run"),
+		result("warn-only", "warning", "no device reported device metrics or crash counts in this run"),
+		result("http-run", "fail", analysis.MetricSLANoDeviceObserverMessage),
+	}
+	lines := metricSLAResultLines(results)
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], "judged nothing [not applicable]: no device reported device metrics or crash counts in this run") {
+		t.Fatalf("lines = %q", lines)
+	}
+	cases := metricSLAJUnitTestcases("apexload", results)
+	if len(cases) != 1 || cases[0].Skipped == nil || cases[0].Failure != nil || cases[0].Error != nil ||
+		cases[0].Skipped.Message != "not applicable: no device reported device metrics or crash counts in this run" || !strings.Contains(cases[0].Name, "[crashes]") {
+		t.Fatalf("cases = %+v", cases)
+	}
+	if metricSLAsJudged(results) || slaSummaryHasCriteria(&SLASummary{MetricSLAResults: results}) {
+		t.Fatal("a gate that judged nothing must not count as judged or as a criterion")
+	}
+}

@@ -13,9 +13,16 @@ const (
 	// waits for got no answer, so when the element came is not known. Beside
 	// DeviceStepReadyBeforeTapKey it was the look before the command. Alone,
 	// the app refused a look during the step (iOS, with the freeze check on),
-	// and a look that missed the element may have been refused too. Either way
-	// the step has no ui_ms and is judged against no target.
+	// and a look that missed the element may have been refused too, or, with
+	// DeviceStepBaselineUnavailableKey, the screen before the command could
+	// not be read. Either way the step has no ui_ms and is judged against no
+	// target.
 	DeviceStepReadyCheckUnavailableKey = "ready_check_unavailable"
+	// DeviceStepBaselineUnavailableKey: the screen before the command of a
+	// stable settle could not be read, so the old screen may have settled the
+	// step. On iOS such a step is not timed (beside
+	// DeviceStepReadyCheckUnavailableKey); on Android its time is unverified.
+	DeviceStepBaselineUnavailableKey = "baseline_unavailable"
 	// DeviceStepReadyAtFirstLookKey: the first look after the command that
 	// was answered found the element (looks that failed may have come before
 	// it), so the screen came at some moment between the command and that

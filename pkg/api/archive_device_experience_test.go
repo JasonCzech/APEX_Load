@@ -917,7 +917,7 @@ func TestDeviceTablesFitThePrintedPage(t *testing.T) {
 			{Device: long, Step: "VerifyDashboardLoadedAfterNotificationsSettle", Count: 1, UIUnavailable: "no run settled on a screen (a command-only step)", TargetUnavailable: "no run was judged (the target judges successful single screen transitions)", LaunchCold: 1},
 			// R4-go-3: a target that varied leaves the Target cell alone
 			// with a reason.
-			{Device: long, Step: "Open", Count: 2, UIP50Ms: floatPtr(100), UIP90Ms: floatPtr(100), UIP95Ms: floatPtr(100), WithinTargetPct: floatPtr(50), TargetUnavailable: "the target varied (2,000–3,000 ms)"},
+			{Device: long, Step: "Open", Count: 2, TimedOut: 1, CommandP50Ms: floatPtr(123456), CommandP90Ms: floatPtr(123456), UIP50Ms: floatPtr(100), UIP90Ms: floatPtr(100), UIP95Ms: floatPtr(100), WithinTargetPct: floatPtr(50), TargetUnavailable: "the target varied (2,000–3,000 ms)"},
 		},
 		Resources: []DeviceExperienceResource{{Device: long, CPUAvg: DeviceExperienceValue{Unavailable: "top did not answer"}, CPUMax: DeviceExperienceValue{Unavailable: "top did not answer"}, MemoryMax: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, MemoryGrow: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, BatteryDrop: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, JankyPct: DeviceExperienceValue{Unavailable: "gfxinfo did not answer within 5000 ms"}}},
 	}}
@@ -934,7 +934,7 @@ func TestDeviceTablesFitThePrintedPage(t *testing.T) {
 		return longest
 	}
 	const pageWidth, cellRune, headerRune, padding = 688.0, 7.0, 7.5, 12.0
-	for _, table := range []deviceExperienceTable{view.Devices, view.Outcomes, view.Timings, view.Resources} {
+	for _, table := range []deviceExperienceTable{view.Devices, view.Outcomes, view.Timings, view.Commands, view.Resources} {
 		width := 0.0
 		// A reason in numeric columns (R3-go-4, R4-go-3) wraps only between
 		// words: its longest word is shared by the columns it spans.

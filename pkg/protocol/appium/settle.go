@@ -167,8 +167,9 @@ type stepTiming struct {
 	// and none missed it, so it may have been there. The step is timed only
 	// when a look after the command is answered that the element is missing.
 	readyUnknown bool
-	// inDoubt: the app refused a look during the step, so when its screen
-	// came is not known (ios_freeze.go).
+	// inDoubt: when the step's screen came is not known: the app refused a
+	// look during the step (ios_freeze.go), or the screen before the command
+	// could not be read (oldScreenUnread).
 	inDoubt bool
 	// launch is what a launch step did (launch.go); nil for other steps.
 	launch *launchOutcome
@@ -718,7 +719,7 @@ func (a *Appium) applySettledTiming(result *protocol.Result, mode string, timing
 			// The screen before the command could not be read, so the check
 			// that the screen changed was skipped: the step may have settled
 			// on the old screen, and its time is unverified.
-			evidence["baseline_unavailable"] = true
+			evidence[protocol.DeviceStepBaselineUnavailableKey] = true
 		}
 	}
 	a.attachStepEvidence(result, evidence)

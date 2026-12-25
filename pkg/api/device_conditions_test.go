@@ -138,13 +138,13 @@ func TestDeviceKindIsLabelledInEveryExport(t *testing.T) {
 	}{
 		"simulator": {
 			record("iPad", map[string]any{"device_kind": "simulator", "window_size": "820x1180", "orientation": "portrait", "thermal_start": "serious"}),
-			"Simulator, not iPad performance: iOS 27.3 · 0a1b2c.",
+			"Simulator, not iPad performance: iPad · iOS 27.3 · 0a1b2c.",
 			[]string{"iPad (simulator, not iPad performance)", "820x1180 portrait", "iOS 27.3", "4.2.0"},
 			[]string{unconfirmed, hot},
 		},
 		"not confirmed": {
-			record("iPad", map[string]any{"device_kind": "not_confirmed"}),
-			"Device not confirmed; it may have been a simulator: iOS 27.3 · 0a1b2c.",
+			record("iPad", map[string]any{"device_kind": "not_confirmed", "thermal_start": "nominal", "thermal_end": "nominal"}),
+			"Device not confirmed; it may have been a simulator: iPad · iOS 27.3 · 0a1b2c.",
 			[]string{"iPad (device not confirmed)"},
 			[]string{simulator, hot, "Window (points)"},
 		},
@@ -156,7 +156,7 @@ func TestDeviceKindIsLabelledInEveryExport(t *testing.T) {
 		},
 		"real and hot": {
 			record("iPad15,3", map[string]any{"device_kind": "real", "thermal_start": "fair", "thermal_end": "serious"}),
-			"T" + hot + ": iOS 27.3 · 0a1b2c (fair at the start, serious at the end).",
+			"T" + hot + ": iPad · iOS 27.3 · 0a1b2c (fair at the start, serious at the end).",
 			[]string{"iPad15,3"},
 			[]string{simulator, unconfirmed, "Window (points)"},
 		},
@@ -219,7 +219,7 @@ func TestDeviceKindIsLabelledInEveryExport(t *testing.T) {
 // verdict's status nor the evidence score.
 func TestDeviceConditionsAreTheirOwnFinding(t *testing.T) {
 	observer := func(more map[string]any) map[string]any {
-		out := map[string]any{"provider": "local", "platform": "iOS", "platform_version": "27.3", "device_tag": "0a1b2c", "model": "iPad15,3", "device_kind": "real"}
+		out := map[string]any{"provider": "local", "platform": "iOS", "platform_version": "27.3", "device_tag": "0a1b2c", "model": "iPad15,3", "device_kind": "real", "thermal_start": "nominal", "thermal_end": "nominal"}
 		for key, value := range more {
 			out[key] = value
 		}
@@ -539,20 +539,21 @@ func TestShortenedIPadOSVersionIsNoDifference(t *testing.T) {
 // Android devices, device clouds and another iPad pair by the label only.
 func TestIPadRowsPairByTag(t *testing.T) {
 	absent := []string{baselineDeviceUnmatched}
+	const title = "iPad · " + iPadLabel
 	for name, tc := range map[string]struct {
 		current, baseline func(*DeviceExperienceDevice)
 		rows              map[string][]string
 	}{
-		"updated": {nil, relabelled("26.2", "0a1b2c"), map[string][]string{iPadLabel: {"Device conditions differ: iPadOS version 26.1 in the current run, 26.2 in the baseline"}}},
-		"another": {nil, relabelled("26.1", "9f8e7d"), map[string][]string{iPadLabel: absent, "iOS 26.1 · 9f8e7d": absent}},
+		"updated": {nil, relabelled("26.2", "0a1b2c"), map[string][]string{title: {"Device conditions differ: iPadOS version 26.1 in the current run, 26.2 in the baseline"}}},
+		"another": {nil, relabelled("26.1", "9f8e7d"), map[string][]string{title: absent, "iPad · iOS 26.1 · 9f8e7d": absent}},
 		"cloud": {func(d *DeviceExperienceDevice) { d.Provider, d.DeviceKind = "kobiton", "" }, func(d *DeviceExperienceDevice) {
 			relabelled("26.2", "0a1b2c")(d)
 			d.Provider, d.DeviceKind = "kobiton", ""
-		}, map[string][]string{iPadLabel: absent, "iOS 26.2 · 0a1b2c": absent}},
+		}, map[string][]string{title: absent, "iPad · iOS 26.2 · 0a1b2c": absent}},
 		"Android": {func(d *DeviceExperienceDevice) {
-			d.DeviceKind, d.OS, d.DeviceLabel = "", "Android 15", "Android 15 · 0a1b2c"
+			d.DeviceKind, d.Model, d.OS, d.DeviceLabel = "", "Pixel 8", "Android 15", "Android 15 · 0a1b2c"
 		}, func(d *DeviceExperienceDevice) {
-			d.DeviceKind, d.OS, d.DeviceLabel = "", "Android 16", "Android 16 · 0a1b2c"
+			d.DeviceKind, d.Model, d.OS, d.DeviceLabel = "", "Pixel 8", "Android 16", "Android 16 · 0a1b2c"
 		}, map[string][]string{"Android 15 · 0a1b2c": absent, "Android 16 · 0a1b2c": absent}},
 	} {
 		out := compareBaselineRuns(iPadComparisonRun("current", iPadExperience(610, tc.current)), []*baselineComparisonRun{iPadComparisonRun("baseline", iPadExperience(600, tc.baseline))}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}}, defaultBaselineComparisonPolicy())
@@ -584,8 +585,8 @@ func TestUpdatedIPadOfTwoGroupsPairsWithinTheGroup(t *testing.T) {
 	}
 	out := compareBaselineRuns(run("current", "26.2", "Service"), []*baselineComparisonRun{run("baseline", "26.1", "Sales", "Service")}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}}, defaultBaselineComparisonPolicy())
 	want := map[string]string{
-		"iOS 26.2 · 0a1b2c (Service, VUser 1)": "Device conditions differ: iPadOS version 26.2 in the current run, 26.1 in the baseline",
-		"iOS 26.2 · 0a1b2c (Sales, VUser 1)":   baselineDeviceUnmatchedShared,
+		"iPad · iOS 26.2 · 0a1b2c (Service, VUser 1)": "Device conditions differ: iPadOS version 26.2 in the current run, 26.1 in the baseline",
+		"iPad · iOS 26.2 · 0a1b2c (Sales, VUser 1)":   baselineDeviceUnmatchedShared,
 	}
 	for _, row := range out.Devices {
 		if got := strings.Join(row.Baselines["baseline"].Qualification, "|"); got != want[row.Device] {
@@ -903,7 +904,7 @@ func TestDashboardKnowsTheDeviceFindingTitles(t *testing.T) {
 // keeps it where no verdict section says it.
 func TestDeviceConditionIsNotRepeated(t *testing.T) {
 	report := deviceRunReport(t, map[string]any{"provider": "local", "platform": "iOS", "platform_version": "27.3", "device_tag": "0a1b2c", "device_label": "iOS 27.3 · 0a1b2c", "model": "iPad", "device_kind": "simulator"})
-	const statement = "Simulator, not iPad performance: iOS 27.3 · 0a1b2c."
+	const statement = "Simulator, not iPad performance: iPad · iOS 27.3 · 0a1b2c."
 	timing := *report
 	timing.Completeness.Findings = append(slices.Clone(report.Completeness.Findings), RunArchiveCompletenessFinding{Dimension: completenessDimensionDeviceTiming, Severity: "warning", Message: "Idle wait included."})
 	if risks := defaultRiskComment(&timing); strings.Contains(risks, "imulator") || !strings.Contains(risks, "Idle wait included.") {

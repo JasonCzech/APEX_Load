@@ -89,6 +89,7 @@ const DEVICE_FINDING_TITLES: ReadonlySet<string> = new Set([
   'Device results are from a simulator',
   'Device not confirmed to be a real one',
   'Device was hot during the run',
+  'Device temperature not known',
   'Device conditions limit the results',
 ])
 

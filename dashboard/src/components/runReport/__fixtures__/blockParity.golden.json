@@ -754,7 +754,7 @@
                 "3",
                 "1",
                 "0",
-                "2 videos, 6 screenshots, 1 device log; left out: 3 screenshots (screenshot limit)"
+                "2 videos, 6 screenshots, 1 device log; left out: 3 screenshots (the session reached its screenshot limit)"
               ],
               [
                 "Pixel 7 · Android 14",
@@ -844,6 +844,47 @@
                 "not available: no response-time target applies",
                 "not available: no response-time target applies",
                 "cold 3, warm 1"
+              ]
+            ]
+          },
+          {
+            "caption": "Step command times and timeouts",
+            "columns": [
+              "Device",
+              "Step",
+              "Timed out",
+              "UI P50 (ms)",
+              "UI P90 (ms)",
+              "Command P50 (ms)",
+              "Command P90 (ms)"
+            ],
+            "rows": [
+              [
+                "Pixel 8 · Android 15",
+                "Open settings",
+                "2",
+                "≈123",
+                "≈1,834",
+                "≈71.2",
+                "≈1,402"
+              ],
+              [
+                "Pixel 8 · Android 15",
+                "Type user",
+                "0",
+                "not available: no run settled on a screen (a command-only step)",
+                "not available: no run settled on a screen (a command-only step)",
+                "not available: no run settled on a screen (a command-only step)",
+                "not available: no run settled on a screen (a command-only step)"
+              ],
+              [
+                "Pixel 7 · Android 14",
+                "Launch",
+                "0",
+                "846",
+                "912",
+                "not available: no command time was recorded",
+                "not available: no command time was recorded"
               ]
             ]
           },

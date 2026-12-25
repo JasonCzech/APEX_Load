@@ -240,6 +240,12 @@ type VUser struct {
 	// iterationIdleWait says that a device step of the current iteration may
 	// include the driver's idle wait (protocol.Result.DeviceIdleWait).
 	iterationIdleWait bool
+	// iterationNotTimed says that a device step of the current iteration was
+	// not timed (protocol.Result.DeviceNotTimed): the iteration's time leaves
+	// that screen out too. markIterationNotTimed is set while the iteration's
+	// own row is recorded, which then says so.
+	iterationNotTimed     bool
+	markIterationNotTimed bool
 	// iterationTemperature is the running iteration's browser temperature
 	// (protocol.IterationTemperatureReporter), "" outside iterations.
 	iterationTemperature string

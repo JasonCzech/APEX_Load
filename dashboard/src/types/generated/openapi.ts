@@ -6171,6 +6171,8 @@ export interface operations {
               "resources_unavailable"?: string;
               "timing_notes"?: Array<string>;
               "timings"?: Array<{
+                "command_p50_ms"?: (number) | null;
+                "command_p90_ms"?: (number) | null;
                 "count"?: number;
                 "device"?: string;
                 "failed"?: number;
@@ -6188,6 +6190,7 @@ export interface operations {
                 "step"?: string;
                 "target_ms"?: (number) | null;
                 "target_unavailable"?: string;
+                "timed_out"?: number;
                 "ui_p50_ms"?: (number) | null;
                 "ui_p90_ms"?: (number) | null;
                 "ui_p95_ms"?: (number) | null;
@@ -6240,6 +6243,7 @@ export interface operations {
               "device_kind"?: string;
               "device_label"?: string;
               "device_tag"?: string;
+              "freeze_check_unavailable"?: string;
               "group"?: string;
               "manufacturer"?: string;
               "metric_sources"?: Record<string, Record<string, unknown>>;
@@ -101963,6 +101967,7 @@ export interface operations {
               "command_ms"?: (number) | null;
               "crash"?: ({
                 "app"?: string;
+                "closed_from_outside"?: boolean;
                 "detected_before_step"?: boolean;
                 "events"?: number;
                 "exception"?: string;
@@ -110870,6 +110875,8 @@ export interface operations {
               "resources_unavailable"?: string;
               "timing_notes"?: Array<string>;
               "timings"?: Array<{
+                "command_p50_ms"?: (number) | null;
+                "command_p90_ms"?: (number) | null;
                 "count": number;
                 "device": string;
                 "failed": number;
@@ -110887,6 +110894,7 @@ export interface operations {
                 "step": string;
                 "target_ms"?: (number) | null;
                 "target_unavailable"?: string;
+                "timed_out"?: number;
                 "ui_p50_ms"?: (number) | null;
                 "ui_p90_ms"?: (number) | null;
                 "ui_p95_ms"?: (number) | null;
@@ -110939,6 +110947,7 @@ export interface operations {
               "device_kind"?: string;
               "device_label"?: string;
               "device_tag"?: string;
+              "freeze_check_unavailable"?: string;
               "group": string;
               "manufacturer"?: string;
               "metric_sources"?: Record<string, Record<string, unknown>>;

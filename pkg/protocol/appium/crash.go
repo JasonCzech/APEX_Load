@@ -110,6 +110,9 @@ type crashEvent struct {
 	// stopped on iOS was last seen in front (app_state.go).
 	note      string
 	lastFront time.Time
+	// closed: iOS logged that something outside the script closed the app. It
+	// counts and fails the step as a crash does; only the words differ.
+	closed bool
 	// repeated: a freeze counted before that is not over (ios_freeze.go).
 	repeated bool
 	// front: the event was of the app in front when it was detected
@@ -944,7 +947,13 @@ func crashMessage(event crashEvent) string {
 			message += ": " + boundReason(event.reason)
 		}
 	case !event.lastFront.IsZero():
-		message = fmt.Sprintf("%s %s stopped: it was not running (app state %d, read twice), last seen in front %s before; %s", protocol.AppCrashPrefix, event.app, appStateNotRunning, event.at.Sub(event.lastFront).Round(100*time.Millisecond), event.note)
+		// What happened first, how APEX saw it after: the prefix stays, as it
+		// names the error's class.
+		happened := "stopped"
+		if event.closed {
+			happened = "was closed from outside the script"
+		}
+		message = fmt.Sprintf("%s %s %s: %s. It was not running (app state %d, read twice), last seen in front %s before", protocol.AppCrashPrefix, event.app, happened, event.note, appStateNotRunning, event.at.Sub(event.lastFront).Round(100*time.Millisecond))
 	case event.source == crashSourceAppState:
 		message = fmt.Sprintf("%s %s was not running after the step failed (app state %d); %s", protocol.AppCrashPrefix, event.app, appStateNotRunning, event.note)
 	default:
@@ -978,6 +987,9 @@ func crashExcerpt(events []crashEvent, extra map[string]any) map[string]any {
 	set("message", boundReason(event.message))
 	set("reason", boundReason(event.reason))
 	set("note", event.note)
+	if event.closed {
+		out["closed_from_outside"] = true
+	}
 	if !event.at.IsZero() {
 		out["timestamp"] = event.at.UTC().Format(time.RFC3339Nano)
 	}
@@ -1117,6 +1129,11 @@ func (a *Appium) attachCrashCounts(result *protocol.Result) {
 	// A frozen app answers "in front" on iOS, so without the freeze check its
 	// zero is not measured.
 	noHang := watch && w.byState && !a.seesFreezes()
+	if noHang && a.record.Provider != "" {
+		if why := a.freezeUnavailable(); why != a.record.FreezeCheckUnavailable {
+			a.record.FreezeCheckUnavailable, a.recordPending = why, true
+		}
+	}
 	var device *protocol.DeviceMetrics
 	if result.ClientMetrics != nil {
 		device = result.ClientMetrics.Device

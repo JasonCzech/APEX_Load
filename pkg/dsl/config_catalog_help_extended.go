@@ -569,7 +569,7 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	{
 		Path:         "config.appium.session_timeout_ms",
 		WhatItDoes:   "Maximum time in milliseconds allowed to reserve a device and launch an Appium WebDriver session (default 180000 ms).",
-		Implications: "Mobile clouds and iOS WDA cold starts commonly need 60–180 seconds.",
+		Implications: "Mobile clouds commonly need 60–180 seconds. The first start on an iPad also builds a helper app (WebDriverAgent): use 600000 (10 minutes, the longest allowed) for it, and go back to the default for later starts. Opening time counts as the group's run time.",
 	},
 	{
 		Path:         "config.appium.provider.name",

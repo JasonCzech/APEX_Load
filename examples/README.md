@@ -15,6 +15,7 @@ Runnable sample JSON DSL scripts, CSV parameter feeds, raw `.http` request/respo
 | `simple-java-http-sidecar.json` | `java_http` / sidecar-oriented Java HTTP payload example. |
 | `k8s-distributed-smoke.json` | Lightweight HTTP smoke script for validating distributed Kubernetes generator pools. |
 | `cnn-top-banner-browser.json`, `cnn-top-banner-browser-local-test.json` | Playwright `browser` protocol canary script and local controller test payload. |
+| `ipad-with-and-without-load.json` | `appium` script for an iPad observer: a cold app launch and two taps timed to the next screen, for comparing runs with and without load ([how](../docs/APPLICATION_USER_GUIDE.md#compare-an-ipad-with-and-without-load)). Replace its placeholders first. |
 
 ### Multi-Protocol & Browser-Canary Scenarios (`web-api/`)
 

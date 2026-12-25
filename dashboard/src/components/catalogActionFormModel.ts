@@ -5,6 +5,7 @@
 // round-trip.
 import type { ScriptActionDefinition, ScriptDefinition } from '../types/scripts'
 import type { DslCatalogAction, DslCatalogField, DslCatalogVariant } from './dslActionCatalog'
+import { appiumTargetsIOS } from './appiumIPadModel'
 import { isControlAction, isSourceFunctionAction } from './scriptActionHelpers'
 import { stepsBefore, type InsertionPoint } from './referenceScopeModel'
 import { scriptDataUsage, usesTableSteps } from './scriptDataUsageModel'
@@ -189,6 +190,15 @@ export interface LiveTableFormContext {
   columnsByAlias: Record<string, string[]>
   /** Earlier steps' outputs, as references, by kind. */
   outputs: { record_id: string[]; record_version: string[]; lease: string[] }
+  /** An iPad script whose taps are timed to the next screen: the tap form asks for that screen's element. */
+  ipadTaps?: boolean
+}
+
+/** What an appium_tap's form needs to know of its script, or nothing outside an iPad one. */
+export function appiumTapFormContext(script: ScriptDefinition): LiveTableFormContext | undefined {
+  const config = script.config?.appium
+  if (!appiumTargetsIOS(config) || (config?.timing?.settle || '').trim().toLowerCase() === 'none') return undefined
+  return { aliases: [], columnsByAlias: {}, outputs: { record_id: [], record_version: [], lease: [] }, ipadTaps: true }
 }
 
 const ROW_OPERATIONS = new Set(['read', 'next', 'pop', 'lease', 'push', 'update', 'increment', 'rotate'])

@@ -38,6 +38,10 @@ const (
 	MetricSLAStatusNotApplicable = "not_applicable"
 )
 
+// MetricSLANoDeviceObserverMessage is why a device SLA did not apply to a run
+// with no device observer: apexctl leaves those out of its output.
+const MetricSLANoDeviceObserverMessage = "the run has no device observer (Appium) group"
+
 // Limits shared by the API, the evaluator and the dashboard.
 const (
 	MaxMetricSLADefaults           = 64

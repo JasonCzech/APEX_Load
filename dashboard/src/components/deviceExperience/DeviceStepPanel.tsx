@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+
 import type { DeviceStepRow } from '../../types'
 import { reportTime } from '../runReport/metricVocabulary'
 import { outcomeText, stepCrashKind, stepStartedAt, type PlacedStep, type VideoSeek } from './deviceLaneModel'
@@ -19,12 +21,18 @@ interface Props {
   seek?: VideoSeek
   onPlayFromHere?: (seek: VideoSeek) => void
   onClose: () => void
+  /**
+   * Changes each time the reader selects this step: the panel is then scrolled
+   * into view and its heading takes the focus. Absent when the step was shown
+   * for another reason (a log line's time), which must not move the page.
+   */
+  focusRequest?: number
 }
 
 const SETTLE_TEXT: Record<string, string> = {
-  ready: 'Until the ready element appeared',
-  stable: 'Until the screen stopped changing',
-  none: 'Command only (not settled)',
+  ready: 'The next screen’s element showed',
+  stable: 'The screen stopped changing',
+  none: 'The command answered; no screen was waited for',
 }
 
 const CRASH_KIND_TEXT: Record<string, string> = {
@@ -40,15 +48,15 @@ function timings(row: DeviceStepRow): Array<[string, string]> {
   const rows: Array<[string, string]> = [
     ['UI time', row.ready_before_tap ? 'Not timed: its screen was already there' : row.transition === 'not_timed' ? 'Not timed: when its screen came is not known' : ms(row.ui_ms)],
     ['Command time', ms(row.command_ms)],
-    ['Hub round trip', ms(row.hub_rtt_ms)],
-    ['Resolution', ms(row.resolution_ms)],
-    ['Recorded time', ms(row.duration_ms)],
+    ['Network time to the Appium server', ms(row.hub_rtt_ms)],
+    ['UI time may be high by up to', ms(row.resolution_ms)],
+    ['Step time in the results', ms(row.duration_ms)],
   ]
-  if (typeof row.sent_offset_ms === 'number') rows.push(['Before the command', ms(row.sent_offset_ms)])
-  if (row.settle && !row.ready_before_tap && row.transition !== 'not_timed') rows.push(['Timed', SETTLE_TEXT[row.settle] ?? row.settle])
+  if (typeof row.sent_offset_ms === 'number') rows.push(['Time before the command was sent', ms(row.sent_offset_ms)])
+  if (row.settle && !row.ready_before_tap && row.transition !== 'not_timed') rows.push(['Timing ended when', SETTLE_TEXT[row.settle] ?? row.settle])
   if (row.screen_read === 'full') rows.push(['Screen read', 'Whole screen (the server refused the quicker read)'])
   if (row.app_state) rows.push(['After the step', row.app_state.charAt(0).toUpperCase() + row.app_state.slice(1)])
-  if (row.transition && row.transition !== 'not_timed') rows.push(['Transition', row.transition === 'multiple' ? 'Several screen changes' : 'One screen change'])
+  if (row.transition && row.transition !== 'not_timed') rows.push(['Screen changes', row.transition === 'multiple' ? 'Several' : 'One'])
   if (row.network_profile) rows.push(['Network profile', row.network_profile])
   if (row.launch) {
     const mode = row.launch.counted_as || row.launch.mode || 'launch'
@@ -95,23 +103,40 @@ function seekNote(seek: VideoSeek): string {
   return seek.approximate ? `${where} (approximate)` : where
 }
 
-export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock = false, canDownload, expired = false, evidenceUnavailable = false, evidenceLoading = false, seek, onPlayFromHere, onClose }: Props) {
+export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock = false, canDownload, expired = false, evidenceUnavailable = false, evidenceLoading = false, seek, onPlayFromHere, onClose, focusRequest }: Props) {
+  const panel = useRef<HTMLElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (focusRequest === undefined) return
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body && !panel.current?.contains(active)) opener.current = active
+    heading.current?.focus({ preventScroll: true })
+    panel.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [focusRequest])
+  const close = () => {
+    // Back to what opened the panel; a browser that does not focus a clicked
+    // button (Safari) leaves only the step's own bar, still marked selected.
+    const target = opener.current?.isConnected ? opener.current : panel.current?.closest('.device-experience')?.querySelector<HTMLElement>('.device-step.is-selected')
+    onClose()
+    target?.focus()
+  }
   const { row } = step
   const crash = row.crash
   const outcome = outcomeText(step)
   const playable = Boolean(seek && canDownload && !expired && !evidenceUnavailable && !evidenceLoading)
   return (
-    <aside className="device-step-panel run-report-panel" aria-label={`Step ${row.name}`} data-testid="device-step-panel">
+    <aside ref={panel} className="device-step-panel run-report-panel" aria-label={`Step ${row.name}`} data-testid="device-step-panel">
       <div className="device-step-panel-header">
         <div>
-          <h3>{row.name || 'Step'}</h3>
+          <h3 ref={heading} tabIndex={-1}>{row.name || 'Step'}</h3>
           <p className="run-report-muted">
             {laneLabel}
             {row.iteration ? ` · Iteration ${row.iteration}` : ''}
             {` · Started ${reportTime(stepStartedAt(row) ?? step.start, 'hover', { origin, clock })}`}
           </p>
         </div>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close</button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={close}>Close</button>
       </div>
       <p className={`device-step-outcome device-step-outcome-${step.outcome}`}>{outcome.charAt(0).toUpperCase() + outcome.slice(1)}{row.error ? `: ${row.error}` : ''}</p>
       <dl className="device-step-timings">
@@ -136,7 +161,7 @@ export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock
       )}
       {(crash || row.has_crash || row.background_crash) && (
         <section className="device-step-section" aria-label="Crash excerpt">
-          <h4>{CRASH_KIND_TEXT[stepCrashKind(row) ?? 'app_crash'] ?? 'App crash'}{row.background_crash && !row.has_crash ? ' in a background app' : ''}</h4>
+          <h4>{crash?.closed_from_outside ? 'App closed' : CRASH_KIND_TEXT[stepCrashKind(row) ?? 'app_crash'] ?? 'App crash'}{row.background_crash && !row.has_crash ? ' in a background app' : ''}</h4>
           {crash ? (
             <>
               <dl className="device-step-timings">

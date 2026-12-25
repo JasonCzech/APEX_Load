@@ -2961,6 +2961,19 @@ describe('ScriptEditor', () => {
     }
   })
 
+  it('asks an iPad tap for the next screen\'s element in the action editor, not an Android one', async () => {
+    setCachedDslActionCatalog({ protocols: ['appium'], common_fields: [], actions: [{ type: 'appium_tap', protocols: ['appium'], summary: 'Taps.', fields: [{ name: 'params.ready', kind: 'string', label: "Next screen's element" }] }] })
+    try {
+      for (const [platformName, asked] of [['iOS', true], ['Android', false]] as const) {
+        const script = { ...initialScript, protocol: 'appium', config: { base_url: '', appium: { capabilities: { platformName } } }, actions: [{ name: 'Open the cart', type: 'appium_tap', target: 'Cart' }] } as ScriptDefinition
+        await act(async () => root.render(<ScriptEditor key={platformName} initialScript={script} projectId="project-1" />))
+        await flushReact()
+        expect(container.querySelector('.catalog-action-form')).not.toBeNull()
+        expect(container.querySelector('.catalog-action-form')!.textContent!.includes("Name the next screen's element")).toBe(asked)
+      }
+    } finally { setCachedDslActionCatalog(null) }
+  })
+
   it('blocks saving, validation and download for invalid catalog drafts and keeps them across action selection', async () => {
     setCachedDslActionCatalog({ protocols: ['http'], common_fields: [], actions: [LIVE_TABLE_SPEC] })
     try {

@@ -142,6 +142,62 @@ export function withIPadKeepSignedIn(config: AppiumConfig, on: boolean): AppiumC
   return withCapability(config, 'noReset', on ? true : undefined)
 }
 
+// The freeze check is asked for by one of Appium's settings, which is written
+// in a settings map or as settings[name], each also with the appium: prefix;
+// the last of these counts (deviceprovider.TakeAppiumSetting).
+const FREEZE_SETTING = 'accessibilityDeadline'
+const SETTINGS_MAPS = ['appium:settings', 'settings']
+const FREEZE_KEYS = [`appium:settings[${FREEZE_SETTING}]`, `settings[${FREEZE_SETTING}]`]
+/** The shortest and longest limit the generator takes, and the one that also proves a zero (ios_freeze.go). */
+const FREEZE_MIN_SECONDS = 5
+const FREEZE_MAX_SECONDS = 600
+
+function freezePlace(capabilities: Capabilities | undefined): Place | undefined {
+  const written: Place[] = [
+    ...SETTINGS_MAPS.filter(map => FREEZE_SETTING in (asMap(capabilities?.[map]) || {})).map(map => ({ map, key: FREEZE_SETTING })),
+    ...FREEZE_KEYS.filter(key => capabilities && key in capabilities).map(key => ({ key })),
+  ]
+  return written[written.length - 1]
+}
+
+/**
+ * What the script writes for the freeze check: whether it turns it on, the
+ * limit in seconds, and whether something is written that leaves it off.
+ */
+export function ipadFreezeCheck(config: AppiumConfig): { on: boolean; seconds: number; ignored: boolean } {
+  const place = freezePlace(config.capabilities)
+  const written = place ? valueAt(config.capabilities!, place) : undefined
+  const seconds = typeof written === 'number' || typeof written === 'string' ? Number(String(written).trim() || NaN) : NaN
+  const on = seconds >= FREEZE_MIN_SECONDS && seconds <= FREEZE_MAX_SECONDS
+  return { on, seconds, ignored: !!place && !on && written !== 0 }
+}
+
+/**
+ * The config with the freeze check on (the author's own limit stays when it
+ * works, else 5 seconds) or off (the setting removed wherever it is written).
+ * Everything else stays as written.
+ */
+export function withIPadFreezeCheck(config: AppiumConfig, on: boolean): AppiumConfig {
+  const capabilities: Capabilities = { ...config.capabilities }
+  if (on) {
+    if (ipadFreezeCheck(config).on) return config
+    const place = freezePlace(capabilities) || { key: FREEZE_KEYS[0] }
+    if (place.map) capabilities[place.map] = { ...asMap(capabilities[place.map]), [place.key]: FREEZE_MIN_SECONDS }
+    else capabilities[place.key] = FREEZE_MIN_SECONDS
+  } else {
+    for (const map of SETTINGS_MAPS) {
+      const settings = asMap(capabilities[map])
+      if (!settings || !(FREEZE_SETTING in settings)) continue
+      const rest = { ...settings }
+      delete rest[FREEZE_SETTING]
+      if (Object.keys(rest).length > 0) capabilities[map] = rest
+      else delete capabilities[map]
+    }
+    for (const key of FREEZE_KEYS) delete capabilities[key]
+  }
+  return { ...config, capabilities }
+}
+
 /** What the session will do to the installed app and its data, or '' (deviceprovider.IOSAppDataWarning). */
 export function ipadAppDataWarning(config: AppiumConfig): string {
   if (appiumDeviceCloud((config.provider?.name || '').trim().toLowerCase())) return ''

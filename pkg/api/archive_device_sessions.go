@@ -93,6 +93,9 @@ type DeviceSession struct {
 	VideoRecordings  int    `json:"video_recordings,omitempty"`
 	VideoUnavailable string `json:"video_unavailable,omitempty"`
 	VideoCleanUp     string `json:"video_cleanup,omitempty"`
+	// FreezeCheckUnavailable says why the record's iOS session could not tell
+	// whether the app had frozen; empty when it did not say.
+	FreezeCheckUnavailable string `json:"freeze_check_unavailable,omitempty"`
 	// pixelsWithheld is the record's protocol.DevicePixelsWithheld* reason,
 	// for the report's device experience (DeviceExperienceDevice.PixelsNote).
 	pixelsWithheld string
@@ -502,7 +505,8 @@ func (a *archiveDeviceSessionAccumulator) result() []DeviceSession {
 			AppID: record.AppID, AppVersion: record.AppVersion, AppBuild: record.AppBuild, AppSource: record.AppSource,
 			MetricSources:   maps.Clone(record.MetricSources),
 			VideoRecordings: record.VideoRecordings, VideoUnavailable: record.VideoUnavailable, VideoCleanUp: record.VideoCleanUp,
-			pixelsWithheld: record.PixelsWithheld,
+			FreezeCheckUnavailable: record.FreezeCheckUnavailable,
+			pixelsWithheld:         record.PixelsWithheld,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -212,6 +212,27 @@ func sortDeviceSessionKeys(keys []deviceSessionKey) {
 	})
 }
 
+// freezeUnavailable is why the sessions recorded on a label could not tell
+// whether the app had frozen, each reason once and at most two of them.
+func (d *metricSLADeviceSessions) freezeUnavailable(label string) string {
+	if d == nil {
+		return ""
+	}
+	var reasons []string
+	for _, key := range d.recordedOn(label) {
+		if reason := d.sessions.rows[key].record.FreezeCheckUnavailable; reason != "" && len(reasons) < 2 && !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
+		}
+	}
+	return strings.Join(reasons, "; ")
+}
+
+// metricSLADeviceHangText is metricSLADeviceHangNotMeasured with the sessions'
+// own reason, when they gave one.
+func metricSLADeviceHangText(reason string) string {
+	return deviceNotRespondingText(reason) + strings.TrimPrefix(metricSLADeviceHangNotMeasured, protocol.DeviceNotRespondingNotMeasured)
+}
+
 // noCrashCount is why the VUsers' sessions gave no crash count, as their
 // records say, each reason once and at most two of them; otherwise stands in
 // for a record that gives none.
@@ -407,12 +428,13 @@ func (e *metricSLADeviceEvidence) notePresent(label string, at time.Time) {
 }
 
 // needsSessions reports an SLA the archive's step rows inform: a sampled
-// metric (when its device left, and a label two sessions shared) and a
-// scenario's own unfiltered fail SLA (a device session that never opened,
-// or never reported).
+// metric (when its device left, and a label two sessions shared), a
+// not-responding SLA (why a session could not tell) and a scenario's own
+// unfiltered fail SLA (a device session that never opened, or never
+// reported).
 func (e *metricSLADeviceEvidence) needsSessions() bool {
 	for _, sla := range e.slas {
-		if !analysis.IsDeviceCounterMetric(sla.Metric) || metricSLADeviceStrict(sla) && len(sla.Dimensions) == 0 {
+		if !analysis.IsDeviceCounterMetric(sla.Metric) || sla.Metric == analysis.DeviceSLAMetricAppNotResponding || metricSLADeviceStrict(sla) && len(sla.Dimensions) == 0 {
 			return true
 		}
 	}
@@ -636,7 +658,7 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 		return analysis.MetricSLAResult{SLA: sla, Unit: sla.Unit, Status: status, Message: message}
 	}
 	if !e.observers {
-		return empty("the run has no device observer (Appium) group")
+		return empty(analysis.MetricSLANoDeviceObserverMessage)
 	}
 	if e.fault != "" {
 		return notEvaluated(e.fault)
@@ -662,8 +684,9 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 	// device out.
 	skipped := ""
 	// notMeasured counts the devices whose not-responding events the
-	// observer cannot detect.
+	// observer cannot detect, and why are their sessions' own reasons.
 	notMeasured := 0
+	var why []string
 	for _, label := range matching {
 		dimensions := map[string]string{analysis.DeviceMetricSLADimension: label}
 		s := e.series[i][label]
@@ -698,13 +721,13 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 		if until.Before(e.until[i]) {
 			acc = acc.WithUntil(until)
 		}
-		unjudged := ""
+		unjudged, hang := "", false
 		// Such a device still fails on events counted on it (its label's
 		// other sessions may detect them), but never passes.
 		noHangWatch := sla.Metric == analysis.DeviceSLAMetricAppNotResponding && e.sourced[metricSLADeviceNoHangWatch][label]
 		switch {
 		case noHangWatch && s.total == 0:
-			unjudged = metricSLADeviceHangNotMeasured
+			hang = true
 		case s.acc.Samples() == 0:
 			// A device first watched after the window closed.
 			unjudged = metricSLADeviceNoSamples
@@ -719,10 +742,15 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 		default:
 			result = analysis.JudgeMetricSLASamples(sla.MetricSLA, acc)
 			if noHangWatch && result.Status == analysis.MetricSLAStatusPass {
-				unjudged = metricSLADeviceHangNotMeasured
+				hang = true
 			}
 		}
-		if unjudged == metricSLADeviceHangNotMeasured {
+		if hang {
+			reason := e.sessions.freezeUnavailable(label)
+			if reason != "" && !slices.Contains(why, reason) {
+				why = append(why, reason)
+			}
+			unjudged = metricSLADeviceHangText(reason)
 			notMeasured++
 		}
 		if unjudged != "" {
@@ -764,13 +792,18 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 		emptyMessage = fmt.Sprintf("no device in this run could be judged for %s: %s", sla.Metric, skipped)
 	}
 	result := analysis.FoldMetricSLAResult(sla, series, analysis.MetricSLAStatusNotApplicable, emptyMessage)
+	// One reason stands for all the devices only when they gave the same one.
+	reason := ""
+	if len(why) == 1 {
+		reason = why[0]
+	}
 	switch {
 	case notMeasured == 0:
 	case result.Status == analysis.MetricSLAStatusNotEvaluated && result.SeriesNotEvaluated == notMeasured:
-		result.Message = fmt.Sprintf("%s: %s", reportCountNoun(int64(notMeasured), "device", "devices"), metricSLADeviceHangNotMeasured)
+		result.Message = fmt.Sprintf("%s: %s", reportCountNoun(int64(notMeasured), "device", "devices"), metricSLADeviceHangText(reason))
 	case result.Status == analysis.MetricSLAStatusPass:
 		// Only a warning or a default leaves such a device out of the rest.
-		result.Message += fmt.Sprintf("; %s left out: %s", reportCountNoun(int64(notMeasured), "device", "devices"), protocol.DeviceNotRespondingNotMeasured)
+		result.Message += fmt.Sprintf("; %s left out: %s", reportCountNoun(int64(notMeasured), "device", "devices"), deviceNotRespondingText(reason))
 	}
 	return result
 }

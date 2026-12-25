@@ -14,6 +14,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -212,8 +213,10 @@ type DeviceExperienceDevice struct {
 	labelCrashes        map[string]deviceExperienceCrashCount
 	labelCrashesPartial bool
 	// noHangWatch withdraws a NotResponding of zero once the device metrics
-	// are reconciled.
-	noHangWatch bool
+	// are reconciled, and freezeUnavailable is why its session said the check
+	// could not run.
+	noHangWatch       bool
+	freezeUnavailable string
 }
 
 // deviceExperienceCrashCount is a count of crashes and not-responding
@@ -279,7 +282,9 @@ type DeviceExperienceTiming struct {
 	Device     string `json:"device"`
 	SessionKey string `json:"session_key"`
 	Step       string `json:"step"`
-	// Count is the step's runs, Failed the failed ones among them; NoUITime
+	// Count is the step's runs, Failed the failed ones among them and TimedOut
+	// those of them that are classed as timeouts (engine.ClassifyError);
+	// NoUITime
 	// the successful runs with no UI time (a command-only step, one that did
 	// not settle on a screen, a launch whose time was not measured, a
 	// screen that came at an unknown time, one already there before the
@@ -287,6 +292,7 @@ type DeviceExperienceTiming struct {
 	// last kind.
 	Count          int64 `json:"count"`
 	Failed         int64 `json:"failed"`
+	TimedOut       int64 `json:"timed_out,omitempty"`
 	NoUITime       int64 `json:"no_ui_time,omitempty"`
 	ReadyBeforeTap int64 `json:"ready_before_tap,omitempty"`
 	// UI time percentiles over the successful runs that have one (a launch
@@ -296,6 +302,11 @@ type DeviceExperienceTiming struct {
 	UIP95Ms           *float64 `json:"ui_p95_ms,omitempty"`
 	PercentileQuality string   `json:"percentile_quality,omitempty"`
 	UIUnavailable     string   `json:"ui_unavailable,omitempty"`
+	// Command percentiles are the time the command itself took (the tap, the
+	// launch) over the same runs as the UI time, so that a slow step can be
+	// laid to the app or to the command.
+	CommandP50Ms *float64 `json:"command_p50_ms,omitempty"`
+	CommandP90Ms *float64 `json:"command_p90_ms,omitempty"`
 	// IdleWaitIncluded is how many runs behind the percentiles may include
 	// the driver's wait for the app to be still.
 	IdleWaitIncluded int64 `json:"idle_wait_included,omitempty"`
@@ -390,6 +401,10 @@ type deviceExperienceTimingKey struct {
 type deviceExperienceTimingAcc struct {
 	order               int
 	count, failed, noUI int64
+	// timedOut counts the failed runs classed as timeouts.
+	timedOut int64
+	// command holds the command times of the runs in ui.
+	command *archiveQuantileAccumulator
 	// unmeasured counts the successful launches that give no launch time
 	// (deviceExperienceLaunchUnmeasured), and unmeasuredWhy says why the
 	// latest did not.
@@ -459,6 +474,8 @@ type deviceExperienceSessionAcc struct {
 	reached      bool
 	pending      map[string]int64
 	pendingOrder []string
+	// pendingTimedOut are those of the pending failures that are timeouts.
+	pendingTimedOut map[string]int64
 }
 
 // deviceExperienceRecording is one device session of a VUser (its
@@ -612,7 +629,7 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 		// the failure waits, and opens a timing row only once it does. A
 		// launch that failed before its start command has no step timing,
 		// but its evidence shows an open session.
-		session.hold(tx.ActionName)
+		session.hold(tx.ActionName, deviceStepTimedOut(tx))
 		return
 	}
 	if !session.reached {
@@ -621,9 +638,10 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 			if timing := a.timing(deviceExperienceTimingKey{session: key, step: step}, true, session.pending[step]); timing != nil {
 				timing.count += session.pending[step]
 				timing.failed += session.pending[step]
+				timing.timedOut += session.pendingTimedOut[step]
 			}
 		}
-		session.pending, session.pendingOrder = nil, nil
+		session.pending, session.pendingOrder, session.pendingTimedOut = nil, nil, nil
 	}
 
 	// A launch step's time is its launch time, decided from the launch
@@ -659,6 +677,9 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 	timing.launch = timing.launch || row.Launch != nil
 	if !tx.Success {
 		timing.failed++
+		if deviceStepTimedOut(tx) {
+			timing.timedOut++
+		}
 		return
 	}
 	timed := value != nil && *value >= 0
@@ -690,6 +711,12 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 		return
 	}
 	timing.ui.Add(*value)
+	if row.CommandMs != nil && *row.CommandMs >= 0 {
+		if timing.command == nil {
+			timing.command = &archiveQuantileAccumulator{exactLimit: deviceExperienceTimingExactLimit}
+		}
+		timing.command.Add(*row.CommandMs)
+	}
 	if row.IdleWaitIncluded {
 		timing.idleWait++
 	}
@@ -738,7 +765,7 @@ func (s *deviceExperienceSessionAcc) countCrashes(label string, added deviceExpe
 
 // hold keeps a failure of a session that has not reached a device, by
 // step (at most deviceExperienceMaxPendingSteps steps).
-func (s *deviceExperienceSessionAcc) hold(step string) {
+func (s *deviceExperienceSessionAcc) hold(step string, timedOut bool) {
 	if s.pending == nil {
 		s.pending = map[string]int64{}
 	}
@@ -749,6 +776,19 @@ func (s *deviceExperienceSessionAcc) hold(step string) {
 		s.pendingOrder = append(s.pendingOrder, step)
 	}
 	s.pending[step]++
+	if timedOut {
+		if s.pendingTimedOut == nil {
+			s.pendingTimedOut = map[string]int64{}
+		}
+		s.pendingTimedOut[step]++
+	}
+}
+
+// deviceStepTimedOut reports a failed step classed as a timeout, as the run's
+// error breakdown classes it: a lost session or a crashed app is not one,
+// whatever its text says.
+func deviceStepTimedOut(tx *TransactionEvent) bool {
+	return !tx.Success && engine.ClassifyError(tx.StatusCode, tx.ErrorMessage, false) == engine.ErrorClassTimeout
 }
 
 // deviceExperienceRowCrashEvents counts the crash and not-responding events
@@ -1003,6 +1043,9 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 		case uses[name] > 1:
 			name = fmt.Sprintf("%s (%s, VUser %d)", name, e.key.group, e.key.vuser)
 		}
+		if e.session != nil {
+			name = deviceTitle(name, e.session.Model)
+		}
 		names[e.key] = name
 	}
 
@@ -1032,6 +1075,7 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 		device.OS = strings.TrimSpace(strings.Join([]string{s.Platform, s.PlatformVersion}, " "))
 		device.DeviceTag, device.DeviceKind, device.WindowSize, device.Orientation = s.DeviceTag, s.DeviceKind, s.WindowSize, s.Orientation
 		device.ThermalStart, device.ThermalEnd = s.ThermalStart, s.ThermalEnd
+		device.freezeUnavailable = s.FreezeCheckUnavailable
 		device.AppID, device.AppVersion, device.AppBuild, device.AppSource = s.AppID, s.AppVersion, s.AppBuild, s.AppSource
 		if s.AppVersion != "" || s.AppBuild != "" {
 			device.AppBuildUnavailable = ""
@@ -1080,7 +1124,7 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 	out.UnattributedCrashes = reconcileDeviceExperienceCrashes(out.Devices, in.metrics, a.usedByUnlisted)
 	for i := range out.Devices {
 		if device := &out.Devices[i]; device.NotResponding != nil && *device.NotResponding == 0 && (device.noHangWatch || deviceExperienceHangUnmeasured(*device, in.metrics)) {
-			device.NotResponding, device.NotRespondingUnavailable = nil, protocol.DeviceNotRespondingNotMeasured
+			device.NotResponding, device.NotRespondingUnavailable = nil, deviceNotRespondingText(device.freezeUnavailable)
 		}
 	}
 	out.Timings, out.TimingsOmittedRuns = a.timingRows(names, in.unopened), a.timingsOmitted
@@ -1141,6 +1185,15 @@ func deviceExperienceHangUnmeasured(device DeviceExperienceDevice, metrics *prot
 		summary := metrics.Devices[label]
 		return summary != nil && summary.NoHangWatch
 	})
+}
+
+// deviceNotRespondingText is why not-responding events were not measured, with
+// the session's own reason when it gave one.
+func deviceNotRespondingText(reason string) string {
+	if reason == "" {
+		return protocol.DeviceNotRespondingNotMeasured
+	}
+	return protocol.DeviceNotRespondingNotMeasured + " (" + reason + ")"
 }
 
 // deviceExperienceLabels are the device labels of a row, each once.
@@ -1353,7 +1406,7 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 	rows := make([]DeviceExperienceTiming, 0, len(keys))
 	for _, key := range keys {
 		acc := a.timings[key]
-		row := DeviceExperienceTiming{Device: names[key.session], SessionKey: DeviceSessionKey(key.session.group, key.session.vuser), Step: key.step, Count: acc.count, Failed: acc.failed, NoUITime: acc.noUI, ReadyBeforeTap: acc.readyBefore, IdleWaitIncluded: acc.idleWait, LaunchCold: acc.cold, LaunchWarm: acc.warm, LaunchColdTimed: acc.coldTimed, LaunchWarmTimed: acc.warmTimed, Launch: acc.launch}
+		row := DeviceExperienceTiming{Device: names[key.session], SessionKey: DeviceSessionKey(key.session.group, key.session.vuser), Step: key.step, Count: acc.count, Failed: acc.failed, TimedOut: acc.timedOut, NoUITime: acc.noUI, ReadyBeforeTap: acc.readyBefore, IdleWaitIncluded: acc.idleWait, LaunchCold: acc.cold, LaunchWarm: acc.warm, LaunchColdTimed: acc.coldTimed, LaunchWarmTimed: acc.warmTimed, Launch: acc.launch}
 		if acc.ui.Count() > 0 {
 			p50, p90, p95 := acc.ui.Quantile(0.50), acc.ui.Quantile(0.90), acc.ui.Quantile(0.95)
 			row.UIP50Ms, row.UIP90Ms, row.UIP95Ms = &p50, &p90, &p95
@@ -1371,6 +1424,10 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 			default:
 				row.UIUnavailable = deviceExperienceCommandOnly
 			}
+		}
+		if acc.command != nil {
+			p50, p90 := acc.command.Quantile(0.50), acc.command.Quantile(0.90)
+			row.CommandP50Ms, row.CommandP90Ms = &p50, &p90
 		}
 		judged := acc.met + acc.missed
 		judge := a.judges[key.session.group]
@@ -1413,7 +1470,7 @@ func (a *archiveDeviceExperienceAccumulator) timingNotes() []string {
 		notes = append(notes, fmt.Sprintf("%s not timed: the screen was already there before the command. Such a run has no UI time and is judged against no target. If a step often shows this, name an element in params.ready that only the next screen has.", reportCountNoun(readyBefore, "step run was", "step runs were")))
 	}
 	if inDoubt > 0 {
-		notes = append(notes, fmt.Sprintf("%s not timed: the freeze check may have hidden the screen for a moment (a check failed, or a look at the screen was slow), so when it came is not known. Such a run has no UI time and is judged against no target.", reportCountNoun(inDoubt, "step run was", "step runs were")))
+		notes = append(notes, fmt.Sprintf("%s not timed: when the next screen came is not known (the screen before the command could not be read, or the freeze check may have hidden it for a moment). Such a run has no UI time and is judged against no target.", reportCountNoun(inDoubt, "step run was", "step runs were")))
 	}
 	notes = append(notes, a.idleWaitWarnings()...)
 	if a.idleCommands > 0 {
@@ -1747,6 +1804,10 @@ func deviceExperienceVideoNotes(sessions []protocol.DeviceEvidenceSession) []str
 		if text := record.VideoCleanUp; text != "" && !slices.Contains(cleanUps, text) {
 			cleanUps = append(cleanUps, text)
 		}
+		// The record's own reason says it already, when it has one.
+		if left := session.Omitted[protocol.ArtifactDeviceVideo][protocol.DeviceEvidenceOmittedSessionBytes]; left > 0 && record.VideoUnavailable == "" {
+			reasons = append(reasons, "video ended early: "+deviceEvidenceReasonText(protocol.DeviceEvidenceOmittedSessionBytes)+" ("+reportCountNoun(left, "clip", "clips")+" left out)")
+		}
 		if record.VideoUnavailable == "" {
 			continue
 		}
@@ -1826,9 +1887,43 @@ func deviceExperienceEvidenceNote(manifest *RunArchiveManifest, readErr error) s
 	return ""
 }
 
+// deviceEvidenceReasonWords are the reasons a device file is left out, in
+// plain words. The dashboard's deviceOmissionText.ts says the same.
+var deviceEvidenceReasonWords = map[string]string{
+	protocol.DeviceEvidenceOmittedArtifactLimit:       "the run reached its limit on device files",
+	protocol.DeviceEvidenceOmittedTooLarge:            "too large",
+	protocol.DeviceEvidenceOmittedRunBytes:            "the run reached its size limit for device files",
+	protocol.DeviceEvidenceOmittedArchiveQuota:        "the run archive had no room left",
+	protocol.DeviceEvidenceOmittedTransfer:            "could not be fetched from the load generator",
+	protocol.DeviceEvidenceOmittedInvalid:             "failed its checks",
+	protocol.DeviceEvidenceOmittedDuplicate:           "already in the archive",
+	protocol.DeviceEvidenceOmittedSource:              "the load generator could not be reached",
+	protocol.DeviceEvidenceOmittedSafeExport:          "safe exports leave it out",
+	protocol.DeviceEvidenceOmittedReceipt:             "the run archive refused it",
+	protocol.DeviceEvidenceOmittedSessionBytes:        "the session reached its video limit",
+	protocol.DeviceEvidenceOmittedScreenshotLimit:     "the session reached its screenshot limit",
+	protocol.DeviceEvidenceOmittedSecretWithheld:      "a secret reached the device",
+	protocol.DeviceEvidenceOmittedRecordingFailed:     "the recording failed",
+	protocol.DeviceEvidenceOmittedSessionLost:         "the device session was lost",
+	protocol.DeviceEvidenceOmittedCleanUp:             "the recording was lost and may still be on the iPad",
+	protocol.DeviceEvidenceOmittedNotReady:            "the device cloud did not have it ready in time",
+	protocol.DeviceEvidenceOmittedNoArchive:           "the run had no archive",
+	protocol.DeviceEvidenceOmittedRunStopped:          "the run stopped first",
+	protocol.DeviceEvidenceOmittedIndexLimit:          "the list of video steps was full, so later steps are not placed",
+	protocol.DeviceEvidenceOmittedHandoff:             "could not be handed to the run archive",
+	protocol.DeviceEvidenceOmittedSessionsUnavailable: "the load generator's session list could not be fetched",
+	protocol.DeviceEvidenceOmittedRetention:           "past its retention",
+	protocol.DeviceEvidenceOmittedSessionLimit:        "the run had too many device sessions to list",
+	protocol.DeviceEvidenceOmittedLogUnreadable:       "the device log was not kept",
+}
+
 // deviceEvidenceReasonText is an omission reason in words.
 func deviceEvidenceReasonText(reason string) string {
-	return strings.ReplaceAll(strings.TrimSpace(reason), "_", " ")
+	reason = strings.TrimSpace(reason)
+	if words := deviceEvidenceReasonWords[reason]; words != "" {
+		return words
+	}
+	return strings.ReplaceAll(reason, "_", " ")
 }
 
 // deviceEvidenceKindText names an artifact kind, plural.

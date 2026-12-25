@@ -99,6 +99,10 @@ type SessionRecord struct {
 	CrashLogSource      string `json:"crash_log_source,omitempty"`
 	CrashLogUnavailable string `json:"crash_log_unavailable,omitempty"`
 	CrashLogRecovered   string `json:"crash_log_recovered,omitempty"`
+	// FreezeCheckUnavailable says, for an iOS script that asked for the
+	// freeze check, why zero not-responding events is not measured: the first
+	// cause the session's virtual user met, as one fixed sentence.
+	FreezeCheckUnavailable string `json:"freeze_check_unavailable,omitempty"`
 	// PixelsWithheld says why the session's screenshots and video stopped
 	// being kept (protocol.DevicePixelsWithheld*): a secret-store value
 	// reached the device. KeepPixelsAfterSecret records the script's opt-in
@@ -394,37 +398,38 @@ func truncateRunes(text string, limit int) string {
 func (r SessionRecord) Evidence() map[string]any {
 	out := map[string]any{"provider": r.Provider}
 	for key, value := range map[string]string{
-		"app_package":           r.AppPackage,
-		"app_package_from":      r.AppPackageFrom,
-		"app_id":                r.AppID,
-		"app_version":           r.AppVersion,
-		"app_build":             r.AppBuild,
-		"app_source":            r.AppSource,
-		"provider_ref":          r.ProviderRef,
-		"dashboard_url":         r.DashboardURL,
-		"device_label":          r.DeviceLabel,
-		"platform":              r.Platform,
-		"platform_version":      r.PlatformVersion,
-		"model":                 r.Model,
-		"manufacturer":          r.Manufacturer,
-		"screen":                r.Screen,
-		"crash_watch_app":       r.CrashWatchApp,
-		"crash_watch_from":      r.CrashWatchFrom,
-		"crash_watch_reason":    r.CrashWatchReason,
-		"crash_watch_apps":      r.CrashWatchApps,
-		"crash_log_recovered":   r.CrashLogRecovered,
-		"crash_log_source":      r.CrashLogSource,
-		"crash_log_unavailable": r.CrashLogUnavailable,
-		"pixels_withheld":       r.PixelsWithheld,
-		"pixels_kept_despite":   r.PixelsKeptAfterSecret,
-		"video_unavailable":     r.VideoUnavailable,
-		"video_cleanup":         r.VideoCleanUp,
-		"device_tag":            r.DeviceTag,
-		"device_kind":           string(r.DeviceKind),
-		"window_size":           r.WindowSize,
-		"orientation":           r.Orientation,
-		"thermal_start":         r.ThermalStart,
-		"thermal_end":           r.ThermalEnd,
+		"freeze_check_unavailable": r.FreezeCheckUnavailable,
+		"app_package":              r.AppPackage,
+		"app_package_from":         r.AppPackageFrom,
+		"app_id":                   r.AppID,
+		"app_version":              r.AppVersion,
+		"app_build":                r.AppBuild,
+		"app_source":               r.AppSource,
+		"provider_ref":             r.ProviderRef,
+		"dashboard_url":            r.DashboardURL,
+		"device_label":             r.DeviceLabel,
+		"platform":                 r.Platform,
+		"platform_version":         r.PlatformVersion,
+		"model":                    r.Model,
+		"manufacturer":             r.Manufacturer,
+		"screen":                   r.Screen,
+		"crash_watch_app":          r.CrashWatchApp,
+		"crash_watch_from":         r.CrashWatchFrom,
+		"crash_watch_reason":       r.CrashWatchReason,
+		"crash_watch_apps":         r.CrashWatchApps,
+		"crash_log_recovered":      r.CrashLogRecovered,
+		"crash_log_source":         r.CrashLogSource,
+		"crash_log_unavailable":    r.CrashLogUnavailable,
+		"pixels_withheld":          r.PixelsWithheld,
+		"pixels_kept_despite":      r.PixelsKeptAfterSecret,
+		"video_unavailable":        r.VideoUnavailable,
+		"video_cleanup":            r.VideoCleanUp,
+		"device_tag":               r.DeviceTag,
+		"device_kind":              string(r.DeviceKind),
+		"window_size":              r.WindowSize,
+		"orientation":              r.Orientation,
+		"thermal_start":            r.ThermalStart,
+		"thermal_end":              r.ThermalEnd,
 	} {
 		if value != "" {
 			out[key] = value
@@ -501,6 +506,9 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 	record.KeepPixelsAfterSecret, _ = fields["pixels_opt_in"].(bool)
 	if text, _ := fields["crash_log_unavailable"].(string); text != "" {
 		record.CrashLogUnavailable = cleanFieldTo(text, maxReasonRunes)
+	}
+	if text, _ := fields["freeze_check_unavailable"].(string); text != "" {
+		record.FreezeCheckUnavailable = cleanFieldTo(text, maxReasonRunes)
 	}
 	if text, _ := fields["video_unavailable"].(string); text != "" {
 		record.VideoUnavailable = cleanFieldTo(text, maxReasonRunes)

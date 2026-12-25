@@ -297,6 +297,11 @@ func TestDeviceScreenshotSurvivesDistributedRun(t *testing.T) {
 	if manifest.DeviceEvidenceFile != protocol.DeviceEvidenceSessionsFile || manifest.DeviceEvidenceSessionCount != 1 {
 		t.Fatalf("sidecar %q, %d sessions", manifest.DeviceEvidenceFile, manifest.DeviceEvidenceSessionCount)
 	}
+	for _, entry := range manifest.DeviceArtifacts {
+		if info, err := os.Stat(filepath.Join(working, entry.Name)); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("merged device file mode: %v %v", info, err)
+		}
+	}
 	sessions, err := readDeviceEvidenceSidecar(working, manifest.DeviceEvidenceFile)
 	if err != nil {
 		t.Fatal(err)
@@ -338,6 +343,10 @@ func TestLocalRunArchiveKeepsDeviceEvidence(t *testing.T) {
 	manifest := writer.manifest
 	if len(manifest.DeviceArtifacts) != 1 || manifest.DeviceArtifacts[0].Name != deviceVideoName || manifest.DeviceEvidenceOmitted[protocol.DeviceEvidenceOmittedSecretWithheld] != 1 || manifest.DeviceEvidenceOmitted[protocol.DeviceEvidenceOmittedDuplicate] != 1 {
 		t.Fatalf("manifest device evidence %+v %v", manifest.DeviceArtifacts, manifest.DeviceEvidenceOmitted)
+	}
+	// A device file is its owner's only.
+	if info, err := os.Stat(filepath.Join(writer.rootDir, deviceVideoName)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("device file mode: %v %v", info, err)
 	}
 	described := false
 	for _, descriptor := range manifest.Artifacts {

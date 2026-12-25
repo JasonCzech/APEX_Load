@@ -21,6 +21,9 @@ type deviceText struct {
 	// udidShapes also hides what looks like a real iPad's udid: a server that
 	// chose the device itself may name one before any session said it.
 	udidShapes bool
+	// pids also hides process ids, which XCTest's texts hold ("Lost
+	// connection to the application (pid 123)"): set for an iOS script.
+	pids bool
 	// platform is the script's platformName, which names no device.
 	platform string
 }
@@ -105,7 +108,7 @@ func (h deviceText) with(text string, where hiddenWhere) deviceText {
 	for index, hidden := range texts {
 		quoted[index] = regexp.QuoteMeta(hidden.text)
 	}
-	return deviceText{udidShapes: h.udidShapes, platform: h.platform, texts: texts, pattern: regexp.MustCompile("(?i)" + strings.Join(quoted, "|"))}
+	return deviceText{udidShapes: h.udidShapes, pids: h.pids, platform: h.platform, texts: texts, pattern: regexp.MustCompile("(?i)" + strings.Join(quoted, "|"))}
 }
 
 // mask puts each hidden text's tag in its place, however it is cased.
@@ -113,6 +116,9 @@ func (h deviceText) mask(text string) string {
 	text = h.maskTexts(text)
 	if h.udidShapes {
 		text = deviceprovider.RealDeviceUDID.ReplaceAllStringFunc(text, deviceprovider.MaskDeviceText)
+	}
+	if h.pids {
+		text = processID.ReplaceAllString(text, "${1}[hidden]")
 	}
 	return text
 }
@@ -142,6 +148,9 @@ func (h deviceText) maskTexts(text string) string {
 	out.WriteString(text[written:])
 	return out.String()
 }
+
+// processID finds a process id beside the word that says it is one.
+var processID = regexp.MustCompile(`(?i)(\b(?:pid|process ?identifier|process id)\b\W{0,3})\d+`)
 
 // hiddenAt is the hidden text that stands for a device at start, and where
 // it ends: at start when none does.

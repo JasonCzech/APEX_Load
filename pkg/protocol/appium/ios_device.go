@@ -139,15 +139,24 @@ func (a *Appium) refuseSimulator(ctx context.Context, session string, capabiliti
 	return refused
 }
 
-// explainNoSession adds the usual causes to the error of an iOS session that
-// did not open in time: the server itself is silent then. One that cannot be
-// reached has another cause.
+// explainNoSession puts what happened and what to do before the driver's
+// words, in the error of an iOS session that did not open: one that the
+// server did not answer in time, or one whose WebDriverAgent did not launch.
+// A server that cannot be reached has another cause. The words must not change
+// the error's class (engine.ClassifyError), which reads the whole message.
 func (a *Appium) explainNoSession(ctx context.Context, requested time.Time, err error) error {
-	var notAwaited sessionNotAwaitedError
-	if !a.ownIOS || !errors.As(err, &notAwaited) || ctx.Err() != nil {
+	if !a.ownIOS || ctx.Err() != nil {
 		return err
 	}
-	return fmt.Errorf("%w: no session after %s. The usual causes: the iPad is locked or does not trust the Mac, the first build of WebDriverAgent is still running, or xcodebuild -showBuildSettings hangs on the Mac (the Appium log shows which)", err, time.Since(requested).Round(time.Second))
+	var notAwaited sessionNotAwaitedError
+	var answer *webdriverError
+	switch {
+	case errors.As(err, &notAwaited):
+		return fmt.Errorf("no session after %s. Check the iPad is not locked and trusts the Mac. A first WebDriverAgent build takes minutes: raise Session start timeout (session_timeout_ms) to 600000. Else see the Appium log (a hanging xcodebuild -showBuildSettings shows there). Appium: %w", time.Since(requested).Round(time.Second), err)
+	case errors.As(err, &answer) && (strings.Contains(answer.message, "Unable to launch WebDriverAgent") || strings.Contains(answer.message, "Unable to start WebDriverAgent")):
+		return fmt.Errorf("WebDriverAgent (the helper app) did not start. Unlock the iPad, check it trusts the Mac and Developer Mode is on. Else see the Appium log for the xcodebuild or signing error. Appium: %w", err)
+	}
+	return err
 }
 
 // readEndThermal asks the device once more as the virtual user ends, for its

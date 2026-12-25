@@ -5660,7 +5660,7 @@ export default function SettingsPage({
               <div className="setting-row">
                 <div className="setting-info">
                   <label className="setting-label" htmlFor={fieldDomId('archive_retention.device_evidence_retention_days')}>Device evidence retention days</label>
-                  <span id={fieldDescId('archive_retention.device_evidence_retention_days')} className="setting-desc">Device screen recordings and screenshots can show personal data, so they are served for this many days after a run (7 by default).</span>
+                  <span id={fieldDescId('archive_retention.device_evidence_retention_days')} className="setting-desc">Device screen recordings, screenshots and device logs can show personal data, so they can be downloaded for this many days after a run (7 by default). The files are not deleted then: they stay in the run archive until that archive is pruned, and archive pruning is off unless you enable it and apply it.</span>
                 </div>
                 <input id={fieldDomId('archive_retention.device_evidence_retention_days')} {...fieldAccessibility('archive_retention.device_evidence_retention_days', fieldDescId('archive_retention.device_evidence_retention_days'))} aria-label="Device evidence retention days"
                   className="settings-input settings-input-number"

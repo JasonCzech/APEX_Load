@@ -28,12 +28,33 @@ export function deviceWindowText(device: Pick<DeviceConditions, 'window_size' | 
 
 const isIPad = (model: string | undefined) => /^ipad/i.test(model ?? '')
 
+/**
+ * A device's name as a title: "iPad" is put before the name of an iPad whose
+ * label does not say it. The label itself, which SLA filters and comparisons
+ * key on, is not changed.
+ */
+export function deviceTitle(name: string, model: string | undefined): string {
+  return isIPad(model) && !/ipad/i.test(name) ? `iPad · ${name}` : name
+}
+
 /** What an iOS session's system is called: iPadOS only on a model that is an iPad. */
 export function deviceSystemName(model: string | undefined): string {
   return isIPad(model) ? 'iPadOS' : 'iOS'
 }
 
 const hot = (state: string | undefined) => state === 'serious' || state === 'critical'
+
+/**
+ * Which temperature readings of an iOS device are missing, so that a device
+ * never read does not look like a cool one; '' for a simulator, for a session
+ * that did not record what it ran on, and when both readings are there.
+ */
+export function deviceTemperatureUnknownText(device: DeviceConditions): string {
+  if (device.device_kind !== 'real' && device.device_kind !== 'not_confirmed') return ''
+  if (!device.thermal_start && !device.thermal_end) return 'temperature not known at the start or the end'
+  if (!device.thermal_start) return 'temperature not known at the start'
+  return device.thermal_end ? '' : 'temperature not known at the end'
+}
 
 /** Says that a device was hot, with both readings; '' when it was not, or for a simulator, whose thermal state is not a device's. */
 export function deviceHeatText(device: DeviceConditions): string {

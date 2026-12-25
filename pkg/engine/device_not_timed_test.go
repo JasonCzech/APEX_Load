@@ -173,3 +173,70 @@ func TestNotTimedRowsStayOutOfTheJudgedPercentiles(t *testing.T) {
 		t.Fatalf("an untimed success is in the total only and a failure is excluded: %+v", sla)
 	}
 }
+
+// untimedOnceProtocol is readyBeforeProtocol whose screen was there before
+// the command only the first time; params.fail fails the step.
+type untimedOnceProtocol struct {
+	readyBeforeProtocol
+	runs *int
+}
+
+func (p untimedOnceProtocol) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
+	if once, _ := action.Params["once"].(bool); once {
+		if *p.runs++; *p.runs > 1 {
+			return p.deviceTimingProtocol.Execute(ctx, action)
+		}
+	}
+	result, err := p.readyBeforeProtocol.Execute(ctx, action)
+	if fail, _ := action.Params["fail"].(bool); fail && result != nil {
+		result.Success, result.ErrorMessage = false, "element not found"
+	}
+	return result, err
+}
+
+// Without per-step transactions the iteration's row is the only response
+// time, and it leaves the untimed screen out too: it says so, passed or
+// failed, and no target judges it. The next iteration starts anew.
+func TestIterationRowWithAnUntimedStepIsNotTimed(t *testing.T) {
+	builtin := dsl.NewTransactionSLAJudgeForScript(&dsl.Script{Name: "observer", Protocol: "appium"}, 0)
+	run := func(iterations int, actions ...dsl.Action) []*protocol.Result {
+		vu := newControlFlowVUser(untimedOnceProtocol{runs: new(int)}, nil, actions)
+		vu.Script.Protocol = "appium"
+		vu.Script.Config.RunLogic.AutoTransactions = "per_iteration"
+		vu.Script.Config.RunLogic.Iterations = iterations
+		sink := &sequenceCaptureSink{}
+		vu.ResultSink = sink
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		vu.HardStopCtx, vu.ActionBoundaryCtx = context.Background(), ctx
+		vu.Run(ctx)
+		if len(sink.transactions) != iterations {
+			t.Fatalf("%d transactions, want one for each of %d iterations", len(sink.transactions), iterations)
+		}
+		return sink.transactions
+	}
+	check := func(name string, row *protocol.Result, want string) {
+		t.Helper()
+		if got := row.PropertyDimensions[protocol.DeviceTransitionDimension]; got != want {
+			t.Fatalf("%s: the iteration is tagged %q, want %q", name, got, want)
+		}
+		if want != "" && builtin.JudgeResult(row).Judgement != dsl.TransactionSLAIgnored {
+			t.Fatalf("%s: the built-in target judged the iteration", name)
+		}
+	}
+	failing := deviceStep("Pay", false)
+	failing.Params["fail"] = true
+	check("passed", run(1, readyBeforeStep("Open list"), deviceStep("Open cart", true))[0], protocol.DeviceTransitionNotTimed)
+	failed := run(1, readyBeforeStep("Open list"), failing)[0]
+	if failed.Success {
+		t.Fatal("the failing iteration passed")
+	}
+	check("failed", failed, protocol.DeviceTransitionNotTimed)
+	check("timed", run(1, deviceStep("Open list", true), deviceStep("Open cart", true))[0], "")
+
+	once := readyBeforeStep("Open list")
+	once.Params["once"] = true
+	rows := run(2, once)
+	check("first of two", rows[0], protocol.DeviceTransitionNotTimed)
+	check("second of two", rows[1], "")
+}

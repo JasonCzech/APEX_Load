@@ -1,5 +1,6 @@
 import { appBuildText } from '../../deviceAppText'
 import { deviceModelText, deviceWindowText } from '../../deviceConditions'
+import { deviceOmissionReasonText } from '../../deviceOmissionText'
 import type { FigureLegendItem } from './captureFigure'
 import type { DeviceExperienceDevice, DeviceExperienceEvidence, DeviceExperienceResource, DeviceExperienceTiming, DeviceExperienceValue, RunArchiveDeviceExperience, RunArchiveReport } from '../../../types'
 import { deviceExperienceReportAvailable } from './availability'
@@ -94,7 +95,7 @@ export function evidenceText(evidence: DeviceExperienceEvidence): string {
   const omitted = evidence.omitted ?? []
   if (evidence.unavailable && evidence.videos + evidence.screenshots + evidence.logs === 0 && omitted.length === 0) return notAvailable(evidence.unavailable)
   let text = [kindText('device_video', evidence.videos), kindText('device_screenshot', evidence.screenshots), kindText('device_log', evidence.logs)].join(', ')
-  if (omitted.length) text += `; left out: ${omitted.map(item => `${kindText(item.kind, item.count)} (${item.reason.trim().replace(/_/g, ' ')})`).join(', ')}`
+  if (omitted.length) text += `; left out: ${omitted.map(item => `${kindText(item.kind, item.count)} (${deviceOmissionReasonText(item.reason)})`).join(', ')}`
   return text
 }
 
@@ -165,7 +166,7 @@ function valueText(value: DeviceExperienceValue | undefined, decimals: number): 
 
 const columns = (labels: readonly string[], numeric: readonly boolean[]): SnapshotColumn[] => labels.map((label, index) => ({ label, ...(numeric[index] ? { numeric: true } : {}) }))
 
-/** The section's four tables as text, in the viewer's zone. */
+/** The section's tables as text, in the viewer's zone. */
 export function deviceExperienceTables(experience: RunArchiveDeviceExperience, timeZone: string) {
   const devices = experience.devices ?? []
   // An iOS session records its window: a column of its own when the run has any.
@@ -209,6 +210,14 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
       launchText(timing),
     ]
   })
+  // The command times and timeouts have a table of their own, row for row beside the UI times.
+  const hasCommands = (experience.timings ?? []).some(timing => typeof timing.command_p50_ms === 'number' || (timing.timed_out ?? 0) > 0)
+  const commandRows = hasCommands ? (experience.timings ?? []).map(timing => {
+    const percentile = (value: number | undefined) => typeof value === 'number' ? `${timing.percentile_quality ? '≈' : ''}${msValue(value)}` : notAvailable(timing.ui_unavailable)
+    // The command's time covers the same runs as the UI time, so it is missing for the same reason.
+    const command = (value: number | undefined) => typeof value === 'number' ? percentile(value) : notAvailable(typeof timing.ui_p50_ms === 'number' ? 'no command time was recorded' : timing.ui_unavailable)
+    return [timing.device, timing.step, count(timing.timed_out ?? 0), percentile(timing.ui_p50_ms), percentile(timing.ui_p90_ms), command(timing.command_p50_ms), command(timing.command_p90_ms)]
+  }) : []
   const fileRows = devices.filter(device => device.evidence.files?.length).map(device => [
     device.name,
     `${device.evidence.files!.map(file => file.name).join('; ')}${device.evidence.files_omitted ? ` and ${device.evidence.files_omitted} more` : ''}`,
@@ -228,6 +237,7 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
     devices: { caption: 'Devices', columns: columns(['Device', 'Status', 'Provider', 'Model', 'OS', ...(hasWindow ? ['Window (points)'] : []), 'App', 'Network', `Active (${zoneName(timeZone)})`], []), rows: deviceRows },
     outcomes: { caption: 'Device outcomes', columns: columns(['Device', 'Steps', 'Failed', 'Crashes', 'Not responding', 'Evidence'], [false, true, true, true, true, false]), rows: outcomeRows },
     timings: { caption: 'Step timings', columns: columns(['Device', 'Step', 'Runs', 'Failed', 'No UI time', ...(alreadyThere ? ['Already there'] : []), 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Within target', 'Target (ms)', 'Launch'], [false, false, true, true, true, ...(alreadyThere ? [true] : []), true, true, true, true, true, false]), rows: timingRows },
+    commands: { caption: 'Step command times and timeouts', columns: columns(['Device', 'Step', 'Timed out', 'UI P50 (ms)', 'UI P90 (ms)', 'Command P50 (ms)', 'Command P90 (ms)'], [false, false, true, true, true, true, true]), rows: commandRows },
     resources: { caption: 'Device resources', columns: columns(['Device', 'Samples', 'CPU avg (%)', 'CPU max (%)', 'Memory max (MB)', 'Memory growth (MB)', 'Battery drop (points)', 'Janky frames (%)', 'Sources'], [false, true, true, true, true, true, true, true, false]), rows: resourceRows },
     // The kept videos and logs by name (the CSV's evidence_files); the card links none.
     files: { caption: 'Evidence files', columns: columns(['Device', 'Files'], []), rows: fileRows },
@@ -295,13 +305,17 @@ export async function snapshotDeviceExperience(ctx: BlockContext, host: HTMLElem
   if (timingRows.length > REPORT_LIMITS.tableRows) {
     const kept = slowestTimingRows(experience.timings ?? [], REPORT_LIMITS.tableRows)
     built.timings.rows = kept.map(index => timingRows[index])
+    if (built.commands.rows.length) {
+      const commandRows = built.commands.rows
+      built.commands.rows = kept.map(index => commandRows[index])
+    }
     notes.push(`Step timings: the ${count(kept.length)} slowest by UI P95 are shown; the other ${count(timingRows.length - kept.length)} of the CSV export's ${count(timingRows.length)} rows are left out.`)
   }
   const tables: (SnapshotTable | undefined)[] = []
   // One note for every table cut to the block's rows (past 200 devices
   // several are), so the section's own bound notes keep their places.
   const cut: string[] = []
-  for (const part of [built.devices, built.outcomes, built.timings, built.resources, built.files]) {
+  for (const part of [built.devices, built.outcomes, built.timings, ...(built.commands.rows.length ? [built.commands] : []), built.resources, built.files]) {
     const result = snapshotTable(part.columns, part.rows, { caption: part.caption })
     if (result.truncated) cut.push(`${part.caption} (${count(result.truncated)} more)`)
     tables.push(result.table)

@@ -140,7 +140,12 @@ func stopNote(t *testing.T, result *protocol.Result) string {
 	t.Helper()
 	excerpt, _ := result.ProtocolEvidence[DeviceCrashEvidence].(map[string]any)
 	note, _ := excerpt["note"].(string)
-	if !isCrash(result) || !strings.Contains(result.ErrorMessage, "before; "+note) {
+	closed, _ := excerpt["closed_from_outside"].(bool)
+	happened := " stopped: "
+	if closed {
+		happened = " was closed from outside the script: "
+	}
+	if !isCrash(result) || !strings.Contains(result.ErrorMessage, happened+note+". It was not running (app state 1, read twice), last seen in front ") {
 		t.Fatalf("%q, evidence %v", result.ErrorMessage, excerpt)
 	}
 	return note
@@ -168,10 +173,10 @@ func TestSyslogExitLineNamesSignal(t *testing.T) {
 	for name, exit := range map[string]string{"app first": boardExit(shopApp, segvExit), "words first": workspaceExit(shopApp, segvExit)} {
 		fake, result := stopWith(t, fakeSyslog{}, "a line before it", exit, "a line after it")
 		const reason = "iOS says it crashed: SIGSEGV (it used memory it may not use)"
-		if note := stopNote(t, result); note != reason || !strings.HasSuffix(result.ErrorMessage, reason) {
+		if note := stopNote(t, result); note != reason {
 			t.Fatalf("%s: %q", name, result.ErrorMessage)
 		}
-		if start := "app_crash: " + shopApp + " stopped: it was not running (app state 1, read twice), last seen in front "; !strings.HasPrefix(result.ErrorMessage, start) {
+		if start := "app_crash: " + shopApp + " stopped: " + reason + ". "; !strings.HasPrefix(result.ErrorMessage, start) {
 			t.Fatalf("%s: %q", name, result.ErrorMessage)
 		}
 		excerpt := result.ProtocolEvidence[DeviceCrashEvidence].(map[string]any)
@@ -251,6 +256,27 @@ func TestExitOfAnotherAppIsIgnored(t *testing.T) {
 	// Both apps in one entry: this one is named too.
 	if _, found := parseAppExit("app<"+shopApp+".widget> "+boardExit(shopApp, trapExit), shopApp); !found {
 		t.Error("an entry that names a longer bundle id first was left out")
+	}
+}
+
+// The exit of an app's helper process (its web view's) names the app inside
+// its own name: it is not the app's exit, and does not hide the app's.
+func TestHelperProcessExitIsNotTheApps(t *testing.T) {
+	t.Parallel()
+	helper := "xpcservice<com.apple.WebKit.WebContent([app<" + shopApp + ">:123])>:456"
+	others := []string{
+		"2026-12-23 18:53:10.125 Df SpringBoard[9119:1f2ae3f7] [com.apple.FrontBoard:Process] [" + helper + "] Process exited: <RBSProcessExitContext| " + closedExit + ">.",
+		"2026-12-23 18:53:10.126 Df SpringBoard[9119:1f2ae3f7] Process exited: <FBExtensionProcess: 0x105f3c200; " + helper + " -> <RBSProcessExitContext| " + closedExit + ">>",
+	}
+	for _, entry := range others {
+		if exit, found := parseAppExit(entry, shopApp); found {
+			t.Errorf("%s: %+v", entry, exit)
+		}
+	}
+	// The helper's exit is the last one logged.
+	_, result := stopWith(t, fakeSyslog{}, append([]string{boardExit(shopApp, segvExit)}, others...)...)
+	if note := stopNote(t, result); note != "iOS says it crashed: SIGSEGV (it used memory it may not use)" {
+		t.Fatalf("%q", note)
 	}
 }
 
@@ -462,7 +488,7 @@ func TestLogReadIsNotStepTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := logReads(fake)
-	if result := run(t, device, snap()); stopNote(t, result) != trapReason || !strings.HasSuffix(result.ErrorMessage, trapReason+" (detected before the step began)") || reads != 1 || logReads(fake) != 1 {
+	if result := run(t, device, snap()); stopNote(t, result) != trapReason || !strings.HasSuffix(result.ErrorMessage, " before (detected before the step began)") || reads != 1 || logReads(fake) != 1 {
 		t.Fatalf("%q, %d reads, then %d", result.ErrorMessage, reads, logReads(fake))
 	}
 }

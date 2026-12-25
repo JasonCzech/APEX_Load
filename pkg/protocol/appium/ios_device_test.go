@@ -1048,8 +1048,31 @@ func TestIOSSessionThatNeverOpensNamesTheUsualCauses(t *testing.T) {
 	if err := device.explainNoSession(context.Background(), time.Now(), dial); err != error(dial) {
 		t.Errorf("unreachable: %v", err)
 	}
-	if err := device.explainNoSession(context.Background(), time.Now(), sessionNotAwaited(context.DeadlineExceeded)); !strings.Contains(err.Error(), "locked") {
+	unanswered := sessionNotAwaited(context.DeadlineExceeded)
+	err = device.explainNoSession(context.Background(), time.Now(), unanswered)
+	if text := err.Error(); !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(text, "no session after ") || !strings.Contains(text, "locked") || !strings.HasSuffix(text, "Appium: "+unanswered.Error()) {
 		t.Errorf("silent: %v", err)
+	}
+	// A WebDriverAgent that did not launch is answered, not waited out: the
+	// causes and the next step come before the driver's words, and no word of
+	// theirs makes a timeout of it.
+	for _, said := range []string{"Unable to launch WebDriverAgent. Original error: xcodebuild failed with code 70", "Unable to start WebDriverAgent session. Original error: socket hang up"} {
+		answer := &webdriverError{code: "session not created", message: said}
+		err = device.explainNoSession(context.Background(), time.Now(), answer)
+		text := err.Error()
+		var kept *webdriverError
+		if !errors.As(err, &kept) || !strings.HasPrefix(text, "WebDriverAgent (the helper app) did not start. Unlock the iPad") || !strings.HasSuffix(text, "Appium: "+answer.Error()) {
+			t.Errorf("%s: %v", said, err)
+		}
+		for _, class := range []string{"timeout", "timed out", "deadline", "assert", "validation", "expected "} {
+			if strings.Contains(strings.ToLower(strings.TrimSuffix(text, answer.Error())), class) {
+				t.Errorf("%s: the added words say %q", said, class)
+			}
+		}
+	}
+	other := &webdriverError{code: "session not created", message: "Could not find a connected device"}
+	if err := device.explainNoSession(context.Background(), time.Now(), other); err != error(other) {
+		t.Errorf("another answer: %v", err)
 	}
 }
 

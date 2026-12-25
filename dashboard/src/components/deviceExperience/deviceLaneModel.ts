@@ -1,3 +1,4 @@
+import { deviceTitle } from '../deviceConditions'
 import type {
   DeviceEvidenceArtifactEntry,
   DeviceEvidenceSession,
@@ -134,7 +135,7 @@ export function deviceLanes(test: Pick<TestSummary, 'groups'> | null | undefined
     const key = session.session_key || deviceSessionKey(session.group, session.vuser_id)
     return {
       id: key,
-      label: sessionLabel(session),
+      label: deviceTitle(sessionLabel(session), session.model),
       group: session.group,
       vuserId: session.vuser_id,
       sessionKey: key,
@@ -360,7 +361,7 @@ export function deviceEventMarks(steps: readonly PlacedStep[]): DeviceEventMark[
     const kind = stepCrashKind(step.row)
     if (kind) {
       const notResponding = kind === 'app_not_responding'
-      marks.push({ id: `${step.row.event_id}:crash`, at: step.end, kind: notResponding ? 'not_responding' : 'crash', label: `${notResponding ? 'App not responding' : 'App crash'}${step.row.background_crash && !step.row.has_crash ? ' (background app)' : ''} · ${step.row.name}`, step })
+      marks.push({ id: `${step.row.event_id}:crash`, at: step.end, kind: notResponding ? 'not_responding' : 'crash', label: `${notResponding ? 'App not responding' : step.row.crash?.closed_from_outside ? 'App closed' : 'App crash'}${step.row.background_crash && !step.row.has_crash ? ' (background app)' : ''} · ${step.row.name}`, step })
     }
   }
   return marks

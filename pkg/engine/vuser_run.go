@@ -601,6 +601,7 @@ func (run *vuserRun) runIterationActions() bool {
 	run.iterTxStart = time.Now()
 	run.iterTxDuration = time.Duration(0)
 	run.vu.iterationIdleWait = false
+	run.vu.iterationNotTimed = false
 	run.vu.iterationThinkTime = 0
 	run.iterationStarted = true
 	if run.vu.iterationSink != nil {
@@ -825,8 +826,10 @@ func (run *vuserRun) recordIterationTransaction(success bool) {
 	prevAuthoredAction := run.vu.currentAuthoredAction
 	run.vu.currentAuthoredAction = nil
 	run.vu.endingIteration = true
+	run.vu.markIterationNotTimed = run.vu.iterationNotTimed
 	defer func() {
 		run.vu.endingIteration = false
+		run.vu.markIterationNotTimed = false
 		run.vu.currentAuthoredAction = prevAuthoredAction
 	}()
 	duration := run.iterTxDuration

@@ -95,6 +95,7 @@ var evidenceTick = time.Second
 const (
 	maxStartFailures            = 3
 	videoUnavailableStartFailed = "the screen recorder would not start (3 tries in a row)"
+	videoUnavailableSessionFull = "the session reached its 256 MiB of screen video"
 )
 
 // scratchGrowth is how much more scratch space a pull reserves at a time
@@ -552,7 +553,16 @@ func (a *Appium) startSegment(ctx context.Context) {
 	if !e.retryAt.IsZero() && time.Now().Before(e.retryAt) {
 		return
 	}
-	if sessionVideoByteLimit-e.videoBytes < minSegmentPull || e.share.Remaining() < minSegmentPull {
+	if sessionVideoByteLimit-e.videoBytes < minSegmentPull {
+		// Nothing of a further segment could be kept: on an iPad that is
+		// counted, once, as spendLimit ends the session's recording.
+		if e.ios != nil {
+			a.spendLimit(protocol.DeviceEvidenceOmittedSessionBytes, true)
+			a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedSessionBytes)
+		}
+		return
+	}
+	if e.share.Remaining() < minSegmentPull {
 		return
 	}
 	if e.ios != nil {
@@ -724,8 +734,9 @@ func (a *Appium) stopSegment(ctx context.Context, restart bool, partialReason st
 	}
 	if limit < minSegmentPull {
 		e.active = active
-		a.discardRecording(ctx, overReason)
+		// The limit first: the omission then carries the record with it.
 		a.spendLimit(overReason, limit == sessionLeft)
+		a.discardRecording(ctx, overReason)
 		a.restartSegment(ctx, restart)
 		return
 	}
@@ -765,8 +776,8 @@ func (a *Appium) stopSegment(ctx context.Context, restart bool, partialReason st
 	case e.ios != nil && !streamAnswered(stopErr):
 		a.stopFailed(stopErr, protocol.DeviceEvidenceOmittedRecordingFailed)
 	case errors.Is(err, errStreamLimit):
-		a.omitArtifact(protocol.ArtifactDeviceVideo, overReason)
 		a.spendLimit(overReason, limit == sessionLeft)
+		a.omitArtifact(protocol.ArtifactDeviceVideo, overReason)
 	case errors.Is(err, errScratchFull):
 		a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedRunBytes)
 	case err != nil && ctx.Err() != nil:
@@ -843,6 +854,11 @@ func (a *Appium) spendLimit(reason string, sessionBound bool) {
 	switch {
 	case reason == protocol.DeviceEvidenceOmittedSessionBytes:
 		e.sessionFull = true
+		if e.ios != nil && e.videoUnavailable == "" {
+			// The record says why the video ended, for the report.
+			e.videoUnavailable = videoUnavailableSessionFull
+			a.applyEvidenceRecord()
+		}
 	case reason == protocol.DeviceEvidenceOmittedRunBytes && !sessionBound && e.share.Remaining() < segmentByteLimit:
 		e.share.Exhaust()
 	}

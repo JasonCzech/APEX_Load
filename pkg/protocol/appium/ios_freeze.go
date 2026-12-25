@@ -69,6 +69,23 @@ const (
 	notIdleText = "the app did not become idle for a look at its screen"
 )
 
+// Why a script's freeze check could not tell whether the app froze, as the
+// session record says it (FreezeCheckUnavailable).
+const (
+	freezeOnDeviceCloud   = "it works only on your own Appium server, not on a device cloud"
+	freezeLimitNotTaken   = "the accessibilityDeadline in the script is not a number of seconds from 5 to 600, so the check stayed off"
+	freezeNotOffered      = "the Appium server did not list the setting (it needs XCUITest driver 12.22.4 or newer)"
+	freezeLimitTooLong    = "the limit is over 5 s, and a zero is claimed only with 5 s"
+	freezeScreenshotProbe = "the screenshot probe looks at no element, so a frozen screen looks like a still one"
+	freezeNotWritten      = "the setting could not be written to the Appium server"
+	freezeNoAnswerBefore  = "the check could not be switched on: the app did not answer a look at its screen before a step"
+	freezeAppNotConfirmed = "the check could not be switched on: the app under test was not confirmed as the app in front"
+	freezeNeverLooked     = "no look was answered with the check on; it switches on only before a step timed from its command, such as a tap that waits for the next screen"
+	freezeMayBeHidden     = "a command or a look took about as long as the limit where the check could not see, so a freeze may be hidden"
+	freezeNoAnswer        = "a look at the screen got no answer"
+	freezeNotCounted      = "the app refused a look that could not be counted as a freeze of the app under test"
+)
+
 var notIdlePID = regexp.MustCompile(`process identifier (\d{1,10}) ` + notIdleSign)
 
 // refusedLook is WebDriverAgent refusing to look at an app.
@@ -246,6 +263,10 @@ type freezeCheck struct {
 	// unproven: a look or a session of this virtual user left it open whether
 	// the app froze, so its zero is not claimed any more.
 	unproven bool
+	// asked: the script wrote the setting. why is the first cause that keeps
+	// its zero from being claimed, "" while there is none.
+	asked bool
+	why   string
 	// triedAt is when the check could not be switched on, gaveUpAt when a step
 	// stopped waiting for an answered look: neither is tried again before a
 	// look was answered.
@@ -275,6 +296,7 @@ func (a *Appium) takeFreezeLimit() {
 	}
 	var written any
 	a.capabilities, written = deviceprovider.TakeAppiumSetting(a.capabilities, freezeSetting)
+	a.freeze.asked = written != nil
 	if a.driver.looks.watched = a.ownIOS; !a.ownIOS {
 		return
 	}
@@ -302,7 +324,7 @@ func (a *Appium) noteFreezeSetting(ctx context.Context, settings map[string]any)
 // resetFreezeCheck ends the check of the session before a new one.
 func (a *Appium) resetFreezeCheck() {
 	a.endFreezeCheck()
-	a.freeze = freezeCheck{unproven: a.freeze.unproven, wait: a.freeze.wait, closeTimes: a.freeze.closeTimes}
+	a.freeze = freezeCheck{unproven: a.freeze.unproven, asked: a.freeze.asked, why: a.freeze.why, wait: a.freeze.wait, closeTimes: a.freeze.closeTimes}
 	a.driver.looks.change(func(s *lookState) { *s = lookState{} })
 }
 
@@ -310,9 +332,47 @@ func (a *Appium) resetFreezeCheck() {
 // with the limit on proves no zero, nor one in which a freeze may be hidden,
 // also by its last lookup.
 func (a *Appium) endFreezeCheck() {
-	if looks := a.driver.looks.now(); a.freeze.usable && (!looks.proved || looks.blocked || !looks.hiddenAt.IsZero()) {
-		a.freeze.unproven = true
+	switch looks := a.driver.looks.now(); {
+	case !a.freeze.usable:
+	case looks.blocked || !looks.hiddenAt.IsZero():
+		a.unprove(freezeMayBeHidden)
+	case !looks.proved:
+		a.unprove(freezeNeverLooked)
 	}
+}
+
+// unprove ends the claim that zero not-responding events means no freeze.
+func (a *Appium) unprove(why string) {
+	a.freeze.unproven = true
+	if a.freeze.why == "" {
+		a.freeze.why = why
+	}
+}
+
+// freezeUnavailable is why seesFreezes is false for a script that asked for
+// the check, "" for one that did not. The first cause found stays.
+func (a *Appium) freezeUnavailable() string {
+	if !a.freeze.asked {
+		return ""
+	}
+	if a.freeze.why != "" {
+		return a.freeze.why
+	}
+	switch {
+	case !a.ownIOS:
+		a.freeze.why = freezeOnDeviceCloud
+	case !a.wantsFreezeCheck():
+		a.freeze.why = freezeLimitNotTaken
+	case !a.freeze.usable:
+		a.freeze.why = freezeNotOffered
+	case a.driver.looks.limit > maxProvenFreezeLimit:
+		a.freeze.why = freezeLimitTooLong
+	case a.timing.probe == ProbeScreenshot:
+		a.freeze.why = freezeScreenshotProbe
+	case a.driver.looks.now().blocked:
+		a.freeze.why = freezeMayBeHidden
+	}
+	return a.freeze.why
 }
 
 // seesFreezes reports whether zero not-responding events mean that no freeze
@@ -354,46 +414,48 @@ func (a *Appium) watchFreezes(ctx context.Context, action *protocol.Action) time
 		!a.freeze.triedAt.IsZero() && !looks.goodAt.After(a.freeze.triedAt):
 		return 0
 	}
-	if !a.freezeCheckOn(ctx, s) && ctx.Err() == nil {
+	if failed := a.freezeCheckOn(ctx, s); failed != "" && ctx.Err() == nil {
 		// The step runs without the check.
-		a.freeze.triedAt, a.freeze.unproven = time.Now(), true
+		a.freeze.triedAt = time.Now()
+		a.unprove(failed)
 	}
 	return time.Since(started)
 }
 
-func (a *Appium) freezeCheckOn(ctx context.Context, s *iosApp) bool {
+// freezeCheckOn switches the check on; "" when it is, else why not.
+func (a *Appium) freezeCheckOn(ctx context.Context, s *iosApp) string {
 	err := a.lookAtScreen(ctx, freezeLookTimeout)
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) && transientObservation(ctx, err) && pause(ctx, settlePollPause) == nil {
 		// A read can fail while the screen changes.
 		err = a.lookAtScreen(ctx, freezeLookTimeout)
 	}
 	if err != nil {
-		return false
+		return freezeNoAnswerBefore
 	}
 	// Asked only here, while the app answers: on a frozen app the question
 	// held WebDriverAgent for 37 s.
 	if s.pid = a.appProcess(ctx, s.name); s.pid == 0 {
-		return false
+		return freezeAppNotConfirmed
 	}
 	if s.pid == a.freeze.closedPID {
 		// The step that was to close it did not.
 		a.freeze.closedPID = 0
 	}
 	if a.driver.looks.now().on {
-		return true
+		return ""
 	}
 	a.driver.looks.change(func(s *lookState) { s.on = true })
 	if a.writeFreezeLimit(ctx, a.driver.looks.limit) == nil {
 		if first := time.Now().Add(a.betweenAppChecks(0)); s.due.After(first) {
 			s.due = first
 		}
-		return true
+		return ""
 	}
 	if ctx.Err() == nil {
 		a.freeze.usable = false
 	}
 	a.freezeCheckOff(ctx)
-	return false
+	return freezeNotWritten
 }
 
 // freezeCheckOff takes the limit off, before an app opens: a check that
@@ -412,7 +474,8 @@ func (a *Appium) freezeCheckOff(ctx context.Context) {
 	}
 	err := a.writeFreezeLimit(ctx, off)
 	if err != nil && ctx.Err() == nil {
-		a.freeze.usable, a.freeze.unproven = false, true
+		a.freeze.usable = false
+		a.unprove(freezeNotWritten)
 		err = a.writeFreezeLimit(ctx, surelyOff)
 	}
 	if err == nil {
@@ -504,14 +567,16 @@ func (a *Appium) appFroze(ctx context.Context, action *protocol.Action, err erro
 		refused = refusalOf(a.lookAtScreen(ctx, freezeLookTimeout))
 	}
 	if ctx.Err() == nil && a.driver.looks.now().unanswered {
-		a.freeze.unproven = true
+		a.unprove(freezeNoAnswer)
 	}
 	switch {
 	case refused == nil || s.answered && s.state != appStateForeground:
 		return nil
 	case !refused.waited || !s.answered || s.pid == 0 || refused.pid != s.pid:
 		// The last is another process, such as a sign-in sheet's.
-		a.freeze.unproven = a.freeze.unproven || ctx.Err() == nil
+		if ctx.Err() == nil {
+			a.unprove(freezeNotCounted)
+		}
 		return nil
 	}
 	event := crashEvent{kind: crashKindNotResponding, app: s.name, at: time.Now().UTC(), source: crashSourceAppState, repeated: a.frozen(),
@@ -588,7 +653,9 @@ func (a *Appium) awaitThaw(ctx context.Context, action *protocol.Action) time.Du
 				break
 			}
 			// A freeze that no step's event counted.
-			a.freeze.unproven = a.freeze.unproven || appFrozen(err) && !a.frozen()
+			if appFrozen(err) && !a.frozen() {
+				a.unprove(freezeNotCounted)
+			}
 		}
 		if time.Until(started.Add(wait)) <= thawPoll {
 			a.freeze.gaveUpAt = time.Now()

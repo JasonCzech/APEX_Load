@@ -889,6 +889,40 @@ func TestIOSFailedReadsDoNotEndTheLeanRead(t *testing.T) {
 	}
 }
 
+// Without the screen from before the tap, the old screen settles the step, so
+// an iPad's step is not timed: it has no UI time and is no transition.
+func TestIOSUnreadOldScreenIsNotTimed(t *testing.T) {
+	fake := &fakeAppium{sources: []string{"<list/>"}}
+	device := startIPad(t, fake)
+	run(t, device, tap(nil))
+	fake.mu.Lock()
+	fake.sourceErrors = 2
+	fake.mu.Unlock()
+	// The screen never changes, and the step would settle on it.
+	result := run(t, device, tap(nil))
+	evidence := stepEvidence(t, result)
+	if !result.Success || result.DeviceTransition || evidence[protocol.DeviceStepReadyCheckUnavailableKey] != true || evidence[protocol.DeviceStepBaselineUnavailableKey] != true {
+		t.Fatalf("success %v, transition %v, evidence %v", result.Success, result.DeviceTransition, evidence)
+	}
+	if evidence["ui_ms"] != nil || evidence["ui_resolution_ms"] != nil || evidence[protocol.DeviceStepReadyBeforeTapKey] != nil || result.Duration >= device.timing.stable {
+		t.Fatalf("timed after all: %s, %v", result.Duration, evidence)
+	}
+	// Android's step keeps its time, as before.
+	android := &fakeAppium{sources: []string{"<list/>"}}
+	tablet, err := startAppiumWith(t, android, androidTablet, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	android.mu.Lock()
+	android.sourceErrors = 2
+	android.mu.Unlock()
+	result = run(t, tablet, tap(nil))
+	evidence = stepEvidence(t, result)
+	if !result.Success || !result.DeviceTransition || evidence["ui_ms"] == nil || evidence[protocol.DeviceStepReadyCheckUnavailableKey] != nil || evidence[protocol.DeviceStepBaselineUnavailableKey] != true {
+		t.Fatalf("Android: success %v, transition %v, evidence %v", result.Success, result.DeviceTransition, evidence)
+	}
+}
+
 func TestIOSSpinnerStillBlocksStable(t *testing.T) {
 	spinner := spinnerScreen(`value="In progress" visible="true"`)
 	sources := []string{"<list/>"}

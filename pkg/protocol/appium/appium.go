@@ -283,6 +283,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	a.ownIOS = !deviceprovider.IsCloud(provider.Name()) && deviceprovider.AsksForIOS(a.capabilities)
 	a.namedUDIDs, a.refused = deviceprovider.NamedUDIDs(request), nil
 	driver.hidden.udidShapes = a.ownIOS
+	driver.hidden.pids = deviceprovider.AsksForIOS(a.capabilities)
 	if err := a.takeWDAPort(); err != nil {
 		return err
 	}
@@ -618,8 +619,12 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			// nothing shows that the screen changed.
 			timing.readyBefore = true
 			a.applyNotTimed(result, timing, time.Since(start))
-		} else if timing.inDoubt = err == nil && a.looksInDoubt(looksBefore); timing.inDoubt {
+		} else if unread := a.oldScreenUnread(&timing); err == nil && (unread || a.looksInDoubt(looksBefore)) {
+			timing.inDoubt = true
 			a.applyNotTimed(result, timing, time.Since(start))
+			if unread {
+				mergeStepEvidence(result, protocol.DeviceStepBaselineUnavailableKey, true)
+			}
 		} else if err == nil {
 			a.applySettledTiming(result, mode, timing, outcome, time.Since(start))
 			if timing.launch != nil {

@@ -818,3 +818,49 @@ func TestListlessAppiumIsUnchanged(t *testing.T) {
 		t.Fatal("a script that is no device observer's has a device list")
 	}
 }
+
+// The form and the guide name the ready element in words; the parameter keeps
+// its name.
+func TestAppiumReadyFieldLabels(t *testing.T) {
+	labels := map[string]string{"params.ready": "Next screen's element", "params.ready_using": "Find the next screen's element by"}
+	seen := 0
+	for _, spec := range appiumActionSpecs() {
+		for _, field := range spec.Fields {
+			if want, ok := labels[field.Name]; ok {
+				seen++
+				if field.Label != want {
+					t.Errorf("%s %s: label %q, want %q", spec.Type, field.Name, field.Label, want)
+				}
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no step has a ready element")
+	}
+}
+
+// The help and the guide agree on the first start of an iPad: ten minutes, the
+// longest allowed.
+func TestAppiumSessionTimeoutHelpNamesTheFirstStart(t *testing.T) {
+	help, ok := ConfigRichHelpForPath("appium.session_timeout_ms")
+	if !ok || !strings.Contains(help.Implications, "use 600000") {
+		t.Fatalf("help = %+v", help)
+	}
+}
+
+// The script the guide's comparison names is one that validates, and times each
+// tap to the next screen's element.
+func TestIPadComparisonExampleScript(t *testing.T) {
+	script, err := ParseFile(filepath.Join("..", "..", "examples", "ipad-with-and-without-load.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issues := ValidateScriptIssues(script); len(issues) > 0 {
+		t.Fatalf("issues = %v", issues)
+	}
+	for _, action := range script.Actions {
+		if action.Type == "appium_tap" && action.Params["ready"] == nil {
+			t.Errorf("%q names no next screen's element", action.Name)
+		}
+	}
+}

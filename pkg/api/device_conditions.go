@@ -48,8 +48,50 @@ func deviceThermalText(start, end string) string {
 	return fmt.Sprintf("%s at the start, %s at the end", cmp.Or(start, "not known"), cmp.Or(end, "not known"))
 }
 
+// deviceThermalUnknownText says which of an iOS session's two temperature
+// readings are missing, so that a device never read does not look like a cool
+// one. Empty for a simulator, whose thermal state is not a device's, and for a
+// session that did not record what it ran on (Android, a device cloud, an older
+// generator).
+func deviceThermalUnknownText(kind, start, end string) string {
+	switch deviceprovider.DeviceKind(kind) {
+	case deviceprovider.DeviceKindReal, deviceprovider.DeviceKindUnconfirmed:
+	default:
+		return ""
+	}
+	switch {
+	case start == "" && end == "":
+		return "temperature not known at the start or the end"
+	case start == "":
+		return "temperature not known at the start"
+	case end == "":
+		return "temperature not known at the end"
+	}
+	return ""
+}
+
+// deviceThermalCSV is a thermal state as the CSV writes it: "not known" for a
+// reading that should be there and is not; empty, which writes no row, where no
+// reading is expected.
+func deviceThermalCSV(kind, state string) string {
+	if state == "" && deviceThermalUnknownText(kind, "", "") != "" {
+		return "not known"
+	}
+	return state
+}
+
 // isIPad reports a model that is an iPad: "iPad15,3", or "iPad" alone.
 func isIPad(model string) bool { return strings.HasPrefix(strings.ToLower(model), "ipad") }
+
+// deviceTitle is a device's name as a title: "iPad" is put before the name of
+// an iPad whose label does not say it ("iOS 27.3 · 3fa9c1"). The label itself,
+// which SLA filters and comparisons key on, is not changed.
+func deviceTitle(name, model string) string {
+	if !isIPad(model) || strings.Contains(strings.ToLower(name), "ipad") {
+		return name
+	}
+	return "iPad · " + name
+}
 
 // deviceNoun is what a note calls the device: only a known model is an iPad
 // or an iPhone.
@@ -89,6 +131,7 @@ const (
 	completenessDimensionDeviceSimulator    = "device_simulator"
 	completenessDimensionDeviceNotConfirmed = "device_not_confirmed"
 	completenessDimensionDeviceHot          = "device_hot"
+	completenessDimensionDeviceHeatUnknown  = "device_temperature_unknown"
 )
 
 // deviceFindingTitles are the titles of the completeness findings that are
@@ -98,6 +141,7 @@ var deviceFindingTitles = map[string]string{
 	completenessDimensionDeviceSimulator:    "Device results are from a simulator",
 	completenessDimensionDeviceNotConfirmed: "Device not confirmed to be a real one",
 	completenessDimensionDeviceHot:          "Device was hot during the run",
+	completenessDimensionDeviceHeatUnknown:  "Device temperature not known",
 }
 
 // deviceConditionsTitle is the title of the one report finding that stands for
@@ -113,7 +157,7 @@ func isDeviceCondition(finding RunArchiveCompletenessFinding) bool {
 // device figures must not be read as. The statement comes before the names, so
 // a format that cuts a long line cuts names only.
 func deviceConditionFindings(devices []DeviceExperienceDevice) []RunArchiveCompletenessFinding {
-	var simulators, unconfirmed, hot []string
+	var simulators, unconfirmed, hot, unread []string
 	hotNoun := ""
 	for _, device := range devices {
 		switch deviceKindText(device.DeviceKind) {
@@ -121,6 +165,9 @@ func deviceConditionFindings(devices []DeviceExperienceDevice) []RunArchiveCompl
 			simulators = append(simulators, device.Name)
 		case deviceNotConfirmedText:
 			unconfirmed = append(unconfirmed, device.Name)
+		}
+		if missing := deviceThermalUnknownText(device.DeviceKind, device.ThermalStart, device.ThermalEnd); missing != "" && !deviceWasHot(device) {
+			unread = append(unread, device.Name+" ("+missing+")")
 		}
 		if deviceWasHot(device) {
 			hot = append(hot, device.Name+" ("+deviceThermalText(device.ThermalStart, device.ThermalEnd)+")")
@@ -140,6 +187,7 @@ func deviceConditionFindings(devices []DeviceExperienceDevice) []RunArchiveCompl
 	add(completenessDimensionDeviceSimulator, deviceSimulatorText, simulators)
 	add(completenessDimensionDeviceNotConfirmed, deviceNotConfirmedText+"; it may have been a simulator", unconfirmed)
 	add(completenessDimensionDeviceHot, deviceHotText(hotNoun), hot)
+	add(completenessDimensionDeviceHeatUnknown, "device temperature not known, so heat cannot be ruled out", unread)
 	return findings
 }
 

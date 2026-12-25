@@ -240,6 +240,9 @@ func TestLazyFetchFlagsTheLease(t *testing.T) {
 	if !lease.lazyDownloaded.Load() {
 		t.Fatal("a lazy fetch did not flag its lease")
 	}
+	if info, err := os.Stat(filepath.Join(probe.ArchivePath, deviceShotName)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("fetched device file mode: %v %v", info, err)
+	}
 }
 
 // A source whose sessions sidecar could not be fetched has its files

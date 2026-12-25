@@ -449,6 +449,14 @@ func (a *Appium) confirmNotLoading(ctx context.Context, screen string) (loading 
 	return showsLoadingIndicator(screen), nil
 }
 
+// oldScreenUnread reports a stable settle on XCUITest without the screen from
+// before its command: the unchanged old screen settles such a step, so its
+// screen came at a time not known. Android keeps its time, marked in its
+// evidence (applySettledTiming).
+func (a *Appium) oldScreenUnread(t *stepTiming) bool {
+	return t.mode == SettleStable && !t.hasBaseline && a.xcuitest()
+}
+
 // applyNotTimed records a step whose ready element was there before its
 // command, or may have been (readyUnknown), or came at a time not known
 // (inDoubt): it has no UI time, and its duration is the command's own. The

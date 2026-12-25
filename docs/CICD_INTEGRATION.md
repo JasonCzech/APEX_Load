@@ -167,8 +167,10 @@ off on a device, or an iPad's app was never seen in front),
 the run's SLA status carries `sla_incomplete: true` and `apexctl run --api` and
 `apexctl wait` exit 1; a CI run ends `monitoring_incomplete` (exit 3), as for any
 fail-severity SLA that could not be judged. A run without a device observer group leaves
-the gate not evaluated. A system default with the same rule instead ignores the devices
-it cannot judge (not applicable). A default on a sampled metric, such as memory, still
+the gate not evaluated. A system default with the same rule instead ignores the devices it cannot judge (not
+applicable). When a fail-severity device default judged nothing, `apexctl` prints "judged
+nothing [not applicable]" with the reason and adds a skipped JUnit test case. The exit
+code does not change. A default on a sampled metric, such as memory, still
 makes the run incomplete when a device reported it for too little of the run.
 
 To compare two device runs, pin the earlier one as a baseline, then ask for the
@@ -585,16 +587,23 @@ account or a Kobiton account.
    cannot do that: it runs one script as one group. If you need only the device script,
    use it as in [Test a fresh app build](#test-a-fresh-app-build). Turn the scenario's
    shakeout off: a shakeout that fails waits for a person, and the job waits with it.
-2. Put the pass criteria in the scenario, see [Device gates](#device-gates). Without them a
+2. Put the pass criteria in the scenario, see [Device gates](#device-gates): a script there
+   adds them. Without them a
    run that completes can fail only on what applies by itself: the deployment's default
    metric SLAs, a response-time SLA in a script (`config.transaction_sla`), and for a device
    script without a default target there the built-in target of 2 seconds for 95% of its
    screen changes. The user guide describes that target, and how to change it, under "The
    built-in 2-second target".
-3. If the scenario has run settings of its own, put them on its groups. The recipe sends
-   the new app as the run's settings, which replace the scenario-wide ones for that run.
-   They do not replace a group's own, so the iPad's group must not set the app itself.
-   Remove an app that the script's capabilities name: it would win.
+3. Keep nothing a run needs in the scenario-wide runtime settings. The recipe sends the new
+   app as the run's settings, and they **replace all of the scenario-wide ones** for that
+   run. Lost with them are, for example, response-time targets per transaction and their
+   must-meet share, a default target written there through the API
+   (`runtime_settings.transaction_sla`), and redaction (`log.redact_run_evidence` and the
+   redaction rules), so the report that the job publishes can show what you meant to hide.
+   Put such settings in the scripts or on each group: a group's own settings stay. The
+   scenario editor's **Default transaction SLA in seconds** stays too, since it is saved
+   with the scenario's goals. It judges every group, the iPad's too. The iPad's group must
+   not set the app itself. Remove an app that the script's capabilities name: it would win.
 4. Create a [service account](AUTH_RBAC_OPERATIONS_RUNBOOK.md#service-accounts) with the
    project role `editor` on that project only, the scopes `tests:run` and `results:read`,
    and an expiry date. Add `scripts:write` only if APEX Load uploads the app. Store the key
@@ -853,11 +862,15 @@ exit "$gate"
 ### Jenkins
 
 Needs the Credentials Binding and JUnit plugins. Store the API key as a **Secret text**
-credential with the ID `apexload-api-key`.
+credential with the ID `apexload-api-key`, and the udid of your iPad as one with the ID
+`apexload-ipad-udid`. The file is for [a held iPad](#a-held-ipad): its agent is the Mac
+that holds the iPad, and it installs the build there (not tried on a real iPad). For
+BrowserStack or Kobiton, remove the install stage and the udid, and set `APP_FILE` in place
+of `APP_INSTALLED`.
 
 ```groovy
 pipeline {
-  agent { label 'macos' }
+  agent { label 'ipad-mac' }
   options {
     timeout(time: 3, unit: 'HOURS')
     disableConcurrentBuilds()
@@ -869,13 +882,17 @@ pipeline {
     APEXCTL_VERSION      = 'v1.0.0'
     APEXCTL_RELEASES     = 'https://artifacts.corp.example/apexload/releases/download'
     APEXCTL_PUBLIC_KEY   = 'ci/apexload-release-signing-key.pem'
-    APP_FILE             = 'build/Shop.ipa'
+    APP_INSTALLED        = 'yes' // BrowserStack and Kobiton: APP_FILE = 'build/Shop.ipa'
     APP_VERSION          = '4.2.0'
     APP_BUILD            = "${env.BUILD_NUMBER}"
   }
   stages {
     stage('Build the app') {
       steps { sh './ci/build-ipa.sh' }
+    }
+    stage('Install the app on the iPad') {
+      environment { IPAD_UDID = credentials('apexload-ipad-udid') }
+      steps { sh 'xcrun devicectl device install app --device "$IPAD_UDID" build/Shop.ipa' }
     }
     stage('Load test with an iPad') {
       steps {
@@ -904,7 +921,9 @@ pipeline {
 Create the variable group `apexload` with the secret variable `APEXLOAD_API_KEY`. Azure
 gives a secret only to steps that list it under `env`. The app is built on a Mac and the
 load test runs in a second job on Linux, because the Macs that Microsoft hosts have Intel
-processors, for which there is no `apexctl`.
+processors, for which there is no `apexctl`. `APP_FILE` in it is for BrowserStack and
+Kobiton only. For [a held iPad](#a-held-ipad), set `APP_INSTALLED: "yes"` in its place and
+install the build in a job on the Mac that holds the iPad.
 
 ```yaml
 trigger:
@@ -979,7 +998,9 @@ cannot.
 
 ### Bitrise
 
-Add `APEXLOAD_API_KEY` under **Secrets** and do not expose it to pull requests.
+Add `APEXLOAD_API_KEY` under **Secrets** and do not expose it to pull requests. `APP_FILE`
+in this file is for BrowserStack and Kobiton only. For [a held iPad](#a-held-ipad), set
+`APP_INSTALLED: "yes"` in its place and install the build in a step before the load test.
 
 ```yaml
 format_version: "25"
@@ -1079,8 +1100,84 @@ evacuated the generator, when that generator's results are missing. None of the 
 judged then, `minimum_count` included, and the log shows `not_evaluated` for each.
 
 The scenario editor has no fields for transaction rules, so set them through the API, once.
-Send the service account's key as the header `X-APEXLoad-API-Key`; its role and scopes are
-enough.
+The script below does it. Save it as `apexload-device-gates.sh` and run it with the name of
+the iPad's group, the name of the launch step, its P90 limit in milliseconds, the least
+number of times each step must run, and then the names of the other device steps:
+
+```sh
+APEXLOAD_API=https://apexload.internal APEXLOAD_SCENARIO_ID=your-scenario-id \
+  sh apexload-device-gates.sh iPad "Launch app" 1500 20 "Open the order"
+```
+
+It needs `curl`, `jq` 1.6 or newer, and the key in `APEXLOAD_API_KEY`. It keeps the
+scenario's other rules, and running it again replaces its own. It was tried against a
+stand-in for the controller only.
+
+```sh
+#!/bin/sh
+# Adds the device gates to a scenario; a second run replaces them. Usage:
+#   sh apexload-device-gates.sh GROUP LAUNCH_STEP P90_MS MIN_RUNS STEP...
+# Needs curl and jq, and APEXLOAD_API, APEXLOAD_API_KEY and APEXLOAD_SCENARIO_ID.
+set -eu
+umask 077
+
+[ "$#" -ge 5 ] || {
+  echo 'usage: apexload-device-gates.sh GROUP LAUNCH_STEP P90_MS MIN_RUNS STEP...' >&2
+  exit 2
+}
+group=$1 launch=$2 p90=$3 min=$4
+shift 4
+: "${APEXLOAD_API:?set APEXLOAD_API}" "${APEXLOAD_API_KEY:?set APEXLOAD_API_KEY}"
+: "${APEXLOAD_SCENARIO_ID:?set APEXLOAD_SCENARIO_ID}"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# printf is part of the shell, so the key is on no command line.
+printf 'X-APEXLoad-API-Key: %s\n' "$APEXLOAD_API_KEY" >"$work/key"
+url=${APEXLOAD_API%/}/api/v1/scenarios/$APEXLOAD_SCENARIO_ID
+
+curl --fail --silent --show-error --header "@$work/key" \
+  --dump-header "$work/headers" --output "$work/answer" "$url"
+etag=$(awk 'tolower($1) == "etag:" { print $2 }' "$work/headers" | tr -d '\r')
+[ -n "$etag" ] || { echo "the answer has no ETag" >&2; exit 1; }
+
+# The scenario as PUT takes it, with these rules in place of any that judge the
+# same transaction of the group the same way.
+jq --arg group "$group" --arg launch "$launch" --argjson p90 "$p90" --argjson min "$min" '
+  def rule($transaction; $metric; $comparator; $threshold):
+    {transaction: $transaction, group: $group, metric: $metric,
+     comparator: $comparator, threshold: $threshold, severity: "fail"};
+  ([rule($launch; "p90_duration_ms"; "lte"; $p90),
+    (([$launch] + $ARGS.positional)[]
+      | rule(.; "error_count"; "lte"; 0), rule(.; "minimum_count"; "gte"; $min)),
+    (rule("session renewal"; "error_count"; "lte"; 0) + {population: "action"})]) as $rules
+  | ($rules | map([.group, .transaction, .metric])) as $replaced
+  | .authoring_projection.scenario // error("the answer has no authoring_projection")
+  | .goal_config.transaction_rules = [
+      (.goal_config.transaction_rules // [])[]
+      | select([.group, .transaction, .metric] as $key | any($replaced[]; . == $key) | not)
+    ] + $rules
+  | .goal_config.metric_slas.additional = [
+      (.goal_config.metric_slas.additional // [])[] | select(.id != "no-app-crashes")
+    ] + [{id: "no-app-crashes", family: "device", metric: "app_crashes", unit: "count",
+          statistic: "max", comparator: "eq", threshold: 0, severity: "fail", enabled: true}]
+' "$work/answer" --args "$@" >"$work/scenario"
+
+code=$(curl --silent --show-error --request PUT --header "@$work/key" \
+  --header 'Content-Type: application/json' --header "If-Match: $etag" \
+  --data "@$work/scenario" --output "$work/answer" --write-out '%{http_code}' "$url")
+case $code in
+2??) echo "Device gates saved for group $group" ;;
+*)
+  echo "PUT answered HTTP $code" >&2
+  cat "$work/answer" >&2
+  exit 1
+  ;;
+esac
+```
+
+To do it by hand, send the service account's key as the header
+`X-APEXLoad-API-Key`; its role and scopes are enough.
 
 1. Read the scenario with `GET /api/v1/scenarios/{id}` and keep the answer's `ETag` header.
 2. Take the object `authoring_projection.scenario` from the answer. Not the whole answer:
@@ -1124,9 +1221,11 @@ name of the iPad's group in the scenario, both written exactly the same. Without
 rule also counts the transactions of that name in the HTTP load.
 
 The built-in target of 2 seconds for screen changes applies as well, and these rules do not
-replace it. A default response-time target of the script or the scenario
-(`config.transaction_sla.default_threshold_ms` in a script) does. A target for one
-transaction replaces it for that transaction only.
+replace it. A default response-time target of the script or of the iPad's group
+(`config.transaction_sla.default_threshold_ms` in a script) does, and so does the scenario
+editor's **Default transaction SLA in seconds**. A target for one transaction replaces it
+for that transaction only. Do not write such a target into the scenario-wide runtime
+settings: the recipe's run replaces those (step 3 of [Prepare](#prepare-apex-load-once)).
 
 Do not gate an iPad on memory, CPU or janky
 frames: APEX Load does not measure them there. The
@@ -1137,7 +1236,7 @@ baselines and gates".
 
 The recipe also fits an iPad on your own Mac, set up as in
 [Held iPads](APPLICATION_USER_GUIDE.md#held-ipads). Leave out `APP_FILE` and `APP_REF`, set
-`APP_INSTALLED=yes`, and install the build before the load test, for example with
+`APP_INSTALLED=yes` (the Jenkins file does), and install the build before the load test, for example with
 `xcrun devicectl device install app --device <udid> build/Shop.ipa` on that Mac (not tried
 on a real iPad). The app must be signed for that iPad: a development or ad hoc profile that
 lists it. Install over the old build instead of removing it first, or its sign-in is lost,

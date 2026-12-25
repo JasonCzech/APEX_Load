@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,15 +59,16 @@ func (a *Appium) readsStopReason() bool { return a.ownIOS && a.xcuitest() }
 // The stop counts whatever the log says, and also when it cannot be read.
 func (a *Appium) addStopReason(ctx context.Context, event *crashEvent) {
 	if a.readsStopReason() {
-		event.note = a.stopReason(ctx, event.app, a.expectedApp().aliveFrom)
+		event.note, event.closed = a.stopReason(ctx, event.app, a.expectedApp().aliveFrom)
 	}
 }
 
 // stopReason looks for the exit of an app that was still running at
 // aliveFrom: an older one is not this stop. One closed from outside is
 // believed only after the second read: the script's own close just before a
-// start can be logged late, and the crash after it later still.
-func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time) string {
+// start can be logged late, and the crash after it later still. closed says
+// that the reason is such a close.
+func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time) (reason string, closed bool) {
 	unread, empty, cut, outside := false, true, false, ""
 	for read := range maxStopReasonReads {
 		if read > 0 && pause(ctx, stopReasonPause) != nil {
@@ -82,7 +84,7 @@ func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time
 		case exit.fromOutside:
 			outside = exit.reason
 		case exit.reason != "":
-			return exit.reason
+			return exit.reason, false
 		}
 		// The newest entry is the last. A log that ended before the stop says
 		// nothing about it.
@@ -93,15 +95,15 @@ func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time
 	}
 	switch {
 	case outside != "":
-		return outside
+		return outside, true
 	case unread:
-		return stopLogUnread
+		return stopLogUnread, false
 	case empty:
-		return stopLogEmpty
+		return stopLogEmpty, false
 	case cut:
-		return stopLogCut
+		return stopLogCut, false
 	}
-	return stopNotLogged
+	return stopNotLogged, false
 }
 
 // readHostLog reads what the device logged since the last read, without the
@@ -234,18 +236,42 @@ func parseAppExit(message, app string) (appExit, bool) {
 }
 
 // namesApp reports an entry about this app: not one whose bundle id only
-// starts with it, as a widget's does.
+// starts with it, as a widget's does, nor one that names it inside another
+// process (insideIdentity).
 func namesApp(message, app string) bool {
-	for {
-		_, rest, found := strings.Cut(message, "app<"+app)
-		if !found {
+	name := "app<" + app
+	for from := 0; ; {
+		at := strings.Index(message[from:], name)
+		if at < 0 {
 			return false
 		}
-		if strings.HasPrefix(rest, ">") || strings.HasPrefix(rest, "(") {
+		at += from
+		from = at + len(name)
+		if rest := message[from:]; (strings.HasPrefix(rest, ">") || strings.HasPrefix(rest, "(")) && !insideIdentity(message[:at]) {
 			return true
 		}
-		message = rest
 	}
+}
+
+// insideIdentity reports that before leaves a process's name open, as in
+// "xpcservice<…([app<": iOS names a helper process of an app, such as its web
+// view's, with the app inside, and its end is not the app's. A name is what
+// has a "<" right after a word; the other "<" of an entry do not.
+func insideIdentity(before string) bool {
+	var open []bool
+	for i := range len(before) {
+		switch before[i] {
+		case '<':
+			named := i > 0 && (before[i-1]|0x20 >= 'a' && before[i-1]|0x20 <= 'z')
+			open = append(open, named)
+		case '>':
+			// The ">" of an arrow closes nothing.
+			if (i == 0 || before[i-1] != '-') && len(open) > 0 {
+				open = open[:len(open)-1]
+			}
+		}
+	}
+	return slices.Contains(open, true)
 }
 
 // exitWord is a name of iOS's with nothing in it but letters, digits, "-"

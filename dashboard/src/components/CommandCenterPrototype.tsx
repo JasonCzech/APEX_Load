@@ -4,6 +4,7 @@ import { type LiveObservationState } from '../utils/liveObservation'
 import { generatorResourceColumns } from './generatorResourceColumns'
 import { filterAndSortRows } from './commandCenterTableSort'
 import CommandCenterBrowserGroups from './CommandCenterBrowserGroups'
+import CommandCenterDeviceOpeningNote from './CommandCenterDeviceOpeningNote'
 import CommandCenterLiveTables from './CommandCenterLiveTables'
 import ResourceSnapshotList from './ResourceSnapshotList'
 import DialogLayer from './ux/DialogLayer'
@@ -2295,6 +2296,7 @@ export default function CommandCenterPrototype({
         />
       )}
 
+      {liveMode && !historicalRun && runStatus === 'RUNNING' && <CommandCenterDeviceOpeningNote test={displayTest} />}
       {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <section className="command-panel" aria-label="No request samples"><h3>No request samples</h3><p>Response times, throughput and error rates are unavailable until requests are captured. Load values describe VUser allocation; they do not establish workload execution.</p><LoadModelPanel runId={testId} groups={groups} test={displayTest} runStatus={runStatus} history={liveMode ? localMetricsHistory : []} /></section>}
       {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <NoRequestSamplesMetricSlas status={metricSlaStatus} />}
       {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && (

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { DeviceEvidenceList, DeviceExperienceDevice, MetricsHistoryPoint, RunArchiveReport, TestSummary } from '../../types'
 import { getErrorMessage } from '../../utils/errorUtils'
+import { deviceOmissionSummary } from '../deviceOmissionText'
 import SectionTimeline from '../runReport/SectionTimeline'
 import type { TimelineAnnotation } from '../runReport/SynchronizedTimeline'
 import { DEVICE_AREA_TIMELINE_GRAPHS } from '../runReport/timelineGraphModel'
@@ -91,7 +92,8 @@ function omissionNotes(report: RunArchiveReport, evidence: DeviceEvidenceList | 
   if (stale > 0) notes.push(`${stale.toLocaleString()} device session ${stale === 1 ? 'record' : 'records'} sent when a VUser ended ${stale === 1 ? 'was' : 'were'} not kept, so a lane may show an older device record.`)
   if (unopened > 0) notes.push(`${unopened.toLocaleString()} more ${unopened === 1 ? 'VUser' : 'VUsers'} with no device session record ${unopened === 1 ? 'is' : 'are'} not listed.`)
   const leftOut = Object.values(evidence?.omitted ?? {}).reduce((sum, count) => sum + (Number.isFinite(count) ? count : 0), 0)
-  if (evidence?.incomplete || leftOut > 0) notes.push(`Some device video, screenshots or logs were not kept in the archive${leftOut > 0 ? ` (${leftOut.toLocaleString()} left out)` : ''}.`)
+  const why = leftOut > 0 ? ` Why: ${deviceOmissionSummary(evidence?.omitted ?? {})}.` : ''
+  if (evidence?.incomplete || leftOut > 0) notes.push(`Some device video, screenshots or logs were not kept in the archive${leftOut > 0 ? ` (${leftOut.toLocaleString()} left out)` : ''}.${why}`)
   return notes
 }
 
@@ -115,7 +117,8 @@ interface Props {
   onTimeAxisChange?: (axis: 'elapsed' | 'clock') => void
 }
 
-interface Selection { laneId: string; eventId: string }
+// focus changes when the reader selected the step (not when a log line did).
+interface Selection { laneId: string; eventId: string; focus?: number }
 
 /**
  * The run report's Device area (MP4.2): the figures of each step and device,
@@ -235,8 +238,9 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
   const focusLog = useCallback((laneId: string, step: PlacedStep) => {
     setLogFocus(current => ({ laneId, atMs: stepStartedAt(step.row) ?? step.start, recording: step.row.recording, crashLines: step.row.crash?.lines, nonce: (current?.nonce ?? 0) + 1 }))
   }, [])
+  const focusRequests = useRef(0)
   const selectStep = useCallback((lane: DeviceLane, step: PlacedStep) => {
-    setSelection({ laneId: lane.id, eventId: step.row.event_id })
+    setSelection({ laneId: lane.id, eventId: step.row.event_id, focus: ++focusRequests.current })
     focusLog(lane.id, step)
   }, [focusLog])
   // A log line's time selects the lane's step at that time, and a crash
@@ -301,7 +305,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
     if (separator <= 0) return
     const laneId = ref.slice(0, separator)
     const eventId = ref.slice(separator + 1)
-    setSelection({ laneId, eventId })
+    setSelection({ laneId, eventId, focus: ++focusRequests.current })
     const step = steps[laneId]?.steps?.find(item => item.row.event_id === eventId)
     if (step) focusLog(laneId, step)
   }, [steps, focusLog])
@@ -414,6 +418,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
             seek={seek}
             onPlayFromHere={playFromHere(selected.lane.id)}
             onClose={closeStep}
+            focusRequest={selection?.focus}
           />
         )}
         {playerLane && (

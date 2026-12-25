@@ -406,10 +406,10 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 			}
 		}
 		if current.incomplete || b.incomplete || archiveSLAIncomplete(current.manifest) || archiveSLAIncomplete(b.manifest) {
-			qualifications[b.identity.ID] = append(qualifications[b.identity.ID], "Incomplete archive source coverage")
+			qualifications[b.identity.ID] = append(qualifications[b.identity.ID], baselineIncompleteCoverage)
 		}
 		if b.identity.Status != "COMPLETE" {
-			qualifications[b.identity.ID] = append(qualifications[b.identity.ID], "Baseline run did not complete")
+			qualifications[b.identity.ID] = append(qualifications[b.identity.ID], baselineRunNotComplete)
 		}
 		for k := range b.transactions {
 			keys[k] = true

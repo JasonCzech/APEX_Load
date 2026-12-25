@@ -178,6 +178,8 @@ const OMISSION_WORDS: Record<string, string> = {
 /** Why a lane's device logs were not kept, in words. */
 export function deviceLogOmissionText(reasons: Record<string, number>, unreadable?: string): string {
   const parts = Object.keys(reasons).sort().map(reason => {
+    // An iPad's or iPhone's log is never kept: that is not a failed read.
+    if (reason === 'log_unreadable' && unreadable?.startsWith("an iPad's or iPhone's log")) return unreadable
     const words = OMISSION_WORDS[reason] ?? `left out (${reason})`
     return reason === 'log_unreadable' && unreadable ? `${words}: ${unreadable}` : words
   })

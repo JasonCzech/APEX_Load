@@ -17091,6 +17091,14 @@ paths:
                           items:
                             type: object
                             properties:
+                              command_p50_ms:
+                                type: number
+                                format: double
+                                nullable: true
+                              command_p90_ms:
+                                type: number
+                                format: double
+                                nullable: true
                               count:
                                 type: integer
                                 format: int64
@@ -17137,6 +17145,9 @@ paths:
                                 nullable: true
                               target_unavailable:
                                 type: string
+                              timed_out:
+                                type: integer
+                                format: int64
                               ui_p50_ms:
                                 type: number
                                 format: double
@@ -17273,6 +17284,8 @@ paths:
                           device_label:
                             type: string
                           device_tag:
+                            type: string
+                          freeze_check_unavailable:
                             type: string
                           group:
                             type: string
@@ -546570,6 +546583,8 @@ paths:
                           properties:
                             app:
                               type: string
+                            closed_from_outside:
+                              type: boolean
                             detected_before_step:
                               type: boolean
                             events:
@@ -576226,6 +576241,14 @@ paths:
                         items:
                           type: object
                           properties:
+                            command_p50_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            command_p90_ms:
+                              type: number
+                              format: double
+                              nullable: true
                             count:
                               type: integer
                               format: int64
@@ -576272,6 +576295,9 @@ paths:
                               nullable: true
                             target_unavailable:
                               type: string
+                            timed_out:
+                              type: integer
+                              format: int64
                             ui_p50_ms:
                               type: number
                               format: double
@@ -576427,6 +576453,8 @@ paths:
                         device_label:
                           type: string
                         device_tag:
+                          type: string
+                        freeze_check_unavailable:
                           type: string
                         group:
                           type: string

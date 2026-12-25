@@ -612,6 +612,32 @@ func TestIOSVideoOverTheLimitNeedsNoCleanUp(t *testing.T) {
 	}
 }
 
+// Less than the least pull left of the session's video is the limit reached:
+// it is counted once, and the record says why the video ended.
+func TestIOSVideoSessionLimitIsSaidOnce(t *testing.T) {
+	previous := sessionVideoByteLimit
+	t.Cleanup(func() { sessionVideoByteLimit = previous })
+	fake := heldIPad()
+	device := startVideoIPad(t, fake, nil)
+	// One clip of 2 KiB fits, and 1 KiB is left, under the least pull.
+	sessionVideoByteLimit, minSegmentPull = 3<<10, 1536
+	device.evidence.segment = time.Nanosecond
+	for range 3 {
+		run(t, device, quickStep)
+	}
+	artifacts := finishTeardown(t, device, context.Background())
+	if kept := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo); len(kept) != 1 {
+		t.Fatalf("%d clips kept", len(kept))
+	}
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedSessionBytes}) {
+		t.Fatalf("omissions %v", reasons)
+	}
+	last := artifacts[len(artifacts)-1]
+	if device.record.VideoUnavailable != videoUnavailableSessionFull || last.Session["video_unavailable"] != videoUnavailableSessionFull {
+		t.Fatalf("record %+v, the omission's %v", device.record.Evidence(), last.Session)
+	}
+}
+
 // A lost session's recording is looked for in the next one.
 func TestIOSVideoOfALostSession(t *testing.T) {
 	for name, tc := range map[string]struct {

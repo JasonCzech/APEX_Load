@@ -31,6 +31,13 @@ const baselineDeviceMinSamples = 100
 const maxBaselineDeviceRows = 2048
 
 const (
+	// baselineIncompleteCoverage and baselineRunNotComplete qualify every row
+	// against a baseline.
+	baselineIncompleteCoverage = "Incomplete archive source coverage"
+	baselineRunNotComplete     = "Baseline run did not complete"
+	// baselineDeviceRunsDiffer stands for those, and the setup differences, in
+	// a device finding: they are the same for every device and step.
+	baselineDeviceRunsDiffer    = "the runs' setup or coverage differs"
 	baselineDeviceUnmatched     = "Device or step absent from one run: listed, not part of the regression verdict"
 	baselineDeviceTooFewSamples = "Fewer than 100 device UI samples"
 	// baselineDeviceUnmatchedShared qualifies a row whose device label the
@@ -453,7 +460,7 @@ func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselin
 		if key.step == "" {
 			name, unit, source = "Whole run", "", "device_run"
 		}
-		row := BaselineComparisonRow{ID: "device/" + strconv.Itoa(len(rows)), Name: name, Group: keys[key].group, Device: deviceName(key), Protocol: "appium", Source: source, Unit: unit, Baselines: map[string]BaselineComparisonCell{}}
+		row := BaselineComparisonRow{ID: "device/" + strconv.Itoa(len(rows)), Name: name, Group: keys[key].group, Device: deviceTitle(deviceName(key), keys[key].device.Model), Protocol: "appium", Source: source, Unit: unit, Baselines: map[string]BaselineComparisonCell{}}
 		if entry, ok := byRun[0][key]; ok {
 			row.Current, row.Group = entry.m, entry.group
 		}
@@ -515,6 +522,54 @@ func baselineDeviceCommandOnly(a, b *BaselineMeasurement) bool {
 		return m != nil && m.Device != nil && m.Device.Unavailable == deviceExperienceCommandOnly
 	}
 	return noUI(a) && noUI(b) && (commandOnly(a) || commandOnly(b))
+}
+
+// baselineRunWideQualifications are the qualifications every row against a
+// baseline has: its setup differences and the two on the run itself. Device
+// rows state them once, and keep only their own.
+func baselineRunWideQualifications(s *BaselineComparisonSnapshot, baselineID string) []string {
+	out := []string{baselineIncompleteCoverage, baselineRunNotComplete}
+	for _, d := range s.Setup {
+		if d.BaselineID == baselineID && d.Status != "match" {
+			out = append(out, d.Field+" "+d.Status)
+		}
+	}
+	return out
+}
+
+// baselineDeviceOwnQualifications are a device cell's qualifications without
+// the run-wide ones, and those it has of them.
+func baselineDeviceOwnQualifications(s *BaselineComparisonSnapshot, baselineID string, qualifications []string) (own, runWide []string) {
+	all := baselineRunWideQualifications(s, baselineID)
+	for _, q := range qualifications {
+		if slices.Contains(all, q) {
+			runWide = append(runWide, q)
+		} else {
+			own = append(own, q)
+		}
+	}
+	return own, runWide
+}
+
+// baselineDeviceRunWideLines state each baseline's run-wide qualifications of
+// the device rows once.
+func baselineDeviceRunWideLines(s *BaselineComparisonSnapshot) []string {
+	var lines []string
+	for _, b := range s.Baselines {
+		var found []string
+		for _, row := range s.Devices {
+			_, runWide := baselineDeviceOwnQualifications(s, b.ID, row.Baselines[b.ID].Qualification)
+			for _, q := range runWide {
+				if !slices.Contains(found, q) {
+					found = append(found, q)
+				}
+			}
+		}
+		if len(found) > 0 {
+			lines = append(lines, "All device rows against baseline "+b.ID+": "+strings.Join(found, "; ")+".")
+		}
+	}
+	return lines
 }
 
 // evaluateBaselineDeviceRegression adds the device step rows' evidence for
@@ -712,7 +767,11 @@ func baselineDeviceFindings(out *BaselineComparisonSnapshot) []BaselineCompariso
 			limits := slices.DeleteFunc(slices.Clone(cell.Qualification), func(q string) bool { return q == rose && *cell.Delta > 0 })
 			if len(limits) > 0 {
 				status = "unverified"
-				message += "; limited comparability (" + strings.Join(limits, "; ") + ")"
+				own, runWide := baselineDeviceOwnQualifications(out, b.ID, limits)
+				if len(runWide) > 0 {
+					own = append([]string{baselineDeviceRunsDiffer}, own...)
+				}
+				message += "; limited comparability (" + strings.Join(own, "; ") + ")"
 			}
 			findings = append(findings, BaselineComparisonFinding{BaselineID: b.ID, RowID: row.ID, Category: "device", Metric: metric, Message: message, Status: status})
 		}

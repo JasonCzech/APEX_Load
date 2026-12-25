@@ -612,7 +612,7 @@ func compareDeviceExperienceParity(t *testing.T, c parityCase, snapshot blockPar
 		}
 		return cell == first.UTC().Format("15:04:05")+"–"+last.UTC().Format("15:04:05")
 	}}
-	tables := parityTables(t, c, card, snapshot, "Devices", "Device outcomes", "Step timings", "Device resources", "Evidence files")
+	tables := parityTables(t, c, card, snapshot, "Devices", "Device outcomes", "Step timings", "Step command times and timeouts", "Device resources", "Evidence files")
 	first := func(cells []string) string { return cells[0] }
 	seen := compareParityTable(t, c, card, tables["Devices"], devices, first, map[string]parityColumn{
 		"Status": parityExact("status"), "Provider": parityExact("provider"), "Model": parityExact("model"), "OS": parityExact("os"), "Window (points)": parityExact("window"),
@@ -629,6 +629,11 @@ func compareDeviceExperienceParity(t *testing.T, c parityCase, snapshot blockPar
 		"Within target": value("within_target_pct"), "Target (ms)": value("target_ms"), "Launch": parityExact("launch"),
 	})
 	parityExpectAllSeen(t, c, card, "step timings", seen, parityCSVKeys(rows, "device_experience_timing"))
+	seen = compareParityTable(t, c, card, tables["Step command times and timeouts"], timings, func(cells []string) string { return cells[0] + " / " + cells[1] }, map[string]parityColumn{
+		"Timed out": {Metric: "timed_out"}, "UI P50 (ms)": value("ui_p50_ms"), "UI P90 (ms)": value("ui_p90_ms"),
+		"Command P50 (ms)": value("command_p50_ms"), "Command P90 (ms)": value("command_p90_ms"),
+	})
+	parityExpectAllSeen(t, c, card, "step command times", seen, parityCSVKeys(rows, "device_experience_timing"))
 	seen = compareParityTable(t, c, card, tables["Device resources"], resources, first, map[string]parityColumn{
 		"Samples": {Metric: "samples"}, "CPU avg (%)": value("cpu_avg_pct"), "CPU max (%)": value("cpu_max_pct"),
 		"Memory max (MB)": value("memory_max_mb"), "Memory growth (MB)": value("memory_growth_mb"), "Battery drop (points)": value("battery_drop_points"),

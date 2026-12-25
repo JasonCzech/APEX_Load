@@ -59,7 +59,7 @@ import {
   setScriptTransactionSlaEntry,
   type TransactionSlaDialogDraft,
 } from './scriptTransactionSlaModel'
-import { NO_RESPONSE_ACTION_TYPES, HTTP_RUNTIME_ACTION_TYPES, liveTableFormContext } from './catalogActionFormModel'
+import { NO_RESPONSE_ACTION_TYPES, HTTP_RUNTIME_ACTION_TYPES, appiumTapFormContext, liveTableFormContext } from './catalogActionFormModel'
 import { buildReferenceScope, type InsertionPoint, type LinkedColumns } from './referenceScopeModel'
 import { useSecretCatalog } from './useSecretCatalog'
 import { useAppiumAppUpload } from './useAppiumAppUpload'
@@ -11672,10 +11672,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const unboundAliases = useMemo(() => new Set(scenarioDataUsage.map(usage => usage.alias)), [scenarioDataUsage])
   const inspectorStepPath = activeInspectorScope?.subAction ? authorCodeFocus?.stepPath : undefined
   const inspectorStepPathKey = (inspectorStepPath || []).join('/')
-  // Only a live-table step's form reads the script's aliases, columns and earlier outputs.
+  // Only a live-table step's form reads the script's aliases, columns and earlier outputs; an iPad tap's reads the platform.
   const inspectorLiveTableContext = useMemo(() => activeInspectorScope?.action.type === 'live_table'
     ? liveTableFormContext(script, { phase: activeInspectorScope.phase, position: 'before', anchor: { phase: activeInspectorScope.phase, actionIndex: activeInspectorScope.actionIndex, stepPath: inspectorStepPathKey ? inspectorStepPathKey.split('/') : undefined } })
-    : undefined, [activeInspectorScope?.action.type, activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, script])
+    : activeInspectorScope?.action.type === 'appium_tap' ? appiumTapFormContext(script) : undefined, [activeInspectorScope?.action.type, activeInspectorScope?.actionIndex, activeInspectorScope?.phase, inspectorStepPathKey, script])
   // Stored secrets and their bound values, so the picker offers {{secret.NAME:field}}.
   // The bindings dialog bumps the generation after it creates or rebinds one.
   const secretCatalog = useSecretCatalog(projectId, authoringBaseline?.projection.library_placement.application_id || undefined, Boolean(activeInspectorScope), secretCatalogGeneration)

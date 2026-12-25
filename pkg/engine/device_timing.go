@@ -35,7 +35,8 @@ type stepDeviceCount struct {
 // (DeviceStepReadyBeforeTapKey) is no transition: it is counted as not
 // timed, and a transaction holding one is judged against no target, since
 // its time leaves that screen out. So is a step that cannot say when its
-// screen came (DeviceStepReadyCheckUnavailableKey).
+// screen came (DeviceStepReadyCheckUnavailableKey). The iteration's row
+// says the same, as its time is short by that screen too.
 func (vu *VUser) noteProtocolTiming(result *protocol.Result, counted *stepDeviceCount) {
 	if vu == nil || result == nil {
 		return
@@ -48,6 +49,11 @@ func (vu *VUser) noteProtocolTiming(result *protocol.Result, counted *stepDevice
 	}
 	if protocol.DeviceStepMark(result.ProtocolEvidence, protocol.DeviceStepReadyBeforeTapKey) || protocol.DeviceStepMark(result.ProtocolEvidence, protocol.DeviceStepReadyCheckUnavailableKey) {
 		result.DeviceNotTimed, result.DeviceTransition = true, false
+	}
+	if result.DeviceNotTimed {
+		// Like the idle wait, a later attempt takes nothing back: the
+		// iteration holds every attempt's time.
+		vu.iterationNotTimed = true
 	}
 	if protocol.DeviceStepMark(result.ProtocolEvidence, protocol.DeviceStepIdleWaitIncludedKey) {
 		// The spans around the step hold every attempt's time, so a later

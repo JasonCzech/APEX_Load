@@ -4,8 +4,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { AppiumConfig } from '../types/scripts'
 import AppiumAdvanced from './AppiumAdvanced'
 import AppiumAppFields from './AppiumAppFields'
-import { appiumTargetsIOS } from './appiumIPadModel'
-import AppiumIPadSetup from './AppiumIPadSetup'
+import { appiumTargetsIOS, ipadFreezeCheck, withIPadFreezeCheck } from './appiumIPadModel'
+import AppiumIPadSetup, { AppiumVideoNote } from './AppiumIPadSetup'
 import type { AppiumAppUpload } from './useAppiumAppUpload'
 import { MAX_GROUP_DEVICES } from './deviceListModel'
 import DeviceListEditor from './DeviceListEditor'
@@ -134,6 +134,10 @@ export default function AppiumRuntimeFields({
   const ios = appiumTargetsIOS(current)
   const shownGroup = useCanonicalGroupFilter()
   const deviceLogHintId = useId()
+  const videoHintId = useId()
+  const freezeHintId = useId()
+  // The check is APEX's own on an iPad's Appium server; a device cloud has none.
+  const freeze = ipadFreezeCheck(current)
   const changeSetup = (change: AppiumConfig) => {
     const next = providerPicked.current && change.provider?.name !== current.provider?.name ? { ...change, provider: current.provider } : change
     if (!current.provider?.name && next.provider?.name === 'local') setLocalChosen(true)
@@ -267,6 +271,7 @@ export default function AppiumRuntimeFields({
           title="capabilities, timing, metrics and evidence"
           set={[
             current.timing && 'Step timing', current.metrics && 'Device metrics', evidence.relaunch_after_crash === false && 'Relaunch off',
+            ios && freeze.on && 'Frozen app check',
             !!evidence.video_segment_seconds && 'Video segment length', evidence.keep_pixels_after_sensitive_input && 'Keep pixels', evidence.device_log && 'Device log',
           ]}
         >
@@ -362,16 +367,41 @@ export default function AppiumRuntimeFields({
             />
             <span>Relaunch the app after a crash</span>
           </label>
+          {ios && !cloud && (
+            <div className="appium-wide" data-override-path="config.appium.capabilities">
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={freeze.on}
+                  aria-describedby={freezeHintId}
+                  onChange={e => onChange(withIPadFreezeCheck(current, e.target.checked))}
+                />
+                <span>Detect a frozen app</span>
+              </label>
+              <span id={freezeHintId}>
+                {freeze.ignored && <span className="field-error">The accessibilityDeadline in Capabilities leaves the check off: it must be from 5 to 600 seconds.</span>}
+                {freeze.on && freeze.seconds > 5 && <span className="field-hint">This script sets {freeze.seconds} seconds: a freeze is reported, but a count of 0 is not. Use 5 for that.</span>}
+                {freeze.on && probe === 'screenshot' && <span className="field-hint">With the Screenshots probe, freezes are not measured.</span>}
+                <span className="field-hint">
+                  A step that finds the app frozen for about 5 seconds fails and has no time, so the times can look better while the app got worse: read the failed steps too, and compare only runs with the same setting. Needs XCUITest driver 12.22.4 or later. The check starts with the first tap or typing that is timed to its next screen. On a simulator, steps took about 15 to 25 ms longer. Writes appium:settings[accessibilityDeadline].
+                </span>
+              </span>
+            </div>
+          )}
           {/* The iPad setup has this switch; here it stands beside its segment length, unless both are on screen. */}
           {(!ios || shownGroup !== null) && (
-            <label className="checkbox-label" data-catalog-path="config.appium.evidence.video">
-              <input
-                type="checkbox"
-                checked={evidence.video === true}
-                onChange={e => setEvidence({ video: e.target.checked || undefined })}
-              />
-              <span>Record the device screen</span>
-            </label>
+            <div data-catalog-path="config.appium.evidence.video">
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={evidence.video === true}
+                  aria-describedby={videoHintId}
+                  onChange={e => setEvidence({ video: e.target.checked || undefined })}
+                />
+                <span>Record the device screen</span>
+              </label>
+              <AppiumVideoNote id={videoHintId} cloud={!!cloud} />
+            </div>
           )}
           <label data-catalog-path="config.appium.evidence.video_segment_seconds">
             <span>Video segment length (s)</span>
@@ -390,9 +420,6 @@ export default function AppiumRuntimeFields({
             />
             <span className="field-hint">
               Segments are cut between steps, from {APPIUM_MIN_VIDEO_SEGMENT_SECONDS} to {APPIUM_MAX_VIDEO_SEGMENT_SECONDS} seconds: Android stops a recording by itself at 180. Unset, it is {APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS} seconds, or {APPIUM_DEFAULT_IOS_VIDEO_SEGMENT_SECONDS} on an iPad of your own Appium server.
-            </span>
-            <span className="field-hint">
-              Video shows everything on the screen, notifications and the sign-in included, so use synthetic data. A real iPad on your own Appium server needs iPadOS 18 or newer and a root tunnel on its Mac (Help, Held iPads). Recording may slow the iPad.
             </span>
           </label>
           <label className="checkbox-label" data-catalog-path="config.appium.evidence.keep_pixels_after_sensitive_input">

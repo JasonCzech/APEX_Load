@@ -182,19 +182,22 @@ type DeviceStepRow struct {
 // timestamp is the device log's, on the device clock; with source app_state
 // it is when the observer found the crash, on the generator's.
 type DeviceStepCrash struct {
-	Kind               string   `json:"kind,omitempty"`
-	Source             string   `json:"source,omitempty"`
-	App                string   `json:"app,omitempty"`
-	Process            string   `json:"process,omitempty"`
-	Exception          string   `json:"exception,omitempty"`
-	Message            string   `json:"message,omitempty"`
-	Reason             string   `json:"reason,omitempty"`
-	Note               string   `json:"note,omitempty"`
-	Timestamp          string   `json:"timestamp,omitempty"`
-	DetectedBeforeStep bool     `json:"detected_before_step,omitempty"`
-	Events             int      `json:"events,omitempty"`
-	Frames             []string `json:"frames,omitempty"`
-	Lines              []string `json:"lines,omitempty"`
+	Kind               string `json:"kind,omitempty"`
+	Source             string `json:"source,omitempty"`
+	App                string `json:"app,omitempty"`
+	Process            string `json:"process,omitempty"`
+	Exception          string `json:"exception,omitempty"`
+	Message            string `json:"message,omitempty"`
+	Reason             string `json:"reason,omitempty"`
+	Note               string `json:"note,omitempty"`
+	Timestamp          string `json:"timestamp,omitempty"`
+	DetectedBeforeStep bool   `json:"detected_before_step,omitempty"`
+	// ClosedFromOutside: the app was closed, not crashed, by something
+	// outside the script (iOS logged a force quit no step did).
+	ClosedFromOutside bool     `json:"closed_from_outside,omitempty"`
+	Events            int      `json:"events,omitempty"`
+	Frames            []string `json:"frames,omitempty"`
+	Lines             []string `json:"lines,omitempty"`
 }
 
 // DeviceStepLaunch is a launch step's launch: the mode asked for, the

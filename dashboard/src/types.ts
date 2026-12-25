@@ -3170,6 +3170,8 @@ export interface DeviceSession {
   video_recordings?: number
   video_unavailable?: string
   video_cleanup?: string
+  /** Why an iOS session could not tell whether the app had frozen. */
+  freeze_check_unavailable?: string
 }
 
 // An Appium group's VUser that wrote rows but whose device session record
@@ -3291,6 +3293,8 @@ export interface DeviceExperienceTiming {
   /** Every run of the step; failed counts those among them that failed. */
   count: number
   failed: number
+  /** Failed runs classed as timeouts. */
+  timed_out?: number
   no_ui_time?: number
   /** How many of the no_ui_time runs were not timed because their screen was already there before the command. */
   ready_before_tap?: number
@@ -3299,6 +3303,9 @@ export interface DeviceExperienceTiming {
   ui_p50_ms?: number
   ui_p90_ms?: number
   ui_p95_ms?: number
+  /** The command's own time, over the same runs as the UI time. */
+  command_p50_ms?: number
+  command_p90_ms?: number
   percentile_quality?: string
   ui_unavailable?: string
   within_target_pct?: number
@@ -3432,6 +3439,7 @@ export interface DeviceStepCrash {
   // the crash (source app_state), when it was found, on the generator's.
   timestamp?: string
   detected_before_step?: boolean
+  closed_from_outside?: boolean
   events?: number
   frames?: string[]
   lines?: string[]

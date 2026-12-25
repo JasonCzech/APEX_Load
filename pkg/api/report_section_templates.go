@@ -800,6 +800,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{if .Files}}<h3>Evidence files</h3>
 <ul>{{range .Files}}<li><strong>{{.Device}}</strong>: {{range $i, $f := .Files}}{{if $i}}, {{end}}{{if $f.URL}}<a href="{{$f.URL}}">{{$f.Label}}</a>{{else}}<code>{{$f.Label}}</code>{{end}}{{end}}{{if .More}} and {{.More}} more{{end}}</li>{{end}}</ul>{{end}}
 {{template "device_experience_table" .Timings}}
+{{template "device_experience_table" .Commands}}
 {{template "device_experience_table" .Resources}}
 {{end}}{{end}}
 {{end}}

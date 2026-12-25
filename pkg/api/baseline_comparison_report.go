@@ -92,8 +92,23 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 		}
 		return fmt.Sprintf("mean %v · P50 %v · P90 %v · P95 %v · P99 %v · min/max %v/%v · n=%d (%d successful)%s · %v/s (%v successful/s) · errors %.2f%%", comparisonNumber(m.Mean), comparisonNumber(m.P50), comparisonNumber(m.P90), comparisonNumber(m.P95), comparisonNumber(m.P99), comparisonNumber(m.Min), comparisonNumber(m.Max), m.Samples, m.Successes, attempts, comparisonNumber(m.Throughput), comparisonNumber(m.SuccessfulThroughput), m.ErrorPct)
 	},
-	"device":    baselineDeviceSideText,
-	"join":      strings.Join,
+	"device": baselineDeviceSideText,
+	"join":   strings.Join,
+	// A device row keeps only its own notes; setup differences are stated once.
+	"deviceOwn": func(s *BaselineComparisonSnapshot, baselineID string, qualifications []string) string {
+		own, _ := baselineDeviceOwnQualifications(s, baselineID, qualifications)
+		return strings.Join(own, "; ")
+	},
+	"deviceRunWide": func(s *BaselineComparisonSnapshot, baselineID string) []string {
+		prefix := "All device rows against baseline " + baselineID + ": "
+		var lines []string
+		for _, line := range baselineDeviceRunWideLines(s) {
+			if strings.HasPrefix(line, prefix) {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	},
 	"cell":      func(row BaselineComparisonRow, id string) BaselineComparisonCell { return row.Baselines[id] },
 	"documents": baselineBrowserDocumentRows,
 	"tuple":     baselineBrowserDocumentTuple,
@@ -124,7 +139,7 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 <h4>Transactions — successful latency in milliseconds</h4><table><thead><tr><th>Transaction / group / load window</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>
 {{range $c.Transactions}}{{$b := cell . $id}}<tr><td>{{.Name}} / {{.Group}}{{with .Window}} / {{printf "%.0f" .Load}} VUsers, {{printf "%.0f–%.0f s" .StartSeconds .EndSeconds}}{{end}}</td><td>{{transaction .Current}}</td><td>{{transaction $b.Measurement}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>
 <h4>Resources — recorded means</h4><p>Prometheus means describe settled evaluations on the saved grid. Missing cells reduce coverage; evaluation levels do not reconstruct rates, totals or request percentiles.</p><table><thead><tr><th>Resource</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>{{range $c.Resources}}{{$b := cell . $id}}<tr><td>{{.Name}} ({{.Source}}), {{.Unit}}{{with .Provider}} · query {{.QueryID}} · {{.BackendProfile}} · {{.Statistic}} · {{.EvaluationStepSeconds}}s grid · {{.Dimensions}}{{end}}</td><td>{{measurement .Current}}</td><td>{{measurement $b.Measurement}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>
-{{if $c.Devices}}<h4>Devices — device observer steps and whole runs</h4><p>Each whole run, not the load windows. Step rows show the UI time P90 and median (launch times on an app launch step), the samples behind them, the failed runs and the successful runs not timed; whole-run rows show memory maximum and crashes. Rows pair by device label and step.</p><table><thead><tr><th>Device / step</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>{{range $c.Devices}}{{$b := cell . $id}}<tr><td>{{.Device}} / {{.Name}} ({{.Group}})</td><td>{{device .Current $c.Current}}</td><td>{{device $b.Measurement $ref}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>{{end}}
+{{if $c.Devices}}<h4>Devices — device observer steps and whole runs</h4><p>Each whole run, not the load windows. Step rows show the UI time P90 and median (launch times on an app launch step), the samples behind them, the failed runs and the successful runs not timed; whole-run rows show memory maximum and crashes. Rows pair by device label and step.</p><table><thead><tr><th>Device / step</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>{{range $c.Devices}}{{$b := cell . $id}}<tr><td>{{.Device}} / {{.Name}} ({{.Group}})</td><td>{{device .Current $c.Current}}</td><td>{{device $b.Measurement $ref}} · {{delta $b}}</td><td>{{deviceOwn $c $id $b.Qualification}}</td></tr>{{end}}</tbody></table>{{range deviceRunWide $c $id}}<p>{{.}}</p>{{end}}{{end}}
 {{with documents $c $id}}<h4>Browser documents — p75 of qualified final document measurements</h4><p>Compared only when algorithm, unit, lifecycle phase, frame scope, engine, device profile and runtime cohort all match; otherwise the first difference is named. Soft navigations: {{$c.BrowserSoftNavigation}} (not measured as navigations). Legacy action summaries are not compared here.</p><table><thead><tr><th>Metric tuple</th><th>Current p75</th><th>Baseline p75</th><th>Comparison</th></tr></thead><tbody>{{range .}}<tr><td>{{tuple .}}</td><td>{{observed .CurrentP75}} · n={{.CurrentFinal}}</td><td>{{observed .BaselineP75}} · n={{.BaselineFinal}}</td><td>{{documentChange .}}</td></tr>{{end}}</tbody></table>{{end}}
 <h4>Setup differences</h4>{{range $c.Setup}}{{if eq .BaselineID $id}}<p><strong>{{.Field}}: {{tokenLabel .Status}}</strong> · current {{.Current}} · baseline {{.Baseline}}</p>{{end}}{{end}}</div>{{end}}
 {{end}}{{else}}<p>No saved baseline comparison selected.</p>{{end}}`))
@@ -180,6 +195,7 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 			for _, f := range c.Findings {
 				*lines = append(*lines, f.Status+": "+f.Message)
 			}
+			*lines = append(*lines, baselineDeviceRunWideLines(c)...)
 			for _, row := range c.Devices {
 				for _, b := range c.Baselines {
 					cell := row.Baselines[b.ID]
@@ -187,8 +203,8 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 					if cell.Delta != nil {
 						line += fmt.Sprintf(" · change %+v ms", comparisonNumber(*cell.Delta))
 					}
-					if len(cell.Qualification) > 0 {
-						line += " · " + strings.Join(cell.Qualification, "; ")
+					if own, _ := baselineDeviceOwnQualifications(c, b.ID, cell.Qualification); len(own) > 0 {
+						line += " · " + strings.Join(own, "; ")
 					}
 					*lines = append(*lines, line)
 				}

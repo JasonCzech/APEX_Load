@@ -153,19 +153,19 @@ describe('DeviceExperienceArea', () => {
     api.sessions.mockResolvedValue(evidence(true))
     const device = { name: 'iPad', session_key: '1.TW9iaWxl', group: 'Mobile', vuser_id: 1, started: true, steps: 160, failed_steps: 45, crashes: 0, not_responding_unavailable: 'not measured on iOS', evidence: { videos: 0, screenshots: 0, logs: 0, omitted: [{ kind: 'device_screenshot', reason: 'secret_withheld', count: 3 }] } }
     const timings = [
-      { device: 'iPad', session_key: '1.TW9iaWxl', step: 'Open order', count: 150, failed: 45, ui_p50_ms: 500, ui_p90_ms: 800, ui_p95_ms: 1234, within_target_pct: 92.04, target_ms: 2000 },
+      { device: 'iPad', session_key: '1.TW9iaWxl', step: 'Open order', count: 150, failed: 45, timed_out: 40, command_p50_ms: 310, command_p90_ms: 420, ui_p50_ms: 500, ui_p90_ms: 800, ui_p95_ms: 1234, within_target_pct: 92.04, target_ms: 2000 },
       { device: 'iPad', session_key: '1.TW9iaWxl', step: 'Type user', count: 10, failed: 0, no_ui_time: 10, ui_unavailable: 'no run settled on a screen (a command-only step)', target_unavailable: 'no response-time target applies' },
     ]
     await renderArea({ ...report, device_experience: { devices: [device], timings, device_notes: ['iPad was a simulator.'] } } as unknown as RunArchiveReport)
     const [steps, outcomes] = Array.from(container.querySelectorAll('.device-tables table'))
     expect(steps.querySelector('caption')?.textContent).toContain('Step timings')
-    expect(Array.from(steps.querySelectorAll('thead th')).map(cell => `${cell.getAttribute('scope')}:${cell.textContent}`)).toEqual(['Device', 'Step', 'Runs', 'Failed', 'No UI time', 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Within target', 'Target (ms)', 'Launch'].map(name => `col:${name}`))
+    expect(Array.from(steps.querySelectorAll('thead th')).map(cell => `${cell.getAttribute('scope')}:${cell.textContent}`)).toEqual(['Device', 'Step', 'Runs', 'Failed', 'Timed out', 'No UI time', 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Command P50 (ms)', 'Command P90 (ms)', 'Within target', 'Target (ms)', 'Launch'].map(name => `col:${name}`))
     const rows = Array.from(steps.querySelectorAll('tbody tr')).map(tr => Array.from(tr.children).map(cell => cell.textContent))
     expect(rows).toEqual([
-      ['iPad', 'Open order', '150', '45', '0', '500', '800', '1,234', '92.0%', '2,000', '—'],
-      ['iPad', 'Type user', '10', '0', '10', 'not available: no run settled on a screen (a command-only step)', 'not available: no response-time target applies', '—'],
+      ['iPad', 'Open order', '150', '45', '40', '0', '500', '800', '1,234', '310', '420', '92.0%', '2,000', '—'],
+      ['iPad', 'Type user', '10', '0', '0', '10', 'not available: no run settled on a screen (a command-only step)', 'not available: no run settled on a screen (a command-only step)', 'not available: no response-time target applies', '—'],
     ])
-    expect(outcomes.querySelector('tbody tr')?.textContent).toBe('iPad160450not available: not measured on iOS0 videos, 0 screenshots, 0 device logs; left out: 3 screenshots (secret withheld)')
+    expect(outcomes.querySelector('tbody tr')?.textContent).toBe('iPad160450not available: not measured on iOS0 videos, 0 screenshots, 0 device logs; left out: 3 screenshots (a secret reached the device)')
     expect(container.querySelector('.device-tables')?.textContent).toContain('iPad was a simulator.')
     const before = (selector: string) => Boolean(steps.compareDocumentPosition(container.querySelector(selector)!) & Node.DOCUMENT_POSITION_FOLLOWING)
     expect(before('[data-testid="section-timeline"]')).toBe(true)
@@ -247,9 +247,43 @@ describe('DeviceExperienceArea', () => {
     await act(async () => button('open, 820 ms, passed')!.click())
     const panel = container.querySelector('[data-testid="device-step-panel"]')!
     expect(panel.textContent).toContain('Command time140 ms')
-    expect(panel.textContent).toContain('Hub round trip35 ms')
+    expect(panel.textContent).toContain('Network time to the Appium server35 ms')
     expect(button('Play from here')!.disabled).toBe(true)
     expect(panel.textContent).toContain('Video needs editor access.')
+  })
+
+  it('brings the panel of a selected step into view, and gives the focus back on Close', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    try {
+      await renderArea()
+      const bar = button('open, 820 ms, passed')!
+      bar.focus()
+      await act(async () => bar.click())
+      const panel = container.querySelector('[data-testid="device-step-panel"]')!
+      expect(document.activeElement).toBe(panel.querySelector('h3'))
+      expect(scrolled.mock.contexts).toContain(panel)
+      await act(async () => button('Close')!.click())
+      expect(container.querySelector('[data-testid="device-step-panel"]')).toBeNull()
+      expect(document.activeElement).toBe(bar)
+      // A browser that does not focus a clicked button: Close still returns to the step's bar.
+      ;(document.activeElement as HTMLElement).blur()
+      await act(async () => bar.click())
+      await act(async () => button('Close')!.click())
+      expect(document.activeElement).toBe(bar)
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+
+  it('titles an iPad’s lane as one, and says when its temperature was never read', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    const session = { ...report.device_sessions![0], device_label: 'iOS 27.3 · a1b2c3', platform: 'iOS', model: 'iPad15,3', device_kind: 'real' as const, thermal_start: 'nominal' }
+    await renderArea({ device_sessions: [session] } as unknown as RunArchiveReport)
+    const lane = container.querySelector('[data-testid="device-lane"]')!
+    expect(lane.querySelector('strong')?.textContent).toBe('iPad · iOS 27.3 · a1b2c3')
+    expect(lane.querySelector('.run-report-lane-label [role="note"]')?.textContent).toBe('temperature not known at the end')
   })
 
   it('shows a VUser with no session record by its first error, without reading its steps', async () => {
@@ -343,7 +377,7 @@ describe('DeviceExperienceArea', () => {
   })
 
   it('says when a session was cut, rows could not be read, and what the report leaves out', async () => {
-    api.sessions.mockResolvedValue({ ...evidence(true), incomplete: true, omitted: { size: 2 } })
+    api.sessions.mockResolvedValue({ ...evidence(true), incomplete: true, omitted: { session_byte_limit: 2 } })
     api.steps.mockResolvedValue({ ...steps, total: 25_000, truncated: true, unreadable_rows: 3 })
     // device_sessions_omitted counts the stale record too.
     await renderArea({ ...report, device_sessions_omitted: 5, device_sessions_stale: 1, device_sessions_unopened_omitted: 1 } as RunArchiveReport)
@@ -353,7 +387,7 @@ describe('DeviceExperienceArea', () => {
     expect(container.textContent).toContain('4 more device sessions are not listed in this report, so they have no lane.')
     expect(container.textContent).toContain('1 device session record sent when a VUser ended was not kept, so a lane may show an older device record.')
     expect(container.textContent).toContain('1 more VUser with no device session record is not listed.')
-    expect(container.textContent).toContain('Some device video, screenshots or logs were not kept in the archive (2 left out).')
+    expect(container.textContent).toContain('Some device video, screenshots or logs were not kept in the archive (2 left out). Why: the session reached its video limit (2).')
   })
 
   it('places a step with no index entry in its segment by time, and says it is approximate', async () => {

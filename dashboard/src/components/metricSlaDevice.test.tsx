@@ -200,5 +200,20 @@ it('labels a simulator beside a comparison\'s device figures and lists how the i
   await act(async () => root.render(<BaselineDevices snapshot={{ ...snapshot, device_notes: [note] }} />))
   expect([...container.querySelectorAll('ul[aria-label="Device conditions"] li')].map(item => item.textContent)).toEqual([note])
   await act(async () => root.render(<BaselineDevices snapshot={snapshot} />))
-  expect(container.querySelector('ul')).toBeNull()
+  expect(container.querySelector('ul[aria-label="Device conditions"]')).toBeNull()
+})
+
+it('states the setup differences of device rows once, and keeps a row’s own notes in its cell', async () => {
+  const measurement = { samples: 150, successes: 150, errors: 0, mean: 0, min: 0, max: 0, p50: 0, p90: 800, p95: 0, p99: 0, throughput: 0, successful_throughput: 0, error_pct: 0, coverage_pct: 100, instances: 1, device: { device: 'iPad', step: 'Login', ui_p90_ms: 800, ui_samples: 150 } }
+  const run = (id: string) => ({ id, name: `Release ${id}`, release_id: '', release_name: '', scenario_id: 's', status: 'COMPLETE', vusers: 1, peak_vusers: 1, pinned: false, archive_available: true })
+  const cell = (more: string[]) => ({ measurement, qualification: ['Group HTTP / VUsers unverified', 'Baseline run did not complete', ...more], approximate: false })
+  const row = (id: string, more: string[]) => ({ id, name: id, group: 'devices', device: 'iPad', source: 'device', unit: 'ms', current: measurement, baselines: { b: cell(more) } })
+  const snapshot = { baselines: [run('b')], setup: [{ baseline_id: 'b', field: 'Group HTTP / VUsers', current: '', baseline: '', status: 'unverified' }], devices: [row('device/0', ['Fewer than 100 device UI samples']), row('device/1', [])] }
+  await act(async () => root.render(<BaselineDevices snapshot={snapshot} />))
+  expect([...container.querySelectorAll('ul[aria-label="Differences between the runs"] li')].map(item => item.textContent)).toEqual(['All rows against Release b: Group HTTP / VUsers unverified; Baseline run did not complete.'])
+  const body = container.querySelector('tbody')!.textContent
+  expect(body).toContain('Fewer than 100 device UI samples')
+  expect(body).not.toContain('Group HTTP')
+  expect(body).not.toContain('did not complete')
+  expect(container.querySelectorAll('ul[aria-label="How device rows are compared"] li')).toHaveLength(5)
 })

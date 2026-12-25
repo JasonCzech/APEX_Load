@@ -81,6 +81,10 @@ func reclaimStaleDeviceEvidenceScratchIn(dir string) int {
 	return reclaimed
 }
 
+// deviceArtifactFileMode is the mode of a device file on disk (screen video,
+// screenshots and device logs, which can show personal data): its owner only.
+const deviceArtifactFileMode = 0o600
+
 // validDeclaredDeviceArtifact checks a manifest's device artifact entry.
 func validDeclaredDeviceArtifact(a RunArchiveEvidenceArtifact) bool {
 	kind, _, _, ok := protocol.ParseDeviceArtifactName(a.Name)
@@ -344,7 +348,7 @@ func (w *runArchiveWriter) writeDeviceArtifactFile(source io.Reader, size int64,
 	if !w.captureBudget.admitOptional(size) {
 		return "", protocol.DeviceEvidenceOmittedArchiveQuota, errors.New("archive capture has no room for optional evidence")
 	}
-	file, err := createArchiveArtifactExclusive(rootDir, name, 0o644, false)
+	file, err := createArchiveArtifactExclusive(rootDir, name, deviceArtifactFileMode, false)
 	if err != nil {
 		w.captureBudget.releaseOptional(size)
 		return "", protocol.DeviceEvidenceOmittedTransfer, err
@@ -559,6 +563,11 @@ func mergeRemoteDeviceArtifacts(workingDir string, manifest *RunArchiveManifest,
 				omitted[reason]++
 				reasons[name] = reason
 				continue
+			}
+			// A HAR's copy is readable by others; a device file's is not.
+			if err := os.Chmod(filepath.Join(workingDir, name), deviceArtifactFileMode); err != nil {
+				// A volume that refuses the change keeps the file, readable as before.
+				slog.Warn("could not restrict a device artifact's permissions", "artifact", name, "error", err)
 			}
 			state, err := accept(staged.entry)
 			if err != nil || state != storage.EvidenceReceiptAccepted {

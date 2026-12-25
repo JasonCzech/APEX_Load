@@ -869,8 +869,40 @@ func TestScriptWithoutATimedTapIsNotChecked(t *testing.T) {
 	if writes := freezeWrites(fake); len(writes) != 0 || fake.xcui.jsonReads != 0 || fake.xcui.freeze.infoAsks != 0 {
 		t.Fatalf("writes %v, %d looks", writes, fake.xcui.jsonReads)
 	}
-	if flushed := device.FlushDeviceSamples(); flushed == nil || !flushed.NoHangWatch {
+	// Only the end of the session says that the check never ran, and the
+	// record goes out with it.
+	if got := device.record.FreezeCheckUnavailable; got != "" {
+		t.Fatalf("the record says %q while the zero is claimed", got)
+	}
+	flushed := device.FlushDeviceSamples()
+	if flushed == nil || !flushed.NoHangWatch {
 		t.Fatalf("flushed %+v", flushed)
+	}
+	if record, ok := deviceprovider.RecordFromEvidence(flushed.SessionRecord); !ok || record.FreezeCheckUnavailable != freezeNeverLooked {
+		t.Fatalf("the flushed record %v", flushed.SessionRecord)
+	}
+}
+
+// A written limit that is not taken says so; a script that wrote none is told
+// nothing.
+func TestAFreezeLimitThatIsNotTakenIsSaid(t *testing.T) {
+	t.Parallel()
+	for why, written := range map[string]any{freezeLimitNotTaken: 3.0, "": nil} {
+		capabilities := map[string]any{"platformName": "iOS", "appium:automationName": "XCUITest", "appium:bundleId": shopApp}
+		if written != nil {
+			capabilities["appium:settings[accessibilityDeadline]"] = written
+		}
+		fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{waits: freezeWaits()}}
+		device, err := startAppiumWith(t, fake, capabilities, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result := run(t, device, wait("Search", time.Second)); !result.Success || !noHangWatch(result) {
+			t.Fatalf("%q, %+v", result.ErrorMessage, result.ClientMetrics)
+		}
+		if got := device.record.FreezeCheckUnavailable; got != why {
+			t.Fatalf("%v: the record says %q, want %q", written, got, why)
+		}
 	}
 }
 
@@ -1176,7 +1208,7 @@ func TestFrozenAppThatIsKilledIsAlsoCounted(t *testing.T) {
 	fake.mu.Unlock()
 	logged(fake, 0, boardExit(shopApp, segvExit))
 	result := run(t, device, wait("Search", time.Second))
-	if !isCrash(result) || !strings.HasSuffix(result.ErrorMessage, "SIGSEGV (it used memory it may not use) (detected before the step began)") || result.ProtocolEvidence[DeviceRelaunchEvidence] == nil {
+	if !isCrash(result) || !strings.Contains(result.ErrorMessage, " stopped: iOS says it crashed: SIGSEGV (it used memory it may not use). ") || !strings.HasSuffix(result.ErrorMessage, " before (detected before the step began)") || result.ProtocolEvidence[DeviceRelaunchEvidence] == nil {
 		t.Fatalf("%q, %v", result.ErrorMessage, result.ProtocolEvidence)
 	}
 	if device.crash.notResponding != 1 || device.crash.crashes != 1 || activated(fake) != 1 {
@@ -1272,15 +1304,16 @@ func TestZeroIsNotClaimedWhen(t *testing.T) {
 		extra map[string]any
 		limit time.Duration
 		act   func(*Appium, *fakeAppium)
+		why   string
 	}{
-		"old driver":     {fake: fakeXCUITest{waits: noXCUIWaits()}},
-		"no settings":    {fake: fakeXCUITest{waits: map[string]float64{}}},
-		"failed write":   {fake: fakeXCUITest{waits: freezeWaits(), failSettings: 1}},
-		"not taken":      {fake: fakeXCUITest{waits: freezeWaits(), settingRefused: freezeSetting}},
-		"longer limit":   {limit: maxProvenFreezeLimit + time.Second},
-		"screenshots":    {extra: map[string]any{"appium_timing_probe": ProbeScreenshot}},
-		"process hidden": {fake: fakeXCUITest{freeze: fakeFreeze{noInfo: true}}},
-		"held tap":       {fake: fakeXCUITest{waits: map[string]float64{idleWaitSetting: 10, freezeSetting: 0}, freeze: fakeFreeze{onTap: 2 * freezeTime}}},
+		"old driver":     {fake: fakeXCUITest{waits: noXCUIWaits()}, why: freezeNotOffered},
+		"no settings":    {fake: fakeXCUITest{waits: map[string]float64{}}, why: freezeNotOffered},
+		"failed write":   {fake: fakeXCUITest{waits: freezeWaits(), failSettings: 1}, why: freezeNotWritten},
+		"not taken":      {fake: fakeXCUITest{waits: freezeWaits(), settingRefused: freezeSetting}, why: freezeNotWritten},
+		"longer limit":   {limit: maxProvenFreezeLimit + time.Second, why: freezeLimitTooLong},
+		"screenshots":    {extra: map[string]any{"appium_timing_probe": ProbeScreenshot}, why: freezeScreenshotProbe},
+		"process hidden": {fake: fakeXCUITest{freeze: fakeFreeze{noInfo: true}}, why: freezeAppNotConfirmed},
+		"held tap":       {fake: fakeXCUITest{waits: map[string]float64{idleWaitSetting: 10, freezeSetting: 0}, freeze: fakeFreeze{onTap: 2 * freezeTime}}, why: freezeMayBeHidden},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := &fakeAppium{looks: 2, xcui: test.fake}
@@ -1292,6 +1325,9 @@ func TestZeroIsNotClaimedWhen(t *testing.T) {
 			result := run(t, device, tap(map[string]any{"settle": "none"}))
 			if !result.Success || !device.crash.announcedNoHang {
 				t.Fatalf("%q, a zero is claimed", result.ErrorMessage)
+			}
+			if got := device.record.FreezeCheckUnavailable; got != test.why {
+				t.Fatalf("the record says %q, want %q", got, test.why)
 			}
 		})
 	}
@@ -1335,6 +1371,10 @@ func TestZeroIsNotClaimedWhen(t *testing.T) {
 	if checked(t, device); !device.freeze.usable || !device.driver.looks.now().on || !device.crash.announcedNoHang {
 		t.Fatalf("usable %v, no zero %v", device.freeze.usable, device.crash.announcedNoHang)
 	}
+	// The first cause stays, on the new session's record too.
+	if got := device.record.FreezeCheckUnavailable; got != freezeNotWritten {
+		t.Fatalf("the new session's record says %q", got)
+	}
 }
 
 // A new session's limit is off, whatever the last one's was.
@@ -1363,6 +1403,9 @@ func TestCloudIOSGetsNoFreezeCheckAndNoLogRead(t *testing.T) {
 	device := startFreezeShop(t, fake, nil)
 	if first := run(t, device, wait("Search", time.Second)); !first.Success || !noHangWatch(first) {
 		t.Fatalf("%q, %+v", first.ErrorMessage, first.ClientMetrics)
+	}
+	if got := device.record.FreezeCheckUnavailable; got != freezeOnDeviceCloud {
+		t.Fatalf("the record says %q", got)
 	}
 	setStates(fake, appStateNotRunning)
 	stopped := run(t, device, snap())

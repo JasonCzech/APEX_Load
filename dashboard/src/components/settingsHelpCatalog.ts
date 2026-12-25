@@ -729,8 +729,8 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     destinationId: 'retention',
     scopeLabel: 'Entire deployment',
     bounds: 'Integer >= 1 day (7 by default)',
-    whatItDoes: 'Sets how many days after a run its device screen recordings and screenshots can be downloaded.',
-    implications: 'Recordings can show personal data on the device, so they stop being served after this window even while the rest of the run archive is kept; their files are removed when the archive itself is pruned.',
+    whatItDoes: 'Sets how many days after a run its device screen recordings, screenshots and device logs can be downloaded.',
+    implications: 'They can show personal data on the device, so they stop being served after this window, but their files are not deleted: they stay in the run archive, on disk or in object storage, until that archive is pruned. Archive pruning is off by default and runs only when you apply it, so until then the files are kept without limit.',
   },
   {
     key: 'archive_retention.har_artifact_dir',

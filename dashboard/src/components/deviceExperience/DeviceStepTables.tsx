@@ -1,3 +1,4 @@
+import { deviceOmissionReasonText } from '../deviceOmissionText'
 import type { DeviceExperienceDevice, DeviceExperienceEvidence, DeviceExperienceTiming, RunArchiveDeviceExperience } from '../../types'
 
 // The report's Step timings and Device outcomes (the same rows, columns and
@@ -25,7 +26,7 @@ function evidenceText(evidence: DeviceExperienceEvidence | undefined): string {
   const kinds: Record<string, string> = { device_video: 'video', device_screenshot: 'screenshot', device_log: 'device log' }
   const kept = [counted(evidence.videos, 'video'), counted(evidence.screenshots, 'screenshot'), counted(evidence.logs, 'device log')].join(', ')
   if (!omitted.length) return kept
-  return `${kept}; left out: ${omitted.map(item => `${counted(item.count, kinds[item.kind] ?? item.kind.replace(/_/g, ' '))} (${item.reason.replace(/_/g, ' ')})`).join(', ')}`
+  return `${kept}; left out: ${omitted.map(item => `${counted(item.count, kinds[item.kind] ?? item.kind.replace(/_/g, ' '))} (${deviceOmissionReasonText(item.reason)})`).join(', ')}`
 }
 
 const NUMBER = 'device-table-number'
@@ -33,17 +34,24 @@ const NUMBER = 'device-table-number'
 function TimingRow({ timing, alreadyThere }: { timing: DeviceExperienceTiming; alreadyThere: boolean }) {
   const prefix = timing.percentile_quality ? '≈' : ''
   const percentiles = [timing.ui_p50_ms, timing.ui_p90_ms, timing.ui_p95_ms]
+  const commands = [timing.command_p50_ms, timing.command_p90_ms]
+  // The command's time covers the same runs as the UI time, so it is missing for the same reason.
+  const noCommand = notAvailable(timing.ui_p50_ms === undefined ? timing.ui_unavailable : 'no command time was recorded')
   const share = timing.within_target_pct === undefined ? undefined : `${timing.within_target_pct.toFixed(1)}%`
   return <tr>
     <td>{timing.device}</td>
     <th scope="row">{timing.step}</th>
     <td className={NUMBER}>{count(timing.count)}</td>
     <td className={NUMBER}>{count(timing.failed)}</td>
+    <td className={NUMBER}>{count(timing.timed_out ?? 0)}</td>
     <td className={NUMBER}>{count(timing.no_ui_time ?? 0)}</td>
     {alreadyThere && <td className={NUMBER}>{count(timing.ready_before_tap ?? 0)}</td>}
     {percentiles.every(value => value === undefined)
       ? <td colSpan={3} className="device-table-reason">{notAvailable(timing.ui_unavailable)}</td>
       : percentiles.map((value, index) => <td key={index} className={NUMBER}>{value === undefined ? notAvailable(timing.ui_unavailable) : `${prefix}${ms(value)}`}</td>)}
+    {commands.every(value => value === undefined)
+      ? <td colSpan={2} className="device-table-reason">{noCommand}</td>
+      : commands.map((value, index) => <td key={index} className={NUMBER}>{value === undefined ? noCommand : `${prefix}${ms(value)}`}</td>)}
     {share === undefined && timing.target_ms === undefined
       ? <td colSpan={2} className="device-table-reason">{notAvailable(timing.target_unavailable)}</td>
       : <>
@@ -76,11 +84,11 @@ export default function DeviceStepTables({ experience }: { experience: RunArchiv
     {notes.map(note => <p key={note} className="run-report-muted" role="note">{note}</p>)}
     {timings.length > 0 ? <div className="run-report-table-wrap" role="region" aria-label="Step timings table" tabIndex={0}>
       <table className="run-report-table" data-table-pagination="off">
-        <caption>Step timings <span>Each whole run. UI time is from the command being sent to the screen settling; percentiles cover successful, timed runs only.</span></caption>
+        <caption>Step timings <span>Each whole run. UI time is from the command being sent to the screen settling; percentiles cover successful, timed runs only. Command time is how long the tap or launch command itself took in those runs.</span></caption>
         <thead><tr>
-          <th scope="col">Device</th><th scope="col">Step</th><th scope="col">Runs</th><th scope="col">Failed</th><th scope="col">No UI time</th>
+          <th scope="col">Device</th><th scope="col">Step</th><th scope="col">Runs</th><th scope="col">Failed</th><th scope="col">Timed out</th><th scope="col">No UI time</th>
           {alreadyThere && <th scope="col">Already there</th>}
-          <th scope="col">UI P50 (ms)</th><th scope="col">UI P90 (ms)</th><th scope="col">UI P95 (ms)</th><th scope="col">Within target</th><th scope="col">Target (ms)</th><th scope="col">Launch</th>
+          <th scope="col">UI P50 (ms)</th><th scope="col">UI P90 (ms)</th><th scope="col">UI P95 (ms)</th><th scope="col">Command P50 (ms)</th><th scope="col">Command P90 (ms)</th><th scope="col">Within target</th><th scope="col">Target (ms)</th><th scope="col">Launch</th>
         </tr></thead>
         <tbody>{timings.map(timing => <TimingRow key={`${timing.session_key}\u0000${timing.step}`} timing={timing} alreadyThere={alreadyThere} />)}</tbody>
       </table>

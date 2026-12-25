@@ -184,8 +184,13 @@ function CatalogField({ field, action, required, count, context, onChange }: Fie
   const id = useId()
   const value = fieldValue(action, field.name)
   const label = catalogFieldLabel(field)
-  const hint = field.doc ? <small id={`${id}-doc`}>{field.doc}</small> : null
-  const describedBy = field.doc ? `${id}-doc` : undefined
+  // Without this element an iPad tap ends at any change on the screen.
+  const prompt = context?.ipadTaps && action.type === 'appium_tap' && field.name === 'params.ready' && !value && fieldValue(action, 'params.settle') !== 'none'
+  const hint = <>
+    {prompt && <small id={`${id}-prompt`}><strong>Name the next screen's element for a tap that waits for the server.</strong> Without it the step ends at any change on the screen, such as a spinner label or a highlighted button. For a tap that changes nothing, set Settle to none.</small>}
+    {field.doc ? <small id={`${id}-doc`}>{field.doc}</small> : null}
+  </>
+  const describedBy = [prompt ? `${id}-prompt` : '', field.doc ? `${id}-doc` : ''].filter(Boolean).join(' ') || undefined
   const caption = <span>{label}{required ? <span className="catalog-required"> (required)</span> : null}</span>
   const widget = field.widget || ''
   const alias = typeof fieldValue(action, 'params.alias') === 'string' ? String(fieldValue(action, 'params.alias')) : ''

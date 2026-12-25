@@ -368,7 +368,7 @@ func (c *archiveReadCaches) cachedRunArchiveReport(record *storage.RunArchiveRec
 // IOS3: the device rows' device_kind, window_size, orientation and thermal
 // states, and the section's device_notes, and again for the findings on them and
 // the wording of the notes; IOS5: why a timing row's runs were not timed).
-const runArchiveReportComputationRevision = "report-compute.ios5"
+const runArchiveReportComputationRevision = "report-compute.ios6"
 
 func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {
 	if record == nil {

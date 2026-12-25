@@ -445,6 +445,9 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 	scrubSensitiveStructuredResult(tx, publicationConfig)
 	scrubSensitiveResultWithOptions(tx, publicationConfig, false)
 	boundResultEvidence(tx)
+	if vu.markIterationNotTimed {
+		tx.DeviceNotTimed = true
+	}
 	tx.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(tx.Extractions), tx)
 	vu.markTransactionIdleWait(tx)
 	tx.Interrupted = !tx.Success && vu.interruptedFailure()

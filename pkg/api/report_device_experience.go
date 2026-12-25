@@ -191,19 +191,22 @@ type deviceExperienceFiles struct {
 }
 
 type deviceExperienceView struct {
-	Absent    string
-	Intro     string
-	Notes     []string
-	Devices   deviceExperienceTable
-	Outcomes  deviceExperienceTable
-	Timings   deviceExperienceTable
+	Absent   string
+	Intro    string
+	Notes    []string
+	Devices  deviceExperienceTable
+	Outcomes deviceExperienceTable
+	Timings  deviceExperienceTable
+	// Commands are the timing rows' command times and timeouts, row for row.
+	Commands  deviceExperienceTable
 	Resources deviceExperienceTable
 	// PrintedTimings are the slowest timing rows (by UI P95) the PDF and
 	// the deck print, PrintedNote what they leave out.
-	PrintedTimings deviceExperienceTable
-	PrintedNote    string
-	Files          []deviceExperienceFiles
-	Charts         []reportDocumentChartSpec
+	PrintedTimings  deviceExperienceTable
+	PrintedCommands deviceExperienceTable
+	PrintedNote     string
+	Files           []deviceExperienceFiles
+	Charts          []reportDocumentChartSpec
 	// CSV holds the section's data rows as section, key, metric, value.
 	CSV [][4]string
 }
@@ -379,7 +382,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		if hasWindow {
 			csv(section, key, "window", window)
 		}
-		for _, known := range [][2]string{{"device_kind", device.DeviceKind}, {"thermal_start", device.ThermalStart}, {"thermal_end", device.ThermalEnd}} {
+		for _, known := range [][2]string{{"device_kind", device.DeviceKind}, {"thermal_start", deviceThermalCSV(device.DeviceKind, device.ThermalStart)}, {"thermal_end", deviceThermalCSV(device.DeviceKind, device.ThermalEnd)}} {
 			if known[1] != "" {
 				csv(section, key, known[0], known[1])
 			}
@@ -418,6 +421,16 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		view.Timings.Columns = slices.Insert(view.Timings.Columns, 5, "Already there")
 		view.Timings.Numeric = slices.Insert(view.Timings.Numeric, 5, true)
 	}
+	// The command times and timeouts have a table of their own, row for row
+	// beside the UI times: in one table they would not fit a printed page.
+	hasCommands := slices.ContainsFunc(experience.Timings, func(timing DeviceExperienceTiming) bool { return timing.CommandP50Ms != nil || timing.TimedOut > 0 })
+	if hasCommands {
+		view.Commands = deviceExperienceTable{
+			Caption: "Step command times and timeouts",
+			Columns: []string{"Device", "Step", "Timed out", "UI P50 (ms)", "UI P90 (ms)", "Command P50 (ms)", "Command P90 (ms)"},
+			Numeric: []bool{false, false, true, true, true, true, true},
+		}
+	}
 	for _, timing := range experience.Timings {
 		percentile := func(value *float64) string {
 			if value == nil {
@@ -437,6 +450,13 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 			target = strings.TrimSuffix(formatReportMs(*timing.TargetMs), " ms")
 		}
 		launch := deviceExperienceLaunchText(timing)
+		commandReason := deviceExperienceCommandReason(timing)
+		command := func(value *float64) string {
+			if value == nil {
+				return deviceExperienceNotAvailable(commandReason)
+			}
+			return percentile(value)
+		}
 		row := []deviceExperienceCell{
 			text(timing.Device), text(timing.Step), text(formatReportCount(timing.Count)), text(formatReportCount(timing.Failed)), text(formatReportCount(timing.NoUITime)),
 			text(percentile(timing.UIP50Ms)), text(percentile(timing.UIP90Ms)), text(percentile(timing.UIP95Ms)), text(within), text(target), text(launch),
@@ -444,12 +464,21 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		if alreadyThere {
 			row = slices.Insert(row, 5, text(formatReportCount(timing.ReadyBeforeTap)))
 		}
+		if hasCommands {
+			commands := []deviceExperienceCell{
+				text(timing.Device), text(timing.Step), text(formatReportCount(timing.TimedOut)),
+				text(percentile(timing.UIP50Ms)), text(percentile(timing.UIP90Ms)), text(command(timing.CommandP50Ms)), text(command(timing.CommandP90Ms)),
+			}
+			spanDeviceExperienceReasons(commands, view.Commands.Numeric)
+			view.Commands.Rows = append(view.Commands.Rows, commands)
+		}
 		spanDeviceExperienceReasons(row, view.Timings.Numeric)
 		view.Timings.Rows = append(view.Timings.Rows, row)
 		const section = "device_experience_timing"
 		key := timing.Device + " / " + timing.Step
 		csv(section, key, "runs", formatCSVInt(timing.Count))
 		csv(section, key, "failed", formatCSVInt(timing.Failed))
+		csv(section, key, "timed_out", formatCSVInt(timing.TimedOut))
 		csv(section, key, "no_ui_time", formatCSVInt(timing.NoUITime))
 		if alreadyThere {
 			csv(section, key, "ready_before_tap", formatCSVInt(timing.ReadyBeforeTap))
@@ -457,6 +486,8 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		csv(section, key, "ui_p50_ms", deviceExperienceCSVFloat(timing.UIP50Ms, timing.UIUnavailable))
 		csv(section, key, "ui_p90_ms", deviceExperienceCSVFloat(timing.UIP90Ms, timing.UIUnavailable))
 		csv(section, key, "ui_p95_ms", deviceExperienceCSVFloat(timing.UIP95Ms, timing.UIUnavailable))
+		csv(section, key, "command_p50_ms", deviceExperienceCSVFloat(timing.CommandP50Ms, commandReason))
+		csv(section, key, "command_p90_ms", deviceExperienceCSVFloat(timing.CommandP90Ms, commandReason))
 		quality := deviceExperienceNotAvailable(timing.UIUnavailable)
 		if timing.UIP50Ms != nil {
 			quality = reportCSVPercentileQuality(timing.PercentileQuality)
@@ -470,7 +501,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 	if experience.TimingsOmittedRuns > 0 {
 		view.Notes = append(view.Notes, fmt.Sprintf("%s of device and step rows past the report's %d %s not timed.", reportCountNoun(experience.TimingsOmittedRuns, "run", "runs"), deviceExperienceMaxTimings, pluralVerb(experience.TimingsOmittedRuns)))
 	}
-	view.PrintedTimings = view.Timings
+	view.PrintedTimings, view.PrintedCommands = view.Timings, view.Commands
 	if len(experience.Timings) > deviceExperiencePrintedTimings {
 		order := make([]int, len(experience.Timings))
 		for i := range order {
@@ -497,6 +528,17 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		}
 		printed.Caption = fmt.Sprintf("Step timings (the %d slowest by UI P95)", deviceExperiencePrintedTimings)
 		view.PrintedTimings = printed
+		if hasCommands {
+			// The same rows as the printed timings.
+			commands := view.Commands
+			commands.Rows = make([][]deviceExperienceCell, 0, len(order))
+			for _, index := range order {
+				commands.Rows = append(commands.Rows, view.Commands.Rows[index])
+			}
+			commands.Caption = fmt.Sprintf("Step command times and timeouts (the %d slowest by UI P95)", deviceExperiencePrintedTimings)
+			view.PrintedCommands = commands
+			view.Commands.PDFOmit = view.Timings.PDFOmit
+		}
 		view.PrintedNote = fmt.Sprintf("The %d slowest of %d device and step rows by UI P95 are printed; the CSV export lists every row.", deviceExperiencePrintedTimings, len(experience.Timings))
 		view.Timings.PDFNote = view.PrintedNote
 	}
@@ -626,6 +668,15 @@ func deviceExperienceEvidenceText(evidence DeviceExperienceEvidence) string {
 		text += "; left out: " + strings.Join(omitted, ", ")
 	}
 	return text
+}
+
+// deviceExperienceCommandReason is why a timing row has no command time: the
+// reason it has no UI time, whose runs it covers, else that none was recorded.
+func deviceExperienceCommandReason(timing DeviceExperienceTiming) string {
+	if timing.UIP50Ms == nil {
+		return timing.UIUnavailable
+	}
+	return "no command time was recorded"
 }
 
 func deviceExperienceLaunchText(timing DeviceExperienceTiming) string {
@@ -765,7 +816,7 @@ func pdfDeviceExperienceLines(d *runArchiveHTMLReportData, lines *[]string) {
 	for _, chart := range view.Charts {
 		*lines = append(*lines, reportDocumentChartMarker+chart.ID)
 	}
-	for _, table := range []deviceExperienceTable{view.Devices, view.Outcomes, view.PrintedTimings, view.Resources} {
+	for _, table := range []deviceExperienceTable{view.Devices, view.Outcomes, view.PrintedTimings, view.PrintedCommands, view.Resources} {
 		if len(table.Rows) == 0 {
 			continue
 		}
@@ -827,8 +878,16 @@ func lightDeviceExperienceLines(d *runArchiveHTMLReportData, lines *[]string) {
 		for i, index := range order {
 			timings.Rows[i] = view.Timings.Rows[index]
 		}
+		if len(view.Commands.Rows) == len(order) {
+			commands := view.Commands
+			commands.Rows = slices.Clone(commands.Rows)
+			for i, index := range order {
+				commands.Rows[i] = view.Commands.Rows[index]
+			}
+			view.Commands = commands
+		}
 	}
-	for _, table := range []deviceExperienceTable{view.Outcomes, view.Resources, timings, view.Devices} {
+	for _, table := range []deviceExperienceTable{view.Outcomes, view.Resources, timings, view.Devices, view.Commands} {
 		if len(table.Rows) == 0 {
 			continue
 		}
@@ -875,7 +934,7 @@ func csvDeviceExperienceRows(d *runArchiveHTMLReportData, write reportCSVWriteFu
 // timing rows).
 func pptxDeviceExperienceTables(view deviceExperienceView) []pptxTable {
 	var tables []pptxTable
-	for _, source := range []deviceExperienceTable{view.Devices, view.Outcomes, view.PrintedTimings, view.Resources} {
+	for _, source := range []deviceExperienceTable{view.Devices, view.Outcomes, view.PrintedTimings, view.PrintedCommands, view.Resources} {
 		if len(source.Rows) == 0 {
 			continue
 		}
