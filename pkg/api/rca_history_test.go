@@ -69,6 +69,9 @@ func TestRCAHistoryComparesRuns(t *testing.T) {
 	cut := facts("e2", both)
 	cut.measured.HypothesesCut = true
 	previous := facts("e2", both, orders)
+	// Cart's cause has evidence at orders too, which moved less this time.
+	beside := facts("e2", both, cart)
+	beside.measured.Beside = []string{rca.CauseKey(orders[0], "service:orders")}
 	// Orders showed only against a baseline run, which this run has another of.
 	key := rca.CauseKey(orders[0], "service:orders")
 	against := facts("e2", both, orders)
@@ -84,6 +87,7 @@ func TestRCAHistoryComparesRuns(t *testing.T) {
 		"nothing before":           {facts("e2", both, orders), nil, "orders unknown", ""},
 		"came back":                {facts("e2", both, orders), &previous, "orders recurring", ""},
 		"another, and one gone":    {facts("e2", both, cart), &previous, "cart new", "orders resolved"},
+		"part of another now":      {beside, &previous, "cart new", "orders unknown"},
 		"not measured now":         {facts("e2", nil), &previous, "", "orders unknown"},
 		"measured elsewhere now":   {facts("e2", []string{"cart"}), &previous, "", "orders unknown"},
 		"an invalid run now":       {invalid, &previous, "", "orders unknown"},

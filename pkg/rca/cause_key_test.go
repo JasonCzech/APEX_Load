@@ -242,6 +242,8 @@ func TestMissedCauses(t *testing.T) {
 	within, against := CauseEvidence{cpu, ScopeTime}, CauseEvidence{cpu, ScopeLoad}
 	cut := at("", within)
 	cut.HypothesesCut = true
+	beside := at("", within)
+	beside.Beside = []string{key}
 	for name, c := range map[string]struct {
 		m, by MeasuredCauses
 		want  string
@@ -256,6 +258,7 @@ func TestMissedCauses(t *testing.T) {
 		"it is the baseline the cause is over": {at("older", within), by(run, against), ""},
 		"what showed it is not known":          {at("", within), by(""), CauseNotMeasured},
 		"causes left out":                      {cut, by("", within), CauseNotMeasured},
+		"part of a cause elsewhere":            {beside, by("", within), CauseBeside},
 	} {
 		if got := c.m.Missed(c.by, key, signature, locus); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
@@ -296,6 +299,40 @@ func TestUnfinishedAnalysesJudgeNoCause(t *testing.T) {
 		c.change(later)
 		if got := judgedBy(MeasureCauses(later, input), whole, cause.Signature, cause.CauseLocus); got != c.judged {
 			t.Errorf("%s: judged %t", name, got)
+		}
+	}
+}
+
+// Two databases behind one symptom are one cause, keyed by the one that moved more.
+// Where the other did in another run, neither is said to be gone.
+func TestACauseWithEvidenceInTwoPlaces(t *testing.T) {
+	const x, y = "service:orders-db", "service:stock-db"
+	run := func(ordersPeak, stockPeak float64) MeasuredCauses {
+		a := Assessment{Hypotheses: []Hypothesis{{Signature: signatures.PoolExhaustion.Name, Chain: []ChainStep{{From: "x", To: "s"}, {From: "y", To: "s"}}}}}
+		var input AnalysisInput
+		for id, of := range map[string]struct {
+			node string
+			peak float64
+		}{"x": {x, ordersPeak}, "y": {y, stockPeak}} {
+			a.Graph.Nodes = append(a.Graph.Nodes, GraphNode{ID: of.node})
+			a.Anomalies = append(a.Anomalies, Anomaly{ID: id, Series: "monitor/prometheus/" + id + "/pool/0", Scope: ScopeTime, PeakZ: of.peak, Nodes: []string{of.node}})
+			input.Detection.Series = append(input.Detection.Series, Series{ID: "monitor/prometheus/" + id + "/pool/0", Kind: SeriesProvider, Role: RoleCause, Measures: signatures.KindPool, Nodes: []string{of.node}})
+		}
+		a.Detection.Judged = allJudged(input.Detection.Series)
+		a.keyCauses(nil, nil)
+		return MeasureCauses(&a, input)
+	}
+	before, after := run(20, 10), run(10, 20)
+	for _, c := range []struct {
+		m, by MeasuredCauses
+		locus string
+	}{{after, before, x}, {before, after, y}} {
+		key := CauseKey(signatures.PoolExhaustion.Name, c.locus)
+		if len(c.by.Shown[key]) == 0 {
+			t.Fatalf("%s did not show: %+v", c.locus, c.by)
+		}
+		if got := c.m.Missed(c.by, key, signatures.PoolExhaustion.Name, c.locus); got != CauseBeside {
+			t.Errorf("%s: %q", c.locus, got)
 		}
 	}
 }
