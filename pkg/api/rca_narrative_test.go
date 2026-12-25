@@ -368,7 +368,7 @@ func TestRCANarrativeSaysThatAPlaceIsNoCause(t *testing.T) {
 		only := tc.only
 		a := narrativeTestAssessment(tc.confidence)
 		a.Hypotheses[0].Signature, a.Hypotheses[0].LocatesOnly = "downstream_slowdown", only
-		a.Hypotheses[0].ConfidenceReasons = []string{rca.ReasonLocatesOnly}
+		a.Hypotheses[0].ConfidenceReasons = []string{rca.ReasonSameRequests}
 		a.Hypotheses[0].Chain[0].Relation = rca.RelationSameRequests
 		n := narrativeOf(a)
 		what := ""

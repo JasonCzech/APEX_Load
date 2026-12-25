@@ -56,6 +56,10 @@ const SeriesUnitEvents = "events"
 // marginals.
 const SeriesJointPrefix = "action_dimensions/"
 
+// SeriesThrottleRate ends the ID of a series of how many of a transaction's or an
+// action's requests were throttled.
+const SeriesThrottleRate = "throttle_rate"
+
 // SeriesNewConnections ends the ID of a dependency's share of requests that
 // opened a new connection.
 const SeriesNewConnections = "new_connection_rate"
@@ -1902,18 +1906,18 @@ func (d *detector) returned(dir *direction) int {
 		return 0
 	}
 	lowest := slices.Min(before)
-	back, down, run := 0, 0, 0
+	// waiting are those of a run that count once it is long enough.
+	back, down, run, waiting := 0, 0, 0, 0
 	for i := dir.onset; i < len(d.points); i++ {
 		if dir.sign*d.zs[i] > p.K {
-			run++
+			run, waiting = run+1, waiting+1
 		} else {
-			run = 0
+			run, waiting = 0, 0
 		}
-		switch {
-		case run == p.ConfirmBuckets:
-			back, down = i+1, down+run
-		case run > p.ConfirmBuckets || d.points[i].Value < lowest:
-			back, down = i+1, down+1
+		if run >= p.ConfirmBuckets {
+			back, down, waiting = i+1, down+waiting, 0
+		} else if d.points[i].Value < lowest {
+			back, down, waiting = i+1, down+1, max(waiting-1, 0)
 		}
 	}
 	after := pointValues(d.points[back:])

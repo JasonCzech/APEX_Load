@@ -56,6 +56,20 @@ func TestADipOfAPatternedRateRecovers(t *testing.T) {
 	}
 }
 
+// Completions are back once they were for as long as they were down, each bucket
+// counted once.
+func TestADipIsOverAfterAsLongAsItLasted(t *testing.T) {
+	for _, down := range []int{30, 60} {
+		for after, recovered := range map[int]bool{down - 1: false, down: true} {
+			values := append(append(repeating(201, 7, 7, 6), repeating(down, 2)...), repeating(after, 7, 7, 6)...)
+			anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(len(values)), Series: []Series{completions(values)}})
+			if len(anomalies) != 1 || anomalies[0].Recovered != recovered {
+				t.Errorf("%d s down, %d s back: %+v", down, after, anomalies)
+			}
+		}
+	}
+}
+
 // What follows a dip must be no shorter than a baseline takes, and as before on
 // average: completions that stay lower, or have only just come back, are not back.
 func TestADipThatIsNotSeenToEndStaysOpen(t *testing.T) {

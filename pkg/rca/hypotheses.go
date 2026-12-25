@@ -309,20 +309,18 @@ func callEvidence(series, evidence string) bool {
 	return false
 }
 
-// ownRequests reports whether a series is what the run's own requests to a
-// dependency measured, given what it measures. A symptom of a transaction or an
-// action that made them is measured on them too. What a queue holds, and what a
-// provider says of a dependency, are measured apart.
-func ownRequests(s Series, evidence string) bool {
-	if !strings.HasPrefix(s.ID, NodeDependency+"/") || s.Kind == SeriesBroker || s.eventRule() != "" {
-		return false
-	}
-	switch evidence {
-	case signatures.KindDownstreamLatency, signatures.KindDownstreamErrors, signatures.KindDNS, signatures.KindConnect, signatures.KindTLS,
-		signatures.KindPayloadSize, signatures.KindRetries, signatures.KindRateLimit:
-		return true
-	}
-	return false
+// ownRequests reports whether a cause is measured on the run's own requests and
+// messages, as a symptom of the transaction or action that made them is. What a
+// broker says of its queue, and a provider of a dependency, are measured apart.
+func ownRequests(s Series) bool {
+	return s.Kind != SeriesBroker && ofRequests(s.ID)
+}
+
+// ofRequests reports whether an ID is of a dependency's series, or of how many
+// requests of a transaction or an action were throttled.
+func ofRequests(id string) bool {
+	return strings.HasPrefix(id, NodeDependency+"/") || strings.HasSuffix(id, "/"+SeriesThrottleRate) &&
+		(strings.HasPrefix(id, NodeTransaction+"/") || strings.HasPrefix(id, NodeAction+"/") || strings.HasPrefix(id, SeriesJointPrefix))
 }
 
 // overBefore reports whether a cause's change had ended before a symptom began, by
@@ -887,7 +885,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			// That its requests are the symptom's is known only where a call of it is.
-			shared := connected && ownRequests(s, evidence) && !DeviceSeries(symptom.Series)
+			shared := connected && ownRequests(s) && !DeviceSeries(symptom.Series)
 			if reason := drained(a, symptom, evidence); reason != "" {
 				available := ctx.Available[evidence]
 				available.Slight = append(available.Slight, reason)
@@ -1398,11 +1396,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		}
 		switch {
 		case connected && !apart && !allFollow:
-			if h.LocatesOnly && h.Confidence != ConfidenceLow {
-				h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonLocatesOnly)
-			} else {
-				h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonSameRequests)
-			}
+			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonSameRequests)
 		case precedes && connected && len(sized) > 0:
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence began before the symptom by more than both onsets' uncertainty")
 		case precedes && connected:
@@ -1433,7 +1427,6 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 
 // Reasons a hypothesis gives for evidence measured on the symptom's own requests.
 const (
-	ReasonLocatesOnly = "the evidence is measured on the symptom's own requests: it can say where they changed, not what came first, and the cause inside the dependency is not known from it"
 	// ReasonOverBefore follows the name of a series.
 	ReasonOverBefore   = " is measured on the symptom's own requests and was last seen to be changed before the symptom began,"
 	ReasonSameRequests = "the evidence is measured on the symptom's own requests, so which of the two came first is not known"

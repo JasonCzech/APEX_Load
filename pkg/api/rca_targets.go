@@ -88,7 +88,7 @@ func targetSeriesMetrics(rule TransactionSLARule) (metrics []string, exact bool)
 	case metric == "output_tokens_per_sec":
 		return []string{"output_tokens_per_s"}, true
 	case metric == "throttle_rate_pct":
-		return []string{"throttle_rate"}, true
+		return []string{rca.SeriesThrottleRate}, true
 	}
 	return nil, false
 }

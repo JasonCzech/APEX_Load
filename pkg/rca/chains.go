@@ -312,7 +312,7 @@ func (l *chainLinker) pieceOrder(cause, effect evidencePiece) string {
 	if cause.start.Before(effect.start.Add(-l.lead)) && !cause.end.After(effect.start) {
 		return signatures.Follows
 	}
-	if a, b := l.series[cause.series], l.series[effect.series]; ownRequests(a, measures(a)) && ownRequests(b, measures(b)) {
+	if a, b := l.series[cause.series], l.series[effect.series]; ownRequests(a) && ownRequests(b) {
 		return sharedOrder(*cause.change, *effect.change)
 	}
 	return onsetOrder(*cause.change, *effect.change)
@@ -323,7 +323,7 @@ func (l *chainLinker) lag(cause, effect Anomaly) *Temporal {
 	if l.temporal == nil || l.series[cause.Series].eventRule() != "" || l.series[effect.Series].eventRule() != "" {
 		return nil
 	}
-	if a, b := l.series[cause.Series], l.series[effect.Series]; ownRequests(a, measures(a)) && ownRequests(b, measures(b)) {
+	if a, b := l.series[cause.Series], l.series[effect.Series]; ownRequests(a) && ownRequests(b) {
 		return nil
 	}
 	if l.compared == MaxChainComparisons {

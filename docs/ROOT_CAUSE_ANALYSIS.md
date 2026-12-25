@@ -774,8 +774,9 @@ evidence.
   5% are the same level. An interval summary that comes late (by over a quarter
   of an interval) or not at all ends a level. `steady_time_not_judged` says when
   the run held a load, within 5%, for a minute or more that is in no level because
-  of that: for how long, how many summaries were late or missing, and when and by
-  how much the first was. It names the loads that no level is of, as a peak stage
+  of that: for how long, how many times it was broken up (once for a gap, however
+  many summaries it spans, and once for a summary that did not say what time it
+  covers), and when and by how much first. It names the loads that no level is of, as a peak stage
   broken up from its start is not judged at all. The stretches are not joined.
   Ramps, pauses, the 30 s a level settles, and stages too short for a level even
   with every summary in time are not counted.
@@ -1619,9 +1620,12 @@ device's launch and screen times.
   by more than both onsets' uncertainty; otherwise they are unordered, and a
   cause that began later by more than that contradicts. An onset within its
   uncertainty of a level's settle period is `load_coincident`.
-- **The symptom's own requests.** A dependency's server time, error rate, DNS,
-  connection and TLS time, response size, retries and throttling are measured on
-  the run's own requests, and so is the time of the transaction that made them.
+- **The symptom's own requests.** All that the run's clients measured of a
+  dependency (server time, error rate, DNS, connection and TLS time, response size,
+  retries and throttling, and of messages the acknowledgement time, age, offset lag
+  and redeliveries) is measured on the run's own requests, and so are a transaction's
+  or an action's throttling (`throttle_rate`) and the results of the transaction that
+  made them.
   Where the graph connects the two they are one measurement read twice, on
   windows and in numbers of their own, so which seems to begin first is chance.
   Their order is unknown (`same_requests` in the chain), and neither a lag, a
@@ -1638,8 +1642,9 @@ device's launch and screen times.
   the lead margin (5 minutes) is no evidence.
   `locates_only` marks a hypothesis of a slow or failing dependency, a network
   phase or larger responses whose connected evidence is nothing else. Its reasons
-  and the narrative say that the requests changed there and that the cause there is
-  not known, unless its confidence is `low`: then it is not called a place. How much
+  say that which came first is not known, and the narrative that the requests changed
+  there and that the cause there is not known, unless its confidence is `low`: then it
+  is not called a place. How much
   of the change is there is said only where it was measured. A dependency that nothing
   connects to the symptom, as when no calls were recorded, is measured apart, keeps its
   order and is `low`. What a provider measured of the dependency, or a broker of its
@@ -2972,9 +2977,10 @@ was not read.
 
 **What moved first.** Every change has the uncertainty of its start
 (`onset_uncertainty_ms`). When more than one may have been first, `order_unclear`
-is set, those have `may_be_first`, and the panel names no first one. A dependency's
-requests that seem to change before a transaction or an action do not order the two,
-as they may be its own; ones that changed later are later. `pattern` says
+is set, those have `may_be_first`, and the panel names no first one. What is
+measured on the run's own requests (see **The symptom's own requests**) and seems to
+change before a transaction or an action does not order the two, as they may be its
+own; what changed later is later. `pattern` says
 that a change is no step: more variable (`dispersion`), in the slowest results only
 (`tail`) or in `bursts`.
 

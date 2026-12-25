@@ -332,8 +332,8 @@ func TestInferenceSignaturesOnTTFTAndTPOTSymptoms(t *testing.T) {
 		t.Fatalf("expected high-confidence kv_cache_saturation explaining both TTFT and TPOT symptoms, got %+v", kvHyp)
 	}
 	rlHyp := hypothesisFor(hypotheses, "rate_limited")
-	if rlHyp == nil || rlHyp.Confidence != ConfidenceHigh {
-		t.Fatalf("expected high-confidence rate_limited from throttle_rate series, got %+v", rlHyp)
+	if rlHyp == nil || rlHyp.Confidence != ConfidenceMedium {
+		t.Fatalf("expected medium-confidence rate_limited from throttle_rate series, got %+v", rlHyp)
 	}
 }
 

@@ -44,7 +44,7 @@ func TestADependencysOwnRequestsLocateASymptomAndDoNotOrderIt(t *testing.T) {
 		if h == nil || h.Rank != 1 || out.Outcome != OutcomeSupported || len(h.Path) != 3 {
 			t.Fatalf("%s: %s %+v", name, out.Outcome, h)
 		}
-		if h.Confidence != ConfidenceMedium || !h.LocatesOnly || !slices.Contains(h.ConfidenceReasons, ReasonLocatesOnly) {
+		if h.Confidence != ConfidenceMedium || !h.LocatesOnly || !slices.Contains(h.ConfidenceReasons, ReasonSameRequests) {
 			t.Errorf("%s: %s, locates only %v: %v", name, h.Confidence, h.LocatesOnly, h.ConfidenceReasons)
 		}
 		if reasonWith(h.ConfidenceReasons, "began before") || reasonWith(h.ConfidenceReasons, "most of the change") {
@@ -55,6 +55,18 @@ func TestADependencysOwnRequestsLocateASymptomAndDoNotOrderIt(t *testing.T) {
 				t.Errorf("%s: %+v", name, step)
 			}
 		}
+	}
+}
+
+// The reasons say of the order alone what the evidence cannot, so they hold when
+// the run's validity then lowers the confidence and it is called a place no longer.
+func TestTheReasonsOfALowPlaceDoNotCallItOne(t *testing.T) {
+	graph, series := sharedCase(0, false)
+	validity, exhausted := validityRun(callsSeconds), true
+	validity.DataExhausted = &exhausted
+	h := hypothesisFor(Analyze(AnalysisInput{Validity: validity, Detection: DetectionInput{Series: series, Levels: secondLevels()}, Graph: graph}, nil).Hypotheses, "downstream_slowdown")
+	if h == nil || h.Confidence != ConfidenceLow || h.ConfidenceCap == nil || !slices.Contains(h.ConfidenceReasons, ReasonSameRequests) || reasonWith(h.ConfidenceReasons, "where they changed") {
+		t.Fatalf("%+v", h)
 	}
 }
 
@@ -85,6 +97,51 @@ func TestADependencysFailuresLocateTheSymptoms(t *testing.T) {
 	}
 }
 
+// The age of a message is measured on the messages the symptom waits for, and a
+// transaction's throttling on its own requests. A broker's lag is measured apart.
+func TestMessagesAndThrottlingOfTheSymptomDoNotOrderIt(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "Receive", "orders")}}
+	rng := rand.New(rand.NewSource(25))
+	earlier := func(id, kind, measures, unit string, before, after float64) Series {
+		s := onSeconds(detectSeries(id, stepped(rng, callsSeconds, callsCauseAt-60, before, after, before/40)))
+		s.Kind, s.Measures, s.Unit = kind, measures, unit
+		return s
+	}
+	of := func(s Series) Series {
+		s.Role, s.Nodes = RoleCause, []string{DependencyNodeID("http:orders")}
+		return s
+	}
+	joint := earlier(SeriesJointPrefix+`["Receive","","",""]/throttle_rate`, SeriesErrorRate, signatures.KindRateLimit, "%", .5, 30)
+	joint.Nodes = []string{ActionNodeID("Receive")}
+	errors := onSeconds(detectSeries("transaction/checkout/error_rate", stepped(rng, callsSeconds, callsCauseAt, 1, 30, .3)))
+	errors.Kind, errors.Unit = SeriesErrorRate, "%"
+	for name, tc := range map[string]struct {
+		symptom, cause Series
+		signature      string
+		confidence     string
+	}{
+		"message age":                {symptomP95(rng, "checkout", 300, 900), of(earlier("dependency/http:orders/messaging/age_ms", SeriesClient, signatures.KindConsumerLag, "ms", 80, 680)), "consumer_lag", ConfidenceMedium},
+		"offset lag":                 {symptomP95(rng, "checkout", 300, 900), of(earlier("dependency/http:orders/messaging/offset_lag", SeriesClient, signatures.KindConsumerLag, SeriesUnitMessages, 80, 680)), "consumer_lag", ConfidenceMedium},
+		"a broker's lag":             {symptomP95(rng, "checkout", 300, 900), of(earlier("dependency/http:orders/broker/lag", SeriesBroker, signatures.KindConsumerLag, SeriesUnitMessages, 80, 680)), "consumer_lag", ConfidenceHigh},
+		"a transaction's throttling": {errors, earlier("transaction/checkout/throttle_rate", SeriesErrorRate, signatures.KindRateLimit, "%", .5, 30), "rate_limited", ConfidenceMedium},
+		"its action's throttling":    {errors, earlier("action/Receive/throttle_rate", SeriesErrorRate, signatures.KindRateLimit, "%", .5, 30), "rate_limited", ConfidenceMedium},
+		"its action's, by network":   {errors, joint, "rate_limited", ConfidenceMedium},
+	} {
+		h := hypothesisFor(analyzeCalls(graph, nil, tc.symptom, tc.cause).Hypotheses, tc.signature)
+		if h == nil || h.Confidence != tc.confidence || h.LocatesOnly {
+			t.Errorf("%s: %+v", name, h)
+			continue
+		}
+		relation := RelationSameRequests
+		if tc.confidence == ConfidenceHigh {
+			relation = RelationPrecedes
+		}
+		if h.Chain[0].Relation != relation || slices.Contains(h.ConfidenceReasons, ReasonSameRequests) != (relation == RelationSameRequests) {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}
+
 // What a provider measures of the dependency is measured apart: it keeps its
 // order, and the high confidence that gives.
 func TestAProvidersMeasureOfADependencyKeepsItsOrder(t *testing.T) {
@@ -109,6 +166,11 @@ func TestSharedRequestsMayBothBeFirst(t *testing.T) {
 	// One that changed once the transaction had is later.
 	if got := MayBeFirst([]Anomaly{at("transaction/checkout/p95_ms", 1), at("dependency/http:payments/server_ms", 30)}); !slices.Equal(got, []bool{true, false}) {
 		t.Fatal(got)
+	}
+	for _, requests := range []string{"dependency/kafka:orders/messaging/ack_ms", "dependency/kafka:orders/messaging/age_ms", "transaction/checkout/throttle_rate", "action/pay/throttle_rate"} {
+		if got := MayBeFirst([]Anomaly{at(requests, 1), at("transaction/checkout/p95_ms", 3)}); !slices.Equal(got, []bool{true, true}) {
+			t.Errorf("%s: %v", requests, got)
+		}
 	}
 	if got := MayBeFirst([]Anomaly{at("dependency/kafka:orders/broker/depth", 1), at("transaction/checkout/p95_ms", 3)}); !slices.Equal(got, []bool{true, false}) {
 		t.Fatal(got)
@@ -210,7 +272,7 @@ func TestADependencyThatWasBackBeforeTheSymptomIsNoPlaceOfIt(t *testing.T) {
 				t.Errorf("%s, %s: %+v", name, signature, h)
 				continue
 			}
-			if over := tc.confidence == ConfidenceLow; over != reasonWith(h.ConfidenceReasons, ReasonOverBefore) || over == slices.Contains(h.ConfidenceReasons, ReasonLocatesOnly) {
+			if over := tc.confidence == ConfidenceLow; over != reasonWith(h.ConfidenceReasons, ReasonOverBefore) || !slices.Contains(h.ConfidenceReasons, ReasonSameRequests) {
 				t.Errorf("%s, %s: %v", name, signature, h.ConfidenceReasons)
 			}
 		}

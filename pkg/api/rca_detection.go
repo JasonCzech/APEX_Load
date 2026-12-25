@@ -563,7 +563,7 @@ func (t *transactionSeries) templatesFor(name string, bucket time.Duration) (*tr
 		ttft:               series("ttft_p95_ms", rca.SeriesLatency, signatures.KindTTFT, "ms", analysis.KindObservation),
 		tpot:               series("tpot_p95_ms", rca.SeriesLatency, signatures.KindTPOT, "ms", analysis.KindObservation),
 		outputTokensPerSec: series("output_tokens_per_s", rca.SeriesThroughput, signatures.KindThroughput, "tokens/s", analysis.KindCounter),
-		throttleRate:       series("throttle_rate", rca.SeriesErrorRate, signatures.KindRateLimit, "%", analysis.KindCounter),
+		throttleRate:       series(rca.SeriesThrottleRate, rca.SeriesErrorRate, signatures.KindRateLimit, "%", analysis.KindCounter),
 	}
 	// A failure is as rare here as in a dependency's error rate.
 	created.errorRate.Dispersion = 100

@@ -52,7 +52,7 @@ func TestSteadyTimeInNoLevelIsSaid(t *testing.T) {
 				return -1
 			}
 			return 10
-		}, nil), []string{"4m", "missing"}},
+		}, nil), []string{"4m", "broke it up 7 times", "missing"}},
 		"a clean run":                       {steadyRun(started, 600, steady, nil), nil},
 		"one gap, and a level on each side": {steadyRun(started, 600, steady, map[int]float64{300: .53}), nil},
 		"a gap close to the end":            {steadyRun(started, 600, steady, map[int]float64{560: .53}), nil},

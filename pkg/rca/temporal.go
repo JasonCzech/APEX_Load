@@ -130,7 +130,7 @@ func newTemporalJudge(anomalies []Anomaly, all []Series, levels []LoadLevel, lea
 	for _, symptom := range symptoms {
 		offered := 0
 		for _, cause := range causes {
-			if s := series[cause.Series]; cause.Scope == symptom.Scope && !ownRequests(s, measures(s)) && onsetOrder(cause, symptom) == signatures.Unordered {
+			if s := series[cause.Series]; cause.Scope == symptom.Scope && !ownRequests(s) && onsetOrder(cause, symptom) == signatures.Unordered {
 				offered++
 			}
 		}

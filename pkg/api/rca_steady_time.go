@@ -24,8 +24,9 @@ type heldLoad struct {
 	cuts []steadyCut
 }
 
-// steadyCut is a summary that did not follow the one before it: seconds late, or
-// a whole interval and more missing.
+// steadyCut is where a summary did not follow the one before it: it came seconds
+// late, or a whole interval and more is missing, however many summaries that is. It
+// has no seconds where a summary did not say what time it covers.
 type steadyCut struct {
 	at, seconds float64
 	missing     bool
@@ -171,6 +172,6 @@ func steadyTimeLimitations(summaries []IntervalSummaryRecord, started time.Time,
 		missed = fmt.Sprintf(" (%s of it at a load that was not judged at all: %s)", long(unjudged), rcaListed(labels, "; "))
 	}
 	return []rca.Limitation{{Code: limitationSteadyTimeNotJudged, Detail: fmt.Sprintf(
-		"the run held its load for another %s that no steady level holds%s, so changes then were not looked for: interval summaries were late or missing %d times, each of which ends a level, first at %s, where %s",
+		"the run held its load for another %s that no steady level holds%s, so changes then were not looked for: interval summaries that were late, missing or did not say what time they cover broke it up %d times, first at %s, where %s",
 		long(lost), missed, len(cuts), started.Add(time.Duration(first.at*float64(time.Second))).UTC().Format(time.RFC3339), what)}}
 }
