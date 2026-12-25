@@ -592356,6 +592356,9 @@ paths:
                                 rejected:
                                   type: integer
                                   format: int64
+                                skipped:
+                                  type: integer
+                                  format: int64
                                 tested:
                                   type: integer
                                   format: int64
@@ -595456,6 +595459,9 @@ paths:
                                 rejected:
                                   type: integer
                                   format: int64
+                                skipped:
+                                  type: integer
+                                  format: int64
                                 tested:
                                   type: integer
                                   format: int64
@@ -597570,6 +597576,9 @@ paths:
                                   type: number
                                   format: double
                                 rejected:
+                                  type: integer
+                                  format: int64
+                                skipped:
                                   type: integer
                                   format: int64
                                 tested:
@@ -601945,6 +601954,9 @@ paths:
                                   type: number
                                   format: double
                                 rejected:
+                                  type: integer
+                                  format: int64
+                                skipped:
                                   type: integer
                                   format: int64
                                 tested:

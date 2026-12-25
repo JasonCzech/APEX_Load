@@ -515,7 +515,7 @@ export interface RcaDetection {
   spikes: { series: string; at: string; value: number; z: number; scope: string; level: string; buckets?: number; end?: string }[]
   // tests count, for symptoms and for causes, the series tested for changes
   // that chance explains, those that could not be, and the changes set aside.
-  tests?: { family: 'symptom' | 'cause' | string; tested: number; untested: number; rejected: number; level: number }[]
+  tests?: { family: 'symptom' | 'cause' | string; tested: number; untested: number; skipped?: number; rejected: number; level: number }[]
   // judged_series_seconds is how long symptoms and causes were judged, for
   // evaluating detection; null once the assessment was cut to a size, absent
   // before engine v14.

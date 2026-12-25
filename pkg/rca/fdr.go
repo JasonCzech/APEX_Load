@@ -25,12 +25,15 @@ const minChance = 1e-9
 type DetectionTests struct {
 	Family string `json:"family"`
 	// Tested counts the tests, one per series and scope, and Untested the
-	// series with none: no level of theirs had a baseline. Series of events are
-	// judged by count and are in neither.
+	// series looked at with none: no level of theirs had a baseline. Skipped are
+	// those never looked at, as a limit of the analysis was reached first.
+	// Series of events are judged by count and are in none.
 	Tested   int `json:"tested"`
 	Untested int `json:"untested"`
+	Skipped  int `json:"skipped,omitempty"`
 	// Rejected counts the changes set aside (Anomaly.FDRRejected). Of the tests
-	// whose changes are kept, about a share Level at most is chance.
+	// that passed, about a share Level at most is chance; a symptom's change that
+	// breached a limit is kept though it did not pass.
 	Rejected int     `json:"rejected"`
 	Level    float64 `json:"level"`
 }
@@ -114,8 +117,9 @@ func (t levelTest) chance(null *nullTable) float64 {
 // chance. Each series and scope is one test: the least chance of any of its
 // levels, times how many there were. The Benjamini-Hochberg procedure keeps the
 // tests of a family that hold at most a share FDRLevel of chance ones. A
-// symptom that breached a limit matters whatever its chance.
-func (o *detectOutput) controlDiscoveries(series []Series, targets []Target) ([]DetectionTests, *Limitation) {
+// symptom that breached a limit matters whatever its chance. skipped are the
+// series detection never came to.
+func (o *detectOutput) controlDiscoveries(series, skipped []Series, targets []Target) ([]DetectionTests, *Limitation) {
 	null := cmp.Or(o.null, nullScores())
 	if stale := null.stale(o.params); stale || o.params.FDRLevel <= 0 {
 		return nil, &Limitation{Code: LimitationFDRNotApplied, Detail: "the chance of a change this large is not known for these detection parameters, so none was set aside as chance"}
@@ -124,9 +128,20 @@ func (o *detectOutput) controlDiscoveries(series []Series, targets []Target) ([]
 	family := make(map[string]string, len(series))
 	tested := map[string]bool{}
 	out := []DetectionTests{{Family: RoleSymptom, Level: o.params.FDRLevel}, {Family: RoleCause, Level: o.params.FDRLevel}}
+	familyOf := func(s Series) int {
+		if s.eventRule() != "" {
+			return -1
+		}
+		return slices.IndexFunc(out, func(t DetectionTests) bool { return t.Family == s.role() })
+	}
 	for _, s := range series {
-		if role := s.role(); s.eventRule() == "" && (role == RoleSymptom || role == RoleCause) {
-			family[s.ID] = role
+		if i := familyOf(s); i >= 0 {
+			family[s.ID] = out[i].Family
+		}
+	}
+	for _, s := range skipped {
+		if i := familyOf(s); i >= 0 {
+			out[i].Skipped++
 		}
 	}
 	chances, levels := map[key]float64{}, map[key]int{}

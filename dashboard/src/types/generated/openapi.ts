@@ -37090,6 +37090,7 @@ export interface operations {
                   "family": string;
                   "level": number;
                   "rejected": number;
+                  "skipped"?: number;
                   "tested": number;
                   "untested": number;
                 }>;
@@ -97119,6 +97120,7 @@ export interface operations {
                   "family": string;
                   "level": number;
                   "rejected": number;
+                  "skipped"?: number;
                   "tested": number;
                   "untested": number;
                 }>;
@@ -98083,6 +98085,7 @@ export interface operations {
                   "family": string;
                   "level": number;
                   "rejected": number;
+                  "skipped"?: number;
                   "tested": number;
                   "untested": number;
                 }>;
@@ -99059,6 +99062,7 @@ export interface operations {
                   "family": string;
                   "level": number;
                   "rejected": number;
+                  "skipped"?: number;
                   "tested": number;
                   "untested": number;
                 }>;

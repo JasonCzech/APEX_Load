@@ -1069,12 +1069,12 @@ func rcaConfidenceModelLines(m *rca.ConfidenceModel) []string {
 }
 
 // rcaChangeTestLines say, for the symptoms and for the causes, how many tests
-// for a change were made, what could not be tested and what was set aside as
-// chance.
+// for a change were made, what could not be tested or was never looked at, and
+// what was set aside as chance.
 func rcaChangeTestLines(tests []rca.DetectionTests) []string {
 	var lines []string
 	for _, t := range tests {
-		if t.Tested+t.Untested == 0 {
+		if t.Tested+t.Untested+t.Skipped == 0 {
 			continue
 		}
 		family := "Symptoms"
@@ -1087,8 +1087,18 @@ func rcaChangeTestLines(tests []rca.DetectionTests) []string {
 			}
 			return formatReportCount(int64(n)) + " " + many
 		}
-		lines = append(lines, fmt.Sprintf("%s: %s for a change; %s not tested, for want of a baseline; %s set aside as chance. About %s at most of the tests whose changes are kept are chance.", family,
-			count(t.Tested, "test", "tests"), count(t.Untested, "series", "series"), count(t.Rejected, "change", "changes"), rcaShareText(t.Level)))
+		text := fmt.Sprintf("%s: %s for a change; %s not tested, with too little data to compare", family, count(t.Tested, "test", "tests"), count(t.Untested, "series", "series"))
+		if t.Skipped > 0 {
+			text += "; " + count(t.Skipped, "series", "series") + " not looked at, as the analysis reached its limits first"
+		}
+		text += "; " + count(t.Rejected, "change", "changes") + " set aside as chance."
+		if t.Tested > 0 {
+			text += " Of the tests that passed, about " + rcaShareText(t.Level) + " at most are chance."
+			if t.Family == rca.RoleSymptom {
+				text += " A change that breached a target is kept whether or not it passed."
+			}
+		}
+		lines = append(lines, text)
 	}
 	return lines
 }

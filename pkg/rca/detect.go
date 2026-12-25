@@ -547,7 +547,10 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	if excluded > 0 {
 		limitations = append(limitations, Limitation{Code: LimitationCumulativeExcluded, Detail: fmt.Sprintf("%d cumulative series accumulate from an origin and are not compared bucket to bucket", excluded)})
 	}
+	// Those from reached on are never looked at.
+	offered, reached := series, len(series)
 	if keep := budgeter.Series(len(series)); keep < len(series) {
+		reached = keep
 		series, detection.Status = series[:keep], DetectionPartial
 	}
 	var baseline map[string]Series
@@ -575,9 +578,9 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	baselineComparableEvaluated := 0
 	qualificationSeen := map[string]bool{}
 	coarsened, widest := 0, time.Duration(0)
-	for _, s := range series {
+	for i, s := range series {
 		if budgeter.Exhausted() {
-			detection.Status = DetectionPartial
+			detection.Status, reached = DetectionPartial, i
 			break
 		}
 		if s.Kind == SeriesBrowserDocument {
@@ -601,8 +604,8 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 				continue
 			}
 		}
-		offered := len(s.Points)
-		if s = boundedSeries(s, budgeter); len(s.Points) < offered && s.Native == 0 {
+		points := len(s.Points)
+		if s = boundedSeries(s, budgeter); len(s.Points) < points && s.Native == 0 {
 			detection.Status = DetectionPartial
 		}
 		if s.Native > 0 {
@@ -664,7 +667,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	isSymptom := func(a Anomaly) bool { return symptomKind(a, kindOf[a.Series]) != "" }
 	isDetail := func(a Anomaly) bool { return kindOf[a.Series].role() == RoleDetail }
 	var untested *Limitation
-	if detection.Tests, untested = out.controlDiscoveries(series, input.targets); untested != nil {
+	if detection.Tests, untested = out.controlDiscoveries(offered[:reached], offered[reached:], input.targets); untested != nil {
 		limitations = append(limitations, *untested)
 	}
 	out.boundDeviceBursts(isDevice, isSymptom)

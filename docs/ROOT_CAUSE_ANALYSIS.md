@@ -857,7 +857,8 @@ evidence.
   first. The series does not read as unchanged there either. A symptom's change
   that breached a target, and series of events, are never rejected.
   `detection.tests` counts for each family what was `tested`, `untested` (no
-  baseline at any level) and `rejected`, at which `level`. The panel, the
+  baseline at any level), `skipped` (never looked at, as the series, wall-time or
+  heap budget was reached first) and `rejected`, at which `level`. The panel, the
   Engineer exports and `apexctl rca show` say it as "Changes tested against
   chance". With parameters the table was not made
   for nothing is rejected (`fdr_not_applied`). After a change of the detector
@@ -1957,7 +1958,8 @@ device's launch and screen times.
   reads an embedded model, `pkg/rca/confidence_model.json`, which is `null` until
   one is fitted to the corpus. With one, `probability` is how likely a
   hypothesis of its score is right (a logistic curve, of the score before it is
-  halved for following from another), and `confidence_model` gives the model,
+  halved for following from another). Only the first hypothesis has it, for the
+  trials measure no other. `confidence_model` gives the model,
   its trials, and the least probability and held-out precision of each word. The
   panel and every Engineer export then say each hypothesis's probability and "How
   confidence was measured", with a word fewer than 10 held-out trials had as not

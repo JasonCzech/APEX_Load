@@ -518,7 +518,7 @@ describe('RootCausePanel', () => {
   it('says what was tested against chance', async () => {
     await render(model(rcaTestResponse()))
     expect(container.textContent).not.toContain('Changes tested against chance')
-    const change_tests = ['Symptoms: 4 tests for a change; 1 series not tested, for want of a baseline; 2 changes set aside as chance.', 'Causes: 9 tests for a change.']
+    const change_tests = ['Symptoms: 4 tests for a change; 1 series not tested, with too little data to compare; 2 changes set aside as chance.', 'Causes: 9 tests for a change.']
     await render(model(rcaTestResponse({ view: rcaTestReportView({ change_tests }) })))
     expect(Array.from(container.querySelectorAll('[aria-label="Changes tested against chance"] li')).map(li => li.textContent)).toEqual(change_tests)
   })

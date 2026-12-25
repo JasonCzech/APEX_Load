@@ -108,6 +108,30 @@ func TestChanceChangesAreSetAside(t *testing.T) {
 	}
 }
 
+// A series the analysis never came to is not one without a baseline.
+func TestSeriesNeverLookedAtAreCountedApart(t *testing.T) {
+	series := append(familySeries("transaction/t", RoleSymptom, 1, 1, 30), familySeries("monitor/m", RoleCause, 0, 6, 0)...)
+	input := DetectionInput{Levels: oneLevel(360), Series: series}
+	now, calls := detectStart, 0
+	outOfTime := NewBudgeter(Budget{MaxWallTime: time.Minute}, func() time.Time {
+		// The first call starts the clock; the time is up before the fourth series.
+		if calls++; calls > 4 {
+			return now.Add(time.Hour)
+		}
+		return now
+	}, nil)
+	for name, budgeter := range map[string]*Budgeter{"out of time": outOfTime, "too many series": NewBudgeter(Budget{MaxSeries: 3}, nil, nil)} {
+		_, detection, _ := Detect(input, DefaultDetectParams, budgeter)
+		tested, untested, skipped := 0, 0, 0
+		for _, of := range detection.Tests {
+			tested, untested, skipped = tested+of.Tested, untested+of.Untested, skipped+of.Skipped
+		}
+		if detection.Status != DetectionPartial || tested != 3 || untested != 0 || skipped != 5 {
+			t.Errorf("%s: %s, %+v", name, detection.Status, detection.Tests)
+		}
+	}
+}
+
 // weakSymptom is a run in which one symptom changed no more than chance allows
 // among so many.
 func weakSymptom(t *testing.T) (DetectionInput, string) {
