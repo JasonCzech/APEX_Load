@@ -346,12 +346,14 @@ describe('RootCausePanel', () => {
     const advisory = { kind: 'missing_citation', text: 'A review.', offset: 0, detail: 'cites nothing' }
     mocks.api.getRootCauseCritiques.mockResolvedValue({ critiques: [
       { ...critique, id: 'current', check: { check_version: 2 } },
+      { ...critique, id: 'passed-both', check: { check_version: 1 } },
       { ...critique, id: 'advised', check: { check_version: 1, advisories: [advisory, advisory] } },
       { ...critique, id: 'before-versions', check: {} },
     ] })
     await render(model(rcaTestResponse()))
-    const [current, advised, before] = [...container.querySelectorAll('.rca-critiques li')].map(li => li.textContent)
+    const [current, both, advised, before] = [...container.querySelectorAll('.rca-critiques li')].map(li => li.textContent)
     expect(current).not.toContain('older check')
+    expect(both).not.toContain('older check')
     expect(advised).toContain('Passed only the older check')
     expect(advised).toContain('does not accept 2 things in it')
     expect(before).toContain('Passed only the older check')

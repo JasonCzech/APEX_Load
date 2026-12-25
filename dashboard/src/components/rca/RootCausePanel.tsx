@@ -265,6 +265,13 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
   )
 }
 
+// A check that version 1 decided was read by version 2 as well, so without
+// advisories it passed both. A critique from before the versions has neither.
+function rcaPassedOnlyOlderCheck(check: RcaCritique['check']): boolean {
+  if (check?.check_version === 2) return false
+  return check?.check_version !== 1 || Boolean(check.advisories?.length)
+}
+
 // RcaCritiques lists the reviews stored for an analysis. Each passed the
 // narration check against the analysis's bundle, and one that passed only its
 // older version says so; none changes the analysis.
@@ -288,7 +295,7 @@ function RcaCritiques({ testId, analysisId }: { testId: string; analysisId: stri
         <li key={c.id}>
           <strong>{c.author_kind === 'agent' ? `Agent${c.model ? ` (${c.model})` : ''}` : 'Analyst'}</strong>{c.created_by ? ` · ${c.created_by}` : ''} · {formatRcaTime(c.created_at)}
           <p>{c.narrative}</p>
-          {c.check?.check_version !== 2 && <p className="run-report-muted">Passed only the older check, which does not compare each statement with what it cites.{c.check?.advisories?.length ? ` The current check does not accept ${c.check.advisories.length === 1 ? 'one thing' : `${c.check.advisories.length} things`} in it.` : ''}</p>}
+          {rcaPassedOnlyOlderCheck(c.check) && <p className="run-report-muted">Passed only the older check, which does not compare each statement with what it cites.{c.check?.advisories?.length ? ` The current check does not accept ${c.check.advisories.length === 1 ? 'one thing' : `${c.check.advisories.length} things`} in it.` : ''}</p>}
         </li>
       ))}</ul>
     </details>

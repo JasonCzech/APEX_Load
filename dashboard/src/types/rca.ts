@@ -824,8 +824,9 @@ export interface RcaCritique {
   author_kind: 'agent' | 'analyst'
   model?: string
   narrative: string
-  // check is the check it passed (Go RCANarrationCheck). Without check_version 2
-  // that was the older check, and advisories are what version 2 rejects in it.
+  // check is the check it passed (Go RCANarrationCheck). With
+  // check_version 1 the older version decided and advisories are what version 2
+  // rejects in it, none when it passes both; without one only the older read it.
   check?: { check_version?: number; advisories?: Array<{ kind: string; text: string; offset: number; detail: string }> }
 }
 
