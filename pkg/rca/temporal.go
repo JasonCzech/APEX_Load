@@ -130,7 +130,7 @@ func newTemporalJudge(anomalies []Anomaly, all []Series, levels []LoadLevel, lea
 	for _, symptom := range symptoms {
 		offered := 0
 		for _, cause := range causes {
-			if cause.Scope == symptom.Scope && onsetOrder(cause, symptom) == signatures.Unordered {
+			if s := series[cause.Series]; cause.Scope == symptom.Scope && !ownRequests(s, measures(s)) && onsetOrder(cause, symptom) == signatures.Unordered {
 				offered++
 			}
 		}
@@ -147,7 +147,7 @@ func newTemporalJudge(anomalies []Anomaly, all []Series, levels []LoadLevel, lea
 func (j *temporalJudge) grade(symptom Anomaly, observations []signatures.Observation, causes map[string]Anomaly) (map[string]*Temporal, int, bool) {
 	var unordered []*signatures.Observation
 	for i := range observations {
-		if o := &observations[i]; o.Order == signatures.Unordered && j.series[o.Series].eventRule() == "" {
+		if o := &observations[i]; o.Order == signatures.Unordered && !o.SameRequests && j.series[o.Series].eventRule() == "" {
 			unordered = append(unordered, o)
 		}
 	}

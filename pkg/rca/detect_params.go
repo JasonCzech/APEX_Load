@@ -21,7 +21,10 @@ import "time"
 // a run and between them. It takes a higher alarm for an onset, keeps
 // excursions of two buckets, also finds bursts, changes of spread and slower
 // tails (Pattern), and sets aside what as many series would show by chance.
-const DetectParamsVersion = "detect.v7"
+// detect.v8 scales a rate of completions by at least one of them in a bucket, and
+// ends an anomaly where the series was back on average, though it kept leaving the
+// band.
+const DetectParamsVersion = "detect.v8"
 
 // DetectParams are onset detection's starting values.
 type DetectParams struct {

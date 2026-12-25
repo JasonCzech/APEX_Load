@@ -1086,6 +1086,7 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 	sort.Float64s(deviations)
 	o.sorted, o.deviations = sorted, deviations
 	p := o.params
+	floor := math.Max(unitFloor(s, p), completionFloor(s, median))
 	relative := p.RelativeFloor
 	if s.Measures == signatures.KindPayloadSize {
 		relative = p.PayloadRelativeFloor
@@ -1097,7 +1098,7 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 		of = math.Min(of, whole-of)
 	}
 	spread := p.MADScale * medianSorted(deviations)
-	scale := math.Max(spread, math.Max(relative*of, unitFloor(s, p)))
+	scale := math.Max(spread, math.Max(relative*of, floor))
 	if scale <= 0 {
 		scale = p.UnitFloor
 	}
@@ -1284,6 +1285,16 @@ func unitFloor(s Series, p DetectParams) float64 {
 		return p.ScoreFloor
 	}
 	return 0
+}
+
+// completionFloor is one completion in a bucket, for a rate of them: the least it
+// can change by, and what a steady rate that is no whole number per bucket goes up
+// and down by for good. It is never over the rate itself, so an outage stays one.
+func completionFloor(s Series, usual float64) float64 {
+	if s.Kind != SeriesThroughput || s.Unit != "1/s" || s.Bucket <= 0 {
+		return 0
+	}
+	return math.Min(1/s.Bucket.Seconds(), math.Abs(usual))
 }
 
 // segments splits a series' time-ordered points into the level spans that
@@ -1745,7 +1756,7 @@ func (d *detector) step(dir *direction, i int, weight float64) bool {
 			dir.inBand = 0
 		}
 		if dir.inBand >= p.RecoveryBuckets {
-			d.close(dir, i-p.RecoveryBuckets+1, true)
+			d.close(dir, i-p.RecoveryBuckets+1, i, true)
 			dir.sum, dir.lastZero, dir.alarmRun = 0, i, 0
 		}
 		return false
@@ -1846,8 +1857,78 @@ func absDuration(d time.Duration) time.Duration {
 }
 
 // close ends an active anomaly at bucket end (exclusive); recovered says
-// whether in-band buckets ended it rather than the span.
-func (d *detector) close(dir *direction, end int, recovered bool) {
+// whether in-band buckets ended it rather than the span. When the series was back
+// long before, it ends there instead, and the buckets from there to last are
+// watched again, so the side may be active once more.
+func (d *detector) close(dir *direction, end, last int, recovered bool) {
+	back := d.returned(dir, end, last)
+	if back > 0 {
+		end, recovered = back, true
+	}
+	if back > 0 && end-dir.onset < d.o.params.ConfirmBuckets {
+		// As short as this it is no change.
+		dir.spike = dir.onset
+		d.spikeAt(dir, end)
+	} else {
+		d.settle(dir, end, recovered)
+	}
+	dir.against, dir.active = nil, false
+	if back > 0 {
+		dir.sum, dir.run, dir.lastZero, dir.alarmRun, dir.spike = 0, scoreRun{}, back-1, 0, -1
+		for i := back; i <= last; i++ {
+			d.step(dir, i, countWeight(d.ref, d.points[i]))
+		}
+	}
+}
+
+// returned is the bucket from which a series was back at its reference before
+// its anomaly ended, 0 for none. An anomaly ends once RecoveryBuckets in a row are
+// back, which one that keeps going up and down about its usual level may never
+// have. It is back on average where as many buckets as a baseline takes are
+// within K of the baseline's own average, by a standard error more.
+func (d *detector) returned(dir *direction, end, last int) int {
+	p := d.o.params
+	n := p.minBaseline(d.series)
+	if last+1-n <= dir.onset {
+		return 0
+	}
+	most, sum, squares := d.usualScore(dir)+p.K, 0.0, 0.0
+	for i := dir.onset + 1; i <= last; i++ {
+		x := dir.sign * d.zs[i]
+		sum, squares = sum+x, squares+x*x
+		from := i - n + 1
+		if from <= dir.onset {
+			continue
+		}
+		if from >= end {
+			return 0
+		}
+		mean := sum / float64(n)
+		if mean+math.Sqrt(math.Max(0, squares/float64(n)-mean*mean)/float64(n)) <= most {
+			return from
+		}
+		x = dir.sign * d.zs[from]
+		sum, squares = sum-x, squares-x*x
+	}
+	return 0
+}
+
+// usualScore is how far to an anomaly's side its baseline's own buckets lie on
+// average, which is not nothing where they go up and down by steps, or further to
+// one side. Between several runs' baselines it is taken as nothing.
+func (d *detector) usualScore(dir *direction) float64 {
+	if d.before == nil || d.newest != nil {
+		return 0
+	}
+	points, sum := d.before(d.points[dir.onset].At), 0.0
+	for _, point := range points {
+		sum += math.Max(-baselineAdmitZ, math.Min(dir.sign*d.o.score(dir.ref, point), baselineAdmitZ))
+	}
+	return math.Max(0, sum/math.Max(1, float64(len(points))))
+}
+
+// settle records an anomaly that ended at bucket end (exclusive).
+func (d *detector) settle(dir *direction, end int, recovered bool) {
 	s := d.series
 	onsetAt := d.points[dir.onset].At
 	var endAt time.Time
@@ -1873,7 +1954,6 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 		d.o.anomalies[len(d.o.anomalies)-1].Superseded = true
 		d.record(dir, at, end, changed, endAt, recovered, spread+s.Bucket+s.clock(), peakOf(at, end))
 	}
-	dir.against, dir.active = nil, false
 }
 
 // arrival is the bucket at which a change began in earnest within an anomaly
@@ -1995,8 +2075,8 @@ func (d *detector) done() {
 func (d *detector) finish() {
 	for k := range d.dirs {
 		dir := &d.dirs[k]
-		if dir.active {
-			d.close(dir, len(d.points), false)
+		for dir.active {
+			d.close(dir, len(d.points), len(d.points)-1, false)
 		}
 		if dir.spike >= 0 {
 			// No later bucket arrived; as far as the span shows, it was short.

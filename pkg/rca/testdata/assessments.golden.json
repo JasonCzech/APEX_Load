@@ -1,12 +1,12 @@
 {
-  "engine": "apexload.rca.engine.v17+validity.v5+detect.v7+browser_baseline.v1+apexload.rca_graph.v3+signatures.v9+c2dcd0496a22.58756d101c78",
+  "engine": "apexload.rca.engine.v18+validity.v5+detect.v8+browser_baseline.v1+apexload.rca_graph.v3+signatures.v10+f124619b674c.76a6031fa361",
   "assessments": {
-    "baseline": "a368b651f2c873b9",
-    "bend": "9e526e816dbd224a",
-    "calls": "b171446d2f96a4f0",
-    "chance": "bfc35dbe14e3d979",
-    "events": "0999b79b081eb11a",
-    "generators": "232ed3740f0ade97",
-    "held": "e70472a04f6dd53a"
+    "baseline": "7b08fb40ae5379f0",
+    "bend": "5b9f4548605fe5ad",
+    "calls": "4c7d63389b8234da",
+    "chance": "a8cedabba3f1fdc8",
+    "events": "67d42089b1c5294c",
+    "generators": "2f0f83cd6c6c480b",
+    "held": "7b159351566e7a3b"
   }
 }

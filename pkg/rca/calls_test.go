@@ -112,17 +112,19 @@ func TestATinyDependencyChangeIsNotACauseOfALargeOne(t *testing.T) {
 	if v := verdictOf(t, out, "downstream_slowdown"); v.Verdict != signatures.Contradicted || !reasonWith(v.Reasons, "25 ms") || !reasonWith(v.Reasons, "against the symptom's 27") {
 		t.Fatalf("%+v", v)
 	}
-	// Its steps say how much of the change it is: a tenth is weak, most of
-	// it is not.
+	// Its steps say how much of the change it is: a tenth is weak, most of it is
+	// not, and is sure where another dependency of the transaction stayed flat.
+	both := GraphInput{Calls: append(slices.Clone(graph.Calls), call("checkout", "GET /cart", "cart"))}
 	for _, test := range []struct {
 		pay        float64
+		graph      GraphInput
 		confidence string
-	}{{270, ConfidenceLow}, {2400, ConfidenceHigh}} {
-		out := analyzeCalls(graph, stepSeconds("checkout", fromCause(200, 2900), map[string]func(int) float64{"POST /pay": fromCause(20, 20+test.pay)}),
-			symptom, serverTime(rng, "http:payments", 20, 20+test.pay))
+	}{{270, graph, ConfidenceLow}, {2400, graph, ConfidenceMedium}, {270, both, ConfidenceLow}, {2400, both, ConfidenceHigh}} {
+		out := analyzeCalls(test.graph, stepSeconds("checkout", fromCause(200, 2900), map[string]func(int) float64{"POST /pay": fromCause(20, 20+test.pay)}),
+			symptom, serverTime(rng, "http:payments", 20, 20+test.pay), serverTime(rng, "http:cart", 60, 60))
 		h := hypothesisFor(out.Hypotheses, "downstream_slowdown")
 		if h == nil || h.Confidence != test.confidence || (test.confidence == ConfidenceLow) != reasonWith(h.ConfidenceReasons, "account for") {
-			t.Fatalf("pay +%v: %+v", test.pay, h)
+			t.Fatalf("pay +%v of %d calls: %+v", test.pay, len(test.graph.Calls), h)
 		}
 	}
 }
@@ -137,7 +139,8 @@ func TestSameNamedStepsKeepTheirOwnDependencies(t *testing.T) {
 		t.Fatalf("a dependency checkout never called: %+v", h)
 	}
 	out = analyzeCalls(graph, nil, symptomP95(rng, "admin", 300, 900), serverTime(rng, "http:shop", 60, 60), serverTime(rng, "http:erp", 80, 700))
-	if h := hypothesisFor(out.Hypotheses, "downstream_slowdown"); h == nil || h.Confidence != ConfidenceHigh || !slices.Equal(h.Path, []string{TransactionNodeID("admin"), ActionNodeID("Login"), DependencyNodeID("http:erp")}) {
+	// Only what admin called itself could show that the time went nowhere else.
+	if h := hypothesisFor(out.Hypotheses, "downstream_slowdown"); h == nil || h.Confidence != ConfidenceMedium || !slices.Equal(h.Path, []string{TransactionNodeID("admin"), ActionNodeID("Login"), DependencyNodeID("http:erp")}) {
 		t.Fatalf("%+v", h)
 	}
 }
@@ -166,7 +169,9 @@ func TestTheTransactionAroundASymptomIsNoOtherCaller(t *testing.T) {
 	nested := []GraphNesting{{Outer: "outer", Inner: "middle"}, {Outer: "middle", Inner: "inner"}}
 	calls := []GraphCall{call("inner", "POST /pay", "payments"), call("middle", "POST /pay", "payments"), call("outer", "POST /pay", "payments")}
 	rng := rand.New(rand.NewSource(11))
-	series := []Series{symptomP95(rng, "inner", 300, 900), serverTime(rng, "http:payments", 80, 680)}
+	// The flat cart is what lets it be sure that the time went to payments.
+	calls = append(calls, call("inner", "GET /cart", "cart"))
+	series := []Series{symptomP95(rng, "inner", 300, 900), serverTime(rng, "http:payments", 80, 680), serverTime(rng, "http:cart", 60, 60)}
 	for name, c := range map[string]struct {
 		extra      []GraphCall
 		confidence string
@@ -232,6 +237,10 @@ func TestASharedDependencyNeedsTheSymptomsOwnCalls(t *testing.T) {
 		t.Fatalf("%+v", h)
 	}
 	steps = stepSeconds("browse", fromCause(200, 800), map[string]func(int) float64{"GET /search": fromCause(90, 680)})
+	if h := hypothesisFor(analyzeCalls(graph, steps, series...).Hypotheses, "downstream_slowdown"); h == nil || h.Confidence != ConfidenceMedium || reasonWith(h.ConfidenceReasons, "also called outside") {
+		t.Fatalf("%+v", h)
+	}
+	graph.Calls, series = append(graph.Calls, call("browse", "GET /cart", "cart")), append(series, serverTime(rng, "http:cart", 60, 60))
 	if h := hypothesisFor(analyzeCalls(graph, steps, series...).Hypotheses, "downstream_slowdown"); h == nil || h.Confidence != ConfidenceHigh {
 		t.Fatalf("%+v", h)
 	}

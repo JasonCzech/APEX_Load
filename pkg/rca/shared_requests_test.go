@@ -1,0 +1,158 @@
+package rca
+
+import (
+	"math/rand"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+)
+
+// sharedCase is checkout slowing with the server time of payments, with a cart it
+// calls too when known.
+func sharedCase(lead int, cart bool) (GraphInput, []Series) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments")}}
+	rng := rand.New(rand.NewSource(21))
+	payments := onSeconds(downstreamSeries("http:payments", "server_ms", signatures.KindDownstreamLatency, stepped(rng, callsSeconds, callsCauseAt-lead, 80, 680, 1.5)))
+	series := []Series{symptomP95(rng, "checkout", 300, 900), payments}
+	if cart {
+		graph.Calls = append(graph.Calls, call("checkout", "GET /cart", "cart"))
+		series = append(series, serverTime(rng, "http:cart", 60, 60))
+	}
+	return graph, series
+}
+
+// The server time of a call and the time of the transaction that made it are one
+// measurement: which seems to begin first says nothing, and only that the other
+// dependencies stayed flat proves where the time went.
+func TestADependencysOwnRequestsLocateASymptomAndDoNotOrderIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lead       int
+		cart       bool
+		confidence string
+	}{
+		"together, alone":        {0, false, ConfidenceMedium},
+		"earlier, alone":         {60, false, ConfidenceMedium},
+		"together, another flat": {0, true, ConfidenceHigh},
+		"earlier, another flat":  {60, true, ConfidenceHigh},
+	} {
+		graph, series := sharedCase(tc.lead, tc.cart)
+		out := analyzeCalls(graph, nil, series...)
+		h := hypothesisFor(out.Hypotheses, "downstream_slowdown")
+		if h == nil || h.Rank != 1 || out.Outcome != OutcomeSupported || len(h.Path) != 3 {
+			t.Fatalf("%s: %s %+v", name, out.Outcome, h)
+		}
+		if h.Confidence != tc.confidence || !h.LocatesOnly || !slices.Contains(h.ConfidenceReasons, ReasonLocatesOnly) {
+			t.Errorf("%s: %s, locates only %v: %v", name, h.Confidence, h.LocatesOnly, h.ConfidenceReasons)
+		}
+		if reasonWith(h.ConfidenceReasons, "began before") {
+			t.Errorf("%s: ordered: %v", name, h.ConfidenceReasons)
+		}
+		for _, step := range h.Chain {
+			if step.Relation != RelationSameRequests || step.Temporal != nil {
+				t.Errorf("%s: %+v", name, step)
+			}
+		}
+	}
+}
+
+// Failures of a dependency are the transaction's failures.
+func TestADependencysFailuresLocateTheSymptoms(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments")}}
+	rng := rand.New(rand.NewSource(22))
+	symptom := onSeconds(detectSeries("transaction/checkout/error_rate", stepped(rng, callsSeconds, callsCauseAt, 1, 30, .3)))
+	symptom.Kind, symptom.Unit = SeriesErrorRate, "%"
+	failing := onSeconds(downstreamSeries("http:payments", "error_rate", signatures.KindDownstreamErrors, stepped(rng, callsSeconds, callsCauseAt-30, 1, 30, .3)))
+	failing.Kind, failing.Unit = SeriesErrorRate, "%"
+	h := hypothesisFor(analyzeCalls(graph, nil, symptom, failing).Hypotheses, "downstream_errors")
+	if h == nil || h.Confidence != ConfidenceMedium || !h.LocatesOnly || h.Chain[0].Relation != RelationSameRequests {
+		t.Fatalf("%+v", h)
+	}
+}
+
+// What a provider measures of the dependency is measured apart: it keeps its
+// order, and the high confidence that gives.
+func TestAProvidersMeasureOfADependencyKeepsItsOrder(t *testing.T) {
+	anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
+	series[1].Measures = signatures.KindDownstreamLatency
+	hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+	h := hypothesisFor(hypotheses, "downstream_slowdown")
+	if h == nil || h.Confidence != ConfidenceHigh || h.LocatesOnly || h.Chain[0].Relation != RelationPrecedes {
+		t.Fatalf("%+v", h)
+	}
+}
+
+// Which of a transaction and a dependency's requests changed first is not said
+// while the run goes on either.
+func TestSharedRequestsMayBothBeFirst(t *testing.T) {
+	at := func(series string, minute int) Anomaly {
+		return Anomaly{ID: series, Series: series, Onset: detectStart.Add(time.Duration(minute) * time.Minute), OnsetUncertainty: time.Second}
+	}
+	if got := MayBeFirst([]Anomaly{at("dependency/http:payments/server_ms", 1), at("transaction/checkout/p95_ms", 3), at("dynatrace/cpu", 5)}); !slices.Equal(got, []bool{true, true, false}) {
+		t.Fatal(got)
+	}
+	if got := MayBeFirst([]Anomaly{at("dependency/kafka:orders/broker/depth", 1), at("transaction/checkout/p95_ms", 3)}); !slices.Equal(got, []bool{true, false}) {
+		t.Fatal(got)
+	}
+}
+
+// Episodes of a cause, and of the symptom, that were over.
+func TestACausesEndedEpisodes(t *testing.T) {
+	minute := func(m float64) time.Time { return detectStart.Add(time.Duration(m * float64(time.Minute))) }
+	type episode struct{ from, to float64 }
+	for name, tc := range map[string]struct {
+		cause, earlier []episode // earlier are the symptom's own
+		relations      []string
+		confidence     string
+	}{
+		"a pulse over before the first symptom":       {[]episode{{7, 8}}, nil, []string{RelationPrecedes}, ConfidenceHigh},
+		"two pulses, both over":                       {[]episode{{6, 6.5}, {7, 8}}, nil, []string{RelationPrecedes, RelationPrecedes}, ConfidenceHigh},
+		"over, and another under way since before":    {[]episode{{6, 7}, {9, 15}}, nil, []string{RelationPrecedes}, ConfidenceHigh},
+		"over with an earlier episode of the symptom": {[]episode{{6, 7}, {10, 15}}, []episode{{6.5, 7.5}}, []string{RelationUnordered}, ConfidenceMedium},
+		"each symptom's own episode":                  {[]episode{{6, 7}, {9, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh},
+		"explained by the earlier episode alone":      {[]episode{{6, 7}}, []episode{{6.5, 7.5}}, nil, ""},
+		"apart from the symptom's earlier episode":    {[]episode{{8, 8.5}}, []episode{{6, 7}}, []string{RelationPrecedes}, ConfidenceHigh},
+		"under way since before both":                 {[]episode{{6, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh},
+	} {
+		anomalies, series, graph := hypothesisFixture(7*time.Minute, 5*time.Second, true)
+		symptom, cpu := anomalies[0], anomalies[1]
+		anomalies = []Anomaly{symptom}
+		for i, e := range tc.cause {
+			a := cpu
+			a.ID, a.Onset, a.End, a.Recovered = "cpu-"+string(rune('a'+i)), minute(e.from), minute(e.to), true
+			anomalies = append(anomalies, a)
+		}
+		for i, e := range tc.earlier {
+			a := symptom
+			a.ID, a.Onset, a.End, a.Recovered = "earlier-"+string(rune('a'+i)), minute(e.from), minute(e.to), true
+			anomalies = append(anomalies, a)
+		}
+		hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+		if tc.relations == nil {
+			_, verdicts, _, _ := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultParams, nil, nil, nil, runStates{})
+			for _, v := range verdicts {
+				for _, s := range v.Signatures {
+					if v.Symptom == symptom.ID && s.Signature == "resource_pressure" && (s.Verdict == signatures.Supported || !reasonWith(s.Reasons, "earlier episode of the symptom")) {
+						t.Errorf("%s: %+v", name, s)
+					}
+				}
+			}
+		}
+		var relations []string
+		confidence := ""
+		if h := hypothesisFor(hypotheses, "resource_pressure"); h != nil {
+			for _, step := range h.Chain {
+				if step.To == symptom.ID {
+					relations = append(relations, step.Relation)
+				}
+			}
+			if relations != nil {
+				confidence = h.Confidence
+			}
+		}
+		if !slices.Equal(relations, tc.relations) || tc.earlier == nil && confidence != tc.confidence {
+			t.Errorf("%s: %v %s, want %v %s", name, relations, confidence, tc.relations, tc.confidence)
+		}
+	}
+}

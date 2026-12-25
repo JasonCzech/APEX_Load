@@ -544,7 +544,7 @@ func TestAnEarlierEpisodeDoesNotOrderTheOneThatBeganWithTheSymptom(t *testing.T)
 		confidence string
 	}{
 		"ended, and came back with the symptom": {7 * time.Minute, 8 * time.Minute, 10 * time.Minute, DirectionIncrease, []string{RelationUnordered}, ConfidenceMedium},
-		"ended, and came back before it":        {7 * time.Minute, 8 * time.Minute, 9 * time.Minute, DirectionIncrease, []string{RelationPrecedes, RelationPrecedes}, ConfidenceHigh},
+		"ended, and came back before it":        {7 * time.Minute, 8 * time.Minute, 9 * time.Minute, DirectionIncrease, []string{RelationPrecedes}, ConfidenceHigh},
 		"still under way":                       {7 * time.Minute, 15 * time.Minute, 10 * time.Minute, DirectionIncrease, []string{RelationPrecedes, RelationUnordered}, ConfidenceHigh},
 		"ended, and fell with the symptom":      {7 * time.Minute, 8 * time.Minute, 10 * time.Minute, DirectionDecrease, []string{RelationPrecedes}, ConfidenceHigh},
 	} {

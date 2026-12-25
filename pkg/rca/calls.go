@@ -405,11 +405,16 @@ type dependencyFit struct {
 	ceiling, reason string
 	// note is what else is to be said of it.
 	note string
+	// own says the symptom's own calls account for a material share of its change,
+	// and steady names another dependency it calls that had not changed.
+	own    bool
+	steady string
 }
 
 // capped lowers what a fit allows, and keeps what else is to be said of it.
 func (f dependencyFit) capped(ceiling, reason string) dependencyFit {
-	return dependencyFit{ceiling: ceiling, reason: reason, note: f.note}
+	f.ceiling, f.reason = ceiling, reason
+	return f
 }
 
 // fit compares a change of a dependency the symptom calls with the symptom's
@@ -431,7 +436,7 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 		case share < DependencyMaterialShare:
 			return dependencyFit{ceiling: ConfidenceLow, reason: reason}
 		}
-		return dependencyFit{ceiling: ConfidenceHigh}
+		return dependencyFit{ceiling: ConfidenceHigh, own: known}
 	}
 	shared := dependencyFit{ceiling: ConfidenceHigh}
 	if others > 0 {
@@ -453,11 +458,15 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 		// Pooled with other callers, a small rise may hide the symptom's own.
 		f := bySize(cause.Effect*DependencyAssumedCalls/symptom.Effect, fmt.Sprintf("%s rose by %s against the symptom's %s, too little to explain it unless each transaction calls it many times", name, millis(cause.Effect), millis(symptom.Effect)), others == 0)
 		if f.ceiling == ConfidenceHigh {
+			// One call each is enough, and nobody else makes them.
+			shared.own = others == 0 && cause.Effect >= DependencyMaterialShare*symptom.Effect
 			return shared
 		}
 		return f
 	case others > 0 && known && (slowed && evidence == signatures.KindDownstreamLatency && ms >= cause.Effect*DependencyMaterialShare || failed && failures >= ContributionMinFailures):
 		return dependencyFit{ceiling: ConfidenceHigh}
+	case kind == signatures.KindErrors && failed:
+		shared.own = others == 0 && cause.Effect >= DependencyMaterialShare*symptom.Effect
 	}
 	return shared
 }

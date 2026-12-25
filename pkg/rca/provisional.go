@@ -2,6 +2,7 @@ package rca
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
@@ -181,13 +182,29 @@ func (s Series) measuredIn(level LoadLevel) bool {
 }
 
 // MayBeFirst reports, of each change, whether it may have begun before all the
-// others: none began earlier by more than both onsets' uncertainty.
+// others: none began earlier by more than both onsets' uncertainty. Between a
+// transaction or an action and a dependency's requests, which may be the same
+// ones, the order is not known.
 func MayBeFirst(changes []Anomaly) []bool {
 	out := make([]bool, len(changes))
 	for i, a := range changes {
-		out[i] = !slices.ContainsFunc(changes, func(b Anomaly) bool { return onsetOrder(b, a) == signatures.Precedes })
+		out[i] = !slices.ContainsFunc(changes, func(b Anomaly) bool {
+			return onsetOrder(b, a) == signatures.Precedes && !mayShareRequests(a.Series, b.Series)
+		})
 	}
 	return out
+}
+
+// mayShareRequests reports whether one series is of a transaction or an action and
+// the other of the run's requests to a dependency.
+func mayShareRequests(a, b string) bool {
+	results := func(id string) bool {
+		return strings.HasPrefix(id, NodeTransaction+"/") || strings.HasPrefix(id, NodeAction+"/")
+	}
+	requests := func(id string) bool {
+		return strings.HasPrefix(id, NodeDependency+"/") && !strings.Contains(id, "/"+SeriesBroker+"/") && !strings.Contains(id, "/"+SeriesMessaging+"/")
+	}
+	return results(a) && requests(b) || requests(a) && results(b)
 }
 
 // Holds reports whether the level was under way at a time.

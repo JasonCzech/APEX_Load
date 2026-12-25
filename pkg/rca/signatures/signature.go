@@ -41,7 +41,9 @@ import (
 // signatures.v9 adds device_resource_pressure, device_memory_growth,
 // device_thermal and device_ui_jank, judged on what a run's mobile devices
 // sampled, and device_harness_latency, on the way to them.
-const Version = "signatures.v9"
+// signatures.v10 no longer orders what was measured on the symptom's own requests
+// (Observation.SameRequests).
+const Version = "signatures.v10"
 
 // Evidence kinds: what a series measures.
 const (
@@ -190,6 +192,10 @@ type Observation struct {
 	// the symptom's changes follow its own through the run; Dose, that the two
 	// were larger together; CoRecovered, that they ended together.
 	Lagged, Dose, CoRecovered bool
+	// SameRequests says it was measured on the requests the symptom is made of, so
+	// neither its onset nor anything else the two share speaks for its coming
+	// first: it is unordered with the symptom, or follows it.
+	SameRequests bool
 	// LoadCoincident means the onset fell at a load step.
 	LoadCoincident bool
 	// Connected means the series was reached through the run's graph from
@@ -254,8 +260,8 @@ type Availability struct {
 	// Unmeasured names what the symptom depends on that no series of the kind
 	// measured, so the others' silence is no contradiction either.
 	Unmeasured string
-	// Slight are the kind's changes too small to explain the symptom, each
-	// as a reason.
+	// Slight are the kind's changes too small to explain the symptom, or that an
+	// earlier episode of it already accounts for, each as a reason.
 	Slight []string
 	// SlightConnected says one of those is connected to the symptom.
 	SlightConnected bool

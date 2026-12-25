@@ -38,12 +38,12 @@ const LimitationAssessmentTrimmed = "assessment_trimmed"
 
 // EngineVersionBase names the engine's generation; EngineVersion appends the
 // versions and a fingerprint of every value that shapes an assessment.
-const EngineVersionBase = "apexload.rca.engine.v17"
+const EngineVersionBase = "apexload.rca.engine.v18"
 
 // ArchiveAdapterVersion names how pkg/api reads an archive into the engine's
 // inputs (rcaArchiveAdapterVersion there says what each version reads). The
 // controller appends it to EngineVersion in what it stores.
-const ArchiveAdapterVersion = "archive.18"
+const ArchiveAdapterVersion = "archive.19"
 
 // EngineVersion identifies everything that decides an assessment from frozen
 // inputs: what decides its scores, and the confidence model when there is one.
@@ -352,6 +352,10 @@ type Hypothesis struct {
 	// ConfidenceSymptom is the one of Symptoms that Confidence and its reasons
 	// were judged for; the evidence may earn less for the others.
 	ConfidenceSymptom string `json:"confidence_symptom,omitempty"`
+	// LocatesOnly says that all of its evidence was measured on the symptom's own
+	// requests: it is sure, as far as Confidence goes, of where the change is, and
+	// says nothing of the cause there.
+	LocatesOnly bool `json:"locates_only,omitempty"`
 	// Probability is how likely a leading cause that scored like this is right,
 	// by the ConfidenceModel. Absent without one, and on every hypothesis but
 	// the first: how often the others are right was not measured.
