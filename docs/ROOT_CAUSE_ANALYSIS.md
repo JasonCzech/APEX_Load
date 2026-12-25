@@ -174,7 +174,7 @@ Rerun with `go test ./pkg/rca -run '^$' -bench BenchmarkRCA -benchtime 5x`.
 
 ## Root-cause onset detection
 
-Onset detection (`pkg/rca/detect.go`, parameters `detect.v7` in
+Onset detection (`pkg/rca/detect.go`, parameters `detect.v8` in
 `detect_params.go`, recorded in each assessment's `detection` block) finds
 where a series changed and whether it recovered. It reads only frozen
 evidence.
@@ -771,7 +771,13 @@ evidence.
   settled spans validity and baseline comparison use, which skip each level's
   first 30 s. Ramps and pauses are never judged; a run with no steady level
   gets `load_levels_unavailable` and no anomalies. Levels whose load is within
-  5% are the same level.
+  5% are the same level. An interval summary that comes late (by over a quarter
+  of an interval) or not at all ends a level. `steady_time_not_judged` says when
+  the run went on at a judged load, within 5%, for a minute or more in all that is
+  in no level because of that: for how long, how many summaries were late or
+  missing, and when and by how much the first was. The stretches are not joined.
+  Ramps, pauses, the 30 s a level settles, and stages too short for a level even
+  with every summary in time are not counted.
 - **Two baselines.** A `time` anomaly compares each bucket with earlier buckets
   at the same load in this run. The baseline is the level's first ten buckets,
   growing to 120 while nothing is alarming, so a slow drift is measured against
@@ -807,6 +813,13 @@ evidence.
   since the CUSUM last left zero. Its uncertainty spans every change point
   within two log-likelihood units, plus one bucket and the series' clock
   uncertainty (WP2.2). Three in-band buckets end an anomaly as `recovered`. A
+  series that goes up and down about its usual level may never have three in a
+  row, so an anomaly also ends, as `recovered`, from the bucket where as many
+  buckets as a baseline takes are back: their average, and a standard error more,
+  is within k of the baseline's own average. If that leaves fewer than three
+  buckets it was a spike. What follows is watched afresh. A rate of completions
+  has a scale of at least one completion per bucket, and never more than the rate
+  itself, as 7, 7, 6 a second for good is a steady rate (`detect.v8`). A
   change that arrives while noise still holds an anomaly open gets its own: the
   anomaly is cut where two levels fit it best, when the first stays within
   three deviations of the baseline, the second is at least 5 (`spike_h`)
@@ -1198,7 +1211,7 @@ decisions frozen into the evidence revision.
 
 ## Root-cause hypotheses and capacity
 
-Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v9` in
+Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v10` in
 `pkg/rca/signatures/`, one file each) explain symptoms: rising latency (including LLM `ttft` and `tpot`), rising
 errors, or falling throughput, on a transaction or action series, and a mobile
 device's launch and screen times.
@@ -1600,6 +1613,23 @@ device's launch and screen times.
   by more than both onsets' uncertainty; otherwise they are unordered, and a
   cause that began later by more than that contradicts. An onset within its
   uncertainty of a level's settle period is `load_coincident`.
+- **The symptom's own requests.** A dependency's server time, error rate, DNS,
+  connection and TLS time, response size, retries and throttling are measured on
+  the run's own requests, and so is the time of the transaction that made them.
+  The two are one measurement read twice, on windows and in numbers of their own,
+  so which seems to begin first is chance. Their order is unknown
+  (`same_requests` in the chain), and neither a lag, a dose nor ending together
+  counts for it. A dependency that changed only once the symptom was under way
+  still counts as later. Such evidence says where the change is. Connected and
+  large enough, it is `medium`. It is `high` only when it is shown that the change
+  went there and nowhere else: the symptom's own calls to the dependency (or, for
+  a phase, its time anatomy) hold at least a quarter of it, and another dependency
+  the symptom calls was judged and had not changed when it began. A transaction with
+  one dependency therefore gives `medium`. `locates_only` marks a hypothesis of a
+  slow or failing dependency, a network phase or larger responses that rests on
+  nothing else, and its reasons and the narrative say that the cause there is not
+  known. What a provider measured of the dependency, or a broker of its queue, is
+  measured apart: it keeps its order, its lag and the `high` they can give.
 - **Order beyond the onsets** (`pkg/rca/temporal.go`). A cause polled every
   60 s must begin more than 70 s before a symptom on 10 s buckets for their
   onsets to tell. Where they do not, the two series are compared over all the
@@ -1639,9 +1669,13 @@ device's launch and screen times.
     the clock uncertainty after the symptom and at most 5 minutes before it.
 
   A fault that comes and goes is judged by the episode at hand: where a series
-  changed again as the symptom began, too close to it to order, its earlier
-  episodes that were over by then are no evidence for that symptom, so they do not
-  make the cause come first. Events are over at once and keep their own rule.
+  had changed again the same way by the time the symptom began, before it or too
+  close to it to order, its earlier episodes that were over by then are no
+  evidence for that symptom, so they do not make the cause come first. Nor is an
+  episode that was over by then and overlapped an earlier episode of the same
+  symptom, which it already explains. An episode that was over with neither still
+  precedes: its effect may come later. Events are over at once and keep their own
+  rule.
 
   A cause that began later than its symptom is never compared, nor are discrete
   events. At most 32 causes of a symptom, connected ones and then the strongest
@@ -1993,7 +2027,8 @@ device's launch and screen times.
   empty path means nothing connects it, and the reasons say why: no graph
   path, no recorded call, or calls the archive cannot place.
   Confidence is `high` when one supporting series is both connected and
-  preceding, and nothing contradicts; `medium` when connected; `low` otherwise, with the reasons. Validity caps
+  preceding, or is of the symptom's own requests and shown to be where its change
+  is (**The symptom's own requests**), and nothing contradicts; `medium` when connected; `low` otherwise, with the reasons. Validity caps
   it where the symptom, with its onset's uncertainty, overlaps a stretch that
   was invalid (`low`) or suspect (`medium`), read from every such stretch and
   not only the 200 windows published: a generator busy in minute 2 says nothing
@@ -2506,7 +2541,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   `insufficient_evidence`; an invalid run's narrative leads with that, whichever
   it is. The wording follows the confidence: high is "most likely caused by",
   medium "consistent with", low "coincided with", and none says what the root
-  cause is. Hypotheses of the same confidence and score that do not follow from
+  cause is. A cause that is only a place (`locates_only`) is said to be one, in the
+  headline and where it is explained (`rca_narrative.v2`). Hypotheses of the same confidence and score that do not follow from
   another are all named, up to three, unless the run's validity limits the
   confidence of only one. Only a change for the worse is a symptom to explain. A
   change against the baseline run that was there when its load level was first

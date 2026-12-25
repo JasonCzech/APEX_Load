@@ -232,6 +232,7 @@ func (r *rcaSeriesReader) list() []rca.Series {
 // monitors' metrics measure; nil reads them without an operator's decisions.
 func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string, budgeter *rca.Budgeter, budget rca.Budget, observe func(analysis.MetricPoint), rows *rcaRowCollectors, reserved int, semantics *rcaMetricSemantics) (rca.DetectionInput, error) {
 	input := rca.DetectionInput{Levels: archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)}
+	input.Limitations = steadyTimeLimitations(summaries, archiveRunStarted(manifest), arrivalModel, input.Levels)
 	unreadable := func(what string, err error) {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: what + " could not be read: " + err.Error()})
 	}

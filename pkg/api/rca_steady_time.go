@@ -1,0 +1,153 @@
+package api
+
+import (
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca"
+)
+
+// limitationSteadyTimeNotJudged: the run held a judged load for a time that is in
+// no steady level, as interval summaries that came late or not at all broke it up.
+const limitationSteadyTimeNotJudged = "steady_time_not_judged"
+
+// heldLoad is a stretch at one load, across the summaries missing from it.
+type heldLoad struct {
+	// spans follow each load a level is of (steadySpan).
+	spans []steadySpan
+	// start and end are in seconds of the run, and intervals what was measured.
+	start, end float64
+	intervals  [][2]float64
+	// cuts are what ended a level inside it.
+	cuts []steadyCut
+}
+
+// steadyCut is a summary that did not follow the one before it: seconds late, or
+// a whole interval and more missing.
+type steadyCut struct {
+	at, seconds float64
+	missing     bool
+}
+
+// steadyTimeLimitations says how long the run held a load it was judged at, within
+// 5%, without that being in any level, when late or missing interval summaries are
+// why and it is at least as long as a level. A ramp, a pause, the time a level
+// takes to settle and stages planned shorter than a level are not that: they would
+// be in no level had every summary come in time.
+func steadyTimeLimitations(summaries []IntervalSummaryRecord, started time.Time, arrivalModel string, levels []rca.LoadLevel) []rca.Limitation {
+	if len(levels) == 0 {
+		return nil
+	}
+	open, mixed := arrivalModel == rca.ArrivalOpen, arrivalModel == rca.ArrivalMixed
+	loads := func(vusers, rate float64) []float64 {
+		switch {
+		case open:
+			return []float64{rate}
+		case mixed:
+			return []float64{vusers, rate}
+		}
+		return []float64{vusers}
+	}
+	var lost float64
+	var cuts []steadyCut
+	judge := func(held heldLoad) {
+		from := held.start + steadySettleSeconds
+		if len(held.cuts) == 0 || held.end-from < steadyMinimumSeconds {
+			return
+		}
+		judged := false
+		for _, l := range levels {
+			same := true
+			for i, load := range loads(l.VUsers, l.Rate) {
+				mean := held.spans[i].sum / held.spans[i].weight
+				same = same && math.Abs(mean-load) <= load*.05+1e-9
+			}
+			judged = judged || same
+		}
+		if !judged {
+			return
+		}
+		seconds := 0.0
+		for _, v := range held.intervals {
+			start := math.Max(v[0], from)
+			seconds += math.Max(0, v[1]-start)
+			for _, l := range levels {
+				seconds -= math.Max(0, math.Min(v[1], l.End.Sub(started).Seconds())-math.Max(start, l.Start.Sub(started).Seconds()))
+			}
+		}
+		if seconds >= steadyMinimumSeconds {
+			lost += seconds
+			cuts = append(cuts, held.cuts...)
+		}
+	}
+	held := heldLoad{}
+	flush := func() {
+		if len(held.intervals) > 0 {
+			judge(held)
+		}
+		held = heldLoad{}
+	}
+	for i, s := range summaries {
+		duration, estimated := loadComparisonIntervalSeconds(summaries, i, started)
+		start := s.Timestamp.Sub(started).Seconds() - duration
+		of := loads(float64(s.ActiveVUsers), s.TargetTPS)
+		usable := true
+		for _, load := range of {
+			usable = usable && steadyIntervalUsable(false, false, duration, load, s.ActiveVUsers)
+		}
+		if !usable {
+			flush()
+			continue
+		}
+		// The time since the summary before, for what it missed of the active
+		// clock: a pause that reported nothing looks like a gap.
+		if i > 0 && s.ActiveRuntimeSeconds != nil && summaries[i-1].ActiveRuntimeSeconds != nil &&
+			steadyIntervalPaused(*s.ActiveRuntimeSeconds, *summaries[i-1].ActiveRuntimeSeconds, math.Max(duration, s.Timestamp.Sub(summaries[i-1].Timestamp).Seconds())) {
+			flush()
+			if steadyIntervalPaused(*s.ActiveRuntimeSeconds, *summaries[i-1].ActiveRuntimeSeconds, duration) {
+				continue
+			}
+		}
+		if estimated {
+			// How much it covers is not known: it ends a level, and measures
+			// nothing of the load held.
+			if len(held.intervals) > 0 {
+				held.cuts = append(held.cuts, steadyCut{at: held.end})
+			}
+			continue
+		}
+		gap := start - held.end
+		for k := range held.spans {
+			// The spans' own rule, for the load alone.
+			follows := held.spans[k]
+			if follows.ends(follows.end, duration, of[k]) {
+				flush()
+				break
+			}
+		}
+		if len(held.intervals) == 0 {
+			held = heldLoad{spans: make([]steadySpan, len(of)), start: start}
+		} else if math.Abs(gap) > math.Max(.001, duration*stableWindowContiguity) {
+			held.cuts = append(held.cuts, steadyCut{at: held.end, seconds: gap, missing: gap >= duration*(1-stableWindowContiguity)})
+		}
+		for k, load := range of {
+			held.spans[k].add(start, duration, load)
+		}
+		held.intervals, held.end = append(held.intervals, [2]float64{start, start + duration}), start+duration
+	}
+	flush()
+	if lost == 0 {
+		return nil
+	}
+	first := cuts[0]
+	what := "an interval summary did not say what time it covers"
+	if first.missing {
+		what = fmt.Sprintf("%.1f s of interval summaries are missing", first.seconds)
+	} else if first.seconds != 0 {
+		what = fmt.Sprintf("an interval summary came %.1f s off its time", math.Abs(first.seconds))
+	}
+	return []rca.Limitation{{Code: limitationSteadyTimeNotJudged, Detail: fmt.Sprintf(
+		"the run held a load it was judged at for another %s that no steady level holds, so changes then were not looked for: interval summaries were late or missing %d times, each of which ends a level, first at %s, where %s",
+		(time.Duration(math.Round(lost)) * time.Second).String(), len(cuts), started.Add(time.Duration(first.at*float64(time.Second))).UTC().Format(time.RFC3339), what)}}
+}

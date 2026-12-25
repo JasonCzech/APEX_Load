@@ -357,3 +357,23 @@ func TestRCANarrativeIsInTheAnalysisResponse(t *testing.T) {
 		t.Fatalf("summary %q, CI %+v, view %q", summary.Headline, ci, out.View.Summary)
 	}
 }
+
+// A cause known from the symptom's own requests is a place: the answer says so.
+func TestRCANarrativeSaysThatAPlaceIsNoCause(t *testing.T) {
+	for _, only := range []bool{true, false} {
+		a := narrativeTestAssessment(rca.ConfidenceMedium)
+		a.Hypotheses[0].Signature, a.Hypotheses[0].LocatesOnly = "downstream_slowdown", only
+		a.Hypotheses[0].ConfidenceReasons = []string{rca.ReasonLocatesOnly}
+		a.Hypotheses[0].Chain[0].Relation = rca.RelationSameRequests
+		n := narrativeOf(a)
+		what := ""
+		for _, c := range n.Claims {
+			if c.Kind == rcaClaimWhat {
+				what += c.Text
+			}
+		}
+		if strings.HasSuffix(n.Headline, rcaLocatesOnlyText) != only || strings.Contains(what, rcaLocatesOnlyText) != only || !strings.Contains(what, "is measured on the same requests as") {
+			t.Errorf("only %v: %q %q", only, n.Headline, what)
+		}
+	}
+}

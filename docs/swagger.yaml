@@ -592634,6 +592634,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            locates_only:
+                              type: boolean
                             mapping_opportunity_ids:
                               type: array
                               items:
@@ -595744,6 +595746,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            locates_only:
+                              type: boolean
                             mapping_opportunity_ids:
                               type: array
                               items:
@@ -597863,6 +597867,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            locates_only:
+                              type: boolean
                             mapping_opportunity_ids:
                               type: array
                               items:
@@ -602248,6 +602254,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            locates_only:
+                              type: boolean
                             mapping_opportunity_ids:
                               type: array
                               items:

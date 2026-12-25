@@ -14,8 +14,9 @@ import (
 
 // rcaNarrativeVersion names how an assessment is told. It is not part of the
 // engine's version: the narrative is built when an analysis is shown, so stored
-// ones gain it, and a change of it, without another analysis.
-const rcaNarrativeVersion = "rca_narrative.v1"
+// ones gain it, and a change of it, without another analysis. Version 2 says of a
+// cause that is only a place that it is one.
+const rcaNarrativeVersion = "rca_narrative.v2"
 
 // The narrative's templates: what an assessment has to tell.
 const (
@@ -158,6 +159,10 @@ func rcaCausedBy(confidence string) string {
 	}
 	return "coincided with"
 }
+
+// rcaLocatesOnlyText qualifies a cause that is a place, known from the symptom's
+// own requests.
+const rcaLocatesOnlyText = "That is where the change is; what caused it there is not known."
 
 // rcaListed joins the first few items and counts the others.
 func rcaListed(items []string, separator string) string {
@@ -422,6 +427,9 @@ func (n *rcaNarrator) supported() string {
 		}
 		sentences = append(sentences, text+sure+".")
 	}
+	if !slices.ContainsFunc(leads, func(h rca.Hypothesis) bool { return !h.LocatesOnly }) {
+		sentences = append(sentences, rcaLocatesOnlyText)
+	}
 	for _, h := range leads {
 		n.explained(h, len(leads) > 1)
 	}
@@ -501,6 +509,9 @@ func (n *rcaNarrator) explained(h rca.Hypothesis, several bool) {
 		text += ": " + rcaListed(lines, "; ")
 	}
 	text += "."
+	if h.LocatesOnly {
+		text += " " + rcaLocatesOnlyText
+	}
 	var following []string
 	for _, other := range n.a.Hypotheses {
 		if other.SecondaryTo == h.ID {

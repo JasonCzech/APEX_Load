@@ -1803,6 +1803,7 @@ var rcaRelationTexts = map[string]string{
 	rca.RelationPrecedesByLag:  "changed ahead of",
 	rca.RelationUnordered:      "began at about the same time as",
 	rca.RelationLoadCoincident: "began with a load step, as did",
+	rca.RelationSameRequests:   "is measured on the same requests as",
 	rca.RelationLeadsTo:        "came first and can lead to",
 }
 
@@ -1953,6 +1954,7 @@ var rcaCodeTitles = map[string]string{
 	limitationRollingBaselineCut:                 "Some earlier runs not read",
 	rca.LimitationRollingInsufficient:            "Too few comparable earlier runs",
 	limitationRowWindowsWidened:                  "Counted on wider windows",
+	limitationSteadyTimeNotJudged:                "Part of the steady time not judged",
 	rca.LimitationChangesTruncated:               "More changes since the baseline than listed",
 	rca.LimitationSeriesCoarsened:                "Long series judged on wider buckets",
 	rca.LimitationSharedDataGap:                  "Shared test data only partly observed",

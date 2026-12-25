@@ -125,6 +125,8 @@ const (
 // response-time target says who set it and which devices missed it most.
 // archive.18: the series behind the leading hypotheses are kept as charts beside
 // the assessment, which does not rest on them.
+// archive.19: a time the run held a judged load at, that late or missing interval
+// summaries keep out of every steady level, is said (steady_time_not_judged).
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -2047,7 +2049,7 @@ var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudg
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they
 // were found in.
-var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationGeneratorMetricsMissing: true,
+var rcaDetailLimitations = map[string]bool{limitationSteadyTimeNotJudged: true, rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,
 	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true, rca.LimitationDeviceSessionRowsExcluded: true}
 

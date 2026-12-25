@@ -37171,6 +37171,7 @@ export interface operations {
                   "unit"?: string;
                 }) | null;
                 "limitations": Array<string>;
+                "locates_only"?: boolean;
                 "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
@@ -97203,6 +97204,7 @@ export interface operations {
                   "unit"?: string;
                 }) | null;
                 "limitations": Array<string>;
+                "locates_only"?: boolean;
                 "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
@@ -98170,6 +98172,7 @@ export interface operations {
                   "unit"?: string;
                 }) | null;
                 "limitations": Array<string>;
+                "locates_only"?: boolean;
                 "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;
@@ -99149,6 +99152,7 @@ export interface operations {
                   "unit"?: string;
                 }) | null;
                 "limitations": Array<string>;
+                "locates_only"?: boolean;
                 "mapping_opportunity_ids"?: Array<string>;
                 "nodes": Array<string>;
                 "path"?: Array<string>;

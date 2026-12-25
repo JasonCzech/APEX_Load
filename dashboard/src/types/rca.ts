@@ -215,7 +215,7 @@ export interface RcaAttribution {
 export interface RcaChainStep {
   from: string
   to: string
-  relation: 'precedes' | 'precedes_by_lag' | 'unordered' | 'load_coincident' | 'leads_to' | string
+  relation: 'precedes' | 'precedes_by_lag' | 'unordered' | 'load_coincident' | 'same_requests' | 'leads_to' | string
   // What else the two show of their order, when their onsets do not say.
   temporal?: RcaTemporal
 }
@@ -279,6 +279,9 @@ export interface RcaHypothesis {
   // The one of symptoms the confidence and its reasons are for; absent in older
   // analyses.
   confidence_symptom?: string
+  // All of its evidence was measured on the symptom's own requests: it says where
+  // the change is and not what caused it there.
+  locates_only?: boolean
   // How likely a leading cause that scored like this is right, by the
   // assessment's confidence_model; absent without one and on all but the first.
   probability?: number

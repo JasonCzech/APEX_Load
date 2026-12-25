@@ -316,6 +316,7 @@ export const RCA_CODE_TITLES: Readonly<Record<string, string>> = {
   "state_bound_unknown": "Resource limits not known",
   "state_evidence_truncated": "Some resource levels not listed",
   "state_symptoms_cut": "Some lasting breaches not judged",
+  "steady_time_not_judged": "Part of the steady time not judged",
   "step_contribution_cut": "Some steps not compared",
   "step_membership_missing": "Which requests made up a transaction is not recorded",
   "temporal_pairs_capped": "Some causes not ordered over the run",
@@ -331,6 +332,7 @@ export const RCA_RELATION_TEXTS: Readonly<Record<string, string>> = {
   "load_coincident": "began with a load step, as did",
   "precedes": "began before",
   "precedes_by_lag": "changed ahead of",
+  "same_requests": "is measured on the same requests as",
   "unordered": "began at about the same time as"
 }
 
