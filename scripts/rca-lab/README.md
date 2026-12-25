@@ -4,11 +4,11 @@ A real system with known faults, for the
 [root-cause evaluation corpus](../../docs/qa/rca-eval/README.md). It runs on a
 disposable [kind](https://kind.sigs.k8s.io) cluster on this host.
 
-**Status: the lab and its faults have run live (arm64), a trial has not.** `up` works: every
+**Status: the lab, its faults and three pilot trials have run live (arm64).** `up` works: every
 pod gets ready, Prometheus scrapes every target and every query of `queries.json` returns
 data. With its default parameters every fault but `generator` showed and cleared three
-times, with no load but the probes' own. How the faults look under a run's steady load is
-not confirmed, and the resource minimums below are estimates.
+times, with no load but the probes' own. Under a run's steady load only `pool` and `lock`
+have been seen; the resource minimums below are estimates.
 Unit tests cover the scripts, on a fake Docker, kind and system, and
 [`cmd/apexrca-sut`](../../cmd/apexrca-sut), without PostgreSQL or Kafka. Do not collect
 trials on a new lab before `rcafaults.py cycle` passes.
@@ -53,7 +53,8 @@ starves it too. `queries.json` has the monitor queries for a `prometheus-query`
 source and the evidence kind of each; `kind` is not a field of the source, and a query's
 `id` is its name.
 The container CPU rates are over 60 s, as the kubelet samples a container only every 10
-to 20 s; so they rise and fall up to a minute after the CPU does.
+to 20 s; so they rise and fall up to a minute after the CPU does. Sessions that wait for a
+lock are averaged over 30 s, as each waits for a moment only and most samples find none.
 
 ## What it may touch
 
@@ -161,7 +162,8 @@ In a plan, say what is right of both: the signature `load_generator`, and the va
 ## Collecting trials
 
 `collect.py` runs the trials of a plan, one after another, and records each in the
-corpus. **It has not been run live either.** Before the first trial you need:
+corpus. A pilot of three (`pool`, `lock`, `healthy`) was recorded with it, one of them after
+a stop. Before the first trial you need:
 
 - this lab, up, with `rcafaults.py cycle` passing;
 - a controller of this commit, outside the cluster and on this host, so that both have
@@ -210,6 +212,13 @@ The agent reaches the controller as `host.docker.internal`, which Docker Desktop
 this host's loopback address; on another Docker engine it may not. Its token goes that
 way unencrypted, but does not leave the host. The agent approves the lab's Prometheus and
 nothing else. `agent` again replaces it, for another token. `down` removes it and its image.
+It has a namespace of its own, as the queries read every pod of the lab's.
+
+After a run the agent reads the whole run again, twice, within five minutes. In the pilot
+the second pass did not fit, at the 60 requests a minute that are the most a connection may
+make and the source's default settling time of 120 s. The runs' monitoring is therefore
+`incomplete`, though no point was missing. A shorter `settle_seconds` leaves more time for
+it (Prometheus scrapes every 5 s here); that has not been tried.
 
 [`plan.example.json`](plan.example.json) (`apexload.rca_trial_plan.v1`) has the corpus's
 minimum of classes and controls. A plan has:

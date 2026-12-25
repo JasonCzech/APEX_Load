@@ -392,9 +392,11 @@ class Lab:
             # Docker Desktop's name for the host reaches its loopback address too.
             objects = rcamanifests.agent_objects(tag, f"http://host.docker.internal:{controller_port}", collector_id, public_key, token)
             # A pod reads its token when it starts, so another token takes another pod.
-            self.kubectl("delete", "deployment", rcamanifests.AGENT, "--ignore-not-found", "--wait", timeout=90)
-            self.kubectl("apply", "-f", "-", text=json.dumps({"apiVersion": "v1", "kind": "List", "items": objects}), timeout=60)
-            self.kubectl("rollout", "status", "deployment/" + rcamanifests.AGENT, "--timeout=60s", timeout=70)
+            # Of two --namespace options kubectl takes the last.
+            place = ("--namespace", rcamanifests.AGENT_NAMESPACE)
+            self.kubectl("delete", "deployment", rcamanifests.AGENT, *place, "--ignore-not-found", "--wait", timeout=90)
+            self.kubectl("apply", *place, "-f", "-", text=json.dumps({"apiVersion": "v1", "kind": "List", "items": objects}), timeout=60)
+            self.kubectl("rollout", "status", "deployment/" + rcamanifests.AGENT, *place, "--timeout=60s", timeout=70)
         say(f"the collector agent runs; its Prometheus is {rcamanifests.PROMETHEUS_ORIGIN}, in {rcamanifests.SERVICE_RANGE}")
 
     def build(self, tag: str, arch: str, program: str = "apexrca-sut", dockerfile: Path = REPO / "cmd/apexrca-sut/Dockerfile") -> None:

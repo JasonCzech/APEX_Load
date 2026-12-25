@@ -354,12 +354,15 @@ class ObjectsTest(unittest.TestCase):
             self.assertTrue({p["targetPort"] for p in service["spec"]["ports"]} <= ports, name)
 
     def test_the_agent_approves_the_labs_prometheus_only(self):
-        secret, config, workload = rcamanifests.agent_objects("image", "http://host.docker.internal:18500", "collector-1", "a2V5", "secret-token")
+        namespace, secret, config, workload = rcamanifests.agent_objects("image", "http://host.docker.internal:18500", "collector-1", "a2V5", "secret-token")
         target, = json.loads(config["data"]["targets.json"])
         self.assertEqual((target["pack"], target["destination"], target["prometheus"]["endpoint"]), ("prometheus-query", *[rcamanifests.PROMETHEUS_ORIGIN] * 2))
         self.assertEqual(target["prometheus"]["approved_cidrs"], [rcamanifests.SERVICE_RANGE])
         self.assertEqual(secret["stringData"], {"token": "secret-token"})
         self.assertNotIn("secret-token", json.dumps([config, workload]))
+        # Nor is it in the namespace whose pods the queries read.
+        self.assertNotEqual(namespace["metadata"]["name"], rcamanifests.NAMESPACE)
+        self.assertEqual({o["metadata"]["namespace"] for o in (secret, config, workload)}, {namespace["metadata"]["name"]})
         self.assertFalse(workload["spec"]["template"]["spec"]["automountServiceAccountToken"])
 
     def test_the_password_is_only_in_the_secret(self):
@@ -384,6 +387,12 @@ class QueriesTest(unittest.TestCase):
         windows = [int(w) for q in queries for w in re.findall(r"rate\(container_[^[]*\[(\d+)s\]", q["expression"])]
         self.assertEqual(len(windows), 3)
         self.assertGreaterEqual(min(windows), 2 * 20 + 5)
+
+    def test_a_count_of_waiting_sessions_is_read_over_a_window(self):
+        # Waits for the lock come and go within seconds: of the samples of a fault that
+        # was there all the time, four in five were 0.
+        expression = next(q["expression"] for q in json.loads((rcalab.HERE / "queries.json").read_text()) if q["name"] == "postgres_lock_wait_sessions")
+        self.assertRegex(expression, r"avg_over_time\(pg_lock_wait_sessions\{[^}]*\}\[30s\]\)")
 
 
 class MessageTest(unittest.TestCase):

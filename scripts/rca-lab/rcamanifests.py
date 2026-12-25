@@ -5,7 +5,8 @@ import json
 
 NAMESPACE = "rca-lab"
 ROLES = ("gateway", "service", "consumer", "exporter")
-AGENT = "collector-agent"
+# The agent is the measuring side, so it is not in the namespace that is measured.
+AGENT, AGENT_NAMESPACE = "collector-agent", NAMESPACE + "-agent"
 THIRD_PARTY = ("postgres", "kafka", "prometheus", "otel-collector")
 GATEWAY_NODE_PORT, PROMETHEUS_NODE_PORT = 30080, 30090
 # Prometheus as the collector agent sees it: a controller refuses loopback addresses, so
@@ -202,10 +203,13 @@ def agent_objects(image: str, controller: str, collector_id: str, public_key: st
                   # The way from the node to the controller is within this host.
                   APEXLOAD_COLLECTOR_ALLOW_INSECURE="true")
     env.append({"name": "APEXLOAD_COLLECTOR_TOKEN", "valueFrom": {"secretKeyRef": {"name": AGENT, "key": "token"}}})
-    return [
+    objects = [
         _object("Secret", AGENT, type="Opaque", stringData={"token": token}),
         _object("ConfigMap", AGENT, data={"targets.json": json.dumps([target])}),
         _workload(AGENT, image, "250m", "128Mi", env=env, user=65532,
                   volumes=[{"name": "config", "configMap": {"name": AGENT}}, {"name": "state", "emptyDir": {}}],
                   mounts=[{"name": "config", "mountPath": "/etc/agent"}, {"name": "state", "mountPath": "/state"}]),
     ]
+    for item in objects:
+        item["metadata"]["namespace"] = AGENT_NAMESPACE
+    return [_object("Namespace", AGENT_NAMESPACE, namespaced=False), *objects]

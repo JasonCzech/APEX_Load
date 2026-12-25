@@ -73,7 +73,7 @@
   },
   {
     "name": "postgres_lock_wait_sessions",
-    "expression": "max by (namespace) (pg_lock_wait_sessions{namespace=\"rca-lab\"})",
+    "expression": "max by (namespace) (avg_over_time(pg_lock_wait_sessions{namespace=\"rca-lab\"}[30s]))",
     "unit": "sessions",
     "semantics": "gauge",
     "allowed_labels": [
