@@ -33,6 +33,11 @@ const maxGeneratorGaps = 10_000
 // generatorGCPausePct is the share of the time since a generator's previous
 // sample it spent paused for garbage collection. previous holds when each was
 // last sampled. Samples that do not say whose they are have no previous one.
+//
+// It is a share and not the milliseconds the sample holds: those are what was
+// paused since the previous sample, so they grow with the time between samples,
+// which differs between runs and stretches on a generator that falls behind.
+// The limit, like the validity rule's, is a share of the time.
 func generatorGCPausePct(sample ResourceSample, previous map[string]time.Time, unidentified bool) float64 {
 	last, seen := previous[sample.Generator]
 	previous[sample.Generator] = sample.Timestamp

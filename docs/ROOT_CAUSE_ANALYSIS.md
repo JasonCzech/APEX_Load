@@ -742,7 +742,9 @@ evidence.
   kind `generator_pressure`): `cpu_pct` (process or container, the larger),
   `memory_pct` of the container's limit, `gc_pause_pct` of the time since the
   previous sample, `ephemeral_port_pct`, `steal_pct`, `throttled_pct`,
-  `net_drops` and `retransmits`, each the mean per bucket of the run's interval
+  `net_drops` and `retransmits` (garbage collection is a share and not
+  milliseconds, because a sample's pause time grows with the time since the
+  sample before it, and the limit is a share of the time), each the mean per bucket of the run's interval
   or the samples' cadence, whichever is wider. A run that names no generator
   has one, `local`; samples of a distributed run that do not name theirs are
   pooled. The 50 generators closest to a limit are kept
