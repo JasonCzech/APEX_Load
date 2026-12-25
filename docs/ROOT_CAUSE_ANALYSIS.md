@@ -2698,7 +2698,12 @@ summary's view lists its own findings the same way, with no hypothesis.
     explain it, is …`). Write the denial of a cause as its own sentence. Words such
     as `much` and `both` limit a denial only where they are of what is denied, not
     in a clause after it, unless that clause is no more than such a limit (`at
-    least not by itself`, `except in part`). The change may be named by its series
+    least not by itself`, `except in part`, `at least not all the errors`); an
+    amount with a verb of its own (`all of the pods were idle`) is of something
+    else. A clause after a denial that speaks of the cause or the change may only
+    deny too, tell who says so (`the logs confirm it`), or say when or whether a
+    thing was (`it began later`); any other verb is read as an effect (`it
+    prolonged them`), and so is a clause joined by `and` or `but`. The change may be named by its series
     and what was seen of it (`the Login errors`, `the errors on Login`); `the Login
     restart` is another effect. A denial of the change itself (`did not increase`) is
     refused beside the change it cites. Where an analysis with several symptoms
@@ -2713,7 +2718,10 @@ summary's view lists its own findings the same way, with no hypothesis.
     something seen (`the breach is confirmed, and …`), it leaves the result open
     (`the check that confirms or refutes it`), or the sentence is an order for a
     check (`profile cart-api to get proof of …`; `run data let us get proof of …`
-    is none). A cause told as what was seen (`the breach is confirmed: resource
+    is none). A first word that is a thing too, as in `test runs`, is an order's verb
+    where `the` or the like follows it (`check the metrics collected for proof of
+    …`); where none does, any verb after it makes a statement (`test runs contain the
+    data for proof of …`). A cause told as what was seen (`the breach is confirmed: resource
     pressure`) is called confirmed too, unless the words right on it say less: that
     it is a hypothesis, how it ranks, or that it is likely (`with resource pressure
     as the leading hypothesis`). Write other sentences of that kind with

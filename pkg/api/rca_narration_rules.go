@@ -182,13 +182,12 @@ var (
 	// part, and "that it did not is false" that it did. Neither is
 	// so of "not at all" and "most likely did not".
 	narrationPartly    = narrationWordSet("alone only solely entirely exclusively purely just itself own all whole wholly entire full fully complete completely total totally altogether every everything isolation both most mostly much some many part partly partially half false untrue wrong incorrect")
-	narrationNoPart    = regexp.MustCompile(`(?:^| )(?:at all|most (?:likely|probably)|not even (?:in part|partly|partially))(?: |$)`)
 	narrationNextPoint = regexp.MustCompile(`(?:^| )(?:[;:]|so|therefore|hence)(?: |$)`)
 	// The same words after a denial's own clause, which narrationTakesBack reads: some
 	// limit whatever follows them, and an amount does where nothing follows that it
 	// could be of. The leads may stand before either.
-	narrationLimits    = narrationWordSet("only solely alone entirely wholly fully completely totally partly partially mostly")
-	narrationAmounts   = narrationWordSet("all most much some many half part whole full itself own everything isolation")
+	narrationLimits    = narrationWordSet("only solely alone entirely wholly fully completely totally partly partially mostly altogether")
+	narrationAmounts   = narrationWordSet("all most much some many half part whole full itself own everything every isolation")
 	narrationLimitLead = narrationWordSet("at least though however but or and not just except save if even by on in its of for to a the extent degree")
 	narrationTakenBack = regexp.MustCompile(`(?:^| )as a whole(?: |$)|(?:^| )(?:false|untrue|wrong|incorrect)(?: |$)`)
 	// Where what is denied ends, for the words that say how much of it is.
@@ -1328,7 +1327,7 @@ func (j *narrationJudge) causal() (says int, at int, verb string) {
 		case signature && narrationCoincided.MatchString(rest):
 			says, at, verb = narrationSaysLow, narrationCoincided.FindStringIndex(rest)[0], "with"
 		case !signature || !series && !(len(j.changes)+len(j.targets) > 0 && j.moves()):
-		case narrationOfItself.MatchString(form) || all && !narrationTurn.MatchString(rest):
+		case narrationOfItself.MatchString(form) || all && !narrationTurn.MatchString(rest) && !narrationRestates(r.after):
 		default:
 			says = narrationSaysProof
 		}
@@ -1360,13 +1359,15 @@ type narrationDenial struct {
 // narrationReading is what a claim states and denies. form is its plain form without
 // what it denies, stated the words that state a cause, and denied where the last
 // denial ends. all is that the claim names a signature and denies it, of the change
-// it is about, wherever it does.
+// it is about, wherever it does. after is what the claim says after its first denial of
+// a cause, with the denials in it.
 type narrationReading struct {
 	form    string
 	stated  []narrationStatement
 	denials []narrationDenial
 	denied  int
 	all     bool
+	after   string
 }
 
 // statements reads what a claim states and denies of a cause. A denial takes back a
@@ -1444,6 +1445,9 @@ func (j *narrationJudge) statements() (r narrationReading) {
 			r.denials = append(r.denials, narrationDenial{by, end, at > by})
 			if narrationSettles(read, s, by, at, tied) {
 				causes[at] = true
+				if rest := read[s.end:]; len(rest) > len(r.after) {
+					r.after = rest
+				}
 			}
 		}
 		return true
@@ -1464,35 +1468,6 @@ func (j *narrationJudge) statements() (r narrationReading) {
 	r.form, r.stated = string(out), stated
 	r.all = signature && len(causes) == strings.Count(read, narrationFormSignature)
 	return r
-}
-
-// narrationTakesBack reports whether what follows a denial's own clause says that only
-// a part was denied. It does where a clause of it begins with a limit, or is no more
-// than an amount: "at least not by itself", "except in part", as against "all pools
-// were idle", where the amount is of something else.
-func narrationTakesBack(later string) bool {
-	if narrationTakenBack.MatchString(later) {
-		return true
-	}
-	words := strings.Fields(narrationNoPart.ReplaceAllString(later, " "))
-	for i, word := range words {
-		if !narrationPoints(word) && word != "and" && word != "but" && word != "or" {
-			continue
-		}
-		amount := false
-		next := i + 1
-		for ; next < len(words) && (narrationLimits[words[next]] || narrationAmounts[words[next]] || narrationLimitLead[words[next]]); next++ {
-			if narrationLimits[words[next]] {
-				return true
-			}
-			amount = amount || narrationAmounts[words[next]]
-		}
-		if amount && (next == len(words) || narrationPoints(words[next]) || narrationGoesOn[words[next]] || narrationAsideGoes[words[next]] || narrationSpokenOf[words[next]] ||
-			next > 1 && words[next-1] == "the" && words[next-2] == "of") {
-			return true
-		}
-	}
-	return false
 }
 
 // narrationCauseOf finds the signature that is the cause in a statement denied from
@@ -1652,7 +1627,7 @@ func narrationNames(word string) bool {
 // denies reports a claim that says of the cause it names only what it did not do.
 func (j *narrationJudge) denies() bool {
 	r := j.statements()
-	return r.all && len(r.stated) == 0 && !narrationTurn.MatchString(r.form[r.denied:]) && !narrationOfItself.MatchString(r.form)
+	return r.all && len(r.stated) == 0 && !narrationTurn.MatchString(r.form[r.denied:]) && !narrationRestates(r.after) && !narrationOfItself.MatchString(r.form)
 }
 
 // deniesOnlyACause reports a claim that denies nothing, or nothing but a cause.
@@ -1699,22 +1674,6 @@ func (j *narrationJudge) certain() bool {
 		}
 	}
 	return false
-}
-
-// narrationObtained reports that a sentence that begins like an order tells what was
-// done: it has a verb of its own, or begins with the name of a thing. A word in "ed" is
-// such a verb unless it is of the word after it, as in "failed requests".
-func narrationObtained(head string) bool {
-	words := strings.Fields(head)
-	for i, word := range words {
-		if narrationDone[word] {
-			return true
-		}
-		if strings.HasSuffix(word, "ed") && len(word) > 4 && i > 1 && (i+1 == len(words) || !narrationNames(words[i+1]) || narrationSpokenOf[words[i+1]] || narrationFiller[words[i+1]] || words[i+1] == "up" || words[i+1] == "out") {
-			return true
-		}
-	}
-	return narrationThing.MatchString(head)
 }
 
 // narrationToldAs reports that what follows a word of proof tells the cause as what

@@ -1529,3 +1529,158 @@ func TestNarrationClaimsProveACauseWithADenialOnIt(t *testing.T) {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
 	}
 }
+
+// A clause after a denial that speaks of the cause or the change is harmless only where it
+// denies, tells who says so, or says when or whether a thing was. Any other verb may be one
+// for an effect.
+func TestNarrationClaimsReadTheClauseAfterADenial(t *testing.T) {
+	login := func(text string) string { return cited(text, narrationLogin, narrationLead) }
+	var table []narrationSentence
+	for _, text := range []string{
+		login("Resource pressure did not cause the Login errors, it prolonged them"),
+		login("Resource pressure did not cause the Login errors, it kept them going"),
+		login("Resource pressure did not cause the Login errors, it was what kept them going"),
+		login("Resource pressure did not cause the Login errors, prolonging the outage"),
+		login("Resource pressure did not cause the Login errors, amplified them"),
+		login("Resource pressure did not cause the Login errors, which it prolonged"),
+		login("Resource pressure did not cause the Login errors, which prolonged them"),
+		login("Resource pressure did not cause the Login errors, they were its doing"),
+		login("Resource pressure did not cause the Login errors, they followed from it"),
+		login("Resource pressure did not cause the Login errors, they were prolonged by it"),
+		login("Resource pressure did not cause the Login errors, the later ones came of it"),
+		login("Resource pressure did not cause the Login errors, it was a factor in them"),
+		login("Resource pressure did not cause the Login errors, it had a hand in them"),
+		login("Resource pressure did not cause the Login errors, it has prolonged the outage"),
+		login("Resource pressure did not cause the Login errors, its effect was to prolong the outage"),
+		login("Resource pressure did not cause the Login errors, the logs show it prolonged them"),
+		login("Resource pressure did not cause the Login errors, no doubt it prolonged them"),
+		login("Resource pressure did not cause the Login errors, it did not just start them"),
+		login("Resource pressure did not cause the Login errors, the pressure prolonged them"),
+		login("Resource pressure did not cause the Login errors, so it stretched the errors"),
+		login("Resource pressure did not cause the Login errors, as it prolonged them"),
+		login("Resource pressure did not cause the Login errors, it was idle at first, then it prolonged them"),
+		login("Resource pressure did not cause the Login errors, it made matters worse"),
+		login("Resource pressure did not cause the Login errors, the later errors were its doing"),
+		login("Resource pressure did not cause the Login errors, it prolonged Login error rate"),
+		login("Resource pressure did not cause the Login errors, it prolonged them, the release did not cause them"),
+		login("Resource pressure did not cause the Login errors, but it prolonged them"),
+		login("Resource pressure did not cause the Login errors, and it prolonged them"),
+		login("Resource pressure did not cause the initial Login errors, it amplified them"),
+		login("Resource pressure did not cause the early Login errors, the later ones were its doing"),
+		login("Resource pressure did not cause Login error rate, it prolonged it"),
+		login("The Login errors were not caused by resource pressure, it prolonged them"),
+		login("Resource pressure is unrelated to the Login errors, it prolonged them"),
+	} {
+		table = append(table, narrationSentence{text: text})
+	}
+	for _, text := range []string{
+		login("Resource pressure did not cause the Login errors, it began later"),
+		login("Resource pressure did not cause the Login errors, it came after them"),
+		login("Resource pressure did not cause the Login errors, they began earlier"),
+		login("Resource pressure did not cause the Login errors, which began before it did"),
+		login("Resource pressure did not cause the Login errors, most of which came earlier"),
+		login("Resource pressure did not cause the Login errors, as it began later"),
+		login("Resource pressure did not cause the Login errors, as the errors began earlier"),
+		login("Resource pressure did not cause the Login errors, it was idle then"),
+		login("Resource pressure did not cause the Login errors, it did not prolong them"),
+		login("Resource pressure did not cause the Login errors, it never touched them"),
+		login("Resource pressure did not cause the Login errors, nor did it prolong them"),
+		login("Resource pressure did not cause the Login errors, the logs confirm it"),
+		login("Resource pressure did not cause the Login errors, the logs show they began earlier"),
+		login("Resource pressure did not cause the Login errors, that is certain"),
+		login("Resource pressure did not cause the Login errors, the pools were idle"),
+		login("Resource pressure did not cause the Login errors, its own pools were idle"),
+		login("Resource pressure did not cause the Login errors, which we saw in the logs"),
+		login("Resource pressure did not cause the Login errors, in that window"),
+		login("Resource pressure did not cause the Login errors, based on the logs"),
+		login("The Login errors were not caused by resource pressure, they began earlier"),
+	} {
+		table = append(table, narrationSentence{text: text, loose: true})
+	}
+	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
+		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
+	}
+}
+
+// An amount after a denial is of what was denied where it has no verb of its own; one with a
+// verb tells of something else, and "not even some" leaves nothing.
+func TestNarrationClaimsReadAnAmountAfterADenial(t *testing.T) {
+	login := func(text string) string { return cited(text, narrationLogin, narrationLead) }
+	var table []narrationSentence
+	for _, text := range []string{
+		login("Resource pressure does not explain Login error rate, at least not all the errors"),
+		login("Resource pressure does not explain Login error rate, at least not all errors on Login"),
+		login("Resource pressure does not explain Login error rate, not every error"),
+		login("Resource pressure does not explain Login error rate, at least not altogether"),
+		login("Resource pressure does not explain Login error rate, not every one of them"),
+		login("Resource pressure does not explain Login error rate, all of the errors"),
+		login("Resource pressure does not explain Login error rate, some of it"),
+		login("Resource pressure does not explain Login error rate, not much of it"),
+		login("Resource pressure does not explain Login error rate, not even all of it"),
+		login("Resource pressure does not explain Login error rate, not even half of it"),
+		login("Resource pressure does not explain Login error rate, at least not all pods"),
+		login("Resource pressure does not explain Login error rate, most of which it prolonged"),
+		login("Resource pressure did not cause the Login errors, at least not all errors"),
+		login("Resource pressure did not cause the Login errors, not every one of them"),
+	} {
+		table = append(table, narrationSentence{text: text})
+	}
+	for _, text := range []string{
+		login("Resource pressure does not explain Login error rate, most of which came earlier"),
+		login("Resource pressure does not explain Login error rate, not even some of it"),
+		login("Resource pressure does not explain Login error rate, not even a part of it"),
+		login("Resource pressure does not explain Login error rate, not even a small part of it"),
+		login("Resource pressure does not explain Login error rate, all of the pods were idle"),
+		login("Resource pressure does not explain Login error rate, all the pods were idle"),
+		login("Resource pressure does not explain Login error rate, most of the pods were idle"),
+		login("Resource pressure does not explain Login error rate, not all pods were idle"),
+		login("Resource pressure does not explain Login error rate, in whole or in part"),
+		login("Resource pressure does not explain Login error rate, all pods sat idle"),
+		login("Resource pressure does not explain Login error rate, most of the errors came earlier"),
+	} {
+		table = append(table, narrationSentence{text: text, loose: true})
+	}
+	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
+		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
+	}
+}
+
+// A first word that can be a thing is a verb where a determiner follows it. Where none does,
+// any other verb makes the sentence a statement, in the present too.
+func TestNarrationClaimsTellAnOrderFromAStatement(t *testing.T) {
+	lead := func(text string) string { return cited(text, narrationLead) }
+	var table []narrationSentence
+	for _, text := range []string{
+		lead("Test runs contain all the data for proof of resource pressure"),
+		lead("Run logs contain the data to get proof of resource pressure"),
+		lead("Test runs on cart-api show CPU at its limit for proof of resource pressure"),
+		lead("Profile captures hold the data to get proof of resource pressure"),
+		lead("Test samples carry data for proof of resource pressure"),
+		lead("Trace samples stand ready for proof of resource pressure"),
+		lead("Run logs have data for proof of resource pressure"),
+		lead("Test runs captured the data for proof of resource pressure"),
+		lead("Test runs supply the data for proof of resource pressure"),
+		lead("Test on cart-api contains data for proof of resource pressure"),
+		lead("Check the logs that gave us data for proof of resource pressure"),
+		lead("Look at the metrics we used to get proof of resource pressure"),
+	} {
+		table = append(table, narrationSentence{text: text})
+	}
+	for _, text := range []string{
+		lead("Check the metrics collected for proof of resource pressure"),
+		lead("Look at the metrics recorded during the ramp for proof of resource pressure"),
+		lead("Rerun the test with CPU limits raised to get proof of resource pressure"),
+		lead("Inspect the logs collected on cart-api for proof of resource pressure"),
+		lead("Check the errors reported for proof of resource pressure"),
+		lead("Check the found logs for proof of resource pressure"),
+		lead("Compare logs collected for proof of resource pressure"),
+		lead("Check logs from all the pods for proof of resource pressure"),
+		lead("Run load tests with the same users to get proof of resource pressure"),
+		lead("Next, check the logs collected for proof of resource pressure"),
+	} {
+		table = append(table, narrationSentence{text: text, loose: true})
+	}
+	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
+		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
+	}
+}
