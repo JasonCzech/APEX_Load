@@ -2776,8 +2776,29 @@ export interface operations {
               }) | null;
               "warnings"?: Array<string>;
               "workload"?: ({
-                "baselines"?: Record<string, Record<string, unknown>>;
-                "current"?: Record<string, unknown>;
+                "baselines"?: Record<string, {
+                  "achieved_throughput"?: ({
+                    "baseline_tps"?: number;
+                    "current_tps"?: number;
+                  }) | null;
+                  "mix_distance"?: (number) | null;
+                  "reasons"?: Array<string>;
+                  "status"?: string;
+                }>;
+                "current"?: {
+                  "groups"?: Record<string, {
+                    "arrival_model"?: string;
+                    "flow_digest"?: string;
+                    "levels"?: Array<number>;
+                    "pacing"?: string;
+                    "script_digest"?: string;
+                    "unit"?: string;
+                  }>;
+                  "population"?: string;
+                  "runtime_digest"?: string;
+                  "source"?: string;
+                  "version"?: number;
+                };
               }) | null;
             }) | null;
             "breach_windows"?: ({
@@ -7013,7 +7034,20 @@ export interface operations {
                 "termination_mode"?: string;
                 "total_vusers"?: number;
                 "traffic_profile"?: (Record<string, unknown>) | null;
-                "workload"?: (Record<string, unknown>) | null;
+                "workload"?: ({
+                  "groups"?: Record<string, {
+                    "arrival_model"?: string;
+                    "flow_digest"?: string;
+                    "levels"?: Array<number>;
+                    "pacing"?: string;
+                    "script_digest"?: string;
+                    "unit"?: string;
+                  }>;
+                  "population"?: string;
+                  "runtime_digest"?: string;
+                  "source"?: string;
+                  "version"?: number;
+                }) | null;
               }) | null;
               "interval_distribution_count"?: number;
               "interval_distributions_file"?: string;
@@ -7236,7 +7270,20 @@ export interface operations {
                 "termination_mode"?: string;
                 "total_vusers"?: number;
                 "traffic_profile"?: (Record<string, unknown>) | null;
-                "workload"?: (Record<string, unknown>) | null;
+                "workload"?: ({
+                  "groups"?: Record<string, {
+                    "arrival_model"?: string;
+                    "flow_digest"?: string;
+                    "levels"?: Array<number>;
+                    "pacing"?: string;
+                    "script_digest"?: string;
+                    "unit"?: string;
+                  }>;
+                  "population"?: string;
+                  "runtime_digest"?: string;
+                  "source"?: string;
+                  "version"?: number;
+                }) | null;
               };
               "provider_lookup_count"?: number;
               "provider_lookups_file"?: string;
@@ -8244,7 +8291,12 @@ export interface operations {
               "anomaly_count"?: number;
               "archive_changed"?: boolean;
               "attention_hypothesis"?: ({
-                "accepted"?: (Record<string, unknown>) | null;
+                "accepted"?: ({
+                  "accepted_by"?: string;
+                  "expires_at"?: string;
+                  "reason"?: string;
+                  "text"?: string;
+                }) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -8261,7 +8313,13 @@ export interface operations {
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
-                "next_steps"?: Array<Record<string, unknown>>;
+                "next_steps"?: Array<{
+                  "connection_id"?: string;
+                  "kind"?: string;
+                  "provider"?: string;
+                  "text"?: string;
+                  "url"?: string;
+                }>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
@@ -8292,7 +8350,12 @@ export interface operations {
               "revision"?: number;
               "state"?: string;
               "top_hypothesis"?: ({
-                "accepted"?: (Record<string, unknown>) | null;
+                "accepted"?: ({
+                  "accepted_by"?: string;
+                  "expires_at"?: string;
+                  "reason"?: string;
+                  "text"?: string;
+                }) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -8309,7 +8372,13 @@ export interface operations {
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
-                "next_steps"?: Array<Record<string, unknown>>;
+                "next_steps"?: Array<{
+                  "connection_id"?: string;
+                  "kind"?: string;
+                  "provider"?: string;
+                  "text"?: string;
+                  "url"?: string;
+                }>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
@@ -8352,7 +8421,11 @@ export interface operations {
                 "policy"?: string;
                 "reasons"?: Array<string>;
                 "receipt_digest"?: string;
-                "rejected"?: Array<Record<string, unknown>>;
+                "rejected"?: Array<{
+                  "digest"?: string;
+                  "reasons"?: Array<string>;
+                  "test_id"?: string;
+                }>;
                 "selected_digest"?: string;
                 "selected_test_id"?: string;
                 "status"?: string;
@@ -8377,7 +8450,12 @@ export interface operations {
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
-                "causes"?: Array<Record<string, unknown>>;
+                "causes"?: Array<{
+                  "reasons"?: Array<string>;
+                  "status"?: string;
+                  "title"?: string;
+                  "verdict"?: string;
+                }>;
                 "not_applicable"?: number;
                 "symptom"?: string;
               }>;
@@ -8389,7 +8467,13 @@ export interface operations {
               "coverage"?: Array<{
                 "detail"?: string;
                 "evidence"?: string;
-                "sources"?: Array<Record<string, unknown>>;
+                "sources"?: Array<{
+                  "id"?: string;
+                  "pack"?: string;
+                  "reason"?: string;
+                  "required"?: boolean;
+                  "state"?: string;
+                }>;
                 "status"?: string;
               }>;
               "coverage_guidance"?: Array<{
@@ -8406,7 +8490,12 @@ export interface operations {
               }>;
               "faults"?: Array<string>;
               "hypotheses"?: Array<{
-                "accepted"?: (Record<string, unknown>) | null;
+                "accepted"?: ({
+                  "accepted_by"?: string;
+                  "expires_at"?: string;
+                  "reason"?: string;
+                  "text"?: string;
+                }) | null;
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
@@ -8423,7 +8512,13 @@ export interface operations {
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
-                "next_steps"?: Array<Record<string, unknown>>;
+                "next_steps"?: Array<{
+                  "connection_id"?: string;
+                  "kind"?: string;
+                  "provider"?: string;
+                  "text"?: string;
+                  "url"?: string;
+                }>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
@@ -8440,7 +8535,20 @@ export interface operations {
               "limitations"?: Array<string>;
               "load_response"?: Array<string>;
               "narrative"?: ({
-                "claims"?: Array<Record<string, unknown>>;
+                "claims"?: Array<{
+                  "hypothesis_id"?: string;
+                  "kind"?: string;
+                  "references"?: Array<string>;
+                  "text"?: string;
+                  "values"?: Array<{
+                    "at"?: (string) | null;
+                    "field"?: string;
+                    "reference"?: string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
+                }>;
                 "headline"?: string;
                 "template"?: string;
                 "version"?: string;
@@ -8970,7 +9078,14 @@ export interface operations {
               "verdict"?: string;
               "windows"?: Array<{
                 "end"?: string;
-                "findings"?: Array<Record<string, unknown>>;
+                "findings"?: Array<{
+                  "devices"?: Array<string>;
+                  "generator"?: string;
+                  "host"?: string;
+                  "rule"?: string;
+                  "threshold"?: number;
+                  "value"?: number;
+                }>;
                 "start"?: string;
                 "verdict"?: string;
               }>;
@@ -13269,9 +13384,9 @@ export interface operations {
       content: {
         "application/json": {
           "analysis_id"?: string;
-          "cause_key"?: string;
-          "expires_at"?: (string) | null;
-          "reason"?: string;
+          "cause_key": string;
+          "expires_at": (string) | null;
+          "reason": string;
           "test_id"?: string;
         };
       };
@@ -36805,12 +36920,33 @@ export interface operations {
                   "runs"?: number;
                   "test_id"?: string;
                 };
-                "contributions"?: Array<Record<string, unknown>>;
+                "contributions"?: Array<{
+                  "action": string;
+                  "basis": string;
+                  "delta_errors"?: number;
+                  "delta_ms"?: number;
+                  "node"?: string;
+                  "share_pct": number;
+                }>;
                 "direction": string;
                 "effect": number;
                 "end": string;
-                "errors"?: Array<Record<string, unknown>>;
-                "evidence": Array<Record<string, unknown>>;
+                "errors"?: Array<{
+                  "class": string;
+                  "delta_pts": number;
+                  "failures": number;
+                  "share_pct": number;
+                  "status_code"?: number;
+                }>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "fdr_rejected"?: boolean;
                 "first_failure"?: ({
                   "action"?: string;
@@ -36843,17 +36979,58 @@ export interface operations {
                 }) | null;
                 "success_shift"?: string;
                 "superseded"?: boolean;
-                "targets"?: Array<Record<string, unknown>>;
+                "targets"?: Array<{
+                  "ambiguous"?: boolean;
+                  "comparator": string;
+                  "device_label"?: string;
+                  "devices"?: Array<{
+                    "judged": number;
+                    "label": string;
+                    "missed": number;
+                  }>;
+                  "id": string;
+                  "metric": string;
+                  "missed_elsewhere"?: number;
+                  "name": string;
+                  "node"?: string;
+                  "observed"?: (number) | null;
+                  "required_met_pct_source"?: string;
+                  "series"?: string;
+                  "severity"?: string;
+                  "source": string;
+                  "statistic"?: string;
+                  "status": string;
+                  "threshold": number;
+                  "threshold_ms"?: number;
+                  "threshold_source"?: string;
+                  "transitions_only"?: boolean;
+                  "unit"?: string;
+                }>;
                 "unit": string;
               }>;
               "attributions"?: Array<{
                 "against": string;
                 "basis": string;
                 "change_ms": number;
-                "components": Array<Record<string, unknown>>;
+                "components": Array<{
+                  "action": string;
+                  "calls": number;
+                  "count_ms": number;
+                  "delta_ms": number;
+                  "dependency"?: string;
+                  "node"?: string;
+                  "reference_calls": number;
+                  "share_pct": number;
+                  "time_ms": number;
+                }>;
                 "error_ms": number;
                 "instances": number;
-                "phases": Array<Record<string, unknown>>;
+                "phases": Array<{
+                  "delta_ms": number;
+                  "onset"?: (string) | null;
+                  "phase": string;
+                  "share_pct": number;
+                }>;
                 "reference_instances": number;
                 "reference_ms": number;
                 "residual_ms": number;
@@ -36906,7 +37083,12 @@ export interface operations {
                 "policy"?: string;
                 "policy_sha256"?: string;
                 "results": Array<{
-                  "baseline": Record<string, unknown>;
+                  "baseline": {
+                    "qualification"?: string;
+                    "reasons"?: Array<string>;
+                    "runs"?: number;
+                    "test_id"?: string;
+                  };
                   "baseline_buckets": number;
                   "baseline_mean"?: number;
                   "baseline_samples": number;
@@ -36921,7 +37103,15 @@ export interface operations {
                   "effect"?: number;
                   "effect_floor"?: number;
                   "engine"?: string;
-                  "evidence": Array<Record<string, unknown>>;
+                  "evidence": Array<{
+                    "digest"?: string;
+                    "id": string;
+                    "kind": string;
+                    "link"?: string;
+                    "locator": string;
+                    "source"?: string;
+                    "title"?: string;
+                  }>;
                   "expected_high"?: number;
                   "expected_low"?: number;
                   "frame_scope"?: string;
@@ -36967,7 +37157,10 @@ export interface operations {
                 "first_degraded_load"?: (number) | null;
                 "knee"?: (number) | null;
                 "last_good_load"?: (number) | null;
-                "levels": Array<Record<string, unknown>>;
+                "levels": Array<{
+                  "load": number;
+                  "p95_ms": number;
+                }>;
                 "load_unit": string;
                 "quality"?: string;
                 "reason"?: string;
@@ -36979,7 +37172,15 @@ export interface operations {
                 "after"?: string;
                 "before"?: string;
                 "context"?: boolean;
-                "evidence": Array<Record<string, unknown>>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "kind": string;
                 "scope": string;
                 "subject"?: string;
@@ -36994,7 +37195,13 @@ export interface operations {
                 "slope": number;
                 "tiers": Array<{
                   "minimum_probability": number;
-                  "precision"?: (Record<string, unknown>) | null;
+                  "precision"?: ({
+                    "high": number;
+                    "low": number;
+                    "successes": number;
+                    "total": number;
+                    "value": number;
+                  }) | null;
                   "word": string;
                 }>;
                 "version": string;
@@ -37002,13 +37209,28 @@ export interface operations {
               "coverage": Array<{
                 "detail"?: string;
                 "evidence": string;
-                "sources"?: Array<Record<string, unknown>>;
+                "sources"?: Array<{
+                  "id": string;
+                  "pack"?: string;
+                  "reason"?: string;
+                  "required"?: boolean;
+                  "state"?: string;
+                }>;
                 "status": string;
               }>;
               "coverage_guidance"?: Array<{
                 "missing_kinds": Array<string>;
                 "signature": string;
-                "suggestions": Array<Record<string, unknown>>;
+                "suggestions": Array<{
+                  "action": string;
+                  "kind": string;
+                  "label"?: string;
+                  "metric"?: string;
+                  "pack"?: string;
+                  "preset"?: string;
+                  "source_id"?: string;
+                  "text": string;
+                }>;
                 "text"?: string;
               }>;
               "detection": {
@@ -37129,16 +37351,43 @@ export interface operations {
               "hypotheses": Array<{
                 "cause_key"?: string;
                 "cause_locus"?: string;
-                "chain": Array<Record<string, unknown>>;
+                "chain": Array<{
+                  "from": string;
+                  "relation": string;
+                  "temporal"?: ({
+                    "co_recovered"?: boolean;
+                    "dose"?: number;
+                    "lag"?: ({
+                      "correlation": number;
+                      "high_seconds": number;
+                      "low_seconds": number;
+                      "pairs": number;
+                      "seconds": number;
+                    }) | null;
+                    "order_basis": string;
+                  }) | null;
+                  "to": string;
+                }>;
                 "competing": Array<string>;
                 "confidence": string;
                 "confidence_cap"?: ({
                   "reason": string;
-                  "window"?: (Record<string, unknown>) | null;
+                  "window"?: ({
+                    "end": string;
+                    "start": string;
+                  }) | null;
                 }) | null;
                 "confidence_reasons": Array<string>;
                 "confidence_symptom"?: string;
-                "contradicting": Array<Record<string, unknown>>;
+                "contradicting": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "explains_basis"?: string;
                 "explains_pct"?: (number) | null;
                 "explains_phases"?: Array<string>;
@@ -37157,14 +37406,64 @@ export interface operations {
                   "before"?: (number) | null;
                   "change"?: (number) | null;
                   "change_pct"?: (number) | null;
-                  "devices"?: (Record<string, unknown>) | null;
+                  "devices"?: ({
+                    "count": number;
+                    "names"?: Array<string>;
+                  }) | null;
                   "end"?: (string) | null;
                   "ongoing"?: boolean;
-                  "reach"?: (Record<string, unknown>) | null;
+                  "reach"?: ({
+                    "affected": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "of": string;
+                    "otherwise": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "share_pct"?: (number) | null;
+                    "unaffected": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "unjudged": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                  }) | null;
                   "scope"?: string;
                   "severity": string;
                   "severity_capped"?: boolean;
-                  "sla"?: (Record<string, unknown>) | null;
+                  "sla"?: ({
+                    "ambiguous"?: boolean;
+                    "comparator": string;
+                    "device_label"?: string;
+                    "devices"?: Array<{
+                      "judged": number;
+                      "label": string;
+                      "missed": number;
+                    }>;
+                    "id": string;
+                    "metric": string;
+                    "missed_elsewhere"?: number;
+                    "name": string;
+                    "node"?: string;
+                    "observed"?: (number) | null;
+                    "overshoot"?: (number) | null;
+                    "overshoot_pct"?: (number) | null;
+                    "required_met_pct_source"?: string;
+                    "series"?: string;
+                    "severity"?: string;
+                    "source": string;
+                    "statistic"?: string;
+                    "status": string;
+                    "threshold": number;
+                    "threshold_ms"?: number;
+                    "threshold_source"?: string;
+                    "transitions_only"?: boolean;
+                    "unit"?: string;
+                  }) | null;
                   "start"?: (string) | null;
                   "superseded"?: boolean;
                   "symptom": string;
@@ -37182,9 +37481,22 @@ export interface operations {
                 "secondary_to"?: string;
                 "signature": string;
                 "states"?: Array<string>;
-                "supporting": Array<Record<string, unknown>>;
+                "supporting": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "symptoms": Array<string>;
-                "variants"?: Array<Record<string, unknown>>;
+                "variants"?: Array<{
+                  "confidence": string;
+                  "id": string;
+                  "score": number;
+                  "symptoms": Array<string>;
+                }>;
               }>;
               "hypotheses_cut"?: number;
               "inputs": {
@@ -37224,7 +37536,12 @@ export interface operations {
                 "first_degraded_load"?: (number) | null;
                 "kind": string;
                 "last_good_load"?: (number) | null;
-                "levels": Array<Record<string, unknown>>;
+                "levels": Array<{
+                  "load": number;
+                  "samples"?: number;
+                  "scale"?: number;
+                  "value": number;
+                }>;
                 "load_unit": string;
                 "quality"?: string;
                 "reason"?: string;
@@ -37241,7 +37558,13 @@ export interface operations {
                 "entity_id"?: string;
                 "gain": number;
                 "id": string;
-                "impact"?: Array<Record<string, unknown>>;
+                "impact"?: Array<{
+                  "after"?: string;
+                  "before"?: string;
+                  "connects"?: boolean;
+                  "hypothesis_id": string;
+                  "signature": string;
+                }>;
                 "label": string;
                 "node_id"?: string;
                 "provider"?: string;
@@ -37257,7 +37580,15 @@ export interface operations {
                 "bound_source": string;
                 "buckets": number;
                 "end": string;
-                "evidence": Array<Record<string, unknown>>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "headroom": number;
                 "id": string;
                 "kind": string;
@@ -37278,7 +37609,11 @@ export interface operations {
                   "ambiguous"?: boolean;
                   "comparator": string;
                   "device_label"?: string;
-                  "devices"?: Array<Record<string, unknown>>;
+                  "devices"?: Array<{
+                    "judged": number;
+                    "label": string;
+                    "missed": number;
+                  }>;
                   "id": string;
                   "metric": string;
                   "missed_elsewhere"?: number;
@@ -37341,7 +37676,14 @@ export interface operations {
                 "verdict": string;
                 "windows": Array<{
                   "end": string;
-                  "findings": Array<Record<string, unknown>>;
+                  "findings": Array<{
+                    "devices"?: Array<string>;
+                    "generator"?: string;
+                    "host"?: string;
+                    "rule": string;
+                    "threshold": number;
+                    "value": number;
+                  }>;
                   "start": string;
                   "verdict": string;
                 }>;
@@ -37349,7 +37691,17 @@ export interface operations {
               "verdicts"?: Array<{
                 "not_applicable"?: Array<string>;
                 "series": string;
-                "signatures": Array<Record<string, unknown>>;
+                "signatures": Array<{
+                  "contradicting"?: Array<string>;
+                  "contradiction"?: string;
+                  "hypothesis_id"?: string;
+                  "missing"?: Array<string>;
+                  "reasons"?: Array<string>;
+                  "score"?: number;
+                  "signature": string;
+                  "supporting"?: Array<string>;
+                  "verdict": string;
+                }>;
                 "symptom": string;
               }>;
             }) | null;
@@ -37626,7 +37978,12 @@ export interface operations {
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
-                "causes": Array<Record<string, unknown>>;
+                "causes": Array<{
+                  "reasons"?: Array<string>;
+                  "status": string;
+                  "title": string;
+                  "verdict": string;
+                }>;
                 "not_applicable"?: number;
                 "symptom": string;
               }>;
@@ -37638,7 +37995,13 @@ export interface operations {
               "coverage"?: Array<{
                 "detail"?: string;
                 "evidence": string;
-                "sources"?: Array<Record<string, unknown>>;
+                "sources"?: Array<{
+                  "id": string;
+                  "pack"?: string;
+                  "reason"?: string;
+                  "required"?: boolean;
+                  "state"?: string;
+                }>;
                 "status": string;
               }>;
               "coverage_guidance"?: Array<{
@@ -37677,7 +38040,13 @@ export interface operations {
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
-                "next_steps"?: Array<Record<string, unknown>>;
+                "next_steps"?: Array<{
+                  "connection_id"?: string;
+                  "kind": string;
+                  "provider"?: string;
+                  "text": string;
+                  "url"?: string;
+                }>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
@@ -37699,7 +38068,14 @@ export interface operations {
                   "kind": string;
                   "references"?: Array<string>;
                   "text": string;
-                  "values"?: Array<Record<string, unknown>>;
+                  "values"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
                 }>;
                 "headline": string;
                 "template": string;
@@ -37737,6 +38113,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -37814,7 +38195,7 @@ export interface operations {
       content: {
         "application/json": {
           "check_version"?: number;
-          "narrative"?: string;
+          "narrative": string;
         };
       };
     };
@@ -37857,7 +38238,22 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -49344,7 +49740,7 @@ export interface operations {
           "author_kind"?: string;
           "check_version"?: number;
           "model"?: string;
-          "narrative"?: string;
+          "narrative": string;
         };
       };
     };
@@ -49397,6 +49793,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "409": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -49438,7 +49839,7 @@ export interface operations {
           "fault_start"?: (string) | null;
           "hypothesis_id"?: string;
           "note"?: string;
-          "verdict"?: string;
+          "verdict": string;
         };
       };
     };
@@ -49479,6 +49880,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -96838,12 +97244,33 @@ export interface operations {
                   "runs"?: number;
                   "test_id"?: string;
                 };
-                "contributions"?: Array<Record<string, unknown>>;
+                "contributions"?: Array<{
+                  "action": string;
+                  "basis": string;
+                  "delta_errors"?: number;
+                  "delta_ms"?: number;
+                  "node"?: string;
+                  "share_pct": number;
+                }>;
                 "direction": string;
                 "effect": number;
                 "end": string;
-                "errors"?: Array<Record<string, unknown>>;
-                "evidence": Array<Record<string, unknown>>;
+                "errors"?: Array<{
+                  "class": string;
+                  "delta_pts": number;
+                  "failures": number;
+                  "share_pct": number;
+                  "status_code"?: number;
+                }>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "fdr_rejected"?: boolean;
                 "first_failure"?: ({
                   "action"?: string;
@@ -96876,17 +97303,58 @@ export interface operations {
                 }) | null;
                 "success_shift"?: string;
                 "superseded"?: boolean;
-                "targets"?: Array<Record<string, unknown>>;
+                "targets"?: Array<{
+                  "ambiguous"?: boolean;
+                  "comparator": string;
+                  "device_label"?: string;
+                  "devices"?: Array<{
+                    "judged": number;
+                    "label": string;
+                    "missed": number;
+                  }>;
+                  "id": string;
+                  "metric": string;
+                  "missed_elsewhere"?: number;
+                  "name": string;
+                  "node"?: string;
+                  "observed"?: (number) | null;
+                  "required_met_pct_source"?: string;
+                  "series"?: string;
+                  "severity"?: string;
+                  "source": string;
+                  "statistic"?: string;
+                  "status": string;
+                  "threshold": number;
+                  "threshold_ms"?: number;
+                  "threshold_source"?: string;
+                  "transitions_only"?: boolean;
+                  "unit"?: string;
+                }>;
                 "unit": string;
               }>;
               "attributions"?: Array<{
                 "against": string;
                 "basis": string;
                 "change_ms": number;
-                "components": Array<Record<string, unknown>>;
+                "components": Array<{
+                  "action": string;
+                  "calls": number;
+                  "count_ms": number;
+                  "delta_ms": number;
+                  "dependency"?: string;
+                  "node"?: string;
+                  "reference_calls": number;
+                  "share_pct": number;
+                  "time_ms": number;
+                }>;
                 "error_ms": number;
                 "instances": number;
-                "phases": Array<Record<string, unknown>>;
+                "phases": Array<{
+                  "delta_ms": number;
+                  "onset"?: (string) | null;
+                  "phase": string;
+                  "share_pct": number;
+                }>;
                 "reference_instances": number;
                 "reference_ms": number;
                 "residual_ms": number;
@@ -96939,7 +97407,12 @@ export interface operations {
                 "policy"?: string;
                 "policy_sha256"?: string;
                 "results": Array<{
-                  "baseline": Record<string, unknown>;
+                  "baseline": {
+                    "qualification"?: string;
+                    "reasons"?: Array<string>;
+                    "runs"?: number;
+                    "test_id"?: string;
+                  };
                   "baseline_buckets": number;
                   "baseline_mean"?: number;
                   "baseline_samples": number;
@@ -96954,7 +97427,15 @@ export interface operations {
                   "effect"?: number;
                   "effect_floor"?: number;
                   "engine"?: string;
-                  "evidence": Array<Record<string, unknown>>;
+                  "evidence": Array<{
+                    "digest"?: string;
+                    "id": string;
+                    "kind": string;
+                    "link"?: string;
+                    "locator": string;
+                    "source"?: string;
+                    "title"?: string;
+                  }>;
                   "expected_high"?: number;
                   "expected_low"?: number;
                   "frame_scope"?: string;
@@ -97000,7 +97481,10 @@ export interface operations {
                 "first_degraded_load"?: (number) | null;
                 "knee"?: (number) | null;
                 "last_good_load"?: (number) | null;
-                "levels": Array<Record<string, unknown>>;
+                "levels": Array<{
+                  "load": number;
+                  "p95_ms": number;
+                }>;
                 "load_unit": string;
                 "quality"?: string;
                 "reason"?: string;
@@ -97012,7 +97496,15 @@ export interface operations {
                 "after"?: string;
                 "before"?: string;
                 "context"?: boolean;
-                "evidence": Array<Record<string, unknown>>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "kind": string;
                 "scope": string;
                 "subject"?: string;
@@ -97027,7 +97519,13 @@ export interface operations {
                 "slope": number;
                 "tiers": Array<{
                   "minimum_probability": number;
-                  "precision"?: (Record<string, unknown>) | null;
+                  "precision"?: ({
+                    "high": number;
+                    "low": number;
+                    "successes": number;
+                    "total": number;
+                    "value": number;
+                  }) | null;
                   "word": string;
                 }>;
                 "version": string;
@@ -97035,13 +97533,28 @@ export interface operations {
               "coverage": Array<{
                 "detail"?: string;
                 "evidence": string;
-                "sources"?: Array<Record<string, unknown>>;
+                "sources"?: Array<{
+                  "id": string;
+                  "pack"?: string;
+                  "reason"?: string;
+                  "required"?: boolean;
+                  "state"?: string;
+                }>;
                 "status": string;
               }>;
               "coverage_guidance"?: Array<{
                 "missing_kinds": Array<string>;
                 "signature": string;
-                "suggestions": Array<Record<string, unknown>>;
+                "suggestions": Array<{
+                  "action": string;
+                  "kind": string;
+                  "label"?: string;
+                  "metric"?: string;
+                  "pack"?: string;
+                  "preset"?: string;
+                  "source_id"?: string;
+                  "text": string;
+                }>;
                 "text"?: string;
               }>;
               "detection": {
@@ -97162,16 +97675,43 @@ export interface operations {
               "hypotheses": Array<{
                 "cause_key"?: string;
                 "cause_locus"?: string;
-                "chain": Array<Record<string, unknown>>;
+                "chain": Array<{
+                  "from": string;
+                  "relation": string;
+                  "temporal"?: ({
+                    "co_recovered"?: boolean;
+                    "dose"?: number;
+                    "lag"?: ({
+                      "correlation": number;
+                      "high_seconds": number;
+                      "low_seconds": number;
+                      "pairs": number;
+                      "seconds": number;
+                    }) | null;
+                    "order_basis": string;
+                  }) | null;
+                  "to": string;
+                }>;
                 "competing": Array<string>;
                 "confidence": string;
                 "confidence_cap"?: ({
                   "reason": string;
-                  "window"?: (Record<string, unknown>) | null;
+                  "window"?: ({
+                    "end": string;
+                    "start": string;
+                  }) | null;
                 }) | null;
                 "confidence_reasons": Array<string>;
                 "confidence_symptom"?: string;
-                "contradicting": Array<Record<string, unknown>>;
+                "contradicting": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "explains_basis"?: string;
                 "explains_pct"?: (number) | null;
                 "explains_phases"?: Array<string>;
@@ -97190,14 +97730,64 @@ export interface operations {
                   "before"?: (number) | null;
                   "change"?: (number) | null;
                   "change_pct"?: (number) | null;
-                  "devices"?: (Record<string, unknown>) | null;
+                  "devices"?: ({
+                    "count": number;
+                    "names"?: Array<string>;
+                  }) | null;
                   "end"?: (string) | null;
                   "ongoing"?: boolean;
-                  "reach"?: (Record<string, unknown>) | null;
+                  "reach"?: ({
+                    "affected": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "of": string;
+                    "otherwise": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "share_pct"?: (number) | null;
+                    "unaffected": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "unjudged": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                  }) | null;
                   "scope"?: string;
                   "severity": string;
                   "severity_capped"?: boolean;
-                  "sla"?: (Record<string, unknown>) | null;
+                  "sla"?: ({
+                    "ambiguous"?: boolean;
+                    "comparator": string;
+                    "device_label"?: string;
+                    "devices"?: Array<{
+                      "judged": number;
+                      "label": string;
+                      "missed": number;
+                    }>;
+                    "id": string;
+                    "metric": string;
+                    "missed_elsewhere"?: number;
+                    "name": string;
+                    "node"?: string;
+                    "observed"?: (number) | null;
+                    "overshoot"?: (number) | null;
+                    "overshoot_pct"?: (number) | null;
+                    "required_met_pct_source"?: string;
+                    "series"?: string;
+                    "severity"?: string;
+                    "source": string;
+                    "statistic"?: string;
+                    "status": string;
+                    "threshold": number;
+                    "threshold_ms"?: number;
+                    "threshold_source"?: string;
+                    "transitions_only"?: boolean;
+                    "unit"?: string;
+                  }) | null;
                   "start"?: (string) | null;
                   "superseded"?: boolean;
                   "symptom": string;
@@ -97215,9 +97805,22 @@ export interface operations {
                 "secondary_to"?: string;
                 "signature": string;
                 "states"?: Array<string>;
-                "supporting": Array<Record<string, unknown>>;
+                "supporting": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "symptoms": Array<string>;
-                "variants"?: Array<Record<string, unknown>>;
+                "variants"?: Array<{
+                  "confidence": string;
+                  "id": string;
+                  "score": number;
+                  "symptoms": Array<string>;
+                }>;
               }>;
               "hypotheses_cut"?: number;
               "inputs": {
@@ -97257,7 +97860,12 @@ export interface operations {
                 "first_degraded_load"?: (number) | null;
                 "kind": string;
                 "last_good_load"?: (number) | null;
-                "levels": Array<Record<string, unknown>>;
+                "levels": Array<{
+                  "load": number;
+                  "samples"?: number;
+                  "scale"?: number;
+                  "value": number;
+                }>;
                 "load_unit": string;
                 "quality"?: string;
                 "reason"?: string;
@@ -97274,7 +97882,13 @@ export interface operations {
                 "entity_id"?: string;
                 "gain": number;
                 "id": string;
-                "impact"?: Array<Record<string, unknown>>;
+                "impact"?: Array<{
+                  "after"?: string;
+                  "before"?: string;
+                  "connects"?: boolean;
+                  "hypothesis_id": string;
+                  "signature": string;
+                }>;
                 "label": string;
                 "node_id"?: string;
                 "provider"?: string;
@@ -97290,7 +97904,15 @@ export interface operations {
                 "bound_source": string;
                 "buckets": number;
                 "end": string;
-                "evidence": Array<Record<string, unknown>>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "headroom": number;
                 "id": string;
                 "kind": string;
@@ -97311,7 +97933,11 @@ export interface operations {
                   "ambiguous"?: boolean;
                   "comparator": string;
                   "device_label"?: string;
-                  "devices"?: Array<Record<string, unknown>>;
+                  "devices"?: Array<{
+                    "judged": number;
+                    "label": string;
+                    "missed": number;
+                  }>;
                   "id": string;
                   "metric": string;
                   "missed_elsewhere"?: number;
@@ -97374,7 +98000,14 @@ export interface operations {
                 "verdict": string;
                 "windows": Array<{
                   "end": string;
-                  "findings": Array<Record<string, unknown>>;
+                  "findings": Array<{
+                    "devices"?: Array<string>;
+                    "generator"?: string;
+                    "host"?: string;
+                    "rule": string;
+                    "threshold": number;
+                    "value": number;
+                  }>;
                   "start": string;
                   "verdict": string;
                 }>;
@@ -97382,7 +98015,17 @@ export interface operations {
               "verdicts"?: Array<{
                 "not_applicable"?: Array<string>;
                 "series": string;
-                "signatures": Array<Record<string, unknown>>;
+                "signatures": Array<{
+                  "contradicting"?: Array<string>;
+                  "contradiction"?: string;
+                  "hypothesis_id"?: string;
+                  "missing"?: Array<string>;
+                  "reasons"?: Array<string>;
+                  "score"?: number;
+                  "signature": string;
+                  "supporting"?: Array<string>;
+                  "verdict": string;
+                }>;
                 "symptom": string;
               }>;
             }) | null;
@@ -97659,7 +98302,12 @@ export interface operations {
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
-                "causes": Array<Record<string, unknown>>;
+                "causes": Array<{
+                  "reasons"?: Array<string>;
+                  "status": string;
+                  "title": string;
+                  "verdict": string;
+                }>;
                 "not_applicable"?: number;
                 "symptom": string;
               }>;
@@ -97671,7 +98319,13 @@ export interface operations {
               "coverage"?: Array<{
                 "detail"?: string;
                 "evidence": string;
-                "sources"?: Array<Record<string, unknown>>;
+                "sources"?: Array<{
+                  "id": string;
+                  "pack"?: string;
+                  "reason"?: string;
+                  "required"?: boolean;
+                  "state"?: string;
+                }>;
                 "status": string;
               }>;
               "coverage_guidance"?: Array<{
@@ -97710,7 +98364,13 @@ export interface operations {
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
-                "next_steps"?: Array<Record<string, unknown>>;
+                "next_steps"?: Array<{
+                  "connection_id"?: string;
+                  "kind": string;
+                  "provider"?: string;
+                  "text": string;
+                  "url"?: string;
+                }>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
@@ -97732,7 +98392,14 @@ export interface operations {
                   "kind": string;
                   "references"?: Array<string>;
                   "text": string;
-                  "values"?: Array<Record<string, unknown>>;
+                  "values"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
                 }>;
                 "headline": string;
                 "template": string;
@@ -97774,6 +98441,16 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -97806,12 +98483,33 @@ export interface operations {
                   "runs"?: number;
                   "test_id"?: string;
                 };
-                "contributions"?: Array<Record<string, unknown>>;
+                "contributions"?: Array<{
+                  "action": string;
+                  "basis": string;
+                  "delta_errors"?: number;
+                  "delta_ms"?: number;
+                  "node"?: string;
+                  "share_pct": number;
+                }>;
                 "direction": string;
                 "effect": number;
                 "end": string;
-                "errors"?: Array<Record<string, unknown>>;
-                "evidence": Array<Record<string, unknown>>;
+                "errors"?: Array<{
+                  "class": string;
+                  "delta_pts": number;
+                  "failures": number;
+                  "share_pct": number;
+                  "status_code"?: number;
+                }>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "fdr_rejected"?: boolean;
                 "first_failure"?: ({
                   "action"?: string;
@@ -97844,17 +98542,58 @@ export interface operations {
                 }) | null;
                 "success_shift"?: string;
                 "superseded"?: boolean;
-                "targets"?: Array<Record<string, unknown>>;
+                "targets"?: Array<{
+                  "ambiguous"?: boolean;
+                  "comparator": string;
+                  "device_label"?: string;
+                  "devices"?: Array<{
+                    "judged": number;
+                    "label": string;
+                    "missed": number;
+                  }>;
+                  "id": string;
+                  "metric": string;
+                  "missed_elsewhere"?: number;
+                  "name": string;
+                  "node"?: string;
+                  "observed"?: (number) | null;
+                  "required_met_pct_source"?: string;
+                  "series"?: string;
+                  "severity"?: string;
+                  "source": string;
+                  "statistic"?: string;
+                  "status": string;
+                  "threshold": number;
+                  "threshold_ms"?: number;
+                  "threshold_source"?: string;
+                  "transitions_only"?: boolean;
+                  "unit"?: string;
+                }>;
                 "unit": string;
               }>;
               "attributions"?: Array<{
                 "against": string;
                 "basis": string;
                 "change_ms": number;
-                "components": Array<Record<string, unknown>>;
+                "components": Array<{
+                  "action": string;
+                  "calls": number;
+                  "count_ms": number;
+                  "delta_ms": number;
+                  "dependency"?: string;
+                  "node"?: string;
+                  "reference_calls": number;
+                  "share_pct": number;
+                  "time_ms": number;
+                }>;
                 "error_ms": number;
                 "instances": number;
-                "phases": Array<Record<string, unknown>>;
+                "phases": Array<{
+                  "delta_ms": number;
+                  "onset"?: (string) | null;
+                  "phase": string;
+                  "share_pct": number;
+                }>;
                 "reference_instances": number;
                 "reference_ms": number;
                 "residual_ms": number;
@@ -97907,7 +98646,12 @@ export interface operations {
                 "policy"?: string;
                 "policy_sha256"?: string;
                 "results": Array<{
-                  "baseline": Record<string, unknown>;
+                  "baseline": {
+                    "qualification"?: string;
+                    "reasons"?: Array<string>;
+                    "runs"?: number;
+                    "test_id"?: string;
+                  };
                   "baseline_buckets": number;
                   "baseline_mean"?: number;
                   "baseline_samples": number;
@@ -97922,7 +98666,15 @@ export interface operations {
                   "effect"?: number;
                   "effect_floor"?: number;
                   "engine"?: string;
-                  "evidence": Array<Record<string, unknown>>;
+                  "evidence": Array<{
+                    "digest"?: string;
+                    "id": string;
+                    "kind": string;
+                    "link"?: string;
+                    "locator": string;
+                    "source"?: string;
+                    "title"?: string;
+                  }>;
                   "expected_high"?: number;
                   "expected_low"?: number;
                   "frame_scope"?: string;
@@ -97968,7 +98720,10 @@ export interface operations {
                 "first_degraded_load"?: (number) | null;
                 "knee"?: (number) | null;
                 "last_good_load"?: (number) | null;
-                "levels": Array<Record<string, unknown>>;
+                "levels": Array<{
+                  "load": number;
+                  "p95_ms": number;
+                }>;
                 "load_unit": string;
                 "quality"?: string;
                 "reason"?: string;
@@ -97980,7 +98735,15 @@ export interface operations {
                 "after"?: string;
                 "before"?: string;
                 "context"?: boolean;
-                "evidence": Array<Record<string, unknown>>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "kind": string;
                 "scope": string;
                 "subject"?: string;
@@ -97995,7 +98758,13 @@ export interface operations {
                 "slope": number;
                 "tiers": Array<{
                   "minimum_probability": number;
-                  "precision"?: (Record<string, unknown>) | null;
+                  "precision"?: ({
+                    "high": number;
+                    "low": number;
+                    "successes": number;
+                    "total": number;
+                    "value": number;
+                  }) | null;
                   "word": string;
                 }>;
                 "version": string;
@@ -98003,13 +98772,28 @@ export interface operations {
               "coverage": Array<{
                 "detail"?: string;
                 "evidence": string;
-                "sources"?: Array<Record<string, unknown>>;
+                "sources"?: Array<{
+                  "id": string;
+                  "pack"?: string;
+                  "reason"?: string;
+                  "required"?: boolean;
+                  "state"?: string;
+                }>;
                 "status": string;
               }>;
               "coverage_guidance"?: Array<{
                 "missing_kinds": Array<string>;
                 "signature": string;
-                "suggestions": Array<Record<string, unknown>>;
+                "suggestions": Array<{
+                  "action": string;
+                  "kind": string;
+                  "label"?: string;
+                  "metric"?: string;
+                  "pack"?: string;
+                  "preset"?: string;
+                  "source_id"?: string;
+                  "text": string;
+                }>;
                 "text"?: string;
               }>;
               "detection": {
@@ -98130,16 +98914,43 @@ export interface operations {
               "hypotheses": Array<{
                 "cause_key"?: string;
                 "cause_locus"?: string;
-                "chain": Array<Record<string, unknown>>;
+                "chain": Array<{
+                  "from": string;
+                  "relation": string;
+                  "temporal"?: ({
+                    "co_recovered"?: boolean;
+                    "dose"?: number;
+                    "lag"?: ({
+                      "correlation": number;
+                      "high_seconds": number;
+                      "low_seconds": number;
+                      "pairs": number;
+                      "seconds": number;
+                    }) | null;
+                    "order_basis": string;
+                  }) | null;
+                  "to": string;
+                }>;
                 "competing": Array<string>;
                 "confidence": string;
                 "confidence_cap"?: ({
                   "reason": string;
-                  "window"?: (Record<string, unknown>) | null;
+                  "window"?: ({
+                    "end": string;
+                    "start": string;
+                  }) | null;
                 }) | null;
                 "confidence_reasons": Array<string>;
                 "confidence_symptom"?: string;
-                "contradicting": Array<Record<string, unknown>>;
+                "contradicting": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "explains_basis"?: string;
                 "explains_pct"?: (number) | null;
                 "explains_phases"?: Array<string>;
@@ -98158,14 +98969,64 @@ export interface operations {
                   "before"?: (number) | null;
                   "change"?: (number) | null;
                   "change_pct"?: (number) | null;
-                  "devices"?: (Record<string, unknown>) | null;
+                  "devices"?: ({
+                    "count": number;
+                    "names"?: Array<string>;
+                  }) | null;
                   "end"?: (string) | null;
                   "ongoing"?: boolean;
-                  "reach"?: (Record<string, unknown>) | null;
+                  "reach"?: ({
+                    "affected": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "of": string;
+                    "otherwise": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "share_pct"?: (number) | null;
+                    "unaffected": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "unjudged": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                  }) | null;
                   "scope"?: string;
                   "severity": string;
                   "severity_capped"?: boolean;
-                  "sla"?: (Record<string, unknown>) | null;
+                  "sla"?: ({
+                    "ambiguous"?: boolean;
+                    "comparator": string;
+                    "device_label"?: string;
+                    "devices"?: Array<{
+                      "judged": number;
+                      "label": string;
+                      "missed": number;
+                    }>;
+                    "id": string;
+                    "metric": string;
+                    "missed_elsewhere"?: number;
+                    "name": string;
+                    "node"?: string;
+                    "observed"?: (number) | null;
+                    "overshoot"?: (number) | null;
+                    "overshoot_pct"?: (number) | null;
+                    "required_met_pct_source"?: string;
+                    "series"?: string;
+                    "severity"?: string;
+                    "source": string;
+                    "statistic"?: string;
+                    "status": string;
+                    "threshold": number;
+                    "threshold_ms"?: number;
+                    "threshold_source"?: string;
+                    "transitions_only"?: boolean;
+                    "unit"?: string;
+                  }) | null;
                   "start"?: (string) | null;
                   "superseded"?: boolean;
                   "symptom": string;
@@ -98183,9 +99044,22 @@ export interface operations {
                 "secondary_to"?: string;
                 "signature": string;
                 "states"?: Array<string>;
-                "supporting": Array<Record<string, unknown>>;
+                "supporting": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "symptoms": Array<string>;
-                "variants"?: Array<Record<string, unknown>>;
+                "variants"?: Array<{
+                  "confidence": string;
+                  "id": string;
+                  "score": number;
+                  "symptoms": Array<string>;
+                }>;
               }>;
               "hypotheses_cut"?: number;
               "inputs": {
@@ -98225,7 +99099,12 @@ export interface operations {
                 "first_degraded_load"?: (number) | null;
                 "kind": string;
                 "last_good_load"?: (number) | null;
-                "levels": Array<Record<string, unknown>>;
+                "levels": Array<{
+                  "load": number;
+                  "samples"?: number;
+                  "scale"?: number;
+                  "value": number;
+                }>;
                 "load_unit": string;
                 "quality"?: string;
                 "reason"?: string;
@@ -98242,7 +99121,13 @@ export interface operations {
                 "entity_id"?: string;
                 "gain": number;
                 "id": string;
-                "impact"?: Array<Record<string, unknown>>;
+                "impact"?: Array<{
+                  "after"?: string;
+                  "before"?: string;
+                  "connects"?: boolean;
+                  "hypothesis_id": string;
+                  "signature": string;
+                }>;
                 "label": string;
                 "node_id"?: string;
                 "provider"?: string;
@@ -98258,7 +99143,15 @@ export interface operations {
                 "bound_source": string;
                 "buckets": number;
                 "end": string;
-                "evidence": Array<Record<string, unknown>>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "headroom": number;
                 "id": string;
                 "kind": string;
@@ -98279,7 +99172,11 @@ export interface operations {
                   "ambiguous"?: boolean;
                   "comparator": string;
                   "device_label"?: string;
-                  "devices"?: Array<Record<string, unknown>>;
+                  "devices"?: Array<{
+                    "judged": number;
+                    "label": string;
+                    "missed": number;
+                  }>;
                   "id": string;
                   "metric": string;
                   "missed_elsewhere"?: number;
@@ -98342,7 +99239,14 @@ export interface operations {
                 "verdict": string;
                 "windows": Array<{
                   "end": string;
-                  "findings": Array<Record<string, unknown>>;
+                  "findings": Array<{
+                    "devices"?: Array<string>;
+                    "generator"?: string;
+                    "host"?: string;
+                    "rule": string;
+                    "threshold": number;
+                    "value": number;
+                  }>;
                   "start": string;
                   "verdict": string;
                 }>;
@@ -98350,7 +99254,17 @@ export interface operations {
               "verdicts"?: Array<{
                 "not_applicable"?: Array<string>;
                 "series": string;
-                "signatures": Array<Record<string, unknown>>;
+                "signatures": Array<{
+                  "contradicting"?: Array<string>;
+                  "contradiction"?: string;
+                  "hypothesis_id"?: string;
+                  "missing"?: Array<string>;
+                  "reasons"?: Array<string>;
+                  "score"?: number;
+                  "signature": string;
+                  "supporting"?: Array<string>;
+                  "verdict": string;
+                }>;
                 "symptom": string;
               }>;
             }) | null;
@@ -98627,7 +99541,12 @@ export interface operations {
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
-                "causes": Array<Record<string, unknown>>;
+                "causes": Array<{
+                  "reasons"?: Array<string>;
+                  "status": string;
+                  "title": string;
+                  "verdict": string;
+                }>;
                 "not_applicable"?: number;
                 "symptom": string;
               }>;
@@ -98639,7 +99558,13 @@ export interface operations {
               "coverage"?: Array<{
                 "detail"?: string;
                 "evidence": string;
-                "sources"?: Array<Record<string, unknown>>;
+                "sources"?: Array<{
+                  "id": string;
+                  "pack"?: string;
+                  "reason"?: string;
+                  "required"?: boolean;
+                  "state"?: string;
+                }>;
                 "status": string;
               }>;
               "coverage_guidance"?: Array<{
@@ -98678,7 +99603,13 @@ export interface operations {
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
-                "next_steps"?: Array<Record<string, unknown>>;
+                "next_steps"?: Array<{
+                  "connection_id"?: string;
+                  "kind": string;
+                  "provider"?: string;
+                  "text": string;
+                  "url"?: string;
+                }>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
@@ -98700,7 +99631,14 @@ export interface operations {
                   "kind": string;
                   "references"?: Array<string>;
                   "text": string;
-                  "values"?: Array<Record<string, unknown>>;
+                  "values"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
                 }>;
                 "headline": string;
                 "template": string;
@@ -98786,12 +99724,33 @@ export interface operations {
                   "runs"?: number;
                   "test_id"?: string;
                 };
-                "contributions"?: Array<Record<string, unknown>>;
+                "contributions"?: Array<{
+                  "action": string;
+                  "basis": string;
+                  "delta_errors"?: number;
+                  "delta_ms"?: number;
+                  "node"?: string;
+                  "share_pct": number;
+                }>;
                 "direction": string;
                 "effect": number;
                 "end": string;
-                "errors"?: Array<Record<string, unknown>>;
-                "evidence": Array<Record<string, unknown>>;
+                "errors"?: Array<{
+                  "class": string;
+                  "delta_pts": number;
+                  "failures": number;
+                  "share_pct": number;
+                  "status_code"?: number;
+                }>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "fdr_rejected"?: boolean;
                 "first_failure"?: ({
                   "action"?: string;
@@ -98824,17 +99783,58 @@ export interface operations {
                 }) | null;
                 "success_shift"?: string;
                 "superseded"?: boolean;
-                "targets"?: Array<Record<string, unknown>>;
+                "targets"?: Array<{
+                  "ambiguous"?: boolean;
+                  "comparator": string;
+                  "device_label"?: string;
+                  "devices"?: Array<{
+                    "judged": number;
+                    "label": string;
+                    "missed": number;
+                  }>;
+                  "id": string;
+                  "metric": string;
+                  "missed_elsewhere"?: number;
+                  "name": string;
+                  "node"?: string;
+                  "observed"?: (number) | null;
+                  "required_met_pct_source"?: string;
+                  "series"?: string;
+                  "severity"?: string;
+                  "source": string;
+                  "statistic"?: string;
+                  "status": string;
+                  "threshold": number;
+                  "threshold_ms"?: number;
+                  "threshold_source"?: string;
+                  "transitions_only"?: boolean;
+                  "unit"?: string;
+                }>;
                 "unit": string;
               }>;
               "attributions"?: Array<{
                 "against": string;
                 "basis": string;
                 "change_ms": number;
-                "components": Array<Record<string, unknown>>;
+                "components": Array<{
+                  "action": string;
+                  "calls": number;
+                  "count_ms": number;
+                  "delta_ms": number;
+                  "dependency"?: string;
+                  "node"?: string;
+                  "reference_calls": number;
+                  "share_pct": number;
+                  "time_ms": number;
+                }>;
                 "error_ms": number;
                 "instances": number;
-                "phases": Array<Record<string, unknown>>;
+                "phases": Array<{
+                  "delta_ms": number;
+                  "onset"?: (string) | null;
+                  "phase": string;
+                  "share_pct": number;
+                }>;
                 "reference_instances": number;
                 "reference_ms": number;
                 "residual_ms": number;
@@ -98887,7 +99887,12 @@ export interface operations {
                 "policy"?: string;
                 "policy_sha256"?: string;
                 "results": Array<{
-                  "baseline": Record<string, unknown>;
+                  "baseline": {
+                    "qualification"?: string;
+                    "reasons"?: Array<string>;
+                    "runs"?: number;
+                    "test_id"?: string;
+                  };
                   "baseline_buckets": number;
                   "baseline_mean"?: number;
                   "baseline_samples": number;
@@ -98902,7 +99907,15 @@ export interface operations {
                   "effect"?: number;
                   "effect_floor"?: number;
                   "engine"?: string;
-                  "evidence": Array<Record<string, unknown>>;
+                  "evidence": Array<{
+                    "digest"?: string;
+                    "id": string;
+                    "kind": string;
+                    "link"?: string;
+                    "locator": string;
+                    "source"?: string;
+                    "title"?: string;
+                  }>;
                   "expected_high"?: number;
                   "expected_low"?: number;
                   "frame_scope"?: string;
@@ -98948,7 +99961,10 @@ export interface operations {
                 "first_degraded_load"?: (number) | null;
                 "knee"?: (number) | null;
                 "last_good_load"?: (number) | null;
-                "levels": Array<Record<string, unknown>>;
+                "levels": Array<{
+                  "load": number;
+                  "p95_ms": number;
+                }>;
                 "load_unit": string;
                 "quality"?: string;
                 "reason"?: string;
@@ -98960,7 +99976,15 @@ export interface operations {
                 "after"?: string;
                 "before"?: string;
                 "context"?: boolean;
-                "evidence": Array<Record<string, unknown>>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "kind": string;
                 "scope": string;
                 "subject"?: string;
@@ -98975,7 +99999,13 @@ export interface operations {
                 "slope": number;
                 "tiers": Array<{
                   "minimum_probability": number;
-                  "precision"?: (Record<string, unknown>) | null;
+                  "precision"?: ({
+                    "high": number;
+                    "low": number;
+                    "successes": number;
+                    "total": number;
+                    "value": number;
+                  }) | null;
                   "word": string;
                 }>;
                 "version": string;
@@ -98983,13 +100013,28 @@ export interface operations {
               "coverage": Array<{
                 "detail"?: string;
                 "evidence": string;
-                "sources"?: Array<Record<string, unknown>>;
+                "sources"?: Array<{
+                  "id": string;
+                  "pack"?: string;
+                  "reason"?: string;
+                  "required"?: boolean;
+                  "state"?: string;
+                }>;
                 "status": string;
               }>;
               "coverage_guidance"?: Array<{
                 "missing_kinds": Array<string>;
                 "signature": string;
-                "suggestions": Array<Record<string, unknown>>;
+                "suggestions": Array<{
+                  "action": string;
+                  "kind": string;
+                  "label"?: string;
+                  "metric"?: string;
+                  "pack"?: string;
+                  "preset"?: string;
+                  "source_id"?: string;
+                  "text": string;
+                }>;
                 "text"?: string;
               }>;
               "detection": {
@@ -99110,16 +100155,43 @@ export interface operations {
               "hypotheses": Array<{
                 "cause_key"?: string;
                 "cause_locus"?: string;
-                "chain": Array<Record<string, unknown>>;
+                "chain": Array<{
+                  "from": string;
+                  "relation": string;
+                  "temporal"?: ({
+                    "co_recovered"?: boolean;
+                    "dose"?: number;
+                    "lag"?: ({
+                      "correlation": number;
+                      "high_seconds": number;
+                      "low_seconds": number;
+                      "pairs": number;
+                      "seconds": number;
+                    }) | null;
+                    "order_basis": string;
+                  }) | null;
+                  "to": string;
+                }>;
                 "competing": Array<string>;
                 "confidence": string;
                 "confidence_cap"?: ({
                   "reason": string;
-                  "window"?: (Record<string, unknown>) | null;
+                  "window"?: ({
+                    "end": string;
+                    "start": string;
+                  }) | null;
                 }) | null;
                 "confidence_reasons": Array<string>;
                 "confidence_symptom"?: string;
-                "contradicting": Array<Record<string, unknown>>;
+                "contradicting": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "explains_basis"?: string;
                 "explains_pct"?: (number) | null;
                 "explains_phases"?: Array<string>;
@@ -99138,14 +100210,64 @@ export interface operations {
                   "before"?: (number) | null;
                   "change"?: (number) | null;
                   "change_pct"?: (number) | null;
-                  "devices"?: (Record<string, unknown>) | null;
+                  "devices"?: ({
+                    "count": number;
+                    "names"?: Array<string>;
+                  }) | null;
                   "end"?: (string) | null;
                   "ongoing"?: boolean;
-                  "reach"?: (Record<string, unknown>) | null;
+                  "reach"?: ({
+                    "affected": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "of": string;
+                    "otherwise": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "share_pct"?: (number) | null;
+                    "unaffected": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                    "unjudged": {
+                      "count": number;
+                      "names"?: Array<string>;
+                    };
+                  }) | null;
                   "scope"?: string;
                   "severity": string;
                   "severity_capped"?: boolean;
-                  "sla"?: (Record<string, unknown>) | null;
+                  "sla"?: ({
+                    "ambiguous"?: boolean;
+                    "comparator": string;
+                    "device_label"?: string;
+                    "devices"?: Array<{
+                      "judged": number;
+                      "label": string;
+                      "missed": number;
+                    }>;
+                    "id": string;
+                    "metric": string;
+                    "missed_elsewhere"?: number;
+                    "name": string;
+                    "node"?: string;
+                    "observed"?: (number) | null;
+                    "overshoot"?: (number) | null;
+                    "overshoot_pct"?: (number) | null;
+                    "required_met_pct_source"?: string;
+                    "series"?: string;
+                    "severity"?: string;
+                    "source": string;
+                    "statistic"?: string;
+                    "status": string;
+                    "threshold": number;
+                    "threshold_ms"?: number;
+                    "threshold_source"?: string;
+                    "transitions_only"?: boolean;
+                    "unit"?: string;
+                  }) | null;
                   "start"?: (string) | null;
                   "superseded"?: boolean;
                   "symptom": string;
@@ -99163,9 +100285,22 @@ export interface operations {
                 "secondary_to"?: string;
                 "signature": string;
                 "states"?: Array<string>;
-                "supporting": Array<Record<string, unknown>>;
+                "supporting": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "symptoms": Array<string>;
-                "variants"?: Array<Record<string, unknown>>;
+                "variants"?: Array<{
+                  "confidence": string;
+                  "id": string;
+                  "score": number;
+                  "symptoms": Array<string>;
+                }>;
               }>;
               "hypotheses_cut"?: number;
               "inputs": {
@@ -99205,7 +100340,12 @@ export interface operations {
                 "first_degraded_load"?: (number) | null;
                 "kind": string;
                 "last_good_load"?: (number) | null;
-                "levels": Array<Record<string, unknown>>;
+                "levels": Array<{
+                  "load": number;
+                  "samples"?: number;
+                  "scale"?: number;
+                  "value": number;
+                }>;
                 "load_unit": string;
                 "quality"?: string;
                 "reason"?: string;
@@ -99222,7 +100362,13 @@ export interface operations {
                 "entity_id"?: string;
                 "gain": number;
                 "id": string;
-                "impact"?: Array<Record<string, unknown>>;
+                "impact"?: Array<{
+                  "after"?: string;
+                  "before"?: string;
+                  "connects"?: boolean;
+                  "hypothesis_id": string;
+                  "signature": string;
+                }>;
                 "label": string;
                 "node_id"?: string;
                 "provider"?: string;
@@ -99238,7 +100384,15 @@ export interface operations {
                 "bound_source": string;
                 "buckets": number;
                 "end": string;
-                "evidence": Array<Record<string, unknown>>;
+                "evidence": Array<{
+                  "digest"?: string;
+                  "id": string;
+                  "kind": string;
+                  "link"?: string;
+                  "locator": string;
+                  "source"?: string;
+                  "title"?: string;
+                }>;
                 "headroom": number;
                 "id": string;
                 "kind": string;
@@ -99259,7 +100413,11 @@ export interface operations {
                   "ambiguous"?: boolean;
                   "comparator": string;
                   "device_label"?: string;
-                  "devices"?: Array<Record<string, unknown>>;
+                  "devices"?: Array<{
+                    "judged": number;
+                    "label": string;
+                    "missed": number;
+                  }>;
                   "id": string;
                   "metric": string;
                   "missed_elsewhere"?: number;
@@ -99322,7 +100480,14 @@ export interface operations {
                 "verdict": string;
                 "windows": Array<{
                   "end": string;
-                  "findings": Array<Record<string, unknown>>;
+                  "findings": Array<{
+                    "devices"?: Array<string>;
+                    "generator"?: string;
+                    "host"?: string;
+                    "rule": string;
+                    "threshold": number;
+                    "value": number;
+                  }>;
                   "start": string;
                   "verdict": string;
                 }>;
@@ -99330,7 +100495,17 @@ export interface operations {
               "verdicts"?: Array<{
                 "not_applicable"?: Array<string>;
                 "series": string;
-                "signatures": Array<Record<string, unknown>>;
+                "signatures": Array<{
+                  "contradicting"?: Array<string>;
+                  "contradiction"?: string;
+                  "hypothesis_id"?: string;
+                  "missing"?: Array<string>;
+                  "reasons"?: Array<string>;
+                  "score"?: number;
+                  "signature": string;
+                  "supporting"?: Array<string>;
+                  "verdict": string;
+                }>;
                 "symptom": string;
               }>;
             };
@@ -99410,6 +100585,21 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -99468,6 +100658,11 @@ export interface operations {
         };
       };
       "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -99577,6 +100772,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -99630,7 +100830,12 @@ export interface operations {
               "engine": string;
               "engine_changed"?: boolean;
               "found": Array<{
-                "accepted"?: (Record<string, unknown>) | null;
+                "accepted"?: ({
+                  "accepted_by": string;
+                  "expires_at": string;
+                  "reason": string;
+                  "text": string;
+                }) | null;
                 "cause_key": string;
                 "confidence": string;
                 "hypothesis_id": string;
@@ -99643,7 +100848,12 @@ export interface operations {
                 "title": string;
               }>;
               "gone": Array<{
-                "accepted"?: (Record<string, unknown>) | null;
+                "accepted"?: ({
+                  "accepted_by": string;
+                  "expires_at": string;
+                  "reason": string;
+                  "text": string;
+                }) | null;
                 "cause_key": string;
                 "confidence": string;
                 "hypothesis_id": string;
@@ -99865,6 +101075,11 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -103777,7 +104992,11 @@ export interface operations {
                     "source": string;
                   }>;
                   "reason"?: string;
-                  "rejected_candidates"?: Array<Record<string, unknown>>;
+                  "rejected_candidates"?: Array<{
+                    "digest"?: string;
+                    "reasons": Array<string>;
+                    "test_id": string;
+                  }>;
                   "selection_receipt_sha256"?: string;
                   "selection_status"?: string;
                   "status": string;
@@ -109592,13 +110811,23 @@ export interface operations {
               "warnings": Array<string>;
               "workload"?: ({
                 "baselines": Record<string, {
-                  "achieved_throughput"?: (Record<string, unknown>) | null;
+                  "achieved_throughput"?: ({
+                    "baseline_tps": number;
+                    "current_tps": number;
+                  }) | null;
                   "mix_distance"?: (number) | null;
                   "reasons": Array<string>;
                   "status": string;
                 }>;
                 "current": {
-                  "groups": Record<string, Record<string, unknown>>;
+                  "groups": Record<string, {
+                    "arrival_model": string;
+                    "flow_digest"?: string;
+                    "levels": Array<number>;
+                    "pacing"?: string;
+                    "script_digest"?: string;
+                    "unit": string;
+                  }>;
                   "population"?: string;
                   "runtime_digest"?: string;
                   "source": string;
@@ -114913,7 +116142,14 @@ export interface operations {
                   "window"?: Record<string, unknown>;
                 }) | null;
                 "workload"?: ({
-                  "groups": Record<string, Record<string, unknown>>;
+                  "groups": Record<string, {
+                    "arrival_model": string;
+                    "flow_digest"?: string;
+                    "levels": Array<number>;
+                    "pacing"?: string;
+                    "script_digest"?: string;
+                    "unit": string;
+                  }>;
                   "population"?: string;
                   "runtime_digest"?: string;
                   "source": string;
@@ -115544,7 +116780,14 @@ export interface operations {
                   "window"?: Record<string, unknown>;
                 }) | null;
                 "workload"?: ({
-                  "groups": Record<string, Record<string, unknown>>;
+                  "groups": Record<string, {
+                    "arrival_model": string;
+                    "flow_digest"?: string;
+                    "levels": Array<number>;
+                    "pacing"?: string;
+                    "script_digest"?: string;
+                    "unit": string;
+                  }>;
                   "population"?: string;
                   "runtime_digest"?: string;
                   "source": string;
@@ -117199,7 +118442,12 @@ export interface operations {
               "confidence"?: string;
               "confidence_model"?: Array<string>;
               "considered"?: Array<{
-                "causes": Array<Record<string, unknown>>;
+                "causes": Array<{
+                  "reasons"?: Array<string>;
+                  "status": string;
+                  "title": string;
+                  "verdict": string;
+                }>;
                 "not_applicable"?: number;
                 "symptom": string;
               }>;
@@ -117211,7 +118459,13 @@ export interface operations {
               "coverage"?: Array<{
                 "detail"?: string;
                 "evidence": string;
-                "sources"?: Array<Record<string, unknown>>;
+                "sources"?: Array<{
+                  "id": string;
+                  "pack"?: string;
+                  "reason"?: string;
+                  "required"?: boolean;
+                  "state"?: string;
+                }>;
                 "status": string;
               }>;
               "coverage_guidance"?: Array<{
@@ -117250,7 +118504,13 @@ export interface operations {
                 "id"?: string;
                 "impact"?: Array<string>;
                 "limitations"?: Array<string>;
-                "next_steps"?: Array<Record<string, unknown>>;
+                "next_steps"?: Array<{
+                  "connection_id"?: string;
+                  "kind": string;
+                  "provider"?: string;
+                  "text": string;
+                  "url"?: string;
+                }>;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
                 "owner"?: string;
@@ -117272,7 +118532,14 @@ export interface operations {
                   "kind": string;
                   "references"?: Array<string>;
                   "text": string;
-                  "values"?: Array<Record<string, unknown>>;
+                  "values"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
                 }>;
                 "headline": string;
                 "template": string;
@@ -117928,7 +119195,14 @@ export interface operations {
               "verdict": string;
               "windows": Array<{
                 "end": string;
-                "findings": Array<Record<string, unknown>>;
+                "findings": Array<{
+                  "devices"?: Array<string>;
+                  "generator"?: string;
+                  "host"?: string;
+                  "rule": string;
+                  "threshold": number;
+                  "value": number;
+                }>;
                 "start": string;
                 "verdict": string;
               }>;
@@ -149478,6 +150752,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -149602,6 +150881,11 @@ export interface operations {
         };
       };
       "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -181143,7 +182427,13 @@ export interface operations {
                 "completed_at"?: (string) | null;
                 "enrich"?: boolean;
                 "gain": number;
-                "impact"?: Array<Record<string, unknown>>;
+                "impact"?: Array<{
+                  "after"?: string;
+                  "before"?: string;
+                  "connects"?: boolean;
+                  "hypothesis_id": string;
+                  "signature": string;
+                }>;
                 "test_id": string;
                 "test_name"?: string;
               }>;

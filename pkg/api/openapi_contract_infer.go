@@ -1384,6 +1384,14 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
 			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "rcaAnalysisForRequest", "rcaBundleForRequest":
+			// The request's analysis or its bundle, or the answer that there is
+			// none; the call-graph walk does not follow resolvers.
+			analysis.statuses[http.StatusNotFound] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+			if callName == "rcaBundleForRequest" {
+				analysis.statuses[http.StatusConflict] = true
+			}
 		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable", "writeExecutionTermEnded", "writeNotExecutionLeader", "requireExecutionLeader":
 			// Write a retryable refusal (503 with Retry-After: a start refused
 			// for now, or a replica that is not the execution leader) without
@@ -1833,6 +1841,10 @@ func explicitRequestRequiredFields(method, path string, properties map[string]oa
 		"POST /api/v1/correlation-rulesets/discover-from-script":                                        {"script_id"},
 		"POST /api/v1/correlation-rulesets/{id}/apply-to-script":                                        {"script_id"},
 		"POST /api/v1/scripts/browser-replay/sessions":                                                  {"script"},
+		"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts":                    {"verdict"},
+		"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check":             {"narrative"},
+		"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques":                   {"narrative"},
+		"PUT /api/v1/projects/{id}/root-cause/accepted-causes":                                          {"cause_key", "expires_at", "reason"},
 		"POST /api/v1/scripts/debug/concurrency/preflight":                                              {"concurrency", "script"},
 		"POST /api/v1/scripts/{id}/debug/concurrency/preflight":                                         {"concurrency"},
 	}
