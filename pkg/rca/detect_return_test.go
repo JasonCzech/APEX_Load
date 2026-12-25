@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"math"
 	"math/rand"
 	"slices"
 	"strconv"
@@ -166,5 +167,86 @@ func TestANoisyRiseEndsWhereItReturned(t *testing.T) {
 	}
 	if long > 0 {
 		t.Errorf("%d of 40 rises that ended at 120 s lasted past 135 s", long)
+	}
+}
+
+// pacedBuckets are the completions in each second of ones evenly paced, each up to
+// about jitter seconds early or late.
+func pacedBuckets(rng *rand.Rand, n int, rate func(second float64) float64, jitter float64) []float64 {
+	out := make([]float64, n)
+	for at := rng.Float64() / rate(0); at < float64(n); at += 1 / rate(at) {
+		if i := int(math.Floor(at + jitter*rng.NormFloat64())); i >= 0 && i < n {
+			out[i]++
+		}
+	}
+	return out
+}
+
+func droppedForGood(a Anomaly) bool {
+	return a.Direction == DirectionDecrease && !a.Recovered && !a.FDRRejected && (a.Onset.Sub(detectStart)-200*time.Second).Abs() <= 10*time.Second
+}
+
+// A rate that goes up and down by one completion and then loses a quarter or more
+// for good changed, though many of its buckets are as they were.
+func TestASteppedRateThatDropsForGoodIsFound(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before, after []float64
+		effect        float64
+	}{
+		"3,2 to 2,1": {[]float64{3, 2}, []float64{2, 1}, -1}, "4,3 to 3,2": {[]float64{4, 3}, []float64{3, 2}, -1},
+		"2,1 to 1": {[]float64{2, 1}, []float64{1}, -.5}, "3,2 to 2": {[]float64{3, 2}, []float64{2}, -.5},
+	} {
+		now, earlier := completions(append(repeating(200, tc.before...), repeating(200, tc.after...)...)), completions(repeating(400, tc.before...))
+		for scope, input := range map[string]DetectionInput{
+			ScopeTime: {Levels: secondLevel(400), Series: []Series{now}},
+			ScopeLoad: {Levels: secondLevel(400), Series: []Series{now}, Baseline: &DetectionBaseline{Levels: secondLevel(400), Series: []Series{earlier}}},
+		} {
+			anomalies, _, _ := detect(t, input)
+			if !slices.ContainsFunc(anomalies, func(a Anomaly) bool {
+				return a.Scope == scope && droppedForGood(a) && math.Abs(a.Effect-tc.effect) < .15
+			}) {
+				t.Errorf("%s by %s: %+v", name, scope, anomalies)
+			}
+		}
+	}
+	const seeds = 40
+	for _, rates := range [][2]float64{{2.5, 1.5}, {2.5, 1.8}, {2.3, 1.6}, {3.5, 2.5}, {3.4, 2.6}, {.9, .6}, {1.5, 1}, {4.5, 3.2}} {
+		for _, jitter := range []float64{0, .05} {
+			found, wrong := 0, 0
+			for seed := range int64(seeds) {
+				rng := rand.New(rand.NewSource(seed))
+				anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(pacedBuckets(rng, 400, func(at float64) float64 {
+					if at < 200 {
+						return rates[0]
+					}
+					return rates[1]
+				}, jitter))}})
+				if slices.ContainsFunc(anomalies, droppedForGood) {
+					found++
+				}
+				steady, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(pacedBuckets(rng, 400, func(float64) float64 { return rates[0] }, jitter))}})
+				wrong += len(steady)
+			}
+			if found < seeds*95/100 || wrong > 0 {
+				t.Errorf("%g to %g a second, jitter %g: found in %d of %d, and %d changes of the steady rate", rates[0], rates[1], jitter, found, seeds, wrong)
+			}
+		}
+	}
+}
+
+// Two buckets short of completions are no change of a stepped rate, whatever part
+// of a completion the buckets after them lack.
+func TestTwoShortBucketsAreNoChangeOfASteppedRate(t *testing.T) {
+	for name, pattern := range map[string][]float64{"2,3": {2, 3}, "3,4": {3, 4}, "4,5": {4, 5}, "7,7,6": {7, 7, 6}, "2,1": {2, 1}} {
+		for shift := range pattern {
+			for _, left := range []float64{0, 1, 2} {
+				values := repeating(400, pattern...)
+				values[200+shift], values[201+shift] = min(left, pattern[0]), min(left, pattern[0])
+				anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(values)}})
+				if len(anomalies) != 0 {
+					t.Errorf("%s with two of %g: %+v", name, left, anomalies)
+				}
+			}
+		}
 	}
 }

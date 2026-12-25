@@ -416,22 +416,38 @@ type dependencyFit struct {
 	// those that had.
 	steady  string
 	changed []string
+	// unseen are the others it calls, or may call, of which it is not known
+	// whether they had changed.
+	unseen []string
 }
 
 // located reports whether the symptom's change is shown to be in its calls to the
-// dependency: they, or the phases of its time that the signature is of, hold most
-// of it, and of the others it calls one was flat and none had changed.
+// dependency: they hold most of it, and of the others it calls one was flat and
+// none had changed. The phases of its time that the signature is of count over all
+// its calls. They say it only where the share of these is not known, and every
+// other dependency was flat: the time may else be another's.
 func (f dependencyFit) located(phases float64) bool {
-	return f.steady != "" && len(f.changed) == 0 && (f.share >= DependencyMostShare || !f.measured && phases >= DependencyMostShare)
+	if f.steady == "" || len(f.changed) > 0 {
+		return false
+	}
+	return f.share >= DependencyMostShare || f.byPhases(phases) && len(f.unseen) == 0
+}
+
+// byPhases reports whether only the phases say how much of the change is of the
+// dependency's kind, and that it is most of it.
+func (f dependencyFit) byPhases(phases float64) bool {
+	return !f.measured && f.share == 0 && phases >= DependencyMostShare
 }
 
 // spread says why a change is not located, or "".
-func (f dependencyFit) spread(dependency string) string {
+func (f dependencyFit) spread(dependency string, phases float64) string {
 	switch {
 	case len(f.changed) > 0:
 		return "the change is not in the symptom's requests to one dependency alone: those to " + nameSome(uniqueSorted(append([]string{dependency}, f.changed...))) + " had all changed by then"
 	case f.measured && f.share < DependencyMostShare:
 		return fmt.Sprintf("the symptom's own requests to %s account for %.0f%% of its change; where the rest is was not found", dependency, f.share*100)
+	case f.byPhases(phases) && len(f.unseen) > 0:
+		return "the change is not shown to be in the symptom's requests to " + dependency + ": whether those to " + nameSome(f.unseen) + " had changed is not known"
 	case f.share > 0 && f.share < DependencyMostShare:
 		return fmt.Sprintf("at one request each, those to %s account for %.0f%% of the symptom's change; where the rest is was not found", dependency, f.share*100)
 	}

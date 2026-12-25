@@ -1070,9 +1070,12 @@ type reference struct {
 	// apart is how far from the median a value may lie and say nothing: a
 	// device's place among its kind (Series.Between).
 	apart float64
-	// unstepped is the scale without completionFloor, and empties how many buckets
-	// in a row usually have nothing in them: one more than that is no step of the
-	// rate (detector.score).
+	// stepped says the values go up and down by single completions, so the
+	// location is their mean and a change of it is judged on several buckets
+	// together (completionSteps). unstepped is the scale without the steps, and
+	// empties how many buckets in a row may have nothing in them: one more than
+	// that is no step of the rate (detector.score).
+	stepped   bool
 	unstepped float64
 	empties   int
 }
@@ -1106,12 +1109,12 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 	if scale <= 0 {
 		scale = p.UnitFloor
 	}
-	unstepped, empties := scale, 0
-	if floor := completionFloor(s, sorted, median); floor > scale {
-		// The spread is that of the steps too.
-		scale, unstepped, empties = floor, math.Max(relative*of, unitFloor(s, p)), emptyRun(points)
+	out := reference{median: median, scale: scale, unstepped: scale, noise: s.Noise, spread: spread, buckets: len(points)}
+	if mean, deviation, ok := completionSteps(s, sorted, median, spread); ok {
+		least := math.Max(relative*mean, unitFloor(s, p))
+		out.median, out.spread, out.stepped, out.unstepped, out.empties = mean, deviation, true, least, emptyRun(points)
+		out.scale = math.Max(least, math.Max(deviation, completionScaleFloor/s.Bucket.Seconds()))
 	}
-	out := reference{median: median, scale: scale, unstepped: unstepped, empties: empties, noise: s.Noise, spread: spread, buckets: len(points)}
 	if s.Kind == SeriesLatency && !s.sampled() {
 		if n := len(sorted); n > 0 {
 			upper := sorted[int(p.UpperSpread*float64(n-1))] - median
@@ -1297,37 +1300,54 @@ func unitFloor(s Series, p DetectParams) float64 {
 	return 0
 }
 
-// completionFloor is one completion in a bucket, for a rate whose usual buckets
-// (sorted) go up and down by one: a steady rate that is no whole number per bucket
-// does for good, though most of its buckets may be the same. A rate that was always
-// the same has none: one completion less is a change of it. The floor is never over
-// the rate itself.
-func completionFloor(s Series, sorted []float64, usual float64) float64 {
-	if s.Kind != SeriesThroughput || s.Unit != "1/s" || s.Bucket <= 0 {
-		return 0
+// completionSteps is the mean and standard deviation of a rate's usual buckets
+// (sorted) when they go up and down by single completions, as those of a steady
+// rate that is no whole number per bucket do for good. The median and the deviation
+// from it are then those of whole completions: they jump by one, or say that nothing
+// varies. A rate that was always the same has no steps: one completion less is a
+// change of it. An incident among the buckets is left out.
+func completionSteps(s Series, sorted []float64, usual, spread float64) (mean, deviation float64, ok bool) {
+	if s.Kind != SeriesThroughput || s.Unit != "1/s" || s.Bucket <= 0 || s.sampled() || usual <= 0 {
+		return 0, 0, false
 	}
-	one, stepped := 1/s.Bucket.Seconds(), 0
+	one := 1 / s.Bucket.Seconds()
+	if spread > completionMaxSpread*one {
+		return 0, 0, false
+	}
+	stepped, n, sum, squares := 0, 0.0, 0.0, 0.0
 	for _, v := range sorted {
-		if away := math.Abs(v - usual); away > one/4 && away < one*3/2 {
+		away := v - usual
+		if math.Abs(away) > baselineAdmitZ*math.Max(one, spread) {
+			continue
+		}
+		n, sum, squares = n+1, sum+away, squares+away*away
+		if math.Abs(away) > one/4 && math.Abs(away) < one*3/2 {
 			stepped++
 		}
 	}
 	if stepped == 0 || float64(stepped) < completionStepShare*float64(len(sorted)) {
-		return 0
+		return 0, 0, false
 	}
-	return math.Min(one, math.Abs(usual))
+	return usual + sum/n, math.Sqrt(math.Max(0, squares/n-sum/n*sum/n)), true
 }
 
-// emptyRun is the most buckets in a row with nothing in them.
+// emptyRun is how many buckets in a row may have nothing in them: the most that
+// did, or as many as chance strings together where they fall anywhere.
 func emptyRun(points []SeriesPoint) int {
-	most, run := 0, 0
+	most, run, empty := 0, 0, 0
 	for _, p := range points {
 		if run++; p.Value != 0 {
 			run = 0
+		} else {
+			empty++
 		}
 		most = max(most, run)
 	}
-	return most
+	if empty == 0 || empty == len(points) {
+		return most
+	}
+	share := float64(empty) / float64(len(points))
+	return max(most, int(math.Ceil(math.Log(emptyRunChance)/math.Log(share)))-1)
 }
 
 // segments splits a series' time-ordered points into the level spans that
@@ -1514,8 +1534,17 @@ const (
 	onsetSupport   = 4
 	arrivalShare   = 0.5
 	// completionStepShare is the share of a baseline's buckets that differ by one
-	// completion where its rate goes up and down by them (completionFloor).
-	completionStepShare = 0.05
+	// completion where its rate goes up and down by them (completionSteps), and
+	// completionMaxSpread the robust spread, in completions, over which the steps
+	// no longer matter. completionScaleFloor is the least scale of such a rate, in
+	// completions a bucket: the buckets of a steady rate hardly vary where few of
+	// them differ, and one that comes late would then be a change.
+	completionStepShare  = 0.05
+	completionMaxSpread  = 1.5
+	completionScaleFloor = 0.4
+	// emptyRunChance is that of a run of empty buckets long enough to say that a
+	// rate stopped, were they independent.
+	emptyRunChance = 0.01
 )
 
 // maxDeviceBursts bounds the bursts one device series keeps (plus its first
@@ -1703,6 +1732,10 @@ type direction struct {
 	// alarmRun counts consecutive buckets beyond K from the one that brought
 	// the sum to H, or alone added SpikeH.
 	alarmRun int
+	// high is the bucket since which the sum has been at H, -1 for none, and
+	// highSum the sum there.
+	high    int
+	highSum float64
 	// The first bucket of an excursion that may yet be a spike, -1 for none,
 	// and the sum and run before it.
 	spike    int
@@ -1721,8 +1754,8 @@ type direction struct {
 
 func (o *detectOutput) newDetector(s Series, scope, level string, baseline BaselineRef, capacity int) *detector {
 	d := &detector{o: o, series: s, scope: scope, level: level, baseline: baseline, beforeBucket: s.Bucket, points: make([]SeriesPoint, 0, capacity), zs: make([]float64, 0, capacity)}
-	d.dirs[0] = direction{sign: 1, lastZero: -1, spike: -1}
-	d.dirs[1] = direction{sign: -1, lastZero: -1, spike: -1}
+	d.dirs[0] = direction{sign: 1, lastZero: -1, spike: -1, high: -1}
+	d.dirs[1] = direction{sign: -1, lastZero: -1, spike: -1, high: -1}
 	return d
 }
 
@@ -1747,10 +1780,18 @@ func (d *detector) score(ref reference, point SeriesPoint) float64 {
 	if d.empty++; point.Value != 0 {
 		d.empty = 0
 	}
-	if d.empty > ref.empties {
-		ref.scale = ref.unstepped
+	if d.empty <= ref.empties {
+		return d.o.score(ref, point)
 	}
-	return d.o.score(ref, point)
+	ref.scale = ref.unstepped
+	z := d.o.score(ref, point)
+	if d.empty == ref.empties+1 {
+		// It had stopped since the first of them, which is where the onset is.
+		for i := len(d.zs) - 1; i >= 0 && i > len(d.zs)-d.empty; i-- {
+			d.zs[i] = z
+		}
+	}
+	return z
 }
 
 // observe tests one bucket and returns the onset time when it confirms one.
@@ -1762,7 +1803,7 @@ func (d *detector) observe(point SeriesPoint, z float64) time.Time {
 		d.finish()
 		d.points, d.zs, d.steps, d.excursions = d.points[:0], d.zs[:0], d.steps[:0], d.excursions[:0]
 		for i := range d.dirs {
-			d.dirs[i] = direction{sign: d.dirs[i].sign, lastZero: -1, spike: -1}
+			d.dirs[i] = direction{sign: d.dirs[i].sign, lastZero: -1, spike: -1, high: -1}
 		}
 	}
 	d.last = point.At
@@ -1808,7 +1849,7 @@ func (d *detector) step(dir *direction, i int, weight float64) bool {
 		}
 		if dir.inBand >= p.RecoveryBuckets {
 			d.close(dir, i-p.RecoveryBuckets+1, i, true)
-			dir.sum, dir.lastZero, dir.alarmRun = 0, i, 0
+			dir.sum, dir.lastZero, dir.alarmRun, dir.high = 0, i, 0, -1
 		}
 		return false
 	}
@@ -1826,7 +1867,7 @@ func (d *detector) step(dir *direction, i int, weight float64) bool {
 			dir.run = dir.spikeRun
 			dir.run.add(weight * x)
 			dir.lastZero = max(dir.lastZero, i-1)
-			dir.spike, dir.alarmRun = -1, 0
+			dir.spike, dir.alarmRun, dir.high = -1, 0, -1
 			if dir.sum == 0 {
 				dir.lastZero = i
 			}
@@ -1845,7 +1886,17 @@ func (d *detector) step(dir *direction, i int, weight float64) bool {
 	} else {
 		dir.alarmRun = 0
 	}
-	opened := dir.alarmRun >= p.ConfirmBuckets && dir.sum >= p.H
+	switch {
+	case dir.sum < p.H:
+		dir.high = -1
+	case dir.high < 0:
+		dir.high, dir.highSum = i, dir.sum
+	}
+	// Steps of single completions leave some buckets of a changed rate within K for
+	// good. There those after the alarm confirm it together: they are beyond K on
+	// average where the sum still grew.
+	together := d.ref.stepped && dir.high >= 0 && i-dir.high >= p.ConfirmBuckets && dir.sum > dir.highSum
+	opened := (dir.alarmRun >= p.ConfirmBuckets || together) && dir.sum >= p.H
 	switch {
 	case opened:
 		d.open(dir, i)
@@ -1885,7 +1936,7 @@ func (d *detector) open(dir *direction, i int) {
 		}
 	}
 	s := d.series
-	dir.active, dir.onset, dir.ref, dir.inBand, dir.alarmRun = true, onset, d.ref, 0, 0
+	dir.active, dir.onset, dir.ref, dir.inBand, dir.alarmRun, dir.high = true, onset, d.ref, 0, 0, -1
 	dir.spike = -1
 	dir.uncertainty = spread + s.Bucket + s.clock()
 	if _, _, ok := explainedSeries(s.ID); ok && d.before != nil {
@@ -1925,7 +1976,7 @@ func (d *detector) close(dir *direction, end, last int, recovered bool) {
 	}
 	dir.against, dir.active = nil, false
 	if back > 0 {
-		dir.sum, dir.run, dir.lastZero, dir.alarmRun, dir.spike = 0, scoreRun{}, back-1, 0, -1
+		dir.sum, dir.run, dir.lastZero, dir.alarmRun, dir.spike, dir.high = 0, scoreRun{}, back-1, 0, -1, -1
 		for i := back; i <= last; i++ {
 			d.step(dir, i, countWeight(d.ref, d.points[i]))
 		}
@@ -2069,7 +2120,12 @@ func (d *detector) record(dir *direction, from, end int, onsetAt, endAt time.Tim
 	values := pointValues(d.points[from:end])
 	sort.Float64s(values)
 	level := medianSorted(values)
-	if s.sampled() {
+	if dir.ref.stepped {
+		level = 0
+		for _, v := range values {
+			level += v / float64(len(values))
+		}
+	} else if s.sampled() {
 		level, _ = weightedMean(d.points[from:end])
 	}
 	d.steps = append(d.steps, indexSpan{from, end})

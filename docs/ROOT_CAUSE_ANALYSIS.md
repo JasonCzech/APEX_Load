@@ -820,13 +820,22 @@ evidence.
   baseline takes are back: their average, and a standard error more, is within k
   of the baseline's own average. If that leaves fewer than three buckets it was a
   spike. What follows is watched afresh. A rate of completions that goes up and
-  down by one completion in at least a twentieth of its baseline's buckets has a
-  scale of at least that one, and never more than the rate itself, as 7, 7, 6 a
-  second for good is a steady rate (`detect.v8`). A rate that was always the same
-  has no such floor, and the floor is not for a bucket with nothing in it when
-  more in a row are empty than ever were in the baseline: at one completion a
-  second an outage of three seconds is found, and where single seconds were empty
-  all along, one of five. A change that arrives while noise still holds an
+  down by one completion in at least a twentieth of its baseline's buckets is
+  judged by their mean and standard deviation instead, with a scale of at least
+  0.4 completions a bucket, as 7, 7, 6 a second for good is a steady rate
+  (`detect.v8`). Some buckets of such a rate look as usual after it changed, so
+  three beyond k in a row are not required: the buckets after the one that brought
+  the CUSUM to h, at least three, must be beyond k on average. An evenly paced rate
+  that falls from 2.5 to 1.8 a second is found, and so is one from 0.9 to 0.6. A
+  change of less than a fifth of a completion a bucket is not, nor on any bucket
+  one of less than 0.05 a second (half of `throughput_floor_per_s`): from 0.9 a
+  second a fall of a quarter can go unseen. The more the arrivals vary by
+  themselves, the larger a change of a low rate must be: at random arrivals of 2.5
+  a second, one of 40% is found less than half the time in 200 seconds. A rate that
+  was always the same keeps the scale above. So does a bucket with nothing in it
+  when more in a row are empty than ever were in the baseline, or than chance would
+  string together (1%): at one completion a second an outage of three seconds is
+  found, and where single seconds were empty all along, one of five. A change that arrives while noise still holds an
   anomaly open gets its own: the anomaly is cut where two levels fit it best,
   when the first stays within three deviations of the baseline, the second is at
   least 5 (`spike_h`) further out, and at least half of that rise came at once,
@@ -1630,7 +1639,9 @@ device's launch and screen times.
   change is. Connected and large enough, it is `medium`. It is `high` only when
   most of the change is shown to be there: the symptom's own calls to the
   dependency hold at least half of it (as its steps measured, else at one call
-  each where nobody else makes them, else by the phases of its time anatomy),
+  each where nobody else makes them; only where neither is known, by the phase of
+  its time anatomy that the evidence measures, and then every other dependency it
+  calls must have been judged and not have risen, as phases are of all its calls),
   another dependency the symptom calls was judged and had not changed when it
   began, and none that it calls had risen by then by enough to matter (a
   twentieth of the symptom's change, where the two compare). Otherwise the

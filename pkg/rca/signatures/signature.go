@@ -412,9 +412,9 @@ type Result struct {
 	// strengthened the signature; PhaseContradicted that it weakened it.
 	PhaseSupported    bool
 	PhaseContradicted bool
-	// PhaseShare is how much of the extra time went to phases the signature is of,
-	// when PhaseSupported.
-	PhaseShare float64
+	// PhaseShares are how much of the extra time went to each phase the signature
+	// is of, when PhaseSupported.
+	PhaseShares map[string]float64
 	// PhaseExplained says the size of the change accounts for the phase's
 	// growth, as payload_growth judges it.
 	PhaseExplained bool

@@ -197,3 +197,42 @@ func TestACausesEndedEpisodes(t *testing.T) {
 		}
 	}
 }
+
+// The phases of a transaction's time are of all its calls. They locate a change
+// only where the share of a dependency's calls is not known, and each other
+// dependency it calls was seen to be flat.
+func TestPhasesLocateAChangeOnlyWithNoOtherPlaceForIt(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments"), call("checkout", "GET /stock", "inventory"), call("checkout", "GET /cart", "cart")}}
+	for name, tc := range map[string]struct {
+		metric, kind, signature, phase string
+		symptom                        float64
+		inventory                      bool
+		confidence, reason             string
+	}{
+		"a quarter, another unmeasured": {"server_ms", signatures.KindDownstreamLatency, "downstream_slowdown", "server", 2700, false, ConfidenceMedium, "account for 26% of the symptom's change"},
+		"a quarter, the others flat":    {"server_ms", signatures.KindDownstreamLatency, "downstream_slowdown", "server", 2700, true, ConfidenceMedium, "account for 26% of the symptom's change"},
+		"most, another unmeasured":      {"server_ms", signatures.KindDownstreamLatency, "downstream_slowdown", "server", 1000, false, ConfidenceHigh, "most of the change"},
+		"no share, another unmeasured":  {"dns_ms", signatures.KindDNS, "network_phase", "dns", 900, false, ConfidenceMedium, "whether those to http:inventory had changed is not known"},
+		"no share, the others flat":     {"dns_ms", signatures.KindDNS, "network_phase", "dns", 900, true, ConfidenceHigh, "most of the change"},
+		"another phase's time":          {"dns_ms", signatures.KindDNS, "network_phase", "tls", 900, true, ConfidenceMedium, ""},
+	} {
+		rng := rand.New(rand.NewSource(23))
+		timed := func(label string, before, after float64) Series {
+			return onSeconds(downstreamSeries(label, tc.metric, tc.kind, stepped(rng, callsSeconds, callsCauseAt, before, after, 1.5)))
+		}
+		series := []Series{symptomP95(rng, "checkout", 300, tc.symptom), timed("http:payments", 80, 700), timed("http:cart", 60, 60)}
+		if tc.inventory {
+			series = append(series, timed("http:inventory", 40, 40))
+		}
+		anatomy := tailAttribution(map[string]float64{tc.phase: 384})
+		h := hypothesisFor(Analyze(AnalysisInput{Validity: validityRun(callsSeconds), Detection: DetectionInput{Series: series, Levels: secondLevels()}, Graph: graph,
+			Phases: []PhaseAttribution{anatomy}}, nil).Hypotheses, tc.signature)
+		if h == nil || h.Confidence != tc.confidence || !h.LocatesOnly || !reasonWith(h.ConfidenceReasons, tc.reason) || !reasonWith(h.ConfidenceReasons, "(96%) of it in") {
+			t.Errorf("%s: %+v", name, h)
+			continue
+		}
+		if tc.confidence != ConfidenceHigh && reasonWith(h.ConfidenceReasons, "most of the change") {
+			t.Errorf("%s: %v", name, h.ConfidenceReasons)
+		}
+	}
+}

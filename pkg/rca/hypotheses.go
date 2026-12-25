@@ -339,8 +339,9 @@ func sharedOrder(cause, symptom Anomaly) string {
 // beside looks at the dependencies the symptom calls besides those of nodes, by
 // their series of one evidence kind. steady names one that was judged throughout
 // and had not changed when the symptom began, changed those that had risen by
-// enough to matter to it.
-func (w symptomWalk) beside(symptom Anomaly, nodes []string, kind, evidence string, series []Series, changes map[string][]Anomaly, unjudged func(Series) bool) (steady string, changed []string) {
+// enough to matter to it, and unseen those of which nothing judged says either.
+func (w symptomWalk) beside(symptom Anomaly, nodes []string, kind, evidence string, series []Series, changes map[string][]Anomaly, unjudged func(Series) bool) (steady string, changed, unseen []string) {
+	seen := map[string]bool{}
 	comparable := kind == signatures.KindLatency && evidence == signatures.KindDownstreamLatency || kind == signatures.KindErrors && evidence == signatures.KindDownstreamErrors
 	for _, s := range series {
 		if !ownRequests(s, evidence) || measures(s) != evidence || s.role() != RoleCause {
@@ -359,6 +360,7 @@ func (w symptomWalk) beside(symptom Anomaly, nodes []string, kind, evidence stri
 			rose = rose || observed(a, s) == DirectionIncrease && (!comparable || a.Effect >= DependencyMinShare*symptom.Effect)
 		}
 		name := strings.TrimPrefix(of[0], NodeDependency+":")
+		seen[of[0]] = seen[of[0]] || moved || !unjudged(s)
 		switch {
 		case rose:
 			changed = append(changed, name)
@@ -366,7 +368,15 @@ func (w symptomWalk) beside(symptom Anomaly, nodes []string, kind, evidence stri
 			steady = name
 		}
 	}
-	return steady, uniqueSorted(changed)
+	for _, name := range w.unmeasured(seen) {
+		if !slices.Contains(nodes, DependencyNodeID(name)) {
+			unseen = append(unseen, name)
+		}
+	}
+	if w.placementUnknown() {
+		unseen = append(unseen, "dependencies whose calls were not placed in a transaction")
+	}
+	return steady, uniqueSorted(changed), unseen
 }
 
 // connected reports whether any of a series' nodes, through the graph's
@@ -1005,7 +1015,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if shared {
 				order = sharedOrder(a, symptom)
 				fit := fits[a.ID]
-				fit.steady, fit.changed = walk.beside(symptom, seriesNodes(s), kind, evidence, series, bySeries, func(other Series) bool {
+				fit.steady, fit.changed, fit.unseen = walk.beside(symptom, seriesNodes(s), kind, evidence, series, bySeries, func(other Series) bool {
 					return !judged.Judged(symptom.Scope, other.ID) || movementOf(other).Unjudged
 				})
 				fits[a.ID] = fit
@@ -1382,8 +1392,8 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		if !o.SameRequests || o.Order == signatures.Follows {
 			continue
 		}
-		if !fit.located(r.PhaseShare) {
-			if reason := fit.spread(causeDependency(o.Series, causeNodes[o.AnomalyID])); reason != "" {
+		if !fit.located(r.PhaseShare(o.Kind)) {
+			if reason := fit.spread(causeDependency(o.Series, causeNodes[o.AnomalyID]), r.PhaseShare(o.Kind)); reason != "" {
 				spread = append(spread, reason)
 			}
 		} else if located == nil || weights.Of(o) > weights.Of(*located) || weights.Of(o) == weights.Of(*located) && o.Series < located.Series {
