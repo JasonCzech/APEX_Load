@@ -361,6 +361,58 @@ func TestRCAHistoryInTheBrief(t *testing.T) {
 	}
 }
 
+// An observation that the other run's list was too short for, or that its source
+// does not look for, is neither new nor resolved.
+func TestObservationsOfACutListInTheBrief(t *testing.T) {
+	names := func(n int) (out []RootCauseFinding) {
+		for i := range n {
+			out = append(out, RootCauseFinding{Category: observationOracle, Severity: "warning", Title: fmt.Sprint("Oracle ", i)})
+		}
+		return out
+	}
+	v2 := func(findings []RootCauseFinding, report *RunArchiveReport) *ReportRootCause {
+		view := &ReportRootCause{Source: reportRootCauseV2}
+		view.observe(report, findings)
+		return view
+	}
+	v1 := func(n int) *ReportRootCause {
+		view := reportRootCauseFromV1(RunRootCauseSummary{TopFindings: names(n)})
+		return &view
+	}
+	quiet, unopened := &RunArchiveReport{}, &RunArchiveReport{DeviceSessionsUnopened: []DeviceSessionUnopened{{Group: "g"}}}
+	for name, tc := range map[string]struct {
+		current, baseline         *ReportRootCause
+		fresh, unknown, recurring int
+		resolved                  int
+	}{
+		"both whole":                   {v2(names(3), quiet), v2(names(2), quiet), 1, 0, 2, 0},
+		"one is gone":                  {v2(names(2), quiet), v2(names(3), quiet), 0, 0, 2, 1},
+		"the baseline was cut":         {v2(append(names(25)[22:], names(2)...), quiet), v2(names(25), quiet), 0, 3, 2, 18},
+		"this run was cut":             {v2(names(25), quiet), v2(names(25)[4:22], quiet), 4, 0, 16, 0},
+		"a full summary":               {v2(names(8), quiet), v1(rootCauseMaxTopFindings), 0, 2, 6, 0},
+		"a summary with room":          {v2(names(3), quiet), v1(2), 1, 0, 2, 0},
+		"a summary names no devices":   {v2(names(1), unopened), v1(1), 0, 1, 1, 0},
+		"devices of two analyses":      {v2(names(1), unopened), v2(names(1), quiet), 1, 0, 1, 0},
+		"a baseline that says nothing": {v2(names(2), quiet), nil, 0, 2, 0, 0},
+	} {
+		ids := []string{}
+		if tc.baseline != nil {
+			for _, f := range agentObservationFindings("baseline", &RunArchiveReport{RootCauseView: tc.baseline}) {
+				ids = append(ids, f.ID)
+			}
+		}
+		findings := agentObservationFindings("run", &RunArchiveReport{RootCauseView: tc.current})
+		_, resolved := assignAgentBaselineState(findings, ids, true, agentUncomparedCauses(tc.current, tc.baseline))
+		states := map[string]int{}
+		for _, f := range findings {
+			states[f.BaselineState]++
+		}
+		if states[agentBaselineNew] != tc.fresh || states[agentBaselineUnknown] != tc.unknown || states[agentBaselineRecurring] != tc.recurring || resolved != tc.resolved {
+			t.Errorf("%s: %v, %d resolved", name, states, resolved)
+		}
+	}
+}
+
 // What a stored analysis lost to its size is not said to be gone, or new.
 func TestARevisionThatWasCutLosesNoCause(t *testing.T) {
 	both := []string{"orders", "cart"}

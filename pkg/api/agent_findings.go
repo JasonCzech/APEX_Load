@@ -535,6 +535,10 @@ func agentEnvironmentFindings(runID string, report *RunArchiveReport) []AgentFin
 	return findings
 }
 
+func agentObservationID(o ReportObservation) string {
+	return agentFindingID(agentKindEnvironment, append([]string{o.Category, o.Title}, o.Evidence...)...)
+}
+
 // agentObservationFindings are the root-cause view's observations that no other
 // adapter reads. The rest have a kind of their own.
 func agentObservationFindings(runID string, report *RunArchiveReport) []AgentFinding {
@@ -550,7 +554,7 @@ func agentObservationFindings(runID string, report *RunArchiveReport) []AgentFin
 		}
 		// Its text can quote the system under test and the script's names.
 		findings = append(findings, AgentFinding{
-			ID:   agentFindingID(agentKindEnvironment, append([]string{o.Category, o.Title}, o.Evidence...)...),
+			ID:   agentObservationID(o),
 			Kind: agentKindEnvironment, Severity: agentSeverityMinor, Confidence: agentConfidenceMedium,
 			Title:     agentSafeText(observationCategoryTitle(o.Category)+": "+o.Title, agentTitleMaxRunes),
 			Sources:   []string{o.Category},

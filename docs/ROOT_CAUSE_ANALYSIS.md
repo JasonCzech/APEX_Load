@@ -2515,7 +2515,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   nothing between major and a blocker, so there a critical impact is major, and
   the text says critical. Only a v2 analysis gives the brief root-cause findings;
   the observations of Oracle Database, telemetry, protocols and devices are
-  `environment` findings, and the others have kinds of their own.
+  `environment` findings, and the others have kinds of their own. Against a
+  baseline run, one of them is new or resolved only when the other run would have
+  listed it: its list was not cut, and a run summary looks for no devices.
 - **Decision needed.** `decision` on the view says what the run leaves to be
   decided, from its validity, its acceptance and a hypothesis's impact and
   confidence: repeat an invalid run, accept a breach or hold the release (hold

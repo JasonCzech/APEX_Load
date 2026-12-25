@@ -686,10 +686,23 @@ func agentRCAFindingID(causeKey, title string) string {
 	return agentFindingID(agentKindRCAHypothesis, firstNonEmpty(causeKey, title))
 }
 
-// agentUncomparedCauses are the IDs of the hypotheses only one of two runs has,
-// where the other could not have found them: they are neither new nor resolved.
+// agentUncomparedCauses are the IDs of the hypotheses and observations only one of
+// two runs has, where the other could not have found or did not list them: they are
+// neither new nor resolved.
 func agentUncomparedCauses(current, baseline *ReportRootCause) map[string]bool {
 	out := map[string]bool{}
+	observed := func(of, in *ReportRootCause) {
+		if of == nil {
+			return
+		}
+		for _, o := range of.Observations {
+			if !in.hasEvery(o.Category) {
+				out[agentObservationID(o)] = true
+			}
+		}
+	}
+	observed(current, baseline)
+	observed(baseline, current)
 	if current == nil || baseline == nil || current.Source != reportRootCauseV2 && baseline.Source != reportRootCauseV2 {
 		return out
 	}

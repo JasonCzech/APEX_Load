@@ -229,10 +229,17 @@ func (view *ReportRootCause) observe(report *RunArchiveReport, findings []RootCa
 			view.Observations = append(view.Observations, observation)
 		}
 	}
-	if omitted := len(view.Observations) - reportObservationRows; omitted > 0 {
+	omitted := len(view.Observations) - reportObservationRows
+	if view.observedAll = omitted <= 0; !view.observedAll {
 		view.Observations = view.Observations[:reportObservationRows]
 		view.Notes = append(view.Notes, fmt.Sprintf("%d%s", omitted, observationsLeftOut))
 	}
+}
+
+// hasEvery reports whether an observation of a category that a view lacks was not
+// there: its list was not cut, and it is of a source that looks for them.
+func (view *ReportRootCause) hasEvery(category string) bool {
+	return view != nil && view.observedAll && (category != observationDevices || view.Source == reportRootCauseV2)
 }
 
 // observationErrorRunes bounds an error quoted in an observation.

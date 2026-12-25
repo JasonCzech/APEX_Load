@@ -37,6 +37,8 @@ const (
 type ReportRootCause struct {
 	// facts are what its causes are compared with another run's by.
 	facts rcaCauseFacts
+	// observedAll says that nothing was left out of Observations for their number.
+	observedAll bool
 	// detected says that detection judged the run's series.
 	detected      bool
 	Source        string     `json:"source"`
@@ -1180,6 +1182,8 @@ func reportRootCauseFromV1(summary RunRootCauseSummary) ReportRootCause {
 		observation, _ := reportObservationOf(finding)
 		view.Observations = append(view.Observations, observation)
 	}
+	// One that is full may have been cut.
+	view.observedAll = len(summary.TopFindings) < rootCauseMaxTopFindings
 	return view
 }
 
