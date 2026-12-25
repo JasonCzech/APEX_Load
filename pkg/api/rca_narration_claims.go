@@ -10,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
@@ -100,6 +102,8 @@ type narrationFacts struct {
 	phrases map[byte][]string
 	units   []string
 	quotes  []narrationQuote
+	// underscored are the names with an underscore at the edge of a word.
+	underscored []string
 	// numbers are all of the bundle's, to tell a number bound to the wrong thing
 	// from one that is nowhere.
 	numbers []float64
@@ -241,6 +245,9 @@ func (f *narrationFacts) name(phrase, owner, signature string, whole bool) {
 	if owner != "" {
 		n.owners[owner] = true
 	}
+	if narrationUnderscoreEdge.MatchString(phrase) && !slices.Contains(f.underscored, phrase) {
+		f.underscored = append(f.underscored, phrase)
+	}
 	if signature != "" && !slices.Contains(n.signatures, signature) {
 		n.signatures = append(n.signatures, signature)
 	}
@@ -262,6 +269,37 @@ func narrationLower(text string) string {
 // they have bytes, so that offsets stay the narrative's.
 func narrationSpaces(text string) string {
 	return strings.NewReplacer("\u00a0", "  ", "\u202f", "   ", "\u2007", "   ", "\u2009", "   ").Replace(text)
+}
+
+var (
+	narrationUnderscores    = regexp.MustCompile(`_+`)
+	narrationUnderscoreEdge = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_])_|_(?:[^\p{L}\p{N}_]|$)`)
+)
+
+// emphasis writes the underscores at the edge of a word as asterisks, which the reader
+// takes for emphasis, so that offsets stay the narrative's. Those within a word, or in
+// a name of the bundle's, are part of it.
+func (f *narrationFacts) emphasis(text string) string {
+	if !strings.Contains(text, "_") {
+		return text
+	}
+	lower, out := narrationLower(text), []byte(text)
+	for _, m := range narrationUnderscores.FindAllStringIndex(text, -1) {
+		before, _ := utf8.DecodeLastRuneInString(text[:m[0]])
+		after, _ := utf8.DecodeRuneInString(text[m[1]:])
+		inside := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+		if inside(before) == inside(after) || slices.ContainsFunc(f.underscored, func(name string) bool {
+			from := max(0, m[0]-len(name))
+			at := strings.Index(lower[from:min(len(lower), m[1]+len(name))], name)
+			return at >= 0 && from+at < m[1] && from+at+len(name) > m[0]
+		}) {
+			continue
+		}
+		for i := m[0]; i < m[1]; i++ {
+			out[i] = '*'
+		}
+	}
+	return string(out)
 }
 
 var (
@@ -322,7 +360,7 @@ var narrationUnitNames = map[string]string{
 }
 
 func (f *narrationFacts) claims(narrative string) []narrationClaim {
-	narrative = narrationSpaces(narrative)
+	narrative = f.emphasis(narrationSpaces(narrative))
 	r := &narrationReader{f: f, text: narrative, lower: narrationLower(narrative), line: true, closed: -1}
 	for r.pos < len(r.text) {
 		r.next()
@@ -431,6 +469,9 @@ func (r *narrationReader) next() {
 		if narrationMixedScript(word) {
 			t.bad, t.badKind = "the word mixes letters of several alphabets", narrationUncheckedWording
 		}
+		if norm.NFKC.String(word) != norm.NFC.String(word) {
+			t.bad, t.badKind = "the word is written in letters that look like others", narrationUncheckedWording
+		}
 		// "May" is a month only before a day, which moment reads.
 		if narrationMonthNames[t.text] && word[0] < 'a' && t.text != "may" && t.text != "march" {
 			t.bad, t.badKind = "a date is written as 2006-01-02 or Jan 2, 2006", narrationUnsupportedTime
@@ -522,7 +563,7 @@ func (r *narrationReader) quoted() bool {
 		quote := &r.f.quotes[i]
 		// Under another title it would say something else.
 		rest := strings.TrimPrefix(r.text[r.pos:], quote.title+": ")
-		body := strings.TrimSuffix(narrationSpaces(quote.text), ".")
+		body := strings.TrimSuffix(r.f.emphasis(narrationSpaces(quote.text)), ".")
 		if body == "" || !strings.HasPrefix(rest, body) {
 			continue
 		}
@@ -592,7 +633,8 @@ func (r *narrationReader) cited() bool {
 	group := narrationCiteGroup.FindString(rest)
 	ids := r.f.citesIn(group)
 	if ids == nil {
-		at := narrationReferencePattern.FindStringIndex(rest)
+		// It begins here or not at all, so no more is read than one holds.
+		at := narrationReferencePattern.FindStringIndex(rest[:min(len(rest), 64)])
 		if at == nil || at[0] != 0 || isNarrationWordByte(r.before()) {
 			return false
 		}

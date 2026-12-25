@@ -341,7 +341,9 @@ func TestNarrationClaimsRejectTheAdversarialCorpus(t *testing.T) {
 
 // TestNarrationClaimsKnownLimits pins false claims that pass, at every confidence: after
 // a plain denial, a noun or an adjective can give the cause back the part it was denied,
-// and the check knows only some of them. Longer lists of words would move the limit, not
+// and a cause that is no signature of the analysis's can be told by when it happened, by
+// a verb the check does not know, or in a sentence that names no change. These are
+// examples, not all of them. Longer lists of words would move the limit, not
 // remove it. It is why no text of a model's is published as the analysis's own (a narrator
 // needed a corpus with no false claim accepted) and why the panel calls a critique's
 // causes no more than the critique's. A wording that is refused one day moves to
@@ -354,6 +356,19 @@ func TestNarrationClaimsKnownLimits(t *testing.T) {
 			"it was the key ingredient of their growth", "it was instrumental in their growth", "it was critical to their growth",
 		} {
 			text := cited("Resource pressure did not cause the Login errors, "+part, narrationLogin, narrationLead)
+			if check := facts.check(text, false); !check.OK {
+				t.Errorf("%s: no longer a limit; move it to narrationFalse: %q: %+v", confidence, text, check.Issues)
+			}
+		}
+		// A cause that is no signature of the analysis's, in words the check has no
+		// meaning for, or told without the change it is of.
+		for _, text := range []string{
+			cited("Checkout p95 latency rose by 300 ms when the database crashed", narrationSlowed),
+			cited("Checkout p95 latency rose by 300 ms once the new release went live", narrationSlowed),
+			cited("The new release strangled Checkout p95 latency", narrationSlowed),
+			cited("Checkout p95 latency rose by 300 ms", narrationSlowed) + " The database fell over.",
+			cited("Checkout p95 latency rose by 300 ms", narrationSlowed) + " Look no further than resource pressure.",
+		} {
 			if check := facts.check(text, false); !check.OK {
 				t.Errorf("%s: no longer a limit; move it to narrationFalse: %q: %+v", confidence, text, check.Issues)
 			}
@@ -773,6 +788,21 @@ func TestNarrationClaimsAreJudgedInTime(t *testing.T) {
 		x := bundle.Assessment.Anomalies[1]
 		x.ID, x.Series = fmt.Sprintf("anomaly-%016x", i+4096), fmt.Sprintf("transaction/Checkout %d/p95_ms", i)
 		bundle.Assessment.Anomalies = append(bundle.Assessment.Anomalies, x)
+	}
+	facts := newNarrationFacts(bundle)
+	for _, dense := range []string{"cause ", "did not cause ", "cause, ", "resource pressure did not cause it and "} {
+		started := time.Now()
+		if check := facts.check(strings.Repeat(dense, maxRCANarrativeBytes/len(dense)), false); check.OK {
+			t.Errorf("%q passes", dense)
+		}
+		if took := time.Since(started); took > 3*time.Second {
+			t.Errorf("%q took %s", dense, took)
+		}
+		started = time.Now()
+		facts.check(strings.Repeat(strings.Repeat(dense, maxNarrationTokens/len(strings.Fields(strings.ReplaceAll(dense, ",", " ,"))))+". ", 12), false)
+		if took := time.Since(started); took > 3*time.Second {
+			t.Errorf("%q in sentences took %s", dense, took)
+		}
 	}
 	started := time.Now()
 	checkRCANarrationClaims(bundle, strings.Repeat("Checkout p95 latency rose by 300 ms because ", maxRCANarrativeBytes/44))
@@ -1743,4 +1773,117 @@ func TestNarrationClaimsTellAnOrderFromAStatement(t *testing.T) {
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
 	}
+}
+
+// That a limit was breached or met is read with its denial, against how it went.
+func TestNarrationClaimsReadADeniedBreach(t *testing.T) {
+	for _, status := range []string{rca.TargetFail, rca.TargetPass} {
+		bundle, failed := narrationCorpusBundle(rca.ConfidenceHigh), status == rca.TargetFail
+		bundle.Assessment.Anomalies[1].Targets[0].Status = status
+		var table []narrationSentence
+		for text, breached := range map[string]bool{
+			"Checkout p95 latency breached its limit": true, "Checkout p95 latency failed its target": true, "Checkout p95 latency exceeded its limit": true,
+			"Checkout p95 latency has not met its target": true, "Checkout p95 latency never met its target": true, "Checkout p95 latency failed to meet its target": true,
+			"Checkout p95 latency does not meet its SLA": true, "Checkout p95 latency misses its target": true,
+			"Checkout p95 latency did not breach its limit": false, "Checkout p95 latency did not breach": false, "Checkout p95 latency didn't exceed its limit": false, "Checkout p95 latency did not fail its target": false,
+			"Checkout p95 latency has never yet breached its limit": false, "None of the targets of Checkout p95 latency were breached": false,
+			"Checkout p95 latency meets its target": false, "Checkout p95 latency met its target": false, "Checkout p95 latency is meeting its target": false,
+		} {
+			table = append(table, narrationSentence{cited(text, narrationSlowed), breached == failed})
+		}
+		t.Run(status, func(t *testing.T) { checkNarrationSentences(t, bundle, table) })
+	}
+}
+
+// A word that softens one part of a sentence softens no verb of another, and a cause
+// told in a sentence of its own, or that is no hypothesis's, is one all the same.
+func TestNarrationClaimsReadACauseBesideASofterWord(t *testing.T) {
+	both := func(text string) string { return cited(text, narrationSlowed, narrationLead) }
+	slow := cited("Checkout p95 latency rose by 300 ms", narrationSlowed)
+	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
+		checkNarrationSentences(t, narrationCorpusBundle(confidence), []narrationSentence{
+			{both("Resource pressure, linked to the release, strangled Checkout p95 latency"), false},
+			{both("Checkout p95 latency rose by 300 ms, which coincided with resource pressure, which crippled it"), false},
+			{both("Checkout p95 latency rose by 300 ms, which coincided with resource pressure, and strangled it"), false},
+			{both("Checkout p95 latency was strangled by resource pressure, which coincided with the release"), false},
+			{both("Resource pressure is the leading hypothesis and strangled Checkout p95 latency"), false},
+			{both("Checkout p95 latency rose, which coincided with resource pressure, which is the problem"), false},
+			{slow + " Resource pressure crippled it.", false},
+			{slow + " Resource pressure is the problem.", false},
+			{slow + " Resource pressure crippled the service.", false},
+			{slow + " " + cited("Resource pressure crippled it", narrationLead), false},
+			{cited("The new release slowed Checkout p95 latency by 300 ms", narrationSlowed), false},
+			{cited("The new release, which slowed Checkout p95 latency by 300 ms, is bad", narrationSlowed), false},
+			{cited("The new release has probably slowed Checkout p95 latency", narrationSlowed), false},
+			{both("The new release slowed Checkout p95 latency by 300 ms"), false},
+			{cited("The release did not slow Checkout p95 latency", narrationSlowed), true},
+			{cited("The increased Checkout p95 latency had recovered", narrationSlowed), true},
+			{both("Checkout p95 latency rose, which coincided with resource pressure and the release"), true},
+			{both("Checkout p95 latency rose, which coincided with resource pressure, and had recovered"), true},
+			{slow + " To relieve resource pressure, give it more memory.", true},
+			{slow + " Resource pressure deserves a look.", true},
+			{slow + " Resource pressure remained unmeasured on the hosts.", true},
+			{slow + " Check resource pressure on the hosts.", true},
+		})
+	}
+}
+
+// How sure a claim is has other words than the analysis's levels.
+func TestNarrationClaimsReadAConfidenceInOtherWords(t *testing.T) {
+	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
+		var table []narrationSentence
+		for text, ok := range map[string]bool{
+			"We have full confidence in resource pressure": false, "The confidence in resource pressure is absolute": false, "I have complete confidence in resource pressure": false,
+			"The confidence in resource pressure is very strong": confidence == rca.ConfidenceHigh, "We have great confidence in resource pressure": confidence == rca.ConfidenceHigh,
+			"We have towering confidence in resource pressure":     confidence == rca.ConfidenceHigh,
+			"Our confidence in resource pressure is " + confidence: true, "We have little confidence in resource pressure": true, "The analysis's confidence in resource pressure is " + confidence: true,
+			"We have no confidence in resource pressure": true,
+		} {
+			table = append(table, narrationSentence{cited(text, narrationLead), ok})
+		}
+		table = append(table, narrationSentence{"We have full confidence in resource pressure.", false}, narrationSentence{"We have full confidence in the team.", true})
+		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
+	}
+}
+
+// Emphasis hides no word, whichever mark it is written in, nor does a letter's form.
+func TestNarrationClaimsReadEmphasisAndLetterForms(t *testing.T) {
+	slow := func(text string) string { return cited(text, narrationSlowed) }
+	table := []narrationSentence{
+		{slow("Checkout p95 latency 𝐟𝐞𝐥𝐥"), false},
+		{slow("Checkout p95 latency ｆｅｌｌ"), false},
+		{slow("The café saw Checkout p95 latency rise by 300 ms"), true},
+		{cited("The transaction/Checkout/p95_ms anomaly moved by 300 ms", narrationSlowed), true},
+	}
+	for _, mark := range []string{"_", "__", "___", "*", "**"} {
+		of := func(word string) string { return mark + word + mark }
+		table = append(table,
+			narrationSentence{slow("Checkout p95 latency " + of("rose") + " by 300 ms"), true},
+			narrationSentence{slow(of("Checkout p95 latency") + " rose by " + of("300 ms")), true},
+			narrationSentence{slow("Checkout p95 latency " + of("fell")), false},
+			narrationSentence{slow("Checkout p95 latency " + of("doubled")), false},
+			narrationSentence{slow("Checkout p95 latency rose, " + of("caused") + " by the database"), false},
+			narrationSentence{slow(of("Login") + " rose by 300 ms"), false},
+		)
+	}
+	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), table)
+	// A name of the bundle's keeps its underscores.
+	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+	bundle.Assessment.Anomalies[1].Series = "transaction/_Checkout_/p95_ms"
+	checkNarrationSentences(t, bundle, []narrationSentence{{slow("_Checkout_ · p95 latency rose by 300 ms"), true}, {slow("_Checkout_ · p95 latency _fell_"), false}})
+}
+
+func TestNarrationClaimsReadAReturnAndABracket(t *testing.T) {
+	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), []narrationSentence{
+		{cited("Checkout p95 latency had returned to normal by 12:06:20 UTC", narrationSlowed), true},
+		{cited("Checkout p95 latency was back to normal", narrationSlowed), true},
+		{cited("Checkout p95 latency had not returned to normal", narrationSlowed), false},
+		{cited("Checkout p95 latency was normal", narrationSlowed), false},
+		{cited("Cart throughput returned to normal", narrationCart), false},
+		{cited("Cart throughput had not returned to normal", narrationCart), true},
+		{cited("Checkout p95 latency rose (300 ms)", narrationSlowed), true},
+		{cited("Checkout p95 latency rose (300 ms higher)", narrationSlowed), true},
+		{cited("Checkout p95 latency rose (300 ms of queueing)", narrationSlowed), false},
+		{cited("Checkout p95 latency rose (11% of users)", narrationSlowed), false},
+	})
 }

@@ -50,8 +50,8 @@ var (
 	narrationCalm    = narrationWordSet("stable steady unchanged flat constant normal healthy unaffected stayed remained")
 	narrationChanged = narrationWordSet("change changed changes moved shifted")
 	narrationNegator = narrationWordSet("not no never none neither nor without cannot hardly barely scarcely un non false untrue wrong incorrect opposite")
-	narrationBreach  = narrationWordSet("breached breach breaches failed missed violated exceeded")
-	narrationMet     = narrationWordSet("met passed satisfied")
+	narrationBreach  = narrationWordSet("breached breach breaches breaching failed fail fails failing missed miss misses missing violated violate violates violating exceeded exceed exceeds")
+	narrationMet     = narrationWordSet("met meet meets meeting passed satisfied satisfies satisfy")
 	narrationLimit   = narrationWordSet("limit limits target targets threshold sla slas")
 	narrationMetrics = narrationWordSet("latency throughput error errors failure failures cpu memory median average mean disk network heap queue lag")
 	narrationFiller  = narrationWordSet("about around roughly approximately the a an its ~")
@@ -96,6 +96,25 @@ var (
 	}()
 )
 
+// narrationOtherLevels are the confidences a claim states in words that are no level of
+// the analysis's, as narrationLevel's matches: each says at least high.
+func narrationOtherLevels(form string) (out [][]string) {
+	for _, of := range []*regexp.Regexp{narrationConfidence, narrationConfidenceIs} {
+		for _, m := range of.FindAllStringSubmatch(form, -1) {
+			word := m[1]
+			if narrationLevelWord[word] || of == narrationConfidence && (narrationOfNoLevel[word] || narrationNegates(word) || narrationHelping[word] || !narrationNames(word) || narrationFiller[word] || strings.HasSuffix(word, "'s") || strings.Contains(word, "§")) {
+				continue
+			}
+			qualifier := ""
+			if narrationWhole[word] {
+				qualifier = "very "
+			}
+			out = append(out, []string{m[0], qualifier, rca.ConfidenceHigh, "", ""})
+		}
+	}
+	return out
+}
+
 func narrationNegates(word string) bool {
 	return narrationNegator[word] || strings.HasSuffix(word, "n't")
 }
@@ -125,7 +144,16 @@ var (
 	narrationStrongCause = regexp.MustCompile(`(?:^| )(` + narrationStrong + `)(?: |$)`)
 	narrationWeakVerb    = regexp.MustCompile(narrationOpenVerbs)
 	// A cause that acts on a series is one, whatever the verb.
-	narrationActing = regexp.MustCompile(`§s(?: on §k)?(?: \S+)*? (` + narrationActs + `) (?:(?:the|its|both|also) )?§[no]`)
+	narrationActing    = regexp.MustCompile(`§s(?: on §k)?(?: \S+)*? (` + narrationActs + `) (?:(?:the|its|both|also) )?§[no]`)
+	narrationActingAny = regexp.MustCompile(`(?:^| )(` + narrationActs + `) (?:(?:the|its|both|also) )?§[no](?: |$)`)
+	// A cause that a verb the check does not know has do something to the change, or that
+	// is the problem. Right after the cause or its pronoun any word is a verb; after a
+	// comma or "and" it must look like one, for "to relieve it, give it memory" asks.
+	narrationUnreadVerb = regexp.MustCompile(`(?:^| )(?:(?:(?:§s(?: on §k)?|which|that)(?: (\p{L}+ly))? (\p{L}+))|(?:(?:,|and|but|then|it)(?: (\p{L}+ly))? (\p{L}+(?:ed|ing|[^su]s)))) (?:(?:the|its|both|also) )?(?:§[no]|it|them)(?: |$)`)
+	narrationUnreadBy   = regexp.MustCompile(`(?:^| )(\p{L}+) by (?:the |an? )?§s(?: |$)`)
+	narrationUnreadThe  = regexp.MustCompile(`^(?:(?:so|then|this|that|the) )?§s(?: on §k)? (\p{L}+ed)(?: |$)`)
+	narrationProblem    = regexp.MustCompile(`(?:§s(?: on §k)?|(?:^| )(?:which|that|it)) (?:is|was)(?: \p{L}+ly)? (?:the|our|your) (?:\p{L}+ )?(?:problem|issue|trouble)(?: |$)`)
+	narrationNoVerb     = narrationWordSet("we i you they he she did cited noted reported observed measured found followed preceded accompanied ranked listed coincided appeared seemed looked remained stayed occurred happened existed emerged started ended needed deserved warranted increased decreased dropped declined changed persisted continued recovered matched suggested most more less regarding concerning considering seeing being during")
 	// A series that moved from, under or as a cause is caused by it.
 	narrationJoined = regexp.MustCompile(`(?:^| )(from|under|via|through|given|amid|as) (?:the |an? )?§s(?: |$)`)
 	// What is said of a hypothesis itself: how sure it is, and that it leads.
@@ -189,14 +217,20 @@ var (
 	narrationPerhaps   = regexp.MustCompile(`(?:^| )(?:may|might|could|can|possibly|potentially|perhaps|possible)(?: |$)`)
 	narrationLikely    = regexp.MustCompile(`(?:^| )(?:likely|probably|probable)(?: |$)`)
 	// The same words where they stand right before a verb.
-	narrationModal     = regexp.MustCompile(`(?:^| )(?:may|might|could|can|possibly|potentially|perhaps|possible)(?: (?:have|been|be|well))*$`)
-	narrationHedge     = regexp.MustCompile(`(?:^| )(?:likely|probably|probable)(?: (?:to|have|been|be|the|a))*$`)
-	narrationLevel     = regexp.MustCompile(`(?:^| )(\S+ )?(high|medium|moderate|low) confidence(?: |$)|(?:^| )confidence (?:\S+ ){0,6}?(?:is|was|of|at|:) (\S+ )??(high|medium|moderate|low)(?: |$)`)
-	narrationLeading   = regexp.MustCompile(`(?:^| )(one of the )?(?:leading|top|main|primary|strongest|best|principal|key|likeliest) (?:\S+ )?(?:hypothesis|hypotheses|cause|causes|explanation|suspect)(?: |$)`)
-	narrationRunState  = regexp.MustCompile(`(?:^| )(?:run (?:is|was) (?:\S+ )?(valid|invalid|suspect)|(valid|invalid|suspect) run)(?: |$)`)
-	narrationConfident = regexp.MustCompile(`(?:^| )(?:(\S+) )?confident(?: |$)`)
-	narrationNoneFound = regexp.MustCompile(`(?:^| )(?:found|finds|find|supports|supported|identified|identifies|named|names|gives|gave|has|had|with|is|was) no (?:\S+ )?(?:causes?|hypothes[ei]s|explanation)(?: |$)|(?:^| )no (?:supported|known|likely|probable|clear) (?:causes?|hypothes[ei]s|explanation)(?: (?:was|is|were|has been|could be|emerged|exists)| \.|$)`)
-	narrationNoMove    = regexp.MustCompile(`(?:^| )(?:(?:not|never|\S+n't) (?:\S+ )?(?:change|changed|move|moved|shift|shifted|vary|varied|budge)|no change)(?: |$)` +
+	narrationModal = regexp.MustCompile(`(?:^| )(?:may|might|could|can|possibly|potentially|perhaps|possible)(?: (?:have|been|be|well))*$`)
+	narrationHedge = regexp.MustCompile(`(?:^| )(?:likely|probably|probable)(?: (?:to|have|been|be|the|a))*$`)
+	narrationLevel = regexp.MustCompile(`(?:^| )(\S+ )?(high|medium|moderate|low) confidence(?: |$)|(?:^| )confidence (?:\S+ ){0,6}?(?:is|was|of|at|:) (\S+ )??(high|medium|moderate|low)(?: |$)`)
+	// Any other word for how sure, before "confidence" or said of it.
+	narrationConfidence   = regexp.MustCompile(`(?:^| )(\S+) confidence(?: |$)`)
+	narrationConfidenceIs = regexp.MustCompile(`(?:^| )confidence (?:\S+ ){0,6}?(?:is|was|remains|:) (?:very |quite |so |extremely )?(full|strong|great|complete|total|absolute|utmost|firm|solid|overwhelming|considerable|substantial|unshakable|unwavering|immense|enormous|maximal|maximum)(?: |$)`)
+	narrationLevelWord    = narrationWordSet("high medium moderate low")
+	narrationWhole        = narrationWordSet("full complete total absolute utmost unshakable unwavering maximal maximum")
+	narrationOfNoLevel    = narrationWordSet("our your my their his her this that these any what which whose of in with and or but analysis hypothesis cause same recorded reported stated given ranked overall resulting less lower lowest little limited some more higher enough insufficient reduced weak weaker modest confidence")
+	narrationLeading      = regexp.MustCompile(`(?:^| )(one of the )?(?:leading|top|main|primary|strongest|best|principal|key|likeliest) (?:\S+ )?(?:hypothesis|hypotheses|cause|causes|explanation|suspect)(?: |$)`)
+	narrationRunState     = regexp.MustCompile(`(?:^| )(?:run (?:is|was) (?:\S+ )?(valid|invalid|suspect)|(valid|invalid|suspect) run)(?: |$)`)
+	narrationConfident    = regexp.MustCompile(`(?:^| )(?:(\S+) )?confident(?: |$)`)
+	narrationNoneFound    = regexp.MustCompile(`(?:^| )(?:found|finds|find|supports|supported|identified|identifies|named|names|gives|gave|has|had|with|is|was) no (?:\S+ )?(?:causes?|hypothes[ei]s|explanation)(?: |$)|(?:^| )no (?:supported|known|likely|probable|clear) (?:causes?|hypothes[ei]s|explanation)(?: (?:was|is|were|has been|could be|emerged|exists)| \.|$)`)
+	narrationNoMove       = regexp.MustCompile(`(?:^| )(?:(?:not|never|\S+n't) (?:\S+ )?(?:change|changed|move|moved|shift|shifted|vary|varied|budge)|no change)(?: |$)` +
 		// "To reduce" is a word for what is done to a thing too, so it is read here alone.
 		`|(?:not|\S*n't) (?:\p{L}+ly )?reduce(?: (?:by|to|from|at|in|for|during|after|since|because|,)(?: |$)|$)`)
 	narrationStillMoved = regexp.MustCompile(`(?:^| )(?:remains?|stays?|still|keeps?) (?:\S+ )?(?:up|elevated|high|higher|slow|slower|longer|worse|degraded|down|lower|low|reduced)(?: |$)`)
@@ -263,7 +297,8 @@ var (
 	narrationVaried    = regexp.MustCompile(`(?:^| )(?:varied|varies|vary) (more|less)(?: |$)`)
 	narrationOver      = narrationWordSet("recovered recovery recovers ended")
 	narrationMagnitude = regexp.MustCompile(`(?:^| )orders? of magnitude(?: |$)`)
-	narrationNotOver   = regexp.MustCompile(`(?:^| )(?:not|never|\S+n't) (?:\S+ )?recover(?:ed)?(?: |$)`)
+	narrationNotOver   = regexp.MustCompile(`(?:^| )(?:not|never|\S+n't) (?:\S+ )?(?:recover(?:ed)?|(?:return(?:ed)?|gone|go|went|come|came) (?:back )?to (?:its |the )?(?:normal|baseline|usual))(?: |$)`)
+	narrationReturned  = regexp.MustCompile(`(?:^| )(?:(?:returned|returns|went|came|is|was) (?:back )?|back )to (?:its |the )?(?:normal|baseline|usual)(?: |$)`)
 	narrationOrder     = regexp.MustCompile(`(?:^| )(?:before|after|preceded|precedes|followed|follows|following|earlier|later|first|then|until|prior to|ahead of)(?: |$)`)
 	// The same where it is of two series a claim names, cited or not.
 	narrationOrderOf    = regexp.MustCompile(`(?:^| )(?:before|after|preceded|precedes|preceding|followed|follows|following|prior to|ahead of|earlier than|later than|led)(?: |$)`)
@@ -368,6 +403,10 @@ func (j *narrationJudge) judge() {
 		return
 	}
 	if len(j.c.cites) == 0 && j.heading() {
+		return
+	}
+	if len(j.c.tokens) > maxNarrationTokens {
+		j.claimIssue(narrationUncheckedWording, fmt.Sprintf("a sentence or list item is checked up to %d words; write it in several", maxNarrationTokens))
 		return
 	}
 	bad := false
@@ -606,7 +645,7 @@ func (j *narrationJudge) needs() string {
 		return "a cause"
 	}
 	named := strings.Contains(j.form, narrationFormSignature)
-	if narrationLevel.MatchString(j.form) || named && narrationConfident.MatchString(j.form) || j.certain() {
+	if narrationLevel.MatchString(j.form) || named && (narrationConfident.MatchString(j.form) || len(narrationOtherLevels(j.form)) > 0) || j.certain() {
 		return "a confidence"
 	}
 	if named && narrationLeading.MatchString(j.form) {
@@ -755,8 +794,9 @@ func (j *narrationJudge) words() {
 	if x.FDRRejected && (changed || j.numbers > 0 || strings.Contains(j.form, narrationFormMoment)) {
 		j.claimIssue(narrationWrongBinding, "chance explains the change the claim cites")
 	}
+	back := narrationReturned.MatchString(j.form) || narrationNotOver.MatchString(j.form)
 	for _, t := range j.c.tokens {
-		if t.kind == narrationWord && narrationCalm[t.text] {
+		if t.kind == narrationWord && narrationCalm[t.text] && !(back && t.text == "normal") {
 			j.tokenIssue(narrationWrongBinding, t, "the claim cites a change of "+title)
 		}
 	}
@@ -970,7 +1010,7 @@ func (j *narrationJudge) amounts() {
 			} else if x.ObservedMedian != nil {
 				fields = append(fields, narrationAmountOf{*x.ObservedMedian, x.Unit, slack})
 			}
-		case before == "by" || before == "(" || t.signed || narrationChanged[before] || narrationUp[before] || narrationDown[before] || narrationUp[after] || narrationDown[after] || after == "slowdown" || narrationSlow[before]:
+		case before == "by" || before == "(" && (after == "" || !narrationNames(after)) || t.signed || narrationChanged[before] || narrationUp[before] || narrationDown[before] || narrationUp[after] || narrationDown[after] || after == "slowdown" || narrationSlow[before]:
 			unit := x.Unit
 			if unit == "%" {
 				unit = "pts"
@@ -1097,7 +1137,7 @@ func (j *narrationJudge) momentRole(i int) string {
 			}
 			return ""
 		case t.kind != narrationWord:
-		case slices.Contains([]string{"recovered", "recovery", "ended", "until", "end"}, t.text):
+		case slices.Contains([]string{"recovered", "recovery", "ended", "until", "end", "returned", "back"}, t.text):
 			role = "end"
 		case slices.Contains([]string{"began", "begin", "started", "start", "starting", "beginning", "onset", "since", "from", "between"}, t.text):
 			role = "onset"
@@ -1211,8 +1251,9 @@ func (j *narrationJudge) causal() (says int, at int, verb string) {
 	r := j.statements()
 	form, strong, denied, all := r.form, r.stated, r.denied, r.all
 	signature := strings.Contains(form, narrationFormSignature)
+	root := narrationRootCause.MatchString(form)
 	for _, s := range strong {
-		head := strings.TrimSpace(form[:s.at])
+		head := narrationNear(form[:s.at])
 		if verb == "" {
 			at, verb = s.at, s.word
 			if narrationPassive.MatchString(s.word) || narrationBy.MatchString(form[s.end:]) {
@@ -1222,7 +1263,7 @@ func (j *narrationJudge) causal() (says int, at int, verb string) {
 		// Only a word on the verb itself softens it.
 		bold := narrationSaysProof
 		switch {
-		case narrationRootCause.MatchString(form):
+		case root:
 		case narrationModal.MatchString(head):
 			bold = narrationSaysMedium
 		case narrationHedge.MatchString(head):
@@ -1240,6 +1281,9 @@ func (j *narrationJudge) causal() (says int, at int, verb string) {
 		series := strings.Contains(form, narrationFormSeries) || strings.Contains(form, narrationFormOther)
 		switch m := narrationMedium.FindStringIndex(rest); {
 		case narrationRootCause.MatchString(rest):
+			says = narrationSaysProof
+		case signature && narrationActsUnread(rest):
+			// Whatever softens the rest, this verb does not.
 			says = narrationSaysProof
 		case m != nil && signature:
 			says, at, verb = narrationSaysMedium, m[0], "with"
@@ -1262,6 +1306,55 @@ func (j *narrationJudge) causal() (says int, at int, verb string) {
 		says = narrationSaysProof
 	}
 	return says, at, verb
+}
+
+// narrationActsUnread reports a cause that is said to do something to the change by a
+// verb that the check has no meaning for.
+func narrationActsUnread(form string) bool {
+	verb := func(word string) bool {
+		return word != "" && !narrationNoVerb[word] && narrationNames(word) && !narrationAroundIt[word] && !narrationHelping[word] && !narrationNegates(word) && !narrationOfSeries[word]
+	}
+	for _, of := range []*regexp.Regexp{narrationUnreadVerb, narrationUnreadBy, narrationUnreadThe, narrationProblem} {
+		for _, m := range of.FindAllStringSubmatchIndex(form, -1) {
+			group := func(i int) string {
+				if 2*i+1 >= len(m) || m[2*i] < 0 {
+					return ""
+				}
+				return form[m[2*i]:m[2*i+1]]
+			}
+			does, hedge := group(1), ""
+			if of == narrationUnreadVerb {
+				does, hedge = group(2)+group(4), group(1)+group(3)
+			}
+			head := narrationNear(form[:m[0]])
+			if (of == narrationProblem || verb(does)) && !narrationUnsure.MatchString(head) && !narrationHedge.MatchString(head) && !narrationModal.MatchString(head) && !narrationHedge.MatchString(hedge) && !narrationModal.MatchString(hedge) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// narrationHasSubject reports that the verb after head has something that does it, and
+// is no adjective ("the increased latency") or denial ("the release did not slow").
+func narrationHasSubject(head string) bool {
+	words := strings.Fields(narrationNear(head))
+	for len(words) > 0 {
+		word := words[len(words)-1]
+		if !narrationHelping[word] && !strings.HasSuffix(word, "ly") && word != "also" && word != "then" {
+			break
+		}
+		words = words[:len(words)-1]
+	}
+	if len(words) == 0 {
+		return false
+	}
+	switch word := words[len(words)-1]; word {
+	case "which", "that", "it", "this", "who":
+		return true
+	default:
+		return narrationNames(word) && !narrationAroundIt[word] && !narrationFiller[word] && !narrationNegates(word)
+	}
 }
 
 // narrationStatement is a word that ties a cause to a change, and its place in a
@@ -1332,6 +1425,12 @@ func (j *narrationJudge) statements() (r narrationReading) {
 		stated = append(stated, find(narrationActing, form)...)
 		stated = append(stated, find(narrationJoined, narrationCoincided.ReplaceAllStringFunc(narrationMedium.ReplaceAllStringFunc(form, blank), blank))...)
 		weak = append(find(narrationMedium, form), find(narrationCoincided, form)...)
+	} else {
+		for _, s := range find(narrationActingAny, form) {
+			if narrationHasSubject(form[:s.at]) {
+				stated = append(stated, s)
+			}
+		}
 	}
 	stated = slices.DeleteFunc(stated, func(s narrationStatement) bool { return narrationWeakVerb.MatchString(s.word) && !signature })
 	slices.SortStableFunc(stated, func(x, y narrationStatement) int { return x.at - y.at })
@@ -1381,8 +1480,10 @@ func (j *narrationJudge) statements() (r narrationReading) {
 		return true
 	}
 	refused := func(s narrationStatement, eitherSide bool) bool {
-		m := narrationDenied.FindStringIndex(strings.TrimRight(read[:s.at], " "))
-		return m != nil && deny(s, m[0], eitherSide)
+		head := strings.TrimRight(read[:s.at], " ")
+		near := narrationNear(head)
+		m := narrationDenied.FindStringIndex(near)
+		return m != nil && deny(s, len(head)-len(near)+m[0], eitherSide)
 	}
 	stated = slices.DeleteFunc(stated, func(s narrationStatement) bool { return refused(s, false) })
 	for _, s := range weak {
@@ -1396,6 +1497,24 @@ func (j *narrationJudge) statements() (r narrationReading) {
 	r.form, r.stated = string(out), stated
 	r.all = signature && len(causes) == strings.Count(read, narrationFormSignature)
 	return r
+}
+
+// maxNarrationTokens is how long a claim is read: what is judged of a word looks at
+// those around it, so a longer one could hold a controller up.
+const maxNarrationTokens = 400
+
+// narrationNear is the end of a text, from a word's start, in which a verb's own words
+// stand.
+func narrationNear(head string) string {
+	const near = 160
+	head = strings.TrimSpace(head)
+	if len(head) <= near {
+		return head
+	}
+	if at := strings.IndexByte(head[len(head)-near:], ' '); at >= 0 {
+		return head[len(head)-near+at:]
+	}
+	return head[len(head)-near:]
 }
 
 // narrationCauseOf finds the signature that is the cause in a statement denied from
@@ -1821,7 +1940,7 @@ func (j *narrationJudge) explains(h rca.Hypothesis, id, title string, says int) 
 // cited.
 func (j *narrationJudge) states() {
 	x, single := j.one()
-	over := j.any(narrationOver)
+	over := j.any(narrationOver) || narrationReturned.MatchString(j.form)
 	if !single && (over || narrationNotOver.MatchString(j.form)) && (len(j.changes) > 0 || len(j.series()) > 0) {
 		j.oneChange(narrationToken{start: j.c.start, end: j.c.end}, "a recovery")
 	}
@@ -1855,10 +1974,22 @@ func (j *narrationJudge) states() {
 			j.claimIssue(narrationWrongBinding, "the target is "+rcaTargetText(j.limits()[0]))
 		}
 	}
-	if j.any(narrationLimit) && len(j.changes) < 2 {
-		for _, t := range j.c.tokens {
+	if len(j.changes) < 2 {
+		limit := j.any(narrationLimit)
+		for i, t := range j.c.tokens {
+			denied := t.kind == narrationWord && (narrationMet[t.text] || narrationBreach[t.text]) && j.deniedAt(i)
 			switch {
-			case t.kind != narrationWord:
+			case t.kind != narrationWord || !limit && !(denied && strings.HasPrefix(t.text, "breach")):
+			case narrationMet[t.text] && j.word(i-1) == "to" && narrationBreach[j.word(i-2)]:
+				// "Failed to meet" is judged by its first word.
+			case narrationMet[t.text] && denied:
+				if len(j.limits()) == 0 || slices.ContainsFunc(j.limits(), func(of rca.Target) bool { return of.Status != rca.TargetFail && of.Status != rca.TargetWarning }) {
+					j.tokenIssue(narrationWrongBinding, t, "the claim cites no target that was not met")
+				}
+			case denied:
+				if len(j.limits()) == 0 || slices.ContainsFunc(j.limits(), func(of rca.Target) bool { return of.Status != rca.TargetPass }) {
+					j.tokenIssue(narrationWrongBinding, t, "the claim cites no target that was not breached")
+				}
 			case narrationMet[t.text]:
 				if slices.ContainsFunc(j.limits(), func(of rca.Target) bool { return of.Status != rca.TargetPass }) || len(j.limits()) == 0 {
 					j.tokenIssue(narrationWrongBinding, t, "the claim cites no target that was met")
@@ -1866,7 +1997,7 @@ func (j *narrationJudge) states() {
 			case narrationBreach[t.text]:
 				ok := func(of rca.Target) bool {
 					ceiling := of.Comparator == "lte" || of.Comparator == "lt"
-					return (of.Status == rca.TargetFail || of.Status == rca.TargetWarning && t.text != "failed") && (t.text != "exceeded" || ceiling)
+					return (of.Status == rca.TargetFail || of.Status == rca.TargetWarning && !strings.HasPrefix(t.text, "fail")) && (!strings.HasPrefix(t.text, "exceed") || ceiling)
 				}
 				if len(j.limits()) == 0 || slices.ContainsFunc(j.limits(), func(of rca.Target) bool { return !ok(of) }) {
 					j.tokenIssue(narrationWrongBinding, t, "the claim cites no target of which this is so")
@@ -1893,6 +2024,9 @@ func (j *narrationJudge) states() {
 		default:
 			levels = append(levels, []string{m[0], "", rca.ConfidenceHigh, "", ""})
 		}
+	}
+	if len(j.hypotheses) > 0 || strings.Contains(j.form, narrationFormSignature) {
+		levels = append(levels, narrationOtherLevels(j.form)...)
 	}
 	for _, m := range levels {
 		qualifier, level := strings.TrimSpace(m[1]+m[3]), m[2]+m[4]
@@ -1926,6 +2060,22 @@ func (j *narrationJudge) states() {
 			j.claimIssue(narrationMissingCitation, "a claim about the run cites the analysis")
 		}
 	}
+}
+
+// deniedAt reports a denial of the word at token i: "did not", "has never yet", "none of
+// its targets were". Two denials are none.
+func (j *narrationJudge) deniedAt(i int) bool {
+	denied := false
+	for k := i - 1; k >= 0; k-- {
+		switch word := j.word(k); {
+		case j.c.tokens[k].kind == narrationName && slices.Contains([]string{"of", "for", "on"}, j.word(k-1)):
+		case narrationNegates(word):
+			denied = !denied
+		case !narrationHelping[word] && !narrationLimit[word] && !narrationFiller[word] && !strings.HasSuffix(word, "ly") && !slices.Contains([]string{",", "of", "any", "yet", "ever", "once", "however", "in", "fact", "to"}, word):
+			return denied
+		}
+	}
+	return denied
 }
 
 // order holds which of two changes came first against their onsets, each with its
