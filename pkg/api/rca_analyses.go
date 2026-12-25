@@ -692,7 +692,7 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	var automatic *rca.RunBaselineSelection
 	named := request.BaselineTestID != ""
 	reselected := false
-	if selection == nil {
+	if selection == nil || selection.SelectedTestID == "" {
 		var tried bool
 		automatic, tried = chosenRCABaseline(store, project, testID, archiveDigest, request.BaselineTestID)
 		if automatic == nil && !named && (tried || origin == storage.RCAOriginAutomatic) {
@@ -733,7 +733,7 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 		if status != 0 {
 			return nil, false, &rcaRequestError{Status: status, Message: message}
 		}
-		if selection != nil && selection.SelectedDigest != baseline.Digest {
+		if selection != nil && selection.SelectedTestID != "" && selection.SelectedDigest != baseline.Digest {
 			return nil, false, errRCAArchiveChanged
 		}
 		inputs.Baseline = baseline.Digest
@@ -1610,6 +1610,9 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	if len(documents) > 0 || input.Detection.DocumentsIncomplete || input.Detection.DocumentsUnreadable {
 		if input.Detection.BrowserPolicy, err = s.rcaBrowserBaselinePolicy(analysis.ProjectID, manifest); err != nil {
 			return nil, err
+		}
+		if policy := input.Detection.BrowserPolicy; policy != nil {
+			policy.NoneSelected = browserPolicySelectedNone(payload)
 		}
 	}
 	if budget.MaxSeries > 0 {

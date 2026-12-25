@@ -133,7 +133,7 @@ func (s *Server) verifyAndPopulateBrowserPanelV2(ctx context.Context, projectID 
 					}
 				}
 				rcaBaselineID := strings.TrimSpace(payload.Request.BaselineTestID)
-				if rcaBaselineID == "" && payload.BrowserSelection != nil {
+				if payload.BrowserSelection != nil {
 					rcaBaselineID = strings.TrimSpace(payload.BrowserSelection.SelectedTestID)
 				}
 				if rcaBaselineID == "" && payload.Assessment.BrowserBaseline != nil {

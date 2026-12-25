@@ -2477,7 +2477,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   level with the baseline's same level.
 - **Automatic baseline.** An automatic analysis chooses its own
   (`pkg/rca/baseline_selection.go`). A baseline named in a request comes first,
-  then the browser policy's (`pinned_run`, `latest_compatible`), then this one.
+  then the browser policy's (`pinned_run`, `latest_compatible`), then this one,
+  also when `latest_compatible` chose no run. Both receipts are kept then, and
+  the run's browser documents are compared with none.
   - It is the newest completed run of the same project, application and
     scenario that ended before the run began, whose validity is `valid`, whose
     workload is `qualified` or `partial` and recorded, and which passed its
@@ -2491,7 +2493,8 @@ summary's view lists its own findings the same way, with no hypothesis.
     chosen, their digests, and why others were refused. It is frozen with the
     analysis. A later request for the same archive that names no baseline, or
     that one, keeps it. A selection that failed is no choice to keep to: the
-    next request goes by the last one that completed, or makes it again.
+    next request goes by the last one that completed, or makes it again. One that
+    chose none while an earlier run could not be read failed too.
   - When the chosen run is gone or its evidence changed, another is selected.
     When it only cannot be read just now, a request fails and can be repeated.
   - A run of the rolling baseline that could not be read whole, or in time, is

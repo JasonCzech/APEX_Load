@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,9 @@ const (
 // limitationRollingBaselineCut: some of the runs of the rolling baseline were
 // not read.
 const limitationRollingBaselineCut = "rolling_baseline_cut"
+
+// errNoRCACandidate means that a run listed as a candidate is none, for good.
+var errNoRCACandidate = errors.New("the run is no longer one of the scenario, or its archive is not of it")
 
 // rcaRunBaselineStore reads the earlier runs of a scenario.
 type rcaRunBaselineStore interface {
@@ -58,8 +62,9 @@ func unavailableRCABaseline(reason string) *rca.RunBaselineSelection {
 }
 
 // selectRCARunBaseline reads the scenario's earlier runs for
-// rca.SelectRunBaseline. A run it cannot read is no baseline; only its own
-// context, or an inventory that cannot be listed, stops it.
+// rca.SelectRunBaseline. A run it cannot read is no baseline, and when it
+// then chooses none the selection is incomplete, as that run may have been one;
+// only its own context, or an inventory that cannot be listed, stops it.
 func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID string, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) (*rca.RunBaselineSelection, error) {
 	store, ok := s.store.(rcaRunBaselineStore)
 	if !ok {
@@ -104,7 +109,7 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 			return err
 		}
 		if row == nil || row.ID != id || normalizeProjectID(row.ProjectID) != project || row.ApplicationID != current.ApplicationID || row.ScenarioID != current.ScenarioID || row.Status != "COMPLETE" {
-			return errors.New("the run is no longer one of the scenario")
+			return errNoRCACandidate
 		}
 		if err := s.browserSelectionArchiveStable(ctx, id); err != nil {
 			return err
@@ -123,11 +128,15 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 			return err
 		}
 		if !browserSelectionArchiveIdentity(row, candidate, of, s.store) {
-			return errors.New("the archive is not of this run")
+			return errNoRCACandidate
 		}
 		return read(candidate, of)
 	}
-	return rca.SelectRunBaseline(ctx, testID, archiveRunStarted(manifest), inventory, more, rca.RunBaselineInspector{
+	unread := map[string]bool{}
+	missed := func(id string, err error) {
+		unread[id] = !errors.Is(err, errNoRCACandidate) && !errors.Is(err, sql.ErrNoRows)
+	}
+	selection, err := rca.SelectRunBaseline(ctx, testID, archiveRunStarted(manifest), inventory, more, rca.RunBaselineInspector{
 		Inspect: func(ctx context.Context, c rca.BrowserSelectionCandidate) (found rca.RunBaselineInspection, err error) {
 			if err := open(ctx, c.TestID, func(_ *storage.RunArchiveRecord, of *RunArchiveManifest) (err error) {
 				found.CompletedAt, found.Acceptance = of.CompletedAt, archiveAcceptance(of).Status
@@ -135,6 +144,7 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 				found.Digest, err = rcaEvidenceDigest(of)
 				return err
 			}); err != nil {
+				missed(c.TestID, err)
 				return rca.RunBaselineInspection{Reasons: []string{rca.ReasonArchiveUnreadable}}, ctx.Err()
 			}
 			return found, nil
@@ -159,11 +169,24 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 			})
 			if err != nil {
 				// What cannot be read is not known to be valid.
+				missed(c.TestID, err)
 				verdict = rca.ValidityUnknown
 			}
 			return verdict, ctx.Err()
 		},
 	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range selection.Rejected {
+		if r := &selection.Rejected[i]; unread[r.TestID] {
+			r.Reasons = []string{rca.ReasonArchiveUnreadable}
+			if selection.Status == rca.BaselineNoneQualified {
+				selection.Status, selection.Reasons = rca.BaselineSelectionIncomplete, []string{rca.ReasonArchiveUnreadable}
+			}
+		}
+	}
+	return selection, nil
 }
 
 // chosenRCABaseline is the receipt an earlier analysis of the same archive was

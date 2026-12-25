@@ -104,6 +104,9 @@ type BrowserBaselinePolicy struct {
 	Mode           string             `json:"mode,omitempty"`
 	RunID          string             `json:"run_id,omitempty"`
 	Unavailable    string             `json:"unavailable,omitempty"`
+	// NoneSelected says that latest_compatible chose no run, so whatever run the
+	// analysis has for a baseline is none for its documents.
+	NoneSelected bool `json:"-"`
 }
 
 // BrowserBaselineParamsFor are the defaults with a pinned policy's effect
@@ -298,6 +301,8 @@ func DetectBrowserBaseline(input DetectionInput, params BrowserBaselineParams) *
 			out.Status = DetectionUnavailable
 			out.Limitations = append(out.Limitations, Limitation{Code: BrowserBaselinePolicyOff, Detail: "the run's pinned browser policy " + policy.Ref + " turns baseline comparison off"})
 			return out
+		case policy.NoneSelected:
+			input.Baseline = nil
 		case policy.Mode == "pinned_run" && input.Baseline != nil && input.Baseline.TestID != policy.RunID:
 			// Without a usable baseline the comparison is unavailable for that
 			// reason (below), whichever run was named.
