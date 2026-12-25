@@ -138,7 +138,8 @@ func (m *ConfidenceModel) word(probability float64) string {
 // judge states a hypothesis's probability and lowers its word to what that
 // supports. It is of the score the evidence gave, before the hypothesis is
 // found to follow from another. earned stays: which of two came first is not a
-// question of how probable they are. A nil model changes nothing.
+// question of how probable they are. The reason gives no number, for only the
+// leading cause's is stated (keepLeadingProbability). A nil model changes nothing.
 func (m *ConfidenceModel) judge(h *Hypothesis) {
 	if m == nil {
 		return
@@ -149,7 +150,7 @@ func (m *ConfidenceModel) judge(h *Hypothesis) {
 	if confidenceOrder(h.Confidence) >= confidenceOrder(word) {
 		return
 	}
-	h.ConfidenceReasons = append(slices.Clone(h.ConfidenceReasons), fmt.Sprintf("of the labelled trials' leading causes that scored like this one, about %.0f%% were right, and the trials do not support %s confidence at that", 100*probability, h.Confidence))
+	h.ConfidenceReasons = append(slices.Clone(h.ConfidenceReasons), fmt.Sprintf("the labelled trials do not support %s confidence for a cause that scored like this one", h.Confidence))
 	// What limits it now is no longer the run's validity.
 	h.Confidence, h.ConfidenceCap = word, nil
 }

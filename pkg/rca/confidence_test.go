@@ -131,11 +131,21 @@ func TestAnalyzeWithAConfidenceModel(t *testing.T) {
 	if len(a.Hypotheses) < 2 {
 		t.Fatal("no second hypothesis to tell apart from the first")
 	}
+	lowered := false
 	for i, h := range a.Hypotheses {
 		// The model was measured on first hypotheses only.
 		if h.Confidence != ConfidenceLow || (h.Probability != nil) != (i == 0) {
 			t.Fatalf("%+v", h)
 		}
+		for _, reason := range h.ConfidenceReasons {
+			lowered = lowered || i > 0 && strings.Contains(reason, "labelled trials")
+			if strings.Contains(reason, "labelled trials") && strings.Contains(reason, "%") {
+				t.Errorf("hypothesis %d: %q", i+1, reason)
+			}
+		}
+	}
+	if !lowered {
+		t.Fatal("no second hypothesis had its word lowered")
 	}
 	// A word that claims nothing needs no caveat.
 	if _, said := (*ConfidenceModel)(nil).unmeasuredConfidence(DefaultParams, a.Hypotheses); said {
