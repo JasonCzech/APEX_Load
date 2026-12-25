@@ -2689,14 +2689,22 @@ summary's view lists its own findings the same way, with no hypothesis.
     says that the hypothesis leads or how sure it is. A plain denial puts `not`,
     `never`, `cannot` or `unlikely` right before what it denies (`does not explain`,
     `is not the root cause of`, `is unlikely to have caused`) and denies all of it:
-    `not the only cause` is none. It may be of any series the claim cites, a symptom
-    of the hypothesis or not. Where an analysis with several symptoms does not
+    `not the only cause`, `does not explain all of` and `is not unrelated to` are
+    none. It may be of any series the claim cites, a symptom of the hypothesis or
+    not. It takes back only the cause it denies: `a resource pressure problem, not
+    caused by the release` still says that resource pressure is the cause. A denial
+    of the change itself (`did not increase`) is refused beside the change it cites. Where an analysis with several symptoms does not
     record which one its confidence is for, only `coincided with` is allowed.
   - No hypothesis is called proven, confirmed or certain, at any confidence and
     whether or not the sentence names a series (`overstated_cause`); that it is not,
-    or is yet to be, may be said.
+    or is yet to be, may be said. A word of proof is taken to be of the cause unless
+    its own clause is of something seen (`the breach is confirmed, and …`), it leaves
+    the result open (`the check that confirms or refutes it`), or the sentence asks
+    for a check (`profile cart-api to get proof of …`). Write other sentences of that
+    kind with `would` or `could`.
   - A change that was there when its load level was first judged has no known start,
-    so no time or order is accepted for when it rose, changed or began.
+    so no time or order is accepted for when it rose, changed or began. That the
+    series itself `was already higher at` a time may be said.
   - A transaction or component named by one everyday word (Login, Search, Order) is
     read as that name in any claim that says how something moved, how much, when or
     why, in lower case too. Only `in order to`, and a claim that measures nothing,

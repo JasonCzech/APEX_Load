@@ -1086,3 +1086,111 @@ func TestNarrationClaimsProveNoCause(t *testing.T) {
 		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
 	}
 }
+
+// A denial takes back the cause that it denies, all of it, and nothing else: the rule
+// is one, and this is its table.
+func TestNarrationClaimsDenyOnlyTheCauseTheyName(t *testing.T) {
+	login := func(text string) string { return cited(text, narrationLogin, narrationLead) }
+	slow := func(text string) string { return cited(text, narrationSlowed, narrationLead) }
+	lead := func(text string) string { return cited(text, narrationLead) }
+	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
+		var table []narrationSentence
+		for _, text := range []string{
+			// Something else is denied.
+			login("Login error rate is clearly a resource pressure problem, not caused by the release"), login("Resource pressure is the problem with Login error rate, not due to the release"),
+			login("Login error rate rose by 4 pts with resource pressure, not because of the release"), login("Login error rate is consistent with resource pressure, not caused by the release"),
+			login("Login error rate is a resource pressure problem, the release did not cause it"), login("Login error rate is a resource pressure problem, which the release did not cause"),
+			login("Login error rate has a resource pressure problem, which did not cause a restart"), login("Login error rate is a resource pressure problem, unrelated to the release"),
+			login("Resource pressure coincided with Login error rate but did not cause it"), login("Resource pressure strangled Login error rate, which did not cause a restart"),
+			slow("Checkout p95 latency is a resource pressure problem, not caused by the release"),
+			lead("Resource pressure is confirmed and was not caused by the release"), lead("Resource pressure is proven, not caused by the release"), lead("Resource pressure is confirmed, unrelated to the release"),
+			// Two denials are none.
+			login("Resource pressure is not unrelated to Login error rate"), login("Resource pressure is not independent of Login error rate"), login("Resource pressure is not entirely unrelated to Login error rate"),
+			login("Resource pressure can hardly be unrelated to Login error rate"), login("I doubt that resource pressure is unrelated to Login error rate"), login("That resource pressure is unrelated to Login error rate is wrong"),
+			login("Resource pressure is not at all unlikely to have caused Login error rate"),
+			// Part of it is left.
+			login("Resource pressure does not explain all of the rise in Login error rate"), login("Resource pressure does not explain the whole rise in Login error rate"), login("Resource pressure does not explain the rise in Login error rate completely"),
+			login("Resource pressure does not explain most of the rise in Login error rate"), login("Resource pressure alone does not explain Login error rate"), login("The whole rise in Login error rate is not explained by resource pressure"),
+		} {
+			table = append(table, narrationSentence{text: text})
+		}
+		for _, text := range []string{
+			login("Resource pressure does not explain Login error rate at all"), login("For Login error rate, resource pressure is not the cause"), login("Login error rate rose by 4 pts, but resource pressure is not the cause"),
+			login("Login error rate is not the fault of resource pressure"), login("Resource pressure on cart-api did not cause Login error rate"), login("Resource pressure is not related to Login error rate"),
+			login("Resource pressure does not explain Login error rate, so check all pools"), login("Login error rate is unrelated to resource pressure"), login("Resource pressure most likely did not cause the rise in Login error rate"),
+			slow("Resource pressure coincided with the rise in Checkout p95 latency but did not cause it"), slow("Checkout p95 latency rose by 300 ms, which coincided with resource pressure, not because of the release"),
+			lead("Resource pressure was not caused by the release"), lead("Resource pressure did not cause this"),
+		} {
+			table = append(table, narrationSentence{text: text, loose: true})
+		}
+		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
+	}
+}
+
+// A denial of the change itself is no denial of a cause, whatever its verb.
+func TestNarrationClaimsDenyNoCitedChange(t *testing.T) {
+	slow := func(text string) string { return cited(text, narrationSlowed) }
+	cart := func(text string) string { return cited(text, narrationCart) }
+	var table []narrationSentence
+	for _, text := range []string{
+		slow("Checkout p95 latency did not increase by 300 ms"), slow("Checkout p95 latency did not increase"), slow("Checkout p95 latency did not slow"), slow("Checkout p95 latency did not degrade"), slow("Checkout p95 latency didn't slow"),
+		slow("Checkout p95 latency did not really increase"), slow("Checkout p95 latency never increased"), slow("The run does not show increased Checkout p95 latency"), slow("This is not slow Checkout p95 latency"),
+		cart("Cart throughput did not reduce"), cart("Cart throughput did not lower by 20/s"), cart("Cart throughput did not drop"),
+		cited("Checkout p95 latency did not increase because of resource pressure", narrationSlowed, narrationLead), cited("Checkout p95 latency did not slow under resource pressure", narrationSlowed, narrationLead),
+	} {
+		table = append(table, narrationSentence{text: text})
+	}
+	for _, text := range []string{
+		slow("The release did not slow Checkout p95 latency"), slow("The release didn't increase Checkout p95 latency"), slow("The release did not affect Checkout p95 latency"), cart("The release did not reduce Cart throughput"),
+		cited("Resource pressure did not increase Checkout p95 latency", narrationSlowed, narrationLead),
+	} {
+		table = append(table, narrationSentence{text: text, loose: true})
+	}
+	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), table)
+}
+
+// "Already" excuses a time only where the series is what already differed then.
+func TestNarrationClaimsOfWhatAlreadyDiffered(t *testing.T) {
+	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+	x := bundle.Assessment.Anomalies[1]
+	bundle.Assessment.Detection.Levels = []rca.LoadLevel{{Start: x.Onset, End: x.End}}
+	slow := func(text string) string { return cited(text, narrationSlowed) }
+	var table []narrationSentence
+	for _, text := range []string{
+		slow("Traffic was already high when Checkout p95 latency jumped at 12:03:20 UTC"), slow("Users were already complaining when Checkout p95 latency rose by 300 ms at 12:03:20 UTC"),
+		slow("Checkout p95 latency was already high when it jumped at 12:03:20 UTC"), slow("Checkout p95 latency was already higher at 12:03:20 UTC, when it jumped"), slow("Traffic was already high at 12:03:20 UTC and Checkout p95 latency rose"),
+		slow("Checkout p95 latency already rose at 12:03:20 UTC"),
+	} {
+		table = append(table, narrationSentence{text: text})
+	}
+	for _, text := range []string{
+		slow("Checkout p95 latency was already higher at 12:03:20 UTC"), slow("At 12:03:20 UTC, Checkout p95 latency was already higher"), slow("Checkout p95 latency had already been elevated at 12:03:20 UTC"),
+		slow("Checkout p95 latency already differed from the baseline run at 12:03:20 UTC"), slow("Checkout p95 latency was already higher at 12:03:20 UTC and had recovered by 12:06:20 UTC"),
+	} {
+		table = append(table, narrationSentence{text: text, loose: true})
+	}
+	checkNarrationSentences(t, bundle, table)
+}
+
+// What was seen may be confirmed, and a check may be asked to confirm: a word of proof
+// is held to be of the cause everywhere else.
+func TestNarrationClaimsProveWhatIsNoCause(t *testing.T) {
+	lead := func(text string) string { return cited(text, narrationLead) }
+	var table []narrationSentence
+	for _, text := range []string{
+		lead("The breach is confirmed, and resource pressure is the leading hypothesis"), lead("Resource pressure is the leading hypothesis, and a CPU profile is the check that confirms or refutes it"),
+		lead("Profile cart-api to get proof of resource pressure"), lead("A profile of cart-api confirms resource pressure or rules it out"), lead("Look for proof of resource pressure"),
+		cited("The rise in Checkout p95 latency is confirmed, and resource pressure is the leading hypothesis", narrationSlowed, narrationLead),
+	} {
+		table = append(table, narrationSentence{text: text, loose: true})
+	}
+	for _, text := range []string{
+		lead("The breach is confirmed, and so is resource pressure"), lead("The breach is confirmed as resource pressure"), lead("The breach is confirmed, and resource pressure is proven"), lead("The diagnosis is confirmed, and resource pressure is the leading hypothesis"),
+		lead("The profile managed to get proof of resource pressure"), lead("We got proof of resource pressure"), lead("A profile of cart-api confirms resource pressure"), lead("Profile data was enough to get proof of resource pressure"),
+	} {
+		table = append(table, narrationSentence{text: text})
+	}
+	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceHigh} {
+		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
+	}
+}
