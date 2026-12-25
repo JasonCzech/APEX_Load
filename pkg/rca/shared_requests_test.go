@@ -209,6 +209,13 @@ func TestSharedRequestsMayBothBeFirst(t *testing.T) {
 			t.Errorf("%s: %v", requests, got)
 		}
 	}
+	// The results of an action by network or place are of the same requests.
+	joint := SeriesJointPrefix + `["pay","","",""]/`
+	for _, results := range []string{joint + "p95_ms", joint + "error_rate"} {
+		if got := MayBeFirst([]Anomaly{at("dependency/http:payments/server_ms", 1), at(results, 3), at("dynatrace/cpu", 5)}); !slices.Equal(got, []bool{true, true, false}) {
+			t.Errorf("%s: %v", results, got)
+		}
+	}
 	if got := MayBeFirst([]Anomaly{at("dependency/http:api/dns_ms", 1), at("device/Pixel 8/ui_ms", 3), at("device/Pixel 8/cpu_pct", 5)}); !slices.Equal(got, []bool{true, true, false}) {
 		t.Fatal(got)
 	}
@@ -221,21 +228,33 @@ func TestSharedRequestsMayBothBeFirst(t *testing.T) {
 func TestACausesEndedEpisodes(t *testing.T) {
 	minute := func(m float64) time.Time { return detectStart.Add(time.Duration(m * float64(time.Minute))) }
 	type episode struct{ from, to float64 }
+	const (
+		recovered = iota
+		lost      // its values stopped while it was still changed
+		tookOver  // a larger change, the next episode, took over
+	)
 	for name, tc := range map[string]struct {
 		cause, earlier []episode // earlier are the symptom's own
 		relations      []string
 		confidence     string
+		ends           []int // how each of the cause's ended, recovered without
 	}{
-		"a pulse over before the first symptom":       {[]episode{{7, 8}}, nil, []string{RelationPrecedes}, ConfidenceHigh},
-		"two pulses, both over":                       {[]episode{{6, 6.5}, {7, 8}}, nil, []string{RelationPrecedes, RelationPrecedes}, ConfidenceHigh},
-		"over, and another under way since before":    {[]episode{{6, 7}, {9, 15}}, nil, []string{RelationPrecedes}, ConfidenceHigh},
-		"over with an earlier episode of the symptom": {[]episode{{6, 7}, {10, 15}}, []episode{{6.5, 7.5}}, []string{RelationUnordered}, ConfidenceMedium},
-		"each symptom's own episode":                  {[]episode{{6, 7}, {9, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh},
-		"explained by the earlier episode alone":      {[]episode{{6, 7}}, []episode{{6.5, 7.5}}, nil, ""},
-		"a brief early effect of a long cause":        {[]episode{{6, 9.7}}, []episode{{6.2, 6.6}}, []string{RelationPrecedes}, ConfidenceHigh},
-		"most of a cause, whose end is its own":       {[]episode{{6, 9}}, []episode{{6.2, 8.5}}, nil, ""},
-		"apart from the symptom's earlier episode":    {[]episode{{8, 8.5}}, []episode{{6, 7}}, []string{RelationPrecedes}, ConfidenceHigh},
-		"under way since before both":                 {[]episode{{6, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh},
+		"a pulse over before the first symptom":       {[]episode{{7, 8}}, nil, []string{RelationPrecedes}, ConfidenceHigh, nil},
+		"two pulses, both over":                       {[]episode{{6, 6.5}, {7, 8}}, nil, []string{RelationPrecedes, RelationPrecedes}, ConfidenceHigh, nil},
+		"over, and another under way since before":    {[]episode{{6, 7}, {9, 15}}, nil, []string{RelationPrecedes}, ConfidenceHigh, nil},
+		"over with an earlier episode of the symptom": {[]episode{{6, 7}, {10, 15}}, []episode{{6.5, 7.5}}, []string{RelationUnordered}, ConfidenceMedium, nil},
+		"each symptom's own episode":                  {[]episode{{6, 7}, {9, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh, nil},
+		"explained by the earlier episode alone":      {[]episode{{6, 7}}, []episode{{6.5, 7.5}}, nil, "", nil},
+		"a brief early effect of a long cause":        {[]episode{{6, 9.7}}, []episode{{6.2, 6.6}}, []string{RelationPrecedes}, ConfidenceHigh, nil},
+		"most of a cause, whose end is its own":       {[]episode{{6, 9}}, []episode{{6.2, 8.5}}, nil, "", nil},
+		"apart from the symptom's earlier episode":    {[]episode{{8, 8.5}}, []episode{{6, 7}}, []string{RelationPrecedes}, ConfidenceHigh, nil},
+		"began after the symptom's earlier episode":   {[]episode{{7, 7.9}}, []episode{{5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh, nil},
+		"began within the uncertainty of it":          {[]episode{{7, 7.9}}, []episode{{6.9, 7.8}}, nil, "", nil},
+		"not seen to recover":                         {[]episode{{6, 7}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh, []int{lost}},
+		"not seen to recover, and again later":        {[]episode{{6, 7}, {10, 15}}, []episode{{6.5, 7.5}}, []string{RelationUnordered}, ConfidenceMedium, []int{lost, recovered}},
+		"grew, and recovered":                         {[]episode{{6, 7}, {7, 8}}, []episode{{6.3, 8}}, nil, "", []int{tookOver, recovered}},
+		"grew, and was not seen to recover":           {[]episode{{6, 7}, {7, 8}}, []episode{{6.3, 8}}, []string{RelationPrecedes, RelationPrecedes}, ConfidenceHigh, []int{tookOver, lost}},
+		"under way since before both":                 {[]episode{{6, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh, nil},
 	} {
 		anomalies, series, graph := hypothesisFixture(7*time.Minute, 5*time.Second, true)
 		symptom, cpu := anomalies[0], anomalies[1]
@@ -243,6 +262,9 @@ func TestACausesEndedEpisodes(t *testing.T) {
 		for i, e := range tc.cause {
 			a := cpu
 			a.ID, a.Onset, a.End, a.Recovered = "cpu-"+string(rune('a'+i)), minute(e.from), minute(e.to), true
+			if tc.ends != nil {
+				a.Recovered, a.Superseded = tc.ends[i] == recovered, tc.ends[i] == tookOver
+			}
 			anomalies = append(anomalies, a)
 		}
 		for i, e := range tc.earlier {

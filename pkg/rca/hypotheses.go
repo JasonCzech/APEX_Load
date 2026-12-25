@@ -529,11 +529,29 @@ type earlierEpisodes struct {
 	underWay map[seriesDirection]bool
 	// before are the symptom's own episodes that were over by then.
 	before []Anomaly
+	// whole are, by the ID of each part, the changes that a larger one of the same
+	// series took over, from the start of the first to the end of the larger.
+	whole map[string]Anomaly
 }
 
 func newEarlierEpisodes(symptom Anomaly, anomalies []Anomaly) earlierEpisodes {
-	out := earlierEpisodes{symptom: symptom, underWay: map[seriesDirection]bool{}}
+	out := earlierEpisodes{symptom: symptom, underWay: map[seriesDirection]bool{}, whole: map[string]Anomaly{}}
+	type takeover struct {
+		seriesDirection
+		at time.Time
+	}
+	superseded := map[takeover]Anomaly{}
 	for _, a := range anomalies {
+		if a.Superseded && a.Scope == symptom.Scope {
+			superseded[takeover{seriesDirection{a.Series, a.Direction}, a.End.UTC()}] = a
+		}
+	}
+	for _, a := range anomalies {
+		if first, has := superseded[takeover{seriesDirection{a.Series, a.Direction}, a.Onset.UTC()}]; has && a.Scope == symptom.Scope {
+			whole := a
+			whole.Onset, whole.OnsetUncertainty = first.Onset, first.OnsetUncertainty
+			out.whole[first.ID], out.whole[a.ID] = whole, whole
+		}
 		switch {
 		case a.ID == symptom.ID || a.Scope != symptom.Scope:
 		case a.End.After(symptom.Onset):
@@ -549,11 +567,11 @@ func newEarlierEpisodes(symptom Anomaly, anomalies []Anomaly) earlierEpisodes {
 }
 
 // accountsFor reports whether an episode of a symptom is what became of a cause's:
-// they overlapped, and it lasted as long as the cause did, or through most of it. A
-// brief one early in a long cause leaves the rest of that to explain what came
-// later.
+// they overlapped, it did not begin first, and it lasted as long as the cause did,
+// or through most of it. A brief one early in a long cause leaves the rest of that to
+// explain what came later.
 func accountsFor(symptom, cause Anomaly) bool {
-	if !cause.Onset.Before(symptom.End) || !symptom.Onset.Before(cause.End) {
+	if !cause.Onset.Before(symptom.End) || !symptom.Onset.Before(cause.End) || onsetOrder(cause, symptom) == signatures.Follows {
 		return false
 	}
 	if !symptom.End.Add(symptom.OnsetUncertainty + cause.OnsetUncertainty).Before(cause.End) {
@@ -565,8 +583,9 @@ func accountsFor(symptom, cause Anomaly) bool {
 
 // explain reports whether an episode was over when the symptom began, and either
 // its series had changed again, the same way, by then, or an earlier episode of the
-// symptom accounts for it, which reason then says. Without either it may be what
-// the symptom came of, later.
+// symptom accounts for it, which reason then says: that takes one that was seen to
+// recover, not one whose values or load level ended. Without either it may be what the
+// symptom came of, later.
 func (e earlierEpisodes) explain(a Anomaly) (explained bool, reason string) {
 	if a.End.After(e.symptom.Onset) {
 		return false, ""
@@ -574,7 +593,10 @@ func (e earlierEpisodes) explain(a Anomaly) (explained bool, reason string) {
 	if e.underWay[seriesDirection{a.Series, a.Direction}] {
 		return true, ""
 	}
-	if overBefore(a, e.symptom) && slices.ContainsFunc(e.before, func(b Anomaly) bool {
+	if whole, has := e.whole[a.ID]; has {
+		a = whole
+	}
+	if a.Recovered && overBefore(a, e.symptom) && slices.ContainsFunc(e.before, func(b Anomaly) bool {
 		return accountsFor(b, a)
 	}) {
 		return true, a.Series + " changed with an earlier episode of the symptom, and was back when this one began"

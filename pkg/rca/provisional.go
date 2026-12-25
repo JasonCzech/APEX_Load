@@ -202,7 +202,8 @@ func MayBeFirst(changes []Anomaly) []bool {
 func mayBeRequestsOf(requests, results string) bool {
 	_, metric, device := deviceMetricOf(results)
 	return ofRequests(requests) && !strings.Contains(requests, "/"+SeriesBroker+"/") &&
-		(strings.HasPrefix(results, NodeTransaction+"/") || strings.HasPrefix(results, NodeAction+"/") || device && metric.Kind == "")
+		(strings.HasPrefix(results, NodeTransaction+"/") || strings.HasPrefix(results, NodeAction+"/") ||
+			strings.HasPrefix(results, SeriesJointPrefix) || device && metric.Kind == "")
 }
 
 // Holds reports whether the level was under way at a time.

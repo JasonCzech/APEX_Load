@@ -1693,10 +1693,12 @@ device's launch and screen times.
   had changed again the same way by the time the symptom began, before it or too
   close to it to order, its earlier episodes that were over by then are no
   evidence for that symptom, so they do not make the cause come first. Nor is an
-  episode that was over by then and that an earlier episode of the same symptom
-  accounts for: the two overlapped, and the symptom's ended with it or later, or
-  covered more than half of it. A brief early effect of a long cause does not. An
-  episode that was over with neither still precedes: its effect may come later.
+  episode that was seen to recover by then and that an earlier episode of the same
+  symptom accounts for: the two overlapped, the symptom's did not begin first, and it
+  ended with the cause's or later, or covered more than half of it. A brief early
+  effect of a long cause does not. An episode that was over with neither still
+  precedes: its effect may come later. So does one whose values stopped, or whose load
+  level ended, while it was still changed: nothing shows that it was back.
   Events are over at once and keep their own rule.
 
   A cause that began later than its symptom is never compared, nor are discrete
