@@ -154,7 +154,7 @@ func TestElasticPostgresDurableEvidenceMetadataAndRetry(t *testing.T) {
 	if ok, err := s.ClearElasticContinuation(source.ProjectID, job.ID, cursor, "elastic-pg-cleanup", "old", oldTerm.Generation); err != nil || ok {
 		t.Fatal("stale owner cleared cleanup", ok, err)
 	}
-	if err = s.CloseExpiredProviderMonitors(source.ProjectID, run.ID, until.Add(301*time.Second)); err != nil {
+	if err = s.CloseExpiredProviderMonitors(source.ProjectID, run.ID, pastDrain(t, s, source.ProjectID, job.ID)); err != nil {
 		t.Fatal(err)
 	}
 	assertCleanupConsumer := func(want bool) {

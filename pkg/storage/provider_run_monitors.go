@@ -99,9 +99,9 @@ func providerDrainDeadline(source MonitorSource, end time.Time) time.Time {
 }
 
 // finishRunMonitorLoadTx ends the collection of a run whose load ended at at. now
-// is when it is found over, the same for one saved as it ends: a source has its
-// whole time to reconcile from then, for many a run is found over only once its
-// archives have been collected.
+// is when it is found or saved as over: a source has its whole time to reconcile
+// from then, for many a run is found over only once its archives have been
+// collected.
 func finishRunMonitorLoadTx(tx *storeTx, project, run string, at, now time.Time) error {
 	drainFrom := latestTime(at, now).UTC()
 	rows, err := tx.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE test_id=? AND project_id=? AND state='collecting'`, run, project)

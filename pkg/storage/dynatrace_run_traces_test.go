@@ -98,7 +98,7 @@ func TestDynatraceRunTraceIDsPersistBoundedUnionAcrossRestart(t *testing.T) {
 	if ok, err := s.RecordDynatraceRunTraceIDsFenced(source.ProjectID, "monitor-run", start, ids[:1], "", "", 0); err != nil || !ok {
 		t.Fatal("reconciling run cannot receive its late trace attribution", ok, err)
 	}
-	if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", end.Add(5*time.Minute)); err != nil {
+	if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", pastDrain(t, s, source.ProjectID, after.ID)); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := s.RecordDynatraceRunTraceIDsFenced(source.ProjectID, "monitor-run", start, ids[:1], "", "", 0); err != nil || ok {

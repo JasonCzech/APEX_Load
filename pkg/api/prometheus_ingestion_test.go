@@ -429,6 +429,7 @@ func testPrometheusArchiveUsesExecutionGrid(t *testing.T, recovered bool) {
 	}).SaveTestWithRunMonitors(record, "", "", true); err != nil || !saved {
 		t.Fatal(saved, err)
 	}
+	closeDrainedMonitor(t, s.store, job.ProjectID, job.ID)
 	root := filepath.Join(resolveArchiveRoot(), "prom-fixture")
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)

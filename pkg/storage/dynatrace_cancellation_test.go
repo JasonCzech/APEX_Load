@@ -31,10 +31,11 @@ func TestDynatracePendingWindowAndFencedCancellationSurviveTerminality(t *testin
 	if pending, err := s.PollDynatraceCancellationJobs(end, 2); err != nil || len(pending) != 0 {
 		t.Fatal("active reconciliation was cancelled", pending, err)
 	}
-	if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", end.Add(6*time.Minute)); err != nil {
+	expired := pastDrain(t, s, source.ProjectID, job.ID)
+	if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", expired); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := s.PollDynatraceCancellationJobs(end.Add(6*time.Minute), 2)
+	pending, err := s.PollDynatraceCancellationJobs(expired, 2)
 	if err != nil || len(pending) != 1 || pending[0].ProviderCursor != batch.Progress.Cursor {
 		t.Fatal(pending, err)
 	}
@@ -60,7 +61,7 @@ func TestDynatracePendingWindowAndFencedCancellationSurviveTerminality(t *testin
 	if ok, err := s.ClearDynatraceCancellationCursorFenced(source.ProjectID, job.ID, batch.Progress.Cursor, lease, "new", current.Generation); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if pending, err := s.PollDynatraceCancellationJobs(end.Add(6*time.Minute), 2); err != nil || len(pending) != 0 {
+	if pending, err := s.PollDynatraceCancellationJobs(expired, 2); err != nil || len(pending) != 0 {
 		t.Fatal(pending, err)
 	}
 	heads, err := s.ListProviderObservationHeads(source.ProjectID, "monitor-run", source.ID, "point", "", 10)
@@ -188,6 +189,46 @@ func TestARunFoundOverLateStillReconcilesItsMonitors(t *testing.T) {
 	// Its pass is accepted.
 	acceptDynatraceFixture(t, s, source, 0, ProviderMonitorBatch{Points: []analysis.MetricPoint{dynatracePoint(source, start, 1)}, QueryFromUTC: start, QueryUntilUTC: end,
 		Progress: &analysis.ProviderQueryProgress{NextQuery: 0, TotalQueries: 1, Cursor: "reading"}}, found.Add(time.Second))
+}
+
+// A run may be saved as over long after its end: its sources have their whole time
+// from then.
+func TestARunSavedAsOverLateStillReconcilesItsMonitors(t *testing.T) {
+	s, source, start := dynatraceMonitorFixture(t)
+	jobs, err := s.StartRunMonitors(source.ProjectID, "monitor-run", "monitor-scenario", start, start.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.GetTest("monitor-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := start.Add(time.Minute)
+	run.Status, run.EndTime = "COMPLETE", &end
+	before := time.Now().UTC()
+	if before.Sub(end) < 5*time.Minute {
+		t.Fatalf("the run ended only %s ago", before.Sub(end))
+	}
+	if _, err := s.SaveTestWithRunMonitors(run, "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.GetRunMonitorJob(source.ProjectID, jobs[0].ID)
+	if err != nil || job.State != "reconciling" || !job.LoadEndedAt.Equal(end) || job.ExpiresAt.Before(before.Add(5*time.Minute)) || job.ExpiresAt.After(time.Now().UTC().Add(5*time.Minute)) {
+		t.Fatalf("monitor of a run saved late: %+v, %v", job, err)
+	}
+}
+
+// pastDrain is a time just past when a run's monitor must have been reconciled.
+func pastDrain(t *testing.T, s *SQLiteStore, project, job string) time.Time {
+	t.Helper()
+	j, err := s.GetRunMonitorJob(project, job)
+	if err != nil || j == nil || j.DrainDeadline == nil {
+		t.Fatalf("monitor %s has no deadline: %+v, %v", job, j, err)
+	}
+	return j.DrainDeadline.Add(time.Second)
 }
 
 // A query window opened after the load ended, while the run still counted as

@@ -65,11 +65,13 @@ func (s *SQLiteStore) SaveTestWithRunMonitors(test *TestRecord, leaseName, lease
 		}
 	}
 	if terminal {
-		at := time.Now().UTC()
+		// The end may be long past: a save tried again, or a run taken over.
+		now := time.Now().UTC()
+		at := now
 		if test.EndTime != nil {
 			at = test.EndTime.UTC()
 		}
-		if err = finishRunMonitorLoadTx(tx, test.ProjectID, test.ID, at, at); err != nil {
+		if err = finishRunMonitorLoadTx(tx, test.ProjectID, test.ID, at, now); err != nil {
 			return false, err
 		}
 	}

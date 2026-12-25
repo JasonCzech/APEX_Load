@@ -758,10 +758,11 @@ func exerciseDynatraceDerivedColumns(t *testing.T, s *SQLiteStore) {
 	}
 	// For a Dynatrace job this is the state-only expiry; the payload path
 	// is the Prometheus flush expiry (subtest below).
-	if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", end.Add(6*time.Minute)); err != nil {
+	expired := pastDrain(t, s, source.ProjectID, jobs[0].ID)
+	if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", expired); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := s.PollDynatraceCancellationJobs(end.Add(6*time.Minute), 2)
+	pending, err := s.PollDynatraceCancellationJobs(expired, 2)
 	if err != nil || len(pending) != 1 || pending[0].ProviderCursor != providerCursor {
 		t.Fatal(pending, err)
 	}
@@ -772,7 +773,7 @@ func exerciseDynatraceDerivedColumns(t *testing.T, s *SQLiteStore) {
 		}
 		return err
 	})
-	if pending, err := s.PollDynatraceCancellationJobs(end.Add(6*time.Minute), 2); err != nil || len(pending) != 0 {
+	if pending, err := s.PollDynatraceCancellationJobs(expired, 2); err != nil || len(pending) != 0 {
 		t.Fatal("a cleared cursor is still polled", pending, err)
 	}
 }
