@@ -138,6 +138,34 @@ export function withIPadBundleID(config: AppiumConfig, text: string): AppiumConf
   return ipadBundleID(config) ? next : withLocalProvider(next)
 }
 
+/** The config with one capability written where the author has it, or removed when the text is blank. */
+export function withIPadSigning(config: AppiumConfig, name: string, text: string): AppiumConfig {
+  return withCapability(config, name, written(text))
+}
+
+/** What Xcode calls the certificate a team signs a development build with. */
+export const IPAD_SIGNING_IDENTITY = 'Apple Development'
+
+/**
+ * The config with the Apple team ID written. A team counts only together with
+ * a signing identity, so an unset one is filled in, and removed again with the team.
+ */
+export function withIPadTeamID(config: AppiumConfig, text: string): AppiumConfig {
+  const had = ipadCapability(config, 'xcodeOrgId')
+  const next = withIPadSigning(config, 'xcodeOrgId', text)
+  const identity = ipadCapability(next, 'xcodeSigningId')
+  if (text.trim() !== '') return identity ? next : withCapability(next, 'xcodeSigningId', IPAD_SIGNING_IDENTITY)
+  return had && identity === IPAD_SIGNING_IDENTITY ? withCapability(next, 'xcodeSigningId', undefined) : next
+}
+
+export function ipadCapability(config: AppiumConfig, name: string): string {
+  return capabilityText(config.capabilities, name)
+}
+
+export function withIPadProvisioning(config: AppiumConfig, on: boolean): AppiumConfig {
+  return withCapability(config, 'allowProvisioningDeviceRegistration', on ? true : undefined)
+}
+
 export function withIPadKeepSignedIn(config: AppiumConfig, on: boolean): AppiumConfig {
   return withCapability(config, 'noReset', on ? true : undefined)
 }

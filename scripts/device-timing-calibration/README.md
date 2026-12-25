@@ -51,6 +51,11 @@ The steps of `ipad-fixture.json` wait for a named element (`params.ready`). For 
 APEX's own video, set `config.appium.evidence.video` to `true`, skip steps 2 and 4, and
 pass the `device_video_*.mp4` files of the run's archive folder.
 
+The tool reads one run. To pool several runs, as the published table does with
+five, run it for each with `-json`, join their `samples` lists and take the
+figures over the joined list. Keep those JSON files with the figures you publish;
+the files behind the published table are not in the repository.
+
 ## What the columns mean
 
 All times count from the moment the step's command was sent
@@ -73,5 +78,10 @@ All times count from the moment the step's command was sent
   two frames is printed above the table.
 - Frames whose clock cannot be read are skipped and counted. If there are many,
   the figures mean little.
+- A frame whose clock shows the same time as the frame before is dropped as
+  "repeated". The app draws the clock on its main thread, while a navigation slide is
+  drawn by the system: if a screen read holds up the main thread during a slide, the
+  picture moves and the clock stands, and **Shown** and **Still** for that step can be
+  late, which makes the error look smaller. How often that happens was not measured.
 - It says nothing about a real iPad, Android or a device cloud. Each needs its
   own measurement.

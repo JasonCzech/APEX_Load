@@ -269,6 +269,11 @@ func (s *Server) pruneSupersededArchiveVersion(ctx context.Context, record *stor
 	if err := deleteArchiveBackendObjects(ctx, record); err != nil {
 		return err
 	}
+	// The retired version's cached device files go with it: they may be
+	// past their retention.
+	if err := purgeCachedDeviceFiles(record); err != nil {
+		return err
+	}
 	if localSource && (current == nil || !sameArchiveLocalPath(current.ArchivePath, record.ArchivePath)) && (pending == nil || !sameArchiveLocalPath(pending.ArchiveRecord.ArchivePath, record.ArchivePath)) {
 		if err := removeLocalArchiveDirectory(record.ArchivePath); err != nil {
 			return err
@@ -303,6 +308,14 @@ func sameArchiveLocalPath(left, right string) bool {
 	return leftErr == nil && rightErr == nil && filepath.Clean(leftAbs) == filepath.Clean(rightAbs)
 }
 
+// runWithOwnDeadline runs one cleanup pass on a deadline of its own, taken
+// from the loop's context rather than from the other passes'.
+func runWithOwnDeadline(ctx context.Context, limit time.Duration, pass func(context.Context)) {
+	passCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	pass(passCtx)
+}
+
 func (s *Server) startArchiveCleanupRetry() {
 	if s == nil || s.archiveCleanupOutbox() == nil || s.archiveCleanupCancel != nil {
 		return
@@ -313,6 +326,7 @@ func (s *Server) startArchiveCleanupRetry() {
 		defer close(done)
 		ticker := time.NewTicker(archiveCleanupRetryInterval)
 		defer ticker.Stop()
+		var deviceSwept time.Time
 		runSweep := func() {
 			if !s.isPrimaryExecutionLeader() {
 				return
@@ -332,6 +346,12 @@ func (s *Server) startArchiveCleanupRetry() {
 			}
 			if err := s.pruneManagementPollJournals(sweepCtx, time.Now().UTC()); err != nil && ctx.Err() == nil {
 				slog.Warn("management journal retention pending", "error", err)
+			}
+			// Last, and on its own deadline: republishing large archives
+			// must not use up the other cleanups' time.
+			if time.Since(deviceSwept) >= deviceEvidenceSweepInterval {
+				deviceSwept = time.Now()
+				runWithOwnDeadline(ctx, deviceEvidenceSweepTimeout, s.deleteExpiredDeviceEvidence)
 			}
 		}
 		runSweep()

@@ -729,7 +729,7 @@
                 "Ran",
                 "local",
                 "iPad (simulator, not iPad performance)",
-                "iOS 27.3",
+                "iPadOS 27.3",
                 "820x1180 portrait",
                 "com.example.shop 4.2.0 (120), declared in the script",
                 "not available: no network shaping was recorded for the device's steps",
@@ -795,9 +795,9 @@
             "columns": [
               "Device",
               "Step",
-              "Runs",
+              "Times run",
               "Failed",
-              "No UI time",
+              "Not timed",
               "UI P50 (ms)",
               "UI P90 (ms)",
               "UI P95 (ms)",
@@ -874,8 +874,8 @@
                 "0",
                 "not available: no run settled on a screen (a command-only step)",
                 "not available: no run settled on a screen (a command-only step)",
-                "not available: no run settled on a screen (a command-only step)",
-                "not available: no run settled on a screen (a command-only step)"
+                "not available: command times are summarised only over runs with a UI time: no run settled on a screen (a command-only step)",
+                "not available: command times are summarised only over runs with a UI time: no run settled on a screen (a command-only step)"
               ],
               [
                 "Pixel 7 · Android 14",
@@ -895,8 +895,8 @@
               "Samples",
               "CPU avg (%)",
               "CPU max (%)",
-              "Memory max (MB)",
-              "Memory growth (MB)",
+              "Memory max (MiB)",
+              "Memory growth (MiB)",
               "Battery drop (points)",
               "Janky frames (%)",
               "Sources"

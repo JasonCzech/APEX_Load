@@ -137,6 +137,13 @@ type RunArchiveManifest struct {
 	DeviceEvidenceIncomplete    bool                         `json:"device_evidence_incomplete,omitempty"`
 	DeviceEvidenceOmitted       map[string]int64             `json:"device_evidence_omitted,omitempty"`
 	DevicePixelsKeptAfterSecret bool                         `json:"device_pixels_opt_in_used,omitempty"`
+	// DeviceEvidenceDeleted records the device files deleted when their
+	// retention ended. DeviceArtifacts still declares them (name, size and
+	// SHA-256); Artifacts no longer does, as the archive holds no such file.
+	DeviceEvidenceDeleted *RunArchiveDeviceDeletion `json:"device_evidence_deleted,omitempty"`
+	// DeviceKindNotes say which device sessions were simulators or not
+	// confirmed to be real devices.
+	DeviceKindNotes []string `json:"device_kind_notes,omitempty"`
 	// BrowserInteractionsFile is the run's interaction evidence sidecar;
 	// BrowserInteractionsArtifact describes a generator's sidecar for transfer.
 	BrowserInteractionsFile        string                       `json:"browser_interactions_file,omitempty"`

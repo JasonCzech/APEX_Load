@@ -1107,19 +1107,19 @@ export function buildProtocolStarterTemplates(protocol: string, nextIndex: numbe
           key: 'appium-tap',
           label: 'Tap element',
           description: 'Wait for a device element and tap it.',
-          action: { name: `Tap_${sequence}`, type: 'appium_tap', target: 'submit-button', params: {}, metadata: {}, extractors: [], assertions: [], think_time_after: true },
+          action: { name: `Tap_${sequence}`, type: 'appium_tap', target: '', params: {}, metadata: {}, extractors: [], assertions: [], think_time_after: true },
         },
         {
           key: 'appium-type',
           label: 'Type text',
           description: 'Wait for a text field and type into it.',
-          action: { name: `Type_${sequence}`, type: 'appium_type', target: 'email-input', value: '{{param.user_email}}', params: { clear: true }, metadata: {}, extractors: [], assertions: [], think_time_after: true },
+          action: { name: `Type_${sequence}`, type: 'appium_type', target: '', value: '{{param.user_email}}', params: { clear: true }, metadata: {}, extractors: [], assertions: [], think_time_after: true },
         },
         {
           key: 'appium-wait',
           label: 'Wait for element',
           description: 'Wait until a device element appears.',
-          action: { name: `Wait_${sequence}`, type: 'appium_wait', target: 'home-screen', params: {}, metadata: {}, extractors: [], assertions: [], think_time_after: true },
+          action: { name: `Wait_${sequence}`, type: 'appium_wait', target: '', params: {}, metadata: {}, extractors: [], assertions: [], think_time_after: true },
         },
       ]
     case 'java_vuser':

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
@@ -82,13 +83,24 @@ func localDevicesOpened(counter deviceSessionCounter, groups []TestGroup) map[st
 	return totals
 }
 
+// configuredDevices is how many devices the group was to open: its list's, or
+// for an Appium group without one its VUsers, as compiled or since raised. 0
+// for any other group.
+func configuredDevices(group TestGroup) int {
+	if group.DeviceCount > 0 || !isAppiumProtocol(group.Protocol) {
+		return group.DeviceCount
+	}
+	return max(group.SingleDeviceCount, group.VUsers)
+}
+
 // unopenedDeviceGroups names the device groups known to have opened no
-// device session. A run that has ended no longer holds its scripts; its groups
-// still say how many devices they listed.
+// device session: those with a device list and the other Appium groups, which
+// open their sessions the same way. A run that has ended no longer holds its
+// scripts; its groups still say how many devices they listed.
 func unopenedDeviceGroups(groups []TestGroup, opened map[string]int) []string {
 	var names []string
 	for _, group := range groups {
-		if count, known := opened[group.Name]; known && count == 0 && (isDeviceGroup(group) || group.DeviceCount > 0) {
+		if count, known := opened[group.Name]; known && count == 0 && (isDeviceGroup(group) || configuredDevices(group) > 0) {
 			names = append(names, group.Name)
 		}
 	}
@@ -104,7 +116,8 @@ func deviceRunWarnings(groups []TestGroup, terminationMode string, opened map[st
 	var warnings []string
 	for _, group := range groups {
 		count, known := opened[group.Name]
-		missing := group.DeviceCount - count
+		devices := configuredDevices(group)
+		missing := devices - count
 		if !known || missing <= 0 {
 			continue
 		}
@@ -112,7 +125,12 @@ func deviceRunWarnings(groups []TestGroup, terminationMode string, opened map[st
 		if terminationMode == dsl.TerminationIterations && group.Iterations != nil {
 			iterations = missing * *group.Iterations
 		}
-		warning := fmt.Sprintf("Group %q: %d of %d devices never opened", group.Name, missing, group.DeviceCount)
+		warning := fmt.Sprintf("Group %q: %d of %d devices never opened", group.Name, missing, devices)
+		if group.DeviceCount == 0 {
+			// Without a list the count is the group's planned peak, so a
+			// device here may also never have been tried.
+			warning += " (a session failed, or the run stopped or scaled down first)"
+		}
 		switch {
 		case iterations > 0:
 			warning += fmt.Sprintf(": %d iteration%s not run", iterations, pluralSuffix(iterations))
@@ -122,6 +140,52 @@ func deviceRunWarnings(groups []TestGroup, terminationMode string, opened map[st
 		warnings = append(warnings, warning+".")
 	}
 	return warnings
+}
+
+// deviceSessionAction names the failed row the engine writes when a device
+// session does not open (engine.deviceSessionInitFailureAction).
+const deviceSessionAction = "Device session"
+
+// noteRemoteDeviceSessionErrorsLocked keeps, per group, why the first device
+// session a generator reported as failed did not open.
+func noteRemoteDeviceSessionErrorsLocked(test *ManagedTest, transactions []generatorrpc.TransactionMetric) {
+	for _, row := range transactions {
+		if row.Success || row.Name != deviceSessionAction || row.ErrorMessage == "" || test.remoteDeviceErrors[row.Group] != "" {
+			continue
+		}
+		if test.remoteDeviceErrors == nil {
+			test.remoteDeviceErrors = make(map[string]string)
+		}
+		test.remoteDeviceErrors[row.Group] = row.ErrorMessage
+	}
+}
+
+// localDeviceErrors is remoteDeviceErrors for a run of this process.
+func localDeviceErrors(mge *engine.MultiGroupEngine, groups []TestGroup) map[string]string {
+	reasons := map[string]string{}
+	for _, group := range groups {
+		if err := mge.GroupDeviceSessionError(group.Name); err != nil {
+			reasons[group.Name] = err.Error()
+		}
+	}
+	return reasons
+}
+
+// withDeviceSessionError adds, to the reason of a run that opened no device,
+// why the first Appium group without a device list could not: a single
+// device's error says what to do. The advice comes first, so the engine's
+// "start the appium session: " is left off.
+func withDeviceSessionError(groups []TestGroup, reason string, reasons map[string]string) string {
+	if reason != noDeviceOpenedError {
+		return reason
+	}
+	for _, group := range groups {
+		if isDeviceGroup(group) || group.DeviceCount > 0 || reasons[group.Name] == "" {
+			continue
+		}
+		return reason + ": " + strings.TrimPrefix(reasons[group.Name], "start the appium session: ")
+	}
+	return reason
 }
 
 // deviceGroupsFinalState fails a completed run that consists of device

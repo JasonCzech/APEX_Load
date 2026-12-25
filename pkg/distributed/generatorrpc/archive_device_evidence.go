@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -199,6 +200,14 @@ func copyDeviceArtifactIntoArchive(runRoot *os.Root, budget *generatorArchiveByt
 	return writeDeviceArtifactIntoArchive(runRoot, budget, source, length, name)
 }
 
+// deviceEvidenceFileMode and deviceEvidenceDirMode are the modes of a
+// device file (screen video, screenshot, log) and of the run directory that
+// holds one.
+const (
+	deviceEvidenceFileMode = 0o600
+	deviceEvidenceDirMode  = 0o700
+)
+
 // writeDeviceArtifactIntoArchive writes length bytes from source as the
 // archive's file name within the optional-evidence allowance and returns
 // its digest and size, or the omission reason.
@@ -206,7 +215,12 @@ func writeDeviceArtifactIntoArchive(runRoot *os.Root, budget *generatorArchiveBy
 	if !budget.admitOptional(length) {
 		return "", 0, protocol.DeviceEvidenceOmittedArchiveQuota, errors.New("archive has no room for optional evidence")
 	}
-	file, err := replaceGeneratorArchiveFile(runRoot, name, 0o644)
+	// The run's directory holds pixels from here on: this account's only.
+	if err := runRoot.Chmod(".", deviceEvidenceDirMode); err != nil {
+		// A volume that refuses the change keeps the directory as it was.
+		slog.Warn("could not restrict a device evidence directory's permissions", "error", err)
+	}
+	file, err := replaceGeneratorArchiveFile(runRoot, name, deviceEvidenceFileMode)
 	if err != nil {
 		budget.releaseOptional(length)
 		return "", 0, protocol.DeviceEvidenceOmittedTransfer, err

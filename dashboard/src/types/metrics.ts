@@ -48,6 +48,11 @@ export interface DeviceMetrics {
   app_not_responding?: number
   /** A frozen app could not be detected on the device (iOS without the freeze check): app_not_responding is not measured. */
   no_hang_watch?: boolean
+  /** The freeze check is on with no look answered yet, or one was answered. */
+  no_hang_pending?: boolean
+  no_hang_proved?: boolean
+  /** An iPad's hardware model. */
+  device_model?: string
 }
 
 /**

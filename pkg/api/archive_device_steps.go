@@ -207,6 +207,9 @@ type DeviceStepLaunch struct {
 	CountedAs string   `json:"counted_as,omitempty"`
 	LaunchMs  *float64 `json:"launch_ms,omitempty"`
 	OSState   string   `json:"os_state,omitempty"`
+	// NotCounted is set for a launch whose time the protocol did not count:
+	// the step has no launch time, whatever its ui_ms says.
+	NotCounted bool `json:"not_counted,omitempty"`
 }
 
 // Steps cache: a session's steps, built once with the full row cap, are kept
@@ -615,6 +618,7 @@ func deviceStepRowOf(tx *TransactionEvent) DeviceStepRow {
 		row.Launch.Mode, _ = launch["mode"].(string)
 		row.Launch.CountedAs, _ = launch["counted_as"].(string)
 		row.Launch.OSState, _ = launch["os_state"].(string)
+		row.Launch.NotCounted = deviceExperienceLaunchUnmeasured(tx) != ""
 	}
 	return row
 }

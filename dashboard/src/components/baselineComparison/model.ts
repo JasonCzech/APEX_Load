@@ -55,6 +55,8 @@ export interface Measurement {
 // One device and step of a run (no step: the device's whole run), from its run report's device experience (MP7.2).
 export interface DeviceMeasurement {
   device: string; device_label?: string; device_kind?: string; group?: string; vuser_id?: number; step?: string; runs?: number; failed?: number
+  /** Successful runs with no UI time because the screen was already there before the command. */
+  ready_before_tap?: number
   /** UI times (launch times on a launch step) behind the P90; a regression verdict needs 100 on each side. */
   ui_samples?: number; idle_wait_samples?: number; launch?: boolean; ui_p90_ms?: number; launch_p90_ms?: number
   /** The launches behind the P90, by the mode that happened. */
@@ -267,7 +269,9 @@ export function verdictAdvice(snapshot: ComparisonSnapshot): string {
   // The evidence names one reason per row (too few samples first), so the mix is read from the held rows themselves.
   const held = heldDevicePairs(snapshot)
   const heldFor = (start: string) => (snapshot.devices ?? []).some(row => Object.entries(row.baselines).some(([baselineId, cell]) => held.has(devicePair(row.id, baselineId)) && cell?.qualification?.some(reason => reason.startsWith(start))))
-  if (heldFor('More runs failed')) out.push('A device step with more failed runs than in the baseline gets no pass, because its times leave the failed runs out. Open the failed runs to see why they failed.')
+  if (heldFor('More runs failed than')) out.push('A device step with more failed runs than in the baseline gets no pass, because its times leave the failed runs out. Open the failed runs to see why they failed.')
+  if (heldFor('More runs failed or were not timed')) out.push('A device step with more failed or untimed runs than in the baseline gets no pass, because its times leave those runs out. Open the run to see why they failed or were not timed.')
+  if (heldFor('The baseline had more runs')) out.push('A slower device step against a baseline that lost more runs is not judged, because the baseline\u2019s times leave those runs out. Compare with a baseline that lost fewer.')
   if (heldFor('Launch times mix')) {
     out.push('A launch step that mixes cold and warm launches needs at least 95% of them in one mode, the same one in both runs. Set the same params.mode in both: cold when the system often ends the app in the background, warm for an app the system keeps alive.')
   }
@@ -366,6 +370,50 @@ export function deviceMeasurementText(measurement: Measurement | undefined, run?
   if (!device) return run?.devices_unavailable ? 'Not available' : 'Not in this run'
   const kind = deviceKindText(device.device_kind)
   return `${deviceFiguresText(device, measurementValue(measurement, 'p50'))}${kind ? ` · ${kind}` : ''}`
+}
+
+/** A step row's figures apart, for the Devices table's columns. p90 is the launch P90 on a launch step; detail is what qualifies it. */
+export interface DeviceStepFigures { p90?: number; unavailable?: string; detail: string; failed: string; notTimed: string; alreadyThere?: number }
+
+export function deviceStepFigures(measurement: Measurement | undefined): DeviceStepFigures | undefined {
+  const device = measurement?.device
+  if (!device?.step) return undefined
+  const p90 = device.launch ? device.launch_p90_ms : device.ui_p90_ms
+  const runs = device.runs ?? 0
+  const median = measurementValue(measurement, 'p50')
+  const cold = device.launch_cold ?? 0
+  const warm = device.launch_warm ?? 0
+  const detail = [
+    p90 !== undefined && median ? `median ${Math.round(median)} ms` : '',
+    p90 !== undefined ? `${device.ui_samples ?? 0} samples` : '',
+    device.launch ? `launch time${cold + warm > 0 ? ` (${cold} cold, ${warm} warm)` : ''}` : '',
+    p90 !== undefined && device.idle_wait_samples ? `${device.idle_wait_samples} may include the driver's idle wait` : '',
+    deviceKindText(device.device_kind),
+  ].filter(Boolean).join(' · ')
+  return {
+    p90, detail,
+    unavailable: p90 === undefined ? device.unavailable || 'No UI time' : undefined,
+    failed: runs ? `${device.failed ?? 0} of ${runs}` : '—',
+    alreadyThere: device.ready_before_tap || undefined,
+    notTimed: runs ? String(Math.max(0, runs - (device.failed ?? 0) - (device.ui_samples ?? 0))) : '—',
+  }
+}
+
+/** The P90's change from a baseline, with its sign and percent; '—' when one side has none. */
+export function deviceChangeText(delta: number | undefined, pct: number | undefined, baseline: number | undefined): string {
+  if (delta === undefined) return '—'
+  const share = pct ?? (baseline ? delta / baseline * 100 : undefined)
+  const sign = (value: number) => value > 0 ? '+' : ''
+  return `${sign(delta)}${Math.round(delta)} ms${share === undefined ? '' : ` (${sign(share)}${share.toFixed(1)}%)`}`
+}
+
+/** How far the baselines' own P90s of a step are apart: with two runs of the same kind, the run-to-run noise. */
+export function deviceBaselineSpreadText(values: ReadonlyArray<number | undefined>): string {
+  const known = values.filter((value): value is number => value !== undefined)
+  if (known.length < 2) return '—'
+  const low = Math.min(...known)
+  const spread = Math.max(...known) - low
+  return `${Math.round(spread)} ms${low ? ` (${(spread / low * 100).toFixed(1)}%)` : ''}`
 }
 
 // A step's times cover its successful, timed runs only, so the failed and untimed runs are always named beside them.

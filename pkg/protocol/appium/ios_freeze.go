@@ -74,6 +74,7 @@ const (
 const (
 	freezeOnDeviceCloud   = "it works only on your own Appium server, not on a device cloud"
 	freezeLimitNotTaken   = "the accessibilityDeadline in the script is not a number of seconds from 5 to 600, so the check stayed off"
+	freezeSettingsUnread  = "the Appium server's settings could not be read as the session opened"
 	freezeNotOffered      = "the Appium server did not list the setting (it needs XCUITest driver 12.22.4 or newer)"
 	freezeLimitTooLong    = "the limit is over 5 s, and a zero is claimed only with 5 s"
 	freezeScreenshotProbe = "the screenshot probe looks at no element, so a frozen screen looks like a still one"
@@ -259,7 +260,9 @@ func (l *lookLog) note(path string, body any, sent, now time.Time, answered bool
 // freezeCheck is what the adapter knows of its session's check.
 type freezeCheck struct {
 	// usable: the session's server has the setting, and no write of it failed.
-	usable bool
+	// unread: its settings were not answered as it opened, so whether it has
+	// the setting is not known.
+	usable, unread bool
 	// unproven: a look or a session of this virtual user left it open whether
 	// the app froze, so its zero is not claimed any more.
 	unproven bool
@@ -333,6 +336,8 @@ func (a *Appium) resetFreezeCheck() {
 // also by its last lookup.
 func (a *Appium) endFreezeCheck() {
 	switch looks := a.driver.looks.now(); {
+	case a.freeze.unread:
+		a.unprove(freezeSettingsUnread)
 	case !a.freeze.usable:
 	case looks.blocked || !looks.hiddenAt.IsZero():
 		a.unprove(freezeMayBeHidden)
@@ -363,6 +368,8 @@ func (a *Appium) freezeUnavailable() string {
 		a.freeze.why = freezeOnDeviceCloud
 	case !a.wantsFreezeCheck():
 		a.freeze.why = freezeLimitNotTaken
+	case a.freeze.unread:
+		a.freeze.why = freezeSettingsUnread
 	case !a.freeze.usable:
 		a.freeze.why = freezeNotOffered
 	case a.driver.looks.limit > maxProvenFreezeLimit:

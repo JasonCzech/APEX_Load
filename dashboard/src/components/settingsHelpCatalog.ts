@@ -730,7 +730,7 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     scopeLabel: 'Entire deployment',
     bounds: 'Integer >= 1 day (7 by default)',
     whatItDoes: 'Sets how many days after a run its device screen recordings, screenshots and device logs can be downloaded.',
-    implications: 'They can show personal data on the device, so they stop being served after this window, but their files are not deleted: they stay in the run archive, on disk or in object storage, until that archive is pruned. Archive pruning is off by default and runs only when you apply it, so until then the files are kept without limit.',
+    implications: 'They can show personal data on the device, so after this window they stop being served and APEX deletes the files from the run archive, on disk or in object storage, at its next hourly check. The rest of the run stays, and its integrity check records when the files were deleted. A shorter value deletes older files at the next check; they cannot be brought back. Copies that are not the archive, such as bucket object versions, backups or downloads, are not touched.',
   },
   {
     key: 'archive_retention.har_artifact_dir',

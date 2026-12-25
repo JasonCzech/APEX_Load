@@ -62,7 +62,8 @@ export function deviceHistoryValues(summary: DeviceSummary | undefined): Record<
     if (device.skipped_ticks && device.skipped_ticks > 0) values[deviceSeriesKey('skipped_ticks', device.device_label)] = device.skipped_ticks
     if (device.crash_watch) {
       values[deviceSeriesKey('app_crashes', device.device_label)] = device.app_crashes ?? 0
-      if (!device.no_hang_watch || device.app_not_responding) values[deviceSeriesKey('app_not_responding', device.device_label)] = device.app_not_responding ?? 0
+      const unproven = device.no_hang_watch || (device.no_hang_pending && !device.no_hang_proved)
+      if (!unproven || device.app_not_responding) values[deviceSeriesKey('app_not_responding', device.device_label)] = device.app_not_responding ?? 0
     }
   }
   return values

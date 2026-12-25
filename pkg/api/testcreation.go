@@ -4075,6 +4075,9 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	testGroup.script = &scriptCopy
 	testGroup.NoDeviceTransitionTransactions = appiumScriptEmitsNoDeviceTransitions(&scriptCopy)
 	testGroup.DeviceCount = len(dsl.AppiumDevices(&scriptCopy))
+	if testGroup.DeviceCount == 0 && isAppiumProtocol(testGroup.Protocol) {
+		testGroup.SingleDeviceCount = testGroup.VUsers
+	}
 	testGroup.DeviceProvider = scriptDeviceProvider(&scriptCopy)
 	if !keepsScriptRuntime {
 		scriptRuntime.maskDeviceList(script.Script, testGroup.DeviceProvider)

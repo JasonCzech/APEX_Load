@@ -119,7 +119,8 @@ export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock
     // button (Safari) leaves only the step's own bar, still marked selected.
     const target = opener.current?.isConnected ? opener.current : panel.current?.closest('.device-experience')?.querySelector<HTMLElement>('.device-step.is-selected')
     onClose()
-    target?.focus()
+    // A panel a log line showed did not move the page, and closing it must not either.
+    target?.focus(focusRequest === undefined ? { preventScroll: true } : undefined)
   }
   const { row } = step
   const crash = row.crash

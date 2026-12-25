@@ -25,7 +25,7 @@ export default function CommandCenterDeviceOpeningNote({ test }: { test: Pick<Te
   if (!names.length) return null
   return (
     <section className="command-panel" aria-label="Device session opening">
-      <p role="status">No step yet from {names.join(', ')}. A device session can take minutes to open, and longer the first time, while Appium builds its helper app on the Mac for an iPad. A group with a start offset opens its session when the offset has passed.</p>
+      <p role="status">No step yet from {names.join(', ')}. A device session can take minutes to open, and longer the first time, while Appium builds its helper app on the Mac for an iPad. The load does not wait for it, and a device that cannot open does not stop the load. The run&apos;s duration already counts, so add this time to the scenario. A group with a start offset opens its session when the offset has passed.</p>
     </section>
   )
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
 )
@@ -52,13 +53,25 @@ func mayBeTheInstalledApp(pkg string) bool {
 	return openedAndroidApp(pkg) && !slices.Contains(neverTheInstalledApp, strings.TrimSpace(pkg))
 }
 
+// iosAppListTimeout bounds the list of an iPad's apps. Appium runs one command
+// at a time and the iPad may take up to two minutes to list them, so a shorter
+// wait would leave the first step queued behind it, inside its measured time.
+const iosAppListTimeout = 2 * time.Minute
+
 // identifyApp settles which build of the app the session runs, first hit
 // first: the provider's session details (completeRecord has added them), a
 // package query on a local Android device or the list of the apps on an
-// iPad of the script's own server, then what the script declares.
+// iPad of the script's own server, then what the script declares. A version
+// the script declares is not taken for an iPad that may keep an older build
+// (deviceprovider.IOSKeepsInstalledApp).
 func (a *Appium) identifyApp(ctx context.Context, record, previous deviceprovider.SessionRecord) deviceprovider.SessionRecord {
 	app := a.app
 	app.ID = a.appUnderTest()
+	// An app file alone names no bundle id: the one in front is its app.
+	listsApps := a.ownIOS && record.DeviceKind != deviceprovider.DeviceKindSimulator
+	if app.ID == "" && listsApps && a.opensInstalledApp() {
+		app.ID = a.activeIOSApp(ctx)
+	}
 	if record.AppSource == "" && previous.AppSource == deviceprovider.AppSourceProvider {
 		// A renewed session opened the same reference; the cloud has only
 		// not listed it yet.
@@ -73,7 +86,7 @@ func (a *Appium) identifyApp(ctx context.Context, record, previous deviceprovide
 		}
 	}
 	// A simulator has no such list, so it is not asked.
-	if record.AppSource == "" && a.ownIOS && record.DeviceKind != deviceprovider.DeviceKindSimulator && strings.TrimSpace(app.ID) != "" {
+	if record.AppSource == "" && listsApps && strings.TrimSpace(app.ID) != "" {
 		version, build := a.installedIOSApp(ctx, strings.TrimSpace(app.ID))
 		record = record.WithAppBuild(deviceprovider.AppSourceDevice, version, build)
 	}
@@ -81,7 +94,32 @@ func (a *Appium) identifyApp(ctx context.Context, record, previous deviceprovide
 		// The same app on the same device; this session's query failed.
 		record = record.WithAppBuild(previous.AppSource, previous.AppVersion, previous.AppBuild)
 	}
-	return record.WithDeclaredApp(app)
+	record = record.WithDeclaredApp(app)
+	if record.AppSource == deviceprovider.AppSourceDeclared && a.ownIOS && deviceprovider.IOSKeepsInstalledApp(app, a.capabilities) {
+		record.AppVersion, record.AppBuild, record.AppSource = "", "", deviceprovider.AppSourceUnknown
+	}
+	return record
+}
+
+// activeIOSApp is the bundle id of the app in front on an iPad as its session
+// opens (mobile: activeAppInfo). Empty without an answer, and for one of
+// iPadOS's own or WebDriverAgent, which is in front when the app did not start.
+func (a *Appium) activeIOSApp(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, hubProbeTimeout)
+	defer cancel()
+	var active struct {
+		BundleID any `json:"bundleId"`
+	}
+	// Apart: a failure here says nothing of the session's other commands.
+	if a.driver.apart().execute(ctx, a.session, "mobile: activeAppInfo", nil, &active) != nil {
+		return ""
+	}
+	bundle, _ := active.BundleID.(string)
+	bundle = strings.TrimSpace(bundle)
+	if strings.HasPrefix(bundle, "com.apple.") || strings.Contains(bundle, "WebDriverAgent") {
+		return ""
+	}
+	return bundle
 }
 
 // installedIOSApp asks an iPad which build of the bundle is installed
@@ -90,7 +128,7 @@ func (a *Appium) identifyApp(ctx context.Context, record, previous deviceprovide
 // and nothing else of it is kept. Both are empty without an answer: the
 // version is then not known, and the session goes on.
 func (a *Appium) installedIOSApp(ctx context.Context, bundle string) (version, build string) {
-	ctx, cancel := context.WithTimeout(ctx, hubProbeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, iosAppListTimeout)
 	defer cancel()
 	args := []any{map[string]any{"returnAttributes": []string{"CFBundleShortVersionString", "CFBundleVersion"}}}
 	var apps map[string]json.RawMessage

@@ -181,6 +181,12 @@ func (run *vuserRun) initialize() bool {
 		// and the explicit graceful-stop boundary.
 		initBoundaryCtx, cancelInitBoundary := context.WithCancel(run.ctx)
 		stopInitBoundaryLink := context.AfterFunc(run.entitledBoundaryCtx, cancelInitBoundary)
+		// A session lost while it waited to start is opened again first.
+		if renewer, renews := run.vu.Proto.(protocol.SessionRenewer); renews && renewer.SessionLost() {
+			if err := renewer.RenewSession(initBoundaryCtx); err != nil && initBoundaryCtx.Err() == nil {
+				run.vu.recordSessionRenewalError(err)
+			}
+		}
 		ok := run.vu.runLifecycleActionsWithContexts(run.iterCtx, initBoundaryCtx, run.vu.Script.Init, "init", false, run.logger, run.logCfg, run.cfg.ErrorHandling)
 		stopInitBoundaryLink()
 		cancelInitBoundary()

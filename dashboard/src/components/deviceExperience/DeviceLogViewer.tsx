@@ -578,7 +578,7 @@ export default function DeviceLogViewer({ testId, laneLabel, sessionKey, logs, o
           )}
           <div className="device-log-footer">
             {state.status === 'loading' && <span className="run-report-muted">Loading the device log…</span>}
-            {data && <span className="run-report-muted">{`${rows.length.toLocaleString()} lines shown of ${data.total_lines.toLocaleString()}`}{data.partial ? '; the read stopped at its bound before the page filled' : ''}</span>}
+            {data && <span className="run-report-muted">{`${rows.length.toLocaleString()} lines shown of ${data.total_lines.toLocaleString()}`}{data.partial ? '; only part of the log was read, so this page is not full' : ''}</span>}
             {pageData?.next_cursor && (
               <button type="button" className="btn btn-sm btn-secondary" onClick={() => read({ cursor: pageData.next_cursor, append: true, includeLine: lastRequest.current.includeLine })}>Load more</button>
             )}

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const baselineComparisonRuleVersion = "baseline-comparison-v2"
+const baselineComparisonRuleVersion = "baseline-comparison-v3"
 const maxBaselineComparisonWindows = 128
 const maxBaselineComparisonCells = 4096
 
@@ -213,6 +213,9 @@ type BaselineDeviceMeasurement struct {
 	Step   string `json:"step,omitempty"`
 	Runs   int64  `json:"runs,omitempty"`
 	Failed int64  `json:"failed,omitempty"`
+	// ReadyBeforeTap is how many successful runs had no UI time because the
+	// screen was already there before the command.
+	ReadyBeforeTap int64 `json:"ready_before_tap,omitempty"`
 	// UISamples is how many successful runs had a UI time (a launch time on
 	// a launch step).
 	UISamples int64 `json:"ui_samples,omitempty"`

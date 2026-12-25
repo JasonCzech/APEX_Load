@@ -370,6 +370,21 @@ const metricSLADeviceCrashWatch = "\x00crash_watch"
 // NoHangWatch): their not-responding count is not measured.
 const metricSLADeviceNoHangWatch = "\x00no_hang_watch"
 
+// metricSLADeviceHangPending and metricSLADeviceHangProved are the sourced
+// keys of the labels whose freeze check said its zero was not proven yet, and
+// that it was.
+const (
+	metricSLADeviceHangPending = "\x00no_hang_pending"
+	metricSLADeviceHangProved  = "\x00no_hang_proved"
+	// metricSLADeviceModelIPad is the sourced key of the labels whose
+	// results named an iPad's model.
+	metricSLADeviceModelIPad = "\x00ipad"
+)
+
+// metricSLADeviceHangPendingText is an unjudged not-responding series of an
+// active run whose freeze check has had no answered look.
+const metricSLADeviceHangPendingText = "not measured yet: no look at the app's screen has been answered with the freeze check on, so zero events prove nothing so far"
+
 // metricSLADeviceHangNotMeasured is an unjudged not-responding series of
 // such a label.
 const metricSLADeviceHangNotMeasured = protocol.DeviceNotRespondingNotMeasured + ": the freeze check was off or could not tell for part of the run, so zero events prove nothing; see \"App stopped or frozen on an iPad\" in the guide, or limit the SLA to another device with device_label"
@@ -493,6 +508,15 @@ func (e *metricSLADeviceEvidence) addRow(row metricSLADeviceRow) {
 			}
 			if device.NoHangWatch {
 				e.noteSourced(metricSLADeviceNoHangWatch, label)
+			}
+			if device.NoHangPending {
+				e.noteSourced(metricSLADeviceHangPending, label)
+			}
+			if device.NoHangProved {
+				e.noteSourced(metricSLADeviceHangProved, label)
+			}
+			if device.DeviceModel != "" {
+				e.noteSourced(metricSLADeviceModelIPad, label)
 			}
 			for name, metric := range device.Metrics {
 				if metric != nil && metric.Count > 0 {
@@ -686,7 +710,20 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 	// notMeasured counts the devices whose not-responding events the
 	// observer cannot detect, and why are their sessions' own reasons.
 	notMeasured := 0
+	// waiting counts those of them whose freeze check of an active run has
+	// had no answered look yet.
+	waiting := 0
 	var why []string
+	// leftOut counts the other devices an SLA that ignores what it cannot
+	// judge passed over, and leftWhy their reasons.
+	leftOut := 0
+	var leftWhy []string
+	leave := func(reason string) {
+		leftOut++
+		if !slices.Contains(leftWhy, reason) {
+			leftWhy = append(leftWhy, reason)
+		}
+	}
 	for _, label := range matching {
 		dimensions := map[string]string{analysis.DeviceMetricSLADimension: label}
 		s := e.series[i][label]
@@ -694,13 +731,18 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 			if !strict {
 				// Not judged on this device: a warning never makes the run
 				// incomplete, and a default ignores what it cannot match.
+				if e.sourcedOn(sla.MetricSLA, label) {
+					leave(metricSLADeviceNoSamples)
+				} else {
+					leave(e.sourceText(sla.Metric, label))
+				}
 				continue
 			}
 			message := metricSLADeviceNoSamples
 			if !e.sourcedOn(sla.MetricSLA, label) {
 				message = e.sourceText(sla.Metric, label)
 			}
-			series = append(series, analysis.MetricSLASeriesResult{Dimensions: dimensions, Status: analysis.MetricSLAStatusNotEvaluated, Message: message})
+			series = append(series, analysis.MetricSLASeriesResult{SourceName: e.seriesName(label), Dimensions: dimensions, Status: analysis.MetricSLAStatusNotEvaluated, Message: message})
 			continue
 		}
 		var result analysis.MetricSLASeriesResult
@@ -724,7 +766,9 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 		unjudged, hang := "", false
 		// Such a device still fails on events counted on it (its label's
 		// other sessions may detect them), but never passes.
-		noHangWatch := sla.Metric == analysis.DeviceSLAMetricAppNotResponding && e.sourced[metricSLADeviceNoHangWatch][label]
+		cannot := e.sourced[metricSLADeviceNoHangWatch][label]
+		unproven := e.sourced[metricSLADeviceHangPending][label] && !e.sourced[metricSLADeviceHangProved][label]
+		noHangWatch := sla.Metric == analysis.DeviceSLAMetricAppNotResponding && (cannot || unproven)
 		switch {
 		case noHangWatch && s.total == 0:
 			hang = true
@@ -751,16 +795,24 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 				why = append(why, reason)
 			}
 			unjudged = metricSLADeviceHangText(reason)
+			if !cannot && !e.liveUntil.IsZero() {
+				unjudged = metricSLADeviceHangPendingText
+				waiting++
+			}
 			notMeasured++
 		}
 		if unjudged != "" {
 			if !strict {
 				skipped = unjudged
+				if !hang {
+					leave(unjudged)
+				}
 				continue
 			}
 			result = analysis.MetricSLASeriesResult{Status: analysis.MetricSLAStatusNotEvaluated, Message: unjudged}
 		}
 		result.Dimensions = dimensions
+		result.SourceName = e.seriesName(label)
 		series = append(series, result)
 	}
 	var missing []analysis.MetricSLASeriesResult
@@ -799,13 +851,39 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 	}
 	switch {
 	case notMeasured == 0:
+	case waiting == notMeasured && result.Status == analysis.MetricSLAStatusNotEvaluated && result.SeriesNotEvaluated == notMeasured:
+		result.Message = fmt.Sprintf("%s: %s", reportCountNoun(int64(notMeasured), "device", "devices"), metricSLADeviceHangPendingText)
+	case waiting == notMeasured && result.Status == analysis.MetricSLAStatusPass:
+		result.Message += fmt.Sprintf("; %s left out: %s", reportCountNoun(int64(notMeasured), "device", "devices"), metricSLADeviceHangPendingText)
 	case result.Status == analysis.MetricSLAStatusNotEvaluated && result.SeriesNotEvaluated == notMeasured:
 		result.Message = fmt.Sprintf("%s: %s", reportCountNoun(int64(notMeasured), "device", "devices"), metricSLADeviceHangText(reason))
 	case result.Status == analysis.MetricSLAStatusPass:
 		// Only a warning or a default leaves such a device out of the rest.
 		result.Message += fmt.Sprintf("; %s left out: %s", reportCountNoun(int64(notMeasured), "device", "devices"), deviceNotRespondingText(reason))
 	}
+	if leftOut > 0 && result.Status == analysis.MetricSLAStatusPass {
+		result.Message += fmt.Sprintf("; %s left out: %s", reportCountNoun(int64(leftOut), "device", "devices"), strings.Join(leftWhy[:min(len(leftWhy), 3)], "; "))
+	}
 	return result
+}
+
+// seriesName is "iPad" for a label that does not say it is one, when its
+// sessions recorded an iPad's model: the label ("iOS 26.1 · tag") stays the
+// series' dimension.
+func (e *metricSLADeviceEvidence) seriesName(label string) string {
+	// The results say the model of an iPad, also while the run is active.
+	if e.sourced[metricSLADeviceModelIPad][label] && !strings.Contains(strings.ToLower(label), "ipad") {
+		return "iPad"
+	}
+	if e.sessions == nil {
+		return ""
+	}
+	for _, key := range e.sessions.recordedOn(label) {
+		if model := e.sessions.sessions.rows[key].record.Model; deviceTitle(label, model) != label {
+			return "iPad"
+		}
+	}
+	return ""
 }
 
 // metricSLADeviceNoSamples is a device series with nothing in the window.

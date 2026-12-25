@@ -96,6 +96,9 @@ type RunArchiveDeviceExperience struct {
 	// AvailabilityNotes say what the check of the groups' devices before
 	// the run could not tell.
 	AvailabilityNotes []string `json:"availability_notes,omitempty"`
+	// EvidenceDeletedAt is when the run's device video, screenshots and logs
+	// were deleted, at the end of their retention.
+	EvidenceDeletedAt time.Time `json:"evidence_deleted_at,omitzero"`
 	// TimingNotes say which step runs were not timed and which times may
 	// include the driver's wait for a still app.
 	TimingNotes []string `json:"timing_notes,omitempty"`
@@ -194,11 +197,14 @@ type DeviceExperienceDevice struct {
 	// NotRespondingFromMetrics are the part of them no step named (found
 	// after the last step or between sessions), taken from the device
 	// metrics of the device only this row used.
-	Crashes                  *int64                   `json:"crashes,omitempty"`
-	NotResponding            *int64                   `json:"not_responding,omitempty"`
-	CrashesUnavailable       string                   `json:"crashes_unavailable,omitempty"`
-	NotRespondingUnavailable string                   `json:"not_responding_unavailable,omitempty"`
-	CrashesFromMetrics       int64                    `json:"crashes_from_metrics,omitempty"`
+	Crashes                  *int64 `json:"crashes,omitempty"`
+	NotResponding            *int64 `json:"not_responding,omitempty"`
+	CrashesUnavailable       string `json:"crashes_unavailable,omitempty"`
+	NotRespondingUnavailable string `json:"not_responding_unavailable,omitempty"`
+	CrashesFromMetrics       int64  `json:"crashes_from_metrics,omitempty"`
+	// CrashesClosedFromOutside counts, among Crashes, the app being closed by
+	// something else than itself (ClosedFromOutside on the step).
+	CrashesClosedFromOutside int64                    `json:"crashes_closed_from_outside,omitempty"`
 	NotRespondingFromMetrics int64                    `json:"not_responding_from_metrics,omitempty"`
 	Evidence                 DeviceExperienceEvidence `json:"evidence"`
 	// PixelsNote says why the device's screenshots and video were not kept:
@@ -217,6 +223,9 @@ type DeviceExperienceDevice struct {
 	// could not run.
 	noHangWatch       bool
 	freezeUnavailable string
+	// videoRecording is "on" or "off" as far as the session's evidence
+	// tells whether its screen was recorded, else empty.
+	videoRecording string
 }
 
 // deviceExperienceCrashCount is a count of crashes and not-responding
@@ -446,13 +455,18 @@ func (b *deviceExperienceBucket) add(value float64, n int64, at time.Time) {
 }
 
 type deviceExperienceSessionAcc struct {
-	steps, failed int64
-	first, last   time.Time
-	networks      []string
-	crashWatch    bool
+	// closedFromOutside counts the crashes that were the app being closed.
+	closedFromOutside int64
+	steps, failed     int64
+	first, last       time.Time
+	networks          []string
+	crashWatch        bool
 	// noHangWatch is set when an observer of the VUser could not detect a
 	// frozen app: zero not-responding events are then not measured.
 	noHangWatch bool
+	// hangPending and hangProved are the rows' no_hang_pending and
+	// no_hang_proved: pending alone means the zero was never proven.
+	hangPending, hangProved bool
 	// crashes and notResponding count the events of each of the VUser's
 	// device sessions (recordings): the events its first row names, then
 	// what its observer's running totals grew by. The totals belong to the
@@ -604,6 +618,8 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 		if device.CrashWatch {
 			session.crashWatch = true
 			session.noHangWatch = session.noHangWatch || device.NoHangWatch
+			session.hangPending = session.hangPending || device.NoHangPending
+			session.hangProved = session.hangProved || device.NoHangProved
 			crashes, notResponding := int64(device.AppCrashes), int64(device.AppNotResponding)
 			var added deviceExperienceCrashCount
 			if !recording.seen {
@@ -619,6 +635,9 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 				recording.maxNotResponding = max(recording.maxNotResponding, notResponding)
 			}
 			session.crashes += added.crashes
+			if added.crashes > 0 && deviceExperienceClosedFromOutside(tx) {
+				session.closedFromOutside++
+			}
 			session.notResponding += added.notResponding
 			session.countCrashes(strings.TrimSpace(device.DeviceLabel), added)
 		}
@@ -811,6 +830,14 @@ func deviceExperienceRowCrashEvents(tx *TransactionEvent) (crashes, notRespondin
 		}
 	}
 	return crashes, notResponding
+}
+
+// deviceExperienceClosedFromOutside reports a step row whose crash is the app
+// having been closed from outside.
+func deviceExperienceClosedFromOutside(tx *TransactionEvent) bool {
+	excerpt, _ := tx.ProtocolEvidence[deviceCrashEvidenceKey].(map[string]any)
+	closed, _ := excerpt["closed_from_outside"].(bool)
+	return closed
 }
 
 // deviceExperienceLaunchUnmeasured is why the protocol did not count a
@@ -1103,7 +1130,8 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 		case acc.crashWatch:
 			crashes, notResponding := acc.crashes, acc.notResponding
 			device.Crashes, device.NotResponding = &crashes, &notResponding
-			device.noHangWatch = acc.noHangWatch
+			device.CrashesClosedFromOutside = acc.closedFromOutside
+			device.noHangWatch = acc.noHangWatch || acc.hangPending && !acc.hangProved
 			device.labelCrashes, device.labelCrashesPartial = maps.Clone(acc.labelCrashes), acc.labelCrashesPartial
 		default:
 			reason := ""
@@ -1117,6 +1145,7 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 		}
 		device.Evidence = deviceExperienceEvidenceFor(evidence[e.key], in.evidenceNote)
 		device.PixelsNote = deviceExperiencePixelsNote(e.session, evidence[e.key])
+		device.videoRecording = deviceExperienceVideoRecording(device.Evidence, evidence[e.key])
 		out.Devices = append(out.Devices, device)
 	}
 
@@ -1183,7 +1212,7 @@ func (s *deviceExperienceSessionAcc) otherLabels(latest string) (renewed, parall
 func deviceExperienceHangUnmeasured(device DeviceExperienceDevice, metrics *protocol.DeviceSummary) bool {
 	return metrics != nil && slices.ContainsFunc(deviceExperienceLabels(device), func(label string) bool {
 		summary := metrics.Devices[label]
-		return summary != nil && summary.NoHangWatch
+		return summary.HangUnproven()
 	})
 }
 
@@ -1467,14 +1496,14 @@ func (a *archiveDeviceExperienceAccumulator) timingNotes() []string {
 		inDoubt += timing.inDoubt
 	}
 	if readyBefore > 0 {
-		notes = append(notes, fmt.Sprintf("%s not timed: the screen was already there before the command. Such a run has no UI time and is judged against no target. If a step often shows this, name an element in params.ready that only the next screen has.", reportCountNoun(readyBefore, "step run was", "step runs were")))
+		notes = append(notes, fmt.Sprintf("%s not timed: the screen was already there before the command. Such a run has no UI time and is judged against no target. If a step often shows this, name an element in Next screen's element (params.ready) that only the next screen has.", reportCountNoun(readyBefore, "step run was", "step runs were")))
 	}
 	if inDoubt > 0 {
 		notes = append(notes, fmt.Sprintf("%s not timed: when the next screen came is not known (the screen before the command could not be read, or the freeze check may have hidden it for a moment). Such a run has no UI time and is judged against no target.", reportCountNoun(inDoubt, "step run was", "step runs were")))
 	}
 	notes = append(notes, a.idleWaitWarnings()...)
 	if a.idleCommands > 0 {
-		notes = append(notes, fmt.Sprintf("The command times of %s that did not settle on a screen may include the driver's wait for the app to be still (warning %s). To time such a step to its next screen, name an element of that screen in params.ready.", reportCountNoun(a.idleCommands, "step run", "step runs"), protocol.WarningIdleWaitIncluded))
+		notes = append(notes, fmt.Sprintf("The command times of %s that did not settle on a screen may include the driver's wait for the app to be still (warning %s). To time such a step to its next screen, name an element of that screen in Next screen's element (params.ready).", reportCountNoun(a.idleCommands, "step run", "step runs"), protocol.WarningIdleWaitIncluded))
 	}
 	return notes
 }
@@ -1531,6 +1560,9 @@ func (a *archiveDeviceExperienceAccumulator) resourceRows(metrics *protocol.Devi
 			}
 			if source, ok := sources[name]; ok && strings.TrimSpace(source.Unavailable) != "" {
 				return nil, strings.TrimSpace(source.Unavailable)
+			}
+			if summary.SampleCount == 0 && deviceExperienceMetricsOff(label, sessions) {
+				return nil, "device metrics were off"
 			}
 			return nil, "no sample of it was recorded"
 		}
@@ -1593,6 +1625,22 @@ func (a *archiveDeviceExperienceAccumulator) resourceRows(metrics *protocol.Devi
 		rows = append(rows, row)
 	}
 	return rows, ""
+}
+
+// deviceExperienceMetricsOff reports an iOS device label none of whose
+// sessions looked for any metric source: its device metrics were off.
+func deviceExperienceMetricsOff(label string, sessions []DeviceSession) bool {
+	seen := false
+	for _, session := range sessions {
+		if session.DeviceLabel != label {
+			continue
+		}
+		if !strings.EqualFold(session.Platform, "ios") || len(session.MetricSources) > 0 {
+			return false
+		}
+		seen = true
+	}
+	return seen
 }
 
 // deviceExperienceSessionSources are the metric sources of the sessions on
@@ -1786,6 +1834,30 @@ func deviceExperienceEvidenceFor(sessions []protocol.DeviceEvidenceSession, note
 	return evidence
 }
 
+// deviceExperienceVideoRecording is "on" for a device whose screen was
+// recorded (a clip was kept, or a session record counts recordings), "off"
+// when its records count none, and empty when the evidence does not tell.
+func deviceExperienceVideoRecording(evidence DeviceExperienceEvidence, sessions []protocol.DeviceEvidenceSession) string {
+	if evidence.Videos > 0 {
+		return "on"
+	}
+	known := false
+	for _, session := range sessions {
+		record, ok := deviceprovider.RecordFromEvidence(session.Record)
+		if !ok || !strings.EqualFold(record.Platform, "ios") {
+			continue
+		}
+		if record.VideoRecordings > 0 {
+			return "on"
+		}
+		known = true
+	}
+	if known && evidence.Unavailable == "" {
+		return "off"
+	}
+	return ""
+}
+
 // deviceExperienceVideoNotes are a device's DeviceExperienceEvidence
 // VideoNotes, each text once, from its sessions' records: the clean-ups
 // first, then the recordings taken (to compare with what is found on the
@@ -1806,7 +1878,9 @@ func deviceExperienceVideoNotes(sessions []protocol.DeviceEvidenceSession) []str
 		}
 		// The record's own reason says it already, when it has one.
 		if left := session.Omitted[protocol.ArtifactDeviceVideo][protocol.DeviceEvidenceOmittedSessionBytes]; left > 0 && record.VideoUnavailable == "" {
-			reasons = append(reasons, "video ended early: "+deviceEvidenceReasonText(protocol.DeviceEvidenceOmittedSessionBytes)+" ("+reportCountNoun(left, "clip", "clips")+" left out)")
+			if text := "video ended early: " + deviceEvidenceReasonText(protocol.DeviceEvidenceOmittedSessionBytes) + " (" + reportCountNoun(left, "clip", "clips") + " left out)"; !slices.Contains(reasons, text) {
+				reasons = append(reasons, text)
+			}
 		}
 		if record.VideoUnavailable == "" {
 			continue
@@ -1841,13 +1915,13 @@ func deviceExperiencePixelsNote(session *DeviceSession, sessions []protocol.Devi
 	}
 	var out []string
 	if slices.Contains(reasons, protocol.DevicePixelsWithheldSecretCapability) {
-		out = append(out, "No screenshots or video were kept: a session capability holds a value from the secret store, and the device's screen could show it.")
+		out = append(out, "No screenshots or video would be kept: a session capability holds a value from the secret store, and the device's screen could show it.")
 	}
 	if slices.Contains(reasons, protocol.DevicePixelsWithheldSecret) {
-		out = append(out, "Screenshots and video are not kept from the step that sent a value from the secret store to the device, because the screen could show it.")
+		out = append(out, "Screenshots and video would not be kept from the step that sent a value from the secret store to the device, because the screen could show it.")
 	}
 	if len(out) == 0 && slices.ContainsFunc(reasons, func(reason string) bool { return reason != "" }) {
-		out = append(out, "Screenshots and video were not kept: a value from the secret store reached the device.")
+		out = append(out, "Screenshots and video would not be kept: a value from the secret store reached the device.")
 	}
 	return strings.Join(out, " ")
 }
@@ -1892,7 +1966,7 @@ func deviceExperienceEvidenceNote(manifest *RunArchiveManifest, readErr error) s
 var deviceEvidenceReasonWords = map[string]string{
 	protocol.DeviceEvidenceOmittedArtifactLimit:       "the run reached its limit on device files",
 	protocol.DeviceEvidenceOmittedTooLarge:            "too large",
-	protocol.DeviceEvidenceOmittedRunBytes:            "the run reached its size limit for device files",
+	protocol.DeviceEvidenceOmittedRunBytes:            "there was no room left for device files (the run's size limit, or the load generator's scratch space)",
 	protocol.DeviceEvidenceOmittedArchiveQuota:        "the run archive had no room left",
 	protocol.DeviceEvidenceOmittedTransfer:            "could not be fetched from the load generator",
 	protocol.DeviceEvidenceOmittedInvalid:             "failed its checks",
@@ -1980,6 +2054,9 @@ func buildReportDeviceExperience(record *storage.RunArchiveRecord, manifest *Run
 	if experience != nil && manifest != nil {
 		experience.AppWarnings = deviceAppWarnings(manifest.Provenance)
 		experience.AvailabilityNotes = deviceAvailabilityNotes(manifest.Provenance.Groups)
+		if deletion := manifest.DeviceEvidenceDeleted; deletion != nil {
+			experience.EvidenceDeletedAt = deletion.DeletedAt
+		}
 	}
 	return experience
 }

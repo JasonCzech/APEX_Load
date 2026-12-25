@@ -501,6 +501,9 @@ func (s *Server) handleGetRunArchiveDeviceSessionLog(w http.ResponseWriter, r *h
 		return
 	}
 	ref := refs[page.logIndex-1]
+	if writeDeviceEvidenceDeleted(w, manifest, ref.Name) {
+		return
+	}
 	var declared *RunArchiveEvidenceArtifact
 	for i := range manifest.DeviceArtifacts {
 		if manifest.DeviceArtifacts[i].Name == ref.Name {

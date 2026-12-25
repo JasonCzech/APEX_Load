@@ -84,7 +84,7 @@ func TestDeviceLogKeptAcrossStepsAndRenewal(t *testing.T) {
 		t.Fatalf("step: %q", result.ErrorMessage)
 	}
 	device.busy.Lock()
-	device.lost = true
+	device.lost.Store(true)
 	device.busy.Unlock()
 	if err := device.RenewSession(context.Background()); err != nil {
 		t.Fatal(err)
@@ -330,7 +330,7 @@ func TestDeviceLogClockShellFallbacks(t *testing.T) {
 		t.Fatalf("refused shell: clock %+v (%d shell reads)", clock, refused.shellDateReads)
 	}
 	device.busy.Lock()
-	device.lost = true
+	device.lost.Store(true)
 	device.busy.Unlock()
 	if err := device.RenewSession(context.Background()); err != nil {
 		t.Fatal(err)

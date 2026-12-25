@@ -80,6 +80,7 @@ func (rt *distributedTestRuntime) resetForPreparation(
 	rt.remoteRetiredGroups = nil
 	rt.remoteRetiredGroupTargets = nil
 	rt.remoteDevicesOpened = nil
+	rt.remoteDeviceErrors = nil
 	rt.remoteClientsByTarget = cloneClientMap(clientsByTarget)
 	clearDistributedThroughputCapStateLocked(rt)
 	rt.remoteArchiveClientsByTarget = nil
@@ -129,6 +130,7 @@ func (rt *distributedTestRuntime) restorePreparation(r distributedPreparationRol
 	rt.remoteRetiredGroups = nil
 	rt.remoteRetiredGroupTargets = nil
 	rt.remoteDevicesOpened = nil
+	rt.remoteDeviceErrors = nil
 	rt.remoteClientsByTarget = nil
 	clearDistributedThroughputCapStateLocked(rt)
 	rt.remoteArchiveClientsByTarget = nil
@@ -2721,6 +2723,7 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 		}
 		own := batch
 		noteRemoteDevicesOpenedLocked(test, target, own.Groups)
+		noteRemoteDeviceSessionErrorsLocked(test, own.Transactions)
 		// A terminal lifecycle batch (COMPLETE/FAILED/ABORTED) is a state signal
 		// that the generator emits with no transaction window
 		// (metricsBatchForState). Don't let it erase the metrics already reported
@@ -3048,6 +3051,7 @@ func (b *distributedExecutionBackend) completeDistributedTestRun(tr *TestRunner,
 	tr.mu.RLock()
 	elk, dynatrace := test.elkArtifacts, test.dynatraceArtifacts
 	finalStatus, finalError = deviceGroupsFinalState(test.Groups, remoteDevicesOpenedLocked(test), finalStatus, finalError)
+	finalError = withDeviceSessionError(test.Groups, finalError, test.remoteDeviceErrors)
 	if ended, all := remoteLoadEndedLocked(test); all && !ended.IsZero() && finalStatus != "FAILED" {
 		// What the generators waited for after the load is not part of it.
 		completedAt = atMicrosecond(ended)

@@ -416,3 +416,30 @@ describe('lane window', () => {
     expect(deviceLaneWindow([], undefined, undefined, T0)).toBeNull()
   })
 })
+
+describe('steps left in doubt, the UI time graph and a retried step', () => {
+  it('draws a step whose screen came at an unknown time from the command, unless it waited for no screen', () => {
+    const [doubt, none] = placeSteps([
+      row('doubt', 0, { transition: 'not_timed', settle: 'ready', sent_offset_ms: 3000 }),
+      row('none', 10_000, { transition: 'not_timed', settle: 'none', sent_offset_ms: 3000 }),
+    ])
+    expect(doubt.start - T0).toBe(3000)
+    expect(none.start - T0).toBe(10_000)
+  })
+
+  it('leaves failed steps and uncounted launches out of the UI time, as the tables do', () => {
+    const points = [5000, 10_000].map(ms => ({ time: String(ms), timestampMs: T0 + ms })) as MetricsHistoryPoint[]
+    const steps = placeSteps([
+      row('a', 1000, { ui_ms: 400 }),
+      row('crashed', 2000, { ui_ms: 9000, success: false, has_crash: true }),
+      row('uncounted', 3000, { ui_ms: 9000, launch: { mode: 'warm' } }),
+      row('launch', 4000, { ui_ms: 9000, launch: { mode: 'cold', launch_ms: 800 } }),
+    ])
+    expect(withDeviceUiTime(points, [{ label: 'iPad', steps }])[0][deviceSeriesKey('ui_ms', 'iPad')]).toBe(600)
+  })
+
+  it('plays a step that is in two clips from the later one', () => {
+    const clip = (sequence: number, offset: number) => ({ name: `v${sequence}.mp4`, kind: 'device_video', sequence, bytes: 1, started_at: iso(sequence * 60_000), index: [{ step: 2, offset_ms: offset }] })
+    expect(videoSeekForStep(row('a', 1000, { recording: 'r', step: 2 }), [{ recording: 'r', artifacts: [clip(1, 50_000), clip(2, 900)] }])).toMatchObject({ artifact: 'v2.mp4', offsetSeconds: 0.9 })
+  })
+})

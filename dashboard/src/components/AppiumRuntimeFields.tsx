@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { AppiumConfig } from '../types/scripts'
 import AppiumAdvanced from './AppiumAdvanced'
 import AppiumAppFields from './AppiumAppFields'
-import { appiumTargetsIOS, ipadFreezeCheck, withIPadFreezeCheck } from './appiumIPadModel'
+import { appiumTargetsIOS, ipadFreezeCheck, ipadUDID, withIPadFreezeCheck } from './appiumIPadModel'
 import AppiumIPadSetup, { AppiumVideoNote } from './AppiumIPadSetup'
 import type { AppiumAppUpload } from './useAppiumAppUpload'
 import { MAX_GROUP_DEVICES } from './deviceListModel'
@@ -24,15 +24,25 @@ function formatObject(value?: Record<string, unknown>): string {
   return JSON.stringify(value || {}, null, 2)
 }
 
+/** Where a JSON.parse error says the text goes wrong, when the browser says. */
+function jsonErrorPlace(error: unknown): string {
+  const found = error instanceof Error ? /line (\d+) column (\d+)/.exec(error.message) : null
+  return found ? ` Check near line ${found[1]}, column ${found[2]}.` : ''
+}
+
 /**
  * A JSON object edited as text: a draft that does not parse stays here, with
  * the reason, until it does.
  */
-function JSONObjectField({ id, name, rows, value, hint, onChange }: {
+function JSONObjectField({ id, name, labelledBy, rows, value, hint, onBroken, onChange }: {
   /** Ties the field to a label that names it with htmlFor. */
   id?: string
   name: string
+  /** The element that names the field, so the hint is not part of its name. */
+  labelledBy: string
   rows: number
+  /** Told while the draft does not parse, so nothing else writes the value meanwhile. */
+  onBroken?: (broken: boolean) => void
   value?: Record<string, unknown>
   hint: string
   onChange: (value: Record<string, unknown>) => void
@@ -41,6 +51,12 @@ function JSONObjectField({ id, name, rows, value, hint, onChange }: {
   const [draft, setDraft] = useState(committed)
   const [draftError, setDraftError] = useState('')
   const draftRef = useRef(draft)
+  const messageId = useId()
+  const broken = !!draftError
+  useEffect(() => {
+    onBroken?.(broken)
+    return () => onBroken?.(false)
+  }, [broken, onBroken])
   // A value changed elsewhere (a reset, a protocol switch) replaces a draft
   // that does not already say the same.
   useEffect(() => {
@@ -68,17 +84,17 @@ function JSONObjectField({ id, name, rows, value, hint, onChange }: {
       }
       setDraftError('')
       onChange(parsed as Record<string, unknown>)
-    } catch {
-      setDraftError(`${name} must be valid JSON.`)
+    } catch (error) {
+      setDraftError(`${name} must be valid JSON.${jsonErrorPlace(error)} The last valid version is still in use.`)
     }
   }
 
   return (
     <>
-      <textarea id={id} rows={rows} value={draft} onChange={e => edit(e.target.value)} aria-invalid={!!draftError} spellCheck={false} />
+      <textarea id={id} rows={rows} value={draft} onChange={e => edit(e.target.value)} aria-labelledby={labelledBy} aria-describedby={messageId} aria-invalid={broken} spellCheck={false} />
       {draftError
-        ? <span className="field-error" role="alert">{draftError}</span>
-        : <span className="field-hint">{hint}</span>}
+        ? <span id={messageId} className="field-error" role="alert">{draftError}</span>
+        : <span id={messageId} className="field-hint">{hint}</span>}
     </>
   )
 }
@@ -136,6 +152,12 @@ export default function AppiumRuntimeFields({
   const deviceLogHintId = useId()
   const videoHintId = useId()
   const freezeHintId = useId()
+  // Names and hints of the fields whose hint stands inside their <label>, kept apart for a screen reader.
+  const fieldId = useId()
+  const named = (field: string) => `${fieldId}-${field}-name`
+  const hinted = (field: string) => `${fieldId}-${field}-hint`
+  const [capabilitiesBroken, setCapabilitiesBroken] = useState(false)
+  const udidEntered = !!ipadUDID(current) || !!current.devices?.some(device => device.udid?.trim())
   // The check is APEX's own on an iPad's Appium server; a device cloud has none.
   const freeze = ipadFreezeCheck(current)
   const changeSetup = (change: AppiumConfig) => {
@@ -147,8 +169,10 @@ export default function AppiumRuntimeFields({
   const connection = (
     <>
       <label className="full-width" data-catalog-path="config.appium.server_url">
-        <span>Appium server URL</span>
+        <span id={named('url')}>Appium server URL</span>
         <input
+          aria-labelledby={named('url')}
+          aria-describedby={serverReferences.length > 0 ? hinted('url') : undefined}
           autoComplete="off"
           spellCheck={false}
           value={current.server_url || ''}
@@ -156,14 +180,16 @@ export default function AppiumRuntimeFields({
           placeholder="http://127.0.0.1:4723 or https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub"
         />
         {serverReferences.length > 0 && (
-          <span className="field-hint" data-secret-reference-note>
+          <span id={hinted('url')} className="field-hint" data-secret-reference-note>
             References project secret {serverReferences.join(', ')}, resolved at run time and never shown here.
           </span>
         )}
       </label>
       <label data-catalog-path="config.appium.provider.name">
-        <span>Device provider</span>
+        <span id={named('provider')}>Device provider</span>
         <select
+          aria-labelledby={named('provider')}
+          aria-describedby={hinted('provider')}
           value={providerName}
           onChange={e => chooseProvider(e.target.value)}
         >
@@ -177,11 +203,11 @@ export default function AppiumRuntimeFields({
             <option value={providerName}>{providerName} (not supported)</option>
           )}
         </select>
-        <span className="field-hint">
+        <span id={hinted('provider')} className="field-hint">
           {cloud
-            ? `Opens the session on ${cloud.label}. The server URL must be https://{{secret.USER}}:{{secret.KEY}}@${cloud.hub}/wd/hub. Built from ${cloud.label}'s public documentation; not yet run against a live account.`
+            ? `Opens the session on ${cloud.label}. The server URL must be https://{{secret.USER}}:{{secret.KEY}}@${cloud.hub}/wd/hub. Preview: built from ${cloud.label}'s public documentation, not yet run against a live account.`
             : ios
-            ? `${providerName === 'local' ? 'Local is an iPad or simulator next to the generator, named by its UDID; APEX does not start Appium.' : providerName ? 'For an iPad next to the generator choose Local.' : 'APEX sets Local when you enter the UDID here, unless you picked a provider.'} iOS is checked on a simulated iPad only, never on a real one.`
+            ? `${providerName === 'local' ? 'Local is an iPad or simulator next to the generator, named by its UDID; APEX does not start Appium.' : providerName ? 'For an iPad next to the generator choose Local.' : udidEntered ? 'This script uses Generic, so device metrics are off unless you turn them on. For an iPad next to the generator choose Local.' : 'APEX sets Local when you enter the UDID here, unless you picked a provider.'} Preview: iOS is checked on a simulated iPad only, never on a real one.`
             : 'Local is a phone, iPad, emulator or simulator the lab runs next to the generator; APEX does not start Appium or the emulator. For an iPad, write its udid: iOS is checked on a simulated iPad only, never on a real one.'}
         </span>
       </label>
@@ -192,7 +218,7 @@ export default function AppiumRuntimeFields({
   return (
     <>
       <CanonicalSubGroup group="target_identity" heading="Target & identity">
-        {ios && <AppiumIPadSetup config={current} connection={connection} localChosen={localChosen} onChange={changeSetup} />}
+        {ios && <AppiumIPadSetup config={current} connection={connection} localChosen={localChosen} capabilitiesBroken={capabilitiesBroken} onChange={changeSetup} />}
         <AppiumAdvanced
           collapsible={ios}
           title="devices and app"
@@ -205,8 +231,9 @@ export default function AppiumRuntimeFields({
           {!ios && connection}
           {(cloud || providerOptions) && (
             <label className="full-width" htmlFor={providerOptionsId} data-catalog-path="config.appium.provider.options">
-              <span>Device cloud options (JSON)</span>
+              <span id={named('options')}>Device cloud options (JSON)</span>
               <JSONObjectField
+                labelledBy={named('options')}
                 key={providerName}
                 id={providerOptionsId}
                 name="Device cloud options"
@@ -269,6 +296,7 @@ export default function AppiumRuntimeFields({
         <AppiumAdvanced
           collapsible={ios}
           title="capabilities, timing, metrics and evidence"
+          problem={capabilitiesBroken ? 'Capabilities (JSON) has an error.' : undefined}
           set={[
             current.timing && 'Step timing', current.metrics && 'Device metrics', evidence.relaunch_after_crash === false && 'Relaunch off',
             ios && freeze.on && 'Frozen app check',
@@ -277,8 +305,10 @@ export default function AppiumRuntimeFields({
         >
         <div className="form-grid">
           <label className="full-width" data-catalog-path="config.appium.capabilities">
-            <span>Capabilities (JSON)</span>
+            <span id={named('capabilities')}>Capabilities (JSON)</span>
             <JSONObjectField
+              labelledBy={named('capabilities')}
+              onBroken={setCapabilitiesBroken}
               name="Capabilities"
               rows={7}
               value={current.capabilities}
@@ -292,16 +322,17 @@ export default function AppiumRuntimeFields({
             )}
           </label>
           <label data-catalog-path="config.appium.timing.settle">
-            <span>Step timing</span>
-            <select value={settle === 'auto' ? '' : settle} onChange={e => setTiming({ settle: e.target.value })}>
+            <span id={named('settle')}>Step timing</span>
+            <select aria-labelledby={named('settle')} aria-describedby={hinted('settle')} value={settle === 'auto' ? '' : settle} onChange={e => setTiming({ settle: e.target.value })}>
               <option value="">Until the next screen is ready (default)</option>
-              <option value="stable">Same as default (stable screen)</option>
-              <option value="none">The whole step, as before</option>
+              {/* For a tap this is the default; it is offered only to a script that wrote it. */}
+              {settle === 'stable' && <option value="stable">Stable screen (same as the default)</option>}
+              <option value="none">Do not time a screen (the whole step)</option>
               {settle && !['auto', 'stable', 'none'].includes(settle) && (
                 <option value={settle}>{settle} (not supported)</option>
               )}
             </select>
-            <span className="field-hint">
+            <span id={hinted('settle')} className="field-hint">
               Taps end when the step&apos;s ready element shows, or else when the screen has changed and holds; app launches only with a ready element. Finding the element and the server round trip are left out.
             </span>
           </label>
@@ -333,8 +364,10 @@ export default function AppiumRuntimeFields({
             <span>Subtract the Appium server round trip</span>
           </label>
           <label data-catalog-path="config.appium.metrics.enabled">
-            <span>Device metrics</span>
+            <span id={named('metrics')}>Device metrics</span>
             <select
+              aria-labelledby={named('metrics')}
+              aria-describedby={hinted('metrics')}
               value={metricsChoice}
               onChange={e => setMetrics({ enabled: e.target.value === '' ? undefined : e.target.value === 'on' })}
             >
@@ -342,7 +375,7 @@ export default function AppiumRuntimeFields({
               <option value="on">On</option>
               <option value="off">Off</option>
             </select>
-            <span className="field-hint">
+            <span id={hinted('metrics')} className="field-hint">
               {ios
                 ? 'On an iPad: battery level only, sampled between steps. CPU, memory, network and frames are not measured.'
                 : 'CPU, memory, battery, network and frames, sampled only between steps. CPU, frames and battery temperature need adb shell: the local provider with Appium started with --allow-insecure=uiautomator2:adb_shell, or Kobiton.'}
@@ -368,17 +401,19 @@ export default function AppiumRuntimeFields({
             <span>Relaunch the app after a crash</span>
           </label>
           {ios && !cloud && (
-            <div className="appium-wide" data-override-path="config.appium.capabilities">
+            <div className="appium-wide">
               <label className="checkbox-label">
                 <input
                   type="checkbox"
                   checked={freeze.on}
+                  disabled={capabilitiesBroken}
                   aria-describedby={freezeHintId}
                   onChange={e => onChange(withIPadFreezeCheck(current, e.target.checked))}
                 />
                 <span>Detect a frozen app</span>
               </label>
               <span id={freezeHintId}>
+                {capabilitiesBroken && <span className="field-error">Fix Capabilities (JSON) first: this box writes there.</span>}
                 {freeze.ignored && <span className="field-error">The accessibilityDeadline in Capabilities leaves the check off: it must be from 5 to 600 seconds.</span>}
                 {freeze.on && freeze.seconds > 5 && <span className="field-hint">This script sets {freeze.seconds} seconds: a freeze is reported, but a count of 0 is not. Use 5 for that.</span>}
                 {freeze.on && probe === 'screenshot' && <span className="field-hint">With the Screenshots probe, freezes are not measured.</span>}
@@ -387,6 +422,9 @@ export default function AppiumRuntimeFields({
                 </span>
               </span>
             </div>
+          )}
+          {ios && cloud && (freeze.on || freeze.ignored) && (
+            <span className="field-hint appium-wide">APEX does not check for a frozen app on a device cloud: the accessibilityDeadline in Capabilities does nothing.</span>
           )}
           {/* The iPad setup has this switch; here it stands beside its segment length, unless both are on screen. */}
           {(!ios || shownGroup !== null) && (
@@ -404,8 +442,10 @@ export default function AppiumRuntimeFields({
             </div>
           )}
           <label data-catalog-path="config.appium.evidence.video_segment_seconds">
-            <span>Video segment length (s)</span>
+            <span id={named('segment')}>Video segment length (s)</span>
             <input
+              aria-labelledby={named('segment')}
+              aria-describedby={hinted('segment')}
               type="number"
               min={APPIUM_MIN_VIDEO_SEGMENT_SECONDS}
               max={APPIUM_MAX_VIDEO_SEGMENT_SECONDS}
@@ -418,7 +458,7 @@ export default function AppiumRuntimeFields({
                 setEvidence({ video_segment_seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : undefined })
               }}
             />
-            <span className="field-hint">
+            <span id={hinted('segment')} className="field-hint">
               Segments are cut between steps, from {APPIUM_MIN_VIDEO_SEGMENT_SECONDS} to {APPIUM_MAX_VIDEO_SEGMENT_SECONDS} seconds: Android stops a recording by itself at 180. Unset, it is {APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS} seconds, or {APPIUM_DEFAULT_IOS_VIDEO_SEGMENT_SECONDS} on an iPad of your own Appium server.
             </span>
           </label>

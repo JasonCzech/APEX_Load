@@ -1231,6 +1231,9 @@ type distributedTestRuntime struct {
 	// device group opened on it, by "target\x00group"; a generator that has
 	// not said so has no entry.
 	remoteDevicesOpened map[string]int32
+	// remoteDeviceErrors is, by group, why its first failed device session
+	// did not open (noteRemoteDeviceSessionErrorsLocked).
+	remoteDeviceErrors map[string]string
 	// remoteThroughputCaps is each generator's last accepted throughput-cap
 	// share by "target\x00group", so unchanged shares are not re-sent.
 	remoteThroughputCaps        map[string]float64
@@ -1426,6 +1429,10 @@ type TestGroup struct {
 	// 0 without a list. It is set when the group is compiled and kept past
 	// terminal compaction.
 	DeviceCount int `json:"device_count,omitempty" openapi:"readonly"`
+	// SingleDeviceCount is the VUsers, one device each, that an Appium group
+	// without a list was compiled with; set and kept like DeviceCount. VUsers
+	// itself drops to 0 when the group ends, also when no device of it opened.
+	SingleDeviceCount int `json:"single_device_count,omitempty" openapi:"readonly"`
 	// DeviceProvider is the device provider that the devices the group names
 	// run on, in its list or its capabilities, set and kept like DeviceCount;
 	// empty when it names none.

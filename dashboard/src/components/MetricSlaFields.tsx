@@ -46,6 +46,8 @@ interface Props {
 
 /** The device metrics that are running totals of events, which the crash gate judges. */
 const DEVICE_COUNTER_METRICS: readonly string[] = ['app_crashes', 'app_not_responding']
+/** The device metrics with no source on an iPad or iPhone. */
+const ANDROID_ONLY_DEVICE_METRICS: readonly string[] = ['mem_pss_mb', 'mem_pss_growth_mb', 'cpu_pct', 'janky_frames_pct']
 
 const optionalNumber = (value: string): number | undefined => {
   if (value.trim() === '') return undefined
@@ -182,7 +184,7 @@ export default function MetricSlaFields({ sla, onChange, field, name, scope, cat
                 <span>Metric</span>
                 <select id={`${id}-metric`} {...access(text('metric'))} aria-label={`${name} metric`} className="settings-input settings-select" value={sla.metric} disabled={disabled} onChange={event => { const entry = fixedMetrics.find(item => item.metric === event.target.value); onChange({ ...leavingCrashGate(sla.family, event.target.value), metric: event.target.value, unit: entry?.unit ?? (sla.family === 'device' ? '' : 'ms') }) }}>
                   {!fixedMetrics.some(item => item.metric === sla.metric) && <option value={sla.metric}>{sla.metric || 'Choose a metric'}</option>}
-                  {fixedMetrics.map(item => <option key={item.metric} value={item.metric}>{item.displayName}</option>)}
+                  {fixedMetrics.map(item => <option key={item.metric} value={item.metric}>{item.displayName}{sla.family === 'device' && ANDROID_ONLY_DEVICE_METRICS.includes(item.metric) ? ' (Android only)' : ''}</option>)}
                 </select>
               </label>
             ) : (
@@ -244,7 +246,7 @@ export default function MetricSlaFields({ sla, onChange, field, name, scope, cat
       </div>
       {sla.family === 'monitor' && scope === 'default' && <p className="setting-desc">Applies to every run where an attached monitor reports this metric in this unit.</p>}
       {sla.family === 'network_latency' && <p className="setting-desc">Judged for each endpoint the run probes.</p>}
-      {sla.family === 'device' && <p className="setting-desc">Judged for each device the run&apos;s device observers report (one series per device label); fails when any device fails. Crashes and not-responding events are running totals from the window start; judge them by maximum. Not-responding events: on an iPad or iPhone this counts only on your own Appium server, when the script turns the freeze check on (see the guide). Zero then means that no freeze of about 5 s was seen while a step looked. Otherwise it is not measured and never passes. Device series judge average or maximum only.</p>}
+      {sla.family === 'device' && <p className="setting-desc">Judged for each device the run&apos;s device observers report (one series per device label); fails when any device fails. Memory, memory growth, CPU and janky frames are measured on Android only: an iPad or iPhone never reports them, so a run with such a rule set to fail the run cannot pass for that device. Crashes and not-responding events are running totals from the window start; judge them by maximum. Not-responding events: on an iPad or iPhone this counts only on your own Appium server, when the script turns the freeze check on (see the guide). Zero then means that no freeze of about 5 s was seen while a step looked. Otherwise it is not measured and never passes. Device series judge average or maximum only.</p>}
       {(['family', 'metric', 'unit', 'source_id', 'statistic', 'comparator', 'threshold', 'severity', 'name', 'id'] as const).map(property => <span key={property}>{renderFieldIssues(text(property))}</span>)}
       <details className="metric-sla-advanced" open={advancedOpen || advancedHasIssue} onToggle={event => { const element = event.currentTarget as HTMLDetailsElement; if (!element.open && advancedHasIssue) { element.open = true; return } if (element.open !== advancedOpen) setAdvancedOpen(element.open) }}>
         <summary>Evidence and window</summary>

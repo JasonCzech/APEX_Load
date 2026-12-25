@@ -186,10 +186,12 @@ export function stepCrashKind(row: DeviceStepRow): string | undefined {
   return row.background_crash
 }
 
-/** The outcome in words. A frozen app is drawn as a crashed one, but it did not crash. */
+/** The outcome in words. A frozen app, and one closed from outside, are drawn as a crashed one, but did not crash. */
 export function outcomeText(step: Pick<PlacedStep, 'row' | 'outcome'>): string {
   const { row, outcome } = step
-  return outcome === 'crashed' && stepCrashKind(row) === 'app_not_responding' ? 'not responding' : outcome
+  if (outcome !== 'crashed') return outcome
+  if (stepCrashKind(row) === 'app_not_responding') return 'not responding'
+  return row.crash?.closed_from_outside ? 'app closed' : outcome
 }
 
 /** A step's start time in ms, or undefined when it has none (absent, unparseable or the zero time). */
@@ -201,8 +203,8 @@ export function stepStartedAt(row: Pick<DeviceStepRow, 'started_at'>): number | 
 /**
  * The steps placed with ui_ms as their length, earliest first. UI time, and
  * a launch's time, count from the step's command being sent, and so does the
- * time of a step whose screen was already there, so those bars
- * start sent_offset_ms after the step (after its element lookup or launch
+ * time of a step whose screen was already there or came at a time not known,
+ * so those bars start sent_offset_ms after the step (after its element lookup or launch
  * preparation); other bars, and rows from archives without the offset,
  * start at the step's start.
  */
@@ -213,7 +215,7 @@ export function placeSteps(rows: readonly DeviceStepRow[]): PlacedStep[] {
     const ui = typeof row.ui_ms === 'number' && Number.isFinite(row.ui_ms)
     const length = ui ? row.ui_ms! : row.duration_ms
     const lengthMs = Number.isFinite(length) && length > 0 ? length : 0
-    const offset = typeof row.sent_offset_ms === 'number' && Number.isFinite(row.sent_offset_ms) && row.sent_offset_ms > 0 && (ui || row.launch || row.ready_before_tap) ? row.sent_offset_ms : 0
+    const offset = typeof row.sent_offset_ms === 'number' && Number.isFinite(row.sent_offset_ms) && row.sent_offset_ms > 0 && (ui || row.launch || row.ready_before_tap || (row.transition === 'not_timed' && Boolean(row.settle) && row.settle !== 'none')) ? row.sent_offset_ms : 0
     const start = startedAt + offset
     return [{ row, start, end: start + lengthMs, lengthMs, outcome: stepOutcome(row) }]
   }).sort((a, b) => a.start - b.start)
@@ -437,7 +439,8 @@ function videoSegments(recordings: readonly DeviceEvidenceSession[]): DeviceEvid
 export function videoSeekForStep(row: DeviceStepRow, recordings: readonly DeviceEvidenceSession[]): VideoSeek | undefined {
   if (row.recording && row.step) {
     const recording = recordings.find(item => item.recording === row.recording)
-    for (const segment of videoSegments(recording ? [recording] : [])) {
+    // A step retried across a cut is in both clips: the later one holds the attempt it ended with.
+    for (const segment of videoSegments(recording ? [recording] : []).reverse()) {
       const entry = segment.index?.find(item => item.step === row.step)
       if (entry) return { artifact: segment.name, offsetSeconds: Math.max(0, entry.offset_ms) / 1000, approximate: Boolean(segment.index_approximate), errorMs: segment.index_error_ms, byTime: false }
     }
@@ -462,8 +465,10 @@ export function laneVideoSegments(lane: Pick<DeviceLane, 'recordings'>): DeviceE
 
 /**
  * The history points with each device's step UI time per interval
- * (`device:ui_ms:<label>`): the mean ui_ms of the steps that started in the
- * interval each point closes. Points carry their interval's end.
+ * (`device:ui_ms:<label>`): the mean UI time of the steps that started in the
+ * interval each point closes. Points carry their interval's end. As in the
+ * step tables, a failed step has no UI time, and a launch step's is its
+ * launch time (none when the launch was not counted).
  */
 export function withDeviceUiTime(points: readonly MetricsHistoryPoint[], lanes: ReadonlyArray<{ label: string; steps: readonly PlacedStep[] }>): MetricsHistoryPoint[] {
   const withSteps = lanes.filter(lane => lane.steps.length > 0)
@@ -480,8 +485,9 @@ export function withDeviceUiTime(points: readonly MetricsHistoryPoint[], lanes: 
       let count = 0
       while (cursor < lane.steps.length && lane.steps[cursor].start <= end) {
         const step = lane.steps[cursor]
-        if (step.start > start && typeof step.row.ui_ms === 'number') {
-          sum += step.row.ui_ms
+        const time = step.row.launch ? step.row.launch.launch_ms : step.row.ui_ms
+        if (step.start > start && step.row.success && typeof time === 'number') {
+          sum += time
           count += 1
         }
         cursor += 1
@@ -535,13 +541,15 @@ export function defaultLaneMetricView(lanes: readonly Pick<DeviceLane, 'label' |
  * A device that was sampled has no battery or frame source for another
  * reason, so its skipped ticks do not explain those views.
  */
-export function laneSamplesEmptyText(view: LaneMetricView, points: readonly MetricsHistoryPoint[], deviceLabel: string, session?: Pick<DeviceSession, 'platform' | 'metric_sources'>): string {
+export function laneSamplesEmptyText(view: LaneMetricView, points: readonly MetricsHistoryPoint[], deviceLabel: string, session?: Pick<DeviceSession, 'platform' | 'metric_sources' | 'device_kind'>): string {
   // An iPad or iPhone says which metrics it has no source for, which no busy step explains.
   if (session && isIOSSession(session)) {
     const { samples, series } = LANE_METRIC_VIEWS[view]
     const reasons = series.map(item => session.metric_sources?.[item.metric]?.unavailable)
     // Each metric is named when their reasons differ.
     if (reasons.every(Boolean)) return new Set(reasons).size === 1 ? `No ${samples} samples: ${reasons[0]}.` : `No ${samples} samples. ${series.map((item, index) => `${item.name}: ${reasons[index]}`).join('. ')}.`
+    // A session that sampled lists a source, or why not, for each metric.
+    if (!session.metric_sources && session.device_kind) return `No ${samples} samples: device metrics were off for this session.`
   }
   const key = deviceSeriesKey('skipped_ticks', deviceLabel)
   const sampled = LANE_METRIC_VIEWS.cpu_memory.series.map(item => deviceSeriesKey(item.metric, deviceLabel))

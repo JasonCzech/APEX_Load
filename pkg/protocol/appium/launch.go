@@ -122,6 +122,9 @@ type launchOutcome struct {
 	stateBefore  int
 	terminated   bool
 	backgrounded bool
+	// closeSent: a cold launch sent its close, which may have been carried out
+	// also when the launch failed.
+	closeSent bool
 	// stateUnknown: nothing showed that the app left the front before a warm
 	// launch.
 	stateUnknown bool
@@ -404,10 +407,22 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 		a.forgetOpenedApp(action, outcome.bundle)
 		return fmt.Errorf("%s is not installed on the device", outcome.bundle)
 	}
+	// iOS can answer "in front" for a moment after a crash, to the check
+	// before the step too: an app last seen there that is not running now is
+	// counted before the launch starts it again.
+	if state == appStateNotRunning && a.checksAppState() {
+		if s := a.expectedApp(); s.name == outcome.bundle && s.state == appStateForeground {
+			// An error ends the session, which the start finds.
+			if stopped, err := a.appStopped(ctx); err == nil && len(stopped) > 0 {
+				a.countBeforeStep(ctx, stopped)
+			}
+		}
+	}
 	switch mode {
 	case LaunchCold:
 		// A frozen app may run although its state says that it does not.
 		if frozen := a.closesFrozenApp(action); frozen != nil || state != appStateNotRunning {
+			outcome.closeSent = true
 			if frozen != nil {
 				err = a.closeFrozenApp(ctx, frozen)
 			} else {
@@ -458,6 +473,9 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 				return fmt.Errorf("%s: %s was still in front (app state %d) %s after mobile: backgroundApp; a warm launch needs it in the background", ErrorLaunchPreconditionUnmet, outcome.bundle, state, a.launchWait())
 			}
 			outcome.stateUnknown = unknown(state)
+			if state == appStateNotRunning {
+				a.countCrashOnLeaving(ctx, outcome.bundle)
+			}
 		}
 	}
 	// An app the OS kept alive (an alarm, a service) or that never ran is

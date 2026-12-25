@@ -49,15 +49,17 @@ func appiumActionSpecs() []ActionSpec {
 		}
 		return []FieldSpec{
 			{Name: "target", Required: true, Kind: FieldKindString, Doc: doc + " Its accessibility id unless params.using names another locator."},
-			{Name: "params.using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Doc: "Locator strategy; defaults to accessibility id."},
-			{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: timeoutDoc},
+			{Name: "params.using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Label: "Find the element by", Doc: "Locator strategy; defaults to accessibility id."},
+			{Name: "params.timeout_ms", Kind: FieldKindInt, Label: "Wait at most (ms)", Doc: timeoutDoc},
 		}
 	}
 	// stepWait bounds a launch's or a mobile command's wait for its ready
 	// element (or stable screen) when it settles.
 	stepWait := FieldSpec{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: "How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this."}
 	settle := []FieldSpec{
-		{Name: "params.settle", Kind: FieldKindEnum, Enum: appiumprotocol.SettleModes, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Doc: "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps."},
+		{Name: "params.settle", Kind: FieldKindEnum, Enum: appiumprotocol.SettleModes, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Label: "When the step ends", EnumLabels: map[string]string{
+			appiumprotocol.SettleReady: "When the next screen's element shows", appiumprotocol.SettleStable: "When the screen stops changing", appiumprotocol.SettleNone: "Do not time a screen (the whole step)",
+		}, Doc: "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps."},
 		{Name: "params.ready", Kind: FieldKindString, Label: "Next screen's element", Doc: "An element that shows the next screen is ready; the step is timed until it is found. Name one that only the next screen has: on an iPad, a step whose element is already on the screen before its command is not timed, and no response-time target judges it. Errors and reports call this params.ready."},
 		{Name: "params.ready_using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Label: "Find the next screen's element by", Doc: "Locator strategy for params.ready; defaults to accessibility id."},
 	}
@@ -132,7 +134,7 @@ func appiumActionSpecs() []ActionSpec {
 				if script, _ := action.Params["script"].(string); strings.TrimSpace(script) == "" {
 					return []string{fmt.Sprintf("actions[%d] %q: appium_execute requires params.script", index, action.Name)}
 				}
-				if issues := append(validateAppiumSettle(index, action), appiumTimeoutIssue(fmt.Sprintf("actions[%d] %q", index, action.Name), "params.timeout_ms", action.Params["timeout_ms"])...); len(issues) > 0 {
+				if issues := append(validateAppiumSettle(index, action), appiumTimeoutIssue(fmt.Sprintf("actions[%d] %q", index, action.Name), "Wait at most, in ms (params.timeout_ms)", action.Params["timeout_ms"])...); len(issues) > 0 {
 					return issues
 				}
 				if args, ok := action.Params["args"]; ok && args != nil {
@@ -160,9 +162,9 @@ func validateAppiumElementAction(index int, action Action) []string {
 	}
 	if using, ok := actionParamStringValue(action.Params, "using"); ok && strings.TrimSpace(using) != "" &&
 		!isAllowedValue(strings.ToLower(strings.TrimSpace(using)), appiumprotocol.Locators...) {
-		issues = append(issues, fmt.Sprintf("%s: params.using must be one of %s", label, strings.Join(appiumprotocol.Locators, ", ")))
+		issues = append(issues, fmt.Sprintf("%s: Find the element by (params.using) must be one of %s", label, strings.Join(appiumprotocol.Locators, ", ")))
 	}
-	issues = append(issues, appiumTimeoutIssue(label, "params.timeout_ms", action.Params["timeout_ms"])...)
+	issues = append(issues, appiumTimeoutIssue(label, "Wait at most, in ms (params.timeout_ms)", action.Params["timeout_ms"])...)
 	issues = append(issues, validateAppiumSettle(index, action)...)
 	if want, ok := action.Params["text"]; ok {
 		if _, isString := want.(string); !isString {
@@ -182,24 +184,24 @@ func validateAppiumSettle(index int, action Action) []string {
 	_, readySet := action.Params["ready"]
 	kind := strings.ToLower(strings.TrimSpace(action.Type))
 	if (mode != "" || readySet) && !slices.Contains(appiumprotocol.SettleSteps, kind) {
-		return []string{fmt.Sprintf("%s: %s does not settle; params.settle and params.ready apply to %s", label, action.Type, strings.Join(appiumprotocol.SettleSteps, ", "))}
+		return []string{fmt.Sprintf("%s: %s does not settle; When the step ends (params.settle) and Next screen's element (params.ready) apply to %s", label, action.Type, strings.Join(appiumprotocol.SettleSteps, ", "))}
 	}
 	var issues []string
 	if mode != "" && !slices.Contains(appiumprotocol.SettleModes, mode) {
-		issues = append(issues, fmt.Sprintf("%s: params.settle must be one of %s", label, strings.Join(appiumprotocol.SettleModes, ", ")))
+		issues = append(issues, fmt.Sprintf("%s: When the step ends (params.settle) must be one of %s", label, strings.Join(appiumprotocol.SettleModes, ", ")))
 	}
 	if readySet && strings.TrimSpace(ready) == "" {
-		issues = append(issues, fmt.Sprintf("%s: params.ready must name an element", label))
+		issues = append(issues, fmt.Sprintf("%s: Next screen's element (params.ready) must name an element", label))
 	}
 	if mode == appiumprotocol.SettleReady && strings.TrimSpace(ready) == "" {
-		issues = append(issues, fmt.Sprintf("%s: params.settle ready needs params.ready, the element that shows the next screen is ready", label))
+		issues = append(issues, fmt.Sprintf("%s: When the step ends (params.settle) ready needs Next screen's element (params.ready), the element that shows the next screen is ready", label))
 	}
 	if using, ok := actionParamStringValue(action.Params, "ready_using"); ok && strings.TrimSpace(using) != "" {
 		if !isAllowedValue(strings.ToLower(strings.TrimSpace(using)), appiumprotocol.Locators...) {
-			issues = append(issues, fmt.Sprintf("%s: params.ready_using must be one of %s", label, strings.Join(appiumprotocol.Locators, ", ")))
+			issues = append(issues, fmt.Sprintf("%s: Find the next screen's element by (params.ready_using) must be one of %s", label, strings.Join(appiumprotocol.Locators, ", ")))
 		}
 		if strings.TrimSpace(ready) == "" {
-			issues = append(issues, fmt.Sprintf("%s: params.ready_using is the locator for params.ready, which is not set", label))
+			issues = append(issues, fmt.Sprintf("%s: Find the next screen's element by (params.ready_using) is the locator for Next screen's element (params.ready), which is not set", label))
 		}
 	}
 	return issues
@@ -220,7 +222,7 @@ func validateAppiumLaunchAction(index int, action Action) []string {
 	}
 	if using, ok := actionParamStringValue(action.Params, "using"); ok && strings.TrimSpace(using) != "" &&
 		!isAllowedValue(strings.ToLower(strings.TrimSpace(using)), appiumprotocol.Locators...) {
-		issues = append(issues, fmt.Sprintf("%s: params.using must be one of %s", label, strings.Join(appiumprotocol.Locators, ", ")))
+		issues = append(issues, fmt.Sprintf("%s: Find the element by (params.using) must be one of %s", label, strings.Join(appiumprotocol.Locators, ", ")))
 	}
 	for _, key := range []string{"settle", "ready", "ready_using"} {
 		if _, set := action.Params[key]; set {
@@ -237,7 +239,7 @@ func validateAppiumLaunchAction(index int, action Action) []string {
 	if activity, _ := action.Params["activity"].(string); strings.TrimSpace(activity) != "" && !strings.Contains(activity, "{{") && !appiumprotocol.ValidAndroidActivity(activity) {
 		issues = append(issues, fmt.Sprintf("%s: params.activity must be an Android activity name (\".Main\", com.example.Main or com.example/.Main)", label))
 	}
-	return append(issues, appiumTimeoutIssue(label, "params.timeout_ms", action.Params["timeout_ms"])...)
+	return append(issues, appiumTimeoutIssue(label, "Wait at most, in ms (params.timeout_ms)", action.Params["timeout_ms"])...)
 }
 
 // appiumCapability is a capability's string value: the key as written, or,
@@ -328,7 +330,7 @@ func appiumLaunchAppIssues(script *Script) []string {
 }
 
 func validateAppiumAppAction(index int, action Action) []string {
-	if issues := append(validateAppiumSettle(index, action), appiumTimeoutIssue(fmt.Sprintf("actions[%d] %q", index, action.Name), "params.timeout_ms", action.Params["timeout_ms"])...); len(issues) > 0 {
+	if issues := append(validateAppiumSettle(index, action), appiumTimeoutIssue(fmt.Sprintf("actions[%d] %q", index, action.Name), "Wait at most, in ms (params.timeout_ms)", action.Params["timeout_ms"])...); len(issues) > 0 {
 		return issues
 	}
 	if bundle, _ := action.Params["bundle_id"].(string); strings.TrimSpace(bundle) == "" {
@@ -390,6 +392,7 @@ func validateAppiumScriptIssues(script *Script) []string {
 	}
 	issues = append(issues, appiumDeviceIssues(script)...)
 	issues = append(issues, appiumNamedDeviceIssues(cfg)...)
+	issues = append(issues, appiumIOSLocatorIssues(script)...)
 	if seconds := cfg.Evidence.VideoSegmentSeconds; seconds != 0 && (seconds < minAppiumVideoSegmentSeconds || seconds > maxAppiumVideoSegmentSeconds) {
 		issues = append(issues, fmt.Sprintf("config.appium.evidence.video_segment_seconds must be from %d to %d (Android's screen recorder stops by itself at 180)", minAppiumVideoSegmentSeconds, maxAppiumVideoSegmentSeconds))
 	}

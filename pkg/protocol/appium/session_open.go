@@ -174,22 +174,34 @@ func (a *Appium) awaitLateSessions(ctx context.Context) {
 	a.lateSessions = nil
 }
 
-// awakeInterval is the longest gap between two reads that keep a session
-// alive before its first step.
+// awakeInterval is the longest gap between two reads that keep a waiting
+// session alive.
 const awakeInterval = time.Minute
 
-// keepAwake keeps the session of an iPad alive until its virtual user's first
-// step: the engine opens it before the load starts, and it then waits out its
-// group's start offset and ramp, while Appium ends a session that gets no
-// command for appium:newCommandTimeout. It reads the session's settings, which
-// changes nothing, until endAwake. Only for iOS on the script's own server:
-// Android and device cloud sessions are left as they were.
+// FeatureDeviceIOSV2 is the generator feature for an iPad on the script's own
+// Appium server: its session is opened after the load starts, kept alive
+// while it waits, and timed and watched by the current rules. An older
+// generator refuses the script instead of measuring by older ones.
+const FeatureDeviceIOSV2 = "device_ios_v2"
+
+// BindRunPause gives the adapter the run's pause state, so the session of a
+// paused run is kept alive (keepAwake).
+func (a *Appium) BindRunPause(paused func() bool) { a.runPaused = paused }
+
+// keepAwake keeps the session of an iPad alive while it waits, as Appium ends
+// a session that gets no command for appium:newCommandTimeout: before its
+// virtual user's first step, and afterwards while the run is paused. It reads
+// the session's settings, which changes nothing, until endAwake; each step
+// ends it and starts it again when the step is done. A session found gone is
+// marked lost, so the engine opens a new one. Only for iOS on the script's own
+// server: Android and device cloud sessions are left as they were.
 func (a *Appium) keepAwake() {
 	if a.endAwake != nil {
 		a.endAwake()
 	}
 	a.endAwake = func() {}
-	if !a.ownIOS || a.session == "" {
+	stepped, paused := a.stepped, a.runPaused
+	if !a.ownIOS || a.session == "" || a.lost.Load() || (stepped && paused == nil) {
 		return
 	}
 	seconds, ok := deviceprovider.CapabilityNumber(a.capabilities, "newCommandTimeout")
@@ -216,11 +228,20 @@ func (a *Appium) keepAwake() {
 				return
 			case <-ticker.C:
 			}
+			if stepped && !paused() {
+				continue // the steps' own pauses are the script's
+			}
 			readCtx, stop := context.WithTimeout(ctx, hubProbeTimeout)
 			var settings map[string]any
 			err := driver.call(readCtx, http.MethodGet, path, nil, &settings)
 			stop()
 			if isSessionGone(err) {
+				// Asked again at the next tick while the session is held.
+				if !a.busy.TryLock() {
+					continue
+				}
+				a.loseSession(ctx, err)
+				a.busy.Unlock()
 				return
 			}
 		}

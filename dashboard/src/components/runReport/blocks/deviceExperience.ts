@@ -1,5 +1,5 @@
 import { appBuildText } from '../../deviceAppText'
-import { deviceModelText, deviceWindowText } from '../../deviceConditions'
+import { deviceModelText, deviceOSText, deviceWindowText } from '../../deviceConditions'
 import { deviceOmissionReasonText } from '../../deviceOmissionText'
 import type { FigureLegendItem } from './captureFigure'
 import type { DeviceExperienceDevice, DeviceExperienceEvidence, DeviceExperienceResource, DeviceExperienceTiming, DeviceExperienceValue, RunArchiveDeviceExperience, RunArchiveReport } from '../../../types'
@@ -22,12 +22,20 @@ const MISSING = '—'
 const MAX_TIMINGS = 512
 const MAX_CHARTS = 20
 
-/** Timing rows the card keeps past REPORT_LIMITS.tableRows: the slowest by UI P95, as the section prints its slowest. */
+/**
+ * Timing rows the card keeps past REPORT_LIMITS.tableRows, as the section
+ * prints them: those with time-outs, or failures and no time, first (their
+ * slowest runs are in no percentile), then the slowest by UI P95.
+ */
 export function slowestTimingRows(timings: readonly DeviceExperienceTiming[], keep: number): number[] {
   const order = timings.map((_, index) => index)
   const p95 = (index: number) => typeof timings[index].ui_p95_ms === 'number' ? timings[index].ui_p95_ms! : Number.NEGATIVE_INFINITY
   // Array.prototype.sort is stable: equal P95s keep table order.
-  return order.sort((a, b) => p95(b) - p95(a) || 0).slice(0, keep).sort((a, b) => a - b)
+  const troubled = (index: number) => {
+    const timing = timings[index]
+    return (timing.timed_out ?? 0) > 0 || (timing.ui_p95_ms === undefined && timing.failed > 0) ? Math.max(timing.failed, timing.timed_out ?? 0) : 0
+  }
+  return order.sort((a, b) => troubled(b) - troubled(a) || p95(b) - p95(a) || 0).slice(0, keep).sort((a, b) => a - b)
 }
 
 export function deviceExperience(report: RunArchiveReport | null | undefined): RunArchiveDeviceExperience | undefined {
@@ -166,6 +174,17 @@ function valueText(value: DeviceExperienceValue | undefined, decimals: number): 
 
 const columns = (labels: readonly string[], numeric: readonly boolean[]): SnapshotColumn[] => labels.map((label, index) => ({ label, ...(numeric[index] ? { numeric: true } : {}) }))
 
+/**
+ * Why a timing row has no command time: every run failed, or the step's runs
+ * had no UI time (command times are summarised over those only), else none was
+ * recorded.
+ */
+export function noCommandTimeReason(timing: DeviceExperienceTiming): string | undefined {
+  if (typeof timing.ui_p50_ms === 'number') return 'no command time was recorded'
+  if (timing.count === timing.failed) return timing.ui_unavailable
+  return `command times are summarised only over runs with a UI time: ${timing.ui_unavailable ?? ''}`
+}
+
 /** The section's tables as text, in the viewer's zone. */
 export function deviceExperienceTables(experience: RunArchiveDeviceExperience, timeZone: string) {
   const devices = experience.devices ?? []
@@ -176,7 +195,7 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
     deviceStatus(device),
     identity(device, device.provider, 'not recorded'),
     deviceModelText(identity(device, device.model, 'not reported'), device.device_kind),
-    identity(device, device.os, 'not reported'),
+    identity(device, deviceOSText(device.os, device.model), 'not reported'),
     ...(hasWindow ? [identity(device, deviceWindowText(device), 'not reported')] : []),
     appText(device),
     device.networks?.length ? device.networks.join(', ') : notAvailable(device.network_unavailable),
@@ -214,8 +233,7 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
   const hasCommands = (experience.timings ?? []).some(timing => typeof timing.command_p50_ms === 'number' || (timing.timed_out ?? 0) > 0)
   const commandRows = hasCommands ? (experience.timings ?? []).map(timing => {
     const percentile = (value: number | undefined) => typeof value === 'number' ? `${timing.percentile_quality ? '≈' : ''}${msValue(value)}` : notAvailable(timing.ui_unavailable)
-    // The command's time covers the same runs as the UI time, so it is missing for the same reason.
-    const command = (value: number | undefined) => typeof value === 'number' ? percentile(value) : notAvailable(typeof timing.ui_p50_ms === 'number' ? 'no command time was recorded' : timing.ui_unavailable)
+    const command = (value: number | undefined) => typeof value === 'number' ? percentile(value) : notAvailable(noCommandTimeReason(timing))
     return [timing.device, timing.step, count(timing.timed_out ?? 0), percentile(timing.ui_p50_ms), percentile(timing.ui_p90_ms), command(timing.command_p50_ms), command(timing.command_p90_ms)]
   }) : []
   const fileRows = devices.filter(device => device.evidence.files?.length).map(device => [
@@ -236,9 +254,9 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
   return {
     devices: { caption: 'Devices', columns: columns(['Device', 'Status', 'Provider', 'Model', 'OS', ...(hasWindow ? ['Window (points)'] : []), 'App', 'Network', `Active (${zoneName(timeZone)})`], []), rows: deviceRows },
     outcomes: { caption: 'Device outcomes', columns: columns(['Device', 'Steps', 'Failed', 'Crashes', 'Not responding', 'Evidence'], [false, true, true, true, true, false]), rows: outcomeRows },
-    timings: { caption: 'Step timings', columns: columns(['Device', 'Step', 'Runs', 'Failed', 'No UI time', ...(alreadyThere ? ['Already there'] : []), 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Within target', 'Target (ms)', 'Launch'], [false, false, true, true, true, ...(alreadyThere ? [true] : []), true, true, true, true, true, false]), rows: timingRows },
+    timings: { caption: 'Step timings', columns: columns(['Device', 'Step', 'Times run', 'Failed', 'Not timed', ...(alreadyThere ? ['Screen already there'] : []), 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Within target', 'Target (ms)', 'Launch'], [false, false, true, true, true, ...(alreadyThere ? [true] : []), true, true, true, true, true, false]), rows: timingRows },
     commands: { caption: 'Step command times and timeouts', columns: columns(['Device', 'Step', 'Timed out', 'UI P50 (ms)', 'UI P90 (ms)', 'Command P50 (ms)', 'Command P90 (ms)'], [false, false, true, true, true, true, true]), rows: commandRows },
-    resources: { caption: 'Device resources', columns: columns(['Device', 'Samples', 'CPU avg (%)', 'CPU max (%)', 'Memory max (MB)', 'Memory growth (MB)', 'Battery drop (points)', 'Janky frames (%)', 'Sources'], [false, true, true, true, true, true, true, true, false]), rows: resourceRows },
+    resources: { caption: 'Device resources', columns: columns(['Device', 'Samples', 'CPU avg (%)', 'CPU max (%)', 'Memory max (MiB)', 'Memory growth (MiB)', 'Battery drop (points)', 'Janky frames (%)', 'Sources'], [false, true, true, true, true, true, true, true, false]), rows: resourceRows },
     // The kept videos and logs by name (the CSV's evidence_files); the card links none.
     files: { caption: 'Evidence files', columns: columns(['Device', 'Files'], []), rows: fileRows },
   }
@@ -256,15 +274,16 @@ const isAre = (n: number) => n === 1 ? 'is' : 'are'
  * per-device notes, which grow with the devices, so a block's note bound
  * cuts those.
  */
-export function deviceExperienceNotes(experience: RunArchiveDeviceExperience): string[] {
+export function deviceExperienceNotes(experience: RunArchiveDeviceExperience, { charts = true }: { charts?: boolean } = {}): string[] {
   const notes: string[] = [...(experience.device_notes ?? []), ...(experience.app_warnings ?? []), ...(experience.availability_notes ?? []), ...(experience.timing_notes ?? [])]
-  if ((experience.devices_omitted ?? 0) > 0) notes.push(`${countNoun(experience.devices_omitted!, 'more device VUser is', 'more device VUsers are')} not listed (past the report's device bound).`)
+  if (experience.evidence_deleted_at) notes.push(`The device video, screenshots and logs were deleted on ${new Date(experience.evidence_deleted_at).toISOString().slice(0, 10)}, at the end of their retention. The counts and names below are what the run had kept.`)
+  if ((experience.devices_omitted ?? 0) > 0) notes.push(`The report lists ${experience.devices?.length ?? 0} device VUsers; ${countNoun(experience.devices_omitted!, 'more is', 'more are')} left out.`)
   const omittedRuns = experience.timings_omitted_runs ?? 0
   if (omittedRuns > 0) notes.push(`${countNoun(omittedRuns, 'run', 'runs')} of device and step rows past the report's ${MAX_TIMINGS} ${isAre(omittedRuns)} not timed.`)
   if (experience.resources_unavailable) notes.push(`Device resources: ${notAvailable(experience.resources_unavailable)}.`)
-  if ((experience.charts_omitted ?? 0) > 0) notes.push(`Charts are drawn for the first ${MAX_CHARTS} devices to report a UI time in the run; ${countNoun(experience.charts_omitted!, 'more device has', 'more devices have')} no chart.`)
+  if (charts && (experience.charts_omitted ?? 0) > 0) notes.push(`Charts are drawn for the first ${MAX_CHARTS} devices to report a UI time in the run; ${countNoun(experience.charts_omitted!, 'more device has', 'more devices have')} no chart.`)
   for (const remainder of experience.unattributed_crashes ?? []) {
-    const who = remainder.with_unlisted ? "device VUsers past the report's device limit used it too" : 'several devices used it'
+    const who = remainder.with_unlisted ? 'device VUsers the report leaves out used it too' : 'several devices used it'
     notes.push(`The device metrics count ${crashText(remainder.crashes, remainder.not_responding)} on ${remainder.device_label} that no step named (found after a last step or between sessions); ${who}, so no row includes them.`)
   }
   for (const device of experience.devices ?? []) {
@@ -273,6 +292,12 @@ export function deviceExperienceNotes(experience: RunArchiveDeviceExperience): s
   for (const device of experience.devices ?? []) {
     if (device.other_labels?.length) notes.push(`${device.name}: the VUser's session was renewed on another device (${device.other_labels.join(', ')}); the row describes its latest session.`)
     if (device.parallel_labels?.length) notes.push(`${device.name}: the VUser's parallel branches drove other devices at the same time (${device.parallel_labels.join(', ')}); the row's counts include their steps.`)
+    const closed = device.crashes_closed_from_outside ?? 0
+    if (closed > 0) notes.push(`${device.name}: ${count(closed)} of the crashes counted ${closed === 1 ? 'was' : 'were'} the app being closed from outside, not by itself.`)
+    // A temperature that was read and was not high is said too.
+    const hot = [device.thermal_start, device.thermal_end].some(state => state === 'serious' || state === 'critical')
+    if (device.device_kind !== 'simulator' && device.thermal_start && device.thermal_end && !hot) notes.push(`${device.name}: temperature ${device.thermal_start} at the start, ${device.thermal_end} at the end.`)
+    if (device.pixels_note) notes.push(`${device.name}: ${device.pixels_note}`)
     for (const note of device.evidence?.video_notes ?? []) if (!note.startsWith(VIDEO_CLEAN_UP)) notes.push(`${device.name}: ${note}.`)
     const fromMetrics = (device.crashes_from_metrics ?? 0) + (device.not_responding_from_metrics ?? 0)
     if (fromMetrics > 0) notes.push(`${device.name}: ${crashText(device.crashes_from_metrics, device.not_responding_from_metrics)} no step named (found after its last step or between sessions) ${isAre(fromMetrics)} counted from the device metrics.`)
@@ -309,7 +334,9 @@ export async function snapshotDeviceExperience(ctx: BlockContext, host: HTMLElem
       const commandRows = built.commands.rows
       built.commands.rows = kept.map(index => commandRows[index])
     }
-    notes.push(`Step timings: the ${count(kept.length)} slowest by UI P95 are shown; the other ${count(timingRows.length - kept.length)} of the CSV export's ${count(timingRows.length)} rows are left out.`)
+    const troubled = (experience.timings ?? []).some(timing => (timing.timed_out ?? 0) > 0 || (timing.ui_p95_ms === undefined && timing.failed > 0))
+    const which = troubled ? `${count(kept.length)} rows are shown, those with time-outs or no successful time first, then the slowest by UI P95` : `the ${count(kept.length)} slowest by UI P95 are shown`
+    notes.push(`Step timings: ${which}; the other ${count(timingRows.length - kept.length)} of the CSV export's ${count(timingRows.length)} rows are left out.`)
   }
   const tables: (SnapshotTable | undefined)[] = []
   // One note for every table cut to the block's rows (past 200 devices

@@ -355,7 +355,7 @@ These overstatements existed in earlier docs and are now corrected:
 
 **Positioning:** Kobiton is a real-device cloud: it runs an app on real phones and tablets and records what happens there. Its pages describe scripts and HAR files for load tools (JMeter, k6 and NeoLoad), and name no load generator of its own. APEX Load generates the load and measures a few devices beside it, in the same run and report. The two can work together: with the `kobiton` device provider, a device observer opens its session on a Kobiton device.
 
-**What was tested.** iPad support was checked on a simulated iPad only, Android support on emulators only, and lists of several iPads against a fake server only. The `kobiton` and `browserstack` providers are written from public documentation and tested against fake servers only. No real iPad, no real Android device and no live cloud account has been used yet.
+**What was tested.** iPad support was checked on a simulated iPad only, Android support on emulators only, and a list of two iPads on two simulated ones. The `kobiton` and `browserstack` providers are written from public documentation and tested against fake servers only. No real iPad, no real Android device and no live cloud account has been used yet.
 
 Statements about Kobiton come from the pages listed in [Device provider capabilities](guides/DEVICE_PROVIDER_CAPABILITIES.md#sources) (read 22 December 2026) and from Kobiton's [mobile performance testing](https://kobiton.com/capabilities/mobile-performance-testing/) and [scriptless test automation](https://kobiton.com/capabilities/scriptless-test-automation/) pages (read 24 December 2026). None was checked on a live account.
 

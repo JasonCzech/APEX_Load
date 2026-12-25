@@ -705,7 +705,7 @@ func deleteArchiveBackendObjects(ctx context.Context, record *storage.RunArchive
 	if err != nil {
 		return err
 	}
-	bucket, err := backend.openBucket(ctx)
+	bucket, err := openArchiveObjectBucket(ctx, backend)
 	if err != nil {
 		return err
 	}

@@ -715,6 +715,8 @@ export function chartPrimaryYAxisLabel(chart: ChartConfig) {
       return 'Device CPU (%)'
     case DEVICE_MEMORY_CHART_ID:
       return 'Memory PSS (MB)'
+    case DEVICE_BATTERY_CHART_ID:
+      return 'Battery (%)'
     case LOAD_IMPACT_PERCENTILES_CHART_ID:
       return 'Response time (ms)'
     default:
@@ -832,18 +834,19 @@ export function buildLLMCharts(hasLLMData: boolean): ChartConfig[] {
 }
 
 // Device observer charts (MP4.2): one line per device label on the device's
-// CPU and memory (PSS), read from the history point's `device:<metric>:<label>`
-// keys. Built only when the run has device data, like the LLM charts.
+// CPU and memory (PSS), and battery for an iPad or iPhone, read from the history
+// point's `device:<metric>:<label>` keys. Built only when the run has device data, like the LLM charts.
 export const DEVICE_CPU_CHART_ID = 'device_cpu'
 export const DEVICE_MEMORY_CHART_ID = 'device_memory'
+export const DEVICE_BATTERY_CHART_ID = 'device_battery'
 const DEVICE_CHART_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)']
 
 export function isDeviceChart(chart: ChartConfig): boolean {
-  return chart.id === DEVICE_CPU_CHART_ID || chart.id === DEVICE_MEMORY_CHART_ID
+  return chart.id === DEVICE_CPU_CHART_ID || chart.id === DEVICE_MEMORY_CHART_ID || chart.id === DEVICE_BATTERY_CHART_ID
 }
 
-export function buildDeviceCharts(cpuLabels: readonly string[], memoryLabels: readonly string[]): ChartConfig[] {
-  const keys = (metric: 'cpu_pct' | 'mem_pss_mb', labels: readonly string[]) => labels.map((label, index) => ({
+export function buildDeviceCharts(cpuLabels: readonly string[], memoryLabels: readonly string[], batteryLabels: readonly string[] = []): ChartConfig[] {
+  const keys = (metric: 'cpu_pct' | 'mem_pss_mb' | 'battery_pct', labels: readonly string[]) => labels.map((label, index) => ({
     k: deviceSeriesKey(metric, label),
     n: deviceLabelText(label),
     c: DEVICE_CHART_COLORS[index % DEVICE_CHART_COLORS.length],
@@ -851,6 +854,9 @@ export function buildDeviceCharts(cpuLabels: readonly string[], memoryLabels: re
   const charts: ChartConfig[] = []
   if (cpuLabels.length) charts.push({ id: DEVICE_CPU_CHART_ID, title: 'Device CPU (%)', type: 'area-multi', keys: keys('cpu_pct', cpuLabels), domain: [0, 'auto'] })
   if (memoryLabels.length) charts.push({ id: DEVICE_MEMORY_CHART_ID, title: 'Device memory (MB)', type: 'area-multi', keys: keys('mem_pss_mb', memoryLabels), domain: [0, 'auto'] })
+  // An iPad or iPhone has no CPU or memory source: its battery level is its live chart.
+  const batteryOnly = batteryLabels.filter(label => /(^|· )iOS\b/.test(label) && !cpuLabels.includes(label) && !memoryLabels.includes(label))
+  if (batteryOnly.length) charts.push({ id: DEVICE_BATTERY_CHART_ID, title: 'Device battery (%)', type: 'area-multi', keys: keys('battery_pct', batteryOnly), domain: [0, 100] })
   return charts
 }
 

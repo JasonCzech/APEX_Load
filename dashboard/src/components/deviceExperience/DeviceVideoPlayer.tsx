@@ -54,6 +54,8 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
   const source = useDeviceArtifactSource(testId, artifact, available && (!fetchFirst || asked === artifact))
   const video = useRef<HTMLVideoElement | null>(null)
   const pending = useRef<number | undefined>(undefined)
+  // The segment this browser could not play.
+  const [unplayable, setUnplayable] = useState<string | undefined>(undefined)
   // Play from here on a segment whose fetch failed fetches it again.
   const failedFetch = useRef<string | undefined>(undefined)
   failedFetch.current = source.error ? artifact : undefined
@@ -112,6 +114,11 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
         </p>
       )}
       {source.loading && <p className="device-video-note">Loading the video…</p>}
+      {source.src && unplayable === artifact && (
+        <p className="device-video-note" role="alert">
+          This browser could not play the video. <a href={source.src} download={artifact}>Download the segment</a> and open it in a video player.
+        </p>
+      )}
       {source.src && (
         <video
           ref={video}
@@ -126,6 +133,7 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
           preload="metadata"
           playsInline
           aria-label={`Screen video of ${laneLabel}`}
+          onError={() => setUnplayable(artifact)}
           onLoadedMetadata={event => {
             if (pending.current === undefined) return
             event.currentTarget.currentTime = pending.current

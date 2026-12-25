@@ -207,7 +207,10 @@ type ciRunResponse struct {
 	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
 	// MetricSLAResults are the run's metric SLA outcomes, legacy
 	// provider-pinned rules included (marked legacy).
-	MetricSLAResults                  []analysis.MetricSLAResult         `json:"metric_sla_results,omitempty"`
+	MetricSLAResults []analysis.MetricSLAResult `json:"metric_sla_results,omitempty"`
+	// DeviceNotes say which device sessions were simulators or not confirmed
+	// to be real devices.
+	DeviceNotes                       []string                           `json:"device_notes,omitempty"`
 	MonitoringIncomplete              bool                               `json:"-"`
 	SchemaVersion                     int                                `json:"schema_version"`
 	TestID                            string                             `json:"test_id"`

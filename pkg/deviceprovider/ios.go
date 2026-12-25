@@ -397,6 +397,14 @@ func IOSNewCommandTimeout(provider string, capabilities map[string]any) (seconds
 	return DefaultIOSNewCommandTimeout, true
 }
 
+// IOSKeepsInstalledApp reports an iOS session that names an app file and keeps
+// the app's data (appium:noReset): the driver then leaves an installed app as
+// it is, so the build on the iPad may not be the one the script names. app is
+// config.appium.app.
+func IOSKeepsInstalledApp(app App, capabilities map[string]any) bool {
+	return (CapabilityWritten(capabilities, "app") || app.Ref != "") && switchedOn(capabilities, "noReset") && !switchedOn(capabilities, "fullReset")
+}
+
 // IOSAppDataWarning says what a session does to the app installed on the
 // iPad: on a real one the driver removes it and its data, sign-in included,
 // before it installs appium:app, unless appium:noReset is true. With it the
@@ -416,10 +424,10 @@ func IOSAppDataWarning(provider string, app App, capabilities map[string]any) st
 	const keepsOld = "appium:noReset keeps the app and its data, but then an app that is already on the iPad stays as it is: the new build is not installed, and the run measures the old one."
 	const byHand = "To keep the sign-in, put the new build on the iPad yourself and name only the app's bundle id."
 	switch {
-	case switchedOn(capabilities, "noReset"):
+	case IOSKeepsInstalledApp(app, capabilities):
 		return "This script names an app file and sets appium:noReset to true. An app that is already on the iPad stays as it is: the new build is not installed, and the run measures the old one, also when it shows the version you named. " + byHand
 	case switchedOff(capabilities, "enforceAppInstall"):
-		return "The session installs the app. A real iPad normally keeps the installed app or updates it in place. But the app is removed with its data, the sign-in too, when its version cannot be read or its signature differs. " + keepsOld + " " + byHand
+		return "The session installs the app. A real iPad normally keeps the installed app, and installs the new one over it only when its build number is higher: a build with the same or a lower number is not installed, and the run measures the old one. But the app is removed with its data, the sign-in too, when its version cannot be read or its signature differs. " + keepsOld + " " + byHand
 	}
 	return "The session installs the app. On a real iPad this first removes the installed app and its data, the sign-in too. " + keepsOld + " " + byHand
 }
@@ -602,6 +610,9 @@ func MaskCapabilities(provider string, capabilities map[string]any) map[string]a
 			return text, false
 		}
 		shown := MaskDeviceText(text)
+		if place.names(webDriverAgentURL) {
+			shown = MaskURLHost(text)
+		}
 		return shown, shown != text
 	}
 	out := capabilities
@@ -627,7 +638,81 @@ func maskedCapabilities(provider string) []string {
 	if IsCloud(provider) {
 		return []string{selectorUDID}
 	}
-	return []string{selectorUDID, "deviceName"}
+	return []string{selectorUDID, "deviceName", webDriverAgentURL}
+}
+
+// splitURLHost cuts an address into what is before its host, the host and
+// what follows: the address of a WebDriverAgent names the iPad in its host.
+func splitURLHost(address string) (before, host, after string) {
+	start := 0
+	if scheme := strings.Index(address, "://"); scheme >= 0 {
+		start = scheme + 3
+	}
+	end := len(address)
+	if path := strings.IndexAny(address[start:], "/?#"); path >= 0 {
+		end = start + path
+	}
+	if at := strings.LastIndex(address[start:end], "@"); at >= 0 {
+		start += at + 1
+	}
+	if strings.HasPrefix(address[start:end], "[") {
+		if bracket := strings.Index(address[start:end], "]"); bracket >= 0 {
+			end = start + bracket + 1
+		}
+	} else if colon := strings.Index(address[start:end], ":"); colon >= 0 {
+		end = start + colon
+	}
+	return address[:start], address[start:end], address[end:]
+}
+
+// DeviceURLHost is the host of an address that names a device: empty for one
+// of the machine itself, one a secret reference writes and a masked one.
+func DeviceURLHost(address string) string {
+	if strings.Contains(address, "{{") {
+		return ""
+	}
+	_, host, _ := splitURLHost(strings.TrimSpace(address))
+	if _, masked := MaskedDeviceTag(host); masked {
+		return ""
+	}
+	switch strings.ToLower(strings.Trim(host, "[]")) {
+	case "", "localhost", "127.0.0.1", "::1", "0.0.0.0":
+		return ""
+	}
+	return strings.Trim(host, "[]")
+}
+
+// MaskURLHost is an address with the host that names a device masked as
+// MaskDeviceText writes it; scheme, port and path stay.
+func MaskURLHost(address string) string {
+	if DeviceURLHost(address) == "" {
+		return address
+	}
+	before, host, after := splitURLHost(strings.TrimSpace(address))
+	return before + MaskDeviceText(strings.Trim(host, "[]")) + after
+}
+
+// restoreURLHost puts the host that MaskURLHost hid back, from an address
+// that holds it. ok is false when no source has it.
+func restoreURLHost(address, name string, sources []map[string]any) (restored string, masked, ok bool) {
+	before, host, after := splitURLHost(strings.TrimSpace(address))
+	tag, masked := MaskedDeviceTag(host)
+	if !masked {
+		return address, false, true
+	}
+	for _, source := range sources {
+		for _, known := range capabilityPlaces(source, name) {
+			candidate, _ := known.in[known.key].(string)
+			_, original, _ := splitURLHost(strings.TrimSpace(candidate))
+			if original == "" {
+				continue
+			}
+			if _, already := MaskedDeviceTag(original); !already && hashedTag(strings.Trim(original, "[]")) == tag {
+				return before + original + after, true, true
+			}
+		}
+	}
+	return address, true, false
 }
 
 // RestoreCapabilities puts back the texts that MaskCapabilities hid, from the
@@ -638,6 +723,21 @@ func RestoreCapabilities(capabilities map[string]any, sources ...map[string]any)
 	for _, name := range maskedCapabilities(Generic) {
 		for _, place := range capabilityPlaces(restored, name) {
 			text, _ := place.in[place.key].(string)
+			if name == webDriverAgentURL {
+				address, masked, found := restoreURLHost(text, name, sources)
+				if !found {
+					return capabilities, name
+				}
+				if masked {
+					restored = cloneCapabilities(restored)
+					for _, copied := range capabilityPlaces(restored, name) {
+						if held, _ := copied.in[copied.key].(string); held == text {
+							copied.in[copied.key] = address
+						}
+					}
+				}
+				continue
+			}
 			tag, isMasked := MaskedDeviceTag(text)
 			if !isMasked {
 				continue

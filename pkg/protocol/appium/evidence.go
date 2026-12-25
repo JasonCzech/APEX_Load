@@ -96,6 +96,8 @@ const (
 	maxStartFailures            = 3
 	videoUnavailableStartFailed = "the screen recorder would not start (3 tries in a row)"
 	videoUnavailableSessionFull = "the session reached its 256 MiB of screen video"
+	videoUnavailableRunFull     = "the run had no room left for device files (its size limit)"
+	videoUnavailableArchiveFull = "the run archive had no room for more video"
 )
 
 // scratchGrowth is how much more scratch space a pull reserves at a time
@@ -527,7 +529,7 @@ func (a *Appium) providerRecords() (deviceprovider.ArtifactSource, bool) {
 
 // sessionReady reports a session that takes commands.
 func (a *Appium) sessionReady() bool {
-	return a.driver != nil && a.session != "" && !a.lost
+	return a.driver != nil && a.session != "" && !a.lost.Load()
 }
 
 // startSegment starts a recording segment when one is wanted, the session's
@@ -544,6 +546,9 @@ func (a *Appium) sessionReady() bool {
 func (a *Appium) startSegment(ctx context.Context) {
 	e := a.evidence
 	a.tidyRecorder(ctx)
+	if a.videoOutOfRoom() {
+		return
+	}
 	if !e.recordingWanted() || e.active != nil || !a.sessionReady() {
 		return
 	}
@@ -604,6 +609,34 @@ func (a *Appium) startSegment(ctx context.Context) {
 	e.endWaiting()
 	half := answered.Sub(sent) / 2
 	e.active = &activeRecording{started: sent.Add(half), errorMs: (half + time.Millisecond - 1).Milliseconds() + frameMs}
+}
+
+// videoOutOfRoom ends an iPad's video when a later session, or the next
+// segment, would have no room for it, and counts it once: the lane then says
+// why the video ended.
+func (a *Appium) videoOutOfRoom() bool {
+	e := a.evidence
+	if e.ios == nil || !e.video || e.handoff == nil || e.closing || e.active != nil || e.videoUnavailable != "" || !e.pixelsKept() {
+		return false
+	}
+	why, omitted := videoUnavailableRunFull, protocol.DeviceEvidenceOmittedRunBytes
+	switch {
+	case e.share.VideoStopped():
+		why, omitted = videoUnavailableArchiveFull, protocol.DeviceEvidenceOmittedArchiveQuota
+	case e.share.Remaining() >= minSegmentPull:
+		return false
+	}
+	a.endVideo(why)
+	a.omitArtifact(protocol.ArtifactDeviceVideo, omitted)
+	return true
+}
+
+// endVideo puts why the session's video ended on its record.
+func (a *Appium) endVideo(why string) {
+	if e := a.evidence; e.ios != nil && e.videoUnavailable == "" {
+		e.videoUnavailable = why
+		a.applyEvidenceRecord()
+	}
 }
 
 // startDeviceRecording starts the server's own recorder.
@@ -854,13 +887,11 @@ func (a *Appium) spendLimit(reason string, sessionBound bool) {
 	switch {
 	case reason == protocol.DeviceEvidenceOmittedSessionBytes:
 		e.sessionFull = true
-		if e.ios != nil && e.videoUnavailable == "" {
-			// The record says why the video ended, for the report.
-			e.videoUnavailable = videoUnavailableSessionFull
-			a.applyEvidenceRecord()
-		}
+		// The record says why the video ended, for the report.
+		a.endVideo(videoUnavailableSessionFull)
 	case reason == protocol.DeviceEvidenceOmittedRunBytes && !sessionBound && e.share.Remaining() < segmentByteLimit:
 		e.share.Exhaust()
+		a.endVideo(videoUnavailableRunFull)
 	}
 }
 
@@ -941,6 +972,7 @@ func (a *Appium) noticeVideoStopped(ctx context.Context) {
 	if e == nil || e.active == nil || !e.share.VideoStopped() {
 		return
 	}
+	a.endVideo(videoUnavailableArchiveFull)
 	a.discardRecording(ctx, protocol.DeviceEvidenceOmittedArchiveQuota)
 }
 
@@ -984,6 +1016,11 @@ func (a *Appium) beforeStep(ctx context.Context, action *protocol.Action) time.D
 		a.settleBeforeSecret(ctx, action)
 	}
 	if e.segmentDue(time.Now()) {
+		// A retried step moves to the new segment, so that the video is
+		// opened at its last attempt and not at the failed one.
+		if last := len(e.active.index) - 1; retry && !shed && last >= 0 && e.active.index[last].Step == e.steps {
+			e.active.index = e.active.index[:last]
+		}
 		// A shed step pulls the segment it cut but starts no new one.
 		a.stopSegment(ctx, !shed, "")
 	} else if e.active == nil && !shed {

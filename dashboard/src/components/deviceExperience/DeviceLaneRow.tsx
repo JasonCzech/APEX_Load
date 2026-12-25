@@ -97,7 +97,13 @@ function DeviceLaneRow({ lane, state, videoNotes, pixelsNote, points, from, to, 
     appBuildText(session.app_version, session.app_build) && `app ${appBuildText(session.app_version, session.app_build)}`,
     deviceWindowText(session),
   ].filter(Boolean).join(' · ') : ''
-  const heat = session ? deviceHeatText(session) || deviceTemperatureUnknownText(session) : ''
+  // A device's normal readings are said too, so that they can be compared between runs.
+  const normal = session?.device_kind && session.device_kind !== 'simulator' && session.thermal_start && session.thermal_end ? `thermal state: ${session.thermal_start} at the start, ${session.thermal_end} at the end` : ''
+  const heat = session ? deviceHeatText(session) || deviceTemperatureUnknownText(session) || normal : ''
+  // The recordings' count matters also when none was lost: Appium may be set to keep every file on the iPad.
+  const recorded = session?.video_recordings && !videoNotes?.some(note => note.includes('taken on it')) ? session.video_recordings : 0
+  // The script's opt-in kept screenshots and video after a secret reached the device.
+  const keptSecret = lane.recordings.some(recording => Boolean(recording.record?.pixels_kept_despite))
   // The server names a failure only when no row reached the device and none
   // passed; the lane shows it only when every row it got failed.
   const failure = lane.emptyReason || (state.status === 'ready' && state.data?.steps.every(row => !row.success) ? state.data.failure_reason : undefined)
@@ -112,6 +118,8 @@ function DeviceLaneRow({ lane, state, videoNotes, pixelsNote, points, from, to, 
         {heat && <span role="note">{heat}</span>}
         {pixelsNote && <span role="note">{pixelsNote}</span>}
         {videoNotes?.map(note => <span key={note} role="note">{note}</span>)}
+        {recorded > 0 && <span role="note">{recorded === 1 ? '1 screen recording was' : `${recorded.toLocaleString()} screen recordings were`} taken on it</span>}
+        {keptSecret && <span role="note">Screenshots and video were kept after a secret reached the device, because the script turns that on. They may show the secret.</span>}
         {state.data?.truncated && <span>First {state.data.steps.length.toLocaleString()} of {state.data.total.toLocaleString()} steps</span>}
         {unreadable > 0 && <span role="note">{unreadable.toLocaleString()} {unreadable === 1 ? 'row' : 'rows'} of this device could not be read and {unreadable === 1 ? 'is' : 'are'} left out</span>}
       </div>
@@ -137,7 +145,7 @@ function DeviceLaneRow({ lane, state, videoNotes, pixelsNote, points, from, to, 
                   const { block } = item
                   const position = trackPosition(block.start, block.end, from, to)
                   const outcome = block.crashed ? 'crashed' : block.failed ? 'failed' : 'passed'
-                  const problems = [block.failed ? `${block.failed} failed` : '', block.crashed ? `${block.crashed} crashed or not responding` : ''].filter(Boolean).join(', ')
+                  const problems = [block.failed ? `${block.failed} failed` : '', block.crashed ? `${block.crashed} crashed, closed or not responding` : ''].filter(Boolean).join(', ')
                   return (
                     <button
                       key={`iteration-${block.iteration}-${block.start}`}

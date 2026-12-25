@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"math"
@@ -124,7 +125,13 @@ type DeviceLabelSummary struct {
 	// NoHangWatch says an observer that watched this device cannot detect a
 	// frozen app (DeviceMetrics.NoHangWatch): zero not-responding events
 	// then means none was looked for (HangMeasured).
-	NoHangWatch bool                            `json:"no_hang_watch,omitempty"`
+	NoHangWatch bool `json:"no_hang_watch,omitempty"`
+	// NoHangPending and NoHangProved are DeviceMetrics' of the same names:
+	// some result said the zero was not proven yet, and some that it was.
+	NoHangPending bool `json:"no_hang_pending,omitempty"`
+	NoHangProved  bool `json:"no_hang_proved,omitempty"`
+	// DeviceModel is an iPad's hardware model, else empty.
+	DeviceModel string                          `json:"device_model,omitempty"`
 	LastAt      time.Time                       `json:"last_at,omitzero"`
 	Metrics     map[string]*DeviceMetricSummary `json:"metrics,omitempty"`
 }
@@ -291,10 +298,32 @@ func (d *DeviceLabelSummary) CrashMeasured() bool {
 	return d != nil && (d.CrashWatch || d.AppCrashes > 0 || d.AppNotResponding > 0)
 }
 
+// HangUnproven reports that zero not-responding events of the device prove
+// nothing: its observer cannot detect a frozen app, or its freeze check has
+// had no answered look.
+func (d *DeviceLabelSummary) HangUnproven() bool {
+	return d != nil && (d.NoHangWatch || d.NoHangPending && !d.NoHangProved)
+}
+
+// AddHangCheck notes what a watched device's freeze check has shown so far,
+// and an iPad's model; either may be empty. It adds no device of its own.
+func (s *DeviceSummary) AddHangCheck(label, model string, pending, proved bool) {
+	if s == nil || (model == "" && !pending && !proved) {
+		return
+	}
+	device := s.Devices[DeviceSummaryLabel(label)]
+	if device == nil {
+		return
+	}
+	device.NoHangPending = device.NoHangPending || pending
+	device.NoHangProved = device.NoHangProved || proved
+	device.DeviceModel = cmp.Or(boundDeviceSummaryText(model), device.DeviceModel)
+}
+
 // HangMeasured reports the same for its not-responding count, which an
 // observer that cannot detect a frozen app leaves unmeasured.
 func (d *DeviceLabelSummary) HangMeasured() bool {
-	return d != nil && (d.AppNotResponding > 0 || d.CrashMeasured() && !d.NoHangWatch)
+	return d != nil && (d.AppNotResponding > 0 || d.CrashMeasured() && !d.HangUnproven())
 }
 
 // AddCrashCounts adds a device's crashes and not-responding events (the
@@ -370,6 +399,9 @@ func MergeDeviceSummaries(dst **DeviceSummary, src *DeviceSummary) {
 		to.DroppedSamples += max(from.DroppedSamples, 0)
 		to.CrashWatch = to.CrashWatch || from.CrashWatch
 		to.NoHangWatch = to.NoHangWatch || from.NoHangWatch
+		to.NoHangPending = to.NoHangPending || from.NoHangPending
+		to.NoHangProved = to.NoHangProved || from.NoHangProved
+		to.DeviceModel = cmp.Or(to.DeviceModel, boundDeviceSummaryText(from.DeviceModel))
 		to.AppCrashes += max(from.AppCrashes, 0)
 		to.AppNotResponding += max(from.AppNotResponding, 0)
 		if from.LastAt.After(to.LastAt) {
@@ -621,6 +653,9 @@ func CompactDeviceMetrics(d *DeviceMetrics) *DeviceMetrics {
 		AppCrashes:       d.AppCrashes,
 		AppNotResponding: d.AppNotResponding,
 		NoHangWatch:      d.NoHangWatch,
+		NoHangPending:    d.NoHangPending,
+		NoHangProved:     d.NoHangProved,
+		DeviceModel:      boundDeviceSummaryText(d.DeviceModel),
 		DeviceLabel:      boundDeviceSummaryLabel(d.DeviceLabel),
 		AppPackage:       boundDeviceSummaryText(d.AppPackage),
 		SessionRecord:    cloneEvidenceMap(d.SessionRecord),

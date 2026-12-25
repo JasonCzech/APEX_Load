@@ -132,7 +132,10 @@ func metricSLAResultLines(results []analysis.MetricSLAResult) []string {
 		if result.Legacy {
 			line += " (provider-pinned)"
 		}
-		if result.Status == analysis.MetricSLAStatusNotEvaluated && result.Message != "" {
+		// A pass that left a device out says which, or an iPad beside a phone
+		// would drop out in silence.
+		leftOut := result.Status == analysis.MetricSLAStatusPass && result.SLA.Family == analysis.MetricSLAFamilyDevice && strings.Contains(result.Message, " left out: ")
+		if (result.Status == analysis.MetricSLAStatusNotEvaluated || leftOut) && result.Message != "" {
 			line += ": " + cliSafeText(result.Message, 512)
 		}
 		lines = append(lines, line)

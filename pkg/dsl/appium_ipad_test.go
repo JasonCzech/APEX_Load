@@ -166,3 +166,63 @@ func TestIOSPauseBeyondTheSessionTimeoutWarns(t *testing.T) {
 		t.Errorf("android: %q", warnings)
 	}
 }
+
+// An iPad script that names no app opens on the Home screen.
+func TestIOSScriptWithoutAnAppWarns(t *testing.T) {
+	bare := func(provider string) *Script {
+		script := ipadScript(provider, map[string]any{"appium:udid": testIPad})
+		delete(script.Config.Appium.Capabilities, "appium:bundleId")
+		return script
+	}
+	if warnings := AppiumIOSWarnings(bare("local")); len(warnings) != 1 || !strings.Contains(warnings[0], "names no app") || strings.Contains(warnings[0], testIPad) {
+		t.Errorf("no app: %q", warnings)
+	}
+	for name, change := range map[string]func(*Script){
+		"App ID": func(s *Script) { s.Config.Appium.App.ID = "com.example.shop" },
+		"a launch step's bundle id": func(s *Script) {
+			s.Actions = append(s.Actions, Action{Name: "Open", Type: "appium_activate_app", Params: map[string]any{"bundle_id": "com.example.shop"}})
+		},
+		"Safari":  func(s *Script) { s.Config.Appium.Capabilities["browserName"] = "Safari" },
+		"Android": func(s *Script) { s.Config.Appium.Capabilities = map[string]any{"platformName": "Android"} },
+	} {
+		script := bare("local")
+		change(script)
+		if warnings := AppiumIOSWarnings(script); len(warnings) != 0 {
+			t.Errorf("%s: %q", name, warnings)
+		}
+	}
+}
+
+func TestIOSFreezeSettingThatDoesNothingWarns(t *testing.T) {
+	for _, test := range []struct {
+		provider string
+		value    any
+		want     string
+	}{
+		{"local", 1.0, "from 5 to 600"},
+		{"local", "4", "from 5 to 600"},
+		{"local", 601.0, "from 5 to 600"},
+		{"local", 0.0, ""},
+		{"local", 5.0, ""},
+		{"kobiton", 5.0, "device cloud"},
+	} {
+		script := ipadScript(test.provider, map[string]any{"appium:udid": testIPad, "appium:settings[accessibilityDeadline]": test.value})
+		warnings := AppiumIOSWarnings(script)
+		if test.want == "" && len(warnings) != 0 || test.want != "" && (len(warnings) != 1 || !strings.Contains(warnings[0], test.want)) {
+			t.Errorf("%s %v: %q, want %q", test.provider, test.value, warnings, test.want)
+		}
+	}
+}
+
+func TestIOSRefusesTheAndroidLocator(t *testing.T) {
+	script := ipadScript("local", map[string]any{"appium:udid": testIPad})
+	script.Actions[0].Params = map[string]any{"using": "-android uiautomator", "ready": "x", "ready_using": " -Android UIAutomator "}
+	issues := validateAppiumScriptIssues(script)
+	if len(issues) != 2 || !strings.Contains(issues[0], "params.using") || !strings.Contains(issues[1], "params.ready_using") {
+		t.Errorf("iOS: %q", issues)
+	}
+	script.Config.Appium.Capabilities = map[string]any{"platformName": "Android"}
+	if issues := validateAppiumScriptIssues(script); len(issues) != 0 {
+		t.Errorf("Android: %q", issues)
+	}
+}

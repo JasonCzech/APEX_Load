@@ -75,7 +75,7 @@ Use BE-1–BE-4 and BI-1–BI-4 with the [browser acceptance inventory](qa/BROWS
 
 Native mobile is observer-scoped and supported: an [Appium device observer](PROTOCOL_SUPPORT.md#mobile-device-observer-appium) measures one real device or simulator per VUser, at most 20 in an observer group, beside HTTP load. High-density mobile UI load, an APEX-owned device lab and TouchTest playback stay out of scope. Still open, because none of it has run on a real device or a live cloud account:
 
-- a real iPad: iPad support has been checked on a simulated iPad only, and lists of several iPads against a fake server only;
+- a real iPad: iPad support has been checked on a simulated iPad only, and a list of two iPads on two simulated ones;
 - a real Android device: Android support has been checked on emulators only;
 - the device clouds: the BrowserStack and Kobiton adapters are built from public documentation and tested against fake servers only. [What a live account must confirm](guides/DEVICE_PROVIDER_CAPABILITIES.md#to-check-with-a-live-account).
 

@@ -195,6 +195,7 @@ func (a *Appium) prepare(t *stepTiming) error {
 		// a screen that refused the command to go quiet could use up the
 		// step's wait.
 		t.hasBaseline = false
+		a.xcui.stepFull = false
 		screen, err := a.observeScreen(ctx)
 		if err != nil && transientObservation(ctx, err) && pause(ctx, settlePollPause) == nil {
 			// A read can fail while the screen changes under UiAutomator2:
@@ -205,10 +206,22 @@ func (a *Appium) prepare(t *stepTiming) error {
 		if err != nil {
 			screen, err = a.fallBackToFullRead(ctx, err)
 		}
+		still := true
+		if err == nil && t.waitsOff && a.xcuitest() {
+			// A later attempt reads with the idle waits off, often while the
+			// screen that refused the command is being redrawn. A half-drawn
+			// one as the old screen would let the finished one settle the
+			// step, so it counts only when a second read is the same.
+			var again string
+			if err = pause(ctx, settlePollPause); err == nil {
+				again, err = a.observeScreen(ctx)
+				still = again == screen
+			}
+		}
 		if appFrozen(err) {
 			return err
 		}
-		if err == nil {
+		if err == nil && still {
 			t.baseline, t.hasBaseline = sha256.Sum256([]byte(screen)), true
 			t.hadIndicator = a.readsLean() && maybeTurning(screen)
 		}
@@ -358,7 +371,7 @@ func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadl
 		if strings.EqualFold(strings.TrimSpace(action.Type), launchStep) {
 			return settled{}, fmt.Errorf("%s needs a target, the element that shows the app is ready", action.Type)
 		}
-		return settled{}, fmt.Errorf("%s with params.settle ready needs params.ready", action.Type)
+		return settled{}, fmt.Errorf("%s with When the step ends set to When the next screen's element shows (params.settle ready) needs Next screen's element (params.ready)", action.Type)
 	}
 	pending := a.settleStart(timing)
 	var lastErr error
@@ -367,6 +380,7 @@ func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadl
 	// element.
 	absent := false
 	for {
+		asked := time.Now()
 		_, err := a.driver.findElement(ctx, a.session, using, target)
 		observed := time.Now()
 		if err == nil {
@@ -381,8 +395,13 @@ func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadl
 		} else {
 			absent = true
 		}
-		if lastErr == nil || !a.xcuitest() {
+		switch {
+		case !a.xcuitest():
 			pending = observed
+		case lastErr == nil:
+			// The element may have come just after the look read the
+			// screen: the miss shows the screen only as of its sending.
+			pending = asked
 		}
 		if observed.Add(settlePollPause).After(deadline) {
 			if lastErr != nil {
@@ -419,8 +438,15 @@ func (a *Appium) settleStable(ctx context.Context, action *protocol.Action, dead
 		unchanged, refreshed bool
 	)
 	for {
+		asked := time.Now()
 		screen, err := a.observeScreen(ctx)
 		observed := time.Now()
+		// read is the moment this read shows the screen of: on XCUITest its
+		// sending, as the screen may change while the answer is made.
+		read := observed
+		if a.xcuitest() {
+			read = asked
+		}
 		sum := sha256.Sum256([]byte(screen))
 		if err == nil && strict && timing.hasBaseline && sum != timing.baseline && !refreshed {
 			var lookErr error
@@ -434,7 +460,7 @@ func (a *Appium) settleStable(ctx context.Context, action *protocol.Action, dead
 			}
 			lastErr = err
 		} else if timing.hasBaseline && sum == timing.baseline && (!left || strict && !refreshed) {
-			seen, pending, lastErr, loading, unchanged = false, observed, nil, false, true
+			seen, pending, lastErr, loading, unchanged = false, read, nil, false, true
 		} else if turning, lookErr := a.screenLoading(ctx, screen); lookErr != nil {
 			return settled{}, lookErr
 		} else if left, lastErr, unchanged = true, nil, false; turning {
@@ -442,7 +468,7 @@ func (a *Appium) settleStable(ctx context.Context, action *protocol.Action, dead
 			// loading screen is not the next one, however long it holds. It
 			// does leave the old screen: a refresh that brings back the same
 			// list is timed to the list's return.
-			seen, pending, loading, refreshed = false, observed, true, true
+			seen, pending, loading, refreshed = false, read, true, true
 		} else if loading = false; !seen || sum != current {
 			// The screen changed: the last read before this one did not yet
 			// show the state now on screen.
@@ -468,24 +494,24 @@ func (a *Appium) settleStable(ctx context.Context, action *protocol.Action, dead
 		if err == nil {
 			// Only a read that came back marks the last state seen before a
 			// change: a failed one showed nothing.
-			previous = observed
+			previous = read
 		}
 		if observed.Add(settlePollPause).After(deadline) {
 			switch {
 			case lastErr != nil:
 				return settled{}, fmt.Errorf("%s the screen could not be read for %s after the %s: %w", timeoutPrefix, timeout, action.Type, lastErr)
 			case loading:
-				return settled{}, fmt.Errorf("%s the screen was still loading (a spinner or a progress bar at 0 showed) %s after the %s; name the element that shows the next screen in params.ready, or set params.settle none on a step whose screen keeps such a bar", timeoutPrefix, timeout, action.Type)
+				return settled{}, fmt.Errorf("%s the screen was still loading (a spinner or a progress bar at 0 showed) %s after the %s; enter the element that shows the next screen under Next screen's element (params.ready), or set When the step ends to Do not time a screen (params.settle none) on a step whose screen keeps such a bar", timeoutPrefix, timeout, action.Type)
 			case unchanged && strict:
-				return settled{}, fmt.Errorf("%s the screen is the same as before the tap %s after the %s (it did not change, or the old screen came back); name the element that shows the next screen in params.ready, or set params.settle none on a step that leaves the screen as it is", timeoutPrefix, timeout, action.Type)
+				return settled{}, fmt.Errorf("%s the screen is the same as before the tap %s after the %s (it did not change, or the old screen came back); enter the element that shows the next screen under Next screen's element (params.ready), or set When the step ends to Do not time a screen (params.settle none) on a step that leaves the screen as it is", timeoutPrefix, timeout, action.Type)
 			case !left:
 				// The old screen stayed up: a backend slower than the wait, or a
 				// step that changes nothing on screen. Either way no next screen
 				// came, and timing the step as its command would report the
 				// slowest responses as the fastest.
-				return settled{}, fmt.Errorf("%s the screen did not change within %s of the %s; name the element that shows the next screen in params.ready, or set params.settle none on a step that leaves the screen as it is", timeoutPrefix, timeout, action.Type)
+				return settled{}, fmt.Errorf("%s the screen did not change within %s of the %s; enter the element that shows the next screen under Next screen's element (params.ready), or set When the step ends to Do not time a screen (params.settle none) on a step that leaves the screen as it is", timeoutPrefix, timeout, action.Type)
 			}
-			return settled{}, fmt.Errorf("%s the screen did not settle within %s of the %s (it never stayed the same for %s); name the element that shows the next screen is ready in params.ready", timeoutPrefix, timeout, action.Type, a.timing.stable)
+			return settled{}, fmt.Errorf("%s the screen did not settle within %s of the %s (it never stayed the same for %s); enter the element that shows the next screen is ready under Next screen's element (params.ready)", timeoutPrefix, timeout, action.Type, a.timing.stable)
 		}
 		paused := time.Now()
 		if err := a.pauseWatching(ctx, settlePollPause); err != nil {
@@ -712,7 +738,7 @@ func (a *Appium) applySettledTiming(result *protocol.Result, mode string, timing
 	}
 	if mode == SettleStable {
 		evidence["probe"] = a.timing.probe
-		if a.timing.probe == ProbeSource && a.xcui.fullRead {
+		if a.timing.probe == ProbeSource && a.readsFull() {
 			evidence[protocol.DeviceStepScreenReadKey] = protocol.DeviceScreenReadFull
 		}
 		if !timing.hasBaseline {

@@ -240,6 +240,7 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	finalStatus, finalError := localExecutionFinalState(testStatus, testError, err, gracefulStopCompleted)
 	devicesOpened := localDevicesOpened(mge, groups)
 	finalStatus, finalError = deviceGroupsFinalState(groups, devicesOpened, finalStatus, finalError)
+	finalError = withDeviceSessionError(groups, finalError, localDeviceErrors(mge, groups))
 	if mge.DeviceVideosPending() {
 		mge.CollectDeviceVideos(ctx)
 		tr.mu.RLock()

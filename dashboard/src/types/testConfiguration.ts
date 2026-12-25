@@ -46,6 +46,8 @@ export interface TestGroup {
   device_app?: { provider: string; ref: string; sha256: string }
   /** How many devices the group's list names, one VUser each; absent without a list. */
   device_count?: number
+  /** The planned virtual users of an Appium group without a device list, one device each. */
+  single_device_count?: number
   /** The device provider that list runs on; absent without a list. */
   device_provider?: string
   /** What the device provider said about those devices before the run; absent until it was asked. */

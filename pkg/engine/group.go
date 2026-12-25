@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"errors"
@@ -1406,7 +1407,7 @@ groupLoop:
 		if group.VUsers == 0 {
 			continue
 		}
-		if hasDeviceList(group.Script) {
+		if opensDeviceSessions(group) {
 			// Opened after the barrier: a device session takes longer than a
 			// coordinated start's lead, and one that fails is not the run's.
 			deviceGroups = append(deviceGroups, group)
@@ -1680,7 +1681,7 @@ groupLoop:
 		}
 
 		for index, group := range deviceGroups {
-			mge.launchDeviceGroup(group, reservedDevices[index], loadEpochActive, &wg)
+			mge.launchDeviceGroup(group, reservedDevices[index], loadEpochActive, atOnceGates[group.Name], &wg)
 		}
 
 		for _, plan := range openPlans {
@@ -1853,7 +1854,7 @@ groupLoop:
 	if snap, ok := mge.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap
 	}
-	if err := mge.incompleteIterationsError(mge.metrics.CompletedIterations()); err != nil {
+	if err := cmp.Or(mge.noObserverError(), mge.incompleteIterationsError(mge.metrics.CompletedIterations())); err != nil {
 		mge.mu.Lock()
 		mge.uncleanRunExit = true
 		mge.cleanRunExitReached = false
@@ -2681,6 +2682,9 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 		mge.launchCtx,
 	)
 	prepared.cancelProtocol = cancelProtocol
+	if bound, ok := vuProto.(interface{ BindRunPause(func() bool) }); ok {
+		bound.BindRunPause(mge.runPaused)
+	}
 	initStartedAt := time.Now()
 	err = callProtocolInit(initCtx, vuProto, vuserConfig, group.RedactionConfig)
 	prepared.progress = mge.metrics.registerMessagingProgressWithRedaction(vuProto, group.Name, mge.runtimeResources, func() *RedactionConfig { return group.RedactionConfig })
@@ -3767,6 +3771,9 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		mge.browserProofDynamic = true
 	}
 	group.VUsers = targetVUsers
+	// Before any VUser is added: it must not be released early by a
+	// population that still counts without it.
+	mge.limitDeviceRendezvousLocked(group.Name)
 
 	if delta > 0 {
 		protoConfig := buildGroupProtoConfig(*group, "load")
@@ -3777,6 +3784,7 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		spawnedIDs := make([]int, 0, delta)
 		rollbackScaleUp := func() {
 			group.VUsers = currentVUsers
+			mge.limitDeviceRendezvousLocked(group.Name)
 			if err := mge.reconcileRuntimeResourceCapacityLocked(); err != nil {
 				slog.Error("failed to reconcile runtime resources after scale rollback", "err", err)
 			}
@@ -3828,12 +3836,22 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 			}
 			return ids[i] > ids[j]
 		})
+		// Places whose device never opened are already empty: they go first.
+		counts, empty := mge.deviceSessions[group.Name], 0
+		if counts != nil && !hasDeviceList(group.Script) {
+			empty = min(len(counts.failed), toRemove)
+			toRemove -= empty
+		}
 		if len(ids) < toRemove {
 			group.VUsers = currentVUsers
 			if err := mge.reconcileJavaVuserCapacityLocked(); err != nil {
 				slog.Error("failed to reconcile java_vuser capacity after scale rollback", "group", groupName, "err", err)
 			}
 			return fmt.Errorf("group %q only has %d active vusers available to remove", groupName, len(ids))
+		}
+		if empty > 0 {
+			counts.failed = counts.failed[:len(counts.failed)-empty]
+			mge.limitDeviceRendezvousLocked(group.Name)
 		}
 		mge.browserSourcePhaseLocked(false)
 		mge.browserProofDynamic = true
@@ -3943,6 +3961,13 @@ func (mge *MultiGroupEngine) GetGroupVUsers() map[string]int {
 		result[g.Name] = g.VUsers
 	}
 	return result
+}
+
+// runPaused reports an operator's pause of the run.
+func (mge *MultiGroupEngine) runPaused() bool {
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	return mge.paused
 }
 
 func (mge *MultiGroupEngine) Pause() error {
@@ -4181,7 +4206,7 @@ func (mge *MultiGroupEngine) tryFinishClosedInitialRampLocked() {
 		if isOpenWorkload(g.Script) {
 			return
 		}
-		if hasDeviceList(g.Script) {
+		if opensDeviceSessions(g) {
 			// Its sessions open outside the initial ramp.
 			running -= mge.runningGroupVUsersLocked(g.Name)
 			continue

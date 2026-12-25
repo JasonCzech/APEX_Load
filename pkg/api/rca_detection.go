@@ -31,6 +31,9 @@ const (
 	limitationActionsJudged                      = "actions_judged"
 	limitationDetectionEvidenceUnreadable        = "detection_evidence_unreadable"
 	limitationCumulativeSeriesRated              = "cumulative_series_rated"
+	// limitationDeviceNotRespondingUnmeasured names devices whose observer
+	// cannot detect a frozen app (iOS without the freeze check).
+	limitationDeviceNotRespondingUnmeasured = "device_not_responding_unmeasured"
 )
 
 // rcaJointDimension is the archive dimension of joint (version 3) interval
@@ -230,7 +233,9 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		deviceLimit = max(0, limit-len(monitors.series))
 	}
 	devices := newRCASeriesReader(deviceLimit, budget.MaxSeriesPoints)
-	addDeviceCrashSeries(devices, manifest, summaries)
+	if unmeasured := addDeviceCrashSeries(devices, manifest, summaries); len(unmeasured) > 0 {
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDeviceNotRespondingUnmeasured, Detail: fmt.Sprintf("freezes (app not responding) were not measured on %s, so nothing here rules them out", strings.Join(unmeasured[:min(len(unmeasured), 5)], ", "))})
+	}
 	if devices.droppedSeries > 0 {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d device crash series", devices.droppedSeries)})
 	}
@@ -260,10 +265,12 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 // of crashes is its own anomaly. The device summaries (interval and report)
 // hold only these window counts; running totals, for MP7.2's crash SLA, are
 // derived from them (protocol.DeviceCrashRunningTotals).
-func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) {
+// It returns, sorted, the watched labels whose not-responding events were not
+// measured and so have no such series.
+func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) []string {
 	windows := archiveIntervalWindows(summaries)
 	if reader == nil || len(windows) == 0 {
-		return
+		return nil
 	}
 	device := make([]*protocol.DeviceSummary, len(windows))
 	watched := false
@@ -271,6 +278,8 @@ func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest,
 	// and those whose observer cannot detect one (iOS): a label only in
 	// noHangs has no not-responding series, as its zeros were not measured.
 	hangs, noHangs := map[string]bool{}, map[string]bool{}
+	// pending and proved are what the freeze checks said over the run.
+	pending, proved := map[string]bool{}, map[string]bool{}
 	for i, w := range windows {
 		device[i] = summaries[w.summary].Device
 		if device[i] != nil {
@@ -281,12 +290,24 @@ func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest,
 				watched = watched || label.CrashWatch
 				hangs[name] = hangs[name] || label.AppNotResponding > 0
 				noHangs[name] = noHangs[name] || label.NoHangWatch
+				pending[name] = pending[name] || label.NoHangPending
+				proved[name] = proved[name] || label.NoHangProved
 			}
 		}
 	}
 	if !watched {
-		return
+		return nil
 	}
+	for name := range pending {
+		noHangs[name] = noHangs[name] || pending[name] && !proved[name]
+	}
+	var unmeasured []string
+	for name, noHang := range noHangs {
+		if noHang && !hangs[name] {
+			unmeasured = append(unmeasured, name)
+		}
+	}
+	slices.Sort(unmeasured)
 	file := "interval_summaries.jsonl"
 	if manifest != nil && manifest.IntervalSummariesFile != "" {
 		file = manifest.IntervalSummariesFile
@@ -316,6 +337,7 @@ func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest,
 			reader.add(series(label, protocol.DeviceCounterAppNotResponding), rca.SeriesPoint{At: w.start, Value: float64(count.AppNotResponding), Valid: true})
 		}
 	}
+	return unmeasured
 }
 
 // transactionSeries builds one dimension's series from the interval

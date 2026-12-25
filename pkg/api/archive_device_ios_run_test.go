@@ -177,7 +177,7 @@ func TestIPadTimingMarksReachTheArchive(t *testing.T) {
 			if warned != refuses {
 				t.Fatalf("findings %+v", report.Completeness.Findings)
 			}
-			want := []string{"iPad15,3", "iOS 26.1", "820x1180 portrait", "The iPad was hot; it may have slowed itself down: ", "(serious at the start, serious at the end)."}
+			want := []string{"iPad15,3", "iPadOS 26.1", "820x1180 portrait", "The iPad was hot; it may have slowed itself down: ", "(serious at the start, serious at the end)."}
 			absent := []string{iPadServerUDID, "Jane", iPadServerWiFi, deviceNotConfirmedText, deviceSimulatorText}
 			if refuses {
 				// The udid has the shape of a real device's.

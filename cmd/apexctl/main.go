@@ -215,6 +215,11 @@ func runTest() {
 		if slaSummary != nil && slaSummary.Incomplete {
 			out["sla_incomplete"] = true
 		}
+		if slaSummary != nil {
+			for _, note := range slaSummary.DeviceNotes {
+				fmt.Printf("  Devices:      %s\n", cliSafeText(note, 512))
+			}
+		}
 		if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached) {
 			out["sla_evaluated"] = true
 			out["sla_breached"] = slaSummary.Breached

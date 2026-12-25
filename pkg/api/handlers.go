@@ -3248,6 +3248,7 @@ func (s *Server) writeArchivedSLAReport(w http.ResponseWriter, id string, manife
 		// Report and CI treat incomplete acceptance evidence as Inconclusive;
 		// clients see the same signal here.
 		SLAIncomplete: monitoringAcceptanceIncomplete(manifest),
+		DeviceNotes:   manifest.DeviceKindNotes,
 	}
 	if freeze := metricSLAsFromManifest(manifest); freeze != nil {
 		report.MetricSLAs, report.MetricSLAsFrozen = analysis.CloneResolvedMetricSLAs(freeze.SLAs), true

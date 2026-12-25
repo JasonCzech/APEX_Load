@@ -191,15 +191,19 @@ func TestEachKnownExitHasItsText(t *testing.T) {
 		return "specific, status:<RBSProcessExitStatus| domain:signal(2) code:" + code + ">"
 	}
 	for status, want := range map[string]appExit{
-		trapExit:             {reason: trapReason},
-		signal("5"):          {reason: trapReason},
-		segvExit:             {reason: "iOS says it crashed: SIGSEGV (it used memory it may not use)"},
-		abortExit:            {reason: "iOS says it crashed: SIGABRT (it gave up after an error)"},
-		signal("SIGKILL(9)"): {reason: "iOS says a signal ended it (SIGKILL)"},
-		signal("9"):          {reason: "iOS says a signal ended it (9)"},
+		trapExit:             {reason: trapReason, crashed: true},
+		signal("5"):          {reason: trapReason, crashed: true},
+		segvExit:             {reason: "iOS says it crashed: SIGSEGV (it used memory it may not use)", crashed: true},
+		abortExit:            {reason: "iOS says it crashed: SIGABRT (it gave up after an error)", crashed: true},
+		signal("SIGKILL(9)"): {reason: "iOS says a signal ended it (SIGKILL)", byMemory: true},
+		signal("9"):          {reason: "iOS says a signal ended it (9)", byMemory: true},
 		closedExit:           {reason: closedReason, fromOutside: true},
 		forceQuitExit:        {reason: "iOS says it was force-quit; no step of this script did that", fromOutside: true},
 		voluntaryExit:        {reason: "iOS says the app ended itself"},
+		signal("SIGBUS(10)"): {reason: "iOS says a signal ended it (SIGBUS)", crashed: true},
+		signal("SIGILL(4)"):  {reason: "iOS says a signal ended it (SIGILL)", crashed: true},
+		signal("15"):         {reason: "iOS says a signal ended it (15)"},
+		"specific, status:<RBSProcessExitStatus| domain:jetsam(1) code:per-process-limit(3)>": {reason: "iOS says it ended the app to free memory", byMemory: true},
 	} {
 		for _, entry := range []string{boardExit(shopApp, status), workspaceExit(shopApp, status), boardExit(shopApp+"((null))", status)} {
 			if exit, found := parseAppExit(entry, shopApp); !found || exit != want {
@@ -215,7 +219,7 @@ func TestUnknownExitKeepsCleanedPair(t *testing.T) {
 	for status, want := range map[string]string{
 		"domain:frontboard(10) code:watchdog(0x8badf00d)":                                   "frontboard(10), watchdog(0x8badf00d)",
 		"domain:runningboard(15) code:7":                                                    "runningboard(15), 7",
-		"domain:jet/sam%(1) code:per-process_limit\u00e9(3)":                                "jetsam(1), per-process_limit(3)",
+		"domain:spring/board%(20) code:per-process_limit\u00e9(3)":                          "springboard(20), per-process_limit(3)",
 		"domain:" + strings.Repeat("d", 60) + "(4) code:" + strings.Repeat("c", 60) + "(5)": strings.Repeat("d", 32) + "(4), " + strings.Repeat("c", 32) + "(5)",
 	} {
 		exit, found := parseAppExit(boardExit(shopApp, "specific, status:<RBSProcessExitStatus| "+status+">"), shopApp)
@@ -341,7 +345,8 @@ func TestCrashDuringLaunchHasItsReason(t *testing.T) {
 		t.Parallel()
 		fake := &fakeAppium{readyAfter: 1_000_000, xcui: fakeXCUITest{syslog: early}}
 		device := startShop(t, fake, nil)
-		setStates(fake, appStateForeground, appStateNotRunning)
+		// In front before the check and the launch, closed by the launch.
+		setStates(fake, appStateForeground, appStateForeground, appStateNotRunning)
 		if note := stopNote(t, run(t, device, launchAction(LaunchCold))); note != trapReason {
 			t.Fatalf("%q", note)
 		}

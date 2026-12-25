@@ -106,7 +106,7 @@ func TestDeviceExperienceCountsStepsThatWereNotTimed(t *testing.T) {
 	}
 
 	view := buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: out})
-	column := slices.Index(view.Timings.Columns, "Already there")
+	column := slices.Index(view.Timings.Columns, "Screen already there")
 	if column != 5 || !view.Timings.IsNumeric(column) || view.Timings.Rows[0][column].Text != "1" || len(view.Timings.Rows[0]) != len(view.Timings.Columns) || len(view.Timings.Columns) > pptxMaxTableColumns {
 		t.Fatalf("timings table: %v %+v", view.Timings.Columns, view.Timings.Rows)
 	}
@@ -115,14 +115,14 @@ func TestDeviceExperienceCountsStepsThatWereNotTimed(t *testing.T) {
 	}
 	var lines []string
 	pdfDeviceExperienceLines(&runArchiveHTMLReportData{Report: &RunArchiveReport{DeviceExperience: out}}, &lines)
-	if text := strings.Join(lines, "\n"); !strings.Contains(text, "Already there") || !strings.Contains(text, "were not timed") {
+	if text := strings.Join(lines, "\n"); !strings.Contains(text, "Screen already there") || !strings.Contains(text, "were not timed") {
 		t.Fatalf("pdf: %s", text)
 	}
 	// Without such a run the table is as before.
 	for i := range out.Timings {
 		out.Timings[i].ReadyBeforeTap = 0
 	}
-	if view := buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: out}); slices.Contains(view.Timings.Columns, "Already there") {
+	if view := buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: out}); slices.Contains(view.Timings.Columns, "Screen already there") {
 		t.Fatalf("columns: %v", view.Timings.Columns)
 	}
 }

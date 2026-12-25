@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { DeviceSummary, MetricsHistoryPoint } from '../types'
 import { deviceHistoryValues, deviceLabelText, deviceSeriesKey, deviceSeriesLabels, mergeDeviceSeriesLabels } from './deviceHistorySeries'
-import { buildDeviceCharts, DEVICE_CPU_CHART_ID, DEVICE_MEMORY_CHART_ID, isDeviceChart, presetExemptChartIds } from './testExecutionChartModel'
+import { buildDeviceCharts, DEVICE_BATTERY_CHART_ID, DEVICE_CPU_CHART_ID, DEVICE_MEMORY_CHART_ID, isDeviceChart, presetExemptChartIds } from './testExecutionChartModel'
 
 const PIXEL = 'Pixel 8 · Android 15 · a1b2c3'
 const metric = (avg: number, count = 3) => ({ count, avg, max: avg, last: avg })
@@ -34,6 +34,12 @@ describe('device history series', () => {
     expect(deviceHistoryValues({ sample_count: 0, devices: { a: { ...device, app_not_responding: 1 } } })).toMatchObject({ [deviceSeriesKey('app_not_responding', 'iPad Air')]: 1 })
   })
 
+  it('has no not-responding count while the freeze check has had no answered look', () => {
+    const device = { device_label: 'iPad', sample_count: 0, crash_watch: true, no_hang_pending: true }
+    expect(deviceHistoryValues({ sample_count: 0, devices: { a: device } })).toEqual({ [deviceSeriesKey('app_crashes', 'iPad')]: 0 })
+    expect(deviceHistoryValues({ sample_count: 0, devices: { a: { ...device, no_hang_proved: true } } })).toMatchObject({ [deviceSeriesKey('app_not_responding', 'iPad')]: 0 })
+  })
+
   it('lists the labels with a value, other devices last', () => {
     const points = [
       { time: '1', [deviceSeriesKey('cpu_pct', '__other__')]: 4, [deviceSeriesKey('cpu_pct', PIXEL)]: 30 },
@@ -60,5 +66,15 @@ describe('live device charts', () => {
     expect(mergeDeviceSeriesLabels(seen, [PIXEL])).toBe(seen)
     expect(mergeDeviceSeriesLabels(seen, [])).toBe(seen)
     expect(mergeDeviceSeriesLabels(seen, ['Galaxy S24'])).toEqual(['Galaxy S24', PIXEL, '__other__'])
+  })
+})
+
+describe('the live battery chart', () => {
+  it('is drawn for an iPad, which has no CPU or memory series, and for no Android device', () => {
+    const ipad = 'iOS 27.3 · 3fa9c1'
+    const charts = buildDeviceCharts(['Pixel 8 · Android 15'], [], [ipad, 'Pixel 8 · Android 15', 'Galaxy · Android 14'])
+    expect(charts.map(chart => chart.id)).toEqual([DEVICE_CPU_CHART_ID, DEVICE_BATTERY_CHART_ID])
+    expect(charts[1].keys?.map(key => key.n)).toEqual([ipad])
+    expect(isDeviceChart(charts[1])).toBe(true)
   })
 })

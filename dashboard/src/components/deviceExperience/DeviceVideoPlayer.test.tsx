@@ -76,6 +76,14 @@ describe('DeviceVideoPlayer on the desktop app', () => {
     root = createRoot(container)
   })
 
+  it('says when the browser cannot play a segment, and offers it as a download', async () => {
+    await render({ artifact: 'seg-1.mp4', offsetSeconds: 0, nonce: 1 })
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    await act(async () => { container.querySelector('video')!.dispatchEvent(new Event('error')) })
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('This browser could not play the video.')
+    expect(container.querySelector('a[download="seg-1.mp4"]')?.getAttribute('href')).toBe('blob:segment-1')
+  })
+
   it('loads the segment "Play from here" asks for', async () => {
     await render({ artifact: 'seg-2.mp4', offsetSeconds: 3, nonce: 1 })
     expect(api.fetchBlob).toHaveBeenCalledWith('run-1', 'seg-2.mp4', expect.any(AbortSignal))

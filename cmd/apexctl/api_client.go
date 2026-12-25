@@ -788,6 +788,7 @@ func (c *ApiClient) pollTestContext(ctx context.Context, testID string, format s
 						TransactionRuleResults:            append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
 						TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...),
 						MetricSLAResults:                  analysis.CloneMetricSLAResults(finalMetricSLAResults(sla)),
+						DeviceNotes:                       append([]string(nil), sla.DeviceNotes...),
 					}
 					if sla.SLABreached {
 						return res, fmt.Errorf("SLA breached: %s", strings.Join(sla.Details, "; "))
@@ -966,6 +967,7 @@ func (c *ApiClient) resolveTestResultContext(ctx context.Context, testID string,
 			TransactionRuleResults:            append([]runcontract.TransactionSLARuleResult(nil), sla.TransactionRuleResults...),
 			TransactionResponseTimeSLAResults: append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...),
 			MetricSLAResults:                  analysis.CloneMetricSLAResults(finalMetricSLAResults(sla)),
+			DeviceNotes:                       append([]string(nil), sla.DeviceNotes...),
 		}
 	}
 	if isFailedTestStatus(test.Status) {

@@ -624,7 +624,7 @@ func compareDeviceExperienceParity(t *testing.T, c parityCase, snapshot blockPar
 	})
 	parityExpectAllSeen(t, c, card, "device outcomes", seen, parityCSVKeys(rows, "device_experience_device"))
 	seen = compareParityTable(t, c, card, tables["Step timings"], timings, func(cells []string) string { return cells[0] + " / " + cells[1] }, map[string]parityColumn{
-		"Runs": {Metric: "runs"}, "Failed": {Metric: "failed"}, "No UI time": {Metric: "no_ui_time"}, "Already there": {Metric: "ready_before_tap"},
+		"Times run": {Metric: "runs"}, "Failed": {Metric: "failed"}, "Not timed": {Metric: "no_ui_time"}, "Screen already there": {Metric: "ready_before_tap"},
 		"UI P50 (ms)": value("ui_p50_ms"), "UI P90 (ms)": value("ui_p90_ms"), "UI P95 (ms)": value("ui_p95_ms"),
 		"Within target": value("within_target_pct"), "Target (ms)": value("target_ms"), "Launch": parityExact("launch"),
 	})
@@ -636,7 +636,7 @@ func compareDeviceExperienceParity(t *testing.T, c parityCase, snapshot blockPar
 	parityExpectAllSeen(t, c, card, "step command times", seen, parityCSVKeys(rows, "device_experience_timing"))
 	seen = compareParityTable(t, c, card, tables["Device resources"], resources, first, map[string]parityColumn{
 		"Samples": {Metric: "samples"}, "CPU avg (%)": value("cpu_avg_pct"), "CPU max (%)": value("cpu_max_pct"),
-		"Memory max (MB)": value("memory_max_mb"), "Memory growth (MB)": value("memory_growth_mb"), "Battery drop (points)": value("battery_drop_points"),
+		"Memory max (MiB)": value("memory_max_mb"), "Memory growth (MiB)": value("memory_growth_mb"), "Battery drop (points)": value("battery_drop_points"),
 		"Janky frames (%)": value("janky_frames_pct"), "Sources": parityExact("sources"),
 	})
 	parityExpectAllSeen(t, c, card, "device resources", seen, parityCSVKeys(rows, "device_experience_resource"))

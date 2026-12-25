@@ -43,6 +43,8 @@ type deviceHub struct {
 	stall chan struct{}
 	// reports, when set, is the udid every session says it got.
 	reports string
+	// settingsReads counts GET /appium/settings.
+	settingsReads int
 }
 
 func newDeviceHub(t *testing.T) *deviceHub {
@@ -64,6 +66,11 @@ func (h *deviceHub) serve(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/appium/settings") {
+		h.mu.Lock()
+		h.settingsReads++
+		h.mu.Unlock()
 	}
 	switch {
 	case r.URL.Path == "/status":
@@ -345,12 +352,14 @@ func TestDeviceErrorsHideTheUDIDsOfOtherGroups(t *testing.T) {
 		t.Fatalf("the failed row holds the udid: %s", text)
 	}
 
-	// A group that picks its phone by capabilities has no list at all, and
-	// its failed session ends the run.
+	// A group that picks its phone by capabilities has no list at all.
 	unlisted := deviceListScript(hub.URL)
 	unlisted.ID, unlisted.Config.Appium.Devices = "unlisted", nil
 	mge = newDeviceEngine(t, time.Second, pads, GroupConfig{Name: "Phones", Script: unlisted, VUsers: 1})
-	if _, err := startEngine(t, mge)(); err == nil || !strings.Contains(err.Error(), masked) || strings.Contains(err.Error(), listed) {
+	if _, err := startEngine(t, mge)(); err != nil {
+		t.Fatal(err)
+	}
+	if err := mge.GroupDeviceSessionError("Phones"); err == nil || !strings.Contains(err.Error(), masked) || strings.Contains(err.Error(), listed) {
 		t.Fatalf("err = %v", err)
 	}
 
@@ -856,12 +865,12 @@ func TestBrowserSteadyPhaseWaitsForDevices(t *testing.T) {
 	mge.resetDeviceSessionsLocked()
 	before := len(events)
 	mge.browserSourcePhaseLocked(true)
-	mge.deviceSettled(phones, 0, true)
+	mge.deviceSettled(phones, 0, errors.New("refused"))
 	if len(events) != before {
 		t.Fatal("steady while a device still opens")
 	}
 	mge.vuserRunning[2] = struct{}{}
-	mge.deviceSettled(phones, 1, false)
+	mge.deviceSettled(phones, 1, nil)
 	if len(events) != before+1 || events[before].Kind != "steady" {
 		t.Fatalf("after the last device settled: %+v", events)
 	}

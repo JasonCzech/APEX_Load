@@ -32,6 +32,8 @@ describe('the note on a device session that is opening', () => {
     const test = run([['web', 'http'], ['iPad', 'appium']], { groups: { web: { requests: 40 }, iPad: { requests: 0, transactions: 0, errors: 0 } } })
     expect(await render(test)).toContain('No step yet from iPad. A device session can take minutes to open')
     expect(await render(run([['iPad', 'appium']]))).toContain('No step yet from iPad.')
+    expect(container.textContent).toContain('The load does not wait for it')
+    expect(container.textContent).toContain("The run's duration already counts")
   })
 
   it('goes away once the group has sent a step, also in a later quiet window', async () => {

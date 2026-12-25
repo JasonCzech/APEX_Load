@@ -42,6 +42,11 @@ export function deviceSystemName(model: string | undefined): string {
   return isIPad(model) ? 'iPadOS' : 'iOS'
 }
 
+/** A session's system as a report names it: an iPad's is iPadOS. */
+export function deviceOSText(os: string | undefined, model: string | undefined): string {
+  return isIPad(model) && /^iOS( |$)/.test(os ?? '') ? `iPadOS${os!.slice(3)}` : os ?? ''
+}
+
 const hot = (state: string | undefined) => state === 'serious' || state === 'critical'
 
 /**

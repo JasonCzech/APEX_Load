@@ -51,7 +51,9 @@ it('offers the device family and starts it as the crash gate', async () => {
   })
   expect(latest).toMatchObject({ family: 'device', metric: 'app_crashes', unit: 'count', statistic: 'max', comparator: 'eq', threshold: 0 })
   const metric = container.querySelector<HTMLSelectElement>('[aria-label="Metric SLA 1 metric"]')!
-  expect(Array.from(metric.options).map(option => option.textContent)).toContain('Device app memory (PSS)')
+  expect(Array.from(metric.options).map(option => option.textContent)).toContain('Device app memory (PSS) (Android only)')
+  expect(Array.from(metric.options).map(option => option.textContent)).toContain('Device app crashes')
+  expect(container.textContent).toContain('measured on Android only')
   expect(container.textContent).toContain('Judged for each device')
   expect(container.querySelector<HTMLInputElement>('[aria-label="Metric SLA 1 minimum coverage (%)"]')!.placeholder).toBe('60')
 })
@@ -149,7 +151,7 @@ it('lists baseline device rows with unmatched ones qualified', async () => {
     ],
   }
   await act(async () => root.render(<BaselineDevices snapshot={snapshot} />))
-  expect(container.textContent).toContain('UI P90 800 ms · 150 samples')
+  expect(container.textContent).toContain('800 ms150 samples')
   expect(container.textContent).toContain('+200 ms')
   expect(container.textContent).toContain('Not in this run')
   expect(container.textContent).toContain('absent from one run')

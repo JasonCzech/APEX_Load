@@ -281,8 +281,10 @@ func deviceConditionDifferences(current, baseline DeviceExperienceDevice) (limit
 	}
 	limiting = append(limiting, differ("window size", current.WindowSize, baseline.WindowSize)...)
 	limiting = append(limiting, differ("orientation", current.Orientation, baseline.Orientation)...)
+	// Recording may slow a device: a difference is noted, not held.
+	minor = append(minor, differ("screen recording", current.videoRecording, baseline.videoRecording)...)
 	if simulator := string(deviceprovider.DeviceKindSimulator); current.DeviceKind == simulator || baseline.DeviceKind == simulator {
-		return limiting, nil // a simulator's thermal state is not a device's
+		return limiting, minor // a simulator's thermal state is not a device's
 	}
 	if now, before := deviceWasHot(current), deviceWasHot(baseline); now != before {
 		hot, where := current, "current run"
@@ -292,7 +294,7 @@ func deviceConditionDifferences(current, baseline DeviceExperienceDevice) (limit
 		reading := func(state string) string { return cmp.Or(state, "not known") }
 		return append(limiting, fmt.Sprintf("the %s was hot in the %s only", deviceNoun(cmp.Or(hot.Model, current.Model, baseline.Model)), where),
 			inBoth("thermal state at the start", reading(current.ThermalStart), reading(baseline.ThermalStart)),
-			inBoth("thermal state at the end", reading(current.ThermalEnd), reading(baseline.ThermalEnd))), nil
+			inBoth("thermal state at the end", reading(current.ThermalEnd), reading(baseline.ThermalEnd))), minor
 	}
 	minor = append(minor, differ("thermal state at the start", current.ThermalStart, baseline.ThermalStart)...)
 	minor = append(minor, differ("thermal state at the end", current.ThermalEnd, baseline.ThermalEnd)...)

@@ -152,6 +152,12 @@ func verifyRunArchiveIntegrity(record *storage.RunArchiveRecord, manifest *RunAr
 	}
 
 	finalizeRunArchiveIntegrityStatus(report)
+	// Files deleted at the end of their retention are no longer artifacts of
+	// the archive (so none is missing); the report says so.
+	if deletion := manifest.DeviceEvidenceDeleted; deletion != nil {
+		report.Summary += fmt.Sprintf(" %s deleted on %s, when the %d-day retention of device evidence ended.",
+			reportCountNoun(int64(len(deletion.Files)), "device evidence file was", "device evidence files were"), deletion.DeletedAt.UTC().Format("2006-01-02"), deletion.RetentionDays)
+	}
 	return report
 }
 

@@ -96,7 +96,8 @@ type webdriver struct {
 	// looks is what they said of the app's screen (ios_freeze.go).
 	looks lookLog
 	// hidden is what no error may repeat of the server's own text; group
-	// adds the udids hidden in every error of the virtual user's group.
+	// adds the udids, names and serial numbers hidden in every error of the
+	// virtual user's group.
 	hidden deviceText
 	group  *deviceprovider.OpenDevices
 }
@@ -109,7 +110,15 @@ func (d *webdriver) apart() *webdriver {
 
 // hiddenIn is what of the text no error may repeat.
 func (d *webdriver) hiddenIn(text string) deviceText {
-	return d.hidden.withUDIDs(d.group.HiddenIn(text))
+	hidden := d.hidden.withUDIDs(d.group.HiddenIn(text))
+	names, serials := d.group.OwnedIn(text)
+	for _, name := range names {
+		hidden = hidden.withName(name)
+	}
+	for _, serial := range serials {
+		hidden = hidden.with(serial, hiddenAsWord)
+	}
+	return hidden
 }
 
 func (d *webdriver) mask(text string) string { return d.hiddenIn(text).mask(text) }

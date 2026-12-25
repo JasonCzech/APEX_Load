@@ -3,7 +3,7 @@
 const WORDS: Record<string, string> = {
   artifact_limit: 'the run reached its limit on device files',
   artifact_too_large: 'too large',
-  run_byte_limit: 'the run reached its size limit for device files',
+  run_byte_limit: "there was no room left for device files (the run's size limit, or the load generator's scratch space)",
   archive_quota: 'the run archive had no room left',
   transfer_failed: 'could not be fetched from the load generator',
   invalid_artifact: 'failed its checks',

@@ -181,7 +181,7 @@ func TestAppWithoutNoResetWarns(t *testing.T) {
 		"noReset, no app":     {App{ID: "com.example.app"}, map[string]any{"appium:noReset": true}, ""},
 		"fullReset":           {App{}, map[string]any{"appium:bundleId": "com.example.app", "appium:fullReset": true}, "fullReset"},
 		"fullReset and keeps": {App{}, map[string]any{"appium:app": "/a.ipa", "appium:noReset": true, "fullReset": true}, "fullReset"},
-		"upgrade only":        {App{}, map[string]any{"appium:app": "/a.ipa", "appium:options": map[string]any{"enforceAppInstall": false}}, "normally keeps"},
+		"upgrade only":        {App{}, map[string]any{"appium:app": "/a.ipa", "appium:options": map[string]any{"enforceAppInstall": false}}, "same or a lower number is not installed"},
 		"upgrade, text":       {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": "false"}, "normally keeps"},
 		"enforced":            {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": true}, "first removes"},
 		"upgrade, fullReset":  {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": false, "fullReset": true}, "fullReset"},

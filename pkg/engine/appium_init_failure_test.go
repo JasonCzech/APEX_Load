@@ -81,8 +81,8 @@ func assertDeviceSessionRow(t *testing.T, row *protocol.Result, group string, vu
 }
 
 // An Appium VUser whose Init fails at startup writes one failed "Device
-// session" row through its group's result sink; the run still fails as
-// before.
+// session" row through its group's result sink. The engine ends without an
+// error: the controller judges the run on its devices.
 func TestAppiumInitFailureAtStartupWritesDeviceSessionRow(t *testing.T) {
 	server := appiumSessionServer(t, 0)
 	sink := &allResultsSink{}
@@ -99,11 +99,14 @@ func TestAppiumInitFailureAtStartupWritesDeviceSessionRow(t *testing.T) {
 		t.Fatalf("NewMultiGroup: %v", err)
 	}
 	result, runErr := mge.Run(context.Background())
-	if runErr == nil || !strings.Contains(runErr.Error(), "initialize vuser") || !strings.Contains(runErr.Error(), "no device available") {
-		t.Fatalf("Run error = %v, want the init failure", runErr)
+	if runErr != nil || result == nil {
+		t.Fatalf("Run = %#v, %v", result, runErr)
 	}
-	if result != nil {
-		t.Fatalf("Run result = %#v, want nil on initialization failure", result)
+	if opened, reported := mge.GroupDevicesOpened("Mobile"); !reported || opened != 0 {
+		t.Fatalf("opened %d, reported %v", opened, reported)
+	}
+	if err := mge.GroupDeviceSessionError("Mobile"); err == nil || !strings.Contains(err.Error(), "no device available") {
+		t.Fatalf("session error = %v", err)
 	}
 	rows := deviceSessionRows(sink)
 	if len(rows) != 1 {
@@ -141,6 +144,8 @@ func TestAppiumInitFailureOnScaleUpWritesDeviceSessionRow(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("engine did not become ready")
 	}
+	// The first session takes the server's only slot before a VUser is added.
+	eventually(t, "the first device opened", func() bool { return devicesOpened(t, mge, "Mobile") == 1 })
 	waitForActiveVUsers(t, mge, 1)
 	if err := scaleAfterInitialRamp(t, mge, "Mobile", 2); err == nil || !strings.Contains(err.Error(), "no device available") {
 		t.Fatalf("ScaleVUsers error = %v, want the init failure", err)

@@ -528,7 +528,10 @@ type CIResult struct {
 	SLABreached        bool                         `json:"sla_breached"`
 	SLADetails         []string                     `json:"sla_details,omitempty"`
 	// SLANotes say why a local run's goal was not judged; they are not breaches.
-	SLANotes                          []string                                       `json:"sla_notes,omitempty"`
+	SLANotes []string `json:"sla_notes,omitempty"`
+	// DeviceNotes say which device sessions were simulators or not
+	// confirmed to be real devices.
+	DeviceNotes                       []string                                       `json:"device_notes,omitempty"`
 	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
 	Transactions                      int64                                          `json:"transactions"`
 	Errors                            int64                                          `json:"errors"`
@@ -1719,6 +1722,7 @@ func ciResultFromResponse(response *CIRunResponse) CIResult {
 		Transactions:                      transactions, Errors: errorsCount, TPS: tps,
 		DurationMS: durationMS, ReportURL: response.ReportURL, CheckURL: response.CheckURL, Message: response.Error,
 		Validity: response.Validity.clone(), TelemetryVerdict: response.TelemetryVerdict.clone(), RootCause: response.RootCause.clone(),
+		DeviceNotes:              append([]string(nil), response.DeviceNotes...),
 		TelemetryBudgetPolicyID:  response.TelemetryBudgetPolicyID,
 		AnalysisPolicySelections: cloneAnalysisPolicySelections(response.AnalysisPolicySelections),
 	}
@@ -1906,6 +1910,7 @@ func writeCICoreEvidence(args ciArgs, result CIResult) ([]byte, error) {
 		TransactionResponseTimeSLAResults: result.TransactionResponseTimeSLAResults,
 		MetricSLAResults:                  result.MetricSLAResults,
 		Notes:                             result.SLANotes,
+		DeviceNotes:                       result.DeviceNotes,
 	}
 	if err := writeJUnitReport(args.junitPath, junitInput{
 		suiteName: "apexload:ci", classname: "apexload", duration: time.Duration(result.DurationMS) * time.Millisecond,
@@ -1993,6 +1998,9 @@ func writeCISummary(path string, result CIResult) error {
 			text += "\n- " + markdownLiteral(line)
 		}
 		text += "\n"
+	}
+	for _, note := range result.DeviceNotes {
+		text += "\n**" + markdownLiteral(note) + "**\n"
 	}
 	if lines := metricSLAResultLines(result.MetricSLAResults); len(lines) > 0 {
 		text += "\n### Metric SLAs\n"

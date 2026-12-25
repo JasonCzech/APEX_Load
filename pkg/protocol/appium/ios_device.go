@@ -31,8 +31,8 @@ const (
 
 // iosDeviceInfo is what is read of mobile: deviceInfo. The answer also holds
 // the device's udid and its network addresses, so only these fields are
-// decoded. The two names are what its owner calls it: they are only hidden in
-// later errors, and never kept.
+// decoded. The two names are what its owner calls it: they and the serial
+// number are only hidden in later errors, and never kept.
 type iosDeviceInfo struct {
 	IsSimulator  any             `json:"isSimulator"`
 	Model        any             `json:"model"`
@@ -46,6 +46,7 @@ type iosLockdownInfo struct {
 	ProductType    any `json:"ProductType"`
 	ProductVersion any `json:"ProductVersion"`
 	DeviceName     any `json:"DeviceName"`
+	SerialNumber   any `json:"SerialNumber"`
 }
 
 // askIOSDevice asks a new iOS session what it runs on. It asks nothing of
@@ -85,6 +86,11 @@ func (a *Appium) iosDeviceInfo(ctx context.Context, session string, limit time.D
 	for _, answer := range []any{info.Name, lockdown.DeviceName} {
 		name, _ := answer.(string)
 		a.driver.hidden = a.driver.hidden.withName(name)
+		a.driver.group.HideNames(name)
+	}
+	if serial, _ := lockdown.SerialNumber.(string); strings.TrimSpace(serial) != "" {
+		a.driver.hidden = a.driver.hidden.with(strings.TrimSpace(serial), hiddenAsWord)
+		a.driver.group.HideSerials(serial)
 	}
 	if simulator, answered := info.IsSimulator.(bool); answered {
 		device.Simulator = &simulator
@@ -152,18 +158,45 @@ func (a *Appium) explainNoSession(ctx context.Context, requested time.Time, err 
 	var answer *webdriverError
 	switch {
 	case errors.As(err, &notAwaited):
-		return fmt.Errorf("no session after %s. Check the iPad is not locked and trusts the Mac. A first WebDriverAgent build takes minutes: raise Session start timeout (session_timeout_ms) to 600000. Else see the Appium log (a hanging xcodebuild -showBuildSettings shows there). Appium: %w", time.Since(requested).Round(time.Second), err)
-	case errors.As(err, &answer) && (strings.Contains(answer.message, "Unable to launch WebDriverAgent") || strings.Contains(answer.message, "Unable to start WebDriverAgent")):
+		build := ""
+		if a.sessionTimeout < maxSessionTimeout {
+			build = fmt.Sprintf(" A first WebDriverAgent build takes minutes: raise Session start timeout (session_timeout_ms) to %d.", maxSessionTimeout.Milliseconds())
+		}
+		return fmt.Errorf("no session after %s. Check the iPad is not locked and trusts the Mac.%s Else see the Appium log (a hanging xcodebuild -showBuildSettings shows there). Appium: %w", time.Since(requested).Round(time.Second), build, err)
+	case errors.As(err, &answer) && helperDidNotStart(answer.message):
 		return fmt.Errorf("WebDriverAgent (the helper app) did not start. Unlock the iPad, check it trusts the Mac and Developer Mode is on. Else see the Appium log for the xcodebuild or signing error. Appium: %w", err)
+	case errors.As(err, &answer) && strings.Contains(answer.message, startsNoSession):
+		return fmt.Errorf("WebDriverAgent (the helper app) runs but could not open a session, often because the app under test did not start. Open the app by hand on the iPad, and check its bundle id and that the iPad trusts its certificate. Appium: %w", err)
 	}
 	return err
+}
+
+// maxSessionTimeout is the longest session_timeout_ms a script may set.
+const maxSessionTimeout = 10 * time.Minute
+
+// startsNoSession is what the driver says when WebDriverAgent answers but
+// refuses the session, which is also when the app does not launch.
+const startsNoSession = "Unable to start WebDriverAgent session"
+
+// helperDidNotStart reports a server's answer that says WebDriverAgent itself
+// did not run: it did not launch, or the session it was asked for failed for a
+// build or a connection to it.
+func helperDidNotStart(said string) bool {
+	if strings.Contains(said, "Unable to launch WebDriverAgent") {
+		return true
+	}
+	if !strings.Contains(said, startsNoSession) {
+		return false
+	}
+	said = strings.ToLower(said)
+	return slices.ContainsFunc([]string{"xcodebuild", "socket hang up", "econnrefused", "econnreset"}, func(cause string) bool { return strings.Contains(said, cause) })
 }
 
 // readEndThermal asks the device once more as the virtual user ends, for its
 // thermal state and for what it did not say as the session opened. A lost
 // session, a server that stopped answering and a hard stop are not asked.
 func (a *Appium) readEndThermal() {
-	if !a.ownIOS || a.session == "" || a.lost || a.record.Provider == "" || a.driver.exchanges.snapshot().failed {
+	if !a.ownIOS || a.session == "" || a.lost.Load() || a.record.Provider == "" || a.driver.exchanges.snapshot().failed {
 		return
 	}
 	parent := a.runHardStop

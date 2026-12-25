@@ -967,7 +967,7 @@ func TestDeviceTablesFitThePrintedPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`<td class="num span" colspan="3">not available: no run settled on a screen (a command-only step)</td>`, `<td class="num span" colspan="2">not available: no run was judged`, `<td class="num span">not available: the target varied (2,000–3,000 ms)</td>`, `<td class="num span" colspan="2">not available: top did not answer</td>`, `<td class="num span" colspan="3">not available: no sample of it was recorded</td>`, `<td class="num span">not available: gfxinfo did not answer within 5000 ms</td>`, `<th class="num">Runs</th>`, `<td class="loose">not available: app build not recorded</td>`, `Active (America/<wbr>Argentina/<wbr>Buenos_<wbr>Aires)</th>`, `<td>Verify<wbr>Dashboard<wbr>`} {
+	for _, want := range []string{`<td class="num span" colspan="3">not available: no run settled on a screen (a command-only step)</td>`, `<td class="num span" colspan="2">not available: no run was judged`, `<td class="num span">not available: the target varied (2,000–3,000 ms)</td>`, `<td class="num span" colspan="2">not available: top did not answer</td>`, `<td class="num span" colspan="3">not available: no sample of it was recorded</td>`, `<td class="num span">not available: gfxinfo did not answer within 5000 ms</td>`, `<th class="num">Times run</th>`, `<td class="loose">not available: app build not recorded</td>`, `Active (America/<wbr>Argentina/<wbr>Buenos_<wbr>Aires)</th>`, `<td>Verify<wbr>Dashboard<wbr>`} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("the section lacks %s", want)
 		}
@@ -1058,7 +1058,7 @@ func TestDeviceExperienceSkipsUnlistedVUsers(t *testing.T) {
 		t.Fatalf("remainders: %+v", out.UnattributedCrashes)
 	}
 	notes := strings.Join(buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: out}).Notes, "\n")
-	if !strings.Contains(notes, "2 crashes on Pool device that no step named (found after a last step or between sessions); device VUsers past the report's device limit used it too, so no row includes them.") {
+	if !strings.Contains(notes, "2 crashes on Pool device that no step named (found after a last step or between sessions); device VUsers the report leaves out used it too, so no row includes them.") {
 		t.Fatalf("notes: %s", notes)
 	}
 	// Past the label bound, every label counts as one an unlisted VUser
@@ -1156,8 +1156,8 @@ func TestDeviceExperienceVideoNotes(t *testing.T) {
 // says why, in the report's notes, the CSV and the device's row.
 func TestDeviceExperiencePixelsNote(t *testing.T) {
 	const (
-		capability = "No screenshots or video were kept: a session capability holds a value from the secret store, and the device's screen could show it."
-		sent       = "Screenshots and video are not kept from the step that sent a value from the secret store to the device, because the screen could show it."
+		capability = "No screenshots or video would be kept: a session capability holds a value from the secret store, and the device's screen could show it."
+		sent       = "Screenshots and video would not be kept from the step that sent a value from the secret store to the device, because the screen could show it."
 	)
 	record := func(reason string) deviceprovider.SessionRecord {
 		return deviceprovider.SessionRecord{Provider: deviceprovider.Local, Platform: "iOS", DeviceLabel: "iPad", PixelsWithheld: reason}

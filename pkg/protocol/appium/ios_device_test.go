@@ -41,6 +41,10 @@ type fakeIOSDevice struct {
 	apps     map[string]any
 	listed   int
 	listArgs map[string]any
+	// listHold is how long that answer takes. front is the app mobile:
+	// activeAppInfo names, none failing it.
+	listHold time.Duration
+	front    string
 }
 
 func (f *fakeAppium) answerIOSDevice(method, path, script string, body map[string]any, reply func(int, any)) bool {
@@ -56,7 +60,10 @@ func (f *fakeAppium) answerIOSDevice(method, path, script string, body map[strin
 			reply(500, map[string]any{"error": "unknown error", "message": "Listing apps can only be performed on a real device"})
 			return true
 		}
+		time.Sleep(d.listHold)
 		reply(200, d.apps)
+	case script == "mobile: activeAppInfo" && d.front != "":
+		reply(200, map[string]any{"bundleId": d.front, "pid": 4121})
 	case script == "mobile: deviceInfo":
 		var info map[string]any
 		if len(d.infos) > 0 {
@@ -1056,12 +1063,17 @@ func TestIOSSessionThatNeverOpensNamesTheUsualCauses(t *testing.T) {
 	// A WebDriverAgent that did not launch is answered, not waited out: the
 	// causes and the next step come before the driver's words, and no word of
 	// theirs makes a timeout of it.
-	for _, said := range []string{"Unable to launch WebDriverAgent. Original error: xcodebuild failed with code 70", "Unable to start WebDriverAgent session. Original error: socket hang up"} {
+	helper, app := "WebDriverAgent (the helper app) did not start. Unlock the iPad", "WebDriverAgent (the helper app) runs but could not open a session"
+	for said, want := range map[string]string{
+		"Unable to launch WebDriverAgent. Original error: xcodebuild failed with code 70":                                                                               helper,
+		"Unable to start WebDriverAgent session. Original error: socket hang up":                                                                                        helper,
+		"Unable to start WebDriverAgent session. Original error: Cannot launch com.example.shop application. Make sure the correct bundle identifier has been provided": app,
+	} {
 		answer := &webdriverError{code: "session not created", message: said}
 		err = device.explainNoSession(context.Background(), time.Now(), answer)
 		text := err.Error()
 		var kept *webdriverError
-		if !errors.As(err, &kept) || !strings.HasPrefix(text, "WebDriverAgent (the helper app) did not start. Unlock the iPad") || !strings.HasSuffix(text, "Appium: "+answer.Error()) {
+		if !errors.As(err, &kept) || !strings.HasPrefix(text, want) || !strings.HasSuffix(text, "Appium: "+answer.Error()) {
 			t.Errorf("%s: %v", said, err)
 		}
 		for _, class := range []string{"timeout", "timed out", "deadline", "assert", "validation", "expected "} {
@@ -1073,6 +1085,14 @@ func TestIOSSessionThatNeverOpensNamesTheUsualCauses(t *testing.T) {
 	other := &webdriverError{code: "session not created", message: "Could not find a connected device"}
 	if err := device.explainNoSession(context.Background(), time.Now(), other); err != error(other) {
 		t.Errorf("another answer: %v", err)
+	}
+	// The advice to raise the session timeout is for one that can be raised.
+	for timeout, advised := range map[time.Duration]bool{defaultSessionTimeout: true, maxSessionTimeout: false} {
+		device.sessionTimeout = timeout
+		text := device.explainNoSession(context.Background(), time.Now(), unanswered).Error()
+		if strings.Contains(text, "600000") != advised {
+			t.Errorf("at %s: %s", timeout, text)
+		}
 	}
 }
 
@@ -1263,5 +1283,53 @@ func TestIPadAppBuildIsReadFromTheDevice(t *testing.T) {
 		if result := run(t, device, quickStep); !result.Success || device.SessionLost() {
 			t.Errorf("%s: step %q", name, result.ErrorMessage)
 		}
+	}
+}
+
+// An app file names no bundle id: the app in front as the session opens is
+// asked for its version. Without an answer, a version the script declares is
+// not taken for an iPad that may have kept an older build.
+func TestIPadAppFileWithoutABundleID(t *testing.T) {
+	declared := local(map[string]any{deviceprovider.ConfigAppKey: map[string]any{"version": "4.2"}})
+	installed := map[string]any{"com.example.shop": map[string]any{"CFBundleShortVersionString": "4.1", "CFBundleVersion": "410"}}
+	for name, tc := range map[string]struct {
+		front           string
+		noReset         bool
+		source, version string
+	}{
+		"read":                       {"com.example.shop", true, deviceprovider.AppSourceDevice, "4.1"},
+		"not read, the app is kept":  {"com.apple.springboard", true, deviceprovider.AppSourceUnknown, ""},
+		"WebDriverAgent is in front": {"com.facebook.WebDriverAgentRunner.xctrunner", true, deviceprovider.AppSourceUnknown, ""},
+		"not read, installed anew":   {"com.apple.springboard", false, deviceprovider.AppSourceDeclared, "4.2"},
+	} {
+		capabilities := withUDID(realUDID)
+		capabilities["appium:app"] = "/builds/Shop-4.2.ipa"
+		capabilities["appium:noReset"] = tc.noReset
+		fake := heldIPad()
+		fake.xcui.device.apps, fake.xcui.device.front = installed, tc.front
+		device, err := startAppiumWith(t, fake, capabilities, declared)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if record := device.record; record.AppSource != tc.source || record.AppVersion != tc.version {
+			t.Errorf("%s: %+v", name, record)
+		}
+	}
+}
+
+// An iPad may take long to list its apps, and Appium runs one command at a
+// time: the session opens once it has, not with the first step queued behind.
+func TestIPadAppListIsWaitedFor(t *testing.T) {
+	capabilities := withUDID(realUDID)
+	capabilities["appium:bundleId"] = "com.example.shop"
+	fake := heldIPad()
+	fake.xcui.device.apps = map[string]any{"com.example.shop": map[string]any{"CFBundleShortVersionString": "4.1"}}
+	fake.xcui.device.listHold = hubProbeTimeout + 500*time.Millisecond
+	device, err := startAppiumWith(t, fake, capabilities, local(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.record.AppVersion != "4.1" {
+		t.Fatalf("%+v", device.record)
 	}
 }

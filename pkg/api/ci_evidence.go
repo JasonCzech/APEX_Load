@@ -202,6 +202,7 @@ func mergeCIRunArchiveEvidence(response *ciRunResponse, evidence *ciValidatedArc
 	response.MonitoringStatus = manifest.MonitoringStatus
 	response.MonitorRuleResults = manifest.MonitorRuleResults
 	response.MetricSLAResults = reportMetricSLAResults(manifest)
+	response.DeviceNotes = manifest.DeviceKindNotes
 	response.MonitoringIncomplete = monitoringAcceptanceIncomplete(manifest)
 	response.Transactions = manifest.TransactionCount
 	if evidence.FinalSummary != nil {

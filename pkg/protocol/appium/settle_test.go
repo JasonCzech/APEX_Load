@@ -46,8 +46,8 @@ func ms(value any) time.Duration {
 // The step ends at the first look that finds the ready element, not when
 // the tap's command returned, and its overhead is reported apart.
 func TestSettleReadyTimesFirstSuccessfulPoll(t *testing.T) {
-	// The first look comes before the tap.
-	fake := &fakeAppium{readyAfter: 4}
+	// The first two looks come before the tap.
+	fake := &fakeAppium{readyAfter: 5}
 	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false})
 	if err != nil {
 		t.Fatal(err)
@@ -57,8 +57,8 @@ func TestSettleReadyTimesFirstSuccessfulPoll(t *testing.T) {
 		t.Fatalf("tap failed: %s", result.ErrorMessage)
 	}
 	evidence := stepEvidence(t, result)
-	if evidence["settle"] != SettleReady || fake.readyLooks != 5 {
-		t.Fatalf("settle %v after %d looks, want ready after 5", evidence["settle"], fake.readyLooks)
+	if evidence["settle"] != SettleReady || fake.readyLooks != 6 {
+		t.Fatalf("settle %v after %d looks, want ready after 6", evidence["settle"], fake.readyLooks)
 	}
 	// Three misses, each followed by a 50 ms pause, come before the hit.
 	if result.Duration < 3*settlePollPause || result.Duration > wall {
@@ -159,7 +159,7 @@ func TestHubCorrectionSubtractsMedianRTT(t *testing.T) {
 }
 
 func TestHubCorrectionFloorsAtZeroWithWarning(t *testing.T) {
-	fake := &fakeAppium{statusDelay: 400 * time.Millisecond, readyAfter: 1}
+	fake := &fakeAppium{statusDelay: 400 * time.Millisecond, readyAfter: 2}
 	device, err := startAppium(t, fake, ipad)
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +196,7 @@ func TestSettleNoneKeepsTheWholeStep(t *testing.T) {
 }
 
 func TestOnlyScreenChangingStepsSettleByDefault(t *testing.T) {
-	fake := &fakeAppium{readyAfter: 1}
+	fake := &fakeAppium{readyAfter: 2}
 	device, err := startAppium(t, fake, ipad)
 	if err != nil {
 		t.Fatal(err)

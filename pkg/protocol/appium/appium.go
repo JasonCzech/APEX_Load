@@ -109,7 +109,7 @@ type Appium struct {
 	// lost marks a session the server ended; the engine opens a new one at
 	// the next iteration (see RenewSession). lostReason is what the server
 	// said, which the steps that follow in the same iteration repeat.
-	lost       bool
+	lost       atomic.Bool
 	lostReason string
 	// abandoned holds lost sessions the server still holds (their
 	// automation server crashed under them): renewal deletes them first, so
@@ -153,9 +153,12 @@ type Appium struct {
 	// with, looked for as each session opens until found (launch.go); it
 	// stays for the virtual user's later sessions, renewals included.
 	openedApp string
-	// endAwake stops what keeps a session alive that waits for its first
-	// step (keepAwake); Init sets it.
-	endAwake func()
+	// endAwake stops what keeps a waiting session alive (keepAwake). stepped
+	// is set from the first step on; runPaused is the run's pause state
+	// (BindRunPause; nil: none bound).
+	endAwake  func()
+	stepped   bool
+	runPaused func() bool
 	// crash watches the app for crashes and not-responding events
 	// (crash.go); always set once Init ran.
 	crash *crashWatch
@@ -208,7 +211,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceVideoIOSV1, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1, deviceprovider.FeatureDeviceAppV1, deviceprovider.FeatureDeviceMatrixV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceVideoIOSV1, FeatureDeviceIOSV2, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1, deviceprovider.FeatureDeviceAppV1, deviceprovider.FeatureDeviceMatrixV1}}
 }
 
 // lookupProvider finds a device provider by name (tests add their own).
@@ -282,6 +285,15 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	}
 	a.ownIOS = !deviceprovider.IsCloud(provider.Name()) && deviceprovider.AsksForIOS(a.capabilities)
 	a.namedUDIDs, a.refused = deviceprovider.NamedUDIDs(request), nil
+	if a.ownIOS {
+		// The address of a WebDriverAgent names the iPad, and the driver
+		// quotes one it cannot use.
+		for _, address := range deviceprovider.WebDriverAgentURLs(a.capabilities) {
+			if host := deviceprovider.DeviceURLHost(address); host != "" {
+				driver.hidden = driver.hidden.with(host, hiddenAsWord)
+			}
+		}
+	}
 	driver.hidden.udidShapes = a.ownIOS
 	driver.hidden.pids = deviceprovider.AsksForIOS(a.capabilities)
 	if err := a.takeWDAPort(); err != nil {
@@ -295,9 +307,10 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	if metrics := parseMetricsConfig(config, provider.Name()); metrics.enabled {
 		a.sampler = newDeviceSampler(metrics, provider.Name())
 	}
+	a.stepped = false
 	a.crash = newCrashWatch(parseEvidenceConfig(config))
 	a.deviceLogs = parseDeviceLogConfig(config, provider.Name())
-	a.evidence = parseDeviceEvidence(config, a.ownIOS)
+	a.evidence = parseDeviceEvidence(config, a.ownIOS && !namesAnotherCloud(a.capabilities))
 	if a.evidenceShare == nil {
 		a.evidenceShare = protocol.NewDeviceEvidenceShare()
 	}
@@ -408,7 +421,7 @@ func (a *Appium) openSession(ctx context.Context) error {
 	}
 	a.session = session
 	a.sessionCapabilities = capabilities
-	a.lost = false
+	a.lost.Store(false)
 	a.lostReason = ""
 	a.readIdleWait(ctx)
 	// The new session's device log starts before its log is probed: the
@@ -476,7 +489,7 @@ func (a *Appium) SessionCapabilities() map[string]any {
 // a lost device session ends its iteration, and the engine renews it before
 // the next.
 func (a *Appium) SessionLost() bool {
-	return a.lost && a.driver != nil
+	return a.lost.Load() && a.driver != nil
 }
 
 // RenewSession opens a new session in place of a lost one. After a failed
@@ -509,6 +522,7 @@ func (a *Appium) RenewSession(ctx context.Context) error {
 	}
 	a.renewFailures = 0
 	a.nextRenewal = time.Time{}
+	a.keepAwake()
 	return nil
 }
 
@@ -546,15 +560,18 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// the transaction around it.
 	var nudge chan struct{}
 	defer func() { wakeEvidenceLoop(nudge) }()
-	// From here the steps' own commands keep the session alive.
+	// The step's own commands keep the session alive; after it, a pause of
+	// the run is covered again.
 	if a.endAwake != nil {
 		a.endAwake()
 	}
+	a.stepped = true
 	// A sample round in flight finishes first, and a round a tick owed
 	// while an earlier step held the session is taken now; the step's clock
 	// starts after both, so the wait is not part of the step's time.
 	waited := a.lockSession()
 	defer a.busy.Unlock()
+	defer a.keepAwake()
 	// Whether a round could read anything follows the step (a lost session).
 	defer a.noteCanSample()
 	defer func() { nudge = a.queueFinished() }()
@@ -753,19 +770,8 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		// status code the server never meant for the step.
 		result.Success = false
 		result.ErrorMessage = err.Error()
-		if a.lost || isSessionGone(err) {
-			if !a.lost && isAutomationServerGone(err) {
-				// The oldest kept session gives way: the newest is the
-				// device most likely still held.
-				if len(a.abandoned) >= maxAbandonedSessions {
-					a.abandoned = a.abandoned[1:]
-				}
-				a.abandoned = append(a.abandoned, a.session)
-				// The server still holds the session: its log is read
-				// once more, for the lines that explain the loss.
-				result.ExcludedTime += a.drainLostSessionLog(ctx)
-			}
-			a.markSessionLost(err)
+		if a.lost.Load() || isSessionGone(err) {
+			result.ExcludedTime += a.loseSession(ctx, err)
 			if !strings.HasPrefix(result.ErrorMessage, protocol.SessionLostPrefix) {
 				result.ErrorMessage = protocol.SessionLostPrefix + " the appium session ended: " + result.ErrorMessage
 			}
@@ -792,7 +798,7 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 		return fmt.Errorf("appium action is required")
 	}
 	if a.session == "" {
-		if a.lost {
+		if a.lost.Load() {
 			return fmt.Errorf("%s the appium session ended earlier and is opened again at the next iteration: %s", protocol.SessionLostPrefix, a.lostReason)
 		}
 		return fmt.Errorf("the appium session is not open")
@@ -1029,16 +1035,34 @@ func (a *Appium) findUntil(ctx context.Context, action *protocol.Action, deadlin
 	return a.driver.waitForElementUntil(ctx, a.session, using, action.Target, deadline, timeout, elementPollInterval, a.pauseAfterMiss)
 }
 
+// loseSession marks the session lost. One whose automation server died is
+// still held by the server: it is kept to be deleted, and its log is read
+// once more, which is the time returned. The caller holds busy.
+func (a *Appium) loseSession(ctx context.Context, cause error) time.Duration {
+	var drained time.Duration
+	if !a.lost.Load() && isAutomationServerGone(cause) {
+		// The oldest kept session gives way: the newest is the
+		// device most likely still held.
+		if len(a.abandoned) >= maxAbandonedSessions {
+			a.abandoned = a.abandoned[1:]
+		}
+		a.abandoned = append(a.abandoned, a.session)
+		drained = a.drainLostSessionLog(ctx)
+	}
+	a.markSessionLost(cause)
+	return drained
+}
+
 // markSessionLost forgets a session the server ended. It is not deleted: the
 // server no longer knows it.
 func (a *Appium) markSessionLost(cause error) {
-	if !a.lost {
+	if !a.lost.Load() {
 		a.lostReason = strings.TrimSpace(strings.TrimPrefix(cause.Error(), protocol.SessionLostPrefix))
 		a.noteDeviceLogSessionLost()
 	}
 	a.session = ""
 	a.sessionCapabilities = nil
-	a.lost = true
+	a.lost.Store(true)
 	a.openDevices.Lose(a.device.Index)
 	// The record is still this session's.
 	a.refreshWaiting()

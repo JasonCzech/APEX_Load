@@ -1,8 +1,9 @@
-import { useId, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 
 import type { AppiumConfig } from '../types/scripts'
 import {
-  ipadAppDataWarning, ipadBundleID, ipadUDID, capabilitySwitchedOn, withIPadBundleID, withIPadKeepSignedIn, withIPadUDID,
+  IPAD_SIGNING_IDENTITY, ipadAppDataWarning, ipadBundleID, ipadCapability, ipadUDID, capabilitySwitchedOn, withIPadBundleID, withIPadKeepSignedIn,
+  withIPadProvisioning, withIPadSigning, withIPadTeamID, withIPadUDID,
 } from './appiumIPadModel'
 import { appiumDeviceCloud, appiumEvidenceWith } from './appiumRuntimeModel'
 import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
@@ -10,6 +11,16 @@ import { secretReferenceNames } from './protocolRuntimeOptions'
 
 /** Where the guide says how to set up a held iPad; a new tab keeps the script being edited. */
 const HELD_IPADS_HELP = '#/docs?guide=user-guide&article=scenarios&section=held-ipads'
+
+const SECRETS_PAGE = '#/shared-assets?section=secrets'
+
+/** The XCUITest capabilities that sign WebDriverAgent for a real iPad. */
+const SIGNING_FIELDS = [
+  { name: 'xcodeOrgId', label: 'Apple team ID', placeholder: 'ABCDE12345', hint: 'Your team in Apple Developer (appium:xcodeOrgId).' },
+  { name: 'xcodeSigningId', label: 'Signing identity', placeholder: IPAD_SIGNING_IDENTITY, hint: 'Filled in as Apple Development when you enter a team ID (appium:xcodeSigningId).' },
+  { name: 'updatedWDABundleId', label: 'WebDriverAgent bundle ID', placeholder: 'com.example.webdriveragent', hint: 'A bundle ID of your own that no other app has (appium:updatedWDABundleId).' },
+  { name: 'derivedDataPath', label: 'WebDriverAgent build folder', placeholder: '/Users/YOUR_MAC_ACCOUNT/apex-webdriveragent', hint: 'A fixed folder on the Mac for the built helper app (appium:derivedDataPath).' },
+]
 
 /** What a video shows and, outside a device cloud, what a real iPad needs for one. */
 export function AppiumVideoNote({ id, cloud }: { id: string; cloud: boolean }) {
@@ -29,12 +40,14 @@ export function AppiumVideoNote({ id, cloud }: { id: string; cloud: boolean }) {
  * writes config.appium itself (capabilities and evidence), so it agrees with
  * the raw capabilities under Advanced.
  */
-export default function AppiumIPadSetup({ config, connection, localChosen, onChange }: {
+export default function AppiumIPadSetup({ config, connection, localChosen, capabilitiesBroken = false, onChange }: {
   config: AppiumConfig
   /** The Appium server URL and device provider fields. */
   connection: ReactNode
   /** The setup picked the Local provider for the author. */
   localChosen: boolean
+  /** The Capabilities JSON does not parse yet: the fields that write there wait, so that draft is not replaced. */
+  capabilitiesBroken?: boolean
   onChange: (config: AppiumConfig) => void
 }) {
   const id = useId()
@@ -42,6 +55,9 @@ export default function AppiumIPadSetup({ config, connection, localChosen, onCha
   const cloud = appiumDeviceCloud(provider)
   const udid = ipadUDID(config)
   const listed = (config.devices?.length ?? 0) > 0
+  // While the author has emptied the bundle id field, it does not refill with the App ID under the cursor.
+  const [bundleCleared, setBundleCleared] = useState(false)
+  const teamNeedsIdentity = !!ipadCapability(config, 'xcodeOrgId') && !ipadCapability(config, 'xcodeSigningId')
   const udidReferences = secretReferenceNames(udid)
   const udidOff = !udid && (listed
     ? 'This script has a device list, so each device has its own UDID: see Devices under Advanced.'
@@ -50,7 +66,7 @@ export default function AppiumIPadSetup({ config, connection, localChosen, onCha
       : '')
   const udidHint = cloud
     ? `${cloud.label} chooses the device. Leave this blank unless its documentation asks for a UDID.`
-    : 'Save the UDID as a project secret and write it here as {{secret.IPAD_UDID}}. To find it, connect the iPad and open Window > Devices and Simulators in Xcode: it is the Identifier.'
+    : 'Save the UDID as a project secret (link below) and write it here as {{secret.IPAD_UDID}}. To find it, connect the iPad and open Window > Devices and Simulators in Xcode: it is the Identifier.'
   const udidProblem = listed && udid
     ? 'Remove this UDID: the device list names each device.'
     : udid.trim().toLowerCase() === 'auto'
@@ -69,14 +85,19 @@ export default function AppiumIPadSetup({ config, connection, localChosen, onCha
         <span className="full-width field-hint" role="status">
           {localChosen && provider === 'local' && 'Device provider set to Local, because the script names the iPad by its UDID. Change it above if something else chooses the device.'}
         </span>
-        <div className="runtime-field-with-tip" data-override-path="config.appium.capabilities">
+        {capabilitiesBroken && (
+          <span id={`${id}-blocked`} className="full-width field-error">
+            Capabilities (JSON), under Advanced, does not parse yet. Fix it first: the fields below write there.
+          </span>
+        )}
+        <div className="runtime-field-with-tip">
           <label htmlFor={`${id}-udid`}>iPad UDID</label>
           <input
             id={`${id}-udid`}
             autoComplete="off"
             spellCheck={false}
             value={udid}
-            disabled={!!udidOff}
+            disabled={!!udidOff || capabilitiesBroken}
             aria-invalid={!!udidProblem || undefined}
             aria-describedby={`${id}-udid-hint`}
             placeholder="{{secret.IPAD_UDID}}"
@@ -87,6 +108,9 @@ export default function AppiumIPadSetup({ config, connection, localChosen, onCha
             <span className="field-hint">
               {udidOff || udidHint}
             </span>
+            {!udidOff && !cloud && (
+              <a className="field-hint" href={preserveWorkspaceScopeHref(SECRETS_PAGE, window.location.hash)} target="_blank" rel="noreferrer">Shared assets: Secrets</a>
+            )}
             {udidReferences.length > 0 && (
               <span className="field-hint" data-secret-reference-note>
                 References project secret {udidReferences.join(', ')}, resolved at run time.
@@ -94,23 +118,28 @@ export default function AppiumIPadSetup({ config, connection, localChosen, onCha
             )}
           </span>
         </div>
-        <div className="runtime-field-with-tip" data-override-path="config.appium.capabilities">
+        <div className="runtime-field-with-tip">
           <label htmlFor={`${id}-bundle`}>App bundle ID</label>
           <input
             id={`${id}-bundle`}
             autoComplete="off"
             spellCheck={false}
-            value={ipadBundleID(config)}
+            value={bundleCleared && !ipadCapability(config, 'bundleId') ? '' : ipadBundleID(config)}
+            disabled={capabilitiesBroken}
             aria-describedby={`${id}-bundle-hint`}
             placeholder="com.example.shop"
-            onChange={event => onChange(withIPadBundleID(config, event.target.value))}
+            onChange={event => { setBundleCleared(event.target.value.trim() === ''); onChange(withIPadBundleID(config, event.target.value)) }}
+            onBlur={() => setBundleCleared(false)}
           />
-          <span id={`${id}-bundle-hint`} className="field-hint">The app as installed on the iPad.</span>
+          <span id={`${id}-bundle-hint`} className="field-hint">
+            The app as installed on the iPad; without it the session opens on the Home screen. To find it, ask the app&apos;s developers{!cloud && ', or run on the Mac: xcrun devicectl device info apps --include-all-apps --device followed by the UDID'}.
+          </span>
         </div>
-        <div className="full-width" data-override-path="config.appium.capabilities">
+        <div className="full-width">
           <label className="checkbox-label">
             <input
               type="checkbox"
+              disabled={capabilitiesBroken}
               checked={capabilitySwitchedOn(config.capabilities, 'noReset')}
               aria-describedby={`${id}-keep-hint`}
               onChange={event => onChange(withIPadKeepSignedIn(config, event.target.checked))}
@@ -130,12 +159,54 @@ export default function AppiumIPadSetup({ config, connection, localChosen, onCha
               aria-describedby={`${id}-video-hint`}
               onChange={event => onChange({ ...config, evidence: appiumEvidenceWith(config.evidence, { video: event.target.checked || undefined }) })}
             />
-            <span>Record the screen</span>
+            <span>Record the device screen</span>
           </label>
           <AppiumVideoNote id={`${id}-video-hint`} cloud={!!cloud} />
         </div>
+        {!cloud && (
+          <div className="full-width" role="group" aria-labelledby={`${id}-signing`}>
+            <h6 id={`${id}-signing`}>Signing (real iPad)</h6>
+            <span className="field-hint">A real iPad needs these so Appium can sign its helper app, WebDriverAgent. A simulator needs none.</span>
+            <div className="form-grid">
+              {SIGNING_FIELDS.map(field => (
+                <div key={field.name} className="runtime-field-with-tip">
+                  <label htmlFor={`${id}-${field.name}`}>{field.label}</label>
+                  <input
+                    id={`${id}-${field.name}`}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={ipadCapability(config, field.name)}
+                    disabled={capabilitiesBroken}
+                    aria-describedby={`${id}-${field.name}-hint`}
+                    placeholder={field.placeholder}
+                    onChange={event => onChange(field.name === 'xcodeOrgId' ? withIPadTeamID(config, event.target.value) : withIPadSigning(config, field.name, event.target.value))}
+                  />
+                  <span id={`${id}-${field.name}-hint`}>
+                    {field.name === 'xcodeSigningId' && teamNeedsIdentity && <span className="field-error">A team ID counts only together with a signing identity.</span>}
+                    <span className="field-hint">{field.hint}</span>
+                  </span>
+                </div>
+              ))}
+              <div className="full-width">
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    disabled={capabilitiesBroken}
+                    checked={capabilitySwitchedOn(config.capabilities, 'allowProvisioningDeviceRegistration')}
+                    aria-describedby={`${id}-register-hint`}
+                    onChange={event => onChange(withIPadProvisioning(config, event.target.checked))}
+                  />
+                  <span>Let Xcode register this iPad (first start only)</span>
+                </label>
+                <span id={`${id}-register-hint`} className="field-hint">
+                  Lets Xcode create the signing profile. It can also add the iPad to your Apple team. Clear it after the first session.
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
         {!cloud && <span className="full-width field-hint">
-          The first start on an iPad builds a helper app and can take minutes. If it times out, set Session start timeout (under Advanced, in Transport &amp; connections) to 600000 ms. Opening time counts as the group&apos;s run time, so give the group that long on top of what it measures. Signing settings such as appium:xcodeOrgId go in Capabilities (under Advanced, in Protocol behavior &amp; session); Help, Held iPads has a complete example.
+          The first start on an iPad builds a helper app and can take minutes. If it times out, set Session start timeout (under Advanced, in Transport &amp; connections) to 600000 ms. Opening time counts as the group&apos;s run time, so give the group that long on top of what it measures. Help, Held iPads has a complete example and the settings for later runs.
         </span>}
       </div>
     </div>

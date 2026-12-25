@@ -16949,6 +16949,9 @@ paths:
                                 type: integer
                                 format: int64
                                 nullable: true
+                              crashes_closed_from_outside:
+                                type: integer
+                                format: int64
                               crashes_from_metrics:
                                 type: integer
                                 format: int64
@@ -17033,6 +17036,9 @@ paths:
                         devices_omitted:
                           type: integer
                           format: int64
+                        evidence_deleted_at:
+                          type: string
+                          format: date-time
                         idle_wait_steps:
                           type: integer
                           format: int64
@@ -17211,6 +17217,8 @@ paths:
                                 type: boolean
                               device_label:
                                 type: string
+                              device_model:
+                                type: string
                               dropped_samples:
                                 type: integer
                                 format: int64
@@ -17224,6 +17232,10 @@ paths:
                                   description: 'Go type: DeviceMetricSummary'
                                   additionalProperties: true
                                   nullable: true
+                              no_hang_pending:
+                                type: boolean
+                              no_hang_proved:
+                                type: boolean
                               no_hang_watch:
                                 type: boolean
                               sample_count:
@@ -18931,6 +18943,20 @@ paths:
                             source_identity:
                               type: string
                           nullable: true
+                        device_evidence_deleted:
+                          type: object
+                          properties:
+                            deleted_at:
+                              type: string
+                              format: date-time
+                            files:
+                              type: array
+                              items:
+                                type: string
+                            retention_days:
+                              type: integer
+                              format: int64
+                          nullable: true
                         device_evidence_file:
                           type: string
                         device_evidence_incomplete:
@@ -18943,6 +18969,10 @@ paths:
                         device_evidence_session_count:
                           type: integer
                           format: int64
+                        device_kind_notes:
+                          type: array
+                          items:
+                            type: string
                         device_pixels_opt_in_used:
                           type: boolean
                         device_warnings:
@@ -65678,6 +65708,10 @@ paths:
                     type: integer
                     format: int64
                     readOnly: true
+                  device_notes:
+                    type: array
+                    items:
+                      type: string
                   duration_ms:
                     type: integer
                     format: int64
@@ -66732,6 +66766,10 @@ paths:
                     type: integer
                     format: int64
                     readOnly: true
+                  device_notes:
+                    type: array
+                    items:
+                      type: string
                   duration_ms:
                     type: integer
                     format: int64
@@ -67757,6 +67795,10 @@ paths:
                     type: integer
                     format: int64
                     readOnly: true
+                  device_notes:
+                    type: array
+                    items:
+                      type: string
                   duration_ms:
                     type: integer
                     format: int64
@@ -119342,6 +119384,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -129001,6 +129047,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -138655,6 +138705,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -148321,6 +148375,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -157987,6 +158045,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -167653,6 +167715,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -177319,6 +177385,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -497964,6 +498034,10 @@ paths:
                           type: string
                         script_name:
                           type: string
+                        single_device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         stages:
                           type: array
                           items:
@@ -505354,6 +505428,8 @@ paths:
                                   type: boolean
                                 device_label:
                                   type: string
+                                device_model:
+                                  type: string
                                 dropped_samples:
                                   type: integer
                                   format: int64
@@ -505367,6 +505443,10 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_pending:
+                                  type: boolean
+                                no_hang_proved:
+                                  type: boolean
                                 no_hang_watch:
                                   type: boolean
                                 sample_count:
@@ -522626,6 +522706,10 @@ paths:
                           type: string
                         script_name:
                           type: string
+                        single_device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         stages:
                           type: array
                           items:
@@ -530016,6 +530100,8 @@ paths:
                                   type: boolean
                                 device_label:
                                   type: string
+                                device_model:
+                                  type: string
                                 dropped_samples:
                                   type: integer
                                   format: int64
@@ -530029,6 +530115,10 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_pending:
+                                  type: boolean
+                                no_hang_proved:
+                                  type: boolean
                                 no_hang_watch:
                                   type: boolean
                                 sample_count:
@@ -546238,6 +546328,9 @@ paths:
                 properties:
                   can_download:
                     type: boolean
+                  deleted_at:
+                    type: string
+                    format: date-time
                   download_role:
                     type: string
                   expired:
@@ -546644,6 +546737,8 @@ paths:
                               nullable: true
                             mode:
                               type: string
+                            not_counted:
+                              type: boolean
                             os_state:
                               type: string
                           nullable: true
@@ -548691,6 +548786,24 @@ paths:
                       - sha256
                       - source_generation
                     nullable: true
+                  device_evidence_deleted:
+                    type: object
+                    properties:
+                      deleted_at:
+                        type: string
+                        format: date-time
+                      files:
+                        type: array
+                        items:
+                          type: string
+                      retention_days:
+                        type: integer
+                        format: int64
+                    required:
+                      - deleted_at
+                      - files
+                      - retention_days
+                    nullable: true
                   device_evidence_file:
                     type: string
                   device_evidence_incomplete:
@@ -548703,6 +548816,10 @@ paths:
                   device_evidence_session_count:
                     type: integer
                     format: int64
+                  device_kind_notes:
+                    type: array
+                    items:
+                      type: string
                   device_pixels_opt_in_used:
                     type: boolean
                   device_warnings:
@@ -550408,6 +550525,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -554464,6 +554585,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -576018,6 +576143,9 @@ paths:
                               type: integer
                               format: int64
                               nullable: true
+                            crashes_closed_from_outside:
+                              type: integer
+                              format: int64
                             crashes_from_metrics:
                               type: integer
                               format: int64
@@ -576144,6 +576272,9 @@ paths:
                       devices_omitted:
                         type: integer
                         format: int64
+                      evidence_deleted_at:
+                        type: string
+                        format: date-time
                       idle_wait_steps:
                         type: integer
                         format: int64
@@ -576371,6 +576502,8 @@ paths:
                               type: boolean
                             device_label:
                               type: string
+                            device_model:
+                              type: string
                             dropped_samples:
                               type: integer
                               format: int64
@@ -576383,6 +576516,10 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            no_hang_pending:
+                              type: boolean
+                            no_hang_proved:
+                              type: boolean
                             no_hang_watch:
                               type: boolean
                             sample_count:
@@ -579179,6 +579316,24 @@ paths:
                           - sha256
                           - source_generation
                         nullable: true
+                      device_evidence_deleted:
+                        type: object
+                        properties:
+                          deleted_at:
+                            type: string
+                            format: date-time
+                          files:
+                            type: array
+                            items:
+                              type: string
+                          retention_days:
+                            type: integer
+                            format: int64
+                        required:
+                          - deleted_at
+                          - files
+                          - retention_days
+                        nullable: true
                       device_evidence_file:
                         type: string
                       device_evidence_incomplete:
@@ -579191,6 +579346,10 @@ paths:
                       device_evidence_session_count:
                         type: integer
                         format: int64
+                      device_kind_notes:
+                        type: array
+                        items:
+                          type: string
                       device_pixels_opt_in_used:
                         type: boolean
                       device_warnings:
@@ -580155,6 +580314,10 @@ paths:
                                   type: string
                                 script_name:
                                   type: string
+                                single_device_count:
+                                  type: integer
+                                  format: int64
+                                  readOnly: true
                                 stages:
                                   type: array
                                   items:
@@ -582170,6 +582333,10 @@ paths:
                                   type: string
                                 script_name:
                                   type: string
+                                single_device_count:
+                                  type: integer
+                                  format: int64
+                                  readOnly: true
                                 stages:
                                   type: array
                                   items:
@@ -598275,6 +598442,9 @@ paths:
                                   nullable: true
                                 not_responding_unavailable:
                                   type: string
+                                ready_before_tap:
+                                  type: integer
+                                  format: int64
                                 runs:
                                   type: integer
                                   format: int64
@@ -600091,6 +600261,9 @@ paths:
                                   nullable: true
                                 not_responding_unavailable:
                                   type: string
+                                ready_before_tap:
+                                  type: integer
+                                  format: int64
                                 runs:
                                   type: integer
                                   format: int64
@@ -602288,6 +602461,9 @@ paths:
                                   nullable: true
                                 not_responding_unavailable:
                                   type: string
+                                ready_before_tap:
+                                  type: integer
+                                  format: int64
                                 runs:
                                   type: integer
                                   format: int64
@@ -604194,6 +604370,9 @@ paths:
                                   nullable: true
                                 not_responding_unavailable:
                                   type: string
+                                ready_before_tap:
+                                  type: integer
+                                  format: int64
                                 runs:
                                   type: integer
                                   format: int64
@@ -606010,6 +606189,9 @@ paths:
                                   nullable: true
                                 not_responding_unavailable:
                                   type: string
+                                ready_before_tap:
+                                  type: integer
+                                  format: int64
                                 runs:
                                   type: integer
                                   format: int64
@@ -608207,6 +608389,9 @@ paths:
                                   nullable: true
                                 not_responding_unavailable:
                                   type: string
+                                ready_before_tap:
+                                  type: integer
+                                  format: int64
                                 runs:
                                   type: integer
                                   format: int64
@@ -615297,6 +615482,10 @@ paths:
                           type: string
                         script_name:
                           type: string
+                        single_device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         stages:
                           type: array
                           items:
@@ -622687,6 +622876,8 @@ paths:
                                   type: boolean
                                 device_label:
                                   type: string
+                                device_model:
+                                  type: string
                                 dropped_samples:
                                   type: integer
                                   format: int64
@@ -622700,6 +622891,10 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_pending:
+                                  type: boolean
+                                no_hang_proved:
+                                  type: boolean
                                 no_hang_watch:
                                   type: boolean
                                 sample_count:
@@ -639798,6 +639993,10 @@ paths:
                           type: string
                         script_name:
                           type: string
+                        single_device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         stages:
                           type: array
                           items:
@@ -647188,6 +647387,8 @@ paths:
                                   type: boolean
                                 device_label:
                                   type: string
+                                device_model:
+                                  type: string
                                 dropped_samples:
                                   type: integer
                                   format: int64
@@ -647201,6 +647402,10 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_pending:
+                                  type: boolean
+                                no_hang_proved:
+                                  type: boolean
                                 no_hang_watch:
                                   type: boolean
                                 sample_count:
@@ -674138,6 +674343,10 @@ paths:
                           type: string
                         script_name:
                           type: string
+                        single_device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         stages:
                           type: array
                           items:
@@ -681528,6 +681737,8 @@ paths:
                                   type: boolean
                                 device_label:
                                   type: string
+                                device_model:
+                                  type: string
                                 dropped_samples:
                                   type: integer
                                   format: int64
@@ -681541,6 +681752,10 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_pending:
+                                  type: boolean
+                                no_hang_proved:
+                                  type: boolean
                                 no_hang_watch:
                                   type: boolean
                                 sample_count:
@@ -694613,6 +694828,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -696823,6 +697042,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:
@@ -708805,6 +709028,8 @@ paths:
                                   type: boolean
                                 device_label:
                                   type: string
+                                device_model:
+                                  type: string
                                 dropped_samples:
                                   type: integer
                                   format: int64
@@ -708818,6 +709043,10 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_pending:
+                                  type: boolean
+                                no_hang_proved:
+                                  type: boolean
                                 no_hang_watch:
                                   type: boolean
                                 sample_count:
@@ -726007,6 +726236,10 @@ paths:
                     type: array
                     items:
                       type: string
+                  device_notes:
+                    type: array
+                    items:
+                      type: string
                   metric_sla_provisional:
                     type: object
                     properties:
@@ -732786,6 +733019,10 @@ paths:
                           type: string
                         script_name:
                           type: string
+                        single_device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         stages:
                           type: array
                           items:
@@ -735241,6 +735478,10 @@ paths:
                               type: string
                             script_name:
                               type: string
+                            single_device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             stages:
                               type: array
                               items:

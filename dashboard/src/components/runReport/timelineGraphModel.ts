@@ -248,7 +248,7 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
   // session steps; CPU and memory are the observers' window averages.
   {
     id: 'deviceUiTime',
-    title: 'Device UI time',
+    title: 'Device UI time (mean per interval)',
     group: 'Device',
     unit: 'ms',
     series: [{ key: deviceSeriesPrefix('ui_ms'), name: 'UI time', deviceMetric: 'ui_ms' }],

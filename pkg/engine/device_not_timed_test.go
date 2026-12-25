@@ -198,7 +198,8 @@ func (p untimedOnceProtocol) Execute(ctx context.Context, action *protocol.Actio
 // time, and it leaves the untimed screen out too: it says so, passed or
 // failed, and no target judges it. The next iteration starts anew.
 func TestIterationRowWithAnUntimedStepIsNotTimed(t *testing.T) {
-	builtin := dsl.NewTransactionSLAJudgeForScript(&dsl.Script{Name: "observer", Protocol: "appium"}, 0)
+	// An authored target, as the built-in one judges no iteration row at all.
+	authored := dsl.NewTransactionSLAJudgeFromScriptConfig(nil, 1)
 	run := func(iterations int, actions ...dsl.Action) []*protocol.Result {
 		vu := newControlFlowVUser(untimedOnceProtocol{runs: new(int)}, nil, actions)
 		vu.Script.Protocol = "appium"
@@ -220,8 +221,14 @@ func TestIterationRowWithAnUntimedStepIsNotTimed(t *testing.T) {
 		if got := row.PropertyDimensions[protocol.DeviceTransitionDimension]; got != want {
 			t.Fatalf("%s: the iteration is tagged %q, want %q", name, got, want)
 		}
-		if want != "" && builtin.JudgeResult(row).Judgement != dsl.TransactionSLAIgnored {
-			t.Fatalf("%s: the built-in target judged the iteration", name)
+		judgement := authored.JudgeResult(row).Judgement
+		switch {
+		case !row.Success:
+			if judgement != dsl.TransactionSLAExcludedError {
+				t.Fatalf("%s: the failed iteration is %v, not an error", name, judgement)
+			}
+		case (judgement == dsl.TransactionSLANotTimed) != (want == protocol.DeviceTransitionNotTimed):
+			t.Fatalf("%s: the authored target judged the iteration %v", name, judgement)
 		}
 	}
 	failing := deviceStep("Pay", false)

@@ -101,3 +101,37 @@ func TestUnjudgedDefaultDeviceSLAIsShown(t *testing.T) {
 		t.Fatal("a gate that judged nothing must not count as judged or as a criterion")
 	}
 }
+
+// A device SLA that passed with a device left out says which in its line.
+func TestPassingDeviceSLALineNamesLeftOutDevices(t *testing.T) {
+	sla := analysis.MetricSLA{ID: "memory", Family: analysis.MetricSLAFamilyDevice, Metric: analysis.DeviceSLAMetricMemPSS, Unit: "MiB", Statistic: "max", Comparator: "lte", Threshold: 400, Severity: "fail", Enabled: true}
+	result := analysis.MetricSLAResult{SLA: analysis.ResolvedMetricSLA{MetricSLA: sla}, Status: analysis.MetricSLAStatusPass, Message: "all 1 series met the limit; 1 device left out: no source"}
+	if lines := metricSLAResultLines([]analysis.MetricSLAResult{result}); len(lines) != 1 || !strings.HasSuffix(lines[0], "1 device left out: no source") {
+		t.Fatalf("lines = %q", lines)
+	}
+}
+
+// The "sla" case of a run whose only rule judged nothing does not claim that
+// none was configured.
+func TestJUnitSLACaseWithOnlyAnUnjudgedDeviceDefault(t *testing.T) {
+	sla := analysis.MetricSLA{ID: "crashes", Family: analysis.MetricSLAFamilyDevice, Metric: analysis.DeviceSLAMetricAppCrashes, Unit: "count", Statistic: "max", Comparator: "eq", Severity: "fail", Enabled: true}
+	report := buildJUnitReport(junitInput{sla: &SLASummary{MetricSLAResults: []analysis.MetricSLAResult{{SLA: analysis.ResolvedMetricSLA{MetricSLA: sla}, Status: analysis.MetricSLAStatusNotApplicable, Message: "nothing reported"}}}})
+	for _, c := range report.Suites[0].Cases {
+		if c.Name == "sla" && (c.Skipped == nil || strings.Contains(c.Skipped.Message, "configured")) {
+			t.Fatalf("sla case %+v", c.Skipped)
+		}
+	}
+}
+
+// A gate on a simulator says so in the JUnit report, not only in the report
+// pages.
+func TestJUnitCarriesTheSimulatorNote(t *testing.T) {
+	const note = "Simulator, not iPad performance: m VUser 1."
+	report := buildJUnitReport(junitInput{sla: &SLASummary{DeviceNotes: []string{note}}})
+	for _, property := range report.Suites[0].Properties {
+		if property.Name == "device_note.0" && property.Value == note {
+			return
+		}
+	}
+	t.Fatalf("properties %+v", report.Suites[0].Properties)
+}

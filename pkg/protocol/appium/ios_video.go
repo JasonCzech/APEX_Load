@@ -113,6 +113,20 @@ type heldClip struct {
 	// session that sent it, nothing was recorded. In a later session
 	// WebDriverAgent may be a new one that knows of no recording.
 	startOnly bool
+	// secret: a secret was typed while the recording may still have run.
+	secret bool
+}
+
+// namesAnotherCloud reports capabilities with a device cloud's own options.
+// Such a cloud is reached through the generic provider, and its iPad records
+// with the cloud's recorder: there is no Mac of the user's to set up.
+func namesAnotherCloud(capabilities map[string]any) bool {
+	for key := range capabilities {
+		if name := strings.ToLower(key); vendorOptionCapabilities[name] || strings.HasPrefix(name, "kobiton:") {
+			return true
+		}
+	}
+	return false
 }
 
 // startXCTestRecording starts XCTest's recorder.
@@ -380,6 +394,10 @@ func (a *Appium) settleBeforeSecret(ctx context.Context, action *protocol.Action
 	command, cancel := a.recorderContext(ctx)
 	defer cancel()
 	_ = a.settleRecorder(command)
+	// The step types the secret whether or not the recording stopped.
+	if v.held != nil && !e.keepPixelsAfterSecret {
+		v.held.secret = true
+	}
 }
 
 // noteStopFailure counts a failed stop, and ends the session's video for a
@@ -430,10 +448,13 @@ func (a *Appium) releaseHeld(clean bool) {
 	if !clean {
 		omission.OmittedReason = protocol.DeviceEvidenceOmittedCleanUp
 		text := videoCleanUpPrefix + held.why
-		if current && e.ios.cleanUp == "" {
+		if held.secret {
+			text += "; it may show a secret typed after that"
+		}
+		if current && (e.ios.cleanUp == "" || held.secret) {
 			e.ios.cleanUp = text
 			a.applyEvidenceRecord()
-		} else if !current && omission.Session["video_cleanup"] == nil && len(omission.Session) > 0 {
+		} else if !current && (omission.Session["video_cleanup"] == nil || held.secret) && len(omission.Session) > 0 {
 			omission.Session["video_cleanup"] = text
 		}
 	}

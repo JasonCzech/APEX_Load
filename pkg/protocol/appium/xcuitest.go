@@ -71,7 +71,15 @@ type xcuiSession struct {
 	// leanRead: the server answered the lean screen read. fullRead: it
 	// refused it, so the session reads whole screens throughout.
 	leanRead, fullRead bool
+	// stepFull: this step's reads are whole screens because both lean reads
+	// before its command failed; fallbacks counts such steps.
+	stepFull  bool
+	fallbacks int
 }
+
+// leanFallbacks is after how many steps that needed a whole read, without the
+// server ever answering the lean one, the session reads whole screens.
+const leanFallbacks = 3
 
 // xcuitest reports a session on XCUITest, the usual iOS driver.
 func (a *Appium) xcuitest() bool {
@@ -107,10 +115,15 @@ func (a *Appium) readXCUIWaits(ctx context.Context) {
 			a.noteFreezeSetting(ctx, settings)
 			return
 		}
-		if ctx.Err() != nil || unknownCommand(err) {
+		if unknownCommand(err) {
+			// A server without settings has none of this one either.
 			return
 		}
+		if ctx.Err() != nil {
+			break
+		}
 	}
+	a.freeze.unread = a.wantsFreezeCheck()
 }
 
 // suspendXCUIWaits switches the idle waits off. off is true when they are
@@ -283,11 +296,12 @@ func (a *Appium) prepareXCUITest(ctx context.Context, t *stepTiming) error {
 }
 
 // lookBefore looks for an element before a command, once more when the look
-// failed. The error is that of a look that failed too: only "no such element"
-// shows that the element is missing.
+// failed or missed: the driver answers a lookup that broke inside
+// WebDriverAgent as "no such element" too, so one such answer does not show
+// that the element is missing. The error is that of a look that failed.
 func (a *Appium) lookBefore(ctx context.Context, using, target string) (there bool, err error) {
 	_, err = a.driver.findElement(ctx, a.session, using, target)
-	if err != nil && !errors.Is(err, errNoSuchElement) && transientObservation(ctx, err) && pause(ctx, settlePollPause) == nil {
+	if err != nil && (errors.Is(err, errNoSuchElement) || transientObservation(ctx, err)) && pause(ctx, settlePollPause) == nil {
 		_, err = a.driver.findElement(ctx, a.session, using, target)
 	}
 	if errors.Is(err, errNoSuchElement) {
@@ -340,10 +354,15 @@ func opensApp(action *protocol.Action) bool {
 	return control == appOpens
 }
 
+// readsFull reports that a settle compares whole screen reads.
+func (a *Appium) readsFull() bool {
+	return a.xcui.fullRead || a.xcui.stepFull
+}
+
 // readXCUIScreen reads the screen a stable settle compares: lean, or whole
-// once the server refused the lean read.
+// where the lean read was not taken (fallBackToFullRead).
 func (a *Appium) readXCUIScreen(ctx context.Context) (string, error) {
-	if a.xcui.fullRead {
+	if a.readsFull() {
 		return a.driver.pageSource(ctx, a.session)
 	}
 	screen, err := a.driver.xcuiSource(ctx, a.session, xcuiLeanAttributes)
@@ -354,11 +373,13 @@ func (a *Appium) readXCUIScreen(ctx context.Context) (string, error) {
 }
 
 // fallBackToFullRead is tried when both reads of the screen before a
-// command failed with cause: a server that never answered the lean read
-// but answers the plain one does not take it, and the session reads whole
-// screens from here on. It is decided only here, before a command, so the
-// reads of one step always compare the same form. A read the app refused
-// shows that the server knows it.
+// command failed with cause, on a server that never answered the lean read
+// but answers the plain one: this step reads whole screens. The session does
+// from here on once the server says it does not know the lean read, or after
+// leanFallbacks such steps, as two failed reads may only be a screen in
+// motion. It is decided only here, before a command, so the reads of one step
+// always compare the same form. A read the app refused shows that the server
+// knows it.
 func (a *Appium) fallBackToFullRead(ctx context.Context, cause error) (string, error) {
 	if !a.xcuitest() || a.timing.probe != ProbeSource || a.xcui.leanRead || a.xcui.fullRead || lookRefused(cause) || !transientObservation(ctx, cause) {
 		return "", cause
@@ -367,14 +388,16 @@ func (a *Appium) fallBackToFullRead(ctx context.Context, cause error) (string, e
 	if err != nil {
 		return "", cause
 	}
-	a.xcui.fullRead = true
+	a.xcui.stepFull = true
+	a.xcui.fallbacks++
+	a.xcui.fullRead = unknownCommand(cause) || a.xcui.fallbacks >= leanFallbacks
 	return screen, nil
 }
 
 // readsLean reports that a settle compares lean screen reads, which do not
 // say what is visible.
 func (a *Appium) readsLean() bool {
-	return a.timing.probe == ProbeSource && a.xcuitest() && !a.xcui.fullRead
+	return a.timing.probe == ProbeSource && a.xcuitest() && !a.readsFull()
 }
 
 // xcuiIndicator matches an activity indicator, on screen or not.

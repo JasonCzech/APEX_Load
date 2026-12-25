@@ -14,11 +14,13 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
-// A group with a device list opens one device session per VUser, which takes
-// tens of seconds and can fail for one device alone. Its VUsers therefore
-// open their sessions side by side, after the start barrier and outside the
-// initial ramp, and one that does not open ends only its own VUser: the run
-// is judged on the whole list by the controller, never here.
+// An Appium group opens one device session per VUser, which takes tens of
+// seconds (an iPad's first one minutes) and can fail for one device alone. Its
+// VUsers therefore open their sessions side by side, after the start barrier,
+// at the group's start offset and outside the initial ramp, and one that does
+// not open ends only its own VUser: the load neither waits nor fails, and the
+// run is judged on its devices by the controller, never here. A group with a
+// device list also has a fixed population.
 
 // errDeviceStillOpening is why a device has no results although no server
 // refused it: the run's duration was over before its session was ready.
@@ -30,6 +32,14 @@ type deviceSessionCounts struct {
 	// failed holds the places in the group (vuserIdentity.local) of the
 	// VUsers whose device did not open.
 	failed []int
+	// firstError is why the first of them did not.
+	firstError error
+}
+
+// opensDeviceSessions reports a group whose VUsers open their sessions the
+// way this file says. An open workload's workers come with their arrivals.
+func opensDeviceSessions(group GroupConfig) bool {
+	return group.Script != nil && strings.EqualFold(strings.TrimSpace(group.Script.Protocol), "appium") && !isOpenWorkload(group.Script)
 }
 
 // reservedDevice is a VUser of a device group that counts in the run before
@@ -44,7 +54,7 @@ type reservedDevice struct {
 func (mge *MultiGroupEngine) resetDeviceSessionsLocked() {
 	mge.deviceSessions = make(map[string]*deviceSessionCounts)
 	for _, group := range mge.groups {
-		if hasDeviceList(group.Script) {
+		if opensDeviceSessions(group) {
 			mge.deviceSessions[group.Name] = &deviceSessionCounts{}
 		}
 	}
@@ -82,7 +92,10 @@ func (mge *MultiGroupEngine) reserveDeviceGroup(group GroupConfig, wg *sync.Wait
 // waited for.
 func (mge *MultiGroupEngine) limitDeviceRendezvousLocked(groupName string) {
 	for _, group := range mge.groups {
-		if group.Name == groupName {
+		// Once a failure limited a group without a list, every change of its
+		// population must say so again.
+		counts := mge.deviceSessions[groupName]
+		if group.Name == groupName && (hasDeviceList(group.Script) || counts != nil && counts.firstError != nil) {
 			group.rendezvous.SetPopulation(group.VUsers - len(mge.failedDevicesLocked(group)))
 		}
 	}
@@ -92,7 +105,7 @@ func (mge *MultiGroupEngine) limitDeviceRendezvousLocked(groupName string) {
 // session was opening. A stop, or a shrink that takes the VUser away, is
 // asked for and leaves no device to explain.
 func (mge *MultiGroupEngine) deviceCutOff(group GroupConfig, handle int) bool {
-	if !hasDeviceList(group.Script) {
+	if !opensDeviceSessions(group) {
 		return false
 	}
 	mge.mu.Lock()
@@ -121,8 +134,9 @@ func (mge *MultiGroupEngine) releaseReservedDevice(device reservedDevice, wg *sy
 }
 
 // launchDeviceGroup opens the reserved VUsers' sessions, each on its own
-// goroutine at its ramp time on the active clock.
-func (mge *MultiGroupEngine) launchDeviceGroup(group GroupConfig, devices []reservedDevice, epoch time.Duration, wg *sync.WaitGroup) {
+// goroutine at its ramp time on the active clock. gate, of a group whose init
+// runs at once, holds them until that init is done.
+func (mge *MultiGroupEngine) launchDeviceGroup(group GroupConfig, devices []reservedDevice, epoch time.Duration, gate <-chan struct{}, wg *sync.WaitGroup) {
 	protoConfig := buildGroupProtoConfig(group, "load")
 	protoConfig["group_name"] = group.Name
 	applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
@@ -138,6 +152,16 @@ func (mge *MultiGroupEngine) launchDeviceGroup(group GroupConfig, devices []rese
 		openAt := epoch + group.StartOffset + time.Duration(index)*rampDelay
 		go func() {
 			defer wg.Done()
+			openAt := openAt
+			if gate != nil {
+				select {
+				case <-device.ctx.Done():
+					mge.releaseReservedDevice(device, wg)
+					return
+				case <-gate:
+				}
+				openAt = max(openAt, mge.ActiveElapsed()+time.Duration(index)*rampDelay)
+			}
 			mge.openReservedDevice(group, protoConfig, device, openAt, wg)
 		}()
 	}
@@ -197,19 +221,22 @@ func (mge *MultiGroupEngine) openReservedDevice(group GroupConfig, protoConfig m
 	prepared, err := mge.prepareVUser(device.identity, group, protoConfig, wg, true)
 	switch {
 	case err != nil && (mge.launchCtx.Err() == nil || mge.deviceCutOff(group, device.identity.handle)):
-		mge.deviceSettled(group, device.identity.local, true)
+		mge.deviceSettled(group, device.identity.local, scrubSensitiveError(err, group.RedactionConfig))
 	case prepared != nil && mge.activatePreparedVUserWithAdmission(prepared, mge.launchCtx):
-		mge.deviceSettled(group, device.identity.local, false)
+		mge.deviceSettled(group, device.identity.local, nil)
 	}
 }
 
-// deviceSettled notes that the device at the given place runs, or failed. The
-// last one to settle completes the run's steady population, which the end of
+// deviceSettled notes that the device at the given place runs (err nil), or
+// failed. The last one to settle completes the run's steady population, which the end of
 // the initial ramp could not see.
-func (mge *MultiGroupEngine) deviceSettled(group GroupConfig, local int, failed bool) {
+func (mge *MultiGroupEngine) deviceSettled(group GroupConfig, local int, err error) {
 	mge.mu.Lock()
 	defer mge.mu.Unlock()
-	if counts := mge.deviceSessions[group.Name]; counts != nil && failed {
+	if counts := mge.deviceSessions[group.Name]; counts != nil && err != nil {
+		if counts.firstError == nil {
+			counts.firstError = err
+		}
 		counts.failed = append(counts.failed, local)
 		mge.limitDeviceRendezvousLocked(group.Name)
 	}
@@ -219,7 +246,7 @@ func (mge *MultiGroupEngine) deviceSettled(group GroupConfig, local int, failed 
 }
 
 func (mge *MultiGroupEngine) deviceSessionOpened(group GroupConfig) {
-	if !hasDeviceList(group.Script) {
+	if !opensDeviceSessions(group) {
 		return
 	}
 	mge.mu.Lock()
@@ -230,14 +257,19 @@ func (mge *MultiGroupEngine) deviceSessionOpened(group GroupConfig) {
 }
 
 // failedDevicesLocked is the places of the group's VUsers whose device did
-// not open, in order, without the places a shrink has taken away since.
+// not open, in order, without the places a shrink has taken away since. A
+// group without a device list has no fixed places: the count is what matters.
 func (mge *MultiGroupEngine) failedDevicesLocked(group GroupConfig) []int {
 	counts := mge.deviceSessions[group.Name]
 	if counts == nil {
 		return nil
 	}
+	places := slices.Sorted(slices.Values(counts.failed))
+	if !hasDeviceList(group.Script) {
+		return places[:min(len(places), group.VUsers)]
+	}
 	var failed []int
-	for _, local := range slices.Sorted(slices.Values(counts.failed)) {
+	for _, local := range places {
 		if local < group.VUsers {
 			failed = append(failed, local)
 		}
@@ -246,7 +278,7 @@ func (mge *MultiGroupEngine) failedDevicesLocked(group GroupConfig) []int {
 }
 
 // GroupDevicesOpened is how many device sessions the group has opened so far
-// in the run; reported is false for a group without a device list.
+// in the run; reported is false for a group that opens none this way.
 func (mge *MultiGroupEngine) GroupDevicesOpened(groupName string) (opened int, reported bool) {
 	if mge == nil {
 		return 0, false
@@ -254,7 +286,7 @@ func (mge *MultiGroupEngine) GroupDevicesOpened(groupName string) (opened int, r
 	mge.mu.Lock()
 	defer mge.mu.Unlock()
 	for _, group := range mge.groups {
-		if group.Name != groupName || !hasDeviceList(group.Script) {
+		if group.Name != groupName || !opensDeviceSessions(group) {
 			continue
 		}
 		if counts := mge.deviceSessions[groupName]; counts != nil {
@@ -263,6 +295,40 @@ func (mge *MultiGroupEngine) GroupDevicesOpened(groupName string) (opened int, r
 		return opened, true
 	}
 	return 0, false
+}
+
+// GroupDeviceSessionError is why the group's first device that failed did not
+// open; nil when none failed.
+func (mge *MultiGroupEngine) GroupDeviceSessionError(groupName string) error {
+	if mge == nil {
+		return nil
+	}
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	if counts := mge.deviceSessions[groupName]; counts != nil {
+		return counts.firstError
+	}
+	return nil
+}
+
+// noObserverError fails a debug or calibration run (an IterationSink) of
+// device groups without a list that opened no session at all: no controller
+// judges those, and their sink measured nothing. Other runs never fail here: a
+// load generator holds one group of a run whose other groups must go on.
+func (mge *MultiGroupEngine) noObserverError() error {
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	var first error
+	for _, group := range mge.groups {
+		counts := mge.deviceSessions[group.Name]
+		if group.IterationSink == nil || hasDeviceList(group.Script) || counts == nil || counts.opened > 0 {
+			return nil
+		}
+		if first == nil {
+			first = counts.firstError
+		}
+	}
+	return first
 }
 
 // deviceIterationWarnings says which iterations a fixed count left out
@@ -276,7 +342,11 @@ func (mge *MultiGroupEngine) deviceIterationWarnings() []string {
 	var warnings []string
 	for _, group := range mge.groups {
 		for _, local := range mge.failedDevicesLocked(group) {
-			warnings = append(warnings, fmt.Sprintf("group %q: device %d never opened: %d iterations not run", group.Name, groupDeviceIndex(group, local)+1, group.Script.Config.RunLogic.Iterations))
+			device := "a device session"
+			if hasDeviceList(group.Script) {
+				device = fmt.Sprintf("device %d", groupDeviceIndex(group, local)+1)
+			}
+			warnings = append(warnings, fmt.Sprintf("group %q: %s never opened: %d iterations not run", group.Name, device, group.Script.Config.RunLogic.Iterations))
 		}
 	}
 	return warnings

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"time"
@@ -139,6 +140,16 @@ type DeviceMetrics struct {
 	// with CrashWatch. A result without it, an older generator's included,
 	// keeps CrashWatch's meaning for both counts.
 	NoHangWatch bool `json:"no_hang_watch,omitempty"`
+	// NoHangPending says the freeze check is on but no look was answered
+	// with it yet, so a zero is not proven so far; NoHangProved that one was.
+	// A count stays unmeasured while only NoHangPending was ever said
+	// (DeviceLabelSummary.HangUnproven). Both stay false where there is no
+	// freeze check.
+	NoHangPending bool `json:"no_hang_pending,omitempty"`
+	NoHangProved  bool `json:"no_hang_proved,omitempty"`
+	// DeviceModel is the hardware model of an iPad ("iPad15,3"), else empty:
+	// a live result names such a device "iPad".
+	DeviceModel string `json:"device_model,omitempty"`
 	// SessionRecord is the device session record (its protocol evidence)
 	// when it changed after the last step: only a flush at the end of the
 	// virtual user carries it (DeviceSampleFlusher), since no step result
@@ -276,6 +287,9 @@ func CarryDeviceSamples(earlier, later *Result) {
 	to.AppCrashes = max(to.AppCrashes, from.AppCrashes)
 	to.AppNotResponding = max(to.AppNotResponding, from.AppNotResponding)
 	to.NoHangWatch = to.NoHangWatch || from.NoHangWatch
+	to.NoHangPending = to.NoHangPending || from.NoHangPending
+	to.NoHangProved = to.NoHangProved || from.NoHangProved
+	to.DeviceModel = cmp.Or(to.DeviceModel, from.DeviceModel)
 }
 
 // HasBrowserMetrics reports client metrics that hold any browser measure:

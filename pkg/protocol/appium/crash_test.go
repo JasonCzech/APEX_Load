@@ -182,7 +182,7 @@ func TestLogBacklogDiscardedAtInit(t *testing.T) {
 	fake.mu.Unlock()
 	// The session was lost (as after a device restart) and is renewed.
 	device.busy.Lock()
-	device.lost = true
+	device.lost.Store(true)
 	device.busy.Unlock()
 	if err := device.RenewSession(context.Background()); err != nil {
 		t.Fatal(err)
@@ -961,7 +961,7 @@ func TestRenewalWatchesTheScriptAppFirst(t *testing.T) {
 	fake.launch.current = later
 	fake.mu.Unlock()
 	device.busy.Lock()
-	device.lost = true
+	device.lost.Store(true)
 	device.busy.Unlock()
 	if err := device.RenewSession(context.Background()); err != nil {
 		t.Fatal(err)
@@ -978,7 +978,7 @@ func TestRenewalWatchesTheScriptAppFirst(t *testing.T) {
 	fake.mu.Unlock()
 	device.crash.apps = nil
 	device.busy.Lock()
-	device.lost = true
+	device.lost.Store(true)
 	device.busy.Unlock()
 	if err := device.RenewSession(context.Background()); err != nil {
 		t.Fatal(err)

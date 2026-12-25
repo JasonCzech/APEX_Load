@@ -127,6 +127,9 @@ func statusCmd() {
 		fmt.Printf("Test:   %s\n", report.TestID)
 		fmt.Printf("Status: %s\n", report.Status)
 		fmt.Printf("SLA:    %s\n", statusSLALabel(report))
+		for _, note := range report.DeviceNotes {
+			fmt.Printf("  - %s\n", cliSafeText(note, 512))
+		}
 		for _, d := range report.Details {
 			fmt.Printf("  - %s\n", d)
 		}
@@ -249,6 +252,11 @@ func waitCmd() {
 		fmt.Printf("  Errors:       %d\n", result.TotalErrors)
 		for _, line := range httpVersionSummaryLines(result.FinalSnapshot.HTTPVersions) {
 			fmt.Println(line)
+		}
+		if sla != nil {
+			for _, note := range sla.DeviceNotes {
+				fmt.Printf("  Devices:      %s\n", cliSafeText(note, 512))
+			}
 		}
 		if sla != nil && (sla.Evaluated || sla.Breached || sla.Incomplete || len(sla.TransactionResponseTimeSLAResults) > 0 || len(metricSLAResultLines(sla.MetricSLAResults)) > 0) {
 			status := "not evaluated"

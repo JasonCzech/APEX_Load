@@ -6120,6 +6120,7 @@ export interface operations {
                 "app_source"?: string;
                 "app_version"?: string;
                 "crashes"?: (number) | null;
+                "crashes_closed_from_outside"?: number;
                 "crashes_from_metrics"?: number;
                 "crashes_unavailable"?: string;
                 "dashboard_url"?: string;
@@ -6154,6 +6155,7 @@ export interface operations {
                 "window_size"?: string;
               }>;
               "devices_omitted"?: number;
+              "evidence_deleted_at"?: string;
               "idle_wait_steps"?: number;
               "resources"?: Array<{
                 "app_package"?: string;
@@ -6214,9 +6216,12 @@ export interface operations {
                 "app_package"?: string;
                 "crash_watch"?: boolean;
                 "device_label"?: string;
+                "device_model"?: string;
                 "dropped_samples"?: number;
                 "last_at"?: string;
                 "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                "no_hang_pending"?: boolean;
+                "no_hang_proved"?: boolean;
                 "no_hang_watch"?: boolean;
                 "sample_count"?: number;
                 "skipped_ticks"?: number;
@@ -6867,10 +6872,16 @@ export interface operations {
                 "source_generation"?: string;
                 "source_identity"?: string;
               }) | null;
+              "device_evidence_deleted"?: ({
+                "deleted_at"?: string;
+                "files"?: Array<string>;
+                "retention_days"?: number;
+              }) | null;
               "device_evidence_file"?: string;
               "device_evidence_incomplete"?: boolean;
               "device_evidence_omitted"?: Record<string, number>;
               "device_evidence_session_count"?: number;
+              "device_kind_notes"?: Array<string>;
               "device_pixels_opt_in_used"?: boolean;
               "device_warnings"?: Array<string>;
               "dynatrace_evidence_count"?: number;
@@ -12793,6 +12804,7 @@ export interface operations {
             }) | null;
             "check_url"?: string;
             "device_evidence_not_checked"?: number;
+            "device_notes"?: Array<string>;
             "duration_ms": number;
             "error"?: string;
             "errors": number;
@@ -42798,6 +42810,7 @@ export interface operations {
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
                   "not_responding_unavailable"?: string;
+                  "ready_before_tap"?: number;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -43325,6 +43338,7 @@ export interface operations {
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
                   "not_responding_unavailable"?: string;
+                  "ready_before_tap"?: number;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -43985,6 +43999,7 @@ export interface operations {
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
                   "not_responding_unavailable"?: string;
+                  "ready_before_tap"?: number;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -44624,6 +44639,7 @@ export interface operations {
             }) | null;
             "check_url"?: string;
             "device_evidence_not_checked"?: number;
+            "device_notes"?: Array<string>;
             "duration_ms": number;
             "error"?: string;
             "errors": number;
@@ -50539,6 +50555,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -62111,6 +62128,7 @@ export interface operations {
               "runtime_state"?: string;
               "script_id": string;
               "script_name": string;
+              "single_device_count"?: number;
               "stages"?: Array<{
                 "duration": string;
                 "name"?: string;
@@ -64303,9 +64321,12 @@ export interface operations {
                   "app_package"?: string;
                   "crash_watch"?: boolean;
                   "device_label": string;
+                  "device_model"?: string;
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_pending"?: boolean;
+                  "no_hang_proved"?: boolean;
                   "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
@@ -77938,6 +77959,7 @@ export interface operations {
               "runtime_state"?: string;
               "script_id": string;
               "script_name": string;
+              "single_device_count"?: number;
               "stages"?: Array<{
                 "duration": string;
                 "name"?: string;
@@ -84539,6 +84561,7 @@ export interface operations {
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
                   "not_responding_unavailable"?: string;
+                  "ready_before_tap"?: number;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -85066,6 +85089,7 @@ export interface operations {
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
                   "not_responding_unavailable"?: string;
+                  "ready_before_tap"?: number;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -85726,6 +85750,7 @@ export interface operations {
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
                   "not_responding_unavailable"?: string;
+                  "ready_before_tap"?: number;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -87150,6 +87175,7 @@ export interface operations {
             }) | null;
             "check_url"?: string;
             "device_evidence_not_checked"?: number;
+            "device_notes"?: Array<string>;
             "duration_ms": number;
             "error"?: string;
             "errors": number;
@@ -92332,9 +92358,12 @@ export interface operations {
                   "app_package"?: string;
                   "crash_watch"?: boolean;
                   "device_label": string;
+                  "device_model"?: string;
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_pending"?: boolean;
+                  "no_hang_proved"?: boolean;
                   "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
@@ -98350,6 +98379,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -101992,6 +102022,7 @@ export interface operations {
                 "counted_as"?: string;
                 "launch_ms"?: (number) | null;
                 "mode"?: string;
+                "not_counted"?: boolean;
                 "os_state"?: string;
               }) | null;
               "name": string;
@@ -102673,10 +102704,16 @@ export interface operations {
               "source_generation": string;
               "source_identity"?: string;
             }) | null;
+            "device_evidence_deleted"?: ({
+              "deleted_at": string;
+              "files": Array<string>;
+              "retention_days": number;
+            }) | null;
             "device_evidence_file"?: string;
             "device_evidence_incomplete"?: boolean;
             "device_evidence_omitted"?: Record<string, number>;
             "device_evidence_session_count"?: number;
+            "device_kind_notes"?: Array<string>;
             "device_pixels_opt_in_used"?: boolean;
             "device_warnings"?: Array<string>;
             "dynatrace_evidence_count"?: number;
@@ -103220,6 +103257,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -104577,6 +104615,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -110797,6 +110836,7 @@ export interface operations {
                 "app_source"?: string;
                 "app_version"?: string;
                 "crashes"?: (number) | null;
+                "crashes_closed_from_outside"?: number;
                 "crashes_from_metrics"?: number;
                 "crashes_unavailable"?: string;
                 "dashboard_url"?: string;
@@ -110840,6 +110880,7 @@ export interface operations {
                 "window_size"?: string;
               }>;
               "devices_omitted"?: number;
+              "evidence_deleted_at"?: string;
               "idle_wait_steps"?: number;
               "resources"?: Array<{
                 "app_package"?: string;
@@ -110918,9 +110959,12 @@ export interface operations {
                 "app_package"?: string;
                 "crash_watch"?: boolean;
                 "device_label": string;
+                "device_model"?: string;
                 "dropped_samples"?: number;
                 "last_at"?: string;
                 "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                "no_hang_pending"?: boolean;
+                "no_hang_proved"?: boolean;
                 "no_hang_watch"?: boolean;
                 "sample_count": number;
                 "skipped_ticks"?: number;
@@ -111833,10 +111877,16 @@ export interface operations {
                 "source_generation": string;
                 "source_identity"?: string;
               }) | null;
+              "device_evidence_deleted"?: ({
+                "deleted_at": string;
+                "files": Array<string>;
+                "retention_days": number;
+              }) | null;
               "device_evidence_file"?: string;
               "device_evidence_incomplete"?: boolean;
               "device_evidence_omitted"?: Record<string, number>;
               "device_evidence_session_count"?: number;
+              "device_kind_notes"?: Array<string>;
               "device_pixels_opt_in_used"?: boolean;
               "device_warnings"?: Array<string>;
               "dynatrace_evidence_count"?: number;
@@ -112137,6 +112187,7 @@ export interface operations {
                   "runtime_state"?: string;
                   "script_id": string;
                   "script_name": string;
+                  "single_device_count"?: number;
                   "stages"?: Array<Record<string, unknown>>;
                   "start_offset"?: string;
                   "target_duration"?: string;
@@ -112767,6 +112818,7 @@ export interface operations {
                   "runtime_state"?: string;
                   "script_id": string;
                   "script_name": string;
+                  "single_device_count"?: number;
                   "stages"?: Array<Record<string, unknown>>;
                   "start_offset"?: string;
                   "target_duration"?: string;
@@ -124697,6 +124749,7 @@ export interface operations {
               "runtime_state"?: string;
               "script_id": string;
               "script_name": string;
+              "single_device_count"?: number;
               "stages"?: Array<{
                 "duration": string;
                 "name"?: string;
@@ -126889,9 +126942,12 @@ export interface operations {
                   "app_package"?: string;
                   "crash_watch"?: boolean;
                   "device_label": string;
+                  "device_model"?: string;
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_pending"?: boolean;
+                  "no_hang_proved"?: boolean;
                   "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
@@ -133294,6 +133350,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -134052,6 +134109,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -135603,6 +135661,7 @@ export interface operations {
         content: {
           "application/json": {
             "details"?: Array<string>;
+            "device_notes"?: Array<string>;
             "metric_sla_provisional"?: ({
               "complete": boolean;
               "computed_at": string;
@@ -138405,6 +138464,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -147269,6 +147329,7 @@ export interface operations {
         content: {
           "application/json": {
             "can_download": boolean;
+            "deleted_at"?: string;
             "download_role": string;
             "expired"?: boolean;
             "expires_at"?: string;
@@ -158769,6 +158830,7 @@ export interface operations {
               "runtime_state"?: string;
               "script_id": string;
               "script_name": string;
+              "single_device_count"?: number;
               "stages"?: Array<{
                 "duration": string;
                 "name"?: string;
@@ -160961,9 +161023,12 @@ export interface operations {
                   "app_package"?: string;
                   "crash_watch"?: boolean;
                   "device_label": string;
+                  "device_model"?: string;
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_pending"?: boolean;
+                  "no_hang_proved"?: boolean;
                   "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
@@ -181604,6 +181669,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -184676,6 +184742,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -187748,6 +187815,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -190820,6 +190888,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -193892,6 +193961,7 @@ export interface operations {
                 "runtime_state"?: string;
                 "script_id": string;
                 "script_name": string;
+                "single_device_count"?: number;
                 "stages"?: Array<Record<string, unknown>>;
                 "start_offset"?: string;
                 "target_duration"?: string;
@@ -201228,6 +201298,7 @@ export interface operations {
               "runtime_state"?: string;
               "script_id": string;
               "script_name": string;
+              "single_device_count"?: number;
               "stages"?: Array<{
                 "duration": string;
                 "name"?: string;
@@ -203420,9 +203491,12 @@ export interface operations {
                   "app_package"?: string;
                   "crash_watch"?: boolean;
                   "device_label": string;
+                  "device_model"?: string;
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_pending"?: boolean;
+                  "no_hang_proved"?: boolean;
                   "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
@@ -243608,6 +243682,7 @@ export interface operations {
               "runtime_state"?: string;
               "script_id": string;
               "script_name": string;
+              "single_device_count"?: number;
               "stages"?: Array<{
                 "duration": string;
                 "name"?: string;
@@ -245800,9 +245875,12 @@ export interface operations {
                   "app_package"?: string;
                   "crash_watch"?: boolean;
                   "device_label": string;
+                  "device_model"?: string;
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_pending"?: boolean;
+                  "no_hang_proved"?: boolean;
                   "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;

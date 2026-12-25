@@ -354,6 +354,30 @@ func systemSettingsNotificationCredentialsChanged(previous, candidate Notificati
 	return false
 }
 
+// deviceRetentionDaysSent reports a body whose archive_retention section gives
+// device_evidence_retention_days a value.
+func deviceRetentionDaysSent(rawBody []byte) bool {
+	var body map[string]json.RawMessage
+	if json.Unmarshal(rawBody, &body) != nil {
+		return false
+	}
+	for name, section := range body {
+		if !strings.EqualFold(name, "archive_retention") {
+			continue
+		}
+		var fields map[string]any
+		if json.Unmarshal(section, &fields) != nil {
+			return false
+		}
+		for field, value := range fields {
+			if strings.EqualFold(field, "device_evidence_retention_days") {
+				return value != nil
+			}
+		}
+	}
+	return false
+}
+
 // mergeOmittedSystemSettingsSections gives the monolithic PUT
 // "replace the sections you sent" semantics: every top-level section the raw
 // body omits is carried over from the stored settings. A client that omits a
@@ -379,6 +403,10 @@ func mergeOmittedSystemSettingsSections(requested SystemSettings, current System
 	}
 	if !rawJSONHasKey(raw, "archive_retention") {
 		merged.ArchiveRetention = current.ArchiveRetention
+	} else if !deviceRetentionDaysSent(rawBody) {
+		// Device files past this window are deleted for good, so a client
+		// that leaves the field out must not reset it to the default.
+		merged.ArchiveRetention.DeviceEvidenceRetentionDays = current.ArchiveRetention.DeviceEvidenceRetentionDays
 	}
 	if !rawJSONHasKey(raw, "schedule_defaults") {
 		merged.ScheduleDefaults = current.ScheduleDefaults

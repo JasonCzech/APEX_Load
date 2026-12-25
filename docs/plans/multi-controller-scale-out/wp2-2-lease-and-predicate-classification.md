@@ -12,6 +12,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/active_endpoint.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `primary` | Slot 0 `apexload-controller-active` EndpointSlice publisher (`isPrimaryExecutionLeader`) and `/api/v1/system/execution-readiness` readiness gate (`isExecutionLeader`). |
 | `pkg/api/archive_browser_har.go` | `executionLeaseName` | `slot` | Slot-scoped browser HAR archive write fence. |
 | `pkg/api/archive_cleanup_outbox.go` | `isPrimaryExecutionLeader` | `primary` | Global archive cleanup outbox worker. |
+| `pkg/api/archive_device_retention.go` | `isExecutionLeader` | `slot` | A leader deletes expired device evidence only from the archives it may rewrite. |
 | `pkg/api/archive_collection_cache.go` | `executionLeaseName` | `slot` | Slot-fenced archive collection state. |
 | `pkg/api/archive_collection_cache_cleanup.go` | `isExecutionLeader` | `slot` | Collection cache retirement scoped to held slot root (`WP3.3`). |
 | `pkg/api/archive_collection_retry.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | Retry loop checks slot ownership per run. |

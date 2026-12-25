@@ -79,7 +79,9 @@ func TestRCAHasNoNotRespondingSeriesOnIOS(t *testing.T) {
 		summaries = append(summaries, IntervalSummaryRecord{Timestamp: exemplarFixtureStart.Add(time.Duration(i) * 10 * time.Second), SampleWindowSeconds: 10, Device: device})
 	}
 	reader := newRCASeriesReader(-1, 100)
-	addDeviceCrashSeries(reader, nil, summaries)
+	if unmeasured := addDeviceCrashSeries(reader, nil, summaries); len(unmeasured) != 1 || unmeasured[0] != "iPad Air" {
+		t.Fatalf("not measured on %q, want the iPad", unmeasured)
+	}
 	for id, want := range map[string]bool{
 		"device/iPad Air/app_crashes": true, "device/iPad Air/app_not_responding": false,
 		"device/Pixel 8/app_crashes": true, "device/Pixel 8/app_not_responding": true,

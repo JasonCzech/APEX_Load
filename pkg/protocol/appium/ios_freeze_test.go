@@ -613,7 +613,7 @@ func TestSlowScreenWithGoodReadsKeepsItsTime(t *testing.T) {
 // passes with the time the user waited.
 func TestShortBlockKeepsItsTime(t *testing.T) {
 	const block, limit = time.Second, 2 * time.Second
-	fake := &fakeAppium{looks: 2, readyAfter: 1, xcui: fakeXCUITest{freeze: fakeFreeze{onTap: block}}}
+	fake := &fakeAppium{looks: 2, readyAfter: 2, xcui: fakeXCUITest{freeze: fakeFreeze{onTap: block}}}
 	device := startFreezeShop(t, fake, nil)
 	device.driver.looks.limit = limit
 	result := run(t, device, ready(5*time.Second))
@@ -630,7 +630,7 @@ func TestShortBlockKeepsItsTime(t *testing.T) {
 func TestQuickAlarmLeavesNoTime(t *testing.T) {
 	t.Parallel()
 	for name, action := range map[string]protocol.Action{"ready": ready(5 * time.Second), "stable": tap(nil)} {
-		fake := &fakeAppium{looks: 2, readyAfter: 1}
+		fake := &fakeAppium{looks: 2, readyAfter: 2}
 		device := startFreezeShop(t, fake, nil)
 		device.driver.looks.limit = time.Second
 		checked(t, device)
@@ -919,7 +919,7 @@ func TestAppOpenedFromTheHomeScreenIsNotFrozen(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			fake := &fakeAppium{looks: 2, readyAfter: 1}
+			fake := &fakeAppium{looks: 2, readyAfter: 2}
 			device := startFreezeShop(t, fake, nil)
 			checked(t, device)
 			setStates(fake, test.state)
@@ -969,7 +969,7 @@ func TestLongLookWithoutTheLimitClaimsNoZero(t *testing.T) {
 	}
 	// So does a step's own, in each iteration that opens the app. The time the
 	// app takes to open says nothing.
-	fake := &fakeAppium{looks: 2, readyAfter: 1, launch: &fakeLaunch{state: appStateForeground}}
+	fake := &fakeAppium{looks: 2, readyAfter: 2, launch: &fakeLaunch{state: appStateForeground}}
 	device := startFreezeShop(t, fake, nil)
 	const held = 2600 * time.Millisecond
 	device.driver.looks.limit = 2 * time.Second
@@ -1034,7 +1034,7 @@ func TestLaunchThatFreezesForeverClaimsNoZero(t *testing.T) {
 // An app that stopped is a crash only, also when a look was refused before.
 func TestStoppedAppIsNotAlsoFrozen(t *testing.T) {
 	t.Parallel()
-	fake := &fakeAppium{looks: 2, readyAfter: 1, xcui: fakeXCUITest{freeze: fakeFreeze{onTap: time.Minute}}}
+	fake := &fakeAppium{looks: 2, readyAfter: 2, xcui: fakeXCUITest{freeze: fakeFreeze{onTap: time.Minute}}}
 	device := startFreezeShop(t, fake, nil)
 	checked(t, device)
 	action := ready(time.Second)
@@ -1143,7 +1143,7 @@ func TestFreezeIsNotNoAnswer(t *testing.T) {
 // and finds the app as it was: nothing opens or closes it.
 func TestNextStepWaitsForTheThaw(t *testing.T) {
 	t.Parallel()
-	fake := &fakeAppium{looks: 2, readyAfter: 1, xcui: fakeXCUITest{freeze: fakeFreeze{onTap: time.Hour}}}
+	fake := &fakeAppium{looks: 2, readyAfter: 2, xcui: fakeXCUITest{freeze: fakeFreeze{onTap: time.Hour}}}
 	device := startFreezeShop(t, fake, nil)
 	if result := run(t, device, ready(5*time.Second)); !isFreeze(result) {
 		t.Fatalf("%q", result.ErrorMessage)
@@ -1307,7 +1307,7 @@ func TestZeroIsNotClaimedWhen(t *testing.T) {
 		why   string
 	}{
 		"old driver":     {fake: fakeXCUITest{waits: noXCUIWaits()}, why: freezeNotOffered},
-		"no settings":    {fake: fakeXCUITest{waits: map[string]float64{}}, why: freezeNotOffered},
+		"no settings":    {fake: fakeXCUITest{waits: map[string]float64{}}, why: freezeSettingsUnread},
 		"failed write":   {fake: fakeXCUITest{waits: freezeWaits(), failSettings: 1}, why: freezeNotWritten},
 		"not taken":      {fake: fakeXCUITest{waits: freezeWaits(), settingRefused: freezeSetting}, why: freezeNotWritten},
 		"longer limit":   {limit: maxProvenFreezeLimit + time.Second, why: freezeLimitTooLong},

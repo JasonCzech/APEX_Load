@@ -64,7 +64,7 @@ describe('AppiumRuntimeFields', () => {
     const capabilities = container.querySelector('textarea') as HTMLTextAreaElement
     const calls = onChange.mock.calls.length
     await act(async () => setValue(capabilities, '{"platformName": "iOS",'))
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Capabilities must be valid JSON.')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Capabilities must be valid JSON.')
     await act(async () => setValue(capabilities, '["iOS"]'))
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Capabilities must be a JSON object.')
     expect(onChange).toHaveBeenCalledTimes(calls)
@@ -213,7 +213,7 @@ describe('AppiumRuntimeFields', () => {
     expect(container.textContent).toContain('hub-cloud.browserstack.com')
     expect(container.textContent).toContain('not yet run against a live account')
     await act(async () => setValue(options()!, '{"device": '))
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Device cloud options must be valid JSON.')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Device cloud options must be valid JSON.')
     await act(async () => setValue(options()!, '{"device": "Samsung Galaxy S24"}'))
     await render()
     expect(config.provider).toEqual({ name: 'browserstack', options: { device: 'Samsung Galaxy S24' } })
@@ -506,7 +506,7 @@ describe('the iPad setup', () => {
     await type(text('iPad UDID'), '{{secret.IPAD_UDID}}')
     await type(text('App bundle ID'), 'com.example.shop')
     await click(box('Keep the app signed in'))
-    await click(box('Record the screen'))
+    await click(box('Record the device screen'))
     expect(config.capabilities).toEqual({
       platformName: 'iOS', 'appium:automationName': 'XCUITest', 'appium:xcodeOrgId': 'TEAM',
       'appium:udid': '{{secret.IPAD_UDID}}', 'appium:bundleId': 'com.example.shop', 'appium:noReset': true,
@@ -670,6 +670,93 @@ describe('the iPad setup', () => {
     expect(raw()).toBe(field)
     expect(document.activeElement).toBe(field)
     expect(field.closest('details')!.open).toBe(true)
+  })
+
+  it('keeps an unfinished Capabilities draft while the other fields stay usable or wait', async () => {
+    await mount({ ...NEW_IPAD, evidence: { video: true } })
+    await type(raw(), '{"platformName": "iOS",')
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain('Capabilities must be valid JSON.')
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain('The last valid version is still in use.')
+    expect(advanced()[2].querySelector('summary')!.textContent).toContain('Capabilities (JSON) has an error.')
+    // Every field that writes the capabilities waits, so none can replace the draft.
+    for (const field of [text('iPad UDID'), text('App bundle ID'), box('Keep the app signed in'), text('Apple team ID'), box('Detect a frozen app'), box('Let Xcode register this iPad (first start only)')]) {
+      expect(field.disabled).toBe(true)
+    }
+    await click(box('Record the device screen'))
+    expect(raw().value).toBe('{"platformName": "iOS",')
+    await type(raw(), '{"platformName": "iOS"}')
+    expect(text('iPad UDID').disabled).toBe(false)
+    expect(advanced()[2].querySelector('summary')!.textContent).not.toContain('has an error')
+  })
+
+  it('sends a jump to Capabilities to the JSON, not to a field that writes there', async () => {
+    for (const group of [null, 'protocol_behavior_session'] as const) {
+      await mount(NEW_IPAD, group)
+      await act(async () => { focusRuntimeSettingControl(container, ['config.appium.capabilities']) })
+      expect(document.activeElement).toBe(raw())
+      await act(async () => root.unmount())
+      root = createRoot(container)
+    }
+  })
+
+  it('clears a bundle id that differs from the App ID without refilling it under the cursor', async () => {
+    await mount({ capabilities: { platformName: 'iOS', 'appium:bundleId': 'com.example.a' }, app: { id: 'com.example.b' } })
+    await act(async () => text('App bundle ID').focus())
+    await type(text('App bundle ID'), '')
+    expect(text('App bundle ID').value).toBe('')
+    await act(async () => text('App bundle ID').blur())
+    // The App ID is still there and is shown once the field is left.
+    expect(text('App bundle ID').value).toBe('com.example.b')
+  })
+
+  it('has fields for signing, and fills the identity a team ID needs', async () => {
+    await mount(NEW_IPAD)
+    await type(text('Apple team ID'), 'ABCDE12345')
+    await type(text('WebDriverAgent bundle ID'), 'com.example.wda')
+    await type(text('WebDriverAgent build folder'), '/Users/me/wda')
+    await click(box('Let Xcode register this iPad (first start only)'))
+    expect(config.capabilities).toEqual({
+      ...NEW_IPAD.capabilities, 'appium:xcodeOrgId': 'ABCDE12345', 'appium:xcodeSigningId': 'Apple Development',
+      'appium:updatedWDABundleId': 'com.example.wda', 'appium:derivedDataPath': '/Users/me/wda', 'appium:allowProvisioningDeviceRegistration': true,
+    })
+    await type(text('Signing identity'), '')
+    expect(setup().textContent).toContain('A team ID counts only together with a signing identity.')
+    await type(text('Signing identity'), 'Apple Distribution')
+    await type(text('Apple team ID'), '')
+    expect(config.capabilities!['appium:xcodeSigningId']).toBe('Apple Distribution')
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await mount({ ...NEW_IPAD, provider: { name: 'kobiton' } })
+    expect(setup().textContent).not.toContain('Apple team ID')
+  })
+
+  it('says how to find the bundle id and where secrets are kept', async () => {
+    await mount(NEW_IPAD)
+    expect(setup().textContent).toContain('xcrun devicectl device info apps')
+    expect(setup().querySelector('a[href*="shared-assets"]')).not.toBeNull()
+  })
+
+  it('says what Generic means for an iPad whose UDID is already entered', async () => {
+    await mount({ ...NEW_IPAD, capabilities: { ...NEW_IPAD.capabilities, 'appium:udid': 'ABC' } })
+    expect(setup().textContent).toContain('This script uses Generic')
+    expect(setup().textContent).not.toContain('APEX sets Local when you enter the UDID')
+  })
+
+  it('names a field by its label alone, with the hint as its description', async () => {
+    await mount({ ...NEW_IPAD, capabilities: { ...NEW_IPAD.capabilities } })
+    for (const [path, control, name] of [
+      ['server_url', 'input', 'Appium server URL'], ['provider.name', 'select', 'Device provider'], ['timing.settle', 'select', 'Step timing'],
+      ['metrics.enabled', 'select', 'Device metrics'], ['capabilities', 'textarea', 'Capabilities (JSON)'], ['evidence.video_segment_seconds', 'input', 'Video segment length (s)'],
+    ]) {
+      const field = container.querySelector(`[data-catalog-path="config.appium.${path}"] ${control}`)!
+      expect(container.querySelector(`[id="${field.getAttribute('aria-labelledby')}"]`)!.textContent).toBe(name)
+    }
+  })
+
+  it('says a freeze setting does nothing on a device cloud', async () => {
+    await mount({ ...NEW_IPAD, provider: { name: 'kobiton' }, capabilities: { ...NEW_IPAD.capabilities, 'appium:settings[accessibilityDeadline]': 5 } })
+    expect(container.textContent).toContain('does not check for a frozen app on a device cloud')
   })
 
   it('opens Advanced for a settings search or a link that focuses a field in it', async () => {

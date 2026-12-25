@@ -15,6 +15,9 @@ type OpenDevices struct {
 	mu     sync.Mutex
 	held   map[int]heldDevice
 	hidden []string
+	// names and serials are what the devices' owners call them and their
+	// serial numbers, which no error of the group may repeat either.
+	names, serials []string
 }
 
 type heldDevice struct {
@@ -93,6 +96,49 @@ func (o *OpenDevices) Hide(udids ...string) {
 			o.hidden = append(o.hidden, udid)
 		}
 	}
+}
+
+// HideNames keeps what devices are called out of the errors of every virtual
+// user of the group.
+func (o *OpenDevices) HideNames(names ...string) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.names = addHidden(o.names, names)
+}
+
+// HideSerials does the same for serial numbers.
+func (o *OpenDevices) HideSerials(serials ...string) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.serials = addHidden(o.serials, serials)
+}
+
+// OwnedIn is the hidden names and serial numbers that the text holds, however
+// they are cased.
+func (o *OpenDevices) OwnedIn(text string) (names, serials []string) {
+	if o == nil {
+		return nil, nil
+	}
+	text = strings.ToLower(text)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	absent := func(hidden string) bool { return !strings.Contains(text, strings.ToLower(hidden)) }
+	return slices.DeleteFunc(slices.Clone(o.names), absent), slices.DeleteFunc(slices.Clone(o.serials), absent)
+}
+
+func addHidden(hidden, more []string) []string {
+	for _, text := range more {
+		if text = strings.TrimSpace(text); text != "" && !slices.Contains(hidden, text) {
+			hidden = append(hidden, text)
+		}
+	}
+	return hidden
 }
 
 // HiddenIn is the hidden udids that the text holds, however they are cased.

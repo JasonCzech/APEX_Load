@@ -576,7 +576,9 @@ service account instead.
 finish with a controller, HTTP load and an iPad simulator: a build that passes, one whose
 app starts too slowly, a cancelled job, an iPad lost during the run, and one that never
 opened. Downloading
-`apexctl` and uploading an app were tried with stand-ins only. The three CI files have not
+`apexctl` and uploading an app were tried with stand-ins only. That trial was made before a
+single iPad's session opened beside the load: the run with the iPad that never opened now
+ends differently, see **The iPad did not open**, and has not been tried again. The three CI files have not
 run on their CI systems, and nothing here has run against a real iPad, a BrowserStack
 account or a Kobiton account.
 
@@ -597,7 +599,8 @@ account or a Kobiton account.
 3. Keep nothing a run needs in the scenario-wide runtime settings. The recipe sends the new
    app as the run's settings, and they **replace all of the scenario-wide ones** for that
    run. Lost with them are, for example, response-time targets per transaction and their
-   must-meet share, a default target written there through the API
+   must-meet share, the must-meet share of the default target (the editor's **Must meet (%)**
+   beside **Default transaction SLA in seconds**: without it 95% applies), a default target written there through the API
    (`runtime_settings.transaction_sla`), and redaction (`log.redact_run_evidence` and the
    redaction rules), so the report that the job publishes can show what you meant to hide.
    Put such settings in the scripts or on each group: a group's own settings stay. The
@@ -633,8 +636,9 @@ account or a Kobiton account.
    | `APP_REF` | You upload the app with the cloud's own tool in an earlier step and pass the reference it answers, such as `bs://…` or `kobiton-store:…`. The run gets it as `appium.app.ref` |
    | `APP_INSTALLED=yes` | The build is on the iPad already. The run only gets the version and build, for the report |
 
-   `APP_VERSION` and `APP_BUILD` are always required. APEX Load does not read them from the
-   app: pass the values that your build puts into it, or the report names a wrong build.
+   `APP_VERSION` and `APP_BUILD` are always required. Pass the values that your build puts
+   into the app. APEX Load reads them back only from a local Android device or a real iPad,
+   and BrowserStack names the version; what is read or named wins, anywhere else a wrong value is what the report shows.
 
    The settings have the form that `--runtime-overrides` takes, see
    [Test a fresh app build](#test-a-fresh-app-build).
@@ -658,11 +662,12 @@ account or a Kobiton account.
 
 `apexctl` itself uses 0 to 3 the same way: see [Exit codes](#exit-codes).
 
-**The iPad did not open.** With one iPad named in the script, the run ends `FAILED` at its
-start and the log shows the reason. A group with a list of devices behaves differently:
-beside a load group the run completes, the log shows only which
-[device gates](#device-gates) failed, and without those gates the build passes. The reason
-is then in the report's **Device experience** section.
+**The iPad did not open.** The session opens beside the load, and an iPad that does not
+open does not stop it. In a run with a load group, as these recipes start, the run
+completes: the log shows only which [device gates](#device-gates) failed, and **without
+those gates the build passes**. The reason is in the report's **Device experience**
+section. Only a run whose groups are all device observers ends `FAILED`, with "no device
+session could be opened" and the reason.
 
 **No verdict.** With exit code 3 after the wait, the log shows the status the run had, and
 the script aborts the run.
@@ -723,7 +728,8 @@ abort_run() {
   [ -s "$running" ] || return 0
   read -r id <"$running"
   if api POST "/api/v1/tests/$id/abort" --data '' --max-time 20; then
-    echo "Aborted run $id"
+    # A run that had already ended answers too: say what its status is.
+    echo "Asked to abort run $id: its status is $(jq -r '.status // "not given"' "$work/answer")"
     rm -f "$running"
   else
     echo "Run $id may still be going: abort it in APEX Load" >&2
@@ -765,6 +771,7 @@ install_apexctl() {
   asset=apexctl_${version}_${os}_${arch}
   for file in "$asset" SHA256SUMS SHA256SUMS.sig; do
     curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+      --connect-timeout 30 --max-time 300 \
       --output "$work/$file" "$APEXCTL_RELEASES/v$version/$file" || exit 3
   done
   openssl dgst -sha256 -verify "$APEXCTL_PUBLIC_KEY" \
@@ -1099,8 +1106,8 @@ replaced, because the scenario has `assignment.tolerate_generator_loss` or an op
 evacuated the generator, when that generator's results are missing. None of the rules is
 judged then, `minimum_count` included, and the log shows `not_evaluated` for each.
 
-The scenario editor has no fields for transaction rules, so set them through the API, once.
-The script below does it. Save it as `apexload-device-gates.sh` and run it with the name of
+The scenario editor has no fields for transaction rules, so set them through the API with
+the script below. Save it as `apexload-device-gates.sh` and run it with the name of
 the iPad's group, the name of the launch step, its P90 limit in milliseconds, the least
 number of times each step must run, and then the names of the other device steps:
 
@@ -1109,15 +1116,28 @@ APEXLOAD_API=https://apexload.internal APEXLOAD_SCENARIO_ID=your-scenario-id \
   sh apexload-device-gates.sh iPad "Launch app" 1500 20 "Open the order"
 ```
 
-It needs `curl`, `jq` 1.6 or newer, and the key in `APEXLOAD_API_KEY`. It keeps the
-scenario's other rules, and running it again replaces its own. It was tried against a
-stand-in for the controller only.
+It needs `curl`, `jq` 1.6 or newer, and the key in `APEXLOAD_API_KEY`. Run it again after
+you rename, add or drop a step, or change a limit.
+
+It records the rules it wrote in a state file,
+`apexload-device-gates.<scenario id>.json` in the folder you run it from
+(`APEXLOAD_GATES_STATE` names another file). **Keep that file with the script**, for
+example commit it. On a later run the script removes only the rules in that file that are
+still exactly as it wrote them, then adds the new ones. It never removes or changes
+another rule: not your own, not one you edited by hand, not one written without the state
+file (an earlier copy of this script, or a lost file). It prints the group's rules that it
+left alone. Read that list, and remove by hand any rule for a step that no longer exists:
+a `minimum_count` on such a step fails every build. It also leaves a metric SLA with the
+ID `no-app-crashes` as it is, and says so when that one would not fail a build on a crash.
+The script was tried against a stand-in for the controller only.
 
 ```sh
 #!/bin/sh
-# Adds the device gates to a scenario; a second run replaces them. Usage:
+# Writes the device gates into a scenario. Usage:
 #   sh apexload-device-gates.sh GROUP LAUNCH_STEP P90_MS MIN_RUNS STEP...
 # Needs curl and jq, and APEXLOAD_API, APEXLOAD_API_KEY and APEXLOAD_SCENARIO_ID.
+# A later run removes only rules that are still as an earlier run wrote them,
+# as recorded in the state file (APEXLOAD_GATES_STATE). Keep that file.
 set -eu
 umask 077
 
@@ -1129,46 +1149,88 @@ group=$1 launch=$2 p90=$3 min=$4
 shift 4
 : "${APEXLOAD_API:?set APEXLOAD_API}" "${APEXLOAD_API_KEY:?set APEXLOAD_API_KEY}"
 : "${APEXLOAD_SCENARIO_ID:?set APEXLOAD_SCENARIO_ID}"
+state=${APEXLOAD_GATES_STATE:-apexload-device-gates.$APEXLOAD_SCENARIO_ID.json}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # printf is part of the shell, so the key is on no command line.
 printf 'X-APEXLoad-API-Key: %s\n' "$APEXLOAD_API_KEY" >"$work/key"
 url=${APEXLOAD_API%/}/api/v1/scenarios/$APEXLOAD_SCENARIO_ID
+if [ -f "$state" ]; then cp "$state" "$work/old"; else echo '[]' >"$work/old"; fi
+# A file left from a PUT with no answer: its rules may be in the scenario, so they count too.
+pending=
+if [ -f "$state.next" ]; then
+  pending=yes
+  jq -s 'add | unique' "$work/old" "$state.next" >"$work/merged"
+  mv "$work/merged" "$work/old"
+fi
 
-curl --fail --silent --show-error --header "@$work/key" \
-  --dump-header "$work/headers" --output "$work/answer" "$url"
+curl --fail --silent --show-error --connect-timeout 30 --max-time 120 \
+  --header "@$work/key" --dump-header "$work/headers" --output "$work/answer" "$url"
 etag=$(awk 'tolower($1) == "etag:" { print $2 }' "$work/headers" | tr -d '\r')
 [ -n "$etag" ] || { echo "the answer has no ETag" >&2; exit 1; }
 
-# The scenario as PUT takes it, with these rules in place of any that judge the
-# same transaction of the group the same way.
-jq --arg group "$group" --arg launch "$launch" --argjson p90 "$p90" --argjson min "$min" '
+jq --arg group "$group" --arg launch "$launch" --argjson p90 "$p90" --argjson min "$min" \
+  --slurpfile old "$work/old" '
   def rule($transaction; $metric; $comparator; $threshold):
     {transaction: $transaction, group: $group, metric: $metric,
      comparator: $comparator, threshold: $threshold, severity: "fail"};
+  # A rule with its empty and default fields left out, to compare two rules.
+  def same:
+    with_entries(select(.value != "" and .value != null))
+    | if .population == "transaction" then del(.population) else . end;
+  def text: "\(.transaction): \(.metric) \(.comparator) \(.threshold)";
   ([rule($launch; "p90_duration_ms"; "lte"; $p90),
     (([$launch] + $ARGS.positional)[]
       | rule(.; "error_count"; "lte"; 0), rule(.; "minimum_count"; "gte"; $min)),
     (rule("session renewal"; "error_count"; "lte"; 0) + {population: "action"})]) as $rules
-  | ($rules | map([.group, .transaction, .metric])) as $replaced
+  # What an earlier run wrote for this group.
+  | [$old[0][] | select(.group == $group) | same] as $mine
   | .authoring_projection.scenario // error("the answer has no authoring_projection")
-  | .goal_config.transaction_rules = [
-      (.goal_config.transaction_rules // [])[]
-      | select([.group, .transaction, .metric] as $key | any($replaced[]; . == $key) | not)
-    ] + $rules
-  | .goal_config.metric_slas.additional = [
-      (.goal_config.metric_slas.additional // [])[] | select(.id != "no-app-crashes")
-    ] + [{id: "no-app-crashes", family: "device", metric: "app_crashes", unit: "count",
-          statistic: "max", comparator: "eq", threshold: 0, severity: "fail", enabled: true}]
-' "$work/answer" --args "$@" >"$work/scenario"
+  | (.goal_config.transaction_rules // []) as $now
+  | [$now[] | select(same as $r | any($mine[]; . == $r) | not)] as $others
+  | [$others[] | same] as $there
+  | [$rules[] | select(same as $r | any($there[]; . == $r) | not)] as $added
+  | .goal_config.transaction_rules = $others + $added
+  | (.goal_config.metric_slas.additional // []) as $slas
+  | [$slas[] | select(.id == "no-app-crashes")] as $crash
+  | if $crash == [] then
+      .goal_config.metric_slas.additional = $slas + [
+        {id: "no-app-crashes", family: "device", metric: "app_crashes", unit: "count",
+         statistic: "max", comparator: "eq", threshold: 0, severity: "fail", enabled: true}]
+    else . end
+  | {scenario: .,
+     state: ([$old[0][] | select(.group != $group)] + $added),
+     notes: (
+       [$now[] | select(same as $r | any($mine[]; . == $r))
+         | select(same as $r | any($added[] | same; . == $r) | not)
+         | "removed: \(text)"]
+       + [$others[] | select(.group == $group) | "left as it is: \(text)"]
+       + [$crash[]
+         | select(.metric != "app_crashes" or .severity != "fail" or .enabled == false
+                  or .threshold != 0)
+         | "the scenario has its own no-app-crashes SLA: check that it fails on a crash"])}
+' "$work/answer" --args "$@" >"$work/result"
 
-code=$(curl --silent --show-error --request PUT --header "@$work/key" \
+jq .scenario "$work/result" >"$work/scenario"
+# Written before the change, so that a folder that cannot be written stops here.
+jq .state "$work/result" >"$state.next"
+
+code=$(curl --silent --show-error --connect-timeout 30 --max-time 120 \
+  --request PUT --header "@$work/key" \
   --header 'Content-Type: application/json' --header "If-Match: $etag" \
-  --data "@$work/scenario" --output "$work/answer" --write-out '%{http_code}' "$url")
+  --data "@$work/scenario" --output "$work/answer" --write-out '%{http_code}' "$url") || {
+  echo "No answer to PUT. Keep $state.next and run the script again." >&2
+  exit 1
+}
 case $code in
-2??) echo "Device gates saved for group $group" ;;
+2??)
+  mv "$state.next" "$state"
+  jq -r '.notes[]' "$work/result"
+  echo "Device gates saved for group $group. Keep $state"
+  ;;
 *)
+  if [ -n "$pending" ]; then cp "$work/old" "$state.next"; else rm -f "$state.next"; fi
   echo "PUT answered HTTP $code" >&2
   cat "$work/answer" >&2
   exit 1
@@ -1240,7 +1302,9 @@ The recipe also fits an iPad on your own Mac, set up as in
 `xcrun devicectl device install app --device <udid> build/Shop.ipa` on that Mac (not tried
 on a real iPad). The app must be signed for that iPad: a development or ad hoc profile that
 lists it. Install over the old build instead of removing it first, or its sign-in is lost,
-and do not name the app file in the script (`appium:app`). The generator that runs the
+and do not name the app file in the script (`appium:app`). The install
+command and its output can show the udid in the build log, which the CI system masks only
+when the udid comes from its secret store, as in the Jenkins file. The generator that runs the
 iPad's group must reach the Appium server. With Appium on `127.0.0.1`, as in that section,
 that is a generator or controller on the same Mac. The CI agent needs to reach only the
 APEX Load controller, and that Mac for the installation. Let one run at a time use an

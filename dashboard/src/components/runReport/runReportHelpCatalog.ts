@@ -144,7 +144,8 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
     summary:
       'Read each device observer\u2019s steps on the same time axis as the load curves, then open a slow or failed step to see its timings, screenshot, crash excerpt and screen video from that moment.',
     points: [
-      'Each lane is one device session: a bar per step, as long as its UI time and coloured by outcome, with launch and crash markers and CPU and memory sparklines (battery and frames from Lane metrics). A UI-timed step or a launch starts when its command was sent (older archives: at the step\u2019s start); other steps start at the step\u2019s start.',
+      'The top of the area answers first: one line for the run, then Step timings (the worst step first, with “P95 over target” where it is) and Device outcomes, with the notes the exports print.',
+      'Each lane is one device session: a bar per step, as long as its UI time and coloured by outcome, with launch and crash markers and sparklines chosen from Lane metrics (CPU and memory, battery or frames). An iPad or iPhone gives battery level only. A UI-timed step or a launch starts when its command was sent (older archives: at the step\u2019s start); other steps start at the step\u2019s start.',
       'A VUser with no device session record, no passed step and no step that reached the device gets a lane with its first error; a session that did not open records one failed Device session step. A lane is one VUser, so parallel branches that drive devices of their own share it.',
       'Step times are on the load generator\u2019s clock, the clock the load metrics use, so one cursor crosses the load graphs and every lane. Times in a crash excerpt come from the device log, on the device\u2019s own clock.',
       'A session with many steps shows one block per iteration; select a block to show its steps.',

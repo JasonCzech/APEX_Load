@@ -87,6 +87,9 @@ const (
 	crashWatchFromInFront    = "app_in_front"
 )
 
+// maxRelaunchTries bounds the starts of one crashed app that fail.
+const maxRelaunchTries = 3
+
 // appStateRecheck is how long the app-state check waits before it asks
 // again: an app is taken as not running only when two reads agree.
 const appStateRecheck = 300 * time.Millisecond
@@ -113,6 +116,10 @@ type crashEvent struct {
 	// closed: iOS logged that something outside the script closed the app. It
 	// counts and fails the step as a crash does; only the words differ.
 	closed bool
+	// background: it crashed on iOS while it was not in front. reasoned: the
+	// device's log was read for it. unsure: the app may have left the front
+	// before it stopped (app_state.go).
+	background, reasoned, unsure bool
 	// repeated: a freeze counted before that is not over (ios_freeze.go).
 	repeated bool
 	// front: the event was of the app in front when it was detected
@@ -168,6 +175,8 @@ type crashWatch struct {
 	relaunch    bool
 	relaunchApp string
 	crashed     bool
+	// relaunchTries counts the starts of it that failed.
+	relaunchTries int
 	// down: a crash of the app was counted and it was not started since,
 	// so a failed step that finds it not running is no new crash. closed:
 	// the script closed the app itself (a terminate step), so finding it
@@ -179,7 +188,9 @@ type crashWatch struct {
 	announced       bool
 	announcedWatch  bool
 	announcedNoHang bool
-	changed         bool
+	// announcedPending is its no_hang_pending.
+	announcedPending bool
+	changed          bool
 	// byState: an iOS session, where only the app's state shows that it
 	// stopped. stateRefused: its server does not know that command;
 	// stateAnswered: it has answered it in this session.
@@ -319,7 +330,7 @@ func (a *Appium) setupCrashWatch(ctx context.Context) {
 	w.parser = newAndroidLogParser(nil)
 	a.watchSessionApp(ctx)
 	w.failures, w.recovered, w.recoveredNow = 0, "", false
-	w.announced, w.relaunch, w.crashed, w.relaunchApp = false, false, false, ""
+	w.announced, w.relaunch, w.crashed, w.relaunchApp, w.relaunchTries = false, false, false, "", 0
 	clear(w.down)
 	clear(w.closed)
 	w.pending = nil
@@ -380,7 +391,7 @@ func (a *Appium) probeLog(ctx context.Context) {
 // the step's own lines; it returns the time it took (left out of the step).
 func (a *Appium) reprobeLog(ctx context.Context, action *protocol.Action) time.Duration {
 	w := a.crash
-	if w == nil || action == nil || a.lost || a.session == "" || a.driver == nil || w.logType != "" || w.platform != "android" {
+	if w == nil || action == nil || a.lost.Load() || a.session == "" || a.driver == nil || w.logType != "" || w.platform != "android" {
 		return 0
 	}
 	w.stepsSinceProbe++
@@ -603,7 +614,8 @@ func absDuration(d time.Duration) time.Duration {
 // it by this stamp, not by the app in front then). An event of the app in
 // front (w.app) makes the next step relaunch it; a background app's is
 // counted but never relaunched (the script's own activate or launch brings
-// it back). Nor is a frozen iOS app: activating one does not wake it.
+// it back). Nor is a frozen iOS app: activating one does not wake it. Nor
+// one that crashed in the background: the script put something else there.
 func (w *crashWatch) count(events []crashEvent) {
 	for i := range events {
 		event := &events[i]
@@ -620,8 +632,8 @@ func (w *crashWatch) count(events []crashEvent) {
 			w.down[event.app] = true
 		}
 		event.front = w.inFront(*event)
-		if event.front && !(w.byState && event.kind == crashKindNotResponding) {
-			w.relaunch, w.relaunchApp = true, w.app
+		if event.front && !event.background && !(w.byState && event.kind == crashKindNotResponding) {
+			w.relaunch, w.relaunchApp, w.relaunchTries = true, w.app, 0
 			w.crashed = w.crashed || event.kind == crashKindCrash
 		}
 	}
@@ -684,7 +696,7 @@ func (w *crashWatch) takeFront(event *crashEvent) {
 		from = w.apps[index].from
 	}
 	w.bringForward(event.app, from)
-	w.relaunch, w.relaunchApp = true, event.app
+	w.relaunch, w.relaunchApp, w.relaunchTries = true, event.app, 0
 	w.crashed = w.crashed || event.kind == crashKindCrash
 }
 
@@ -698,7 +710,7 @@ func (w *crashWatch) inFront(event crashEvent) bool {
 // finds is counted now and named by the next step, as found before it.
 func (a *Appium) watchBetweenIterations(ctx context.Context) {
 	w := a.crash
-	if w == nil || a.lost {
+	if w == nil || a.lost.Load() {
 		return
 	}
 	events := a.readCrashLog(ctx)
@@ -771,7 +783,7 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 	if w == nil || action == nil {
 		return err, crashCheck{}
 	}
-	if a.lost || a.session == "" || a.driver == nil || (err != nil && isSessionGone(err)) {
+	if a.lost.Load() || a.session == "" || a.driver == nil || (err != nil && isSessionGone(err)) {
 		// A crash that coincides with a lost session is not counted: the
 		// session's log cannot be read any more.
 		return err, crashCheck{}
@@ -849,6 +861,17 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 		result.WarningCodes = append(result.WarningCodes, WarningBackgroundAppCrash)
 	}
 	events = front
+	// What the first event says labels the step, so a crash goes before an app
+	// closed from outside.
+	slices.SortStableFunc(events, func(a, b crashEvent) int {
+		switch {
+		case a.closed == b.closed:
+			return 0
+		case a.closed:
+			return 1
+		}
+		return -1
+	})
 	if len(events) == 0 {
 		if err == nil && stepNeedsApp(action) {
 			// The app answered a step that needed it: it is up.
@@ -941,6 +964,8 @@ func (a *Appium) noteScriptAppControl(action *protocol.Action, commandErr error,
 func crashMessage(event crashEvent) string {
 	var message string
 	switch {
+	case event.background:
+		message = fmt.Sprintf("%s %s crashed while it was in the background: %s. It was not running (app state %d, read twice)", protocol.AppCrashPrefix, event.app, event.note, appStateNotRunning)
 	case event.kind == crashKindNotResponding:
 		message = fmt.Sprintf("%s %s stopped responding", protocol.AppNotRespondingPrefix, event.app)
 		if event.reason != "" {
@@ -969,10 +994,11 @@ func crashMessage(event crashEvent) string {
 	return message
 }
 
-// crashExcerpt is a step's crash evidence: the first event, with how many
-// the step found in all, within maxCrashExcerptBytes.
+// crashExcerpt is a step's crash evidence: the first event that is not an app
+// closed from outside (else the first), with how many the step found in all,
+// within maxCrashExcerptBytes.
 func crashExcerpt(events []crashEvent, extra map[string]any) map[string]any {
-	event := events[0]
+	event := events[max(0, slices.IndexFunc(events, func(e crashEvent) bool { return !e.closed }))]
 	out := map[string]any{"kind": event.kind, "source": event.source}
 	// Extra keys are added before the size bound applies.
 	maps.Copy(out, extra)
@@ -1057,6 +1083,8 @@ func boundLogLine(line string) string {
 // relaunchAfterCrash starts the app that crashed again before the next
 // step (unless config.appium.evidence.relaunch_after_crash is false, the
 // app is no longer watched, or the step starts or closes an app itself).
+// A start that fails is tried again before a later step, maxRelaunchTries
+// times in all.
 // After a crash it first waits, at most launchWait, for the dying process
 // to go. It is no launch measurement: its time is left out of the step and
 // of the transactions around it.
@@ -1070,6 +1098,11 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 	w.crashed = false
 	switch strings.ToLower(strings.TrimSpace(action.Type)) {
 	case launchStep, "appium_activate_app", "appium_terminate_app":
+		return 0, nil
+	}
+	// On iOS a started app is not started again with other arguments, so a
+	// command that opens it has to find it closed.
+	if control, bundle := executedAppControl(action); w.byState && (control == appCloses || control == appOpens && bundle != "") {
 		return 0, nil
 	}
 	app := w.relaunchApp
@@ -1101,7 +1134,12 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 	evidence["relaunch_ms"] = milliseconds(took)
 	if err != nil {
 		evidence["error"] = boundReason(err.Error())
+		if ctx.Err() == nil {
+			w.relaunchTries++
+		}
+		w.relaunch = w.relaunchTries < maxRelaunchTries
 	} else {
+		w.relaunchTries = 0
 		w.down[app], w.closed[app] = false, false
 		if a.checksAppState() {
 			a.expectedApp().opened(sent)
@@ -1134,18 +1172,22 @@ func (a *Appium) attachCrashCounts(result *protocol.Result) {
 			a.record.FreezeCheckUnavailable, a.recordPending = why, true
 		}
 	}
+	// With the check on, the zero is proven only once a look was answered.
+	checking := watch && w.byState && !noHang && a.wantsFreezeCheck()
+	proved := checking && a.driver.looks.now().proved
+	pending := checking && !proved
 	var device *protocol.DeviceMetrics
 	if result.ClientMetrics != nil {
 		device = result.ClientMetrics.Device
 	}
 	if device == nil {
-		if w.announced && !w.changed && watch == w.announcedWatch && noHang == w.announcedNoHang {
+		if w.announced && !w.changed && watch == w.announcedWatch && noHang == w.announcedNoHang && pending == w.announcedPending {
 			return
 		}
 		if !watch && w.crashes == 0 && w.notResponding == 0 {
 			// Nothing is watched and nothing was counted: no device to
 			// announce.
-			w.announced, w.announcedWatch, w.announcedNoHang, w.changed = true, false, false, false
+			w.announced, w.announcedWatch, w.announcedNoHang, w.announcedPending, w.changed = true, false, false, false, false
 			return
 		}
 		device = &protocol.DeviceMetrics{DeviceLabel: a.record.DeviceLabel, AppPackage: a.record.AppPackage}
@@ -1166,7 +1208,11 @@ func (a *Appium) attachCrashCounts(result *protocol.Result) {
 	device.AppCrashes = w.crashes
 	device.AppNotResponding = w.notResponding
 	device.NoHangWatch = noHang
-	w.announced, w.announcedWatch, w.announcedNoHang, w.changed = true, watch, noHang, false
+	device.NoHangPending, device.NoHangProved = pending, proved
+	if model := a.record.Model; strings.HasPrefix(model, "iPad") {
+		device.DeviceModel = model
+	}
+	w.announced, w.announcedWatch, w.announcedNoHang, w.announcedPending, w.changed = true, watch, noHang, pending, false
 }
 
 // flushCrashes reads the log (on iOS the app's state) once more when the
@@ -1175,7 +1221,7 @@ func (a *Appium) attachCrashCounts(result *protocol.Result) {
 func (a *Appium) flushCrashes() {
 	w := a.crash
 	a.endFreezeCheck()
-	if w == nil || a.lost {
+	if w == nil || a.lost.Load() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), crashLogReadTimeout)

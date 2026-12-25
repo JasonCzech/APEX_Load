@@ -217,7 +217,11 @@ func maskExecutionPlanRowDevices(row json.RawMessage, provider string) json.RawM
 				if isRedactionSentinel(text) || !isUDID && deviceprovider.IsCloud(provider) || isUDID && deviceprovider.DeviceTag(text) == "" {
 					continue
 				}
-				if masked := deviceprovider.MaskDeviceText(text); masked != text {
+				mask := deviceprovider.MaskDeviceText
+				if strings.HasSuffix(key, "webDriverAgentUrl") {
+					mask = deviceprovider.MaskURLHost
+				}
+				if masked := mask(text); masked != text {
 					value[key], changed = masked, true
 				}
 			}
@@ -244,7 +248,7 @@ func maskExecutionPlanRowDevices(row json.RawMessage, provider string) json.RawM
 func executionPlanDeviceText(segments []string) bool {
 	if (len(segments) == 3 || len(segments) == 4) && strings.EqualFold(segments[0], "appium") && strings.EqualFold(segments[1], "capabilities") {
 		name := strings.TrimPrefix(segments[len(segments)-1], "appium:")
-		return name == "udid" || name == "deviceName"
+		return name == "udid" || name == "deviceName" || name == "webDriverAgentUrl"
 	}
 	return len(segments) == 4 && strings.EqualFold(segments[0], "appium") && strings.EqualFold(segments[1], "devices") &&
 		(strings.EqualFold(segments[3], "udid") || strings.EqualFold(segments[3], "name"))

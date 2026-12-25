@@ -245,8 +245,11 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 	view.Notes = append(view.Notes, experience.AppWarnings...)
 	view.Notes = append(view.Notes, experience.AvailabilityNotes...)
 	view.Notes = append(view.Notes, experience.TimingNotes...)
+	if !experience.EvidenceDeletedAt.IsZero() {
+		view.Notes = append(view.Notes, "The device video, screenshots and logs were deleted on "+experience.EvidenceDeletedAt.UTC().Format("2006-01-02")+", at the end of their retention. The counts and names below are what the run had kept.")
+	}
 	if experience.DevicesOmitted > 0 {
-		view.Notes = append(view.Notes, fmt.Sprintf("%s not listed (past the report's device bound).", reportCountNoun(int64(experience.DevicesOmitted), "more device VUser is", "more device VUsers are")))
+		view.Notes = append(view.Notes, fmt.Sprintf("The report lists %d device VUsers; %s left out.", len(experience.Devices), reportCountNoun(int64(experience.DevicesOmitted), "more is", "more are")))
 	}
 	// The section's bound notes come first (what it leaves out), then the
 	// crash remainders and the per-device notes, which grow with the
@@ -255,7 +258,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 	for _, remainder := range experience.UnattributedCrashes {
 		who := "several devices used it"
 		if remainder.WithUnlisted {
-			who = "device VUsers past the report's device limit used it too"
+			who = "device VUsers the report leaves out used it too"
 		}
 		later = append(later, fmt.Sprintf("The device metrics count %s on %s that no step named (found after a last step or between sessions); %s, so no row includes them.", deviceExperienceCrashText(remainder.Crashes, remainder.NotResponding), remainder.DeviceLabel, who))
 	}
@@ -320,7 +323,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		if label := deviceKindText(device.DeviceKind); label != "" {
 			model += " (" + label + ")"
 		}
-		osName := identity(device.OS, "not reported")
+		osName := identity(deviceOSText(device.OS, device.Model), "not reported")
 		window := identity(deviceWindowText(device.WindowSize, device.Orientation), "not reported")
 		row := []deviceExperienceCell{
 			text(device.Name), text(status), provider, text(model), text(osName), text(appBuild), text(network), text(active),
@@ -356,6 +359,14 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		}
 		if len(device.ParallelLabels) > 0 {
 			later = append(later, fmt.Sprintf("%s: the VUser's parallel branches drove other devices at the same time (%s); the row's counts include their steps.", device.Name, strings.Join(device.ParallelLabels, ", ")))
+		}
+		if device.CrashesClosedFromOutside > 0 {
+			later = append(later, fmt.Sprintf("%s: %d of the crashes counted %s the app being closed from outside, not by itself.", device.Name, device.CrashesClosedFromOutside, pluralWas(device.CrashesClosedFromOutside)))
+		}
+		// A temperature that was read and was not high is said too (a high or
+		// unread one already has its own note).
+		if deviceKindText(device.DeviceKind) != deviceSimulatorText && device.ThermalStart != "" && device.ThermalEnd != "" && !deviceWasHot(device) {
+			later = append(later, device.Name+": temperature "+deviceThermalText(device.ThermalStart, device.ThermalEnd)+".")
 		}
 		if device.PixelsNote != "" {
 			later = append(later, device.Name+": "+device.PixelsNote)
@@ -411,14 +422,14 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 	// Timings.
 	view.Timings = deviceExperienceTable{
 		Caption: "Step timings",
-		Columns: []string{"Device", "Step", "Runs", "Failed", "No UI time", "UI P50 (ms)", "UI P90 (ms)", "UI P95 (ms)", "Within target", "Target (ms)", "Launch"},
+		Columns: []string{"Device", "Step", "Times run", "Failed", "Not timed", "UI P50 (ms)", "UI P90 (ms)", "UI P95 (ms)", "Within target", "Target (ms)", "Launch"},
 		Numeric: []bool{false, false, true, true, true, true, true, true, true, true, false},
 	}
 	// The runs whose screen was already there before the command have a
 	// column of their own when the run has any.
 	alreadyThere := slices.ContainsFunc(experience.Timings, func(timing DeviceExperienceTiming) bool { return timing.ReadyBeforeTap > 0 })
 	if alreadyThere {
-		view.Timings.Columns = slices.Insert(view.Timings.Columns, 5, "Already there")
+		view.Timings.Columns = slices.Insert(view.Timings.Columns, 5, "Screen already there")
 		view.Timings.Numeric = slices.Insert(view.Timings.Numeric, 5, true)
 	}
 	// The command times and timeouts have a table of their own, row for row
@@ -513,7 +524,25 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 			}
 			return math.Inf(-1)
 		}
-		sort.SliceStable(order, func(i, j int) bool { return p95(order[i]) > p95(order[j]) })
+		// A step that timed out, or has no time and failed, is printed before
+		// the slowest: its slowest runs are in no percentile.
+		troubled := func(i int) int64 {
+			timing := experience.Timings[i]
+			if timing.TimedOut > 0 || timing.UIP95Ms == nil && timing.Failed > 0 {
+				return max(timing.Failed, timing.TimedOut)
+			}
+			return 0
+		}
+		sort.SliceStable(order, func(i, j int) bool {
+			a, b := troubled(order[i]), troubled(order[j])
+			if (a > 0) != (b > 0) {
+				return a > 0
+			}
+			if a != b {
+				return a > b
+			}
+			return p95(order[i]) > p95(order[j])
+		})
 		order = order[:deviceExperiencePrintedTimings]
 		sort.Ints(order)
 		printed := view.Timings
@@ -526,7 +555,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 			printed.Rows = append(printed.Rows, view.Timings.Rows[index])
 			view.Timings.PDFOmit[index] = false
 		}
-		printed.Caption = fmt.Sprintf("Step timings (the %d slowest by UI P95)", deviceExperiencePrintedTimings)
+		printed.Caption = fmt.Sprintf("Step timings (%d rows: time-outs and all-failed steps first, then the slowest by UI P95)", deviceExperiencePrintedTimings)
 		view.PrintedTimings = printed
 		if hasCommands {
 			// The same rows as the printed timings.
@@ -535,18 +564,18 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 			for _, index := range order {
 				commands.Rows = append(commands.Rows, view.Commands.Rows[index])
 			}
-			commands.Caption = fmt.Sprintf("Step command times and timeouts (the %d slowest by UI P95)", deviceExperiencePrintedTimings)
+			commands.Caption = fmt.Sprintf("Step command times and timeouts (%d rows: time-outs and all-failed steps first, then the slowest by UI P95)", deviceExperiencePrintedTimings)
 			view.PrintedCommands = commands
 			view.Commands.PDFOmit = view.Timings.PDFOmit
 		}
-		view.PrintedNote = fmt.Sprintf("The %d slowest of %d device and step rows by UI P95 are printed; the CSV export lists every row.", deviceExperiencePrintedTimings, len(experience.Timings))
+		view.PrintedNote = fmt.Sprintf("%d of %d device and step rows are printed: those with time-outs or no successful time first, then the slowest by UI P95. The CSV export lists every row.", deviceExperiencePrintedTimings, len(experience.Timings))
 		view.Timings.PDFNote = view.PrintedNote
 	}
 
 	// Resources.
 	view.Resources = deviceExperienceTable{
 		Caption: "Device resources",
-		Columns: []string{"Device", "Samples", "CPU avg (%)", "CPU max (%)", "Memory max (MB)", "Memory growth (MB)", "Battery drop (points)", "Janky frames (%)", "Sources"},
+		Columns: []string{"Device", "Samples", "CPU avg (%)", "CPU max (%)", "Memory max (MiB)", "Memory growth (MiB)", "Battery drop (points)", "Janky frames (%)", "Sources"},
 		Numeric: []bool{false, true, true, true, true, true, true, true, false},
 		Loose:   []bool{false, false, false, false, false, false, false, false, true},
 	}
@@ -591,6 +620,22 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		view.Notes[i] = strings.Join(strings.Fields(note), " ")
 	}
 	return view
+}
+
+func pluralWas(n int64) string {
+	if n == 1 {
+		return "was"
+	}
+	return "were"
+}
+
+// deviceOSText is a session's system as a report names it: an iPad's is
+// iPadOS.
+func deviceOSText(os, model string) string {
+	if version, ok := strings.CutPrefix(os, "iOS"); ok && isIPad(model) && (version == "" || strings.HasPrefix(version, " ")) {
+		return "iPadOS" + version
+	}
+	return os
 }
 
 func pluralVerb(n int64) string {
@@ -673,10 +718,15 @@ func deviceExperienceEvidenceText(evidence DeviceExperienceEvidence) string {
 // deviceExperienceCommandReason is why a timing row has no command time: the
 // reason it has no UI time, whose runs it covers, else that none was recorded.
 func deviceExperienceCommandReason(timing DeviceExperienceTiming) string {
-	if timing.UIP50Ms == nil {
+	switch {
+	case timing.UIP50Ms != nil:
+		return "no command time was recorded"
+	case timing.Count == timing.Failed:
 		return timing.UIUnavailable
 	}
-	return "no command time was recorded"
+	// The runs did record command times (the step panel shows them); they
+	// are summarised over the runs with a UI time only.
+	return "command times are summarised only over runs with a UI time: " + timing.UIUnavailable
 }
 
 func deviceExperienceLaunchText(timing DeviceExperienceTiming) string {
@@ -959,7 +1009,7 @@ func (s *Server) reportDeviceArtifactLinks(r *http.Request, record *storage.RunA
 	if !ok || test == nil || !s.canDownloadBrowserHAR(r, test.ProjectID) {
 		return ""
 	}
-	if deviceEvidenceExpired(deviceEvidenceExpiresAt(s.deviceEvidenceRetentionSettings(), test, record)) {
+	if !report.DeviceExperience.EvidenceDeletedAt.IsZero() || deviceEvidenceExpired(deviceEvidenceExpiresAt(s.deviceEvidenceRetentionSettings(), test, record)) {
 		return ""
 	}
 	reportURL, err := s.confluenceReportURL(r, testID)

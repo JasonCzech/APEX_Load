@@ -661,3 +661,26 @@ func TestMetricsSnapshotEstimateCountsDeviceSessions(t *testing.T) {
 		t.Fatalf("32 session records of %d bytes added %d to the estimate", recordBytes, added)
 	}
 }
+
+// What the freeze check showed, and the iPad's model, reach the summary.
+func TestHangPendingReachesTheMergedSummary(t *testing.T) {
+	mc := NewMetricsCollector(16)
+	ipad := crashResult(1, "iOS 26.1 · tag", 0, 0)
+	ipad.ClientMetrics.Device.NoHangPending = true
+	ipad.ClientMetrics.Device.DeviceModel = "iPad15,3"
+	snap := mc.computeSnapshot(compactAll([]*protocol.Result{ipad}), time.Second)
+	raw, version := protocol.EncodeDeviceSummary(snap.Device)
+	var run *protocol.DeviceSummary
+	protocol.MergeDeviceSummaries(&run, protocol.DecodeDeviceSummary(raw, version))
+	device := run.Devices["iOS 26.1 · tag"]
+	if device == nil || device.DeviceModel != "iPad15,3" || device.HangMeasured() {
+		t.Fatalf("pending: %+v", device)
+	}
+	later := &protocol.DeviceSummary{}
+	later.AddCrashCounts("iOS 26.1 · tag", true, false, 0, 0)
+	later.AddHangCheck("iOS 26.1 · tag", "", false, true)
+	protocol.MergeDeviceSummaries(&run, later)
+	if !run.Devices["iOS 26.1 · tag"].HangMeasured() {
+		t.Fatalf("proved: %+v", run.Devices["iOS 26.1 · tag"])
+	}
+}

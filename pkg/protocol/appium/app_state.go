@@ -42,6 +42,9 @@ const (
 	closingApp = 2 * time.Second
 	// maxAppStateAsks bounds one check that needs a second answer.
 	maxAppStateAsks = 4
+	// pauseBeforeCheck is how long after the last answer about the app a step
+	// takes it that the script paused, and looks for a stop before it runs.
+	pauseBeforeCheck = 2 * time.Second
 	// iosHomeScreen is the app of the Home screen, asked about when the
 	// session's own app is not known.
 	iosHomeScreen = "com.apple.springboard"
@@ -76,8 +79,13 @@ type iosApp struct {
 	// the last command that opened it was sent or, if later, just before it
 	// was last seen in front. An exit logged before that is an older one.
 	aliveFrom time.Time
-	// ended: it stopped while it was in the background.
-	ended bool
+	// ended: it stopped while it was in the background. unread: and why is not
+	// read from the log yet (appStopped): only a crash counts there.
+	ended, unread bool
+	// lookedAt is when it was last asked about and answered. unsure is when
+	// the command of a step that did not settle was sent, until the app is
+	// seen in front long enough after it: it may have left the front since.
+	lookedAt, unsure time.Time
 	// goneAt is a first "not running" that a second answer has to confirm;
 	// silentAt the first of the failed answers in a row that say
 	// WebDriverAgent could not be reached.
@@ -100,7 +108,8 @@ type iosApp struct {
 
 // opened notes that a command sent at sent opened the app.
 func (s *iosApp) opened(sent time.Time) {
-	*s = iosApp{name: s.name, state: appStateForeground, frontAt: time.Now(), aliveFrom: sent}
+	now := time.Now()
+	*s = iosApp{name: s.name, state: appStateForeground, frontAt: now, lookedAt: now, aliveFrom: sent}
 }
 
 // closed notes that the script closed the app or tried to. A frozen one may
@@ -111,7 +120,7 @@ func (s *iosApp) closed() {
 
 // checksAppState reports a session whose app's state is asked.
 func (a *Appium) checksAppState() bool {
-	return a.crash != nil && !a.crash.stateRefused && a.onIOS() && !a.lost && a.session != "" && a.driver != nil
+	return a.crash != nil && !a.crash.stateRefused && a.onIOS() && !a.lost.Load() && a.session != "" && a.driver != nil
 }
 
 // expectedApp is what the checks know of the app expected in front now.
@@ -220,6 +229,9 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 // note judges one state, asked for at asked and answered at now.
 func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 	s.answered = state >= appStateNotRunning
+	if s.answered {
+		s.lookedAt = now
+	}
 	running := state >= appStateSuspended
 	if state != appStateNotRunning {
 		s.goneAt = time.Time{}
@@ -235,11 +247,14 @@ func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 			// Something else started it again: a new process.
 			s.pid, s.frozenAt, s.leftAt = 0, time.Time{}, time.Time{}
 		}
-		s.state, s.closedAt, s.ended = state, time.Time{}, false
+		s.state, s.closedAt, s.ended, s.unread = state, time.Time{}, false, false
+		if alive := asked.Add(-frontAnswerLag); alive.After(s.aliveFrom) {
+			s.aliveFrom = alive
+		}
 		if state == appStateForeground {
 			s.frontAt = now
-			if alive := asked.Add(-frontAnswerLag); alive.After(s.aliveFrom) {
-				s.aliveFrom = alive
+			if asked.Sub(s.unsure) >= appStateLag {
+				s.unsure = time.Time{}
 			}
 		}
 		return false, nil
@@ -258,12 +273,13 @@ func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 	front := s.state == appStateForeground
 	s.state, s.pid, s.frozenAt, s.leftAt = appStateNotRunning, 0, time.Time{}, time.Time{}
 	if !front {
-		// iPadOS ends apps in the background as it needs their memory.
-		s.ended = true
+		// iPadOS ends apps in the background as it needs their memory, so
+		// only a crash that it logged counts (appStopped).
+		s.ended, s.unread = true, true
 		return false, nil
 	}
 	s.stopped = &crashEvent{kind: crashKindCrash, app: s.name, at: now.UTC(), source: crashSourceAppState, lastFront: s.frontAt,
-		note: stopNotAsked}
+		note: stopNotAsked, unsure: !s.unsure.IsZero()}
 	return false, errAppStopped
 }
 
@@ -338,39 +354,97 @@ func (a *Appium) pauseAfterMiss(ctx context.Context, d time.Duration) error {
 }
 
 // appStopped returns the stop of the app that a wait found, or that a check
-// finds now. The error ends the session.
+// finds now. An end in the background is one only if iOS logged a crash. The
+// error ends the session.
 func (a *Appium) appStopped(ctx context.Context) ([]crashEvent, error) {
 	if !a.checksAppState() {
 		return nil, nil
 	}
 	s := a.expectedApp()
+	paused := time.Since(s.lookedAt) >= pauseBeforeCheck
 	if s.stopped == nil {
 		if err := a.confirmAppState(ctx); err != nil && !errors.Is(err, errAppStopped) {
 			return nil, err
 		}
 	}
 	if s.stopped == nil {
-		return nil, nil
+		if !s.unread {
+			return nil, nil
+		}
+		s.unread = false
+		return a.backgroundCrash(ctx, s), nil
 	}
 	event := *s.stopped
 	s.stopped = nil
+	if event.unsure && paused && a.readsStopReason() {
+		// It may have left the front before the pause: iOS ending it there to
+		// free memory is no crash.
+		exit := a.stopReason(ctx, event.app, s.aliveFrom)
+		if exit.byMemory {
+			s.ended = true
+			return nil, nil
+		}
+		event.note, event.closed, event.reasoned = exit.reason, exit.fromOutside, true
+	}
 	return []crashEvent{event}, nil
 }
 
+// backgroundCrash is the crash of an app that is not running and was not in
+// front, none unless the device's log says that it crashed: iOS ends a
+// healthy app there too.
+func (a *Appium) backgroundCrash(ctx context.Context, s *iosApp) []crashEvent {
+	if !a.readsStopReason() {
+		return nil
+	}
+	exit := a.stopReason(ctx, s.name, s.aliveFrom)
+	if !exit.crashed {
+		return nil
+	}
+	a.crash.seenInFront = true
+	return []crashEvent{{kind: crashKindCrash, app: s.name, at: time.Now().UTC(), source: crashSourceAppState,
+		lastFront: s.frontAt, note: exit.reason, background: true, reasoned: true}}
+}
+
+// countCrashOnLeaving counts the crash of an app that stopped as a warm
+// launch sent it to the background. The launch step names it: the start that
+// follows would otherwise pass as a cold launch.
+func (a *Appium) countCrashOnLeaving(ctx context.Context, bundle string) {
+	if !a.checksAppState() {
+		return
+	}
+	s := a.expectedApp()
+	if s.name != bundle {
+		return
+	}
+	found := a.backgroundCrash(ctx, s)
+	if len(found) == 0 {
+		return
+	}
+	s.state, s.ended = appStateNotRunning, true
+	a.crash.count(found)
+	a.crash.pending = append(a.crash.pending, found...)
+}
+
 // checkBeforeAppControl looks, before a step that opens, closes or hides an
-// app, whether the app expected in front stopped since the last check, in a
-// pause say: the step's command would overwrite what is known of it, and a
-// launch would start it again as if nothing had happened. A stop found is
-// counted as before the step. An app the script closed, or that went to the
-// background, is none. A close of a frozen app deals with one that ended
-// itself (ios_close.go). It returns what the look took, which is left out of
-// the step's time.
+// app, or that follows a pause, whether the app expected in front stopped
+// since the last check: the step's command would overwrite what is known of
+// it, a launch would start it again as if nothing had happened, and another
+// step would be blamed for it. A stop found is counted as before the step. An
+// app the script closed is none. While a close of a frozen app is in doubt,
+// its end is the script's (ios_close.go). It returns what the look took,
+// which is left out of the step's time.
 func (a *Appium) checkBeforeAppControl(ctx context.Context, action *protocol.Action) time.Duration {
-	if action == nil || !a.checksAppState() || !(opensApp(action) || hidesApp(action) || a.closesApp(action, nil) != "") {
+	if action == nil || !a.checksAppState() {
 		return 0
 	}
-	// Only the stop of an app last seen in front is counted.
-	if s := a.expectedApp(); s.name == "" || s.state != appStateForeground && s.stopped == nil || a.closesFrozenApp(action) != nil {
+	s := a.expectedApp()
+	if !(opensApp(action) || hidesApp(action) || a.closesApp(action, nil) != "") && time.Since(s.lookedAt) < pauseBeforeCheck {
+		return 0
+	}
+	// Only the stop of an app last seen running can count, one in the
+	// background only where the log can show a crash.
+	running := s.state == appStateForeground || s.state >= appStateSuspended && a.readsStopReason()
+	if s.name == "" || !running && s.stopped == nil && !s.unread || s.closeInDoubt() {
 		return 0
 	}
 	started := time.Now()
@@ -405,6 +479,8 @@ func (a *Appium) followAppControl(action *protocol.Action, commandErr error, lau
 	}
 	brought := a.noteScriptAppControl(action, commandErr, launch)
 	s := a.expectedApp()
+	// A warm launch that failed after it sent the app away closed nothing.
+	left := launch != nil && launch.backgrounded && !launch.startedOK && launch.bundle == s.name
 	switch {
 	case s.name == "":
 	case brought == s.name:
@@ -416,7 +492,7 @@ func (a *Appium) followAppControl(action *protocol.Action, commandErr error, lau
 			s.pid, s.frozenAt = pid, time.Now()
 		}
 		a.forgetRefusedLooks()
-	case brought != "" || hidesApp(action):
+	case brought != "" || hidesApp(action) || left:
 		if a.frozen() {
 			s.leftAt = time.Now()
 		}
@@ -429,6 +505,9 @@ func (a *Appium) followAppControl(action *protocol.Action, commandErr error, lau
 		s.closed()
 		a.forgetRefusedLooks()
 	}
+	if brought == "" && s.state == appStateForeground && !sent.IsZero() && a.settleMode(action) == SettleNone {
+		s.unsure = sent
+	}
 }
 
 // closesApp is the app a step closed or tried to; "" for none.
@@ -437,7 +516,7 @@ func (a *Appium) closesApp(action *protocol.Action, launch *launchOutcome) strin
 	case "appium_terminate_app":
 		return strings.TrimSpace(stringParam(action, "bundle_id"))
 	case launchStep:
-		if launch != nil && !launch.startedOK {
+		if launch != nil && !launch.startedOK && launch.closeSent {
 			return launch.bundle
 		}
 	case "appium_execute":

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunArchiveDeviceExperience } from '../../../types'
 import { mount, unmountAll } from '../charts/__fixtures__/mount'
 import type { CapturedFigure, FigureMeta } from './captureFigure'
-import { deviceExperienceBlock, deviceExperienceNotes, deviceExperienceTables, deviceStatus, evenFixed, notAvailable, snapshotDeviceExperience } from './deviceExperience'
+import { deviceExperienceBlock, deviceExperienceNotes, deviceExperienceTables, deviceStatus, evenFixed, notAvailable, slowestTimingRows, snapshotDeviceExperience } from './deviceExperience'
 import DeviceExperienceStage, { DeviceExperienceChartFigure } from './DeviceExperienceStage'
 import { context } from './timeErrorsTestFixtures'
 
@@ -92,7 +92,7 @@ describe('device experience block', () => {
   it('states the device availability notes after the app warnings and before the bounds', () => {
     const notes = deviceExperienceNotes({ ...experience, app_warnings: ['Two builds ran.'], availability_notes: ['Phones: the availability of its devices was not checked (local provider).'], devices_omitted: 1 })
     expect(notes.slice(0, 2)).toEqual(['Two builds ran.', 'Phones: the availability of its devices was not checked (local provider).'])
-    expect(notes[2]).toContain('not listed (past the report\'s device bound)')
+    expect(notes[2]).toContain('left out')
   })
 
   it('labels a simulator in its model cell and first note, and gives the window a column only when the run has one', () => {
@@ -100,12 +100,12 @@ describe('device experience block', () => {
     const tables = deviceExperienceTables({ ...experience, devices: [ipad, ...experience.devices] }, 'UTC')
     expect(tables.devices.columns.map(column => column.label)).toEqual(['Device', 'Status', 'Provider', 'Model', 'OS', 'Window (points)', 'App', 'Network', 'Active (UTC)'])
     expect(tables.devices.rows.map(row => row.slice(3, 6))).toEqual([
-      ['iPad (simulator, not iPad performance)', 'iOS 26.1', '820x1180 portrait'],
+      ['iPad (simulator, not iPad performance)', 'iPadOS 26.1', '820x1180 portrait'],
       ['Pixel 8', 'Android 15', 'not available: not reported'],
       ['—', '—', '—'],
     ])
     const real = deviceExperienceTables({ ...experience, devices: [{ ...ipad, device_kind: 'real', window_size: undefined, orientation: undefined }] }, 'UTC')
-    expect(real.devices.rows[0].slice(3, 5)).toEqual(['iPad', 'iOS 26.1'])
+    expect(real.devices.rows[0].slice(3, 5)).toEqual(['iPad', 'iPadOS 26.1'])
     expect(real.devices.columns.map(column => column.label)).not.toContain('Window (points)')
     expect(deviceExperienceNotes({ ...experience, device_notes: ['Simulator, not iPad performance: iPad.'], app_warnings: ['Two builds ran.'] })[0]).toBe('Simulator, not iPad performance: iPad.')
   })
@@ -120,13 +120,36 @@ describe('device experience block', () => {
     const ctx = context({ device_experience: { ...experience, timings: [timing], timing_notes: ['2 step runs were not timed.'] } })
     const snapshot = await snapshotDeviceExperience(ctx, await mount(<DeviceExperienceStage ctx={ctx} view={{}} />), { capture: fakeCapture })
     const table = snapshot.tables!.find(item => item.caption === 'Step timings')!
-    expect(table.columns[5]).toEqual({ label: 'Already there', numeric: true })
+    expect(table.columns[5]).toEqual({ label: 'Screen already there', numeric: true })
     expect(table.rows[0][5]).toBe('2')
     expect(table.rows[0]).toHaveLength(table.columns.length)
     const plain = context({ device_experience: experience })
     const without = await snapshotDeviceExperience(plain, await mount(<DeviceExperienceStage ctx={plain} view={{}} />), { capture: fakeCapture })
-    expect(JSON.stringify(without.tables!.find(item => item.caption === 'Step timings')!.columns)).not.toContain('Already there')
+    expect(JSON.stringify(without.tables!.find(item => item.caption === 'Step timings')!.columns)).not.toContain('Screen already there')
     expect(deviceExperienceNotes({ ...experience, availability_notes: ['Not checked.'], timing_notes: ['2 step runs were not timed.'] }).slice(0, 2)).toEqual(['Not checked.', '2 step runs were not timed.'])
+  })
+
+  it('says why a device\'s pixels were withheld, between its sessions\' notes and its video notes', () => {
+    const device = { ...experience.devices[0], parallel_labels: ['Pixel 7'], pixels_note: 'No screenshots or video were kept: a secret reached the device.', evidence: { videos: 0, screenshots: 0, logs: 0, video_notes: ['no video: not asked'] } }
+    expect(deviceExperienceNotes({ ...experience, devices: [device] }).slice(1)).toEqual(['Pixel 8: No screenshots or video were kept: a secret reached the device.', 'Pixel 8: no video: not asked.'])
+  })
+
+  it('mirrors the section on a closed app, a normal temperature, deleted files, the iPadOS name and command times', () => {
+    const ipad = { ...experience.devices[0], name: 'iPad', model: 'iPad15,3', os: 'iOS 27.3', device_kind: 'real', thermal_start: 'nominal', thermal_end: 'fair', crashes: 2, crashes_closed_from_outside: 1 }
+    const notes = deviceExperienceNotes({ ...experience, devices: [ipad], evidence_deleted_at: '2026-12-30T08:00:00Z' })
+    expect(notes).toEqual([
+      'The device video, screenshots and logs were deleted on 2026-12-30, at the end of their retention. The counts and names below are what the run had kept.',
+      'iPad: 1 of the crashes counted was the app being closed from outside, not by itself.',
+      'iPad: temperature nominal at the start, fair at the end.',
+    ])
+    expect(deviceExperienceTables({ ...experience, devices: [ipad] }, 'UTC').devices.rows[0][4]).toBe('iPadOS 27.3')
+    const commandOnly = { ...experience.timings![0], timed_out: 1 }
+    expect(deviceExperienceTables({ ...experience, timings: [commandOnly] }, 'UTC').commands.rows[0][5]).toBe('not available: command times are summarised only over runs with a UI time: no run settled on a screen (a command-only step)')
+  })
+
+  it('keeps the rows with time-outs or no successful time ahead of the slowest ones', () => {
+    const row = (more: object) => ({ ...experience.timings![1], failed: 0, ui_p95_ms: 100, ...more })
+    expect(slowestTimingRows([row({ ui_p95_ms: 900 }), row({ timed_out: 2, failed: 2 }), row({ ui_p95_ms: undefined, failed: 8 })], 2)).toEqual([1, 2])
   })
 
   it('states the section\'s notes word for word, its bounds first, and lists the evidence files in a table', () => {
@@ -192,7 +215,7 @@ describe('device experience block', () => {
     const snapshot = await snapshotDeviceExperience(ctx, host, { capture: fakeCapture })
     expect(snapshot.figures).toHaveLength(6)
     expect(snapshot.notes).toContain('The card draws the first 6 device charts; 14 more are in the Device experience section.')
-    expect(snapshot.notes).toContain('3 more device VUsers are not listed (past the report\'s device bound).')
+    expect(snapshot.notes).toEqual(expect.arrayContaining([expect.stringContaining('3 more are left out.')]))
     expect(snapshot.notes).toContain('7 runs of device and step rows past the report\'s 512 are not timed.')
     expect(snapshot.notes).toContain('Step timings: the 200 slowest by UI P95 are shown; the other 40 of the CSV export\'s 240 rows are left out.')
     expect(snapshot.notes?.some(note => note.includes('left out.') && note.includes('a block holds at most'))).toBe(false)
@@ -227,7 +250,7 @@ describe('device experience block', () => {
       'The first 200 rows are shown in Devices (56 more), Device outcomes (56 more) and Evidence files (56 more); the CSV export lists every row.',
       'Step timings: the 200 slowest by UI P95 are shown; the other 56 of the CSV export\'s 256 rows are left out.',
       'The card draws the first 6 device charts; 14 more are in the Device experience section.',
-      '44 more device VUsers are not listed (past the report\'s device bound).',
+      expect.stringContaining('44 more are left out.'),
       '9 runs of device and step rows past the report\'s 512 are not timed.',
       'Device resources: not available: device metrics were off.',
       'Charts are drawn for the first 20 devices to report a UI time in the run; 236 more devices have no chart.',
@@ -245,7 +268,7 @@ describe('device experience block', () => {
     expect(snapshot.figures ?? []).toHaveLength(0)
     expect(snapshot.notes).toEqual(expect.arrayContaining([
       '6 device charts: the report has no room for another figure; left out.',
-      '44 more device VUsers are not listed (past the report\'s device bound).',
+      expect.stringContaining('44 more are left out.'),
       '9 runs of device and step rows past the report\'s 512 are not timed.',
       'Device resources: not available: device metrics were off.',
       'Charts are drawn for the first 20 devices to report a UI time in the run; 236 more devices have no chart.',
@@ -255,7 +278,7 @@ describe('device experience block', () => {
 
   it('says when device VUsers past the report\'s bound also used a device with a crash remainder, as the server', () => {
     expect(deviceExperienceNotes({ ...experience, unattributed_crashes: [{ device_label: 'P7', crashes: 2, with_unlisted: true }] })).toContain(
-      'The device metrics count 2 crashes on P7 that no step named (found after a last step or between sessions); device VUsers past the report\'s device limit used it too, so no row includes them.',
+      'The device metrics count 2 crashes on P7 that no step named (found after a last step or between sessions); device VUsers the report leaves out used it too, so no row includes them.',
     )
   })
 

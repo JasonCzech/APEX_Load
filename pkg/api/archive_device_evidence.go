@@ -85,6 +85,15 @@ func reclaimStaleDeviceEvidenceScratchIn(dir string) int {
 // screenshots and device logs, which can show personal data): its owner only.
 const deviceArtifactFileMode = 0o600
 
+// archiveArtifactCopyMode is the mode of a copy of an archive file: a
+// device file's is the controller's account's only from the start.
+func archiveArtifactCopyMode(name string) os.FileMode {
+	if _, _, _, ok := protocol.ParseDeviceArtifactName(name); ok {
+		return deviceArtifactFileMode
+	}
+	return 0o644
+}
+
 // validDeclaredDeviceArtifact checks a manifest's device artifact entry.
 func validDeclaredDeviceArtifact(a RunArchiveEvidenceArtifact) bool {
 	kind, _, _, ok := protocol.ParseDeviceArtifactName(a.Name)
@@ -877,6 +886,9 @@ type DeviceEvidenceList struct {
 	// after it.
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 	Expired   bool      `json:"expired,omitempty"`
+	// DeletedAt is when the files were deleted, at the end of their
+	// retention; the list then describes files that no longer exist.
+	DeletedAt time.Time `json:"deleted_at,omitzero"`
 	// DownloadRole is the least project role that may download an
 	// artifact; CanDownload says whether the requester may.
 	DownloadRole string `json:"download_role"`
@@ -931,6 +943,9 @@ func (s *Server) handleListRunArchiveDeviceSessions(w http.ResponseWriter, r *ht
 	expiresAt, known := deviceEvidenceExpiresAt(s.deviceEvidenceRetentionSettings(), test, record)
 	expired := deviceEvidenceExpired(expiresAt, known)
 	list := DeviceEvidenceList{Version: deviceEvidenceListVersion, TestID: id, ProjectID: normalizeProjectID(test.ProjectID), Sessions: sessions, Incomplete: manifest.DeviceEvidenceIncomplete, Omitted: manifest.DeviceEvidenceOmitted, PixelsKeptAfterSecret: manifest.DevicePixelsKeptAfterSecret, ExpiresAt: expiresAt, Expired: expired, DownloadRole: RoleEditor}
+	if deletion := manifest.DeviceEvidenceDeleted; deletion != nil {
+		list.DeletedAt, list.Expired, expired = deletion.DeletedAt, true, true
+	}
 	list.CanDownload = s.canDownloadBrowserHAR(r, test.ProjectID) && !expired
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, list)
@@ -958,6 +973,17 @@ func listedDeviceSession(session protocol.DeviceEvidenceSession) protocol.Device
 		session.Group = string(runes[:maxDeviceSessionGroupRunes])
 	}
 	return session
+}
+
+// writeDeviceEvidenceDeleted answers 410 for a device file the archive
+// records as deleted (the retention setting may since have been raised).
+func writeDeviceEvidenceDeleted(w http.ResponseWriter, manifest *RunArchiveManifest, name string) bool {
+	deletion := manifest.DeviceEvidenceDeleted
+	if deletion == nil || !slices.Contains(deletion.Files, name) {
+		return false
+	}
+	writeJSON(w, http.StatusGone, DeviceEvidenceExpiredResponse{Error: "the file was deleted on " + deletion.DeletedAt.UTC().Format("2006-01-02") + ", at the end of its retention (archive_retention.device_evidence_retention_days)", Code: protocol.DeviceEvidenceOmittedRetention, ExpiresAt: deletion.DeletedAt})
+	return true
 }
 
 // handleDownloadRunArchiveDeviceArtifact serves one archived device
@@ -991,6 +1017,9 @@ func (s *Server) handleDownloadRunArchiveDeviceArtifact(w http.ResponseWriter, r
 	manifest, err := archives.GetRunArchiveManifest(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if writeDeviceEvidenceDeleted(w, manifest, name) {
 		return
 	}
 	var declared *RunArchiveEvidenceArtifact

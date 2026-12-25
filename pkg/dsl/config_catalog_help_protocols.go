@@ -442,7 +442,7 @@ var protocolConfigRichHelpEntries = []ConfigFieldRichHelp{
 	{
 		Path:         "config.appium.capabilities",
 		WhatItDoes:   "W3C / Appium capability map identifying platformName, deviceName, automationName, and app bundle/activity.",
-		Implications: "Must match an available connected device, emulator or simulator on `config.appium.server_url`. For an iPad: platformName iOS, appium:automationName XCUITest, appium:udid, appium:bundleId of the installed app and appium:noReset true; setting appium:app without appium:noReset true can remove the installed app and its sign-in. On your own Appium server APEX sets appium:newCommandTimeout to 300 seconds for iOS unless you write it. iPad support has been checked on a simulated iPad, never on a real one.",
+		Implications: "Must match an available connected device, emulator or simulator on `config.appium.server_url`. For an iPad: platformName iOS, appium:automationName XCUITest, appium:udid, appium:bundleId of the installed app and appium:noReset true; setting appium:app without appium:noReset true can remove the installed app and its sign-in. With appium:noReset true an installed app stays as it is: a new build named by appium:app is not installed. On your own Appium server APEX sets appium:newCommandTimeout to 300 seconds for iOS unless you write it. iPad support has been checked on a simulated iPad, never on a real one.",
 	},
 	{
 		Path:         "config.sapgui.session_behavior",

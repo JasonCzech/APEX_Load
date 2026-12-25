@@ -3206,6 +3206,8 @@ export interface RunArchiveDeviceExperience {
   devices: DeviceExperienceDevice[]
   /** Which iOS devices were simulators or not confirmed, and which were hot. */
   device_notes?: string[]
+  /** When the run's device video, screenshots and logs were deleted, at the end of their retention. */
+  evidence_deleted_at?: string
   /** The apps the devices ran in more than one build. */
   app_warnings?: string[]
   /** What the check of the listed devices before the run could not tell. */
@@ -3269,6 +3271,8 @@ export interface DeviceExperienceDevice {
   /** The part of the counts no step named, taken from the device metrics. */
   crashes_from_metrics?: number
   not_responding_from_metrics?: number
+  /** Those among crashes that were the app being closed from outside. */
+  crashes_closed_from_outside?: number
   evidence: DeviceExperienceEvidence
   /** Why screenshots and video were not kept: a secret-store value reached the device. */
   pixels_note?: string
@@ -3627,6 +3631,11 @@ export interface DeviceLabelSummary {
   // without the freeze check), so
   // no not-responding events means not measured, not 0.
   no_hang_watch?: boolean
+  // no_hang_pending: the freeze check was on with no look answered yet;
+  // without no_hang_proved too, 0 is not proven. device_model: an iPad's.
+  no_hang_pending?: boolean
+  no_hang_proved?: boolean
+  device_model?: string
   last_at?: string
   // Keyed by metric name: cpu_pct, mem_pss_mb, battery_pct, battery_temp_c,
   // net_rx_bytes, net_tx_bytes (per-sample deltas), janky_frames_pct,

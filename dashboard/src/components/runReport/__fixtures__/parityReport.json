@@ -15,6 +15,7 @@
         "device_label": "Pixel 8 · Android 15",
         "model": "Google Pixel 8",
         "os": "Android 15",
+        "pixels_note": "No screenshots or video were kept: a typed value holds a secret, and the device's screen could show it.",
         "app_package": "com.example.app",
         "app_id": "com.example.app",
         "app_version": "4.2.0",

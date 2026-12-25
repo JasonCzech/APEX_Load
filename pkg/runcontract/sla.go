@@ -92,4 +92,7 @@ type SLABreachReport struct {
 	// incomplete (for example a fail-severity metric SLA that could not be
 	// judged): the report calls it Inconclusive and CI monitoring_incomplete.
 	SLAIncomplete bool `json:"sla_incomplete,omitempty"`
+	// DeviceNotes say which of a finished run's device sessions were
+	// simulators or not confirmed to be real devices.
+	DeviceNotes []string `json:"device_notes,omitempty"`
 }

@@ -7,11 +7,13 @@ import { useState, type ReactNode } from 'react'
  * false, an Android script) it is only an open box without a heading, so the
  * fields stay mounted when a script's platform changes as it is typed.
  */
-export default function AppiumAdvanced({ collapsible, title, set, children }: {
+export default function AppiumAdvanced({ collapsible, title, set, problem, children }: {
   collapsible: boolean
   title: string
   /** The names of the hidden settings that have a value, shown while closed. */
   set: Array<string | false | undefined>
+  /** Something wrong inside, said also while closed. */
+  problem?: string
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -27,6 +29,7 @@ export default function AppiumAdvanced({ collapsible, title, set, children }: {
       <summary hidden={!collapsible}>
         Advanced: {title}
         {named.length > 0 && <span className="field-hint"> Set here: {named.join(', ')}.</span>}
+        {problem && <span className="field-error"> {problem}</span>}
       </summary>
       {children}
     </details>

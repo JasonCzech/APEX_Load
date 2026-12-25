@@ -465,7 +465,7 @@ func copyStagedHARBytes(staged stagedRemoteHAR, workingDir string) (err error) {
 		return err
 	}
 	defer source.Close()
-	destination, err := createArchiveArtifactExclusive(workingDir, staged.entry.Name, 0o644, false)
+	destination, err := createArchiveArtifactExclusive(workingDir, staged.entry.Name, archiveArtifactCopyMode(staged.entry.Name), false)
 	if err != nil {
 		return err
 	}

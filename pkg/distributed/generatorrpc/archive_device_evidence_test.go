@@ -273,3 +273,25 @@ func TestArchiveRecorderKeepsDeviceLogs(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceFilesAreThisAccountsOnly(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	name := "device_screenshot_" + strings.Repeat("c", 32) + "_00001.png"
+	if _, _, reason, err := writeDeviceArtifactIntoArchive(root, &generatorArchiveByteBudget{root: dir, maxBytes: 1 << 20}, strings.NewReader("pixels"), 6, name); err != nil {
+		t.Fatal(reason, err)
+	}
+	for path, want := range map[string]os.FileMode{filepath.Join(dir, name): 0o600, dir: 0o700} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != want {
+			t.Fatalf("%s: mode %v, want %o (%v)", filepath.Base(path), info.Mode().Perm(), want, err)
+		}
+	}
+}

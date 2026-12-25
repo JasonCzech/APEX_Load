@@ -23,6 +23,9 @@ type SLASummary struct {
 	MetricSLAResults []analysis.MetricSLAResult `json:"metric_sla_results,omitempty"`
 	// Notes say why a goal was not judged. They are not breaches.
 	Notes []string `json:"notes,omitempty"`
+	// DeviceNotes say which device sessions were simulators or not confirmed
+	// to be real devices: the result is not an iPad's performance.
+	DeviceNotes []string `json:"device_notes,omitempty"`
 }
 
 // p95NotTimedNote is a local run's note when the P95 latency goal has no

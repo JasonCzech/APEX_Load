@@ -166,6 +166,10 @@ describe('CatalogActionForm', () => {
     await render({ type: 'kafka_produce', target: 'orders', params: { partition: 2 } })
     expect((field('Target') as HTMLInputElement).value).toBe('orders')
     const headers = field('Headers') as HTMLTextAreaElement
+    // The control is named by its caption, not by the help that shares its label.
+    for (const [control, name] of [[field('Partition'), 'Partition'], [headers, 'Headers']] as const) {
+      expect(container.querySelector(`[id="${control!.getAttribute('aria-labelledby')}"]`)!.textContent).toBe(name)
+    }
     await act(async () => { type(headers, '{"trace":"1"}') })
     await act(async () => { headers.dispatchEvent(new FocusEvent('blur', { bubbles: true })); headers.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(current.headers).toEqual({ trace: '1' })

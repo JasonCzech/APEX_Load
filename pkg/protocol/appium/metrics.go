@@ -126,6 +126,8 @@ type deviceSampler struct {
 	pending []protocol.DeviceSample
 	dropped int
 	count   int
+	// stepped is set once the virtual user ran a step.
+	stepped bool
 	// skipped counts the ticks that got no round: a tick whose owed round
 	// was never taken (another tick found the session held before it was,
 	// or the session was free at the next tick), or one while sampling was
@@ -338,6 +340,8 @@ func (a *Appium) takeOwedRound(ctx context.Context) time.Duration {
 	if s == nil {
 		return 0
 	}
+	// Only the steps take owed rounds: from here a full buffer loses samples.
+	defer func() { s.stepped = true }()
 	for {
 		owed := s.owedTick.Load()
 		if owed == 0 || ctx.Err() != nil {
@@ -940,7 +944,11 @@ func (s *deviceSampler) keep(sample protocol.DeviceSample) {
 	s.count++
 	if len(s.pending) >= maxPendingSamples {
 		s.pending = s.pending[1:]
-		s.dropped++
+		// Readings a long wait for the first step pushes out measured no
+		// step: they are not lost samples.
+		if s.stepped {
+			s.dropped++
+		}
 	}
 	s.pending = append(s.pending, sample)
 }

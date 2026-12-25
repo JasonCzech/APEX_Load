@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DeviceStepRow } from '../../types'
 import DeviceStepPanel from './DeviceStepPanel'
 import { placeSteps } from './deviceLaneModel'
@@ -74,6 +74,25 @@ describe('DeviceStepPanel timing notes', () => {
     await outcome({ error: 'app_crash: com.example.shop crashed' })
     expect(heading()).toBe('App crash')
     expect(await outcome({ has_crash: false, error: 'timeout' })).toBe('Failed: timeout')
+  })
+
+  it('closes without scrolling when a log line, not the reader, showed the panel', async () => {
+    const bar = container.appendChild(document.createElement('div'))
+    bar.className = 'device-experience'
+    const selected = bar.appendChild(document.createElement('button'))
+    selected.className = 'device-step is-selected'
+    const host = bar.appendChild(document.createElement('div'))
+    const panelRoot = createRoot(host)
+    const focus = vi.spyOn(selected, 'focus')
+    const close = async (focusRequest?: number) => {
+      await act(async () => panelRoot.render(<DeviceStepPanel testId="run-1" laneLabel="iPad" step={placeSteps([step({})])[0]} canDownload={false} focusRequest={focusRequest} onClose={() => undefined} />))
+      await act(async () => Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Close')!.click())
+    }
+    await close()
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true })
+    await close(1)
+    expect(focus).toHaveBeenLastCalledWith(undefined)
+    await act(async () => panelRoot.unmount())
   })
 
   it('adds no note to an ordinary step', async () => {

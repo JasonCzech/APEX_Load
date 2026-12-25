@@ -37,6 +37,8 @@ type fakeXCUITest struct {
 	settingsHold time.Duration
 	// deleteHold, when set, holds the session's delete until it is closed.
 	deleteHold chan struct{}
+	// sourceHold is how long each lean screen read takes.
+	sourceHold time.Duration
 	// commandWaits is the waitForIdleTimeout each tap, typing and launch
 	// ran with; commandHold is how long one takes while it is above 0.
 	commandWaits []float64
@@ -219,6 +221,7 @@ func (f *fakeAppium) answerSource(body map[string]any, reply func(int, any)) {
 			return
 		}
 		x.leanReads++
+		time.Sleep(x.sourceHold)
 		reply(200, accessibleAttribute.ReplaceAllString(visibleAttribute.ReplaceAllString(f.nextScreen(), ""), ""))
 	case options["format"] == "xml" && options["excludedAttributes"] == "accessible":
 		x.confirmReads++
@@ -642,7 +645,7 @@ func TestIdleWaitLeavesTimeToSettle(t *testing.T) {
 		return tap(params)
 	}
 	// The element comes at the second look after the tap.
-	late := []string{"gone", "gone", "there"}
+	late := []string{"gone", "gone", "gone", "there"}
 	for name, action := range map[string]protocol.Action{"stable": short(map[string]any{}), "ready": short(map[string]any{"ready": "Results"})} {
 		fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{waits: xcuiWaits(), settingsRefused: true, commandHold: 1200 * time.Millisecond, readyAnswers: late}}
 		result := run(t, startIPad(t, fake), action)
@@ -669,10 +672,10 @@ func TestIdleWaitLeavesTimeToSettle(t *testing.T) {
 // With the waits on a look by XPath waits for a still screen itself, so a
 // ready step has time for a second one.
 func TestIdleWaitLeavesTimeForASecondHeldLook(t *testing.T) {
-	held := []string{"gone", "gone", "there"}
+	held := []string{"gone", "gone", "gone", "there"}
 	action := tap(map[string]any{"ready": "Results", "ready_using": "xpath", "timeout_ms": float64(300)})
 	fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{waits: xcuiWaits(), settingsRefused: true, readyAnswers: held, readyHold: 1100 * time.Millisecond}}
-	if result := run(t, startIPad(t, fake), action); !result.Success || fake.readyLooks != 3 {
+	if result := run(t, startIPad(t, fake), action); !result.Success || fake.readyLooks != 4 {
 		t.Fatalf("success %v after %d looks, %q", result.Success, fake.readyLooks, result.ErrorMessage)
 	}
 	if idleWaitMargin < 2*time.Second+settlePollPause {
@@ -1112,12 +1115,12 @@ func TestRunStopBetweenTheLooksBeforeTheCommand(t *testing.T) {
 // counts from the last one that was answered.
 func TestAFailedLookProvesNothing(t *testing.T) {
 	ready := tap(map[string]any{"ready": "Results"})
-	fake := &fakeAppium{xcui: fakeXCUITest{readyAnswers: []string{"gone", "fails", "there"}}}
+	fake := &fakeAppium{xcui: fakeXCUITest{readyAnswers: []string{"gone", "gone", "fails", "there"}}}
 	evidence := stepEvidence(t, run(t, startIPad(t, fake), ready))
 	if evidence[protocol.DeviceStepReadyAtFirstLookKey] != true || evidence["ui_resolution_ms"] != evidence["ui_ms"] || ms(evidence["ui_ms"]) < failedLook {
 		t.Fatalf("no look answered before the hit: %v", evidence)
 	}
-	fake = &fakeAppium{clickDelay: 100 * time.Millisecond, xcui: fakeXCUITest{readyAnswers: []string{"gone", "gone", "fails", "there"}}}
+	fake = &fakeAppium{clickDelay: 100 * time.Millisecond, xcui: fakeXCUITest{readyAnswers: []string{"gone", "gone", "gone", "fails", "there"}}}
 	evidence = stepEvidence(t, run(t, startIPad(t, fake), ready))
 	if resolution := ms(evidence["ui_resolution_ms"]); evidence[protocol.DeviceStepReadyAtFirstLookKey] != nil || resolution < failedLook || resolution > ms(evidence["ui_ms"])-100*time.Millisecond {
 		t.Fatalf("one look answered before the failed one: %v", evidence)
@@ -1134,14 +1137,14 @@ func TestAFailedLookProvesNothing(t *testing.T) {
 }
 
 func TestFirstLookResolutionCountsFromSend(t *testing.T) {
-	// The look before the tap misses, the first after it hits.
-	fake := &fakeAppium{readyAfter: 1, clickDelay: 200 * time.Millisecond}
+	// The looks before the tap miss, the first after it hits.
+	fake := &fakeAppium{readyAfter: 2, clickDelay: 200 * time.Millisecond}
 	evidence := stepEvidence(t, run(t, startIPad(t, fake), tap(map[string]any{"ready": "Results"})))
 	if evidence[protocol.DeviceStepReadyAtFirstLookKey] != true || evidence["ui_resolution_ms"] != evidence["ui_ms"] || ms(evidence["ui_ms"]) < 200*time.Millisecond {
 		t.Fatalf("evidence %v", evidence)
 	}
 	// A later look is resolved by the look before it.
-	fake = &fakeAppium{readyAfter: 3, clickDelay: 200 * time.Millisecond}
+	fake = &fakeAppium{readyAfter: 4, clickDelay: 200 * time.Millisecond}
 	evidence = stepEvidence(t, run(t, startIPad(t, fake), tap(map[string]any{"ready": "Results"})))
 	if evidence[protocol.DeviceStepReadyAtFirstLookKey] != nil || ms(evidence["ui_resolution_ms"]) >= 200*time.Millisecond {
 		t.Fatalf("evidence %v", evidence)
@@ -1166,7 +1169,7 @@ func TestFirstLookResolutionCountsFromSend(t *testing.T) {
 }
 
 func TestResolutionNeverExceedsUIMs(t *testing.T) {
-	fake := &fakeAppium{readyAfter: 1, clickDelay: 200 * time.Millisecond, statusDelay: 100 * time.Millisecond}
+	fake := &fakeAppium{readyAfter: 2, clickDelay: 200 * time.Millisecond, statusDelay: 100 * time.Millisecond}
 	device, err := startAppium(t, fake, ipad)
 	if err != nil {
 		t.Fatal(err)
@@ -1328,6 +1331,69 @@ func TestIOSBackgroundAppComesBack(t *testing.T) {
 	} {
 		if got := comesBack(test.seconds); got != test.want {
 			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// The driver answers a lookup that broke as "no such element" too: one such
+// answer before the tap does not show that the element was missing.
+func TestIOSOneMissBeforeTheTapIsNotEnough(t *testing.T) {
+	fake := &fakeAppium{xcui: fakeXCUITest{readyAnswers: []string{"gone", "there"}}}
+	result := run(t, startIPad(t, fake), tap(map[string]any{"ready": "Results"}))
+	evidence := stepEvidence(t, result)
+	if !result.Success || result.DeviceTransition || evidence[protocol.DeviceStepReadyBeforeTapKey] != true || evidence["ui_ms"] != nil {
+		t.Fatalf("success %v, transition %v, evidence %v", result.Success, result.DeviceTransition, evidence)
+	}
+}
+
+// What a look or a screen read shows may have changed just after it was sent:
+// the resolution counts from there, not from its answer.
+func TestIOSResolutionCountsFromTheSendOfTheLastMiss(t *testing.T) {
+	const hold = 300 * time.Millisecond
+	ready := &fakeAppium{xcui: fakeXCUITest{readyAnswers: []string{"gone", "gone", "gone", "there"}, readyHold: hold}}
+	stable := &fakeAppium{sources: []string{"<list/>", "<list/>", "<results/>"}, xcui: fakeXCUITest{sourceHold: hold}}
+	for name, result := range map[string]*protocol.Result{
+		"ready":  run(t, startIPad(t, ready), tap(map[string]any{"ready": "Results"})),
+		"stable": run(t, startIPad(t, stable), tap(nil)),
+	} {
+		resolution, _ := stepEvidence(t, result)["ui_resolution_ms"].(float64)
+		if !result.Success || resolution < float64((2*hold).Milliseconds()) {
+			t.Errorf("%s: success %v, resolution %v ms, evidence %v", name, result.Success, resolution, stepEvidence(t, result))
+		}
+	}
+}
+
+// A tap tried again reads the old screen while it is being redrawn: two reads
+// that differ are no old screen.
+func TestIOSRetriedTapDoesNotSettleOnAHalfDrawnScreen(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sources []string
+		timed   bool
+	}{
+		"redrawing": {[]string{"<list/>", "<half/>", "<list/>"}, false},
+		"at rest":   {[]string{"<list/>", "<list/>", "<list/>", "<results/>"}, true},
+	} {
+		fake := &fakeAppium{sources: tc.sources, staleClicks: 1, xcui: fakeXCUITest{waits: xcuiWaits()}}
+		result := run(t, startIPad(t, fake), tap(nil))
+		evidence := stepEvidence(t, result)
+		if !result.Success || result.DeviceTransition != tc.timed || (evidence[protocol.DeviceStepBaselineUnavailableKey] == true) == tc.timed {
+			t.Errorf("%s: success %v, transition %v, evidence %v, %q", name, result.Success, result.DeviceTransition, evidence, result.ErrorMessage)
+		}
+	}
+}
+
+// Two failed lean reads may be a screen in motion: that step reads whole
+// screens, and the session does only once it happened to several steps.
+func TestIOSFailedReadsBeforeTheFirstLeanOne(t *testing.T) {
+	fake := &fakeAppium{}
+	device := startIPad(t, fake)
+	for step := range leanFallbacks {
+		fake.mu.Lock()
+		fake.sourceErrors = 2
+		fake.mu.Unlock()
+		result := run(t, device, tap(nil))
+		if !result.Success || stepEvidence(t, result)[protocol.DeviceStepScreenReadKey] != protocol.DeviceScreenReadFull || device.xcui.fullRead != (step == leanFallbacks-1) {
+			t.Fatalf("step %d: whole screens for good %v, evidence %v", step, device.xcui.fullRead, stepEvidence(t, result))
 		}
 	}
 }

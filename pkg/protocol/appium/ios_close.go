@@ -95,13 +95,30 @@ func (a *Appium) killFrozenApp(ctx context.Context, app string, limit time.Durat
 func (a *Appium) takeOwnExit(entries []logEntry) {
 	pid := ">:" + strconv.Itoa(a.freeze.closedPID)
 	for i, entry := range entries {
-		if strings.Contains(entry.Message, exitWords) && (strings.Contains(entry.Message, pid+"]") || strings.Contains(entry.Message, pid+"(")) {
+		if strings.Contains(entry.Message, exitWords) && (namesProcess(entry.Message, pid+"]") || namesProcess(entry.Message, pid+"(")) {
 			entries[i].Message = ""
 			for _, s := range []*iosApp{&a.ios, &a.freeze.behind} {
 				if s.pid == a.freeze.closedPID {
 					s.givenUpAt = time.Time{}
 				}
 			}
+		}
+	}
+}
+
+// namesProcess reports a process id (in end) of an app's own name, not one
+// that stands inside another process's: a helper's entry names its app with
+// the app's pid, and its end is not the app's (insideIdentity).
+func namesProcess(message, end string) bool {
+	for from := 0; ; {
+		at := strings.Index(message[from:], end)
+		if at < 0 {
+			return false
+		}
+		at += from
+		from = at + len(end)
+		if name := strings.LastIndex(message[:at], "app<"); name < 0 || !insideIdentity(message[:name]) {
+			return true
 		}
 	}
 }

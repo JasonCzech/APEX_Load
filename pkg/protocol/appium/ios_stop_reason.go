@@ -58,18 +58,19 @@ func (a *Appium) readsStopReason() bool { return a.ownIOS && a.xcuitest() }
 // addStopReason puts what iOS logged about a stop just found into its text.
 // The stop counts whatever the log says, and also when it cannot be read.
 func (a *Appium) addStopReason(ctx context.Context, event *crashEvent) {
-	if a.readsStopReason() {
-		event.note, event.closed = a.stopReason(ctx, event.app, a.expectedApp().aliveFrom)
+	if a.readsStopReason() && !event.reasoned {
+		exit := a.stopReason(ctx, event.app, a.expectedApp().aliveFrom)
+		event.note, event.closed, event.reasoned = exit.reason, exit.fromOutside, true
 	}
 }
 
 // stopReason looks for the exit of an app that was still running at
 // aliveFrom: an older one is not this stop. One closed from outside is
 // believed only after the second read: the script's own close just before a
-// start can be logged late, and the crash after it later still. closed says
-// that the reason is such a close.
-func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time) (reason string, closed bool) {
-	unread, empty, cut, outside := false, true, false, ""
+// start can be logged late, and the crash after it later still. An exit that
+// could not be read has only a reason.
+func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time) appExit {
+	unread, empty, cut, outside := false, true, false, appExit{}
 	for read := range maxStopReasonReads {
 		if read > 0 && pause(ctx, stopReasonPause) != nil {
 			unread = true
@@ -82,9 +83,9 @@ func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time
 		}
 		switch exit := log.lastExit(app, aliveFrom); {
 		case exit.fromOutside:
-			outside = exit.reason
+			outside = exit
 		case exit.reason != "":
-			return exit.reason, false
+			return exit
 		}
 		// The newest entry is the last. A log that ended before the stop says
 		// nothing about it.
@@ -94,16 +95,16 @@ func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time
 		}
 	}
 	switch {
-	case outside != "":
-		return outside, true
+	case outside.reason != "":
+		return outside
 	case unread:
-		return stopLogUnread, false
+		return appExit{reason: stopLogUnread}
 	case empty:
-		return stopLogEmpty, false
+		return appExit{reason: stopLogEmpty}
 	case cut:
-		return stopLogCut, false
+		return appExit{reason: stopLogCut}
 	}
-	return stopNotLogged, false
+	return appExit{reason: stopNotLogged}
 }
 
 // readHostLog reads what the device logged since the last read, without the
@@ -172,10 +173,11 @@ func (l hostLog) lastExit(app string, aliveFrom time.Time) appExit {
 }
 
 // appExit is what an entry says about the end of an app. fromOutside:
-// something else closed it.
+// something else closed it. crashed: a signal of a crash ended it. byMemory:
+// iOS ended it to free memory, or killed it.
 type appExit struct {
-	reason      string
-	fromOutside bool
+	reason                         string
+	fromOutside, crashed, byMemory bool
 }
 
 const exitWords = "Process exited: "
@@ -186,6 +188,7 @@ var exitStatus = regexp.MustCompile(`\bdomain:([A-Za-z][^\s()<>]*)\((\d{1,10})\)
 
 // Domains and codes seen in the lab, by number.
 const (
+	exitDomainJetsam       = "1"
 	exitDomainSignal       = "2"
 	exitDomainFrontBoard   = "10"
 	exitDomainRunningBoard = "15"
@@ -214,16 +217,20 @@ func parseAppExit(message, app string) (appExit, bool) {
 	}
 	switch {
 	case number == exitDomainSignal && value == 5:
-		return appExit{reason: "iOS says it crashed: SIGTRAP (its own code stopped on an error)"}, true
+		return appExit{reason: "iOS says it crashed: SIGTRAP (its own code stopped on an error)", crashed: true}, true
 	case number == exitDomainSignal && value == 6:
-		return appExit{reason: "iOS says it crashed: SIGABRT (it gave up after an error)"}, true
+		return appExit{reason: "iOS says it crashed: SIGABRT (it gave up after an error)", crashed: true}, true
 	case number == exitDomainSignal && value == 11:
-		return appExit{reason: "iOS says it crashed: SIGSEGV (it used memory it may not use)"}, true
+		return appExit{reason: "iOS says it crashed: SIGSEGV (it used memory it may not use)", crashed: true}, true
 	case number == exitDomainSignal:
 		if name == "" {
 			name = code
 		}
-		return appExit{reason: fmt.Sprintf("iOS says a signal ended it (%s)", name)}, true
+		// SIGILL, SIGEMT, SIGFPE, SIGBUS and SIGSYS are crashes too; SIGKILL is
+		// iOS ending the app.
+		return appExit{reason: fmt.Sprintf("iOS says a signal ended it (%s)", name), crashed: slices.Contains([]uint64{4, 7, 8, 10, 12}, value), byMemory: value == 9}, true
+	case number == exitDomainJetsam:
+		return appExit{reason: "iOS says it ended the app to free memory", byMemory: true}, true
 	case number == exitDomainRunningBoard && value == 0:
 		return appExit{reason: "iOS says it was closed on request; no step of this script did that", fromOutside: true}, true
 	case number == exitDomainFrontBoard && value == exitCodeForceQuit:

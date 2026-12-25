@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -149,11 +150,30 @@ func recordRunDeviceApps(ctx context.Context, record *storage.RunArchiveRecord, 
 	if fault := cmp.Or(evidence.fault, evidence.sessions.fault); fault != "" {
 		return fmt.Errorf("read the device sessions' app builds: %s", fault)
 	}
+	manifest.DeviceKindNotes = runDeviceKindNotes(evidence.sessions.sessions)
 	builds, incomplete := evidence.sessions.sessions.appBuilds()
 	apps := sessionRunDeviceApps(manifest.Provenance.DeviceApps, builds)
 	manifest.Provenance.DeviceApps = apps
 	manifest.Provenance.DeviceAppsIncomplete = incomplete || len(apps) >= maxRunDeviceApps
 	return nil
+}
+
+// runDeviceKindNotes says which sessions ran on a simulator, or on what was
+// not confirmed to be a real device, for those who read only the verdict.
+func runDeviceKindNotes(sessions *archiveDeviceSessionAccumulator) []string {
+	byText := map[string][]string{}
+	for key, row := range sessions.rows {
+		if text := deviceKindText(string(row.record.DeviceKind)); text != "" {
+			byText[text] = append(byText[text], fmt.Sprintf("%s VUser %d", key.group, key.vuser))
+		}
+	}
+	var notes []string
+	for _, text := range slices.Sorted(maps.Keys(byText)) {
+		names := byText[text]
+		slices.Sort(names)
+		notes = append(notes, capitalizeFirst(text)+": "+deviceConditionNames(names)+".")
+	}
+	return notes
 }
 
 // sessionRunDeviceApps is the apps the sessions opened, each with the

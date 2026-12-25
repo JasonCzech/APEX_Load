@@ -453,7 +453,7 @@ func TestIOSVideoPullFailureIsReported(t *testing.T) {
 			fake.onRecorder(func(r *fakeRecorder) { r.stopErrors = []fakeStopError{tc.failure} })
 			device.evidence.segment = time.Nanosecond
 			result := run(t, device, quickStep)
-			if !result.Success || device.lost {
+			if !result.Success || device.lost.Load() {
 				t.Fatalf("a failed stop failed the step: %+v", result)
 			}
 			starts := countLog(fake.recorderLog(), "start")
@@ -658,7 +658,7 @@ func TestIOSVideoOfALostSession(t *testing.T) {
 			fake.ended = true
 			fake.mu.Unlock()
 			run(t, device, quickStep)
-			if !device.lost {
+			if !device.lost.Load() {
 				t.Fatal("the session was not lost")
 			}
 			if err := device.RenewSession(context.Background()); err != nil {
@@ -1895,5 +1895,86 @@ func TestIOSVideoStoppedWithoutAScratchFile(t *testing.T) {
 func TestStreamAnswered(t *testing.T) {
 	if streamAnswered(errors.New("connection refused")) || streamAnswered(&webdriverError{status: 500, code: "unknown error"}) {
 		t.Fatal("a stop without a good answer counts as done")
+	}
+}
+
+// With no room left in the run or its archive, an iPad's video ends and its
+// session says why, once.
+func TestIOSVideoOutOfRoomIsSaid(t *testing.T) {
+	use := func(device *Appium) {
+		device.evidence.share.Use(device.evidence.share.Remaining() - 1000)
+	}
+	for name, tc := range map[string]struct {
+		fill         func(*Appium)
+		recording    bool
+		why, omitted string
+	}{
+		"the run, mid clip":     {use, true, videoUnavailableRunFull, protocol.DeviceEvidenceOmittedRunBytes},
+		"the run, between two":  {use, false, videoUnavailableRunFull, protocol.DeviceEvidenceOmittedRunBytes},
+		"the archive, mid clip": {func(device *Appium) { device.evidence.share.StopVideo() }, true, videoUnavailableArchiveFull, protocol.DeviceEvidenceOmittedArchiveQuota},
+		"the archive, between":  {func(device *Appium) { device.evidence.share.StopVideo() }, false, videoUnavailableArchiveFull, protocol.DeviceEvidenceOmittedArchiveQuota},
+	} {
+		t.Run(name, func(t *testing.T) {
+			device := startVideoIPad(t, heldIPad(), nil)
+			if !tc.recording {
+				device.busy.Lock()
+				device.stopSegment(context.Background(), false, "")
+				device.busy.Unlock()
+			}
+			device.evidence.segment = time.Nanosecond
+			tc.fill(device)
+			for range 3 {
+				run(t, device, quickStep)
+			}
+			artifacts := finishTeardown(t, device, context.Background())
+			if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{tc.omitted}) {
+				t.Fatalf("omissions %v", reasons)
+			}
+			if device.record.VideoUnavailable != tc.why || artifacts[len(artifacts)-1].Session["video_unavailable"] != tc.why {
+				t.Fatalf("record %+v", device.record.Evidence())
+			}
+		})
+	}
+}
+
+// A step retried across a cut is in the new clip only, so that the video is
+// not opened at the failed attempt.
+func TestIOSVideoRetryAcrossACut(t *testing.T) {
+	device := startVideoIPad(t, heldIPad(), nil)
+	run(t, device, quickStep)
+	device.evidence.segment = time.Nanosecond
+	device.BeginStepAttempt(2)
+	run(t, device, quickStep)
+	videos := keptArtifacts(finishTeardown(t, device, context.Background()), protocol.ArtifactDeviceVideo)
+	if len(videos) != 2 || len(videos[0].Index) != 0 || len(videos[1].Index) != 1 || videos[1].Index[0].Step != 1 {
+		t.Fatalf("videos %+v", videos)
+	}
+}
+
+// A secret typed while a recording would not stop may be in the file that is
+// left on the iPad.
+func TestIOSVideoCleanUpNamesATypedSecret(t *testing.T) {
+	fake := heldIPad()
+	device := startProbedDevice(t, fake, ipad, "hunter2-pin", nil)
+	run(t, device, quickStep)
+	fake.onRecorder(func(r *fakeRecorder) {
+		for range 20 {
+			r.stopErrors = append(r.stopErrors, fakeStopError{message: "boom", runs: true})
+		}
+	})
+	run(t, device, typeSecret)
+	finishTeardown(t, device, context.Background())
+	if text := device.record.VideoCleanUp; !strings.HasPrefix(text, videoCleanUpPrefix) || !strings.HasSuffix(text, "it may show a secret typed after that") {
+		t.Fatalf("clean-up %q", text)
+	}
+}
+
+// Another cloud reached through the generic provider records its own iPad.
+func TestIOSVideoOfAnotherCloudUsesItsRecorder(t *testing.T) {
+	capabilities := withUDID(realUDID)
+	capabilities["sauce:options"] = map[string]any{"name": "shop"}
+	device := startBoundDevice(t, heldIPad(), capabilities, nil, map[string]any{"appium_evidence_video": true})
+	if device.evidence.ios != nil {
+		t.Fatal("the XCTest recorder of a Mac the user does not have")
 	}
 }

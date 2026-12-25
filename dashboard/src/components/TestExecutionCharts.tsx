@@ -858,19 +858,23 @@ export default function TestExecutionCharts({
   // (and the Device tab, sending the viewer back to Test results).
   const windowDeviceCpuLabels = useMemo(() => deviceSeriesLabels(filteredData, 'cpu_pct'), [filteredData])
   const windowDeviceMemoryLabels = useMemo(() => deviceSeriesLabels(filteredData, 'mem_pss_mb'), [filteredData])
-  const [deviceLabelsSeen, setDeviceLabelsSeen] = useState<{ runId: string | undefined; cpu: readonly string[]; memory: readonly string[] }>(() => ({ runId, cpu: [], memory: [] }))
-  const deviceLabelsBase = deviceLabelsSeen.runId === runId ? deviceLabelsSeen : { runId, cpu: [], memory: [] }
+  const windowDeviceBatteryLabels = useMemo(() => deviceSeriesLabels(filteredData, 'battery_pct'), [filteredData])
+  const [deviceLabelsSeen, setDeviceLabelsSeen] = useState<{ runId: string | undefined; cpu: readonly string[]; memory: readonly string[]; battery: readonly string[] }>(() => ({ runId, cpu: [], memory: [], battery: [] }))
+  const deviceLabelsBase = deviceLabelsSeen.runId === runId ? deviceLabelsSeen : { runId, cpu: [], memory: [], battery: [] }
   const deviceCpuLabels = mergeDeviceSeriesLabels(deviceLabelsBase.cpu, windowDeviceCpuLabels)
   const deviceMemoryLabels = mergeDeviceSeriesLabels(deviceLabelsBase.memory, windowDeviceMemoryLabels)
-  if (deviceLabelsBase !== deviceLabelsSeen || deviceCpuLabels !== deviceLabelsSeen.cpu || deviceMemoryLabels !== deviceLabelsSeen.memory) {
-    setDeviceLabelsSeen({ runId, cpu: deviceCpuLabels, memory: deviceMemoryLabels })
+  const deviceBatteryLabels = mergeDeviceSeriesLabels(deviceLabelsBase.battery, windowDeviceBatteryLabels)
+  if (deviceLabelsBase !== deviceLabelsSeen || deviceCpuLabels !== deviceLabelsSeen.cpu || deviceMemoryLabels !== deviceLabelsSeen.memory || deviceBatteryLabels !== deviceLabelsSeen.battery) {
+    setDeviceLabelsSeen({ runId, cpu: deviceCpuLabels, memory: deviceMemoryLabels, battery: deviceBatteryLabels })
   }
   const deviceCpuLabelSignature = deviceCpuLabels.join('\u0000')
   const deviceMemoryLabelSignature = deviceMemoryLabels.join('\u0000')
+  const deviceBatteryLabelSignature = deviceBatteryLabels.join('\u0000')
   const deviceCharts = useMemo(() => buildDeviceCharts(
     deviceCpuLabelSignature ? deviceCpuLabelSignature.split('\u0000') : [],
     deviceMemoryLabelSignature ? deviceMemoryLabelSignature.split('\u0000') : [],
-  ), [deviceCpuLabelSignature, deviceMemoryLabelSignature])
+    deviceBatteryLabelSignature ? deviceBatteryLabelSignature.split('\u0000') : [],
+  ), [deviceCpuLabelSignature, deviceMemoryLabelSignature, deviceBatteryLabelSignature])
   // The Device tab shows once a device chart has a series: a window from a
   // device with no CPU or memory sample yet would leave it empty.
   const hasDeviceData = deviceCharts.length > 0

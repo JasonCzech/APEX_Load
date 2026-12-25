@@ -400,6 +400,8 @@ func TestCloseInDoubtNeedsTheExit(t *testing.T) {
 	// The end of an older process, and of one with a longer number, is not it.
 	logged(fake, 0, strings.Replace(boardExit(shopApp, closedExit), "54548", "54547", 1))
 	logged(fake, 0, strings.Replace(boardExit(shopApp, closedExit), "54548", "545481", 1))
+	// Nor the end of its web view's process, which names it and its pid.
+	logged(fake, 0, "SpringBoard[9119:1f2ae3f7] [xpcservice<com.apple.WebKit.WebContent([app<"+shopApp+">:54548])>:456] Process exited: <RBSProcessExitContext| "+closedExit+">.")
 	for reads := 1; reads <= 3; reads++ {
 		if reads == 3 {
 			fake.xcui.syslog.fails = 1
@@ -631,10 +633,12 @@ func TestTeardownStepClosesAnAppThatEnded(t *testing.T) {
 	fake, device := frozenShop(t, fakeFreeze{})
 	ended(fake)
 	device.BeginTeardownSteps()
-	if result := run(t, device, terminateShop); !result.Success || device.frozen() {
+	// The end is counted first: the app is not frozen any more, so it is not
+	// killed, and the close answers at once.
+	if result := run(t, device, terminateShop); !isCrash(result) || device.frozen() || device.crash.crashes != 1 {
 		t.Fatalf("%q", result.ErrorMessage)
 	}
-	wantControls(t, fake, killed, simctl, closed)
+	wantControls(t, fake, closed)
 	// Once its stop was counted it is not frozen any more.
 	fake, device = frozenShop(t, fakeFreeze{})
 	ended(fake)

@@ -2173,6 +2173,13 @@ only `118`, `119` and `120`) to this one. Pick the case that
 matches the install. Each case takes a backup before the roll, because a
 backup is the only way back (see **Rolling back** below).
 
+**Old device files are deleted.** This release deletes device screen recordings,
+screenshots and device logs from run archives once **Device evidence retention days**
+(Settings › Archive & HAR retention, 7 by default) have passed, for runs you already have
+too. The primary controller starts soon after it comes up, checks every hour and takes at most 25 runs at a time, so a large backlog takes hours. The files cannot be brought back. Before you upgrade,
+raise the value or download what you need. Each deletion also needs free disk for a copy
+of that run's archive.
+
 **What runs at the first start.** The first controller of this release that
 starts runs four migrations, `117`, `118`, `119` and `120`. Each runs in a
 transaction of its own under the initialization lock (see **Schema

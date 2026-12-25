@@ -57,21 +57,21 @@ func TestAppiumObserverScriptIssues(t *testing.T) {
 		{"long session timeout", func(s *Script) { s.Config.Appium.SessionTimeoutMs = 3_600_000 }, "session_timeout_ms must be a whole number"},
 		{"unknown step", func(s *Script) { s.Actions[0].Type = "http" }, `unsupported Appium action type "http"`},
 		{"no target", func(s *Script) { s.Actions[3].Target = " " }, "appium_tap requires a target element"},
-		{"bad locator", func(s *Script) { s.Actions[3].Params["using"] = "css selector" }, "params.using must be one of"},
-		{"bad timeout", func(s *Script) { s.Actions[4].Params["timeout_ms"] = float64(-1) }, "params.timeout_ms must be a whole number"},
+		{"bad locator", func(s *Script) { s.Actions[3].Params["using"] = "css selector" }, "(params.using) must be one of"},
+		{"bad timeout", func(s *Script) { s.Actions[4].Params["timeout_ms"] = float64(-1) }, "(params.timeout_ms) must be a whole number"},
 		{"text not a string", func(s *Script) { s.Actions[4].Params["text"] = float64(3) }, "params.text must be a string"},
 		{"no bundle", func(s *Script) { s.Actions[0].Params = nil }, "appium_activate_app requires params.bundle_id"},
 		{"no script", func(s *Script) { delete(s.Actions[6].Params, "script") }, "appium_execute requires params.script"},
 		{"args not an object", func(s *Script) { s.Actions[6].Params["args"] = []any{"down"} }, "params.args must be an object"},
 		{"unknown provider", func(s *Script) { s.Config.Appium.Provider.Name = "devicefarm" }, `config.appium.provider.name: unknown device provider "devicefarm"`},
-		{"bad settle", func(s *Script) { s.Actions[3].Params["settle"] = "idle" }, "params.settle must be one of ready, stable, none"},
-		{"ready without element", func(s *Script) { s.Actions[3].Params["settle"] = "ready" }, "params.settle ready needs params.ready"},
-		{"blank ready", func(s *Script) { s.Actions[3].Params["ready"] = " " }, "params.ready must name an element"},
-		{"bad ready locator", func(s *Script) { s.Actions[3].Params["ready"] = "results"; s.Actions[3].Params["ready_using"] = "css" }, "params.ready_using must be one of"},
+		{"bad settle", func(s *Script) { s.Actions[3].Params["settle"] = "idle" }, "(params.settle) must be one of ready, stable, none"},
+		{"ready without element", func(s *Script) { s.Actions[3].Params["settle"] = "ready" }, "(params.settle) ready needs Next screen's element (params.ready)"},
+		{"blank ready", func(s *Script) { s.Actions[3].Params["ready"] = " " }, "(params.ready) must name an element"},
+		{"bad ready locator", func(s *Script) { s.Actions[3].Params["ready"] = "results"; s.Actions[3].Params["ready_using"] = "css" }, "(params.ready_using) must be one of"},
 		{"settle on a wait", func(s *Script) { s.Actions[4].Params["settle"] = "stable" }, "appium_wait does not settle"},
 		{"ready on a screenshot", func(s *Script) { s.Actions[7].Params = map[string]any{"ready": "x"} }, "appium_screenshot does not settle"},
-		{"settle on a launch", func(s *Script) { s.Actions[0].Params["settle"] = "nope" }, "params.settle must be one of"},
-		{"settle on a gesture", func(s *Script) { s.Actions[6].Params["settle"] = "nope" }, "params.settle must be one of"},
+		{"settle on a launch", func(s *Script) { s.Actions[0].Params["settle"] = "nope" }, "(params.settle) must be one of"},
+		{"settle on a gesture", func(s *Script) { s.Actions[6].Params["settle"] = "nope" }, "(params.settle) must be one of"},
 		{"bad config settle", func(s *Script) { s.Config.Appium.Timing.Settle = "ready" }, "config.appium.timing.settle must be one of auto, stable, none"},
 		{"bad probe", func(s *Script) { s.Config.Appium.Timing.Probe = "video" }, "config.appium.timing.probe must be one of source, screenshot"},
 		{"long stable window", func(s *Script) { s.Config.Appium.Timing.StableMs = 120_000 }, "config.appium.timing.stable_ms must be from 0 to 60000"},
@@ -94,13 +94,13 @@ func TestAppiumTimingRequiresDeviceTimingFeature(t *testing.T) {
 	}
 	// Taps and app launches settle by default: one run must not mix steps
 	// timed as commands with steps timed as screens.
-	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceIOSV2}) {
 		t.Fatalf("default taps: features = %v", features)
 	}
 	waitsOnly := appiumObserverScript()
 	// An app launch settles only on a ready element it names.
 	waitsOnly.Actions = []Action{{Name: "Launch", Type: "appium_activate_app", Params: map[string]any{"bundle_id": "com.example"}}, {Name: "Results", Type: "appium_wait", Target: "results"}, {Name: "Shot", Type: "appium_screenshot"}}
-	if features := RequiredAppiumRuntimeFeatures(waitsOnly); !slices.Equal(features, []string{FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
+	if features := RequiredAppiumRuntimeFeatures(waitsOnly); !slices.Equal(features, []string{FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceIOSV2}) {
 		t.Fatalf("a script that never settles: features = %v", features)
 	}
 	off := false
@@ -115,7 +115,7 @@ func TestAppiumTimingRequiresDeviceTimingFeature(t *testing.T) {
 		script := appiumObserverScript()
 		script.Actions = []Action{{Name: "Results", Type: "appium_wait", Target: "results"}, {Name: "Back", Type: "appium_execute", Params: map[string]any{"script": "mobile: back"}}, {Name: "Shot", Type: "appium_screenshot"}, {Name: "Go", Type: "appium_type", Target: "q", Value: "x", Params: map[string]any{}}}
 		mutate(script)
-		if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
+		if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceIOSV2}) {
 			t.Errorf("%s: features = %v", name, features)
 		}
 	}
@@ -135,7 +135,7 @@ func TestScriptDigestStableWithoutProvider(t *testing.T) {
 		t.Fatalf("appium config = %s, %v", encoded, err)
 	}
 	// Its taps settle, which needs device_timing_v1 alone.
-	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceIOSV2}) {
 		t.Fatalf("features without a provider = %v", features)
 	}
 	script.Config.Appium.Provider.Name = "local"
@@ -144,7 +144,7 @@ func TestScriptDigestStableWithoutProvider(t *testing.T) {
 		t.Fatalf("local provider issues = %v", issues)
 	}
 	// The local provider samples device metrics by default.
-	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceIOSV2}) {
 		t.Fatalf("features with a provider = %v", features)
 	}
 	if encoded, _ := json.Marshal(script.Config.Appium); !strings.Contains(string(encoded), `"provider":{"name":"local"}`) {
@@ -181,7 +181,7 @@ func TestAppiumSettleValidationEdges(t *testing.T) {
 	script = appiumObserverScript()
 	script.Actions[0].Params["ready_using"] = "xpath"
 	if issues := ValidateScriptIssues(script); !slices.ContainsFunc(issues, func(issue string) bool {
-		return strings.Contains(issue, "params.ready_using is the locator for params.ready")
+		return strings.Contains(issue, "(params.ready_using) is the locator for Next screen's element (params.ready)")
 	}) {
 		t.Fatalf("ready_using alone: issues %v", issues)
 	}
@@ -209,7 +209,7 @@ func TestAppiumMetricsConfigValidatesAndRequiresFeature(t *testing.T) {
 	if issues := ValidateScriptIssues(script); len(issues) != 0 {
 		t.Fatalf("issues = %v", issues)
 	}
-	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceIOSV2}) {
 		t.Fatalf("features with metrics = %v", features)
 	}
 	// The feature follows whether the generator would sample, not whether
@@ -282,12 +282,12 @@ func TestLaunchAppValidatesModeAndReadyTarget(t *testing.T) {
 		{"no mode", map[string]any{}, "ready", "params.mode"},
 		{"bad mode", map[string]any{"mode": "hot"}, "ready", "params.mode"},
 		{"no ready target", map[string]any{"mode": "warm"}, " ", "requires a target, the element that shows the app is ready"},
-		{"bad locator", map[string]any{"mode": "warm", "using": "css"}, "ready", "params.using must be one of"},
+		{"bad locator", map[string]any{"mode": "warm", "using": "css"}, "ready", "(params.using) must be one of"},
 		{"settle", map[string]any{"mode": "cold", "settle": "stable"}, "ready", "params.settle does not apply"},
 		{"ready", map[string]any{"mode": "cold", "ready": "x"}, "ready", "params.ready does not apply"},
 		{"shell in activity", map[string]any{"mode": "cold", "activity": ".Main; reboot"}, "ready", "params.activity must be an Android activity name"},
 		{"activity not a string", map[string]any{"mode": "cold", "activity": float64(1)}, "ready", "params.activity must be a string"},
-		{"bad timeout", map[string]any{"mode": "cold", "timeout_ms": float64(-5)}, "ready", "params.timeout_ms must be a whole number"},
+		{"bad timeout", map[string]any{"mode": "cold", "timeout_ms": float64(-5)}, "ready", "(params.timeout_ms) must be a whole number"},
 	} {
 		issues := strings.Join(ValidateScriptIssues(appiumLaunchScript(tc.params, tc.target)), "\n")
 		if !strings.Contains(issues, tc.want) {
@@ -795,9 +795,9 @@ func TestListlessAppiumIsUnchanged(t *testing.T) {
 		digest   string
 		features []string
 	}{
-		"no provider":   {appiumObserverScript(), "8ec1b6e3adc39c05868a6ebe6763ab5748913f6e614096a5f0e0d8f7d915468f", []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}},
-		"an empty list": {emptied, "8ec1b6e3adc39c05868a6ebe6763ab5748913f6e614096a5f0e0d8f7d915468f", []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}},
-		"local":         {local, "3f3e552d9f9c1552612f4661c95ce102020f9dc6f06172efadd37da2266b826a", []string{FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}},
+		"no provider":   {appiumObserverScript(), "8ec1b6e3adc39c05868a6ebe6763ab5748913f6e614096a5f0e0d8f7d915468f", []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceIOSV2}},
+		"an empty list": {emptied, "8ec1b6e3adc39c05868a6ebe6763ab5748913f6e614096a5f0e0d8f7d915468f", []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceIOSV2}},
+		"local":         {local, "3f3e552d9f9c1552612f4661c95ce102020f9dc6f06172efadd37da2266b826a", []string{FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceIOSV2}},
 	} {
 		encoded, err := json.Marshal(tc.script)
 		if err != nil {

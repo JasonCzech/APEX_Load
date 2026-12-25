@@ -63,3 +63,31 @@ func TestChangingVUsersDoesNotLengthenARunWithALateGroup(t *testing.T) {
 		t.Fatalf("run duration = %s, want 1m0s", proposal.Duration)
 	}
 }
+
+// The other half: a group with a start offset that does not last to the run's
+// end is ended when its offset and its duration have passed.
+func TestGroupDeadlineEndsAnOffsetGroupBeforeTheRunDoes(t *testing.T) {
+	runner := NewTestRunner(4, NewHub(), nil)
+	test := newDeviceShardRun(t, runner, &pausingBackendSpy{}, nil)
+	test.Groups[1] = deviceRunGroup("Phones", 3)
+	test.Duration = time.Hour
+	test.Groups[1].StartOffset = "10m0s"
+	test.Groups[1].TargetDuration = "20m0s"
+	test.distributedTestRuntime = distributedTestRuntime{}
+	// Due half a second from now, half an hour before the run's own end.
+	started := time.Now().Add(-30*time.Minute + 500*time.Millisecond).UTC()
+	runner.scheduleRuntimeGroupDeadline(test.ID, "Phones", started, 20*time.Minute)
+	ended := func() bool {
+		group, _ := testGroupByName(t, runner, test, "Phones")
+		return group.RuntimeState == "ended" || group.RuntimeState == "stopping"
+	}
+	if ended() {
+		t.Fatal("ended before its offset and duration passed")
+	}
+	for deadline := time.Now().Add(10 * time.Second); !ended(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			group, status := testGroupByName(t, runner, test, "Phones")
+			t.Fatalf("never ended: state %q, run %s", group.RuntimeState, status)
+		}
+	}
+}

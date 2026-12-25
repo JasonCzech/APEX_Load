@@ -3,11 +3,16 @@ package dsl
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
 )
+
+// appiumMinFreezeSeconds is the shortest accessibilityDeadline the generator
+// takes (protocol/appium minFreezeLimit).
+const appiumMinFreezeSeconds = 5
 
 func appiumSelectors(cfg AppiumConfig) []deviceprovider.DeviceSelector {
 	devices := make([]deviceprovider.DeviceSelector, len(cfg.Devices))
@@ -38,9 +43,27 @@ func appiumNamedDeviceIssues(cfg AppiumConfig) []string {
 	return issues
 }
 
+// appiumIOSLocatorIssues refuses the Android locator on an iPhone or iPad:
+// their driver has no such strategy, so the step could never find anything.
+func appiumIOSLocatorIssues(script *Script) []string {
+	if !deviceprovider.AsksForIOS(script.Config.Appium.Capabilities) {
+		return nil
+	}
+	var issues []string
+	visitScriptActions(script, func(path string, action Action) {
+		for _, key := range []string{"using", "ready_using"} {
+			if using, _ := action.Params[key].(string); strings.EqualFold(strings.TrimSpace(using), "-android uiautomator") {
+				issues = append(issues, fmt.Sprintf("%s %q: params.%s \"-android uiautomator\" works on Android only; on an iPad or iPhone use \"accessibility id\", \"-ios predicate string\" or \"-ios class chain\"", path, action.Name, key))
+			}
+		}
+	})
+	return issues
+}
+
 // AppiumIOSWarnings are the non-blocking warnings of a device script for an
-// iPad on its own Appium server: a device the script does not name, an app
-// whose sign-in is lost, and a pause that ends the session.
+// iPad or iPhone: on its own Appium server a device or app the script does not
+// name, an app whose sign-in is lost and a pause that ends the session; and a
+// freeze check that does not run.
 func AppiumIOSWarnings(script *Script) []string {
 	if script == nil || !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") {
 		return nil
@@ -50,13 +73,62 @@ func AppiumIOSWarnings(script *Script) []string {
 	for _, warning := range []string{
 		deviceprovider.UnnamedIOSDevice(cfg.Provider.Name, appiumSelectors(cfg), cfg.Capabilities),
 		deviceprovider.IOSAppDataWarning(cfg.Provider.Name, deviceprovider.App{Ref: cfg.App.Ref}, cfg.Capabilities),
+		appiumNamedAppWarning(script),
 		appiumSessionPauseWarning(script),
+		appiumFreezeCheckWarning(cfg),
 	} {
 		if warning != "" {
 			warnings = append(warnings, warning)
 		}
 	}
 	return warnings
+}
+
+// appiumNamedAppWarning is for an iPad script that names no app at all: the
+// session then opens on the Home screen.
+func appiumNamedAppWarning(script *Script) string {
+	cfg := script.Config.Appium
+	if !deviceprovider.OwnIOS(cfg.Provider.Name, cfg.Capabilities) || cfg.App.ID != "" || cfg.App.Ref != "" {
+		return ""
+	}
+	for _, name := range []string{"bundleId", "app", "browserName"} {
+		if deviceprovider.CapabilityWritten(cfg.Capabilities, name) {
+			return ""
+		}
+	}
+	named := false
+	visitScriptActions(script, func(_ string, action Action) {
+		bundle, _ := action.Params["bundle_id"].(string)
+		named = named || strings.TrimSpace(bundle) != ""
+	})
+	if named {
+		return ""
+	}
+	return "The script names no app, so the session opens on the Home screen and a crash of your app may not be counted. Add the installed app's bundle ID as appium:bundleId in config.appium.capabilities. To find it, run on the Mac: xcrun devicectl device info apps --include-all-apps --device <udid>."
+}
+
+// appiumFreezeCheckWarning says when an accessibilityDeadline the script
+// writes does not turn the freeze check on (protocol/appium takeFreezeLimit).
+// 0 turns it off on purpose.
+func appiumFreezeCheckWarning(cfg AppiumConfig) string {
+	if !deviceprovider.AsksForIOS(cfg.Capabilities) {
+		return ""
+	}
+	_, written := deviceprovider.TakeAppiumSetting(cfg.Capabilities, "accessibilityDeadline")
+	if written == nil {
+		return ""
+	}
+	if !deviceprovider.OwnIOS(cfg.Provider.Name, cfg.Capabilities) {
+		if _, err := deviceprovider.Lookup(cfg.Provider.Name); err != nil {
+			return ""
+		}
+		return "APEX does not check for a frozen app on a device cloud: the accessibilityDeadline in config.appium.capabilities does nothing."
+	}
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(written)), 64)
+	if err == nil && (seconds == 0 || seconds >= appiumMinFreezeSeconds && seconds <= maxAppiumTimeoutMs/1000) {
+		return ""
+	}
+	return fmt.Sprintf("The accessibilityDeadline in config.appium.capabilities leaves the frozen app check off: it must be from %d to %d seconds.", appiumMinFreezeSeconds, maxAppiumTimeoutMs/1000)
 }
 
 // appiumSessionPauseWarning compares the script's longest pause with how long
