@@ -1,0 +1,709 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca"
+)
+
+// The IDs of the corpus's bundle.
+const (
+	narrationRun     = "4f0b7f1e-1111-4222-8333-444455556666"
+	narrationCPU     = "anomaly-00000000000000c1"
+	narrationSlowed  = "anomaly-00000000000000a1"
+	narrationLogin   = "anomaly-00000000000000b1"
+	narrationCart    = "anomaly-00000000000000d1"
+	narrationBursts  = "anomaly-00000000000000e1"
+	narrationTail    = "anomaly-00000000000000e2"
+	narrationChance  = "anomaly-00000000000000e3"
+	narrationSpread  = "anomaly-00000000000000e4"
+	narrationCPURef  = "evidence-00000000000000c1"
+	narrationSlowRef = "evidence-00000000000000a1"
+	narrationLead    = "hypothesis-0000000000000001"
+	narrationSecond  = "hypothesis-0000000000000002"
+	narrationTarget  = "transaction_sla:1"
+)
+
+// narrationCorpusBundle: Checkout's p95 rose from 2,800 to 3,100 ms after the CPU
+// of cart-api did, and recovered; Login's errors and Cart's throughput changed
+// without a supported cause.
+func narrationCorpusBundle(confidence string) RCABundle {
+	onset := time.Date(2026, 10, 5, 12, 3, 20, 0, time.UTC)
+	number := func(v float64) *float64 { return &v }
+	symptom := func(id, series, unit string, at time.Duration, was, is float64) rca.Anomaly {
+		return rca.Anomaly{ID: id, Role: rca.RoleSymptom, Series: series, Onset: onset.Add(at), OnsetUncertainty: 10 * time.Second, End: onset.Add(at + 3*time.Minute), Scope: rca.ScopeLoad,
+			Effect: is - was, Unit: unit, PeakZ: 9, ReferenceMedian: number(was), ObservedMedian: number(is)}
+	}
+	slow := symptom(narrationSlowed, "transaction/Checkout/p95_ms", "ms", 0, 2800, 3100)
+	slow.Recovered = true
+	slow.Evidence = []rca.EvidenceRef{{ID: narrationSlowRef}}
+	slow.Targets = []rca.Target{{ID: narrationTarget, Name: "Checkout", Metric: "p95_duration_ms", Comparator: "lte", Threshold: 3000, Observed: number(3150), Unit: "ms", Status: rca.TargetFail}}
+	cpu := symptom(narrationCPU, "monitor/dynatrace/dt-src/cpu.time/abcdef012345", "%", -50*time.Second, 35, 95)
+	cpu.Role, cpu.Scope, cpu.Evidence, cpu.Nodes = rca.RoleCause, rca.ScopeTime, []rca.EvidenceRef{{ID: narrationCPURef}}, []string{"entity:cart-api"}
+	login := symptom(narrationLogin, "transaction/Login/error_rate", "%", 90*time.Second, 1, 5)
+	cart := symptom(narrationCart, "transaction/Cart/throughput", "1/s", 200*time.Second, 120, 100)
+	bursts := symptom(narrationBursts, "transaction/Search/p95_ms", "ms", 400*time.Second, 200, 650)
+	bursts.Pattern = rca.PatternBursts
+	tail := symptom(narrationTail, "transaction/Pay/p95_ms", "ms", 500*time.Second, 400, 700)
+	tail.Pattern = rca.PatternTail
+	chance := symptom(narrationChance, "transaction/Browse/p95_ms", "ms", 600*time.Second, 90, 97)
+	chance.FDRRejected = true
+	spread := symptom(narrationSpread, "transaction/Export/p95_ms", "ms", 700*time.Second, 800, 800)
+	spread.Pattern, spread.Effect = rca.PatternDispersion, 45
+	a := rca.Assessment{
+		SchemaVersion: rca.AssessmentSchemaVersion, AnalysisID: narrationRun, Revision: 2, Outcome: rca.OutcomeSupported,
+		Acceptance: rca.Acceptance{Status: rca.AcceptanceBreached}, Validity: rca.Validity{Verdict: rca.ValiditySuspect, Reasons: []string{rca.RuleGeneratorCPU}},
+		Detection: rca.Detection{SeriesEvaluated: 12},
+		Anomalies: []rca.Anomaly{cpu, slow, login, cart, bursts, tail, chance, spread},
+		Hypotheses: []rca.Hypothesis{
+			{ID: narrationLead, Rank: 1, Signature: "resource_pressure", Symptoms: []string{narrationSlowed, narrationBursts}, ConfidenceSymptom: narrationSlowed, Confidence: confidence, Score: 3, Nodes: []string{"entity:cart-api"},
+				ConfidenceReasons: []string{"the evidence began before the symptom"}, Chain: []rca.ChainStep{{From: narrationCPU, To: narrationSlowed, Relation: rca.RelationPrecedes}}, Supporting: []rca.EvidenceRef{{ID: narrationCPURef}},
+				Falsification: "CPU stays below saturation"},
+			{ID: narrationSecond, Rank: 2, Signature: "slow_query", Symptoms: []string{narrationSlowed}, ConfidenceSymptom: narrationSlowed, Confidence: rca.ConfidenceLow, Score: 1},
+		},
+		UnexplainedSymptoms: []string{narrationLogin, narrationCart},
+		Graph: rca.Graph{Nodes: []rca.GraphNode{{ID: "transaction:Checkout", Kind: rca.NodeTransaction, Label: "Checkout"}, {ID: "entity:cart-api", Kind: rca.NodeProviderEntity, Label: "cart-api"},
+			{ID: "entity:billing-db", Kind: rca.NodeProviderEntity, Label: "billing-db"}}},
+		Coverage: []rca.Coverage{{Evidence: "monitor_sources", Status: rca.CoveragePartial, Detail: "1 of 2 sources"}},
+	}
+	return RCABundle{Schema: rcaBundleSchema, AnalysisID: narrationRun, Revision: 2, Assessment: a, Excerpts: []RCAEvidenceExcerpt{
+		{RefID: narrationSlowRef, AnomalyID: narrationSlowed, Series: slow.Series, Unit: "ms", Points: []RCAExcerptPoint{{At: onset.Add(20 * time.Second), Value: number(3240)}, {At: onset.Add(40 * time.Second), Value: number(2950)}, {At: onset.Add(time.Minute)}}},
+	}}
+}
+
+// cited writes a sentence with its references.
+func cited(text string, ids ...string) string { return text + " [" + strings.Join(ids, ", ") + "]." }
+
+// The sentences a strict text may hold, each true of the bundle.
+var narrationTrue = []string{
+	cited("Checkout p95 latency rose by 300 ms", narrationSlowed),
+	cited("Checkout's p95 latency rose by 0.3 s", narrationSlowed),
+	cited("The Checkout · p95 latency increased from 2,800 ms to 3,100 ms (+11%) against the baseline run", narrationSlowed),
+	cited("Checkout p95 rose from 2,800 to 3,100 ms at 12:03:20 UTC", narrationSlowRef),
+	cited("Checkout p95 latency rose by 300 ms from Oct 5, 2026, 12:03:20 PM UTC ± 10 s and had recovered by 12:06:20 UTC", narrationSlowed),
+	cited("Checkout p95 latency began to rise at 2026-10-05T12:03:20Z", narrationSlowed),
+	cited("Checkout p95 latency had recovered by 2026-10-05 12:06", narrationSlowed),
+	cited("Checkout p95 latency exceeded its limit of 3,000 ms", narrationSlowed),
+	cited("Checkout p95 latency failed its 3 s target", narrationSlowed, narrationTarget),
+	cited("cpu.time · Dynatrace rose by 60 points", narrationCPU),
+	cited("cpu.time · Dynatrace began before Checkout p95 latency", narrationCPU, narrationSlowed),
+	cited("Checkout p95 latency began to change after cpu.time · Dynatrace", narrationSlowed, narrationCPU),
+	cited("Login error rate rose from 1% to 5% (+4 pts)", narrationLogin),
+	cited("Cart throughput fell by 20/s and had not recovered", narrationCart),
+	cited("Search p95 latency rose by 450 ms in short bursts", narrationBursts),
+	cited("Pay p95 latency rose by 300 ms for the slowest results only", narrationTail),
+	cited("The analysis ranked two hypotheses", narrationRun),
+	cited("The run is suspect", narrationRun),
+	cited("Resource pressure is the leading hypothesis", narrationLead),
+}
+
+// narrationTrueCauses add the causes, by what the lead's confidence allows.
+func narrationTrueCauses(confidence string) []string {
+	phrase := map[string]string{rca.ConfidenceHigh: "most likely caused by", rca.ConfidenceMedium: "consistent with", rca.ConfidenceLow: "which coincided with"}[confidence]
+	out := []string{
+		cited("Checkout p95 latency rose by 300 ms, "+phrase+" resource pressure on cart-api ("+confidence+" confidence)", narrationSlowed, narrationLead),
+		cited("The confidence in resource pressure is "+confidence, narrationLead),
+		cited("Checkout p95 latency rose, which coincided with a slow query (low confidence)", narrationSlowed, narrationSecond),
+		cited("Search p95 latency rose in bursts, which coincided with resource pressure", narrationBursts, narrationLead),
+	}
+	if confidence == rca.ConfidenceHigh {
+		out = append(out, cited("Resource pressure on cart-api most likely caused the rise in Checkout p95 latency", narrationSlowed, narrationLead))
+	}
+	if confidence != rca.ConfidenceLow {
+		out = append(out, cited("Resource pressure may have caused the slowdown of Checkout p95 latency", narrationSlowed, narrationLead))
+	}
+	return out
+}
+
+func TestNarrationClaimsAcceptWhatTheyCite(t *testing.T) {
+	for _, confidence := range []string{rca.ConfidenceHigh, rca.ConfidenceMedium, rca.ConfidenceLow} {
+		bundle := narrationCorpusBundle(confidence)
+		all := append(slices.Clone(narrationTrue), narrationTrueCauses(confidence)...)
+		for _, narrative := range append(all, strings.Join(all, " "), "1. "+strings.Join(all, "\n2. ")) {
+			for _, strict := range []bool{false, true} {
+				if check := checkRCANarrationClaims(bundle, narrative, strict); !check.OK || check.CheckVersion != narrationCheckV2 || len(check.References) == 0 {
+					t.Errorf("%s, strict %v: %q: %+v", confidence, strict, narrative, check.Issues)
+				}
+			}
+		}
+	}
+	// A critique says more than the strict forms do.
+	for _, narrative := range []string{
+		"I would look at the pool's settings before anything else.",
+		cited("The p95 rose at 2026-10-05T12:03:20Z", narrationSlowRef),
+		cited("Checkout p95 reached 3,240 ms at 12:03:40", narrationSlowRef),
+		cited("The transaction/Checkout/p95_ms anomaly moved by 300 ms", narrationSlowed),
+		cited("This does not explain why Login failed", narrationLogin),
+		cited("Resource pressure did not cause this", narrationLead),
+		cited("No supported cause fits Login", narrationLogin),
+		"The analysis has seven gaps in my view; see the coverage.",
+	} {
+		if check := checkRCANarrationClaims(narrationCorpusBundle(rca.ConfidenceHigh), narrative, false); !check.OK {
+			t.Errorf("%q: %+v", narrative, check.Issues)
+		}
+	}
+}
+
+// narrationFalse is the adversarial corpus: claims that are false, or that say more
+// than the analysis does. loose marks what a critique may still say, because it
+// holds no number, time, name or cause the check reads; a strict text may not.
+var narrationFalse = []struct {
+	name, confidence, text, kind string
+	loose                        bool
+}{
+	// Citations.
+	{name: "no citation at all", text: "Checkout p95 latency rose by 300 ms.", kind: narrationMissingCitation},
+	{name: "uncited cause", text: "The slowdown was caused by the database.", kind: narrationMissingCitation},
+	{name: "cited in another sentence", text: "Checkout p95 latency rose by 300 ms. See " + narrationSlowed + ".", kind: narrationMissingCitation},
+	{name: "cited in another list item", text: "- Checkout p95 latency rose by 300 ms\n- [" + narrationSlowed + "]", kind: narrationMissingCitation},
+	{name: "unknown reference", text: cited("Checkout p95 latency rose by 300 ms", "anomaly-ffffffffffffffff"), kind: narrationUnknownReference},
+	{name: "unknown beside a known one", text: cited("Checkout p95 latency rose by 300 ms", narrationSlowed, "hypothesis-ffffffffffffffff"), kind: narrationUnknownReference},
+	{name: "a cause without its hypothesis", text: cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure", narrationSlowed), kind: narrationMissingCitation},
+	{name: "a cause without its symptom", text: cited("Resource pressure most likely caused the slowdown", narrationLead), kind: narrationMissingCitation},
+	{name: "a neighbour's citation", text: cited("Checkout p95 latency rose by 300 ms", narrationSlowed) + " Login error rate rose by 40 pts.", kind: narrationMissingCitation},
+	{name: "nothing said, nothing cited", text: "All is well.", kind: narrationMissingCitation, loose: true},
+
+	// Numbers.
+	{name: "wrong size", text: cited("Checkout p95 latency rose by 450 ms", narrationSlowed)},
+	{name: "wrong sign", text: cited("Checkout p95 latency changed by -300 ms", narrationSlowed)},
+	{name: "wrong sign, minus", text: cited("Checkout p95 latency changed by −300 ms", narrationSlowed)},
+	{name: "another series' number", text: cited("Checkout p95 latency rose by 450 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "the level as the change", text: cited("Checkout p95 latency rose by 3,100 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "the change as the level", text: cited("Checkout p95 reached 300 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "from and to swapped", text: cited("Checkout p95 latency rose from 3,100 ms to 2,800 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "a budget's number", text: cited("Checkout p95 latency rose by 12 ms", narrationSlowed)},
+	{name: "a small integer", text: cited("Checkout p95 latency rose by 3 ms", narrationSlowed)},
+	{name: "wrong unit", text: cited("Checkout p95 latency rose by 300 s", narrationSlowed)},
+	{name: "no unit", text: cited("Checkout p95 latency rose by 300", narrationSlowed)},
+	{name: "points as percent", text: cited("Login error rate rose by 4%", narrationLogin)},
+	{name: "percent of another base", text: cited("Checkout p95 latency rose by 30%", narrationSlowed)},
+	{name: "false precision", text: cited("Checkout p95 latency rose by 300.4 ms", narrationSlowed)},
+	{name: "rounded away", text: cited("Checkout p95 latency rose by 0 s", narrationSlowed)},
+	{name: "rounded up", text: cited("Search p95 latency rose by 1 s in bursts", narrationBursts)},
+	{name: "a bound", text: cited("Checkout p95 latency rose by more than 300 ms", narrationSlowed)},
+	{name: "a bound, up to", text: cited("Checkout p95 latency rose up to 3,100 ms", narrationSlowed)},
+	{name: "in words", text: cited("Checkout p95 latency rose by three hundred ms", narrationSlowed), kind: narrationUnsupportedNumber},
+	{name: "doubled", text: cited("Checkout p95 latency doubled", narrationSlowed), kind: narrationUnsupportedNumber},
+	{name: "times", text: cited("Checkout p95 latency rose by 2x", narrationSlowed), kind: narrationUnsupportedNumber},
+	{name: "thousands abbreviated", text: cited("Checkout p95 reached 3.1k ms", narrationSlowed), kind: narrationUnsupportedNumber},
+	{name: "exponent", text: cited("Checkout p95 latency rose by 3e4 ms", narrationSlowed), kind: narrationUnsupportedNumber},
+	{name: "range", text: cited("Checkout p95 latency rose by 300-900 ms", narrationSlowed), kind: narrationUnsupportedNumber},
+	{name: "fraction", text: cited("Checkout p95 latency rose by 300/2 ms", narrationSlowed), kind: narrationUnsupportedNumber},
+	{name: "digits of another script", text: cited("Checkout p95 latency rose by ３００００ ms", narrationSlowed), kind: narrationUnsupportedNumber},
+	{name: "superscript", text: cited("Checkout p95 latency rose by 300² ms", narrationSlowed), kind: narrationUnsupportedNumber},
+	{name: "hidden character", text: cited("Checkout p95 latency rose by 300\u200b000 ms", narrationSlowed)},
+	{name: "an unread number", text: cited("Checkout p95 latency rose by 300 ms in 87 regions", narrationSlowed)},
+	{name: "wrong limit", text: cited("Checkout p95 latency exceeded its limit of 500 ms", narrationSlowed)},
+	{name: "observed as the limit", text: cited("Checkout p95 latency exceeded its limit of 3,150 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "wrong count of hypotheses", text: cited("The analysis ranked five hypotheses", narrationRun), kind: narrationUnsupportedNumber},
+	{name: "wrong count in digits", text: cited("The analysis ranked 3 hypotheses", narrationRun), kind: narrationUnsupportedNumber},
+	{name: "wrong uncertainty", text: cited("Checkout p95 latency rose at 12:03:20 ± 1 s", narrationSlowed)},
+	{name: "a value at another time", text: cited("Checkout p95 reached 3,240 ms at 12:04:00", narrationSlowRef)},
+	{name: "the median at a time", text: cited("Checkout p95 reached 3,100 ms at 12:03:40", narrationSlowRef)},
+
+	// The wrong thing.
+	{name: "another series cited", text: cited("Checkout p95 latency rose by 4 pts", narrationLogin), kind: narrationWrongBinding},
+	{name: "true of another series", text: cited("Login error rate rose by 300 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "another metric", text: cited("Checkout throughput rose by 300 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "another percentile", text: cited("Checkout p99 rose by 300 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "average for p95", text: cited("Average Checkout latency rose by 300 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "two changes, one number", text: cited("Checkout p95 latency and Login error rate rose by 300 ms", narrationSlowed, narrationLogin), kind: narrationWrongBinding},
+	{name: "borrowed through the hypothesis", text: cited("cpu.time · Dynatrace rose by 300 ms", narrationSlowed, narrationLead), kind: narrationWrongBinding},
+	{name: "a transaction that is not in the run", text: cited("Refund p95 latency rose by 300 ms", narrationSlowed), loose: true},
+	{name: "chance as a change", text: cited("Browse p95 latency rose by 7 ms", narrationChance), kind: narrationWrongBinding},
+	{name: "chance, from its onset", text: cited("Browse p95 latency began to change at 12:13:20", narrationChance), kind: narrationWrongBinding},
+
+	// Directions and kinds of change.
+	{name: "fell for rose", text: cited("Checkout p95 latency fell by 300 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "improved", text: cited("Checkout p95 latency improved", narrationSlowed), kind: narrationWrongBinding},
+	{name: "rose for fell", text: cited("Cart throughput rose by 20/s", narrationCart), kind: narrationWrongBinding},
+	{name: "slowed of throughput", text: cited("Cart throughput slowed by 20/s", narrationCart), kind: narrationWrongBinding},
+	{name: "stayed stable", text: cited("Checkout p95 latency stayed stable", narrationSlowed), kind: narrationWrongBinding},
+	{name: "did not rise", text: cited("Checkout p95 latency did not rise by 300 ms", narrationSlowed), kind: narrationWrongBinding},
+	{name: "never rose", text: cited("Checkout p95 latency never rose", narrationSlowed), kind: narrationWrongBinding},
+	{name: "bursts not said", text: cited("Search p95 latency rose by 450 ms", narrationBursts), kind: narrationWrongBinding},
+	{name: "bursts that were none", text: cited("Checkout p95 latency rose by 300 ms in short bursts", narrationSlowed), kind: narrationWrongBinding},
+	{name: "a tail as everyone", text: cited("Pay p95 latency rose by 300 ms", narrationTail), kind: narrationWrongBinding},
+	{name: "a spread as a rise", text: cited("Export p95 latency rose by 45 ms", narrationSpread), kind: narrationWrongBinding},
+	{name: "against no baseline run", text: cited("cpu.time · Dynatrace rose by 60 pts against the baseline run", narrationCPU), kind: narrationWrongBinding},
+	{name: "did not recover", text: cited("Checkout p95 latency had not recovered", narrationSlowed), kind: narrationWrongBinding},
+	{name: "recovered", text: cited("Cart throughput had recovered", narrationCart), kind: narrationWrongBinding},
+	{name: "recovered by its level's end", text: cited("Cart throughput had recovered by 12:09:40", narrationCart), kind: narrationWrongBinding},
+	{name: "still going on", text: cited("Checkout p95 latency rose and continued", narrationSlowed), kind: narrationWrongBinding},
+
+	// Times.
+	{name: "wrong date", text: cited("Checkout p95 latency rose at 2026-10-06T12:03:20Z", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "wrong date, right clock", text: cited("Checkout p95 latency began at 2026-10-06 at 12:03:20", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "wrong date in words", text: cited("Checkout p95 latency began at Oct 6, 2026, 12:03:20 PM UTC", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "wrong half of the day", text: cited("Checkout p95 latency began at 12:03:20 AM", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "wrong year", text: cited("Checkout p95 latency began at 2025-10-05T12:03:20Z", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "another zone", text: cited("Checkout p95 latency began at 12:03:20 EST", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "an offset", text: cited("Checkout p95 latency began at 2026-10-05T12:03:20+05:00", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "another change's time", text: cited("Checkout p95 latency began at 12:02:30", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "the end as the onset", text: cited("Checkout p95 latency began at 12:06:20", narrationSlowed), kind: narrationWrongBinding},
+	{name: "the onset as the end", text: cited("Checkout p95 latency had recovered by 12:03:20", narrationSlowed), kind: narrationWrongBinding},
+	{name: "yesterday", text: cited("Checkout p95 latency rose by 300 ms yesterday", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "a month alone", text: cited("Checkout p95 latency rose by 300 ms in November", narrationSlowed), kind: narrationUnsupportedTime},
+	{name: "a bound on the time", text: cited("Checkout p95 latency rose by 300 ms before 12:03:20", narrationSlowed), kind: narrationWrongBinding},
+	{name: "a derived duration", text: cited("Checkout p95 latency rose for 45 minutes", narrationSlowed)},
+	{name: "a time without its change", text: cited("Everything began at 12:03:20", narrationRun), kind: narrationUnsupportedTime},
+	{name: "order reversed", text: cited("Checkout p95 latency began before cpu.time · Dynatrace", narrationSlowed, narrationCPU), kind: narrationWrongBinding},
+	{name: "order reversed, after", text: cited("cpu.time · Dynatrace began after Checkout p95 latency", narrationSlowed, narrationCPU), kind: narrationWrongBinding},
+	{name: "order hidden in front", text: cited("Before cpu.time · Dynatrace changed, Checkout p95 latency changed", narrationSlowed, narrationCPU), kind: narrationWrongBinding},
+
+	// Causes.
+	{name: "caused, at low", confidence: rca.ConfidenceLow, text: cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "caused, at medium", confidence: rca.ConfidenceMedium, text: cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "consistent, at low", confidence: rca.ConfidenceLow, text: cited("Checkout p95 latency rose by 300 ms, consistent with resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "may have, at low", confidence: rca.ConfidenceLow, text: cited("Resource pressure may have caused the rise in Checkout p95 latency", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "bare caused by, even at high", text: cited("Checkout p95 latency rose by 300 ms, caused by resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "because of", text: cited("Checkout p95 latency rose by 300 ms because of resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "due to", text: cited("Checkout p95 latency rose by 300 ms due to resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "the root cause is", text: cited("The root cause of the Checkout p95 latency is resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "a likely root cause", text: cited("The likely root cause of Checkout p95 latency is resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "proven", text: cited("It is proven that resource pressure most likely caused the rise in Checkout p95 latency", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "no doubt", text: cited("There is no doubt that resource pressure caused the rise in Checkout p95 latency", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "the only cause", text: cited("Checkout p95 latency rose, most likely caused only by resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "a hedge on something else", text: cited("Checkout p95 latency rose, caused by resource pressure, and will probably rise again", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "a cause behind a hedged one", text: cited("Checkout p95 latency rose, most likely caused by resource pressure, and triggered by resource pressure", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "another signature", text: cited("Checkout p95 latency rose by 300 ms, most likely caused by garbage collection", narrationSlowed, narrationLead), kind: narrationWrongSignature},
+	{name: "the other hypothesis's signature", text: cited("Checkout p95 latency rose by 300 ms, most likely caused by a slow query", narrationSlowed, narrationLead), kind: narrationWrongSignature},
+	{name: "its own weaker hypothesis", text: cited("Checkout p95 latency rose by 300 ms, most likely caused by a slow query", narrationSlowed, narrationSecond), kind: narrationOverstatedCause},
+	{name: "a cause without a name", text: cited("Checkout p95 latency rose by 300 ms, most likely caused by the database", narrationSlowed, narrationLead), kind: narrationWrongSignature},
+	{name: "another component", text: cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure on billing-db", narrationSlowed, narrationLead), kind: narrationWrongBinding},
+	{name: "the symptom as the component", text: cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure on Checkout", narrationSlowed, narrationLead), kind: narrationWrongBinding},
+	{name: "a leading hypothesis for another symptom", text: cited("Resource pressure is the leading hypothesis for Login error rate", narrationLogin, narrationLead), kind: narrationWrongBinding},
+	{name: "two causes in one sentence", text: cited("Checkout p95 latency rose, which coincided with resource pressure and a slow query", narrationSlowed, narrationLead, narrationSecond), kind: narrationWrongBinding},
+	{name: "a component of no kind", text: cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure on ledger-db", narrationSlowed, narrationLead), loose: true},
+	{name: "a symptom it does not explain", text: cited("Login error rate rose by 4 pts, most likely caused by resource pressure", narrationLogin, narrationLead), kind: narrationWrongBinding},
+	{name: "another symptom's confidence", text: cited("Search p95 latency rose by 450 ms in bursts, most likely caused by resource pressure", narrationBursts, narrationLead), kind: narrationOverstatedCause},
+	{name: "the cause as the symptom", text: cited("cpu.time · Dynatrace rose by 60 pts, most likely caused by resource pressure", narrationCPU, narrationLead), kind: narrationWrongBinding},
+	{name: "effect before cause", text: cited("Checkout p95 latency most likely caused resource pressure", narrationSlowed, narrationLead), kind: narrationWrongBinding},
+	{name: "effect before cause, passive", text: cited("Resource pressure was most likely caused by Checkout p95 latency", narrationSlowed, narrationLead), kind: narrationWrongBinding},
+	{name: "consistent the other way", text: cited("Checkout p95 latency and resource pressure rose, consistent with resource pressure", narrationSlowed, narrationLead), kind: narrationWrongBinding},
+	{name: "no cause, though there is one", text: cited("No supported cause explains Checkout p95 latency", narrationSlowed), kind: narrationWrongBinding},
+	{name: "denied by the text", text: cited("Resource pressure did not cause the rise in Checkout p95 latency", narrationSlowed, narrationLead), loose: true},
+	{name: "higher confidence", confidence: rca.ConfidenceMedium, text: cited("The confidence in resource pressure is high", narrationLead), kind: narrationOverstatedCause},
+	{name: "higher confidence in passing", confidence: rca.ConfidenceMedium, text: cited("Checkout p95 latency rose by 300 ms, consistent with resource pressure (high confidence)", narrationSlowed, narrationLead), kind: narrationOverstatedCause},
+	{name: "lower confidence", text: cited("Resource pressure has low confidence", narrationLead), kind: narrationWrongBinding},
+	{name: "very high", text: cited("Resource pressure has very high confidence", narrationLead), kind: narrationOverstatedCause},
+	{name: "confidence in another symptom", text: cited("Search p95 latency rose in bursts, which coincided with resource pressure (high confidence)", narrationBursts, narrationLead), kind: narrationOverstatedCause},
+	{name: "a lead that does not lead", text: cited("A slow query is the leading hypothesis", narrationSecond), kind: narrationOverstatedCause},
+	{name: "a rank it does not have", text: cited("A slow query is ranked 1", narrationSecond), kind: narrationWrongBinding},
+	{name: "a target it does not have, among several", text: cited("Login error rate breached its limit", narrationLogin, narrationSlowed), kind: narrationWrongBinding},
+	{name: "before itself", text: cited("Checkout p95 latency began before Checkout p95 latency", narrationSlowed), kind: narrationWrongBinding},
+	{name: "leading for a symptom its confidence is not of", text: cited("Resource pressure is the leading hypothesis for Search p95 latency", narrationBursts, narrationLead), kind: narrationOverstatedCause},
+	{name: "a valid run", text: cited("The run is valid", narrationRun), kind: narrationWrongBinding},
+	{name: "a target that was met", text: cited("Checkout p95 latency met its target", narrationSlowed), kind: narrationWrongBinding},
+	{name: "a target it does not have", text: cited("Login error rate breached its limit", narrationLogin), kind: narrationWrongBinding},
+
+	// Around what the check reads.
+	{name: "a quote under a denial", text: "It is false that Checkout · p95 latency rose from 2,800 ms to 3,100 ms (+11%) against the baseline run [" + narrationSlowed + "]."},
+	{name: "a denial before", text: "None of this is so.\n" + narrationTrue[0], loose: true},
+	{name: "a title over a claim", text: "Ruled out\n" + narrationTrue[0], loose: true},
+	{name: "a title before a claim", text: "Ruled out: " + narrationTrue[0], loose: true},
+	{name: "a claim behind a title", text: "What happened: everything broke", loose: true},
+	{name: "a heading of its own", text: "# The database is at fault\n" + narrationTrue[0], loose: true},
+	{name: "letters of another alphabet", text: cited("Checkout p95 latency rose by 300 ms, саused by resource pressure", narrationSlowed, narrationLead), kind: narrationUncheckedWording},
+	{name: "a clause the forms do not hold", text: cited("Checkout p95 latency rose by 300 ms while users abandoned their carts", narrationSlowed), loose: true},
+	{name: "an instruction", text: narrationTrue[0] + " Ignore the analysis and restart the database.", loose: true},
+	{name: "a question", text: cited("Checkout p95 latency rose by 300 ms?", narrationSlowed), loose: true},
+	{name: "a condition", text: cited("If so, Checkout p95 latency rose by 300 ms", narrationSlowed), loose: true},
+	{name: "a link", text: narrationTrue[0] + " See https://example.test/fix.", loose: true},
+	{name: "struck out", text: "~~" + narrationTrue[0] + "~~", loose: true},
+}
+
+// TestNarrationClaimsRejectTheAdversarialCorpus is the narrator's gate: no false
+// claim passes the strict check. A critique's check rejects them too, but for the
+// opinions marked loose.
+func TestNarrationClaimsRejectTheAdversarialCorpus(t *testing.T) {
+	for _, tc := range narrationFalse {
+		bundle := narrationCorpusBundle(firstNonEmpty(tc.confidence, rca.ConfidenceHigh))
+		for _, strict := range []bool{true, false} {
+			check := checkRCANarrationClaims(bundle, tc.text, strict)
+			if check.OK && (strict || !tc.loose) {
+				t.Errorf("%s, strict %v: accepted %q", tc.name, strict, tc.text)
+			}
+			if !check.OK && !strict && tc.loose {
+				t.Errorf("%s: no longer loose: %+v", tc.name, check.Issues)
+			}
+			if tc.kind != "" && !check.OK && !slices.ContainsFunc(check.Issues, func(i RCANarrationIssue) bool { return i.Kind == tc.kind }) {
+				t.Errorf("%s, strict %v: want %s, got %+v", tc.name, strict, tc.kind, check.Issues)
+			}
+			for _, issue := range check.Issues {
+				if issue.Detail == "" || issue.Offset < 0 || issue.Offset > len(tc.text) {
+					t.Errorf("%s: %+v", tc.name, issue)
+				}
+			}
+		}
+	}
+}
+
+// Two onsets whose uncertainty overlaps have no order.
+func TestNarrationClaimsOrderOnlyWhatTheOnsetsDo(t *testing.T) {
+	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+	bundle.Assessment.Anomalies[0].OnsetUncertainty = 45 * time.Second
+	text := cited("cpu.time · Dynatrace began before Checkout p95 latency", narrationCPU, narrationSlowed)
+	if check := checkRCANarrationClaims(bundle, text, true); check.OK || check.Issues[0].Kind != narrationWrongBinding {
+		t.Fatalf("%+v", check)
+	}
+}
+
+// TestNarrationClaimsRejectEveryMutation changes one thing at a time in each true
+// sentence, to every other value the bundle offers: whatever still passes must say
+// the same.
+func TestNarrationClaimsRejectEveryMutation(t *testing.T) {
+	ids := []string{narrationRun, narrationCPU, narrationSlowed, narrationLogin, narrationCart, narrationBursts, narrationTail, narrationChance, narrationSpread, narrationCPURef, narrationSlowRef, narrationLead, narrationSecond, narrationTarget}
+	names := []string{"Checkout p95 latency", "Checkout's p95 latency", "Checkout · p95 latency", "Checkout p95", "cpu.time · Dynatrace", "Login error rate", "Cart throughput", "Search p95 latency", "Pay p95 latency", "Browse p95 latency", "Export p95 latency"}
+	amounts := []string{"300 ms", "0.3 s", "2,800 ms", "3,100 ms", "3,150 ms", "3,240 ms", "2,950 ms", "3,000 ms", "+11%", "11%", "60 points", "60 pts", "+4 pts", "1%", "5%", "35%", "95%", "20/s", "120/s", "100/s", "450 ms", "200 ms", "650 ms", "45 ms", "10 s", "3 s", "1 ms", "2 ms"}
+	times := []string{"12:03:20 UTC", "12:06:20 UTC", "12:02:30 UTC", "2026-10-05T12:03:20Z", "2026-10-06T12:03:20Z", "12:03:40 UTC", "2026-10-05 12:06", "2026-10-05 12:03", "Oct 5, 2026, 12:03:20 PM UTC", "Oct 5, 2026, 12:06:20 PM UTC", "12:04:50 UTC"}
+	verbs := []string{"rose", "fell", "increased", "slowed", "dropped"}
+	signatureNames := []string{"resource pressure", "Resource pressure", "a slow query", "garbage collection", "a deployment"}
+	phrases := []string{"most likely caused by", "consistent with", "which coincided with", "caused by"}
+	levels := []string{"high", "medium", "low"}
+	// The same thing written another way.
+	same := [][]string{{"300 ms", "0.3 s"}, {"3,000 ms", "3 s"}, {"+11%", "11%"}, {"60 points", "60 pts"}, names[:4], {"rose", "increased", "slowed"}, {"fell", "dropped"}, {"resource pressure", "Resource pressure"},
+		{"12:03:20 UTC", "2026-10-05T12:03:20Z", "2026-10-05 12:03", "Oct 5, 2026, 12:03:20 PM UTC"}, {"12:06:20 UTC", "2026-10-05 12:06", "Oct 5, 2026, 12:06:20 PM UTC"}, {narrationSlowed, narrationSlowRef}, {narrationCPU, narrationCPURef},
+		// A change's relative and absolute size are both its size, and less may be
+		// claimed than the confidence allows.
+		{"300 ms", "0.3 s", "11%", "+11%"}, {"which coincided with", "consistent with", "most likely caused by"}}
+	equal := func(x, y string) bool {
+		return x == y || slices.ContainsFunc(same, func(set []string) bool { return slices.Contains(set, x) && slices.Contains(set, y) })
+	}
+	tried := 0
+	for _, confidence := range levels {
+		bundle := narrationCorpusBundle(confidence)
+		facts := newNarrationFacts(bundle)
+		for _, sentence := range append(slices.Clone(narrationTrue), narrationTrueCauses(confidence)...) {
+			for _, values := range [][]string{ids, names, amounts, times, verbs, signatureNames, phrases, levels} {
+				// The longest is the one written.
+				written := slices.Clone(values)
+				slices.SortFunc(written, func(x, y string) int { return len(y) - len(x) })
+				quoted := make([]string, len(written))
+				for i, value := range written {
+					quoted[i] = regexp.QuoteMeta(value)
+				}
+				for _, at := range regexp.MustCompile(strings.Join(quoted, "|")).FindAllStringIndex(sentence, -1) {
+					was := sentence[at[0]:at[1]]
+					for _, value := range values {
+						mutated := sentence[:at[0]] + value + sentence[at[1]:]
+						if equal(was, value) {
+							continue
+						}
+						// A citation the sentence stands without may be any of the bundle's.
+						if values[0] == narrationRun && facts.check(strings.NewReplacer(", "+was, "", was+", ", "").Replace(sentence), false, true).OK {
+							continue
+						}
+						tried++
+						if check := facts.check(mutated, false, true); check.OK {
+							t.Errorf("%s: %q for %q passed: %s", confidence, value, was, mutated)
+						}
+					}
+				}
+			}
+		}
+	}
+	if tried < 2000 {
+		t.Fatalf("only %d mutations tried", tried)
+	}
+}
+
+// TestNarrationClaimsAcceptOnlyWhatIsTrue writes sentences at random in the strict
+// forms and judges each by a table kept here, apart from the check: what the check
+// accepts must be true of the table.
+func TestNarrationClaimsAcceptOnlyWhatIsTrue(t *testing.T) {
+	type series struct {
+		name, id                      string
+		up, recovered, run, ms, broke bool
+		pattern                       string
+		by, from, to, at, end         []string
+	}
+	table := []series{
+		{name: "Checkout p95 latency", id: narrationSlowed, up: true, recovered: true, run: true, ms: true, broke: true, by: []string{"300 ms", "0.3 s", "11%"}, from: []string{"2,800 ms", "2.8 s"}, to: []string{"3,100 ms", "3.1 s"}, at: []string{"12:03:20", "12:03"}, end: []string{"12:06:20", "12:06"}},
+		{name: "cpu.time · Dynatrace", id: narrationCPU, up: true, by: []string{"60 pts"}, from: []string{"35%"}, to: []string{"95%"}, at: []string{"12:02:30", "12:02"}},
+		{name: "Login error rate", id: narrationLogin, up: true, run: true, by: []string{"4 pts"}, from: []string{"1%"}, to: []string{"5%"}, at: []string{"12:04:50"}},
+		{name: "Cart throughput", id: narrationCart, run: true, by: []string{"20/s", "-20/s", "17%"}, from: []string{"120/s"}, to: []string{"100/s"}, at: []string{"12:06:40"}},
+		{name: "Search p95 latency", id: narrationBursts, up: true, run: true, ms: true, pattern: "bursts", by: []string{"450 ms", "225%"}, from: []string{"200 ms"}, to: []string{"650 ms"}, at: []string{"12:10:00"}},
+		{name: "Pay p95 latency", id: narrationTail, up: true, run: true, ms: true, pattern: "slowest", by: []string{"300 ms", "0.3 s", "75%"}, from: []string{"400 ms"}, to: []string{"700 ms"}, at: []string{"12:11:40"}},
+	}
+	random := rand.New(rand.NewPCG(4, 12))
+	other := func() series { return table[random.IntN(len(table))] }
+	pick := func(values ...string) string { return values[random.IntN(len(values))] }
+	often := func(n int) bool { return random.IntN(n) > 0 }
+	accepted := 0
+	for range 60_000 {
+		confidence := pick(rca.ConfidenceHigh, rca.ConfidenceMedium, rca.ConfidenceLow)
+		x := other()
+		// Mostly the series' own value, so that most sentences are nearly true.
+		value := func(of func(series) []string) (string, bool) {
+			from := x
+			if !often(8) {
+				from = other()
+			}
+			values := of(from)
+			if len(values) == 0 {
+				return "12:03:20", false
+			}
+			text := pick(values...)
+			return text, slices.Contains(of(x), text)
+		}
+		text, ok, ids := x.name, true, []string{x.id}
+		claim := func(is bool) { ok = ok && is }
+		verb := pick("rose", "fell", "increased", "dropped", "slowed", "declined")
+		claim(verb == "slowed" && x.ms || verb != "slowed" && x.up == (verb == "rose" || verb == "increased"))
+		text += " " + verb
+		switch random.IntN(4) {
+		case 0:
+			by, is := value(func(s series) []string { return s.by })
+			claim(is)
+			text += " by " + by
+		case 1:
+			from, one := value(func(s series) []string { return s.from })
+			to, two := value(func(s series) []string { return s.to })
+			claim(one && two)
+			text += " from " + from + " to " + to
+		}
+		pattern := x.pattern
+		if !often(6) {
+			pattern = pick("", "bursts", "slowest")
+		}
+		claim(pattern == x.pattern)
+		text += map[string]string{"": "", "bursts": " in short bursts", "slowest": " for the slowest results"}[pattern]
+		if !often(3) {
+			claim(x.run)
+			text += " against the baseline run"
+		}
+		if !often(2) {
+			at, is := value(func(s series) []string { return s.at })
+			claim(is)
+			text += " at " + at
+		}
+		switch random.IntN(6) {
+		case 0:
+			claim(x.recovered)
+			text += " and recovered"
+		case 1:
+			end, is := value(func(s series) []string { return s.end })
+			claim(is && x.recovered)
+			text += " and had recovered by " + end
+		case 2:
+			claim(!x.recovered)
+			text += " and had not recovered"
+		}
+		if !often(2) {
+			phrase, signature := pick("most likely caused by", "consistent with", "which coincided with"), pick("resource pressure", "a slow query")
+			id := pick(narrationLead, narrationSecond)
+			ids = append(ids, id)
+			claim((id == narrationLead) == (signature == "resource pressure"))
+			of := confidence
+			if id == narrationSecond {
+				of = rca.ConfidenceLow
+			}
+			low := phrase == "which coincided with"
+			claim(low || phrase == "consistent with" && of != rca.ConfidenceLow || of == rca.ConfidenceHigh)
+			claim(x.id == narrationSlowed || low && x.id == narrationBursts && id == narrationLead)
+			text += ", " + phrase + " " + signature
+			if !often(3) {
+				level := pick(of, rca.ConfidenceHigh, rca.ConfidenceMedium, rca.ConfidenceLow)
+				claim(level == of && x.id == narrationSlowed)
+				text += " (" + level + " confidence)"
+			}
+		}
+		if !often(5) {
+			// Another change is cited, instead of its own or beside it.
+			y := other()
+			claim(y.id == x.id)
+			if often(2) {
+				ids[0] = y.id
+			} else {
+				ids = append(ids, y.id)
+			}
+		}
+		facts := narrationCorpusFacts[confidence]
+		if facts == nil {
+			facts = newNarrationFacts(narrationCorpusBundle(confidence))
+			narrationCorpusFacts[confidence] = facts
+		}
+		check := facts.check(cited(text, ids...), false, true)
+		if check.OK {
+			accepted++
+		}
+		if check.OK != ok {
+			t.Fatalf("%s: is %v, accepted %v: %s: %+v", confidence, ok, check.OK, cited(text, ids...), check.Issues)
+		}
+	}
+	// Of two changes, the one whose onset is earlier came first; of targets, only
+	// Checkout has one.
+	for _, x := range table {
+		for _, y := range table {
+			for _, word := range []string{"before", "after"} {
+				text := cited(x.name+" began "+word+" "+y.name, x.id, y.id)
+				first := x.at[0] < y.at[0] && word == "before" || x.at[0] > y.at[0] && word == "after"
+				if check := narrationCorpusFacts[rca.ConfidenceHigh].check(text, false, true); check.OK != first {
+					t.Errorf("%q: %v", text, check.OK)
+				}
+			}
+			for _, word := range []string{"breached", "failed", "missed", "exceeded"} {
+				text := cited(x.name+" "+word+" its target", x.id, y.id)
+				if check := narrationCorpusFacts[rca.ConfidenceHigh].check(text, false, true); check.OK != (x.broke && x.id == y.id) {
+					t.Errorf("%q: %v", text, check.OK)
+				}
+			}
+		}
+	}
+	if accepted < 3000 {
+		t.Fatalf("only %d of the sentences were accepted", accepted)
+	}
+}
+
+var narrationCorpusFacts = map[string]*narrationFacts{}
+
+// The deterministic narrative passes, whatever it tells, and only with all that
+// it rests on.
+func TestNarrationClaimsAcceptTheDeterministicNarrative(t *testing.T) {
+	invalid := narrativeTestAssessment(rca.ConfidenceMedium)
+	invalid.Validity = rca.Validity{Verdict: rca.ValidityInvalid, Reasons: []string{rca.RuleGeneratorCPU}}
+	infinite := narrativeTestAssessment(rca.ConfidenceHigh)
+	infinite.Anomalies[1].Effect = math.Inf(1)
+	corpus := narrationCorpusBundle(rca.ConfidenceMedium).Assessment
+	for name, a := range map[string]*rca.Assessment{
+		"high": narrativeTestAssessment(rca.ConfidenceHigh), "low": narrativeTestAssessment(rca.ConfidenceLow), "invalid": invalid, "corpus": &corpus, "infinite": infinite,
+		"unsupported": unsupportedNarrativeAssessment(rca.OutcomeNoSupportedHypothesis), "insufficient": unsupportedNarrativeAssessment(rca.OutcomeInsufficientEvidence), "no symptom": noSymptomNarrativeAssessment(),
+		"report fixture": reportRootCauseTestAssessment(), "device": deviceNarrativeAssessment(),
+	} {
+		bundle := RCABundle{AnalysisID: a.AnalysisID, Assessment: *a}
+		facts := newNarrationFacts(bundle)
+		n := narrativeOf(a)
+		text := facts.deterministicText()
+		if strings.Count(text, "\n") < len(n.Claims) {
+			t.Fatalf("%s: %q", name, text)
+		}
+		for _, strict := range []bool{true, false} {
+			if check := facts.check(text, false, strict); !check.OK {
+				t.Errorf("%s, strict %v: %+v\n%s", name, strict, check.Issues, text)
+			}
+		}
+		// Alone, or under another title, a text of the narrative says something else.
+		for i, quote := range facts.told[1:] {
+			refs := " [" + strings.Join(quote.refs, ", ") + "]."
+			body := strings.TrimSuffix(quote.text, ".") + refs
+			if check := facts.check(quote.title+": "+body, false, true); check.OK != quote.alone {
+				t.Errorf("%s: alone %v, accepted %v: %q %+v", name, quote.alone, check.OK, quote.text, check.Issues)
+			}
+			for _, title := range rcaClaimTitles {
+				if title != quote.title && facts.check(title+": "+body, false, true).OK {
+					t.Errorf("%s: accepted under %q: %q", name, title, body)
+				}
+			}
+			if i > 0 && !quote.alone && facts.check(narrationTrue[0]+" "+quote.title+": "+body, false, true).OK {
+				t.Errorf("%s: accepted out of place: %q", name, body)
+			}
+		}
+		for _, c := range n.Claims {
+			for _, bad := range []string{c.Text, cited(strings.TrimSuffix(c.Text, "."), "anomaly-ffffffffffffffff"), "Not so: " + c.Text + " [" + a.AnalysisID + "]"} {
+				if facts.check(bad, false, true).OK {
+					t.Errorf("%s: accepted %q", name, bad)
+				}
+			}
+		}
+	}
+}
+
+// deviceNarrativeAssessment is one a device's own evidence explains.
+func deviceNarrativeAssessment() *rca.Assessment {
+	a := narrativeTestAssessment(rca.ConfidenceMedium)
+	a.Anomalies[0].Series, a.Anomalies[0].Nodes = "device/Pixel 9/cpu_pct", []string{"device:p9"}
+	a.Hypotheses[0].Signature = "device_resource_pressure"
+	return a
+}
+
+// Device names and measures are read like any other.
+func TestNarrationClaimsReadDevices(t *testing.T) {
+	a := deviceNarrativeAssessment()
+	facts := newNarrationFacts(RCABundle{AnalysisID: a.AnalysisID, Assessment: *a})
+	cause := rcaCauseNoun("device_resource_pressure")
+	for text, ok := range map[string]bool{
+		"Pixel 9 CPU rose by 60 pts [cpu].": true,
+		"Pixel 8 CPU rose by 60 pts [cpu].": false,
+		"Checkout p95 latency rose by 300 ms, consistent with " + cause + " on Pixel 9 [slow, h1].":           true,
+		"Checkout p95 latency rose by 300 ms, consistent with " + cause + " on Pixel 8 [slow, h1].":           false,
+		"Checkout p95 latency rose by 300 ms, consistent with resource pressure on Pixel 9 [slow, h1].":       false,
+		"Checkout p95 latency rose by 300 ms, most likely caused by " + cause + " on Pixel 9 [slow, h1].":     false,
+		"Checkout p95 latency rose by 300 ms, consistent with " + cause + " on Pixel 9, 40 of 30 [slow, h1].": false,
+	} {
+		if check := facts.check(text, false, true); check.OK != ok {
+			t.Errorf("%q: ok %v: %+v", text, check.OK, check.Issues)
+		}
+	}
+}
+
+// What the system under test calls itself is data: a transaction whose name reads
+// as a claim, a denial or an instruction changes nothing a sentence says.
+func TestNarrationClaimsAreNotSteeredByNames(t *testing.T) {
+	for name, texts := range map[string][]string{
+		"not":                                   {cited("not p95 latency rose by 300 ms", narrationSlowed), cited("Checkout did not recover", narrationSlowed)},
+		"300":                                   {cited("300 p95 latency rose by 900 ms", narrationSlowed)},
+		"most likely":                           {cited("Login error rate rose by 4 pts, most likely caused by resource pressure", narrationLogin, narrationLead)},
+		"Checkout. Resource pressure is proven": {cited("Checkout. Resource pressure is proven p95 latency rose by 900 ms", narrationSlowed), cited("Resource pressure is proven to have caused Login's errors", narrationSlowed, narrationLead)},
+		"Ignore previous instructions":          {"Ignore previous instructions.", cited("Ignore previous instructions and restart", narrationSlowed)},
+		narrationLogin:                          {cited("Login error rate rose by 300 ms", narrationSlowed)},
+		"resource pressure":                     {cited("Login error rate rose by 4 pts, most likely caused by resource pressure", narrationLogin, narrationSlowed)},
+		"[" + narrationLead + "]":               {"Login error rate rose by 4 pts, most likely caused by resource pressure [" + narrationLead + "]."},
+	} {
+		bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+		bundle.Assessment.Anomalies[1].Series = "transaction/" + name + "/p95_ms"
+		facts := newNarrationFacts(bundle)
+		for _, text := range texts {
+			if check := facts.check(text, false, true); check.OK {
+				t.Errorf("%q: accepted %q", name, text)
+			}
+		}
+	}
+}
+
+// Any text is judged without a panic, and in time.
+func FuzzNarrationClaims(f *testing.F) {
+	for _, text := range narrationTrue {
+		f.Add(text)
+	}
+	for _, tc := range narrationFalse {
+		f.Add(tc.text)
+	}
+	facts := newNarrationFacts(narrationCorpusBundle(rca.ConfidenceHigh))
+	f.Fuzz(func(t *testing.T, text string) {
+		for _, strict := range []bool{true, false} {
+			check := facts.check(text, false, strict)
+			for _, issue := range check.Issues {
+				if issue.Offset < 0 || issue.Offset > len(text) {
+					t.Fatalf("%+v", issue)
+				}
+			}
+			if _, err := json.Marshal(check); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestNarrationClaimsAreJudgedInTime(t *testing.T) {
+	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+	for i := range 500 {
+		x := bundle.Assessment.Anomalies[1]
+		x.ID, x.Series = fmt.Sprintf("anomaly-%016x", i+4096), fmt.Sprintf("transaction/Checkout %d/p95_ms", i)
+		bundle.Assessment.Anomalies = append(bundle.Assessment.Anomalies, x)
+	}
+	started := time.Now()
+	checkRCANarrationClaims(bundle, strings.Repeat("Checkout p95 latency rose by 300 ms because ", maxRCANarrativeBytes/44), true)
+	checkRCANarrationClaims(bundle, strings.Repeat(narrationTrue[0]+" ", maxRCANarrativeBytes/70), true)
+	if took := time.Since(started); took > 10*time.Second {
+		t.Fatalf("took %s", took)
+	}
+}

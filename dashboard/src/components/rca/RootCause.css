@@ -411,6 +411,10 @@
   padding-left: 20px;
 }
 
+.rca-write-up-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .rca-verdict-note {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

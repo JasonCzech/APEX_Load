@@ -37401,6 +37401,7 @@ export interface operations {
               "policy"?: string;
               "signature_set"?: string;
             }) | null;
+            "narrate"?: boolean;
             "origin"?: string;
             "presented": boolean;
             "request"?: ({
@@ -37793,6 +37794,7 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
+          "check_version"?: number;
           "narrative"?: string;
         };
       };
@@ -37801,7 +37803,14 @@ export interface operations {
       "200": {
         content: {
           "application/json": {
+            "advisories"?: Array<{
+              "detail": string;
+              "kind": string;
+              "offset": number;
+              "text": string;
+            }>;
             "bundle_truncated": boolean;
+            "check_version"?: number;
             "issues": Array<{
               "detail": string;
               "kind": string;
@@ -48654,6 +48663,7 @@ export interface operations {
                 "auto_analyze"?: boolean;
                 "auto_enrich"?: boolean;
                 "enabled"?: boolean;
+                "narrate"?: boolean;
                 "present"?: boolean;
               };
               "updated_at"?: string;
@@ -49314,6 +49324,7 @@ export interface operations {
       content: {
         "application/json": {
           "author_kind"?: string;
+          "check_version"?: number;
           "model"?: string;
           "narrative"?: string;
         };
@@ -49326,7 +49337,14 @@ export interface operations {
             "analysis_id": string;
             "author_kind": string;
             "check": {
+              "advisories"?: Array<{
+                "detail": string;
+                "kind": string;
+                "offset": number;
+                "text": string;
+              }>;
               "bundle_truncated": boolean;
+              "check_version"?: number;
               "issues": Array<{
                 "detail": string;
                 "kind": string;
@@ -96189,6 +96207,7 @@ export interface operations {
                   "auto_analyze": boolean;
                   "auto_enrich": boolean;
                   "enabled": boolean;
+                  "narrate": boolean;
                   "present": boolean;
                 };
                 "updated_at": string;
@@ -96320,6 +96339,7 @@ export interface operations {
                 "auto_analyze": boolean;
                 "auto_enrich": boolean;
                 "enabled": boolean;
+                "narrate": boolean;
                 "present": boolean;
               };
             };
@@ -96331,6 +96351,7 @@ export interface operations {
                 "auto_analyze": boolean;
                 "auto_enrich": boolean;
                 "enabled": boolean;
+                "narrate": boolean;
                 "present": boolean;
               };
             };
@@ -96344,6 +96365,7 @@ export interface operations {
                 "auto_analyze": boolean;
                 "auto_enrich": boolean;
                 "enabled": boolean;
+                "narrate": boolean;
                 "present": boolean;
               };
               "updated_at": string;
@@ -97408,6 +97430,7 @@ export interface operations {
               "policy"?: string;
               "signature_set"?: string;
             }) | null;
+            "narrate"?: boolean;
             "origin"?: string;
             "presented": boolean;
             "request"?: ({
@@ -98366,6 +98389,7 @@ export interface operations {
               "policy"?: string;
               "signature_set"?: string;
             }) | null;
+            "narrate"?: boolean;
             "origin"?: string;
             "presented": boolean;
             "request"?: ({
@@ -256259,6 +256283,7 @@ export interface operations {
                 "auto_analyze"?: boolean;
                 "auto_enrich"?: boolean;
                 "enabled"?: boolean;
+                "narrate"?: boolean;
                 "present"?: boolean;
               };
               "updated_at"?: string;
@@ -256369,6 +256394,7 @@ export interface operations {
                   "auto_analyze": boolean;
                   "auto_enrich": boolean;
                   "enabled": boolean;
+                  "narrate": boolean;
                   "present": boolean;
                 };
                 "updated_at": string;
@@ -256528,6 +256554,7 @@ export interface operations {
             "auto_analyze"?: boolean;
             "auto_enrich"?: boolean;
             "enabled"?: boolean;
+            "narrate"?: boolean;
             "present"?: boolean;
           };
         };
@@ -256545,6 +256572,7 @@ export interface operations {
                 "auto_analyze": boolean;
                 "auto_enrich": boolean;
                 "enabled": boolean;
+                "narrate": boolean;
                 "present": boolean;
               };
             };
@@ -256556,6 +256584,7 @@ export interface operations {
                 "auto_analyze": boolean;
                 "auto_enrich": boolean;
                 "enabled": boolean;
+                "narrate": boolean;
                 "present": boolean;
               };
             };
@@ -256569,6 +256598,7 @@ export interface operations {
                 "auto_analyze": boolean;
                 "auto_enrich": boolean;
                 "enabled": boolean;
+                "narrate": boolean;
                 "present": boolean;
               };
               "updated_at": string;
@@ -256808,6 +256838,7 @@ export interface operations {
                   "auto_analyze": boolean;
                   "auto_enrich": boolean;
                   "enabled": boolean;
+                  "narrate": boolean;
                   "present": boolean;
                 };
                 "updated_at": string;
@@ -274133,6 +274164,84 @@ export interface operations {
       };
     };
   };
+  "handleWriteUpRCAAnalysis": {
+    parameters: {
+      "path": {
+        "analysis_id": string;
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "analysis_id": string;
+            "attempts": number;
+            "check": {
+              "advisories"?: Array<{
+                "detail": string;
+                "kind": string;
+                "offset": number;
+                "text": string;
+              }>;
+              "bundle_truncated": boolean;
+              "check_version"?: number;
+              "issues": Array<{
+                "detail": string;
+                "kind": string;
+                "offset": number;
+                "text": string;
+              }>;
+              "numbers": number;
+              "ok": boolean;
+              "references": Array<string>;
+            };
+            "headline": string;
+            "model"?: string;
+            "narrative": string;
+            "provider"?: string;
+            "reason"?: string;
+            "revision": number;
+            "source": string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
 }
 
 export interface paths {
@@ -276239,6 +276348,9 @@ export interface paths {
   };
   "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check": {
     "post": operations["handleCheckRCANarration"];
+  };
+  "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narrative": {
+    "post": operations["handleWriteUpRCAAnalysis"];
   };
   "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts": {
     "get": operations["handleListRCAVerdicts"];

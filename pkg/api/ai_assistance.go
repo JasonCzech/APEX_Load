@@ -838,6 +838,7 @@ func aiWorkflowAuditEvents() []string {
 		"ai.agent.credentials.delete",
 		"ai.agent.test_connection",
 		"ai.agent.chat",
+		"rca.narrative.generate",
 		"script.authoring_session.approve",
 		"auth.audit_events.export",
 	}

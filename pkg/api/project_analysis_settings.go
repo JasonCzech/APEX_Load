@@ -35,6 +35,9 @@ type AnalysisRootCauseGates struct {
 	AutoAnalyze bool `json:"auto_analyze"`
 	// AutoEnrich freezes an enriched evidence revision at archive finalize.
 	AutoEnrich bool `json:"auto_enrich"`
+	// Narrate lets the configured AI model write a completed analysis up when an
+	// editor asks, where the AI policy allows it. Only the project turns it on.
+	Narrate bool `json:"narrate"`
 }
 
 // AnalysisBusinessKeyGates are the business-key gates for one project.
@@ -69,7 +72,7 @@ func analysisGatesFromSettings(settings *storage.ProjectAnalysisSettings) Analys
 	return AnalysisGates{
 		RootCause: AnalysisRootCauseGates{
 			Enabled: settings.RootCause.Enabled, Present: settings.RootCause.Present,
-			AutoAnalyze: settings.RootCause.AutoAnalyze, AutoEnrich: settings.RootCause.AutoEnrich,
+			AutoAnalyze: settings.RootCause.AutoAnalyze, AutoEnrich: settings.RootCause.AutoEnrich, Narrate: settings.RootCause.Narrate,
 		},
 		BusinessKeys: AnalysisBusinessKeyGates{Enabled: settings.BusinessKeys.Enabled},
 	}
@@ -84,6 +87,7 @@ func combineAnalysisGates(env, settings AnalysisGates) AnalysisGates {
 			Present:     env.RootCause.Present || settings.RootCause.Present,
 			AutoAnalyze: env.RootCause.AutoAnalyze || settings.RootCause.AutoAnalyze,
 			AutoEnrich:  env.RootCause.AutoEnrich || settings.RootCause.AutoEnrich,
+			Narrate:     settings.RootCause.Narrate,
 		},
 		BusinessKeys: AnalysisBusinessKeyGates{Enabled: env.BusinessKeys.Enabled || settings.BusinessKeys.Enabled},
 	}

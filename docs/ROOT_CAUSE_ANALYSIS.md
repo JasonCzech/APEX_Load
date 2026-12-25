@@ -2160,6 +2160,7 @@ viewers read it, each save is a new revision and an audit event
 | Show root cause (`root_cause.present`) | Summary, Results, the dashboard, Command Center, Diagnostics and reports present v2 (each response carries `presented`) | `APEXLOAD_RCA_V2_PRESENT_PROJECTS` |
 | Analyze every archived run (`root_cause.auto_analyze`) | Queues an analysis when a run's archive is finalized; needs `enabled` | `APEXLOAD_RCA_AUTO_ANALYZE_PROJECTS` |
 | Capture provider evidence at archive time (`root_cause.auto_enrich`) | Freezes an enriched evidence revision at finalize, and asks the run's providers again after an analysis (see Enrichment below) | `APEXLOAD_RCA_AUTO_ENRICH_PROJECTS` |
+| Let AI write up an analysis (`root_cause.narrate`) | Editors can have the configured AI provider write a completed analysis up, if the AI policy allows it (see AI write-ups below); off by default | none |
 | Business-key lookups (`business_keys.enabled`) | See [Business keys](NATIVE_ANALYTICS.md#business-keys) | `APEXLOAD_BUSINESS_KEY_PROJECTS` |
 
 A flag is on when the project sets it **or** the deployment's list names the
@@ -2213,7 +2214,8 @@ summary's view lists its own findings the same way, with no hypothesis.
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff?hypothesis=&format=markdown\|json` | Viewer | One hypothesis (the leading one unless named) as a ticket, in Markdown or as `apexload.rca_handoff.v1` JSON (see Tickets below); 404 without such a hypothesis, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff?against=` | Viewer | `apexload.rca_revision_diff.v1`: what differs from another analysis of the run, by default the one completed before it (see History below); 404 for an unknown `against`, 409 until both have completed |
 | `GET /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history?run=&limit=` | Viewer | `apexload.rca_history.v1`: what the analyses of the scenario's runs found, the newest run first (10 unless `limit` says, at most 50), as of `run` when named (see History below) |
-| `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check` | Viewer | Whether a narrative `{narrative}` stays within the analysis's bundle (see Agents and critiques) |
+| `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check` | Viewer | Whether a narrative `{narrative, check_version}` stays within the analysis's bundle (see Agents and critiques) |
+| `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narrative` | Editor | The analysis written up by the configured AI provider, or its own text when none of the model's passes the check (see AI write-ups below); 403 when the project or the AI policy does not allow it, 503 when no provider is configured |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Viewer | The analysis's critiques, oldest first |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Editor | 201 with the stored critique; 422 with the check when the narrative fails it |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts` | Viewer | What analysts said of the analysis, the oldest first, replaced verdicts included (see Analyst verdicts below) |
@@ -2628,7 +2630,27 @@ summary's view lists its own findings the same way, with no hypothesis.
   What the devices logged and showed is not part of what the check reads: a time
   or an ID found only there fails it, but prose that quotes a log line passes. Do
   not quote one, for every viewer of the run can read a critique and a dataset
-  export carries it. The narration check rejects a narrative that cites a reference ID
+  export carries it. The narration check has two versions, and `check_version` in
+  its result says which decided. Version 2 decides when the request says
+  `"check_version": 2`. A request that names none is decided by version 1 for one
+  release, and `advisories` lists what version 2 rejects in it; after that release
+  version 2 decides for all. Stored critiques keep the check they passed.
+  Version 2 reads the narrative one sentence or list item at a time:
+  - A claim with a number, a time, a series' name or a causal word cites the IDs it
+    rests on, in the same claim (`missing_citation`).
+  - Its numbers, times, directions and names are of what it cites, in the right
+    unit, sign and place: `from` is what a series was, `to` what it became, `by`
+    how much it changed (`wrong_binding`, `unsupported_number`,
+    `unsupported_time`). A claim with a number, time or direction cites one change.
+    Small counts are checked too; a list's own numbering is not. Times are UTC.
+  - A cause is stated no more strongly than its hypothesis's confidence: `most
+    likely caused by` for high, `consistent with` for medium, `coincided with` for
+    low, and never `the root cause is` (`overstated_cause`). The claim names that
+    hypothesis's cause (`wrong_signature`) and one of its symptoms.
+  - Opinions that hold none of these are not read, so a critique that passes is not
+    thereby true.
+
+  Version 1 rejects a narrative that cites a reference ID
   (`anomaly-…`, `hypothesis-…`, `evidence-…` or the analysis ID) the bundle
   does not hold, a time or date no bundle time matches at the precision
   written, or a number no bundle number rounds to at the precision written.
@@ -2638,8 +2660,21 @@ summary's view lists its own findings the same way, with no hypothesis.
   not checked. A critique is a narrative that passed the check, stored apart
   from the analysis with its author kind (`agent` or `analyst`), model and
   author, at most 100 per analysis; it never changes the assessment and
-  goes with its run. External LLM wiring stays disabled: the explain
-  provider remains `deterministic-local`.
+  goes with its run. The explain provider remains `deterministic-local`.
+- **AI write-ups.** Where a project turns on `root_cause.narrate`, a system
+  administrator has configured the AI agent and the AI policy allows its provider
+  for the project, the analysis response says `narrate` and an editor can press
+  **Write up with AI**. The provider gets the analysis's own statements, its
+  changes and its leading hypotheses, with the names of transactions, components
+  and devices in them; it gets no log line, evidence excerpt, locator or link.
+  Its text is held to version 2 of the check in a stricter form: every sentence
+  cites what it rests on and either repeats a statement of the analysis or has one
+  of the few forms the check reads in full, so what the check cannot judge is
+  rejected (`unchecked_wording`). A rejected text goes back once with the issues.
+  When the second fails too, or the provider does not answer, the response holds
+  the analysis's own text with `source: analysis` and the `reason`. `headline` is
+  always the analysis's own. A write-up is not stored, appears in no report,
+  export or notification, and leaves an `rca.narrative.generate` audit event.
 - **Clients.** `apexctl rca analyze --id RUN [--enrich] [--baseline-id RUN]`,
   `apexctl rca status --id RUN --analysis-id ID`, `apexctl rca show --id RUN`
   (`--format table` or `markdown` writes the response's `view` for people, with
@@ -2656,8 +2691,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   decides mappings (`approve` and `reject` take `--candidate ID` or a pair, and
   `--revision` refuses if the decision changed since it was read); MCP tools
   `run_rca_analyze`, `run_rca_status`, `run_rca_assessment`,
-  `run_rca_bundle`, `run_rca_check_narration`, `run_rca_critiques` and
-  `run_rca_critique_add`, and `rca_mapping_candidates`, `rca_mapping_list`,
+  `run_rca_bundle`, `run_rca_check_narration`, `run_rca_critiques`,
+  `run_rca_critique_add` and `run_rca_write_up`, and `rca_mapping_candidates`, `rca_mapping_list`,
   `rca_mapping_get`, `rca_mapping_create`, `rca_mapping_update` and
   `rca_mapping_delete`.
 

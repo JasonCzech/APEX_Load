@@ -26,12 +26,24 @@ const (
 	narrationUnsupportedTime   = "unsupported_time"
 )
 
+// The versions of the check. Version 1 asks only that every reference, number
+// and time be somewhere in the bundle. Version 2 (rca_narration_rules.go) holds
+// each claim against what that claim cites.
+const (
+	narrationCheckV1 = 1
+	narrationCheckV2 = 2
+)
+
 // RCANarrationCheck says whether a narrative about an analysis stays within
-// its bundle: every reference ID it cites must be in the bundle, and every
-// number and time must match the bundle's within the rounding the narrative
-// shows. A narrative that fails is rejected; nothing is stored.
+// its bundle. A narrative that fails is rejected; nothing is stored.
 type RCANarrationCheck struct {
-	OK         bool                `json:"ok"`
+	OK bool `json:"ok"`
+	// CheckVersion is the version whose rules decided OK; critiques from before
+	// there were two have none, and version 1's.
+	CheckVersion int `json:"check_version,omitempty"`
+	// Advisories are what version 2 rejects in a narrative that asked for no
+	// version, for the one release in which that does not decide OK.
+	Advisories []RCANarrationIssue `json:"advisories,omitempty"`
 	References []string            `json:"references"`
 	Numbers    int                 `json:"numbers"`
 	Issues     []RCANarrationIssue `json:"issues"`
@@ -55,9 +67,30 @@ var (
 	narrationNumberPattern    = regexp.MustCompile(`[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`)
 )
 
-// checkRCANarration checks a narrative against a bundle.
+// checkRCANarrationAs checks a narrative as a request asks: by version 2, or, when
+// it names none, by version 1 with what version 2 rejects as advisories.
+func checkRCANarrationAs(bundle RCABundle, narrative string, version int) RCANarrationCheck {
+	second := checkRCANarrationClaims(bundle, narrative, false)
+	if version == narrationCheckV2 {
+		return second
+	}
+	first := checkRCANarration(bundle, narrative)
+	first.Advisories = second.Issues
+	return first
+}
+
+// validNarrationCheckVersion refuses a version a request may not ask for.
+func validNarrationCheckVersion(w http.ResponseWriter, version int) bool {
+	if version != 0 && version != narrationCheckV2 {
+		writeError(w, http.StatusBadRequest, "check_version must be 2, or left out for version 1 with version 2's findings as advisories")
+		return false
+	}
+	return true
+}
+
+// checkRCANarration is version 1 of the check: a narrative against a bundle.
 func checkRCANarration(bundle RCABundle, narrative string) RCANarrationCheck {
-	out := RCANarrationCheck{References: []string{}, Issues: []RCANarrationIssue{}, BundleTruncated: bundle.Truncated}
+	out := RCANarrationCheck{CheckVersion: narrationCheckV1, References: []string{}, Issues: []RCANarrationIssue{}, BundleTruncated: bundle.Truncated}
 	ids, numbers, times := rcaBundleFacts(bundle)
 	text := []byte(narrative)
 	mask := func(start, end int) {
@@ -302,6 +335,9 @@ func rcaBundleFacts(bundle RCABundle) (map[string]bool, []float64, []time.Time) 
 
 type rcaNarrationRequest struct {
 	Narrative string `json:"narrative"`
+	// CheckVersion 2 has version 2 decide; without it, for one release, version 1
+	// does and version 2's findings are advisories.
+	CheckVersion int `json:"check_version,omitempty"`
 }
 
 // handleCheckRCANarration checks a narrative against a completed analysis's
@@ -320,7 +356,10 @@ func (s *Server) handleCheckRCANarration(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "narrative must be 1 to 32 KiB")
 		return
 	}
-	writeJSON(w, http.StatusOK, checkRCANarration(bundle, request.Narrative))
+	if !validNarrationCheckVersion(w, request.CheckVersion) {
+		return
+	}
+	writeJSON(w, http.StatusOK, checkRCANarrationAs(bundle, request.Narrative, request.CheckVersion))
 }
 
 // Critique authors.
@@ -333,6 +372,8 @@ type rcaCritiqueRequest struct {
 	Narrative  string `json:"narrative"`
 	AuthorKind string `json:"author_kind,omitempty"`
 	Model      string `json:"model,omitempty"`
+	// CheckVersion is rcaNarrationRequest's.
+	CheckVersion int `json:"check_version,omitempty"`
 }
 
 // RCACritique is a review of an analysis: a narrative that passed the
@@ -399,7 +440,10 @@ func (s *Server) handleCreateRCACritique(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "model must be plain text of at most 128 characters")
 		return
 	}
-	check := checkRCANarration(bundle, request.Narrative)
+	if !validNarrationCheckVersion(w, request.CheckVersion) {
+		return
+	}
+	check := checkRCANarrationAs(bundle, request.Narrative, request.CheckVersion)
 	if !check.OK {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "the narrative is not supported by the analysis's bundle", "check": check})
 		return

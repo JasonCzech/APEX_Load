@@ -266,6 +266,9 @@ type RCAAnalysisResponse struct {
 	// AnalysisEnabled says whether the project computes new analyses;
 	// saved ones stay readable when it does not.
 	AnalysisEnabled bool `json:"analysis_enabled"`
+	// Narrate says whether an editor can have the analysis written up by the
+	// configured AI model.
+	Narrate bool `json:"narrate,omitempty"`
 	// AutoAnalyze says whether the project analyzes every archived run.
 	AutoAnalyze bool `json:"auto_analyze,omitempty"`
 	// Request is what the analysis was asked, for asking it again.
@@ -918,8 +921,10 @@ func (s *Server) handleGetRCAAnalysis(w http.ResponseWriter, r *http.Request) {
 // currentRCAAnalysisResponse is rcaAnalysisResponse that also says whether
 // a completed analysis predates the run's current archive.
 func (s *Server) currentRCAAnalysisResponse(ctx context.Context, analysis *storage.RCAAnalysis) RCAAnalysisResponse {
-	out := rcaAnalysisResponse(analysis, projectAnalysisGates(s.store, analysis.ProjectID))
+	gates := projectAnalysisGates(s.store, analysis.ProjectID)
+	out := rcaAnalysisResponse(analysis, gates)
 	if out.Assessment != nil {
+		out.Narrate = s.rcaNarratorAvailable(ctx, analysis.ProjectID, gates)
 		out.ArchiveChanged = s.rcaArchiveChanged(ctx, analysis.TestID, rcaAnalysisPayloadOf(analysis))
 		if out.ArchiveChanged {
 			out.View.Notes = append(out.View.Notes, rcaArchiveChangedNote)

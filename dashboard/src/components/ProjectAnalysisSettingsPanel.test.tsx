@@ -11,7 +11,7 @@ import ProjectAnalysisSettingsPanel from './ProjectAnalysisSettingsPanel'
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../hooks/apiClient', () => ({ request: mocks.request }))
 
-const off = { root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false }, business_keys: { enabled: false } }
+const off = { root_cause: { enabled: false, present: false, auto_analyze: false, auto_enrich: false, narrate: false }, business_keys: { enabled: false } }
 const response = (changes: Partial<ProjectAnalysisSettingsResponse> = {}): ProjectAnalysisSettingsResponse => ({
   project_id: 'p-1', settings: { ...off, revision: 0 }, forced_by_env: off, effective: off, ...changes,
 })

@@ -3026,6 +3026,13 @@ there if they know. The verdict appears beside the hypothesis with its author. I
 not change the confidence, and a re-analysis starts without verdicts. A new verdict of
 yours replaces your last one on the same hypothesis; the old one stays listed.
 
+**Having it written up.** Where a project administrator turned on **Let AI write up an
+analysis** and a system administrator configured an AI provider that policy allows,
+editors see **Write up with AI**. It sends the analysis's statements, with the names in
+them, to that provider. Only a text in which every sentence cites the analysis and passes
+the check against it is shown; otherwise the panel says so and the analysis stands as it
+is. The text is not saved and is in no report.
+
 **Accepting a known cause.** A project administrator can open **Accept this cause** on a
 hypothesis and give a reason and a time to accept it until. Every run of the project then
 labels that cause **Accepted**, and neither the dashboard's attention list nor the

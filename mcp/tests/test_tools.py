@@ -326,6 +326,7 @@ async def test_rca_v2_tools_call_expected_routes():
         (tool("run_rca_check_narration"), {"path_params": {"id": "run-1", "analysis_id": "a1"}, "payload": {"narrative": "anomaly-0000000000000001 rose"}}),
         (tool("run_rca_critiques"), {"path_params": {"id": "run-1", "analysis_id": "a1"}}),
         (tool("run_rca_critique_add"), {"path_params": {"id": "run-1", "analysis_id": "a1"}, "payload": {"narrative": "grounded"}, "confirm": True}),
+        (tool("run_rca_write_up"), {"path_params": {"id": "run-1", "analysis_id": "a1"}, "confirm": True}),
     ]
     for spec, kwargs in calls:
         result = json.loads(await run_endpoint_tool(spec, client=client, **kwargs))
@@ -339,6 +340,7 @@ async def test_rca_v2_tools_call_expected_routes():
         ("POST", "/api/v1/tests/run-1/archive/root-cause/analyses/a1/narration-check"),
         ("GET", "/api/v1/tests/run-1/archive/root-cause/analyses/a1/critiques"),
         ("POST", "/api/v1/tests/run-1/archive/root-cause/analyses/a1/critiques"),
+        ("POST", "/api/v1/tests/run-1/archive/root-cause/analyses/a1/narrative"),
     ]
     assert json.loads(seen[0][2]) == {"enrich": True}
 

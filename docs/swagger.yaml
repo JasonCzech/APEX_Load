@@ -95004,6 +95004,8 @@ paths:
                               type: boolean
                             enabled:
                               type: boolean
+                            narrate:
+                              type: boolean
                             present:
                               type: boolean
                         updated_at:
@@ -95395,12 +95397,15 @@ paths:
                                 type: boolean
                               enabled:
                                 type: boolean
+                              narrate:
+                                type: boolean
                               present:
                                 type: boolean
                             required:
                               - auto_analyze
                               - auto_enrich
                               - enabled
+                              - narrate
                               - present
                           updated_at:
                             type: string
@@ -95708,6 +95713,8 @@ paths:
                               type: boolean
                             enabled:
                               type: boolean
+                            narrate:
+                              type: boolean
                             present:
                               type: boolean
                         updated_at:
@@ -95965,12 +95972,15 @@ paths:
                                 type: boolean
                               enabled:
                                 type: boolean
+                              narrate:
+                                type: boolean
                               present:
                                 type: boolean
                             required:
                               - auto_analyze
                               - auto_enrich
                               - enabled
+                              - narrate
                               - present
                           updated_at:
                             type: string
@@ -96628,12 +96638,15 @@ paths:
                             type: boolean
                           enabled:
                             type: boolean
+                          narrate:
+                            type: boolean
                           present:
                             type: boolean
                         required:
                           - auto_analyze
                           - auto_enrich
                           - enabled
+                          - narrate
                           - present
                     required:
                       - business_keys
@@ -96657,12 +96670,15 @@ paths:
                             type: boolean
                           enabled:
                             type: boolean
+                          narrate:
+                            type: boolean
                           present:
                             type: boolean
                         required:
                           - auto_analyze
                           - auto_enrich
                           - enabled
+                          - narrate
                           - present
                     required:
                       - business_keys
@@ -96691,12 +96707,15 @@ paths:
                             type: boolean
                           enabled:
                             type: boolean
+                          narrate:
+                            type: boolean
                           present:
                             type: boolean
                         required:
                           - auto_analyze
                           - auto_enrich
                           - enabled
+                          - narrate
                           - present
                       updated_at:
                         type: string
@@ -96782,6 +96801,8 @@ paths:
                       type: boolean
                     enabled:
                       type: boolean
+                    narrate:
+                      type: boolean
                     present:
                       type: boolean
       responses:
@@ -96811,12 +96832,15 @@ paths:
                             type: boolean
                           enabled:
                             type: boolean
+                          narrate:
+                            type: boolean
                           present:
                             type: boolean
                         required:
                           - auto_analyze
                           - auto_enrich
                           - enabled
+                          - narrate
                           - present
                     required:
                       - business_keys
@@ -96840,12 +96864,15 @@ paths:
                             type: boolean
                           enabled:
                             type: boolean
+                          narrate:
+                            type: boolean
                           present:
                             type: boolean
                         required:
                           - auto_analyze
                           - auto_enrich
                           - enabled
+                          - narrate
                           - present
                     required:
                       - business_keys
@@ -96874,12 +96901,15 @@ paths:
                             type: boolean
                           enabled:
                             type: boolean
+                          narrate:
+                            type: boolean
                           present:
                             type: boolean
                         required:
                           - auto_analyze
                           - auto_enrich
                           - enabled
+                          - narrate
                           - present
                       updated_at:
                         type: string
@@ -112237,12 +112267,15 @@ paths:
                                 type: boolean
                               enabled:
                                 type: boolean
+                              narrate:
+                                type: boolean
                               present:
                                 type: boolean
                             required:
                               - auto_analyze
                               - auto_enrich
                               - enabled
+                              - narrate
                               - present
                           updated_at:
                             type: string
@@ -593344,6 +593377,8 @@ paths:
                       - engine
                       - evidence_revision
                     nullable: true
+                  narrate:
+                    type: boolean
                   origin:
                     type: string
                   presented:
@@ -598538,6 +598573,8 @@ paths:
                       - engine
                       - evidence_revision
                     nullable: true
+                  narrate:
+                    type: boolean
                   origin:
                     type: string
                   presented:
@@ -599767,6 +599804,9 @@ paths:
               properties:
                 author_kind:
                   type: string
+                check_version:
+                  type: integer
+                  format: int64
                 model:
                   type: string
                 narrative:
@@ -599786,8 +599826,30 @@ paths:
                   check:
                     type: object
                     properties:
+                      advisories:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            detail:
+                              type: string
+                            kind:
+                              type: string
+                            offset:
+                              type: integer
+                              format: int64
+                            text:
+                              type: string
+                          required:
+                            - detail
+                            - kind
+                            - offset
+                            - text
                       bundle_truncated:
                         type: boolean
+                      check_version:
+                        type: integer
+                        format: int64
                       issues:
                         type: array
                         items:
@@ -600345,6 +600407,9 @@ paths:
             schema:
               type: object
               properties:
+                check_version:
+                  type: integer
+                  format: int64
                 narrative:
                   type: string
       responses:
@@ -600355,8 +600420,30 @@ paths:
               schema:
                 type: object
                 properties:
+                  advisories:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        detail:
+                          type: string
+                        kind:
+                          type: string
+                        offset:
+                          type: integer
+                          format: int64
+                        text:
+                          type: string
+                      required:
+                        - detail
+                        - kind
+                        - offset
+                        - text
                   bundle_truncated:
                     type: boolean
+                  check_version:
+                    type: integer
+                    format: int64
                   issues:
                     type: array
                     items:
@@ -600436,6 +600523,165 @@ paths:
       tags:
         - Tests
       x-handler: handleCheckRCANarration
+  /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narrative:
+    post:
+      summary: Write Up RCA Analysis
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      operationId: handleWriteUpRCAAnalysis
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  analysis_id:
+                    type: string
+                  attempts:
+                    type: integer
+                    format: int64
+                  check:
+                    type: object
+                    properties:
+                      advisories:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            detail:
+                              type: string
+                            kind:
+                              type: string
+                            offset:
+                              type: integer
+                              format: int64
+                            text:
+                              type: string
+                          required:
+                            - detail
+                            - kind
+                            - offset
+                            - text
+                      bundle_truncated:
+                        type: boolean
+                      check_version:
+                        type: integer
+                        format: int64
+                      issues:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            detail:
+                              type: string
+                            kind:
+                              type: string
+                            offset:
+                              type: integer
+                              format: int64
+                            text:
+                              type: string
+                          required:
+                            - detail
+                            - kind
+                            - offset
+                            - text
+                      numbers:
+                        type: integer
+                        format: int64
+                      ok:
+                        type: boolean
+                      references:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                      - bundle_truncated
+                      - issues
+                      - numbers
+                      - ok
+                      - references
+                  headline:
+                    type: string
+                  model:
+                    type: string
+                  narrative:
+                    type: string
+                  provider:
+                    type: string
+                  reason:
+                    type: string
+                  revision:
+                    type: integer
+                    format: int64
+                  source:
+                    type: string
+                required:
+                  - analysis_id
+                  - attempts
+                  - check
+                  - headline
+                  - narrative
+                  - revision
+                  - source
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: analysis_id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleWriteUpRCAAnalysis
   /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts:
     get:
       summary: List RCA Verdicts
@@ -602845,6 +603091,8 @@ paths:
                       - engine
                       - evidence_revision
                     nullable: true
+                  narrate:
+                    type: boolean
                   origin:
                     type: string
                   presented:

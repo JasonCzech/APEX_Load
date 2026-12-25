@@ -150,6 +150,9 @@ var runArchiveAPIRouteCatalog = preserveRawAccessRequirementsForMethod(apiRouteC
 		newAuthenticatedAPIRoute(http.MethodPost, "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check", "handleCheckRCANarration", rcaNarrationAccess(viewerProjectAccess(resolveTestProjectID)), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleCheckRCANarration)
 		}),
+		newAuthenticatedAPIRoute(http.MethodPost, "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narrative", "handleWriteUpRCAAnalysis", editorProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleWriteUpRCAAnalysis)
+		}),
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques", "handleListRCACritiques", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleListRCACritiques)
 		}),
