@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -79,7 +81,7 @@ func TestMonitorsOfAnEndedRunWithoutAnArchiveStopCollecting(t *testing.T) {
 	s, store, job, _ := apiPrometheusFixture(t)
 	state := func() *storage.RunMonitorJob {
 		t.Helper()
-		s.endMonitorsOfEndedRuns()
+		s.endMonitorsOfEndedRuns(time.Now().UTC())
 		got, err := store.GetRunMonitorJob(job.ProjectID, job.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -97,5 +99,80 @@ func TestMonitorsOfAnEndedRunWithoutAnArchiveStopCollecting(t *testing.T) {
 	}
 	if got := state(); got.State != "reconciling" || !got.LoadEndedAt.Equal(end) || time.Until(got.ExpiresAt) < 4*time.Minute {
 		t.Fatalf("monitor of an ended run: %+v", got)
+	}
+}
+
+// endedRunsStore lists runs that are over, of which those that fail cannot have their
+// monitors ended.
+type endedRunsStore struct {
+	SQLiteStore *storage.SQLiteStore
+	runs        []storage.EndedRun
+	fails       map[string]bool
+	tried       []string
+}
+
+func (s *endedRunsStore) ListEndedRunsCollecting(after storage.EndedRun, limit int) ([]storage.EndedRun, error) {
+	var out []storage.EndedRun
+	for _, run := range s.runs {
+		if run.RunID > after.RunID && len(out) < limit {
+			out = append(out, run)
+		}
+	}
+	return out, nil
+}
+
+func (s *endedRunsStore) CloseExpiredProviderMonitors(_, run string, _ time.Time) error {
+	s.tried = append(s.tried, run)
+	if s.fails[run] {
+		return errors.New("invalid expired exporter flush")
+	}
+	s.runs = slices.DeleteFunc(s.runs, func(r storage.EndedRun) bool { return r.RunID == run })
+	return nil
+}
+
+// Runs whose monitors cannot be ended, however many are listed first, leave the
+// others their turn, and are themselves tried less and less often.
+func TestEndedRunsThatKeepFailingDoNotHoldUpOthers(t *testing.T) {
+	fake := &endedRunsStore{fails: map[string]bool{}}
+	const failing = 2*endedMonitorsLimit + 5
+	for i := range failing {
+		id := fmt.Sprintf("a-%03d", i)
+		fake.runs, fake.fails[id] = append(fake.runs, storage.EndedRun{ProjectID: "p", RunID: id}), true
+	}
+	fake.runs = append(fake.runs, storage.EndedRun{ProjectID: "p", RunID: "b"})
+	s := &Server{store: sqliteOverlay(fake)}
+	now, passes, first := time.Now().UTC(), 0, 0
+	pass := func() {
+		before := len(fake.tried)
+		s.endMonitorsOfEndedRuns(now)
+		if n := len(fake.tried) - before; n > endedMonitorsLimit {
+			t.Fatalf("%d runs tried at once", n)
+		}
+		now = now.Add(endedMonitorsInterval)
+		passes++
+	}
+	for ; len(fake.runs) > failing && passes < 10; first = passes {
+		pass()
+	}
+	if len(fake.runs) != failing || first > 5 {
+		t.Fatalf("after %d passes %d runs are left, want %d", passes, len(fake.runs), failing)
+	}
+	fake.tried = nil
+	for range int(time.Hour / endedMonitorsInterval) {
+		pass()
+	}
+	n := 0
+	for _, run := range fake.tried {
+		if run == "a-000" {
+			n++
+		}
+	}
+	if n < 5 || n > 12 {
+		t.Errorf("a run that keeps failing was tried %d times in an hour", n)
+	}
+	// What is no longer listed is forgotten.
+	fake.runs = nil
+	if pass(); len(s.endedMonitorRetries) != 0 {
+		t.Errorf("%d runs are still remembered", len(s.endedMonitorRetries))
 	}
 }

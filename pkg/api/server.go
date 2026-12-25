@@ -291,6 +291,7 @@ type Server struct {
 	archiveCleanupCancel              context.CancelFunc
 	archiveCleanupDone                chan struct{}
 	providerMonitoringCancel          context.CancelFunc
+	endedMonitorRetries               map[storage.EndedRun]endedMonitorRetry // of endMonitorsOfEndedRuns, which alone uses it
 	archiveFinalizationCancel         context.CancelFunc
 	testMirrorWakeCh                  chan struct{}
 	grantWakeCh                       chan struct{}

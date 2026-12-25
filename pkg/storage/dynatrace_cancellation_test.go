@@ -140,8 +140,14 @@ func checkRunEndedByItsStatusAlone(t *testing.T, s *SQLiteStore, source MonitorS
 		if result, err := s.UpdateTestStatusIfActive(run, "COMPLETE", ended, ""); err != nil || result != TestStatusTransitionUpdated {
 			t.Fatal(run, result, err)
 		}
-		if ended, err := s.ListEndedRunsCollecting(10); err != nil || !slices.Contains(ended, EndedRun{source.ProjectID, run}) {
+		if ended, err := s.ListEndedRunsCollecting(EndedRun{}, 10); err != nil || !slices.Contains(ended, EndedRun{source.ProjectID, run}) {
 			t.Fatalf("%s: ended runs whose monitors collect: %v, %v", run, ended, err)
+		}
+		if later, err := s.ListEndedRunsCollecting(EndedRun{source.ProjectID, run}, 10); err != nil || slices.Contains(later, EndedRun{source.ProjectID, run}) {
+			t.Fatalf("%s: ended runs after it: %v, %v", run, later, err)
+		}
+		if before, err := s.ListEndedRunsCollecting(EndedRun{source.ProjectID, "status-onl"}, 1); err != nil || !slices.Equal(before, []EndedRun{{source.ProjectID, run}}) {
+			t.Fatalf("%s: ended runs after one before it: %v, %v", run, before, err)
 		}
 		// The sources have their whole time from when the run was found over, and a
 		// second look must not move that, or the deadline would never come.
@@ -166,13 +172,13 @@ func TestARunFoundOverLateStillReconcilesItsMonitors(t *testing.T) {
 		t.Fatal(err)
 	}
 	end := start.Add(time.Minute)
-	if ended, err := s.ListEndedRunsCollecting(10); err != nil || len(ended) != 0 {
+	if ended, err := s.ListEndedRunsCollecting(EndedRun{}, 10); err != nil || len(ended) != 0 {
 		t.Fatalf("a run that goes on is called over: %v, %v", ended, err)
 	}
 	if _, err := s.UpdateTestStatusIfActive("monitor-run", "FAILED", &end, "no archive"); err != nil {
 		t.Fatal(err)
 	}
-	if ended, err := s.ListEndedRunsCollecting(10); err != nil || len(ended) != 1 || ended[0] != (EndedRun{source.ProjectID, "monitor-run"}) {
+	if ended, err := s.ListEndedRunsCollecting(EndedRun{}, 10); err != nil || len(ended) != 1 || ended[0] != (EndedRun{source.ProjectID, "monitor-run"}) {
 		t.Fatalf("ended runs whose monitors collect: %v, %v", ended, err)
 	}
 	found := end.Add(8 * time.Minute)
@@ -183,7 +189,7 @@ func TestARunFoundOverLateStillReconcilesItsMonitors(t *testing.T) {
 	if err != nil || job.State != "reconciling" || !job.LoadEndedAt.Equal(end) || !job.ExpiresAt.Equal(found.Add(5*time.Minute)) || !job.DrainDeadline.Equal(job.ExpiresAt) {
 		t.Fatalf("monitor of a run found over late: %+v, %v", job, err)
 	}
-	if ended, err := s.ListEndedRunsCollecting(10); err != nil || len(ended) != 0 {
+	if ended, err := s.ListEndedRunsCollecting(EndedRun{}, 10); err != nil || len(ended) != 0 {
 		t.Fatalf("a run already put right is listed again: %v, %v", ended, err)
 	}
 	// Its pass is accepted.

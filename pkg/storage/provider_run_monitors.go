@@ -907,9 +907,11 @@ func finishEndedRunMonitorLoadTx(tx *storeTx, project, run string, now time.Time
 type EndedRun struct{ ProjectID, RunID string }
 
 // ListEndedRunsCollecting are runs that are over and whose monitors still
-// collect, for CloseExpiredProviderMonitors to end.
-func (s *SQLiteStore) ListEndedRunsCollecting(limit int) ([]EndedRun, error) {
-	rows, err := s.db.Query(`SELECT DISTINCT j.project_id,j.test_id FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id AND t.project_id=j.project_id WHERE j.state='collecting' AND t.status IN `+terminalRunStatusIn+` ORDER BY j.project_id,j.test_id LIMIT ?`, joinArgs(terminalRunStatusArgs, []any{limit})...)
+// collect, for CloseExpiredProviderMonitors to end: the first ones after a run, in
+// the order of their IDs, or of all with none. One that cannot be ended stays listed.
+func (s *SQLiteStore) ListEndedRunsCollecting(after EndedRun, limit int) ([]EndedRun, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT j.project_id,j.test_id FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id AND t.project_id=j.project_id WHERE j.state='collecting' AND t.status IN `+terminalRunStatusIn+` AND (j.project_id>? OR j.project_id=? AND j.test_id>?) ORDER BY j.project_id,j.test_id LIMIT ?`,
+		joinArgs(terminalRunStatusArgs, []any{after.ProjectID, after.ProjectID, after.RunID, limit})...)
 	if err != nil {
 		return nil, err
 	}
