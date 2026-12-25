@@ -2691,17 +2691,26 @@ summary's view lists its own findings the same way, with no hypothesis.
     `is not the root cause of`, `is unlikely to have caused`) and denies all of it:
     `not the only cause`, `does not explain all of` and `is not unrelated to` are
     none. It may be of any series the claim cites, a symptom of the hypothesis or
-    not. It takes back only the cause it denies: `a resource pressure problem, not
-    caused by the release` still says that resource pressure is the cause. A denial
-    of the change itself (`did not increase`) is refused beside the change it cites. Where an analysis with several symptoms does not
-    record which one its confidence is for, only `coincided with` is allowed.
+    not. It takes back only the cause it denies, of the change the claim is about:
+    `a resource pressure problem, not caused by the release` and `resource pressure,
+    which did not cause a restart, is the problem` still say that resource pressure
+    is the cause. So does a denial in an aside (`resource pressure, which does not
+    explain it, is …`). Write the denial of a cause as its own sentence. Words such
+    as `much` and `both` limit a denial only where they are of what is denied, not
+    in a clause after it. A denial of the change itself (`did not increase`) is
+    refused beside the change it cites. Where an analysis with several symptoms
+    does not record which one its confidence is for, only `coincided with` is
+    allowed.
   - No hypothesis is called proven, confirmed or certain, at any confidence and
     whether or not the sentence names a series (`overstated_cause`); that it is not,
     or is yet to be, may be said. A word of proof is taken to be of the cause unless
-    its own clause is of something seen (`the breach is confirmed, and …`), it leaves
-    the result open (`the check that confirms or refutes it`), or the sentence asks
-    for a check (`profile cart-api to get proof of …`). Write other sentences of that
-    kind with `would` or `could`.
+    it is of a denial (`it is certain that … did not cause …`), its own clause is of
+    something seen (`the breach is confirmed, and …`), it leaves the result open
+    (`the check that confirms or refutes it`), or the sentence is an order for a
+    check (`profile cart-api to get proof of …`; `run data let us get proof of …`
+    is none). A cause told as what was seen (`the breach is confirmed: resource
+    pressure`) is called confirmed too. Write other sentences of that kind with
+    `would` or `could`.
   - A change that was there when its load level was first judged has no known start,
     so no time or order is accepted for when it rose, changed or began. That the
     series itself `was already higher at` a time may be said.
