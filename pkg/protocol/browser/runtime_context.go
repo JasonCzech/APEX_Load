@@ -798,9 +798,13 @@ func (b *Browser) recordNetworkTask(task browserNetworkTask) {
 	if finished && auraRequest(request) {
 		auraBatch = summarizeAuraRequest(request, nativeResponse, nativeSizes)
 	}
+	var failure error
+	if !finished {
+		failure = request.Failure()
+	}
 	entry := boundBrowserNetworkEntry(protocol.NetworkEntry{
 		BrowserEvidence:      b.associateResourceEvidence(populateResourceEvidence(task.evidence, request, nativeResponse, nativeSizes), task.join, task.generation),
-		FailureKind:          browserNetworkFailureKind(finished, statusCode, request.Failure()),
+		FailureKind:          browserNetworkFailureKind(finished, statusCode, failure),
 		URL:                  request.URL(),
 		Method:               request.Method(),
 		StatusCode:           statusCode,
