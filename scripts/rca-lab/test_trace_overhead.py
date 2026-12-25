@@ -21,6 +21,7 @@ class FakeController:
     def __init__(self):
         self.requests, self.aborted, self.others = {}, [], []
         self.leaks, self.sent, self.end, self.finalizing, self.crash_at = False, True, "COMPLETE", 1, None
+        self.started, self.ended, self.latency = "2026-01-02T03:00:00.123456789Z", "2026-01-02T03:05:00Z", {}
 
     def create(self, request):
         run_id = f"run-{len(self.requests) + 1}"
@@ -48,7 +49,7 @@ class FakeController:
         traced, number = "trace_context" in self.requests[run_id], int(run_id.split("-")[1])
         match "/".join(rest):
             case "":
-                return {"status": "COMPLETE", "started_at": "2026-01-02T03:00:00.123456789Z", "ended_at": "2026-01-02T03:05:00Z"}
+                return {"status": "COMPLETE", "started_at": self.started, "ended_at": self.ended}
             case "archive/verify":
                 self.finalizing -= 1
                 if self.finalizing >= 0:
@@ -58,8 +59,8 @@ class FakeController:
                 sent = self.sent if traced else self.leaks
                 return {"transactions": [{"trace_sent": sent}] * 20 + [{}]}
             case "archive/latency-distribution":
-                assert query["population"] == "action" and when(query["from"].replace("+00:00", "")).minute == 1, query
-                return {"count": 22900, "errors": 3, "percentile_curve": [{"p": 50, "ms": 10}, {"p": 95, "ms": 40 + (number % 3) / 10}]}
+                assert query["population"] == "action" and when(query["from"]).strftime("%H:%M") == "03:01" and when(query["to"]).strftime("%H:%M") == "03:04", query
+                return {"count": 22900, "errors": 3, "percentile_curve": [{"p": 50, "ms": 10}, {"p": 95, "ms": 40 + (number % 3) / 10}], "quality": "sketch", **self.latency}
             case "archive/resources":
                 offset = int(query["offset"])
                 rows = [{"timestamp": f"2026-01-02T03:0{i // 60}:{i % 60:02}Z", "cpu_process_pct": 99 if i < 60 or i > 290 else 20 * (1.05 if traced else 1) + number % 2 / 10} for i in range(300)]
@@ -94,6 +95,19 @@ class MeasurementTest(unittest.TestCase):
         self.assertTrue(p95["low_pct"] < 0 < p95["high_pct"], p95)
         self.assertEqual(json.loads(self.out.read_text()), state)
 
+    def test_a_controller_in_another_zone(self):
+        # As it writes them: its own offset, and no trailing zeros.
+        self.controller.started, self.controller.ended = "2026-01-01T22:00:00.12-05:00", "2026-01-02T08:35:00+05:30"
+        state = self.measurement().measure({})
+        self.assertEqual({p[side]["seconds"] for p in state["pairs"] for side in ("on", "off")}, {229.9})
+        for text, want in (("2026-01-02T03:00:00.123456-05:00", "2026-01-02T08:00:00.123456+00:00"), ("2026-01-02T03:00:00.12-05:00", "2026-01-02T08:00:00.120000+00:00"),
+                           ("2026-01-02T03:00:00.123456789Z", "2026-01-02T03:00:00.123456+00:00"), ("2026-01-02T03:00:00Z", "2026-01-02T03:00:00+00:00")):
+            with self.subTest(text=text):
+                self.assertEqual(when(text).isoformat(), want)
+        for text in ("2026-01-02T03:00:00", ""):
+            with self.subTest(text=text), self.assertRaisesRegex(LabError, "as a time"):
+                when(text)
+
     def test_without_a_limit_there_is_no_verdict(self):
         state = self.measurement().measure({})
         self.assertEqual({(r["limit_pct"], r["verdict"]) for r in state["result"].values()}, {(None, None)})
@@ -124,7 +138,8 @@ class MeasurementTest(unittest.TestCase):
 
     def test_runs_that_do_not_differ_as_they_should(self):
         for state, message in (({"leaks": True}, "traceparent"), ({"sent": False}, "--origin"), ({"end": "FAILED"}, "ended as FAILED"),
-                               ({"others": [{"id": "x", "name": "mine"}]}, "share the generator"), ({"finalizing": 10 ** 6}, "not ready")):
+                               ({"others": [{"id": "x", "name": "mine"}]}, "share the generator"),
+                               ({"latency": {"incomplete": True}}, "lost some"), ({"latency": {"quality": "scalar"}}, "no distribution"), ({"finalizing": 10 ** 6}, "not ready")):
             with self.subTest(message=message), self.assertRaisesRegex(LabError, message):
                 self.controller = FakeController()
                 vars(self.controller).update(state)

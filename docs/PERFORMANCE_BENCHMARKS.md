@@ -91,8 +91,8 @@ is agreed.**
 One run of each pair has the setting and one does not, and which comes first alternates,
 so a slow drift of the host counts for neither. The first minute and the last ten seconds
 of each run are left out (`--warm-up`, `--cool-down`). The script checks that the runs with
-the setting sent a context and the others did not, that every run completed, and that
-nothing else ran. After an interruption, or a run that failed, the same command goes on
+the setting sent a context and the others did not, that every run completed, that the
+archive has every result of the steady load, and that nothing else ran. After an interruption, or a run that failed, the same command goes on
 with the pair that was not finished.
 
 ### Reading the result

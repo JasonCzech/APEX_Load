@@ -22,6 +22,7 @@ import datetime
 import hashlib
 import json
 import math
+import re
 import statistics
 import time
 import urllib.parse
@@ -42,9 +43,14 @@ MEASURES = {"generator_cpu_pct": True, "throughput_rps": False, "p95_ms": True}
 
 
 def when(text: str) -> datetime.datetime:
-    # Python 3.10 reads neither a Z nor nanoseconds.
-    head, _, fraction = text.replace("Z", "").partition(".")
-    return datetime.datetime.fromisoformat(head[:19]).replace(tzinfo=datetime.timezone.utc, microsecond=int((fraction[:6] or "0").ljust(6, "0")))
+    """A time of the controller's, which is in the controller's own zone."""
+    # Python 3.10 reads neither a Z nor a fraction of other than 3 or 6 digits.
+    parts = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", text)
+    if not parts:
+        raise LabError(f"the controller gave {text!r} as a time")
+    at, fraction, zone = parts.groups()
+    moment = datetime.datetime.fromisoformat(at + ("+00:00" if zone == "Z" else zone))
+    return moment.replace(microsecond=int((fraction or "0")[:6].ljust(6, "0"))).astimezone(datetime.timezone.utc)
 
 
 def t_quantile(freedom: int) -> float:
@@ -141,6 +147,9 @@ class Measurement:
         self.check_context(path, run_id, side)
         window = urllib.parse.urlencode({"population": "action", "from": began.isoformat(), "to": ended.isoformat()})
         latency = self.controller.call("GET", f"{path}/archive/latency-distribution?{window}")
+        # A count that lacks results would read as less throughput.
+        if latency.get("incomplete") or latency.get("quality") == "scalar":
+            raise LabError(f"run {run_id} lost some of the results of its steady load, or has no distribution of them: its pair was not counted")
         p95 = next((point["ms"] for point in latency["percentile_curve"] or [] if point["p"] == 95), None)
         cpu = self.cpu(path, began, ended)
         if latency["count"] < 1 or not p95 or len(cpu) < MIN_CPU_SAMPLES or not any(cpu):
