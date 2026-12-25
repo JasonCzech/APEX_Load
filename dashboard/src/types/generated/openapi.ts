@@ -12925,9 +12925,12 @@ export interface operations {
               "auto_analyze"?: boolean;
               "confidence"?: string;
               "headline"?: string;
+              "hypothesis_url"?: string;
+              "impact"?: Array<string>;
               "outcome"?: string;
               "report_url"?: string;
               "state": string;
+              "text"?: string;
               "top_hypothesis"?: string;
             }) | null;
             "schema_version": number;
@@ -45657,9 +45660,12 @@ export interface operations {
               "auto_analyze"?: boolean;
               "confidence"?: string;
               "headline"?: string;
+              "hypothesis_url"?: string;
+              "impact"?: Array<string>;
               "outcome"?: string;
               "report_url"?: string;
               "state": string;
+              "text"?: string;
               "top_hypothesis"?: string;
             }) | null;
             "schema_version": number;
@@ -76224,6 +76230,9 @@ export interface operations {
           "entity_selector"?: string;
           "event"?: {
             "conditions"?: Array<string>;
+            "links"?: ({
+              "root_cause"?: string;
+            }) | null;
             "project_id"?: string;
             "severity"?: string;
             "status"?: string;
@@ -88088,9 +88097,12 @@ export interface operations {
               "auto_analyze"?: boolean;
               "confidence"?: string;
               "headline"?: string;
+              "hypothesis_url"?: string;
+              "impact"?: Array<string>;
               "outcome"?: string;
               "report_url"?: string;
               "state": string;
+              "text"?: string;
               "top_hypothesis"?: string;
             }) | null;
             "schema_version": number;

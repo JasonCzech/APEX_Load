@@ -167,6 +167,7 @@ var LogicalRefs = map[ColumnRef]string{
 	{"github_check_intents", "installation_id"}:              "github_app_installations",
 	{"github_check_links", "test_id"}:                        "tests",
 	{"github_check_links", "script_id"}:                      "scripts",
+	{"github_check_links", "summary_analysis_id"}:            "rca_analyses",
 	{"github_connection_revocations", "user_id"}:             "users",
 	{"github_connections", "user_id"}:                        "users",
 	{"live_table_finalizations", "output_pool_id"}:           "shared_data_pools",

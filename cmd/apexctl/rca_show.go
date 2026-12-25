@@ -1,0 +1,405 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+	"unicode"
+
+	"github.com/jasonczech/apexload/pkg/rca"
+)
+
+// rcaShowFormats are what rca show --format takes, the default first. JSON is the
+// controller's answer as it is; the others show its view, the analysis as every
+// report presents it, and add no conclusion of their own.
+var rcaShowFormats = []string{"json", "table", "markdown"}
+
+// rcaShowDeviceLines is how many lines of each device log are shown.
+const rcaShowDeviceLines = 12
+
+// rcaShown is what rca show presents of an analysis response.
+type rcaShown struct {
+	AnalysisID  string          `json:"analysis_id"`
+	Revision    int64           `json:"revision"`
+	State       string          `json:"state"`
+	Error       string          `json:"error"`
+	AutoAnalyze bool            `json:"auto_analyze"`
+	CompletedAt *time.Time      `json:"completed_at"`
+	Assessment  *rca.Assessment `json:"assessment"`
+	// View is absent from controllers before it.
+	View *struct {
+		Outcome         string             `json:"outcome"`
+		Summary         string             `json:"summary"`
+		Decision        string             `json:"decision"`
+		Validity        string             `json:"validity"`
+		ValidityReasons []string           `json:"validity_reasons"`
+		Acceptance      string             `json:"acceptance"`
+		Hypotheses      []rcaShownCause    `json:"hypotheses"`
+		Unexplained     []string           `json:"unexplained"`
+		Limitations     []string           `json:"limitations"`
+		Narrative       *rcaShownNarration `json:"narrative"`
+	} `json:"view"`
+	DeviceExcerpts           []rcaShownDeviceLog   `json:"device_excerpts"`
+	DeviceMedia              []rcaShownDeviceMedia `json:"device_media"`
+	DeviceMediaExpired       bool                  `json:"device_media_expired"`
+	DeviceEvidenceRestricted bool                  `json:"device_evidence_restricted"`
+}
+
+type rcaShownNarration struct {
+	Claims []struct {
+		Kind string `json:"kind"`
+		Text string `json:"text"`
+	} `json:"claims"`
+}
+
+type rcaShownCause struct {
+	Rank       int    `json:"rank"`
+	Title      string `json:"title"`
+	Confidence string `json:"confidence"`
+	Severity   string `json:"severity"`
+	Accepted   *struct {
+		Text string `json:"text"`
+	} `json:"accepted"`
+	Explains      []string `json:"explains"`
+	Impact        []string `json:"impact"`
+	Reasons       []string `json:"reasons"`
+	Contradicting []string `json:"contradicting"`
+	NextSteps     []struct {
+		Text string `json:"text"`
+		URL  string `json:"url"`
+	} `json:"next_steps"`
+	Owner string     `json:"owner"`
+	Onset *time.Time `json:"onset"`
+}
+
+type rcaShownDeviceLog struct {
+	Device       string    `json:"device"`
+	VUserID      int       `json:"vuser_id"`
+	From         time.Time `json:"from"`
+	To           time.Time `json:"to"`
+	OmittedLines int64     `json:"omitted_lines"`
+	Incomplete   bool      `json:"incomplete"`
+	Lines        []struct {
+		At    *time.Time `json:"at"`
+		Level string     `json:"level"`
+		Text  string     `json:"text"`
+	} `json:"lines"`
+}
+
+type rcaShownDeviceMedia struct {
+	Device   string    `json:"device"`
+	VUserID  int       `json:"vuser_id"`
+	Kind     string    `json:"kind"`
+	Artifact string    `json:"artifact"`
+	At       time.Time `json:"at"`
+	Action   string    `json:"action"`
+}
+
+// rcaPage writes one page as plain text or as Markdown. What it is given comes from
+// the controller, and quotes names and log lines of the system under test: it is
+// written as literal text.
+type rcaPage struct {
+	strings.Builder
+	markdown bool
+}
+
+func (p *rcaPage) text(value string) string {
+	value = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			return ' '
+		case unicode.Is(unicode.C, r):
+			return -1 // Escape sequences, and what hides or reorders text.
+		}
+		return r
+	}, value)
+	if p.markdown {
+		return markdownLiteral(value)
+	}
+	return value
+}
+
+func (p *rcaPage) heading(level int, title string) {
+	if p.Len() > 0 {
+		p.WriteString("\n")
+	}
+	if p.markdown {
+		p.WriteString(strings.Repeat("#", level) + " " + p.text(title) + "\n\n")
+		return
+	}
+	p.WriteString(p.text(title) + "\n")
+}
+
+func (p *rcaPage) line(value string) {
+	if value == "" {
+		return
+	}
+	p.WriteString(p.text(value) + "\n")
+	if p.markdown {
+		p.WriteString("\n")
+	}
+}
+
+// list writes the values under a label, or nothing without any.
+func (p *rcaPage) list(label string, values []string) {
+	texts := make([]string, len(values))
+	for i, value := range values {
+		texts[i] = p.text(value)
+	}
+	p.items(label, texts)
+}
+
+// items is list for values already written as text.
+func (p *rcaPage) items(label string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	indent := "  "
+	if p.markdown {
+		p.WriteString("**" + p.text(label) + "**\n\n")
+		indent = ""
+	} else {
+		p.WriteString(p.text(label) + "\n")
+	}
+	for _, value := range values {
+		p.WriteString(indent + "- " + value + "\n")
+	}
+	if p.markdown {
+		p.WriteString("\n")
+	}
+}
+
+// link is a text with the address it opens, or the text alone when that is no web
+// address.
+func (p *rcaPage) link(text, address string) string {
+	parsed, err := url.Parse(address)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return p.text(text)
+	}
+	if p.markdown {
+		return "[" + p.text(text) + "](" + strings.NewReplacer("(", "%28", ")", "%29").Replace(parsed.String()) + ")"
+	}
+	return p.text(text) + ": " + parsed.String()
+}
+
+func (p *rcaPage) table(header []string, rows [][]string) {
+	if p.markdown {
+		p.WriteString("| " + strings.Join(header, " | ") + " |\n|" + strings.Repeat("---|", len(header)) + "\n")
+		for _, row := range rows {
+			cells := make([]string, len(row))
+			for i, cell := range row {
+				cells[i] = p.text(cell)
+			}
+			p.WriteString("| " + strings.Join(cells, " | ") + " |\n")
+		}
+		return
+	}
+	w := tabwriter.NewWriter(p, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, strings.ToUpper(strings.Join(header, "\t")))
+	for _, row := range rows {
+		cells := make([]string, len(row))
+		for i, cell := range row {
+			cells[i] = p.text(cell)
+		}
+		fmt.Fprintln(w, strings.Join(cells, "\t"))
+	}
+	_ = w.Flush()
+}
+
+// writeRCAShown presents an analysis response in a format other than JSON.
+func writeRCAShown(out io.Writer, response []byte, format string) error {
+	var shown rcaShown
+	if err := json.Unmarshal(response, &shown); err != nil {
+		return fmt.Errorf("the root-cause analysis could not be read: %w", err)
+	}
+	page := &rcaPage{markdown: format == "markdown"}
+	page.heading(2, "Root cause")
+	switch {
+	case shown.View != nil:
+		page.view(&shown)
+	case shown.Assessment != nil:
+		page.assessment(shown.Assessment)
+	default:
+		page.line(rcaStateText(&shown))
+	}
+	page.devices(&shown)
+	if shown.AnalysisID != "" {
+		about := "Analysis " + shown.AnalysisID + ", revision " + strconv.FormatInt(shown.Revision, 10)
+		if shown.CompletedAt != nil {
+			about += ", completed " + rcaShownTime(*shown.CompletedAt)
+		}
+		if !page.markdown || !strings.HasSuffix(page.String(), "\n\n") {
+			page.WriteString("\n")
+		}
+		page.WriteString(page.text(about+".") + "\n")
+	}
+	_, err := io.WriteString(out, page.String())
+	return err
+}
+
+func rcaShownTime(at time.Time) string { return at.UTC().Format("2006-01-02 15:04:05 UTC") }
+
+func rcaStateText(shown *rcaShown) string {
+	switch shown.State {
+	case "", "none":
+		if shown.AutoAnalyze {
+			return "The analysis has not started yet; the project analyzes every archived run."
+		}
+		return "The run has not been analyzed. Start an analysis with apexctl rca analyze."
+	case "failed":
+		if shown.Error != "" {
+			return "The analysis failed: " + shown.Error
+		}
+	}
+	return "The analysis is " + shown.State + "."
+}
+
+func (p *rcaPage) view(shown *rcaShown) {
+	view := shown.View
+	p.line(view.Summary)
+	if view.Decision != "" {
+		p.line("Decision: " + view.Decision)
+	}
+	var facts [][]string
+	for _, fact := range [][]string{{"Outcome", strings.ReplaceAll(view.Outcome, "_", " ")}, {"Run validity", view.Validity}, {"Acceptance", strings.ReplaceAll(view.Acceptance, "_", " ")}} {
+		if fact[1] != "" {
+			facts = append(facts, fact)
+		}
+	}
+	if len(facts) > 0 {
+		p.table([]string{"Question", "Answer"}, facts)
+		p.WriteString("\n")
+	}
+	p.list("Why the run's validity is "+view.Validity, view.ValidityReasons)
+	if len(view.Hypotheses) > 0 {
+		p.heading(3, "Causes")
+		var rows [][]string
+		for _, h := range view.Hypotheses {
+			since := "-"
+			if h.Onset != nil {
+				since = rcaShownTime(*h.Onset)
+			}
+			rows = append(rows, []string{strconv.Itoa(h.Rank), h.Title, orDash(h.Confidence), orDash(h.Severity), since})
+		}
+		p.table([]string{"Rank", "Cause", "Confidence", "Severity", "Since"}, rows)
+	}
+	for _, h := range view.Hypotheses {
+		p.heading(3, strconv.Itoa(h.Rank)+". "+h.Title)
+		if h.Accepted != nil {
+			p.line(h.Accepted.Text)
+		}
+		p.list("Explains", h.Explains)
+		p.list("Impact", h.Impact)
+		p.list("Evidence for it", h.Reasons)
+		p.list("Evidence against it", h.Contradicting)
+		var steps []string
+		for _, step := range h.NextSteps {
+			steps = append(steps, p.link(step.Text, step.URL))
+		}
+		p.items("Next steps", steps)
+		if h.Owner != "" {
+			p.line("Who can usually do them: " + h.Owner)
+		}
+	}
+	if len(view.Unexplained) > 0 {
+		p.heading(3, "Unexplained")
+		p.list("No cause explains", view.Unexplained)
+	}
+	if view.Narrative != nil {
+		var missing []string
+		for _, claim := range view.Narrative.Claims {
+			if claim.Kind == "missing" {
+				missing = append(missing, claim.Text)
+			}
+		}
+		if len(missing) > 0 {
+			p.heading(3, "Missing")
+			p.list("What the analysis did not have", missing)
+		}
+	}
+	if len(view.Limitations) > 0 {
+		p.heading(3, "Limitations")
+		p.list("Read it with these in mind", view.Limitations)
+	}
+}
+
+// assessment presents the answer of a controller that sends no view of it: what it
+// decided, by the names the assessment has.
+func (p *rcaPage) assessment(a *rca.Assessment) {
+	p.line("Outcome: " + strings.ReplaceAll(string(a.Outcome), "_", " "))
+	if a.Validity.Verdict != "" {
+		p.line("Run validity: " + string(a.Validity.Verdict))
+	}
+	if len(a.Hypotheses) == 0 {
+		return
+	}
+	var rows [][]string
+	for i, h := range a.Hypotheses {
+		rows = append(rows, []string{strconv.Itoa(i + 1), h.Signature, orDash(h.Confidence)})
+	}
+	p.table([]string{"Rank", "Cause", "Confidence"}, rows)
+}
+
+// devices presents what the run's devices logged and showed around the changes.
+func (p *rcaPage) devices(shown *rcaShown) {
+	if len(shown.DeviceExcerpts) == 0 && len(shown.DeviceMedia) == 0 && !shown.DeviceEvidenceRestricted {
+		return
+	}
+	p.heading(3, "Devices")
+	if shown.DeviceEvidenceRestricted {
+		p.line("The devices' logs, video and screenshots are for the project's editors.")
+	}
+	for _, log := range shown.DeviceExcerpts {
+		var lines []string
+		for _, line := range log.Lines[:min(len(log.Lines), rcaShowDeviceLines)] {
+			text := strings.TrimSpace(line.Level + " " + line.Text)
+			if line.At != nil {
+				text = line.At.UTC().Format("15:04:05.000") + " " + text
+			}
+			lines = append(lines, text)
+		}
+		if more := int64(len(log.Lines)-len(lines)) + log.OmittedLines; more > 0 {
+			lines = append(lines, fmt.Sprintf("(%d more)", more))
+		}
+		if log.Incomplete {
+			lines = append(lines, "(the log does not hold all the device wrote then)")
+		}
+		if len(lines) == 0 {
+			lines = []string{"(no lines)"}
+		}
+		p.list(fmt.Sprintf("Log of %s, VUser %d, %s to %s", log.Device, log.VUserID, rcaShownTime(log.From), rcaShownTime(log.To)), lines)
+	}
+	var media []string
+	for _, m := range shown.DeviceMedia {
+		text := fmt.Sprintf("%s of %s, VUser %d, at %s", m.Kind, m.Device, m.VUserID, rcaShownTime(m.At))
+		if m.Action != "" {
+			text += ", " + m.Action
+		}
+		media = append(media, text+": "+m.Artifact)
+	}
+	label := "Video and screenshots"
+	if shown.DeviceMediaExpired {
+		label += " (the files have expired)"
+	}
+	p.list(label, media)
+}
+
+func orDash(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return value
+}
+
+func validateRCAShowFormat(format string) error {
+	if !slices.Contains(rcaShowFormats, format) {
+		return fmt.Errorf("--format must be %s", strings.Join(rcaShowFormats, ", "))
+	}
+	return nil
+}

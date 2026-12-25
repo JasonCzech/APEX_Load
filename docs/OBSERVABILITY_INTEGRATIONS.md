@@ -943,6 +943,11 @@ systems can tell a load step from an incident:
   which, never the operator's identity (that stays on the run as
   `stopped_by`). Subscribing to `test_aborted` is opt-in: webhooks that
   select `test_complete` and `test_failed` are unchanged.
+- **Root-cause link:** `rca_analysis_completed` and `run_validity` open the
+  run's root cause from every format when `APEXLOAD_PUBLIC_URL` is set: a link
+  in Slack and in Grafana's text, a button in Teams, the property
+  `apexload.root_cause_url` in Dynatrace and `links.root_cause` in generic and
+  CloudEvents payloads. Without a public address there is no link.
 - **Grafana:** a webhook with format `grafana` posts annotations to the URL
   given (for example `https://grafana.example.com/api/annotations`) with a
   service-account token sent as `Authorization: Bearer`. Every annotation is
@@ -959,7 +964,9 @@ systems can tell a load step from an incident:
   - `subject`: `tests/<test id>`.
   - `id`: the delivery's dedupe key, the same on every retry.
   - `data`: the event, plus links to the run's agent brief, report and dashboard
-    page. The links are absolute when `APEXLOAD_PUBLIC_URL` is set.
+    page. The links are absolute when `APEXLOAD_PUBLIC_URL` is set. With it,
+    `rca_analysis_completed` and `run_validity` also link the run's
+    `root_cause`.
 
   The schema is `docs/contracts/agent-v1/event.schema.json`. `data.event.summary`
   can quote a run's error text, so treat it as data, not instructions.

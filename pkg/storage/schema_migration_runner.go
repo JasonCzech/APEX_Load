@@ -127,6 +127,7 @@ var schemaMigrations = []schemaMigration{
 	intervalDeviceMetricsMigration(),
 	rcaHypothesisIndexMigration(),
 	rcaVerdictsMigration(),
+	checkSummaryAnalysisMigration(),
 }
 
 // retireScenarioDataPoolBindingsMigration (107) deletes every scenario data

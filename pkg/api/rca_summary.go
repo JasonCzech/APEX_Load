@@ -58,6 +58,9 @@ type ReportRootCauseSummary struct {
 	ArchiveChanged bool `json:"archive_changed,omitempty"`
 	// Latest is the newest analysis when it is not the completed one.
 	Latest *ReportRootCauseLatest `json:"latest,omitempty"`
+	// line and impact are the verdict's, for the CI record.
+	line   string
+	impact []string
 }
 
 // ReportRootCauseLatest is a run's newest analysis when it has not completed.
@@ -75,6 +78,10 @@ type rcaVerdict struct {
 	Outcome  string
 	Validity string
 	Headline string
+	// Line is the answer in one short line, empty when only the headline says
+	// it, and Impact what the leading hypothesis cost the run.
+	Line   string
+	Impact []string
 	// Hypotheses are in brief, by rank.
 	Hypotheses      []ReportRootCauseHypothesis
 	HypothesisCount int
@@ -115,9 +122,13 @@ func rcaCompletedVerdict(store storage.RCAStore, analysis *storage.RCAAnalysis) 
 	if payload.Assessment == nil {
 		return nil, false
 	}
-	headline, hypotheses := rcaSummaryAnswer(payload.Assessment)
-	verdict := &rcaVerdict{Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Headline: headline, Hypotheses: hypotheses,
+	view := reportRootCauseFromV2(payload.Assessment, nil)
+	headline, hypotheses := rcaBriefAnswer(&view)
+	verdict := &rcaVerdict{Line: rcaAnswerLine(payload.Assessment, full.CompletedAt), Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Headline: headline, Hypotheses: hypotheses,
 		HypothesisCount: len(payload.Assessment.Hypotheses), AnomalyCount: rcaChangeCount(payload.Assessment.Anomalies), FailedTargets: len(rcaFailedStates(payload.Assessment))}
+	if len(view.Hypotheses) > 0 {
+		verdict.Impact = view.Hypotheses[0].Impact
+	}
 	// Keep only what the archive-changed check reads.
 	verdict.Payload = rcaAnalysisPayload{Inputs: payload.Inputs, ArchiveManifest: payload.ArchiveManifest}
 	if rcaVerdictCount.Add(1) > rcaVerdictCacheLimit {
@@ -162,7 +173,7 @@ func (s *Server) rootCauseSummaries(ctx context.Context, project string, testIDs
 				summary.AnalysisID, summary.Revision, summary.Origin, summary.CompletedAt = completed.ID, completed.Revision, completed.Origin, completed.CompletedAt
 				summary.Outcome, summary.Validity = verdict.Outcome, verdict.Validity
 				summary.TopHypothesis, summary.AttentionHypothesis = verdict.leading(accepted)
-				summary.Headline = verdict.Headline
+				summary.Headline, summary.line, summary.impact = verdict.Headline, verdict.Line, verdict.Impact
 				summary.HypothesisCount, summary.AnomalyCount = verdict.HypothesisCount, verdict.AnomalyCount
 				summary.UnexplainedTargetCount = verdict.FailedTargets
 				summary.ArchiveChanged = s.rcaArchiveChanged(ctx, id, verdict.Payload)
@@ -189,6 +200,10 @@ func (s *Server) attachRootCauseSummary(ctx context.Context, report *RunArchiveR
 // reports name them.
 func rcaSummaryAnswer(a *rca.Assessment) (string, []ReportRootCauseHypothesis) {
 	view := reportRootCauseFromV2(a, nil)
+	return rcaBriefAnswer(&view)
+}
+
+func rcaBriefAnswer(view *ReportRootCause) (string, []ReportRootCauseHypothesis) {
 	var brief []ReportRootCauseHypothesis
 	for _, h := range view.Hypotheses {
 		brief = append(brief, ReportRootCauseHypothesis{ID: h.ID, CauseKey: h.CauseKey, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Explains: h.Explains})

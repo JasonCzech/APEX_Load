@@ -137,7 +137,7 @@ func (c *githubClient) doJSON(ctx context.Context, method, apiPath string, query
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return &githubAPIError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(snippet)), URL: redactURL(endpoint)}
+		return &githubAPIError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(snippet)), URL: redactURL(endpoint), RetryAfter: githubRetryAfter(resp, time.Now())}
 	}
 	if out != nil {
 		payload, err := io.ReadAll(io.LimitReader(resp.Body, githubRemoteJSONMaxBytes+1))
@@ -158,6 +158,36 @@ type githubAPIError struct {
 	StatusCode int
 	Message    string
 	URL        string
+	// RetryAfter is how long GitHub asks its caller to wait; zero unless a rate
+	// limit refused the request.
+	RetryAfter time.Duration
+}
+
+const (
+	// githubRateLimitWait is the least GitHub asks for after a secondary rate
+	// limit that names no time, and githubRateLimitMaxWait the window of the
+	// primary one.
+	githubRateLimitWait    = time.Minute
+	githubRateLimitMaxWait = time.Hour
+)
+
+// githubRetryAfter is how long a refused request says to wait, zero when no rate
+// limit refused it.
+func githubRetryAfter(resp *http.Response, now time.Time) time.Duration {
+	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusForbidden {
+		return 0
+	}
+	wait := time.Duration(0)
+	if seconds, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Retry-After")), 10, 32); err == nil && seconds > 0 {
+		wait = time.Duration(seconds) * time.Second
+	} else if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset")), 10, 64); err == nil {
+			wait = time.Unix(reset, 0).Sub(now)
+		}
+	} else if resp.StatusCode == http.StatusForbidden {
+		return 0 // A permission it lacks.
+	}
+	return min(max(wait, githubRateLimitWait), githubRateLimitMaxWait)
 }
 
 func (e *githubAPIError) Error() string {

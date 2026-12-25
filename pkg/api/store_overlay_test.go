@@ -5857,6 +5857,15 @@ func (o *sqliteStoreOverlay) ListGitHubCheckLinks(a0 string, a1 string, a2 int) 
 	return o.base().ListGitHubCheckLinks(a0, a1, a2)
 }
 
+func (o *sqliteStoreOverlay) ListGitHubCheckSummaryRefreshes(a0 time.Time, a1 int) ([]storage.GitHubCheckSummaryRefresh, error) {
+	if fake, ok := o.fake.(interface {
+		ListGitHubCheckSummaryRefreshes(time.Time, int) ([]storage.GitHubCheckSummaryRefresh, error)
+	}); ok {
+		return fake.ListGitHubCheckSummaryRefreshes(a0, a1)
+	}
+	return o.base().ListGitHubCheckSummaryRefreshes(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) ListGitHubSyncJobs(a0 string, a1 int) ([]*storage.GitHubSyncJob, error) {
 	if fake, ok := o.fake.(interface {
 		ListGitHubSyncJobs(string, int) ([]*storage.GitHubSyncJob, error)
@@ -6773,6 +6782,15 @@ func (o *sqliteStoreOverlay) MarkArchiveVersionCleanupJobFailed(a0 string, a1 er
 		return fake.MarkArchiveVersionCleanupJobFailed(a0, a1, a2)
 	}
 	return o.base().MarkArchiveVersionCleanupJobFailed(a0, a1, a2)
+}
+
+func (o *sqliteStoreOverlay) MarkGitHubCheckSummaryPublished(a0 string, a1 string, a2 string) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		MarkGitHubCheckSummaryPublished(string, string, string) (bool, error)
+	}); ok {
+		return fake.MarkGitHubCheckSummaryPublished(a0, a1, a2)
+	}
+	return o.base().MarkGitHubCheckSummaryPublished(a0, a1, a2)
 }
 
 func (o *sqliteStoreOverlay) MarkManagementPollIssued(a0 string, a1 string, a2 string, a3 string, a4 int64, a5 time.Time) error {

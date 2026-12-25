@@ -166,6 +166,7 @@ func (s *Server) startCIGitHubCheckReconciliation() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	wake := s.ciCheckSummaries.wakeSignal()
 	if !s.launchBackground(func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
@@ -173,10 +174,15 @@ func (s *Server) startCIGitHubCheckReconciliation() {
 			if s.isPrimaryExecutionLeader() {
 				s.reconcileIncompleteCIGitHubChecks(ctx)
 			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
+			for waiting := true; waiting; {
+				select {
+				case <-ctx.Done():
+					return
+				case <-wake:
+					s.refreshCIGitHubCheckSummaries(ctx)
+				case <-ticker.C:
+					waiting = false
+				}
 			}
 		}
 	}) {
@@ -206,6 +212,8 @@ func (s *Server) reconcileIncompleteCIGitHubChecks(ctx context.Context) {
 		return
 	}
 	s.reconcilePendingCIGitHubCheckIntents(leaderCtx, store)
+	// Last, for it decides nothing.
+	s.refreshCIGitHubCheckSummaries(ctx)
 }
 
 func (s *Server) reconcileTerminalCIGitHubChecks(ctx context.Context, store storage.GitHubEnterpriseStore) {
@@ -655,16 +663,7 @@ func (s *Server) syncCIGitHubCheck(ctx context.Context, test *ManagedTest, metad
 			evidence, evidenceErr := s.validatedCIRunArchiveEvidence(ctx, test)
 			applyCITerminalEvidence(&response, evidence, evidenceErr)
 		}
-		response.ResultsPresent = response.Transactions > 0
-		if response.Outcome == "monitoring_pending" {
-			// Keep the existing check open while provider evidence reconciles.
-		} else if strings.EqualFold(response.Status, "COMPLETE") && !response.terminalEvidenceVerified {
-			response.ReportURL = ""
-			response.Error = ciTerminalEvidenceFailureReason
-			response.Outcome = "execution_error"
-		} else {
-			finalizeCIRunOutcome(&response, metadata)
-		}
+		settleCIGitHubCheckResponse(&response, metadata)
 	}
 	store, ok := s.githubEnterpriseStore()
 	if !ok {
@@ -678,7 +677,8 @@ func (s *Server) syncCIGitHubCheck(ctx context.Context, test *ManagedTest, metad
 		return "", fmt.Errorf("GitHub Check link was not found")
 	}
 	// A completed durable link is immutable. Stale polling snapshots and even a
-	// conflicting terminal snapshot must never reopen or rewrite the Check.
+	// conflicting terminal snapshot must never reopen or rewrite the Check. Its
+	// summary alone is refreshed, by refreshCIGitHubCheckSummaries.
 	if strings.EqualFold(strings.TrimSpace(link.Status), "completed") && strings.TrimSpace(link.Conclusion) != "" {
 		return link.CheckRunURL, nil
 	}
@@ -720,11 +720,30 @@ func (s *Server) syncCIGitHubCheck(ctx context.Context, test *ManagedTest, metad
 	link.Conclusion = desiredConclusion
 	link.PendingConclusion = ""
 	link.CheckRunURL = firstNonEmpty(updated.HTMLURL, link.CheckRunURL)
+	if response.RootCause != nil {
+		// The analysis ended first, so the summary has it already.
+		link.SummaryAnalysisID = response.RootCause.AnalysisID
+	}
 	link.UpdatedAt = time.Now().UTC()
 	if err := store.SaveGitHubCheckLink(link); err != nil {
 		return link.CheckRunURL, err
 	}
 	return link.CheckRunURL, nil
+}
+
+// settleCIGitHubCheckResponse decides what a terminal run's Check says. A run
+// whose monitoring evidence is still reconciling stays undecided.
+func settleCIGitHubCheckResponse(response *ciRunResponse, metadata ciRunMetadata) {
+	response.ResultsPresent = response.Transactions > 0
+	switch {
+	case response.Outcome == "monitoring_pending":
+	case strings.EqualFold(response.Status, "COMPLETE") && !response.terminalEvidenceVerified:
+		response.ReportURL = ""
+		response.Error = ciTerminalEvidenceFailureReason
+		response.Outcome = "execution_error"
+	default:
+		finalizeCIRunOutcome(response, metadata)
+	}
 }
 
 func validateCompletedCIGitHubCheck(check *githubCheckRun, link *storage.GitHubCheckLink, test *ManagedTest, metadata ciRunMetadata, conclusion string) error {
@@ -772,8 +791,10 @@ func ciGitHubCheckSummary(test *ManagedTest, response ciRunResponse, metadata ci
 		lines = append(lines, "| Run validity | `"+validity.Verdict+"` |", "| Validity gate | `"+firstNonEmpty(validity.Gate, "advisory")+"` |")
 	}
 	if text := ciRootCauseText(response.RootCause); text != "" {
-		lines = append(lines, "| Root cause | "+strings.ReplaceAll(text, "|", "/")+" |")
+		// It quotes the names of transactions and series: literal text.
+		lines = append(lines, "| Root cause | "+ciMarkdownLineText(text, ciRootCauseHeadlineMaxBytes)+" |")
 	}
+	lines = append(lines, ciGitHubCheckRootCauseLines(response.RootCause)...)
 	lines = append(lines,
 		"",
 		"Source: `"+metadata.Source.Repository+"@"+metadata.Source.SHA+"`  ",

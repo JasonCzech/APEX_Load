@@ -713,21 +713,31 @@ a completed CI run's response and `apexctl ci run`'s JSON result carry
 `root_cause`: the `state` of the run's newest analysis (`none`, `queued`,
 `running`, `completed`, `failed` or `cancelled`), and once one completed its
 `headline`, `outcome`, `top_hypothesis`, `confidence`, `analysis_id` and a `report_url`
-that opens it. The headline ends by saying so when the project
+that opens it. `text` says it in one line: what changed, by how much and from
+when, and the cause with its confidence, for example `Checkout · p95 latency
++420 ms (+68%) from 14:05 UTC: Database wait, medium confidence`. `impact` lists
+what the leading hypothesis cost the run, with the devices it affected, and
+`hypothesis_url` opens that hypothesis; it is absent when the controller has no
+`APEXLOAD_PUBLIC_URL`. The headline ends by saying so when the project
 [accepts](ROOT_CAUSE_ANALYSIS.md#root-cause-analysis-service) the leading cause;
 `auto_analyze` says the project analyzes every archived run, so
 a run without one yet reads `analysis pending`. It never changes the
 outcome or the exit code.
 
-The Check and the job summary add a `Root cause` row (the analysis's headline,
-the same sentence the report opens its root cause with, or `analysis pending`,
-`not analyzed` or the analysis state; from a controller without headlines, the
-leading hypothesis with its confidence, `no cause supported` or
-`insufficient evidence`), and the action's `root-cause` output holds the same line,
-beside a `validity` output with the verdict. An automatic analysis is queued
+The Check and the job summary add a `Root cause` row (`text`, which is
+`analysis pending`, `not analyzed` or the analysis state until one completed),
+the impact and a link to the hypothesis. The action's `root-cause` output holds
+the same line and `root-cause-url` the link, beside a `validity` output with the
+verdict. From a controller that sends no `text`, `apexctl` prints the headline
+or, without one, the leading hypothesis with its confidence, `no cause
+supported` or `insufficient evidence`. An automatic analysis is queued
 when the run's archive is finalized and usually completes after the Check
-has; a completed Check is not edited afterwards, so it shows the state it
-saw. `apexctl ci run --wait-analysis 5m` (the action's `wait-analysis` input;
+has. The controller then publishes the completed Check's summary again with the
+analysis in it, once per analysis, a re-analysis included. The conclusion never
+changes: the refresh resends the one the Check has, and leaves the Check alone
+if the run would now be judged otherwise. A refresh that fails is tried again
+for three days after the analysis ended, and one GitHub's rate limit refused
+waits as long as GitHub asks. `apexctl ci run --wait-analysis 5m` (the action's `wait-analysis` input;
 at most `10m`, default no wait) polls after the run ends until the analysis
 completes or the wait passes, so the job summary and outputs carry the
 verdict; the wait never fails the job.

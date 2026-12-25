@@ -56,6 +56,10 @@ type AgentCloudEventLinks struct {
 	Brief  string `json:"brief,omitempty"`
 	Report string `json:"report,omitempty"`
 	UI     string `json:"ui,omitempty"`
+	// RootCause opens the run's root cause, at the hypothesis the event leads
+	// with. Only root-cause and run-validity events have it, and it is absent
+	// when the controller does not know its public URL.
+	RootCause string `json:"root_cause,omitempty"`
 }
 
 // agentCloudEventTypes names the event types; other notifications become
@@ -116,6 +120,8 @@ func buildCloudEventNotificationPayload(webhook NotificationWebhookSettings, eve
 			Brief:  ciPublicURL("/api/v1/tests/" + url.PathEscape(testID) + "/archive/agent-brief"),
 			Report: ciPublicURL("/api/v1/tests/" + url.PathEscape(testID) + "/archive/report"),
 			UI:     ciPublicURL("/#/report/" + url.PathEscape(testID) + "?section=summary"),
+
+			RootCause: event.rootCauseLink(),
 		}
 	}
 	return cloudEvent

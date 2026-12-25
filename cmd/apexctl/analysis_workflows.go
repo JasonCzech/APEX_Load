@@ -121,6 +121,7 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	enrich := flags.Bool("enrich", false, "capture a new root-cause evidence revision before analysis")
 	baselineID := flags.String("baseline-id", "", "baseline run for root-cause analysis")
 	wait := flags.Duration("wait", 0, "rca analyze, status and show: poll up to this long until the analysis ends (show: until an automatic analysis completes); at most 10m")
+	format := flags.String("format", rcaShowFormats[0], "rca show: json, table or markdown")
 	outFile := flags.String("out", "", "stream output directly to this file path")
 	population := flags.String("population", "", "analysis population (action, transaction, byte, message, browser_document, java_http_action)")
 	aggregation := flags.String("aggregation", "", "analysis aggregation (avg, min, max, sum, count, rate, p50, p75, p90, p95, p99)")
@@ -145,6 +146,12 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	}
 	if *wait != 0 && (kind != "rca" || (action != "analyze" && action != "status" && action != "show")) {
 		return errors.New("--wait requires rca analyze, status or show")
+	}
+	if err := validateRCAShowFormat(*format); err != nil {
+		return err
+	}
+	if *format != rcaShowFormats[0] && (kind != "rca" || action != "show") {
+		return errors.New("--format requires rca show")
 	}
 	if *wait < 0 || *wait > maxRCAWait {
 		return fmt.Errorf("--wait must be between 0 and %s", maxRCAWait)
@@ -610,10 +617,13 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 		_, err = fmt.Fprintln(out, string(response))
 		return err
 	}
-	if kind == "rca" && *wait > 0 {
+	if kind == "rca" && (*wait > 0 || *format != rcaShowFormats[0]) {
 		response, err := client.waitForRCAAnalysis(ctx, method, path, body, *id, *wait)
 		if err != nil {
 			return err
+		}
+		if *format != rcaShowFormats[0] {
+			return writeRCAShown(out, response, *format)
 		}
 		_, err = fmt.Fprintln(out, string(response))
 		return err

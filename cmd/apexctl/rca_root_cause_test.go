@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +29,7 @@ func TestCIRootCauseReachesTheSummaryAndOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary, _ := os.ReadFile(args.githubSummary)
-	if !strings.Contains(string(summary), "| Root cause | Pool exhaustion (high confidence) |") {
+	if !strings.Contains(string(summary), "| Root cause | Pool exhaustion \\(high confidence\\) |") {
 		t.Fatalf("summary:\n%s", summary)
 	}
 	parsed := parseGitHubEnvironmentFile(t, mustReadFile(t, args.githubOutput))
@@ -179,5 +180,35 @@ func TestRCAWaitPollsTheAnalysisUntilItEnds(t *testing.T) {
 		if err := executeWorkflowCommand(context.Background(), "rca", append(args, "--api", server.URL), &bytes.Buffer{}); err == nil {
 			t.Fatalf("%v accepted", args)
 		}
+	}
+}
+
+// A controller that words the root cause itself is quoted, and what it says of the
+// impact and where to read on reaches the job summary as literal text.
+func TestCIRootCauseTextComesFromTheController(t *testing.T) {
+	var root CIRunRootCause
+	if err := json.Unmarshal([]byte(`{"state":"completed","outcome":"supported","headline":"Checkout slowed.","text":"Checkout p95 +420 ms (+68%) from 14:05 UTC: Database wait, medium confidence","impact":["Devices: 2 of 3 | *Pixel*"],"hypothesis_url":"https://apex.example/reports/run?a=(1)"}`), &root); err != nil {
+		t.Fatal(err)
+	}
+	copied := root.clone()
+	copied.Impact[0] = "changed"
+	if root.Impact[0] == "changed" {
+		t.Fatal("clone shares the impact")
+	}
+	dir := t.TempDir()
+	args := defaultCIArgs()
+	args.jsonPath, args.junitPath = filepath.Join(dir, "result.json"), filepath.Join(dir, "result.xml")
+	args.githubOutput, args.githubSummary = filepath.Join(dir, "output"), filepath.Join(dir, "summary.md")
+	if err := finalizeCIResult(args, CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomePassed, Status: "COMPLETE", RootCause: &root}); err != nil {
+		t.Fatal(err)
+	}
+	summary := string(mustReadFile(t, args.githubSummary))
+	for _, want := range []string{`| Root cause | Checkout p95 +420 ms \(+68%\) from 14:05 UTC: Database wait, medium confidence |`, `- Devices: 2 of 3 \| \*Pixel\*`, `[Open the root cause](https://apex.example/reports/run?a=%281%29)`} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("no %q in\n%s", want, summary)
+		}
+	}
+	if outputs := parseGitHubEnvironmentFile(t, mustReadFile(t, args.githubOutput)); outputs["root-cause"] != root.Text || outputs["root-cause-url"] != root.HypothesisURL {
+		t.Fatalf("%+v", outputs)
 	}
 }

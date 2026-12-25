@@ -161,7 +161,7 @@ func (s *Server) notifyRunValidity(testID string) {
 	// not run the next one into it.
 	conditions = append(conditions, rcaReportCondition+rcaPublicReportLink(testID, "", ""))
 	s.runner.notifier.Dispatch(settings, NotificationEvent{Type: notificationEventRunValidity, TestID: testID, ProjectID: project, TestName: name,
-		Status: validity.Verdict, Severity: severity, Summary: summary, Conditions: conditions, Timestamp: time.Now().UTC()})
+		Status: validity.Verdict, Severity: severity, Summary: summary, Conditions: conditions, Timestamp: time.Now().UTC(), Links: rcaNotificationLinks(testID, "", "")})
 }
 
 // rcaReportLink is the dashboard route of a run's root cause, relative to
@@ -187,6 +187,25 @@ const rcaReportCondition = "report:"
 // (APEXLOAD_PUBLIC_URL), else a path on the controller.
 func rcaPublicReportLink(testID, analysisID, hypothesisID string) string {
 	return ciPublicURL("/" + rcaReportLink(url.PathEscape(testID), analysisID, hypothesisID))
+}
+
+// rcaAbsoluteReportLink is rcaPublicReportLink, or empty when the controller does
+// not know its public address: a path opens nothing outside the dashboard.
+func rcaAbsoluteReportLink(testID, analysisID, hypothesisID string) string {
+	if base, err := url.Parse(ciPublicURL("")); err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
+		return ""
+	}
+	return rcaPublicReportLink(testID, analysisID, hypothesisID)
+}
+
+// rcaNotificationLinks link a run's root cause, or are nil without a public
+// address.
+func rcaNotificationLinks(testID, analysisID, hypothesisID string) *NotificationLinks {
+	link := rcaAbsoluteReportLink(testID, analysisID, hypothesisID)
+	if link == "" {
+		return nil
+	}
+	return &NotificationLinks{RootCause: link}
 }
 
 // notifyRCAAnalysisCompleted announces a completed analysis of a project that
@@ -252,5 +271,6 @@ func rcaAnalysisCompletedEvent(analysis *storage.RCAAnalysis, assessment *rca.As
 		stamp = analysis.CompletedAt.UTC()
 	}
 	return NotificationEvent{Type: notificationEventRCAAnalysisCompleted, TestID: analysis.TestID, ProjectID: analysis.ProjectID, TestName: analysis.TestID,
-		Status: assessment.Outcome, Severity: severity, Summary: announced.summary, Conditions: conditions, Timestamp: stamp}
+		Status: assessment.Outcome, Severity: severity, Summary: announced.summary, Conditions: conditions, Timestamp: stamp,
+		Links: rcaNotificationLinks(analysis.TestID, analysis.ID, top)}
 }

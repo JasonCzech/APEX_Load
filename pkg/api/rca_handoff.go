@@ -321,8 +321,7 @@ func rcaHandoffDevices(evidence rcaDeviceEvidence, a *rca.Assessment, id string)
 // address is not known.
 func (h *RCAHandoff) setReport() {
 	h.ReportPath = "/" + rcaReportLink(url.PathEscape(h.TestID), h.AnalysisID, h.HypothesisID)
-	if base, err := url.Parse(ciPublicURL("")); err == nil && (base.Scheme == "https" || base.Scheme == "http") && base.Host != "" {
-		h.ReportURL = ciPublicURL(h.ReportPath)
+	if h.ReportURL = rcaAbsoluteReportLink(h.TestID, h.AnalysisID, h.HypothesisID); h.ReportURL != "" {
 		return
 	}
 	h.Notes = append(h.Notes, "This controller's public address is not configured (APEXLOAD_PUBLIC_URL), so the report is given by its path and not as a link.")

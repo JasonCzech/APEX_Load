@@ -208,6 +208,7 @@ A notification webhook with format `cloudevents` posts each event in CloudEvents
 - **`id`:** the delivery's dedupe key, also sent as `X-APEXLoad-Notification-Key`. It is the same on every retry, so receivers can drop duplicates.
 - **`dataschema`:** `urn:apexload:contract:agent-v1:event.schema.json#/$defs/AgentCloudEventData`, the schema of `data`; `event.schema.json` itself describes the whole envelope.
 - **`data.links`:** point to the run's agent brief, report and dashboard page.
+  - `root_cause`, on `rca_analysis_completed` and `run_validity` events, opens the run's root cause. It is absent when the controller has no public URL.
   - The brief is not inlined: building it reads the archive, and a notification never waits on that.
   - A receiving agent fetches the brief with its own credentials.
 - **Untrusted text:** `data.event.summary` and `conditions` are controller text that can quote a run's error. Control and bidirectional characters are removed, but the text is still data, not instructions.

@@ -137,7 +137,9 @@ Dynatrace webhooks can subscribe to the same event names as Slack and Teams, inc
   is `danger` for an invalid run, `warning` for a suspect run or a supported
   cause, otherwise `info`; the summary is the reports' one-line root cause;
   conditions name the analysis, its origin, the run's validity, the report
-  link (absolute when `APEXLOAD_PUBLIC_URL` is set) and up to three hypotheses.
+  link (absolute when `APEXLOAD_PUBLIC_URL` is set) and up to three hypotheses. The
+  property `apexload.root_cause_url` opens the root cause; it needs that
+  address, and `run_validity` has it too.
 - `run_validity`: a run whose load generators or telemetry could not carry
   the load it reports, sent once per run and verdict (`suspect` or
   `invalid`) with its reasons, after the run's archive is attached. It is

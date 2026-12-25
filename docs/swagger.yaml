@@ -66909,11 +66909,19 @@ paths:
                         type: string
                       headline:
                         type: string
+                      hypothesis_url:
+                        type: string
+                      impact:
+                        type: array
+                        items:
+                          type: string
                       outcome:
                         type: string
                       report_url:
                         type: string
                       state:
+                        type: string
+                      text:
                         type: string
                       top_hypothesis:
                         type: string
@@ -67965,11 +67973,19 @@ paths:
                         type: string
                       headline:
                         type: string
+                      hypothesis_url:
+                        type: string
+                      impact:
+                        type: array
+                        items:
+                          type: string
                       outcome:
                         type: string
                       report_url:
                         type: string
                       state:
+                        type: string
+                      text:
                         type: string
                       top_hypothesis:
                         type: string
@@ -68992,11 +69008,19 @@ paths:
                         type: string
                       headline:
                         type: string
+                      hypothesis_url:
+                        type: string
+                      impact:
+                        type: array
+                        items:
+                          type: string
                       outcome:
                         type: string
                       report_url:
                         type: string
                       state:
+                        type: string
+                      text:
                         type: string
                       top_hypothesis:
                         type: string
@@ -83469,6 +83493,12 @@ paths:
                       type: array
                       items:
                         type: string
+                    links:
+                      type: object
+                      properties:
+                        root_cause:
+                          type: string
+                      nullable: true
                     project_id:
                       type: string
                     severity:

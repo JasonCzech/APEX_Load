@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -213,13 +214,20 @@ func (v *CITelemetryVerdict) clone() *CITelemetryVerdict {
 type CIRunRootCause struct {
 	State   string `json:"state"`
 	Outcome string `json:"outcome,omitempty"`
+	// Text is the root cause in one line as the controller words it, for its
+	// GitHub Check too; controllers before it omit it.
+	Text string `json:"text,omitempty"`
 	// Headline is the completed analysis's answer, from a controller that
 	// states one.
 	Headline      string `json:"headline,omitempty"`
 	TopHypothesis string `json:"top_hypothesis,omitempty"`
 	Confidence    string `json:"confidence,omitempty"`
-	AnalysisID    string `json:"analysis_id,omitempty"`
-	ReportURL     string `json:"report_url,omitempty"`
+	// Impact says what the leading hypothesis cost the run, and HypothesisURL
+	// opens it: an absolute address, absent when the controller has none.
+	Impact        []string `json:"impact,omitempty"`
+	AnalysisID    string   `json:"analysis_id,omitempty"`
+	ReportURL     string   `json:"report_url,omitempty"`
+	HypothesisURL string   `json:"hypothesis_url,omitempty"`
 	// AutoAnalyze says the project analyzes every archived run, so an
 	// analysis not yet queued is still expected.
 	AutoAnalyze bool `json:"auto_analyze,omitempty"`
@@ -230,7 +238,16 @@ func (r *CIRunRootCause) clone() *CIRunRootCause {
 		return nil
 	}
 	out := *r
+	out.Impact = slices.Clone(r.Impact)
 	return &out
+}
+
+// hypothesisURL opens the leading hypothesis, empty when there is none to open.
+func (r *CIRunRootCause) hypothesisURL() string {
+	if r == nil {
+		return ""
+	}
+	return r.HypothesisURL
 }
 
 // pending reports whether an analysis is still expected to complete.
@@ -241,13 +258,16 @@ func (r *CIRunRootCause) pending() bool {
 	return r.State == "queued" || r.State == "running" || (r.State == "none" && r.AutoAnalyze)
 }
 
-// text is the root cause in one line for the job summary and outputs, the
-// same line the controller writes to the GitHub Check.
+// text is the root cause in one line for the job summary and outputs: what the
+// controller sent, which is on the GitHub Check too, and otherwise what a
+// controller that sends none writes there.
 func (r *CIRunRootCause) text() string {
 	if r == nil {
 		return ""
 	}
 	switch {
+	case r.Text != "":
+		return r.Text
 	case r.Headline != "":
 		return r.Headline
 	case r.Outcome == "supported" && r.TopHypothesis != "":

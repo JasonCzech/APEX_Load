@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 125,
-  "fingerprint": "07d8acbd862dcefbfd15ce866fcb123706e2e472640b85d2b2f259ec159fcf4e",
+  "version": 126,
+  "fingerprint": "1790c118a11c50ab2087157bdae145079a6d5e16c2d1f282f4b51a99ba5a3863",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -1970,6 +1970,7 @@
         {"name":"repo","type":"TEXT"},
         {"name":"script_id","type":"TEXT"},
         {"name":"status","type":"TEXT"},
+        {"name":"summary_analysis_id","type":"TEXT","not_null":true,"default":"''"},
         {"name":"test_id","type":"TEXT"},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],

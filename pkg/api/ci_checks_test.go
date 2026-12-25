@@ -27,6 +27,8 @@ type ciCheckStubState struct {
 	creates     []map[string]any
 	updates     []map[string]any
 	externalID  string
+	// refuse answers an update of the Check in GitHub's place.
+	refuse func(http.ResponseWriter)
 }
 
 func TestValidateAcceptedCIGitHubCheckRejectsStaleOrMalformedRecovery(t *testing.T) {
@@ -380,10 +382,12 @@ func TestControllerOwnedGitHubCheckLifecycle(t *testing.T) {
 			state.mu.Lock()
 			state.updateCalls++
 			state.updates = append(state.updates, body)
+			externalID, refuse := state.externalID, state.refuse
 			state.mu.Unlock()
-			state.mu.Lock()
-			externalID := state.externalID
-			state.mu.Unlock()
+			if refuse != nil {
+				refuse(w)
+				return
+			}
 			response := map[string]any{
 				"id": 77, "status": body["status"], "html_url": stub.URL + "/octo/apex/runs/77",
 				"external_id": externalID, "head_sha": "0123456789abcdef0123456789abcdef01234567",
@@ -560,6 +564,8 @@ func TestControllerOwnedGitHubCheckLifecycle(t *testing.T) {
 	if updateCalls != 1 {
 		t.Fatalf("total Check updates = %d, want immutable single terminal update; updates=%#v", updateCalls, updates)
 	}
+
+	exerciseCICheckSummaryRefresh(t, server, store, state, &complete)
 
 	links, err := store.ListGitHubCheckLinks(testRun.ID, "", 10)
 	if err != nil || len(links) != 2 {

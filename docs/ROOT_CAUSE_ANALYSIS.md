@@ -2539,16 +2539,26 @@ returning v1.
   of a project that presents root cause, once per analysis: its outcome as
   the status, the narrative's headline, the leading hypotheses and the
   report link, which is absolute when `APEXLOAD_PUBLIC_URL` is set.
+  With that address both events also have `links.root_cause`, which opens the
+  root cause: a link in Slack and Grafana, a button in Teams, the property
+  `apexload.root_cause_url` in Dynatrace and `data.links.root_cause` in a
+  CloudEvent.
   `run_validity` announces a suspect or invalid run once per
   run and verdict, from the archive-attached hook. Grafana annotations tag
   `rca:<outcome>` and `validity:<verdict>`; see
   [Notification events](OBSERVABILITY_INTEGRATIONS.md#load-phase-events-and-grafana-annotations).
 - **CI.** A CI run's response carries `root_cause` (state, headline, outcome, leading
   hypothesis, confidence, report URL) for presenting projects; it never
-  changes the outcome. The GitHub Check and the job summary add a Root cause
-  row with the headline, and the action outputs `validity` and `root-cause`. An automatic
-  analysis usually completes after the Check does; `apexctl ci run
-  --wait-analysis` waits for it (see
+  changes the outcome. Its `text` is the answer in one line, such as "Checkout ·
+  p95 latency +420 ms (+68%) from 14:05 UTC: Database wait, medium confidence"
+  (`rcaAnswerLine`), `impact` the leading hypothesis's impact lines, its
+  devices included, and `hypothesis_url` its address, absent without a public
+  URL. The GitHub Check and the job summary add all three, and the action
+  outputs `validity`, `root-cause` and `root-cause-url`. An automatic
+  analysis usually completes after the Check does. The Check's summary is then
+  published again under the conclusion it has, once per analysis
+  (`ci_check_summaries.go`); `apexctl ci run --wait-analysis` waits for the
+  analysis, for the job's own summary (see
   [Root-cause summary](CICD_INTEGRATION.md#root-cause-summary)).
 - **Evidence excerpts.** Each analysis stores, beside its assessment, one
   excerpt per anomaly evidence reference: the judged series' points from
@@ -2593,6 +2603,8 @@ returning v1.
   provider remains `deterministic-local`.
 - **Clients.** `apexctl rca analyze --id RUN [--enrich] [--baseline-id RUN]`,
   `apexctl rca status --id RUN --analysis-id ID`, `apexctl rca show --id RUN`
+  (`--format table` or `markdown` writes the response's `view` for people, with
+  what the devices logged and showed; `json`, the default, is the response)
   and `apexctl rca bundle --id RUN --analysis-id ID`, and `apexctl rca eval`
   and `apexctl rca trial plan|add` for the evaluation corpus, and `apexctl rca
   trial candidates --project ID --out FILE` for the project's verdicts, in a file kept
@@ -2610,7 +2622,9 @@ returning v1.
   `rca_mapping_get`, `rca_mapping_create`, `rca_mapping_update` and
   `rca_mapping_delete`.
 
-Migration 125 adds `rca_verdicts` and `rca_accepted_causes`.
+Migration 125 adds `rca_verdicts` and `rca_accepted_causes`. Migration 126
+adds `github_check_links.summary_analysis_id`, the analysis a completed
+Check's summary was last published with.
 The schema holds `rca_evidence_revisions`, `rca_analyses` (with its
 `origin` column) and `rca_critiques` (added by pre-baseline releases 40, 42
 and 55; the fresh baseline creates them). The project

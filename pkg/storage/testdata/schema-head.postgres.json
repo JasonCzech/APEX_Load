@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 125,
-  "fingerprint": "d007cde442cb7bfc336418fc31c67960aa68fee7e4ecab34a1ca316a2c390fc9",
+  "version": 126,
+  "fingerprint": "1790c118a11c50ab2087157bdae145079a6d5e16c2d1f282f4b51a99ba5a3863",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -1968,6 +1968,7 @@
         {"name":"repo","type":"text"},
         {"name":"script_id","type":"text"},
         {"name":"status","type":"text"},
+        {"name":"summary_analysis_id","type":"text","not_null":true,"default":"''::text"},
         {"name":"test_id","type":"text"},
         {"name":"updated_at","type":"timestamp with time zone","not_null":true}
       ],

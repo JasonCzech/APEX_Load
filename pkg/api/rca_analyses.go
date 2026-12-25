@@ -1312,6 +1312,9 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	// A cancelled analysis, an overtaken owner or a lost term records nothing.
 	completedAt := time.Now()
 	recorded, err := s.completeRCAAnalysis(store, analysis.ID, owner, state, body, completedAt, leaseName, leaseOwner, generation, index)
+	if err == nil && recorded {
+		s.wakeCICheckSummaryRefresh()
+	}
 	if err == nil && recorded && state == storage.RCAStateCompleted && payload.Assessment != nil {
 		done := *analysis
 		done.State, done.CompletedAt = state, &completedAt

@@ -80,3 +80,8 @@ func TestPostgresRCAAcceptedCauses(t *testing.T) {
 	s, now := rcaPostgresFixture(t)
 	exerciseRCAAcceptedCauses(t, s, now)
 }
+
+func TestPostgresGitHubCheckSummaryRefreshes(t *testing.T) {
+	s, now := rcaPostgresFixture(t)
+	exerciseGitHubCheckSummaryRefreshes(t, s, now)
+}

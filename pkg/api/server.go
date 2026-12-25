@@ -220,6 +220,7 @@ type Server struct {
 	ciOIDCProviders         map[string]*ciOIDCProviderRuntime
 	ciOIDCExchanges         map[string]ciOIDCExchangeCacheEntry
 	ciChecksCancel          context.CancelFunc
+	ciCheckSummaries        ciCheckSummaryRefresher
 	// selfHealMu serializes replay/debug self-heal write-back. Both the browser
 	// replay and script debug managers fire completion hooks into the shared
 	// persistSelfHealToRepository, whose read-modify-write of the whole objects

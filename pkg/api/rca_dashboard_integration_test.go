@@ -339,6 +339,7 @@ func TestCIRootCauseLineAndCheckRow(t *testing.T) {
 		{&ciRunRootCause{State: "completed", Outcome: rca.OutcomeSupported, TopHypothesis: "Pool exhaustion", Confidence: "high"}, "Pool exhaustion (high confidence)"},
 		{&ciRunRootCause{State: "completed", Outcome: rca.OutcomeNoSupportedHypothesis}, "no cause supported"},
 		{&ciRunRootCause{State: "completed", Outcome: rca.OutcomeInsufficientEvidence}, "insufficient evidence"},
+		{&ciRunRootCause{State: "completed", Outcome: rca.OutcomeSupported, Text: "Checkout +1 ms: Pool exhaustion", Headline: "Checkout slowed."}, "Checkout +1 ms: Pool exhaustion"},
 		{&ciRunRootCause{State: "none"}, "not analyzed"},
 		// An automatic analysis is still to be queued.
 		{&ciRunRootCause{State: "none", AutoAnalyze: true}, "analysis pending"},
@@ -350,7 +351,7 @@ func TestCIRootCauseLineAndCheckRow(t *testing.T) {
 	}
 	summary := ciGitHubCheckSummary(&ManagedTest{ID: "run"}, ciRunResponse{Status: "COMPLETE", Outcome: "passed",
 		RootCause: &ciRunRootCause{State: "completed", Outcome: rca.OutcomeSupported, TopHypothesis: "A | B", Confidence: "medium"}}, ciRunMetadata{})
-	if !strings.Contains(summary, "| Root cause | A / B (medium confidence) |") {
+	if !strings.Contains(summary, "| Root cause | A \\| B \\(medium confidence\\) |") {
 		t.Fatalf("check summary:\n%s", summary)
 	}
 }
