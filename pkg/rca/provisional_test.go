@@ -164,6 +164,21 @@ func TestProvisionalSaysWhatItCouldNotJudge(t *testing.T) {
 	}
 }
 
+// What the run never measures is not said to lack intervals.
+func TestProvisionalTellsUnmeasuredFromUnjudged(t *testing.T) {
+	const ttft = "transaction/Checkout/ttft_p95_ms"
+	input := levelOf(20*time.Minute, 14*time.Minute, 10*time.Second, 10*time.Second)
+	never := Series{ID: ttft, Kind: SeriesLatency, Unit: "ms", Observation: ObservationInterval, Bucket: 10 * time.Second}
+	for _, p := range input.Detection.Series[1].Points {
+		never.Points = append(never.Points, SeriesPoint{At: p.At})
+	}
+	input.Detection.Series = append(input.Detection.Series, never)
+	got := AnalyzeProvisional(input, DefaultParams, NewBudgeter(DefaultBudget, nil, nil))
+	if got.Skipped != "" || len(got.Unjudged) != 0 || !slices.Equal(got.Unmeasured, []string{ttft}) || len(got.Changes) == 0 {
+		t.Fatalf("skipped %q, unjudged %q, unmeasured %q, changes %+v", got.Skipped, got.Unjudged, got.Unmeasured, got.Changes)
+	}
+}
+
 func TestMayBeFirst(t *testing.T) {
 	change := func(at, uncertainty int) Anomaly {
 		return Anomaly{Onset: detectStart.Add(time.Duration(at) * time.Second), OnsetUncertainty: time.Duration(uncertainty) * time.Second}

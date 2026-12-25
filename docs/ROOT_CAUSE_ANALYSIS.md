@@ -2897,13 +2897,17 @@ probability.
 least 5 when they are long) and 3 more for a change to show in. Those with fewer in
 a level are named under what is missing. When that is so of every transaction
 measurement and nothing else changed, the level is `skipped`, not `nothing_found`:
-a level of 90 seconds sampled every 10 seconds is too short, for example.
+a level of 90 seconds sampled every 10 seconds is too short, for example. A
+measurement without one usable value so far, such as the time to a first token of
+responses that are not streamed, is named apart: a longer level would not help it.
 `nothing_found` means that no change was found, not that the run is healthy.
 
 **Long levels.** The controller holds at most 3,600 intervals of a run, or 64 MiB.
 When a level began before the first of them, the reading keeps the level's true
 start and gives `level.read_from`, from when on it was read. If no change is found
-there, the level is `skipped`, for an earlier change would be missed.
+there, the level is `skipped`, for an earlier change would be missed. Such a level
+is never called valid: the load generators may have fallen short in the part that
+was not read.
 
 **What moved first.** Every change has the uncertainty of its start
 (`onset_uncertainty_ms`). When more than one may have been first, `order_unclear`
@@ -2911,8 +2915,14 @@ is set, those have `may_be_first`, and the panel names no first one. `pattern` s
 that a change is no step: more variable (`dispersion`), in the slowest results only
 (`tail`) or in `bursts`.
 
-**Whether the level carried its load.** Shared live tables are judged as in the
-archive. What share of the results was dropped, and whether every device session
+**Whether the level carried its load.** A live table counts rejected operations
+and lost outcomes over the whole run, so a level is `suspect` only when one of them
+is known to have been in it. When it may have been but the time is not known, or
+part of what a table did in the level was not recorded (after a failover, for
+example), the level is `unknown` and the table is named under what is missing. An
+operation still under way counts for nothing.
+
+What share of the results was dropped, and whether every device session
 opened and kept its device, is only known from the archive. A level in which
 results were dropped, or of a run with mobile devices, is therefore never called
 valid: it is `unknown` unless something else is known against it.

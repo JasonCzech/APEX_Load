@@ -151,11 +151,13 @@ func (run rcaProvisionalSnapshot) resources(until time.Time) []ResourceSample {
 	return out
 }
 
-// manifest holds what the series are read with. It is never written.
+// manifest holds what the series are read with. It is never written. What the
+// live tables did is judged apart (rcaProvisionalTables): an archive's counts are
+// of the whole run.
 func (run rcaProvisionalSnapshot) manifest(jobs []storage.RunMonitorJob) *RunArchiveManifest {
 	started := run.started
 	out := &RunArchiveManifest{TestID: run.id, Continuity: run.continuity, Provenance: RunArchiveProvenance{
-		ProjectID: run.project, ScenarioID: run.scenario, StartedAt: &started, GeneratorShards: run.shards, Groups: run.groups, Workload: run.workload, LiveTables: run.tables,
+		ProjectID: run.project, ScenarioID: run.scenario, StartedAt: &started, GeneratorShards: run.shards, Groups: run.groups, Workload: run.workload,
 	}}
 	for _, job := range jobs {
 		out.MonitorCoverage = append(out.MonitorCoverage, runMonitorCoverageForJob(job))
@@ -221,6 +223,9 @@ func (u *rcaProvisionalUse) hold(readers ...*rcaSeriesReader) {
 const (
 	validityGapDroppedShareUnmeasured = "dropped_results_share_unmeasured"
 	validityGapDeviceSessionsUnread   = "device_sessions_unread"
+	validityGapLevelStartNotHeld      = "level_start_not_held"
+	validityGapLiveTableTimeUnknown   = "live_table_event_time_unknown"
+	validityGapLiveTableUnobserved    = "live_table_unobserved"
 )
 
 // rcaProvisionalValidity is the evidence a level's validity is judged by, and
@@ -241,6 +246,17 @@ func rcaProvisionalValidity(run rcaProvisionalSnapshot, manifest *RunArchiveMani
 		interval.DroppedResults = nil
 	}
 	input = archiveValidityInput(manifest, intervals, summaries, resources, nil)
+	tables, untimed, unobserved := rcaProvisionalTables(run.tables, level)
+	input.SharedData = tables
+	itself := func(name string) string { return name }
+	if len(untimed) > 0 {
+		input.EvidenceGaps = append(input.EvidenceGaps, validityGapLiveTableTimeUnknown)
+		missing = append(missing, "When live table operations were rejected or their outcome was lost, which may have been in this level: "+rcaProvisionalNames(untimed, itself))
+	}
+	if len(unobserved) > 0 {
+		input.EvidenceGaps = append(input.EvidenceGaps, validityGapLiveTableUnobserved)
+		missing = append(missing, "All that live tables did in this level, part of which may not have been recorded: "+rcaProvisionalNames(unobserved, itself))
+	}
 	if dropped {
 		input.EvidenceGaps = append(input.EvidenceGaps, validityGapDroppedShareUnmeasured)
 		missing = append(missing, "How large a share of the results was dropped: some were in this level, and all are counted once the run has ended")
@@ -250,6 +266,76 @@ func rcaProvisionalValidity(run rcaProvisionalSnapshot, manifest *RunArchiveMani
 		missing = append(missing, "Whether every device session opened and kept its device")
 	}
 	return input, missing
+}
+
+// rcaProvisionalTables is what the run's live tables are known to have done
+// within a level that puts its load in doubt. Their counters are of the whole
+// run, so only their events tell when. untimed names the tables that did such a
+// thing at a time that is not known, and unobserved those whose observations may
+// lack part of the level. An operation still under way is neither: a run in
+// progress nearly always has one.
+func rcaProvisionalTables(tables []RunArchiveLiveTableSummary, level rca.LoadLevel) (within []rca.SharedDataEvidence, untimed, unobserved []string) {
+	for _, table := range tables {
+		name := firstNonEmpty(table.Alias, table.TableID)
+		observed := table.Observations
+		if observed == nil || observed.Version != 1 {
+			unobserved = append(unobserved, name)
+			continue
+		}
+		evidence := rca.SharedDataEvidence{TableID: table.TableID}
+		unclear, gap := false, false
+		var timed uint64
+		for _, event := range observed.Events {
+			var count *uint64
+			switch event.Kind {
+			case "capacity_rejection":
+				count = &evidence.Throttled
+			case "unknown_outcome", "unknown_pop_attempt":
+				count = &evidence.UnknownOutcomes
+			case "recovery_observation_gap":
+				timed += event.Count
+				// Nothing before a gap without a length was observed: the table was
+				// restored from a checkpoint without observations.
+				from := event.First
+				if !from.Before(event.Last) {
+					from = time.Time{}
+				}
+				gap = gap || !from.After(level.End) && !event.Last.Before(level.Start)
+				continue
+			default:
+				continue
+			}
+			timed += event.Count
+			switch {
+			case level.Holds(event.First) || level.Holds(event.Last):
+				// How many of them is not known, but at least one.
+				*count++
+			case event.First.Before(level.Start) && event.Last.After(level.End) && event.Count > 2:
+				// Only the first and the last have a time.
+				unclear = true
+			}
+		}
+		if observed.Throttled+observed.UnknownOutcomes+observed.RecoveryGaps > timed {
+			// The oldest events are dropped, so all of them came before the first
+			// kept, or before the end of a gap, which reaches back.
+			before := level.End
+			if len(observed.Events) > 0 {
+				if before = observed.Events[0].First; observed.Events[0].Kind == "recovery_observation_gap" {
+					before = observed.Events[0].Last
+				}
+			}
+			unclear = unclear || before.After(level.Start)
+		}
+		if evidence.Throttled+evidence.UnknownOutcomes > 0 {
+			within = append(within, evidence)
+		} else if unclear {
+			untimed = append(untimed, name)
+		}
+		if gap {
+			unobserved = append(unobserved, name)
+		}
+	}
+	return within, untimed, unobserved
 }
 
 // rcaProvisionalLevel is the newest of the run's steady levels that ended at or

@@ -1057,6 +1057,10 @@ func TestRCAProvisionalLevelLongerThanTheHistory(t *testing.T) {
 			if r.State != rcaProvisionalReadingState || r.Level.ReadFrom == nil || !r.Level.ReadFrom.After(f.at(151)) || len(r.Changes) == 0 {
 				t.Fatalf("%+v", r)
 			}
+			// The part that was not read may not have carried its load.
+			if r.Validity == nil || r.Validity.Verdict != rca.ValidityUnknown || !slices.ContainsFunc(r.MissingEvidence, func(text string) bool { return strings.Contains(text, "carry the level's first part") }) {
+				t.Fatalf("validity %+v, missing %q", r.Validity, r.MissingEvidence)
+			}
 		})
 	}
 	// History cut before the level began says nothing of the level.
@@ -1108,10 +1112,11 @@ func TestRCAProvisionalLevelThatCouldNotBeJudged(t *testing.T) {
 func TestRCAProvisionalNamesWhatWasNotJudged(t *testing.T) {
 	result := rca.ProvisionalResult{
 		Unjudged:    []string{"transaction/Checkout/p95_ms", "transaction/Search/p95_ms", "transaction/Pay/p95_ms", "transaction/Login/p95_ms", "monitor/dynatrace/src/cpu/abc"},
+		Unmeasured:  []string{"transaction/Chat/ttft_p95_ms"},
 		Limitations: []rca.Limitation{{Code: rca.LimitationSeriesCoarsened, Detail: "2 series were longer than their point budget"}, {Code: rca.LimitationInsufficientBaseline, Detail: "said by name"}},
 	}
 	reading := rcaProvisionalReading(rcaProvisionalSnapshot{}, rca.ProvisionalInput{}, result, []string{"a source"}, time.Now())
-	want := append(slices.Clone(rcaProvisionalAlwaysMissing), rcaProvisionalUnjudgedIs+"Checkout · p95 latency, Search · p95 latency, Pay · p95 latency, 2 more", rcaLimitationText(result.Limitations[0]), "a source")
+	want := append(slices.Clone(rcaProvisionalAlwaysMissing), rcaProvisionalUnjudgedIs+"Checkout · p95 latency, Search · p95 latency, Pay · p95 latency, 2 more", rcaProvisionalUnmeasured+rcaSeriesTitle("transaction/Chat/ttft_p95_ms"), rcaLimitationText(result.Limitations[0]), "a source")
 	if !slices.Equal(reading.MissingEvidence, want) {
 		t.Fatalf("%q", reading.MissingEvidence)
 	}
@@ -1190,13 +1195,106 @@ func TestRCAProvisionalValidityOfWhatIsNotMeasured(t *testing.T) {
 		"results lost before the level":      {dropFrom(0), rca.ValidityValid, 0},
 		"device sessions nobody has counted": {func(run *rcaProvisionalSnapshot, _ []IntervalSummaryRecord) { run.devices = true }, rca.ValidityUnknown, 1},
 		"a live table that held VUsers back": {func(run *rcaProvisionalSnapshot, _ []IntervalSummaryRecord) {
-			run.tables = []RunArchiveLiveTableSummary{{TableID: "t", Observations: &livetable.Observations{Version: 1, Throttled: 3}}}
+			run.tables = []RunArchiveLiveTableSummary{{TableID: "t", Observations: &livetable.Observations{Version: 1, Throttled: 1, Events: []livetable.ObservationEvent{{Kind: "capacity_rejection", First: level.Start, Last: level.Start, Count: 1}}}}}
 		}, rca.ValiditySuspect, 0},
+		"a live table that held VUsers back at an unknown time": {func(run *rcaProvisionalSnapshot, _ []IntervalSummaryRecord) {
+			run.tables = []RunArchiveLiveTableSummary{{TableID: "t", Observations: &livetable.Observations{Version: 1, Throttled: 3}}}
+		}, rca.ValidityUnknown, 1},
+		"a live table that held VUsers back before the level": {func(run *rcaProvisionalSnapshot, _ []IntervalSummaryRecord) {
+			run.tables = []RunArchiveLiveTableSummary{{TableID: "t", Observations: &livetable.Observations{Version: 1, Throttled: 1, Events: []livetable.ObservationEvent{{Kind: "capacity_rejection", First: started, Last: started, Count: 1}}}}}
+		}, rca.ValidityValid, 0},
 	} {
 		if got, missing := judge(tc.change); got.Verdict != tc.verdict || len(missing) != tc.missing {
 			t.Errorf("%s: %s %q, missing %q", name, got.Verdict, got.Reasons, missing)
 		}
 	}
+}
+
+// A live table's counters are of the whole run, so a level is only doubted for
+// what its events place in it, or cannot place outside it.
+func TestRCAProvisionalLiveTablesAreJudgedOnTheLevel(t *testing.T) {
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	at := func(seconds int) time.Time { return started.Add(time.Duration(seconds) * time.Second) }
+	level := rca.LoadLevel{Start: at(300), End: at(600), VUsers: 100}
+	event := func(kind string, first, last int, count uint64) livetable.ObservationEvent {
+		return livetable.ObservationEvent{Kind: kind, First: at(first), Last: at(last), Count: count}
+	}
+	const rejected, lost, lostPop, gap = "capacity_rejection", "unknown_outcome", "unknown_pop_attempt", "recovery_observation_gap"
+	const within, untimed, unobserved = "within", "untimed", "unobserved"
+	for name, tc := range map[string]struct {
+		observed livetable.Observations
+		want     []string
+	}{
+		"nothing":                              {livetable.Observations{WaitCount: 9, EmptyOutcomes: 4}, nil},
+		"rejected in an earlier level":         {livetable.Observations{Throttled: 1, Events: []livetable.ObservationEvent{event(rejected, 100, 100, 1)}}, nil},
+		"rejected in the ramp":                 {livetable.Observations{Throttled: 5, Events: []livetable.ObservationEvent{event(rejected, 280, 299, 5)}}, nil},
+		"rejected after the level":             {livetable.Observations{Throttled: 1, Events: []livetable.ObservationEvent{event(rejected, 601, 601, 1)}}, nil},
+		"once before and once after":           {livetable.Observations{Throttled: 2, Events: []livetable.ObservationEvent{event(rejected, 100, 700, 2)}}, nil},
+		"before, after and perhaps in between": {livetable.Observations{Throttled: 3, Events: []livetable.ObservationEvent{event(rejected, 100, 700, 3)}}, []string{untimed}},
+		"rejected in the level":                {livetable.Observations{Throttled: 1, Events: []livetable.ObservationEvent{event(rejected, 400, 400, 1)}}, []string{within}},
+		"from before into the level":           {livetable.Observations{Throttled: 2, Events: []livetable.ObservationEvent{event(rejected, 100, 400, 2)}}, []string{within}},
+		"outcome lost in the level":            {livetable.Observations{UnknownOutcomes: 1, Events: []livetable.ObservationEvent{event(lost, 400, 400, 1)}}, []string{within}},
+		"pop lost before the level":            {livetable.Observations{UnknownOutcomes: 1, UnknownPopAttempts: 1, Events: []livetable.ObservationEvent{event(lostPop, 100, 100, 1)}}, nil},
+		"dropped events, all before the level": {livetable.Observations{Throttled: 7, EmptyOutcomes: 9, DroppedEvents: 3, Events: []livetable.ObservationEvent{event("empty", 200, 700, 4)}}, nil},
+		"dropped events, perhaps in the level": {livetable.Observations{Throttled: 7, EmptyOutcomes: 9, DroppedEvents: 3, Events: []livetable.ObservationEvent{event("empty", 500, 700, 4)}}, []string{untimed}},
+		"restored before the level":            {livetable.Observations{Incomplete: true, RecoveryGaps: 1, Events: []livetable.ObservationEvent{event(gap, 100, 200, 1)}}, nil},
+		"restored in the level":                {livetable.Observations{Incomplete: true, RecoveryGaps: 1, Events: []livetable.ObservationEvent{event(gap, 200, 400, 1)}}, []string{unobserved}},
+		"restored without older observations":  {livetable.Observations{Incomplete: true, RecoveryGaps: 1, Events: []livetable.ObservationEvent{event(gap, 700, 700, 1)}}, []string{unobserved}},
+	} {
+		tc.observed.Version = 1
+		in, when, lacking := rcaProvisionalTables([]RunArchiveLiveTableSummary{{TableID: "t", Alias: "orders", Observations: &tc.observed}}, level)
+		var got []string
+		if len(in) > 0 {
+			got = append(got, within)
+		}
+		if len(when) > 0 {
+			got = append(got, untimed)
+		}
+		if len(lacking) > 0 {
+			got = append(got, unobserved)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+	if _, _, lacking := rcaProvisionalTables([]RunArchiveLiveTableSummary{{TableID: "t", Alias: "orders", State: "unavailable"}}, level); !slices.Equal(lacking, []string{"orders"}) {
+		t.Errorf("a table without observations: %q", lacking)
+	}
+}
+
+// A VUser that waits on a live table while the level is read lost no evidence.
+func TestRCAProvisionalLiveTableOperationUnderWayIsNoGap(t *testing.T) {
+	runner, _, test := newLiveRuntimeFixture(t, "memory", "discard")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client, table := runner.liveClient(test.ID, "local"), liveTableID(test.ID, "work")
+	for i := range uint64(2) {
+		if _, err := client.Execute(ctx, table, livetable.Request{ClientID: "worker", Sequence: i + 1, Operation: livetable.OpPop}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = client.Execute(ctx, table, livetable.Request{ClientID: "waiting", Sequence: 1, Operation: livetable.OpPop, Wait: 20 * time.Second})
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	tables := runner.liveTableArchiveSummaries(test.ID)
+	for ; len(tables) != 1 || tables[0].Observations == nil || !tables[0].Observations.Incomplete; tables = runner.liveTableArchiveSummaries(test.ID) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no operation is under way: %+v", tables)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	now := time.Now().UTC()
+	level := rca.LoadLevel{Start: now.Add(-5 * time.Minute), End: now}
+	run := rcaProvisionalSnapshot{id: test.ID, started: level.Start.Add(-30 * time.Second), tables: tables}
+	input, missing := rcaProvisionalValidity(run, run.manifest(nil), level, nil, nil)
+	if len(input.SharedData)+len(input.EvidenceGaps)+len(missing) != 0 {
+		t.Errorf("shared data %+v, gaps %q, missing %q", input.SharedData, input.EvidenceGaps, missing)
+	}
+	cancel()
+	<-done
 }
 
 // provisionalGateStore is a store whose projects cannot always be read.

@@ -39,6 +39,10 @@ type ProvisionalResult struct {
 	// Unjudged are the symptoms and causes with too few intervals in the level
 	// for a change in them to be found, symptoms first.
 	Unjudged []string
+	// Unmeasured are the symptoms and causes without one usable value so far,
+	// such as the time to a first token of responses that are not streamed. A
+	// longer level would not help them.
+	Unmeasured []string
 	// Hypotheses are at most low confidence.
 	Hypotheses  []Hypothesis
 	Limitations []Limitation
@@ -79,10 +83,10 @@ func AnalyzeProvisional(input ProvisionalInput, params Params, budgeter *Budgete
 	// Chance findings are dropped: a reading has no room to qualify them.
 	anomalies, _ = splitChance(anomalies)
 	out.Changes = slices.DeleteFunc(anomalies, func(a Anomaly) bool {
-		return a.Scope != ScopeTime || !input.Level.holds(a.Onset)
+		return a.Scope != ScopeTime || !input.Level.Holds(a.Onset)
 	})
 	var symptomJudged bool
-	out.Unjudged, symptomJudged = unjudgedIn(input.Level, detecting.Series, detection.Judged, params.Detect)
+	out.Unjudged, out.Unmeasured, symptomJudged = unjudgedIn(input.Level, detecting.Series, detection.Judged, params.Detect)
 	if len(out.Changes) == 0 {
 		if !symptomJudged {
 			// Nothing was found because nothing was looked at.
@@ -114,13 +118,22 @@ func AnalyzeProvisional(input ProvisionalInput, params Params, budgeter *Budgete
 }
 
 // unjudgedIn are the symptoms and causes that detection judged over too few
-// buckets of a level to confirm a change there, symptoms first, and whether it
-// judged any symptom over enough.
-func unjudgedIn(level LoadLevel, series []Series, judged JudgedSeries, params DetectParams) (unjudged []string, symptomJudged bool) {
-	var causes []string
+// buckets of a level to confirm a change there, those of them without any valid
+// point at all, symptoms first in both, and whether it judged any symptom over
+// enough.
+func unjudgedIn(level LoadLevel, series []Series, judged JudgedSeries, params DetectParams) (unjudged, unmeasured []string, symptomJudged bool) {
+	var causes, unmeasuredCauses []string
 	for _, s := range series {
 		role := s.role()
 		if role != RoleSymptom && role != RoleCause {
+			continue
+		}
+		if !slices.ContainsFunc(s.Points, func(p SeriesPoint) bool { return p.Valid }) {
+			if role == RoleSymptom {
+				unmeasured = append(unmeasured, s.ID)
+			} else {
+				unmeasuredCauses = append(unmeasuredCauses, s.ID)
+			}
 			continue
 		}
 		if s = s.over(level); s.Bucket <= 0 {
@@ -146,7 +159,7 @@ func unjudgedIn(level LoadLevel, series []Series, judged JudgedSeries, params De
 			causes = append(causes, s.ID)
 		}
 	}
-	return append(unjudged, causes...), symptomJudged
+	return append(unjudged, causes...), append(unmeasured, unmeasuredCauses...), symptomJudged
 }
 
 // MayBeFirst reports, of each change, whether it may have begun before all the
@@ -159,8 +172,8 @@ func MayBeFirst(changes []Anomaly) []bool {
 	return out
 }
 
-// holds reports whether the level was under way at a time.
-func (l LoadLevel) holds(at time.Time) bool {
+// Holds reports whether the level was under way at a time.
+func (l LoadLevel) Holds(at time.Time) bool {
 	return !at.Before(l.Start) && !at.After(l.End)
 }
 

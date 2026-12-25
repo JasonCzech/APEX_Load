@@ -57,7 +57,7 @@ const (
 	rcaProvisionalSweepInterval   = time.Minute
 	// rcaProvisionalGateTimeout bounds the read of a project's settings.
 	rcaProvisionalGateTimeout = 5 * time.Second
-	// maxRCAProvisionalNamed bounds the series one missing-evidence line names.
+	// maxRCAProvisionalNamed bounds the names in one missing-evidence line.
 	maxRCAProvisionalNamed = 3
 )
 
@@ -498,13 +498,20 @@ func (p *rcaProvisionalService) readLevel(ctx context.Context, run rcaProvisiona
 		return rcaProvisionalUnread(run, followed, nil, rcaProvisionalStartGone, p.now()), true
 	}
 	kinds, _, err := loadRCAMetricKinds(p.server.store, run.project)
+	// The level may have begun before the first interval the controller still holds.
+	followed, _, interval, known := boundary.levelAt(run.started, level.End, model)
+	cut := known && level.Start.Sub(followed.Start) > interval*3/2
 	input, missing := rcaProvisionalInput(ctx, run, summaries, level, levels, p.server.runner.metricSLALiveSources(), kinds, p.limits, p.budget, budgeter, use)
 	if err != nil {
 		missing = append(missing, "The project's decisions on what its metrics measure: they could not be read")
 	}
+	if cut {
+		// What is held cannot vouch for the part that is not.
+		input.Validity.EvidenceGaps = append(input.Validity.EvidenceGaps, validityGapLevelStartNotHeld)
+		missing = slices.Insert(missing, 0, "Whether the load generators could carry the level's first part, which the controller no longer holds")
+	}
 	reading = rcaProvisionalReading(run, input, p.analyze(input, rca.DefaultParams, budgeter), missing, p.now())
-	if followed, _, interval, known := boundary.levelAt(run.started, level.End, model); known && level.Start.Sub(followed.Start) > interval*3/2 {
-		// The level began before the first interval the controller still holds.
+	if cut {
 		from := reading.Level.Start
 		switch {
 		case reading.State == rcaProvisionalReadingState:
@@ -735,6 +742,7 @@ const (
 	rcaProvisionalTooLittle  = "This level had too few intervals, or too little evidence, for a change in it to be found."
 	rcaProvisionalStartGone  = "The controller no longer holds the first part of this level, so it cannot tell whether anything changed in it."
 	rcaProvisionalUnjudgedIs = "Too few intervals in this level for a change to be found: "
+	rcaProvisionalUnmeasured = "No usable value in this run so far: "
 )
 
 // rcaProvisionalUnread is the reading of a level that was not read.
@@ -751,19 +759,28 @@ func rcaProvisionalUnread(run rcaProvisionalSnapshot, level rca.LoadLevel, missi
 	}
 }
 
+// rcaProvisionalNames lists the first names of a missing-evidence line and counts
+// the rest.
+func rcaProvisionalNames(ids []string, title func(string) string) string {
+	names := make([]string, 0, maxRCAProvisionalNamed+1)
+	for _, id := range ids[:min(len(ids), maxRCAProvisionalNamed)] {
+		names = append(names, title(id))
+	}
+	if left := len(ids) - len(names); left > 0 {
+		names = append(names, strconv.Itoa(left)+" more")
+	}
+	return strings.Join(names, ", ")
+}
+
 // rcaProvisionalNotJudged says what of a level the engine did not judge, or
 // judged with less than it was given.
 func rcaProvisionalNotJudged(result rca.ProvisionalResult) []string {
 	var out []string
-	if n := len(result.Unjudged); n > 0 {
-		names := make([]string, 0, maxRCAProvisionalNamed+1)
-		for _, id := range result.Unjudged[:min(n, maxRCAProvisionalNamed)] {
-			names = append(names, rcaSeriesTitle(id))
-		}
-		if left := n - len(names); left > 0 {
-			names = append(names, strconv.Itoa(left)+" more")
-		}
-		out = append(out, rcaProvisionalUnjudgedIs+strings.Join(names, ", "))
+	if len(result.Unjudged) > 0 {
+		out = append(out, rcaProvisionalUnjudgedIs+rcaProvisionalNames(result.Unjudged, rcaSeriesTitle))
+	}
+	if len(result.Unmeasured) > 0 {
+		out = append(out, rcaProvisionalUnmeasured+rcaProvisionalNames(result.Unmeasured, rcaSeriesTitle))
 	}
 	for _, l := range result.Limitations {
 		switch l.Code {
