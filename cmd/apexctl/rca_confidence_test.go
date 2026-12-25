@@ -80,7 +80,7 @@ func TestRCAConfidenceFitWritesAModel(t *testing.T) {
 	if json.Unmarshal([]byte(printed), &fit) != nil || json.Unmarshal(first, &written) != nil {
 		t.Fatalf("%s\n%s", printed, first)
 	}
-	if written.Version != "confidence.v1" || written.ScoringFingerprint != rca.ScoringFingerprint() || written.CalibrationTrials+written.HeldOutTrials != 320 || written.Slope <= 0 || fit.Model.CorpusDigest != written.CorpusDigest || fit.HeldOut.BrierScore == nil {
+	if written.Version != "confidence.v1" || written.ScoringFingerprint != rca.DefaultParams.ConfidenceFingerprint() || written.CalibrationTrials+written.HeldOutTrials != 320 || written.Slope <= 0 || fit.Model.CorpusDigest != written.CorpusDigest || fit.HeldOut.BrierScore == nil {
 		t.Fatalf("%+v", fit)
 	}
 	// The held-out trials were read, and the ledger says so.

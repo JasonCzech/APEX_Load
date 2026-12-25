@@ -173,7 +173,7 @@ func TestFitConfidenceModel(t *testing.T) {
 			want[EvalSplit(trial.Seed)]++
 		}
 	}
-	if m.CalibrationTrials != want[SplitCalibration] || m.HeldOutTrials != want[SplitHeldOut] || len(m.Tiers) != 3 || m.ScoringFingerprint != ScoringFingerprint() || m.inEffect(DefaultParams) == nil {
+	if m.CalibrationTrials != want[SplitCalibration] || m.HeldOutTrials != want[SplitHeldOut] || len(m.Tiers) != 3 || m.ScoringFingerprint != DefaultParams.ConfidenceFingerprint() || m.inEffect(DefaultParams) == nil {
 		t.Fatalf("%+v, want %v", m, want)
 	}
 	for i, target := range []float64{TargetHighPrecision, TargetMediumPrecision, 0} {
@@ -200,6 +200,12 @@ func TestFitConfidenceModel(t *testing.T) {
 	other.LeadMargin *= 2
 	if m.inEffect(other) != nil {
 		t.Fatal("a stale model stayed in effect")
+	}
+	// So is one fitted to scores of archives read otherwise.
+	readOtherwise := m
+	readOtherwise.ScoringFingerprint = ScoringFingerprint() + "+archive.0"
+	if readOtherwise.inEffect(DefaultParams) != nil {
+		t.Fatal("a model of another archive adapter stayed in effect")
 	}
 	if l, said := m.unmeasuredConfidence(other, []Hypothesis{{Confidence: ConfidenceHigh}}); !said || l.Code != LimitationConfidenceModelStale {
 		t.Fatalf("%+v", l)
@@ -288,6 +294,17 @@ func TestBelievedFirstFollowsTheModel(t *testing.T) {
 		firsts, unlabelled := believedFirst(manifest, assessments, split, model)
 		if len(firsts) != 1 || unlabelled != 0 || firsts[0].hypothesis.ID != want || firsts[0].correct != (want == "c") {
 			t.Errorf("%s: %+v", want, firsts)
+		}
+	}
+	// A cause lifted above the dependency it is behind is first though less sure,
+	// before a model lowers any word and after.
+	a.Graph = downstreamGraph(t)
+	near := Hypothesis{ID: "near", Signature: "downstream_slowdown", Rank: 2, Confidence: ConfidenceHigh, Score: 1.5, Symptoms: []string{"s"}, Nodes: []string{DependencyNodeID("http:payments")}}
+	deep := Hypothesis{ID: "deep", Signature: "resource_pressure", Rank: 1, Confidence: ConfidenceLow, Score: 0.6, Symptoms: []string{"s"}, Nodes: []string{EntityNodeID("dynatrace", "SERVICE-1")}, Chain: []ChainStep{{From: "x", To: "s", Relation: RelationPrecedes}}}
+	a.Hypotheses = []Hypothesis{deep, near}
+	for _, model := range []*ConfidenceModel{nil, testConfidenceModel(nil)} {
+		if firsts, _ := believedFirst(manifest, map[string]Assessment{"cpu-1": a}, split, model); len(firsts) != 1 || firsts[0].hypothesis.ID != "deep" {
+			t.Errorf("with a model %t: %+v", model != nil, firsts)
 		}
 	}
 	if assessments["cpu-1"].Hypotheses[0].Confidence != ConfidenceHigh {

@@ -35,7 +35,7 @@ const MinWordTrials = 10
 type ConfidenceModel struct {
 	Version string `json:"version"`
 	// CorpusDigest identifies the corpus it was fitted to, and
-	// ScoringFingerprint the engine that scored it.
+	// ScoringFingerprint what scored it (Params.ConfidenceFingerprint).
 	CorpusDigest       string  `json:"corpus_digest"`
 	ScoringFingerprint string  `json:"scoring_fingerprint"`
 	CalibrationTrials  int     `json:"calibration_trials"`
@@ -167,10 +167,16 @@ func keepLeadingProbability(ranked []Hypothesis) {
 	}
 }
 
+// ConfidenceFingerprint identifies all that decides the scores a model is fitted
+// to: the engine, and how an archive is read into its inputs.
+func (p Params) ConfidenceFingerprint() string {
+	return p.ScoringFingerprint() + "+" + ArchiveAdapterVersion
+}
+
 // inEffect is the model when it was fitted to scores like this engine's, else
 // nil.
 func (m *ConfidenceModel) inEffect(params Params) *ConfidenceModel {
-	if m == nil || m.ScoringFingerprint != params.ScoringFingerprint() {
+	if m == nil || m.ScoringFingerprint != params.ConfidenceFingerprint() {
 		return nil
 	}
 	return m

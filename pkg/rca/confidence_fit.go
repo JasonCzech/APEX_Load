@@ -90,7 +90,7 @@ func FitConfidenceModel(version string, manifest EvalManifest, assessments map[s
 	if err != nil {
 		return ConfidenceFit{}, err
 	}
-	fit := ConfidenceFit{Model: ConfidenceModel{Version: version, CorpusDigest: "sha256:" + digest, ScoringFingerprint: ScoringFingerprint(), CalibrationTrials: len(calibration), Intercept: round6(intercept), Slope: round6(slope)}}
+	fit := ConfidenceFit{Model: ConfidenceModel{Version: version, CorpusDigest: "sha256:" + digest, ScoringFingerprint: DefaultParams.ConfidenceFingerprint(), CalibrationTrials: len(calibration), Intercept: round6(intercept), Slope: round6(slope)}}
 	m := &fit.Model
 	for i := range calibration {
 		p := m.probability(calibration[i].hypothesis.Score)
@@ -128,9 +128,9 @@ func FitConfidenceModel(version string, manifest EvalManifest, assessments map[s
 }
 
 // believedFirst are the first hypotheses of a split's controlled trials whose
-// label says whether they are right, and how many have one whose label does not. A
-// model lowers the words first, and a hypothesis whose word it lowers falls behind
-// those that keep a stronger one, as in an analysis.
+// label says whether they are right, and how many have one whose label does not.
+// They are the ones ranked first, after a model lowered the words when there is one
+// (reranked).
 func believedFirst(manifest EvalManifest, assessments map[string]Assessment, split string, model *ConfidenceModel) (firsts []believed, unlabelled int) {
 	for _, t := range manifest.TrialsIn(split) {
 		j := judgeTrial(t, assessments[t.ID])
@@ -141,19 +141,28 @@ func believedFirst(manifest EvalManifest, assessments map[string]Assessment, spl
 			unlabelled++
 			continue
 		}
-		first := -1
-		for i := range j.ranked {
-			// What follows from another never comes before it.
-			if h := &j.ranked[i]; i == 0 || h.SecondaryTo == "" {
-				model.judge(h)
-				if first < 0 || confidenceOrder(h.Confidence) < confidenceOrder(j.ranked[first].Confidence) {
-					first = i
-				}
-			}
-		}
-		firsts = append(firsts, believed{j.ranked[first], j.expects(j.ranked[first])})
+		first := model.reranked(j.ranked, j.a.Graph)[0]
+		firsts = append(firsts, believed{first, j.expects(first)})
 	}
 	return firsts, unlabelled
+}
+
+// reranked are ranked hypotheses with the words the model leaves them, in the order
+// an analysis gives those: the surer first, but a cause above the dependency it is
+// behind and what follows from another after it. A nil model changes nothing.
+func (m *ConfidenceModel) reranked(ranked []Hypothesis, graph Graph) []Hypothesis {
+	if m == nil {
+		return ranked
+	}
+	out := slices.Clone(ranked)
+	for i := range out {
+		m.judge(&out[i])
+	}
+	slices.SortStableFunc(out, func(a, b Hypothesis) int { return confidenceOrder(a.Confidence) - confidenceOrder(b.Confidence) })
+	if placed := rankConsequences(rankDeeperFirst(out, newGraphWalker(graph))); len(placed) > 0 {
+		return placed
+	}
+	return out // each follows from one that is not listed
 }
 
 // fit finds the lowest probability from which up the trials meet the targets. It is

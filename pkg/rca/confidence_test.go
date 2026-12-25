@@ -26,7 +26,7 @@ func TestEmbeddedConfidenceModel(t *testing.T) {
 
 func testConfidenceModel(edit func(*ConfidenceModel)) *ConfidenceModel {
 	precision := NewRate(19, 20)
-	m := &ConfidenceModel{Version: "confidence.v1", CorpusDigest: "sha256:corpus", ScoringFingerprint: ScoringFingerprint(), CalibrationTrials: 48, HeldOutTrials: 112, Intercept: -2, Slope: 4,
+	m := &ConfidenceModel{Version: "confidence.v1", CorpusDigest: "sha256:corpus", ScoringFingerprint: DefaultParams.ConfidenceFingerprint(), CalibrationTrials: 48, HeldOutTrials: 112, Intercept: -2, Slope: 4,
 		Tiers: []ConfidenceTier{{Word: ConfidenceHigh, MinimumProbability: 0.9, Precision: &precision}, {Word: ConfidenceMedium, MinimumProbability: 0.6}, {Word: ConfidenceLow}}}
 	if edit != nil {
 		edit(m)
