@@ -120,7 +120,7 @@ func AnalyzeProvisional(input ProvisionalInput, params Params, budgeter *Budgete
 
 // unjudgedIn are the symptoms and causes that detection judged over too few
 // buckets of a level to confirm a change there, apart from them those without any
-// valid point in the level, symptoms first in both, and whether it judged any
+// valid point of the level, symptoms first in both, and whether it judged any
 // symptom over enough.
 func unjudgedIn(level LoadLevel, series []Series, judged JudgedSeries, params DetectParams) (unjudged, unmeasured []string, symptomJudged bool) {
 	var causes, unmeasuredCauses []string
@@ -129,16 +129,17 @@ func unjudgedIn(level LoadLevel, series []Series, judged JudgedSeries, params De
 		if role != RoleSymptom && role != RoleCause {
 			continue
 		}
-		if !slices.ContainsFunc(s.Points, func(p SeriesPoint) bool { return p.Valid && level.Holds(p.At) }) {
+		s = s.over(level)
+		if s.Bucket <= 0 {
+			s.Bucket = MedianStep(sortedPoints(s.Points))
+		}
+		if !s.measuredIn(level) {
 			if role == RoleSymptom {
 				unmeasured = append(unmeasured, s.ID)
 			} else {
 				unmeasuredCauses = append(unmeasuredCauses, s.ID)
 			}
 			continue
-		}
-		if s = s.over(level); s.Bucket <= 0 {
-			s.Bucket = MedianStep(sortedPoints(s.Points))
 		}
 		need := params.ConfirmBuckets
 		if s.eventRule() != "" {
@@ -161,6 +162,22 @@ func unjudgedIn(level LoadLevel, series []Series, judged JudgedSeries, params De
 		}
 	}
 	return append(unjudged, causes...), append(unmeasured, unmeasuredCauses...), symptomJudged
+}
+
+// measuredIn reports whether a valid point of the series is of a level. A point
+// that stands for a bucket is of every level its bucket reaches into, though it
+// is timed at the bucket's start; a reading taken at an instant is of that
+// instant alone. s.Bucket is the width the series has in the level.
+func (s Series) measuredIn(level LoadLevel) bool {
+	reach := time.Duration(0)
+	if s.Observation == ObservationInterval || s.Observation == ObservationSnapshot && s.Native > 0 {
+		// Buckets may be a little apart from their width, so one that ends as the
+		// level starts is not of it.
+		reach = s.Bucket - min(s.Bucket/10, time.Second)
+	}
+	return slices.ContainsFunc(s.Points, func(p SeriesPoint) bool {
+		return p.Valid && !p.At.After(level.End) && (!p.At.Before(level.Start) || p.At.Add(reach).After(level.Start))
+	})
 }
 
 // MayBeFirst reports, of each change, whether it may have begun before all the

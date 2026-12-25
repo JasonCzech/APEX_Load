@@ -2888,8 +2888,10 @@ and what the run's monitors have delivered. Every reading lists what it lacks:
 - monitor data that arrives later
 
 It also names a monitor source it left out because that source could not be read
-or holds more than one reading takes, and says when the run's oldest intervals are
-no longer in memory. Changes that chance explains are not listed. A possible
+or holds more than one reading takes, and a source from which nothing was read for
+the level: its collection may have failed, it may be polled too rarely, or its
+data may not have arrived yet. It says when the run's oldest intervals are no
+longer in memory. Changes that chance explains are not listed. A possible
 explanation is never more than `low` confidence, whatever the evidence, and has no
 probability.
 
@@ -2900,8 +2902,10 @@ measurement and nothing else changed, the level is `skipped`, not `nothing_found
 a level of 90 seconds sampled every 10 seconds is too short, for example. A
 measurement without one usable value in what was read of the level is named apart.
 It may never have had one, such as the time to a first token of responses that are
-not streamed, or its source may have stopped giving them: earlier levels are not
-always read, so the reading does not say which.
+not streamed. Its source may have stopped giving values. Or the source works, but
+its values are too far apart for a level this short, or had not arrived when the
+level was read; a longer level can help then. Earlier levels are not always read,
+so the reading does not say which.
 `nothing_found` means that no change was found, not that the run is healthy.
 
 **Long levels.** The controller holds at most 3,600 intervals of a run, or 64 MiB.

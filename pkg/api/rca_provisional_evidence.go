@@ -443,13 +443,17 @@ func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summar
 
 // rcaProvisionalMonitorPoints reads the points the run's monitors have for the
 // level, in time order. A source that cannot be read whole within the limits is
-// left out and named, so that no series is judged around a hole.
+// left out and named, so that no series is judged around a hole. So is one that
+// was read and had nothing for the level: a collection that fails sends nothing,
+// not even a missing value, so no series tells of it.
 func rcaProvisionalMonitorPoints(ctx context.Context, run rcaProvisionalSnapshot, jobs []storage.RunMonitorJob, level rca.LoadLevel, sources metricSLALiveSources, limits rcaProvisionalLimits) (points []analysis.MetricPoint, missing []string) {
 	ctx, cancel := context.WithTimeout(ctx, limits.monitors)
 	defer cancel()
 	// Detection leaves out each level's first seconds itself.
 	from := level.Start.Add(-steadySettleSeconds * time.Second)
 	receipts := limits.receipts
+	var quiet []storage.MonitorSource
+	heard := map[string]bool{}
 	for _, job := range jobs {
 		var read []analysis.MetricPoint
 		reason := ""
@@ -463,15 +467,36 @@ func rcaProvisionalMonitorPoints(ctx context.Context, run rcaProvisionalSnapshot
 			missing = append(missing, "Monitor source "+firstNonEmpty(job.Source.Name, job.Source.ID)+": "+reason)
 			continue
 		}
+		quiet = append(quiet, job.Source)
 		for _, point := range read {
 			if !point.TimestampUTC.After(level.End) && !point.TimestampUTC.Before(run.started) {
 				points = append(points, point)
+				heard[job.Source.ID] = heard[job.Source.ID] || rcaProvisionalReaches(point, level.Start)
 			}
 		}
+	}
+	var silent []string
+	for _, source := range quiet {
+		if !heard[source.ID] {
+			silent = appendUniqueStrings(silent, firstNonEmpty(source.Name, source.ID))
+		}
+	}
+	if len(silent) > 0 {
+		missing = append(missing, rcaProvisionalSourcesSilent+rcaProvisionalNames(silent, func(name string) string { return name }))
 	}
 	slices.SortStableFunc(points, func(a, b analysis.MetricPoint) int { return a.TimestampUTC.Compare(b.TimestampUTC) })
 	return points, missing
 }
+
+// rcaProvisionalReaches reports whether a point is of a time or bucket that is
+// not over before start.
+func rcaProvisionalReaches(point analysis.MetricPoint, start time.Time) bool {
+	return !point.TimestampUTC.Before(start) || point.Provider != nil && point.Provider.WindowKind != "instant" && point.Provider.BucketEnd.After(start)
+}
+
+// rcaProvisionalSourcesSilent does not say why: a source may have failed, never
+// have worked, be polled too rarely or deliver late.
+const rcaProvisionalSourcesSilent = "Monitor sources from which nothing was read for this level: "
 
 const (
 	rcaProvisionalSourceUnread = "it could not be read"

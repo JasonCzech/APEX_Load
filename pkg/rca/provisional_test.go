@@ -207,6 +207,43 @@ func TestProvisionalUnmeasuredIsOfTheLevelAlone(t *testing.T) {
 	}
 }
 
+// A point stands for its whole bucket, so one timed before the level can be of it.
+func TestProvisionalMeasuredByABucketThatReachesIn(t *testing.T) {
+	const cpu = "monitor/dynatrace/src/cpu/abc"
+	at := func(seconds float64) time.Time {
+		return detectStart.Add(10*time.Minute + time.Duration(seconds*float64(time.Second)))
+	}
+	for name, tc := range map[string]struct {
+		observation    string
+		bucket, native time.Duration
+		at, length     float64
+		measured       bool
+	}{
+		"a counter with one sample in the level":       {ObservationInterval, time.Minute, 0, -20, 80, true},
+		"a five-minute bucket over most of the level":  {ObservationInterval, 5 * time.Minute, 0, -10, 240, true},
+		"a bucket that ended before the level":         {ObservationInterval, time.Minute, 0, -70, 80, false},
+		"a bucket that ended as the level began":       {ObservationInterval, time.Minute, 0, -59.9, 80, false},
+		"a bucket that starts after the level":         {ObservationInterval, time.Minute, 0, 90, 80, false},
+		"a reading at an instant before the level":     {ObservationSnapshot, time.Minute, 0, -20, 80, false},
+		"readings averaged over a bucket reaching in":  {ObservationSnapshot, time.Minute, 10 * time.Second, -20, 80, true},
+		"a counter's lone sample before the level":     {ObservationCumulative, time.Minute, 0, -20, 80, false},
+		"a counter's lone sample, too few to be rated": {ObservationCumulative, time.Minute, 0, 40, 80, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			level := LoadLevel{Start: at(0), End: at(tc.length), VUsers: 50}
+			input := levelOf(20*time.Minute, time.Hour, time.Second, 10*time.Second)
+			input.Level, input.Detection.Levels = level, []LoadLevel{level}
+			monitor := &input.Detection.Series[0]
+			monitor.Observation, monitor.Bucket, monitor.Native = tc.observation, tc.bucket, tc.native
+			monitor.Points = []SeriesPoint{{At: at(tc.at), Value: 30, Valid: true}}
+			got := AnalyzeProvisional(input, DefaultParams, NewBudgeter(DefaultBudget, nil, nil))
+			if got.Skipped != "" || slices.Contains(got.Unjudged, cpu) != tc.measured || slices.Contains(got.Unmeasured, cpu) == tc.measured {
+				t.Fatalf("skipped %q, unjudged %q, unmeasured %q", got.Skipped, got.Unjudged, got.Unmeasured)
+			}
+		})
+	}
+}
+
 func TestMayBeFirst(t *testing.T) {
 	change := func(at, uncertainty int) Anomaly {
 		return Anomaly{Onset: detectStart.Add(time.Duration(at) * time.Second), OnsetUncertainty: time.Duration(uncertainty) * time.Second}

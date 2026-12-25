@@ -26,6 +26,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/livetable"
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -838,6 +839,116 @@ func TestRCAProvisionalReadsTheNewestMonitorBatches(t *testing.T) {
 	limits.points = 20
 	if points, missing := rcaProvisionalMonitorPoints(context.Background(), run, []storage.RunMonitorJob{job}, level, monitors.sources(), limits); len(points) != 0 || len(missing) != 1 {
 		t.Errorf("over the point limit: %d points, %q", len(points), missing)
+	}
+}
+
+// A collection that fails sends no batch at all, so only the source can be named.
+func TestRCAProvisionalNamesASourceThatGaveNothing(t *testing.T) {
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	run := rcaProvisionalSnapshot{id: "r", project: "p", started: started}
+	level := rca.LoadLevel{Start: started.Add(10 * time.Minute), End: started.Add(14 * time.Minute)}
+	const provider = monitorprovider.PackPrometheusQuery
+	value := 1.0
+	for name, tc := range map[string]struct {
+		pack   string
+		at     []int // seconds from the level's start
+		bucket int   // seconds, of a provider's points
+		silent bool
+	}{
+		"failed before the level":              {"linux-hosts", []int{-300, -200, -100}, 0, true},
+		"failed as the level settled":          {"linux-hosts", []int{-40, -20}, 0, true},
+		"never delivered":                      {"linux-hosts", nil, 0, true},
+		"one sample in the level":              {"linux-hosts", []int{-40, 40}, 0, false},
+		"only after the level":                 {"linux-hosts", []int{241}, 0, true},
+		"provider with earlier points only":    {provider, []int{-120, -60}, 60, true},
+		"provider's bucket reaches in":         {provider, []int{-10}, 300, false},
+		"provider that never gave a point":     {provider, nil, 0, true},
+		"provider with a point in the level":   {provider, []int{60}, 60, false},
+		"provider's reading before the level":  {provider, []int{-10}, 0, true},
+		"provider's points are after it alone": {provider, []int{300}, 60, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			monitors := &liveMonitors{evidence: map[string][]analysis.MetricPoint{}, provider: map[string][]analysis.MetricPoint{}}
+			for i, seconds := range tc.at {
+				at := level.Start.Add(time.Duration(seconds) * time.Second)
+				point := analysis.MetricPoint{SchemaVersion: analysis.SchemaVersion, ProjectID: "p", RunID: "r", Source: "source-a", MetricName: "cpu", Kind: analysis.KindGauge, Host: "host-1", Unit: "percent", TimestampUTC: at, Value: &value, Quality: analysis.QualityValid}
+				if tc.pack == provider {
+					point.Provider = &analysis.ProviderMeasurement{Name: "prometheus", MetricID: "cpu"}
+					if tc.bucket > 0 {
+						point.Provider.BucketStart, point.Provider.BucketEnd = at, at.Add(time.Duration(tc.bucket)*time.Second)
+					}
+					monitors.provider["source-a"] = append(monitors.provider["source-a"], point)
+					continue
+				}
+				key := "batch-" + strconv.Itoa(i)
+				monitors.evidence[key] = []analysis.MetricPoint{point}
+				monitors.receipts = append(monitors.receipts, storage.MonitorBatchReceipt{JobID: "a", Sequence: int64(i), ArtifactKey: key, SampleCount: 1, ReceivedAt: at.Add(time.Second)})
+			}
+			job := provisionalMonitorJob("a", tc.pack, int64(len(monitors.receipts)), started)
+			_, missing := rcaProvisionalMonitorPoints(context.Background(), run, []storage.RunMonitorJob{job}, level, monitors.sources(), defaultRCAProvisionalLimits)
+			var want []string
+			if tc.silent {
+				want = []string{"Monitor sources from which nothing was read for this level: Source a"}
+			}
+			if !slices.Equal(missing, want) {
+				t.Fatalf("missing %q, want %q", missing, want)
+			}
+		})
+	}
+	// Many of them take one line, so they do not crowd out what else is missing.
+	var jobs []storage.RunMonitorJob
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		jobs = append(jobs, provisionalMonitorJob(id, "linux-hosts", 0, started))
+	}
+	_, missing := rcaProvisionalMonitorPoints(context.Background(), run, jobs, level, (&liveMonitors{}).sources(), defaultRCAProvisionalLimits)
+	if len(missing) != 1 || !strings.HasSuffix(missing[0], ": Source a, Source b, Source c, 2 more") {
+		t.Fatalf("%q", missing)
+	}
+}
+
+// A healthy counter polled every two minutes has one sample in a short level, and its
+// only rate is timed before it.
+func TestRCAProvisionalSlowCounterIsMeasured(t *testing.T) {
+	f := newProvisionalFixture(t)
+	f.publish(f.run, 20, 100, steadyCheckout)
+	f.publish(f.run, 1, 10, steadyCheckout)
+	run, ok := f.server.runner.rcaProvisionalSnapshot(provisionalRunID)
+	if !ok {
+		t.Fatal("not readable")
+	}
+	summaries := run.summaries()
+	level, levels, ok := rcaProvisionalLevel(archiveLoadLevels(summaries, run.started, archiveArrivalModel(run.workload)), f.at(20), time.Time{})
+	if !ok {
+		t.Fatal("no level")
+	}
+	monitors := &liveMonitors{jobs: []storage.RunMonitorJob{provisionalMonitorJob("a", "linux-hosts", 3, run.started)}, evidence: map[string][]analysis.MetricPoint{}}
+	monitors.jobs[0].Source.IntervalSeconds = 120
+	for i := range 3 {
+		at, key, value := level.Start.Add(time.Duration(i*120-20)*time.Second), "batch-"+strconv.Itoa(i), float64(1000+100*i)
+		monitors.evidence[key] = []analysis.MetricPoint{{SchemaVersion: analysis.SchemaVersion, ProjectID: run.project, RunID: run.id, Source: "source-a", MetricName: "disk_read_bytes", Kind: analysis.KindCounter, Host: "host-1", Unit: "bytes", TimestampUTC: at, Value: &value, Quality: analysis.QualityValid}}
+		monitors.receipts = append(monitors.receipts, storage.MonitorBatchReceipt{JobID: "a", Sequence: int64(i), ArtifactKey: key, SampleCount: 1, ReceivedAt: at.Add(time.Second)})
+	}
+	use := &rcaProvisionalUse{}
+	budgeter := rca.NewBudgeter(f.service.budget, nil, use.bytes)
+	input, missing := rcaProvisionalInput(context.Background(), run, summaries, level, levels, monitors.sources(), nil, defaultRCAProvisionalLimits, f.service.budget, budgeter, use)
+	rated := false
+	for i := range input.Detection.Series {
+		if s := &input.Detection.Series[i]; strings.HasPrefix(s.ID, "monitor/") {
+			s.Role = rca.RoleCause // whatever this metric is known as
+			rated = s.Observation == rca.ObservationInterval && len(s.Points) == 1 && s.Points[0].At.Before(level.Start)
+		}
+	}
+	if !rated {
+		t.Fatalf("level %+v, series %+v", level, input.Detection.Series)
+	}
+	reading := rcaProvisionalReading(run, input, rca.AnalyzeProvisional(input, rca.DefaultParams, budgeter), missing, time.Now())
+	if reading.State == rcaProvisionalSkipped || !slices.ContainsFunc(reading.MissingEvidence, func(text string) bool { return strings.HasPrefix(text, rcaProvisionalUnjudgedIs) }) {
+		t.Fatalf("%s, missing %q", reading.State, reading.MissingEvidence)
+	}
+	for _, text := range reading.MissingEvidence {
+		if strings.HasPrefix(text, rcaProvisionalUnmeasured) || strings.HasPrefix(text, rcaProvisionalSourcesSilent) {
+			t.Errorf("%q", text)
+		}
 	}
 }
 
