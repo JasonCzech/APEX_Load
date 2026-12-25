@@ -707,7 +707,10 @@ evidence.
   (error-level logs of one service or host). `alert_pending`, an alert that
   never fired, is detail. Spans, healthy targets and other log levels are not
   events. An event counts once (an error log by its document, when the source names it, and otherwise by its time, entities, trace and text, of which there are as many as the query that returned most of them has; two sources' logs are one only when a trace or a Dynatrace entity ID says so), where it began (a problem's start, an alert's
-  `active_at`), however often it was polled or by how many sources. The
+  `active_at`), however often it was polled or by how many sources, and what one
+  of them is bound to connects it. An alert or target is known by its labels, which
+  two environments can share, so two sources' are one only when they began at the
+  same time (targets within a minute, the poll uncertainty). The
   archive keeps only an alert's or target's last state, so each also carries
   `fault_starts_utc`, when it began to fire or was first seen down (the first
   time and the latest three), and `fault_count`; an older archive's down target
@@ -1397,6 +1400,8 @@ device's launch and screen times.
     generators holds for every group.
   - A generator that did not answer when the inventory was taken has no size on
     record, so `generators` is then `unrecorded`, not changed.
+  - A data pool whose rows were written again is `uncertain`: a run records the
+    revision of its rows, which loading the same data anew changes too.
   - What only one of the runs recorded is `unrecorded`, last in the list, and
     never a cause. That includes every such field of older runs.
   - `change_introduced` explains the symptoms that differ from the baseline
@@ -2502,7 +2507,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   then the browser policy's (`pinned_run`, `latest_compatible`), then this one.
   - It is the newest completed run of the same project, application and
     scenario that ended before the run began, whose validity is `valid`, whose
-    workload is `qualified` or `partial` and recorded, and which passed its
+    workload is `qualified` or `partial` and recorded, whose recorded CI
+    environment is not another than the run's (`environment_changed`; one that
+    either run did not record refuses nothing), and which passed its
     SLA. A run without an SLA is accepted only when no run passed one. Ties go
     by run ID. A run that breached its SLA is never one.
   - Up to 4,096 runs are listed (`baseline_inventory_incomplete`) and 16

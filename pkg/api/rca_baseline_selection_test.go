@@ -242,6 +242,28 @@ func TestRCABaselineSelectionFrozenReceipt(t *testing.T) {
 	}
 }
 
+// A run made in another environment is no fair comparison, however new.
+func TestRCAAutomaticBaselineKeepsToTheEnvironment(t *testing.T) {
+	in := func(environment string) func(*RunArchiveManifest) {
+		return func(m *RunArchiveManifest) {
+			if environment != "" {
+				m.Provenance.CI = &RunArchiveCISource{Commit: "aaaaaaaaaaaaaaaa", Environment: environment}
+			}
+		}
+	}
+	server, store := baselineTestServer(t)
+	scenarioRun(t, server, store, "rca-run", "scenario", 0, 0, in("production"))
+	scenarioRun(t, server, store, "staging", "scenario", 1, 0, in("staging"))
+	scenarioRun(t, server, store, "production", "scenario", 2, 0, in("production"))
+	scenarioRun(t, server, store, "unrecorded", "scenario", 3, 0, in(""))
+	_, payload := automaticAnalysis(t, server, store)
+	selection := payload.BaselineSelection
+	if selection == nil || selection.SelectedTestID != "production" || len(selection.Rolling) != 2 || len(selection.Rejected) != 1 ||
+		selection.Rejected[0].TestID != "staging" || !slices.Equal(selection.Rejected[0].Reasons, []string{rca.ReasonEnvironmentChanged}) {
+		t.Fatalf("%+v", selection)
+	}
+}
+
 func TestRCARunChanges(t *testing.T) {
 	base := func() *RunArchiveManifest {
 		group := rca.WorkloadGroup{ArrivalModel: rca.ArrivalClosed, Unit: rca.LoadUnitVUsers, Levels: []float64{5}, Pacing: "p", ScriptDigest: "v1:a", FlowDigest: "v1:a"}
@@ -281,7 +303,7 @@ func TestRCARunChanges(t *testing.T) {
 		"no commit":          {func(m *RunArchiveManifest) { m.Provenance.CI = nil }, "build run  aaaaaaaaaaaa>unrecorded"},
 		"an environment":     {func(m *RunArchiveManifest) { m.Provenance.CI.Environment = "stage" }, "environment run  perf>stage"},
 		"a release":          {func(m *RunArchiveManifest) { m.Provenance.ReleaseID = "" }, "release run  r1>none"},
-		"the rows of a pool": {func(m *RunArchiveManifest) { m.Provenance.Groups[0].LinkedDataPools[0].RowsRevision = "r2" }, "data shop users >"},
+		"the rows of a pool": {func(m *RunArchiveManifest) { m.Provenance.Groups[0].LinkedDataPools[0].RowsRevision = "r2" }, "data shop users > ?"},
 		"another pool": {func(m *RunArchiveManifest) {
 			m.Provenance.Groups[0].LinkedDataPools[0].PoolID, m.Provenance.Groups[0].LinkedDataPools[0].PoolName = "2", "Guests"
 		}, "data shop users Users>Guests"},

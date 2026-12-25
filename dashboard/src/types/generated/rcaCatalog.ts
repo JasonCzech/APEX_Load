@@ -266,6 +266,7 @@ export const RCA_CODE_TITLES: Readonly<Record<string, string>> = {
   "dropped_results_unrecorded": "Dropped results not recorded",
   "enrichment_partial": "Providers only partly answered",
   "enrichment_provider_unavailable": "A provider could not be asked",
+  "environment_changed": "Ran in another environment",
   "error_class_series_cut": "Some kinds of failure left out",
   "fdr_not_applied": "Changes not tested against chance",
   "generator_identity_unrecorded": "Load generators not named in their samples",

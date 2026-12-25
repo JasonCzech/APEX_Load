@@ -132,6 +132,7 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 			if err := open(ctx, c.TestID, func(_ *storage.RunArchiveRecord, of *RunArchiveManifest) (err error) {
 				found.CompletedAt, found.Acceptance = of.CompletedAt, archiveAcceptance(of).Status
 				found.Qualification = rca.QualifyBaseline(currentKey, comparisonWorkloadKey(&baselineComparisonRun{manifest: of}, nil, ""))
+				found.OtherEnvironment = otherEnvironment(manifest, of)
 				found.Digest, err = rcaEvidenceDigest(of)
 				return err
 			}); err != nil {
@@ -164,6 +165,18 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 			return verdict, ctx.Err()
 		},
 	})
+}
+
+// otherEnvironment says two runs recorded different CI environments.
+func otherEnvironment(a, b *RunArchiveManifest) bool {
+	recorded := func(m *RunArchiveManifest) string {
+		if ci := startProvenance(m).CI; ci != nil {
+			return strings.TrimSpace(ci.Environment)
+		}
+		return ""
+	}
+	x, y := recorded(a), recorded(b)
+	return x != "" && y != "" && x != y
 }
 
 // chosenRCABaseline is the receipt an earlier analysis of the same archive was

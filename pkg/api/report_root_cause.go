@@ -1976,6 +1976,7 @@ var rcaCodeTitles = map[string]string{
 	rca.LimitationWindowsTruncated:               "Some doubtful stretches not listed",
 	rca.ReasonNotBeforeStart:                     "Ended after this run began",
 	rca.ReasonArchiveUnreadable:                  "Archive not available",
+	rca.ReasonEnvironmentChanged:                 "Ran in another environment",
 	rca.ReasonRunNotValid:                        "Not a valid run",
 	rca.ReasonLevelsChanged:                      "Load levels changed",
 	rca.ReasonMixChanged:                         "Transaction mix changed",
