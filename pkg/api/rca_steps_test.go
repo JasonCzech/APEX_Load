@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -164,5 +165,23 @@ func TestRCAContributionsAreTrimmedBeforeAnomalies(t *testing.T) {
 	}
 	if len(assessment.Anomalies[1].Contributions) != 10 {
 		t.Fatal("the bundle's trim changed the stored assessment")
+	}
+}
+
+func TestRCAStepCollectorNamesTheLoadGroups(t *testing.T) {
+	c := newStepCollector(&RunArchiveManifest{}, nil)
+	for _, row := range []TransactionEvent{
+		{ActionName: "checkout", BusinessTransaction: true, Group: "shop"},
+		{ActionName: "checkout", BusinessTransaction: true, Group: "api"},
+		{ActionName: "search", BusinessTransaction: true, Group: "shop"},
+		{ActionName: "login", BusinessTransaction: true},
+		{ActionName: "login", BusinessTransaction: true, Group: "shop"},
+		{ActionName: "GET /", DependencyType: "http", Group: "api"},
+	} {
+		c.add(&row)
+	}
+	want := map[string][]string{"transaction/checkout": {"api", "shop"}, "transaction/search": {"shop"}, "action/GET /": {"api"}}
+	if got := c.loadGroups(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v", got)
 	}
 }

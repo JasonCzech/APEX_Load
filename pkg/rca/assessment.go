@@ -507,6 +507,10 @@ type AnalysisInput struct {
 	// Changes are the differences in how the run and its baseline were set up,
 	// in any order.
 	Changes []RunChange
+	// LoadGroups are the load groups that ran each transaction and action, by the
+	// start of its series' IDs (transaction/checkout); without one where that is
+	// not known.
+	LoadGroups map[string][]string
 }
 
 // Analyze builds an assessment within budget (its coverage guidance names what
@@ -651,7 +655,7 @@ func analyze(input AnalysisInput, params Params, budgeter *Budgeter, confidence 
 	if input.Detection.Baseline != nil && out.Detection.Status != DetectionUnavailable && out.Detection.Status != DetectionSkipped {
 		out.listChanges(input.Changes)
 		if hypothesized {
-			out.introduce(input.Detection.Series)
+			out.introduce(input.Detection.Series, input.LoadGroups)
 		}
 	}
 	keepLeadingProbability(out.Hypotheses)

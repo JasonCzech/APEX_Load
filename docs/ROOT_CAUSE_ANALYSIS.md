@@ -1317,7 +1317,9 @@ device's launch and screen times.
     second slope is at least three times the first (for throughput, at most a
     third of it), the highest load is away from what the loads before predict
     by more than the unit's floor and 10%, and the squared error falls by at
-    least 6.6. It takes 4 different loads. It is `strong` with 5 or more when
+    least 6.6. At most about one straight series in a hundred passes all of that by
+    chance; bends are not among the changes that false-discovery control tests.
+    It takes 4 different loads. It is `strong` with 5 or more when
     leaving out any one moves it by at most one load, and `adequate` otherwise.
   - The loads are those up to the run's peak, in one unit: VUsers, or the
     arrival rate when VUsers do not tell the loads apart. Each needs 5 usable
@@ -1400,7 +1402,8 @@ device's launch and screen times.
   - `change_introduced` explains the symptoms that differ from the baseline
     and that nothing in the run explains. All of them get one hypothesis. It
     is medium when exactly one thing changed and a rolling baseline shows the
-    shift, and low otherwise. A shift from the rolling baseline that the newest
+    shift, and low otherwise, as it is for a symptom that only other load groups
+    than the changed one ran. A shift from the rolling baseline that the newest
     run already had, at least half of it, came before these changes and is not
     explained by them. When the budget ran out before the hypotheses were
     judged, the changes are listed and explain nothing.

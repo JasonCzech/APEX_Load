@@ -22,8 +22,10 @@ const (
 	// lines whatever they are.
 	MinKneeLevels = 4
 	// KneeMinImprovement is how much less the squared error, in standard
-	// errors, must be with the bend than along one line (chance passes it one
-	// time in a hundred, for one more parameter).
+	// errors, must be with the bend than along one line. Chance passes it one time
+	// in a hundred at one load, and more often at the best of several; with the
+	// slopes and the rise a bend also needs, at most about one straight series in a
+	// hundred is taken to bend (TestFitLoadResponseSeldomBendsALine).
 	KneeMinImprovement = 6.6
 	// KneeLevelError is how well a load's median is known at best, as a part
 	// of it: two holds of one load differ by more than their buckets show.

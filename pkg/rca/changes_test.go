@@ -106,7 +106,7 @@ func TestChangeIntroducedOnlyWithoutAnInRunCause(t *testing.T) {
 			a.Hypotheses = []Hypothesis{{ID: "cpu", Signature: "resource_pressure", Symptoms: []string{tc.explains}, Confidence: ConfidenceLow}}
 		}
 		a.listChanges([]RunChange{scriptChange("shop")})
-		a.introduce(series)
+		a.introduce(series, nil)
 		if got := hypothesisFor(a.Hypotheses, signatures.ChangeIntroduced.Name) != nil; got != tc.want || len(a.Changes) != 1 {
 			t.Errorf("%s: %+v", name, a.Hypotheses)
 		}
@@ -217,5 +217,39 @@ func TestEarlierRunsOnOtherBucketsAreMissed(t *testing.T) {
 		if hasLimitation(limitations, LimitationRollingInsufficient) != said {
 			t.Errorf("%d of 3 on wider buckets: %+v", wide, limitations)
 		}
+	}
+}
+
+// A script that only another load group runs is a weaker lead than one of the
+// group that slowed.
+func TestAChangeOfAnotherLoadGroupIsLow(t *testing.T) {
+	symptom := Anomaly{ID: "load", Series: checkoutP95, Scope: ScopeLoad, Direction: DirectionIncrease, Onset: detectStart, End: detectStart.Add(time.Hour), PeakZ: 9, Baseline: BaselineRef{Runs: RollingMinRuns}}
+	for name, tc := range map[string]struct {
+		changes    []RunChange
+		ran        []string
+		confidence string
+	}{
+		"its own":           {[]RunChange{scriptChange("shop")}, []string{"shop"}, ConfidenceMedium},
+		"one of its own":    {[]RunChange{scriptChange("shop"), scriptChange("search")}, []string{"api", "search"}, ConfidenceMedium},
+		"another's":         {[]RunChange{scriptChange("shop")}, []string{"api", "search"}, ConfidenceLow},
+		"the run's":         {[]RunChange{scriptChange(ChangeScopeRun)}, []string{"api"}, ConfidenceMedium},
+		"no group recorded": {[]RunChange{scriptChange("shop")}, nil, ConfidenceMedium},
+	} {
+		a := Assessment{Anomalies: []Anomaly{symptom}, Validity: Validity{Verdict: ValidityValid}}
+		a.listChanges(tc.changes)
+		a.introduce([]Series{detectSeries(checkoutP95, nil)}, map[string][]string{"transaction/checkout": tc.ran})
+		if h := hypothesisFor(a.Hypotheses, signatures.ChangeIntroduced.Name); h == nil || h.Confidence != tc.confidence || reasonWith(h.ConfidenceReasons, "nothing changed in the load groups that ran checkout") != (name == "another's") {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}
+
+// With no room left for it, that what changed may be behind a difference is said.
+func TestAFullListSaysThatChangesWereLeftOut(t *testing.T) {
+	a := Assessment{Anomalies: []Anomaly{{ID: "load", Series: checkoutP95, Scope: ScopeLoad, Direction: DirectionIncrease, Onset: detectStart, End: detectStart.Add(time.Hour)}}, Hypotheses: make([]Hypothesis, MaxHypotheses)}
+	a.listChanges([]RunChange{scriptChange("shop")})
+	a.introduce([]Series{detectSeries(checkoutP95, nil)}, nil)
+	if len(a.Hypotheses) != MaxHypotheses || !hasLimitation(a.Limitations, LimitationHypothesesTruncated) {
+		t.Fatalf("%d %+v", len(a.Hypotheses), a.Limitations)
 	}
 }

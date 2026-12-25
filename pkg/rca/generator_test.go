@@ -379,3 +379,21 @@ func TestRefusedRequestsAreSizedAtTheSymptomsOnset(t *testing.T) {
 		}
 	}
 }
+
+// Two blips far apart are not one long stretch of trouble.
+func TestSeparateTimesOfDoubtAreSaidToBe(t *testing.T) {
+	at := func(minute int) time.Time { return detectStart.Add(time.Duration(minute) * time.Minute) }
+	busy := []ValidityFinding{{Rule: RuleGeneratorCPU}}
+	symptom := Anomaly{Onset: at(0), End: at(60)}
+	apart, joined := &Validity{assessed: true}, &Validity{assessed: true}
+	apart.doubt(at(5), at(6), ValiditySuspect, busy)
+	apart.doubt(at(50), at(51), ValiditySuspect, busy)
+	joined.doubt(at(5), at(6), ValiditySuspect, busy)
+	joined.doubt(at(6), at(7), ValidityInvalid, busy)
+	for v, several := range map[*Validity]bool{apart: true, joined: false} {
+		ceiling, reason, _ := v.doubtDuring(symptom, "resource_pressure")
+		if ceiling == ConfidenceHigh || reason.Window == nil || strings.Contains(reason.Reason, "at 2 separate times from ") != several {
+			t.Errorf("%s %+v", ceiling, reason)
+		}
+	}
+}

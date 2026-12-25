@@ -309,8 +309,9 @@ func aboutSystem(signature string) bool {
 }
 
 // ConfidenceCap says why a hypothesis is less certain than its evidence
-// allows. Window is the stretch of the symptom's time it comes from, absent
-// when it holds for the whole run.
+// allows. Window is the stretch of the symptom's time it comes from, from the first
+// to the last when Reason says there were several, absent when it holds for the
+// whole run.
 type ConfidenceCap struct {
 	Reason string     `json:"reason"`
 	Window *TimeRange `json:"window,omitempty"`
@@ -418,6 +419,8 @@ func (v *Validity) doubtDuring(symptom Anomaly, signature string) (ceiling strin
 	}
 	from := symptom.Onset.Add(-symptom.OnsetUncertainty)
 	var during validityDoubt
+	// times are the separate stretches, for what lay between them was trustworthy.
+	times := 0
 	for _, d := range v.doubts {
 		if d.End.Before(from) || !d.Start.Before(symptom.End) {
 			continue
@@ -430,6 +433,9 @@ func (v *Validity) doubtDuring(symptom Anomaly, signature string) (ceiling strin
 		if during.verdict == "" {
 			during.Start, during.verdict = d.Start, verdict
 		}
+		if times == 0 || d.Start.After(during.End) {
+			times++
+		}
 		during.End, during.verdict = d.End, worseVerdict(during.verdict, verdict)
 		during.rules = uniqueSorted(append(slices.Clone(during.rules), d.rules...))
 	}
@@ -439,8 +445,12 @@ func (v *Validity) doubtDuring(symptom Anomaly, signature string) (ceiling strin
 		if !slices.ContainsFunc(during.rules, func(rule string) bool { return !DeviceRule(rule) }) {
 			where = "the devices or the way to them"
 		}
-		reason = ConfidenceCap{Window: &TimeRange{Start: during.Start, End: during.End}, Reason: fmt.Sprintf("the run was %s from %s to %s (%s), during the symptom, so it may come from %s rather than the system",
-			during.verdict, during.Start.UTC().Format(time.TimeOnly), during.End.UTC().Format(time.TimeOnly), strings.Join(during.rules, ", "), where)}
+		often := ""
+		if times > 1 {
+			often = fmt.Sprintf("at %d separate times ", times)
+		}
+		reason = ConfidenceCap{Window: &TimeRange{Start: during.Start, End: during.End}, Reason: fmt.Sprintf("the run was %s %sfrom %s to %s (%s), during the symptom, so it may come from %s rather than the system",
+			during.verdict, often, during.Start.UTC().Format(time.TimeOnly), during.End.UTC().Format(time.TimeOnly), strings.Join(during.rules, ", "), where)}
 	}
 	return ceiling, reason, byGenerator
 }

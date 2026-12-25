@@ -70,6 +70,14 @@ type RunChange struct {
 	// measured, so it is listed and no hypothesis names it.
 	Context  bool          `json:"context,omitempty"`
 	Evidence []EvidenceRef `json:"evidence"`
+	// groups are the load groups it is of, none for the whole run.
+	groups []string
+}
+
+// elsewhere reports whether a change is only of load groups that did not run what
+// a symptom is of. ran are those that did, none when that is not known.
+func (c RunChange) elsewhere(ran []string) bool {
+	return len(ran) > 0 && len(c.groups) > 0 && !shareAny(c.groups, ran)
 }
 
 // unrecorded reports that one of the runs did not say, so it is not known
@@ -112,9 +120,10 @@ func OrderRunChanges(changes []RunChange) []RunChange {
 	}
 	for i := range first {
 		c := &first[i]
-		c.Scope = strings.Join(uniqueSorted(scopes[keyOf(*c)]), ", ")
-		if slices.Contains(scopes[keyOf(*c)], ChangeScopeRun) {
-			c.Scope = ChangeScopeRun
+		c.groups = uniqueSorted(scopes[keyOf(*c)])
+		c.Scope = strings.Join(c.groups, ", ")
+		if slices.Contains(c.groups, ChangeScopeRun) {
+			c.Scope, c.groups = ChangeScopeRun, nil
 		}
 		locator := "manifest.json#provenance/" + c.Kind + "/" + c.Scope
 		if c.Subject != "" {
@@ -153,8 +162,9 @@ func (a *Assessment) listChanges(changes []RunChange) {
 
 // introduce names what changed since the baseline as the cause of the
 // differences from it that nothing in the run explains. All of them get one
-// hypothesis, for the same changes are behind them.
-func (a *Assessment) introduce(series []Series) {
+// hypothesis, for the same changes are behind them. ranIn are the load groups that
+// ran each transaction and action, as AnalysisInput.LoadGroups.
+func (a *Assessment) introduce(series []Series, ranIn map[string][]string) {
 	changes := slices.DeleteFunc(slices.Clone(a.allChanges), func(c RunChange) bool { return c.Context })
 	total := len(changes)
 	if total == 0 {
@@ -165,7 +175,11 @@ func (a *Assessment) introduce(series []Series) {
 	if known < 0 {
 		known = total
 	}
-	if len(symptoms) == 0 || known == 0 || len(a.Hypotheses) >= MaxHypotheses {
+	if len(symptoms) == 0 || known == 0 {
+		return
+	}
+	if len(a.Hypotheses) >= MaxHypotheses {
+		a.Limitations = append(a.Limitations, Limitation{Code: LimitationHypothesesTruncated, Detail: fmt.Sprintf("what changed since the baseline run may be behind %d differences from it that nothing else explains, but is no hypothesis: the %d kept fill the list", len(symptoms), MaxHypotheses)})
 		return
 	}
 	history := !slices.ContainsFunc(symptoms, func(s Anomaly) bool { return s.Baseline.Runs < RollingMinRuns })
@@ -213,6 +227,12 @@ func (a *Assessment) introduce(series []Series) {
 	for _, symptom := range symptoms {
 		h := newHypothesis(sig, result, symptom.ID)
 		h.Confidence, h.ConfidenceReasons, h.Supporting = confidence, slices.Clone(reasons), slices.Clone(evidence)
+		of, name, _ := splitSeriesID(symptom.Series)
+		if ran := ranIn[of+"/"+name]; !slices.ContainsFunc(changes, func(c RunChange) bool { return !c.elsewhere(ran) }) {
+			// It may still have cost what the groups share.
+			h.Confidence, h.Score = ConfidenceLow, scoreManyChange
+			h.ConfidenceReasons = append(h.ConfidenceReasons, "nothing changed in the load groups that ran "+name+" ("+strings.Join(ran, ", ")+")")
+		}
 		h.capByValidity(&a.Validity, symptom)
 		became = mergeHypothesis(merged, h, result)
 	}
