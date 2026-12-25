@@ -1394,7 +1394,12 @@ device's launch and screen times.
   residence time Little's law reads. An inference server's prefill and decode
   time (`inference_phase_time`: which half of a slow request grew) and a GPU's
   temperature and power (`gpu_thermal`) are detail: shown beside the evidence,
-  never a cause. Only the run's own device crash series
+  never a cause. When either half rose in a symptom's window, a
+  `kv_cache_saturation`, `gpu_compute_saturation` or `inference_queueing`
+  hypothesis for it cites the rise and says which half grew (and that the other
+  did not, when it was judged and stayed flat); `gpu_compute_saturation` also
+  cites the GPU's temperature and power. Neither changes a score or a
+  confidence. Only the run's own device crash series
   are `app_crash` evidence (they count as measured, like dependency series);
   a monitor series the classifier calls a crash count is never evidence for
   `device_app_crash`. The run's own dependency
@@ -1672,6 +1677,8 @@ device's launch and screen times.
   - `network_loss`: the target's hosts or pods dropped packets or sent TCP
     segments again. Competes with `network_phase` and `retries`; wrong if
     drops and retransmitted segments stay flat while the symptom holds.
+    Flat connect and download times do not make it wrong: on a connection
+    already open the wait for a lost segment is before the first byte.
   - `thread_exhaustion`: threads in use rose to at least 90% of their bound as
     the symptom began, or work waiting for one grew. Below that idle threads
     remained, which is a reason against it; a count without a declared or

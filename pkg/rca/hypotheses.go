@@ -945,6 +945,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if sig.Name == signatures.NetworkPhase.Name {
 					citeNewConnections(&h, r.Supporting, bySeries, symptom, windowStart)
 				}
+				inferenceDetail{series: series, changes: bySeries, symptom: symptom, from: windowStart, about: func(s Series) bool {
+					return walker.connected(seriesNodes(s), reached) || shareNode(seriesNodes(s), h.Nodes, graph)
+				}, flat: func(s Series) bool {
+					did := movementOf(s)
+					return !did.Unjudged && !did.Up && !did.Down
+				}}.cite(&h)
 				if s := byID[symptom.Series]; s.Thin && confidenceOrder(h.Confidence) < confidenceOrder(ConfidenceMedium) {
 					h.Confidence = ConfidenceMedium
 					h.ConfidenceReasons = append(h.ConfidenceReasons, thinReason(s))
@@ -1341,6 +1347,13 @@ func citeNewConnections(h *Hypothesis, supporting []signatures.Observation, bySe
 			}
 		}
 	}
+}
+
+// shareNode reports whether two lists of nodes name one of them alike.
+func shareNode(a, b []string, graph Graph) bool {
+	return slices.ContainsFunc(a, func(id string) bool {
+		return slices.ContainsFunc(b, func(other string) bool { return graph.Resolve(id) == graph.Resolve(other) })
+	})
 }
 
 // strongestConnected is the heaviest supporting observation the graph
