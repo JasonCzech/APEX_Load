@@ -455,7 +455,7 @@ func attribute(anomalies []Anomaly, references map[string][]timeSpan, run, basel
 		}
 	}
 	add(LimitationAttributionThin, thin, fmt.Sprintf("%%d latency changes were not divided between phases and calls: one side had fewer than %d instances, or the requests of too few of them are known", PhaseMinInstances))
-	add(LimitationAttributionThin, small, "%d latency changes were not divided between phases and calls: neither the mean nor that of the slowest 5% rose enough to tell from chance")
+	add(LimitationAttributionThin, small, "%d latency changes were not divided between phases and calls: neither the mean nor that of the slowest 5%% rose enough to tell from chance")
 	add(LimitationAttributionTruncated, cut, fmt.Sprintf("%%d changes name only their %d largest calls; the others are in the remainder", MaxAttributionComponents))
 	return out, limitations
 }
