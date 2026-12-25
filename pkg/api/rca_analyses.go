@@ -126,7 +126,10 @@ const (
 // archive.18: the series behind the leading hypotheses are kept as charts beside
 // the assessment, which does not rest on them.
 // archive.19: a time the run held a judged load at, that late or missing interval
-// summaries keep out of every steady level, is said (steady_time_not_judged).
+// summaries keep out of every steady level, is said (steady_time_not_judged). A
+// failure's status is read only from protocols that answer with an HTTP one, and a
+// transaction that says only that it failed takes the kind of the first request
+// that failed in it.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row

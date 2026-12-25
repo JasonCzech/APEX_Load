@@ -143,6 +143,72 @@ func TestRCAErrorCollectorLeavesOutWhatTheSystemDidNotCause(t *testing.T) {
 	}
 }
 
+// A transaction markers close says only that it failed. What failed first in it
+// says how, also of one around it and where the request names none.
+func TestRCAMarkedTransactionFailsAsItsRequestDid(t *testing.T) {
+	c := newErrorCollector(&RunArchiveManifest{}, dependencyTestWindows(2))
+	add := func(name, population string, vuser int, from, ms float64, status int, message string) {
+		tx := errorRow(name, population, status, message)
+		tx.Timestamp, tx.DurationMs, tx.VUserID, tx.EventID = exemplarFixtureStart.Add(time.Duration(from*float64(time.Second))), ms, vuser, name
+		c.add(tx)
+	}
+	add("GET /old", "action", 1, 1, 10, 404, "")
+	add("GET /a", "action", 1, 2.1, 10, 503, "")
+	add("GET /b", "action", 1, 2.2, 10, 0, "request timed out")
+	add("Inner", "transaction", 1, 2, 500, 0, "transaction failed")
+	for i := range 2 * maxFailingOfVUser {
+		add(fmt.Sprintf("GET /%d", i), "action", 1, 3, 10, 404, "")
+	}
+	add("Outer", "transaction", 1, 1.5, 3000, 0, "transaction failed")
+	// Another VUser's failures are not its own, and no request failed here.
+	add("Alone", "transaction", 2, 1, 3000, 0, "transaction failed")
+	got := map[string]rca.ErrorCell{}
+	for _, s := range c.evidence().Series {
+		got[s.ID] = s.Cells[0]
+	}
+	for name, want := range map[string]rca.ErrorCount{"Inner": {Class: engine.ErrorClassHTTP5xx, Status: 503, Count: 1}, "Outer": {Class: engine.ErrorClassHTTP5xx, Status: 503, Count: 1}, "Alone": {Class: engine.ErrorClassOther, Count: 1}} {
+		cell := got["transaction/"+name]
+		named := slices.ContainsFunc(cell.First, func(f rca.FirstFailure) bool { return f.Action == "GET /a" && f.EventID == "GET /a" })
+		if !slices.Equal(cell.Errors, []rca.ErrorCount{want}) || named != (name != "Alone") {
+			t.Errorf("%s: %+v", name, cell)
+		}
+	}
+	for i := range maxFailingVUsers + 1 {
+		add("GET /a", "action", 10+i, 4+float64(i)/maxFailingVUsers, 10, 503, "")
+	}
+	if n := len(c.failing); n > maxFailingVUsers/2+2 {
+		t.Fatalf("%d VUsers kept", n)
+	}
+}
+
+// Only HTTP answers with an HTTP status: other adapters record 500 whatever
+// failed, and gRPC its own codes.
+func TestRCAErrorStatusIsOnlyHTTPs(t *testing.T) {
+	for _, tc := range []struct {
+		dependency, message string
+		status              int
+		want                rca.ErrorCount
+	}{
+		{"database", "query: context deadline exceeded", 500, rca.ErrorCount{Class: engine.ErrorClassTimeout, Count: 1}},
+		{"database", "assertion failed: row_count expected 5, got 503", 500, rca.ErrorCount{Class: engine.ErrorClassAssertion, Count: 1}},
+		{"network_tcp", "dial tcp: connection refused", 500, rca.ErrorCount{Class: engine.ErrorClassConnection, Count: 1}},
+		{"kafka_topic", "not leader for partition", 500, rca.ErrorCount{Class: engine.ErrorClassOther, Count: 1}},
+		{"java_vuser", "java_vuser transaction \"a\" failed with status 1", 500, rca.ErrorCount{Class: engine.ErrorClassOther, Count: 1}},
+		{"grpc", "rpc error: code = Unavailable desc = connection refused", 14, rca.ErrorCount{Class: engine.ErrorClassConnection, Count: 1}},
+		{"http", "", 500, rca.ErrorCount{Class: engine.ErrorClassHTTP5xx, Status: 500, Count: 1}},
+		{"soap", "fault", 500, rca.ErrorCount{Class: engine.ErrorClassHTTP5xx, Status: 500, Count: 1}},
+		{"", "expected status 200, got 404", 0, rca.ErrorCount{Class: engine.ErrorClassHTTP4xx, Status: 404, Count: 1}},
+	} {
+		c := newErrorCollector(&RunArchiveManifest{}, dependencyTestWindows(2))
+		tx := errorRow("step", "action", tc.status, tc.message)
+		tx.DependencyType = tc.dependency
+		c.add(tx)
+		if got := c.evidence().Series[0].Cells[0]; !slices.Equal(got.Errors, []rca.ErrorCount{tc.want}) || got.First[0].StatusCode != tc.want.Status {
+			t.Errorf("%s %q: %+v", tc.dependency, tc.message, got)
+		}
+	}
+}
+
 func TestRCAErrorCollectorBounds(t *testing.T) {
 	c := newErrorCollector(&RunArchiveManifest{}, dependencyTestWindows(2))
 	for i := 0; i < rca.MaxErrorTransactions+5; i++ {
