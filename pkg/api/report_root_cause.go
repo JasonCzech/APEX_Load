@@ -162,7 +162,7 @@ func reportBreachedTargets(a *rca.Assessment) []ReportBreachedTarget {
 	}
 	for _, anomaly := range a.Anomalies {
 		for _, t := range anomaly.Targets {
-			finding := rcaChangeText(anomaly) + " from " + anomaly.Onset.UTC().Format("2006-01-02 15:04:05 UTC")
+			finding := rcaChangeFromText(anomaly)
 			if t.Ambiguous {
 				finding += ", counted over every group that ran it"
 			}
@@ -377,7 +377,7 @@ func reportStepContributions(anomalies []rca.Anomaly, ranks map[string][]int) []
 		if len(a.Contributions) == 0 {
 			continue
 		}
-		item := ReportStepContributions{Change: rcaChangeText(a), Hypotheses: ranks[a.ID]}
+		item := ReportStepContributions{Change: rcaChangeFromText(a), Hypotheses: ranks[a.ID]}
 		for _, c := range a.Contributions {
 			item.Steps = append(item.Steps, rcaContributionText(c, strings.HasSuffix(a.Series, "/error_rate")))
 		}
@@ -400,7 +400,7 @@ func reportAttributions(a *rca.Assessment, anomalies map[string]rca.Anomaly, ran
 	for _, x := range a.Attributions {
 		change := x.Transaction
 		if anomaly, ok := anomalies[x.Symptom]; ok {
-			change = rcaChangeText(anomaly)
+			change = rcaChangeFromText(anomaly)
 		}
 		out = append(out, ReportAttribution{Change: change, Lines: rcaAttributionLines(x), Hypotheses: ranks[x.Symptom]})
 	}
@@ -491,6 +491,15 @@ func rcaChangeText(a rca.Anomaly) string {
 	return fmt.Sprintf("%s (%s, against %s)", rcaSeriesTitle(a.Series), rcaEffectText(a), rcaAgainstText(a))
 }
 
+// rcaChangeFromText is rcaChangeText with when the change began, which alone
+// tells two alike changes of one series apart.
+func rcaChangeFromText(a rca.Anomaly) string {
+	if a.Onset.IsZero() {
+		return rcaChangeText(a)
+	}
+	return rcaChangeText(a) + " from " + a.Onset.UTC().Format("2006-01-02 15:04:05 UTC")
+}
+
 // rcaAgainstText is what an anomaly's change is measured against.
 func rcaAgainstText(a rca.Anomaly) string {
 	switch a.Scope {
@@ -516,7 +525,7 @@ func reportErrorStructure(anomalies []rca.Anomaly, ranks map[string][]int) []Rep
 	var out []ReportErrorStructure
 	for _, a := range anomalies {
 		if details := rcaErrorDetails(a); len(details) > 0 {
-			out = append(out, ReportErrorStructure{Change: rcaChangeText(a), Details: details, Hypotheses: ranks[a.ID]})
+			out = append(out, ReportErrorStructure{Change: rcaChangeFromText(a), Details: details, Hypotheses: ranks[a.ID]})
 		}
 	}
 	return out
@@ -1909,6 +1918,7 @@ var rcaCodeTitles = map[string]string{
 	limitationManagementSeriesCut:                "Some broker state left out",
 	rca.LimitationMappingOpportunitiesTruncated:  "More mappings to decide than shown",
 	limitationMessagingDimensionsCut:             "Some queues and topics left out",
+	limitationMetricSemanticsBoundUnit:           "Decided limits in another unit than their metric's",
 	limitationMetricSemanticsKeywordOnly:         "Metrics read from their names alone",
 	limitationMetricSemanticsOverrideConflict:    "Conflicting decisions on what a metric measures",
 	limitationMonitorKindUnsupported:             "Monitor data of a kind that is not read",
@@ -1918,7 +1928,6 @@ var rcaCodeTitles = map[string]string{
 	limitationProviderEventsCut:                  "Some provider events left out",
 	limitationRollingBaselineCut:                 "Some earlier runs not read",
 	rca.LimitationRollingInsufficient:            "Too few comparable earlier runs",
-	limitationMetricSemanticsBoundUnit:           "Decided limits in another unit than their metric's",
 	limitationRowWindowsWidened:                  "Counted on wider windows",
 	rca.LimitationChangesTruncated:               "More changes since the baseline than listed",
 	rca.LimitationSeriesCoarsened:                "Long series judged on wider buckets",

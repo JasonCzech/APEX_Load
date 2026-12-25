@@ -122,11 +122,11 @@ describe('RootCausePanel', () => {
     await render(model(response))
     expect(container.textContent).not.toContain('Steps behind each change')
     const steps = ['POST /pay: +270 ms mean, 90% of the change', 'Other steps and overlap between parallel steps: −30 ms mean, -10% of the change']
-    response.view!.contributions = [{ change: 'Checkout · p95 latency (+300 ms, against earlier intervals at the same load)', steps, hypotheses: [1, 2] }]
+    response.view!.contributions = [{ change: 'Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05 12:03:20 UTC', steps, hypotheses: [1, 2] }]
     await render(model({ ...response }))
     const text = container.textContent || ''
     expect(text).toContain('Steps behind each change (1)')
-    expect(text).toContain('Checkout · p95 latency (+300 ms, against earlier intervals at the same load)')
+    expect(text).toContain(`Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from ${formatRcaTime('2026-10-05T12:03:20Z')}`)
     for (const step of steps) expect(text).toContain(step)
   })
 

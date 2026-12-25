@@ -525,7 +525,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           <summary>Steps behind each change ({contributed.length})</summary>
           <p className="run-report-muted">Each step's part of the change of its transaction's mean. Steps that run in parallel can add up to more than 100%.</p>
           {contributed.map((c, i) => <div key={i}>
-            <p><strong>{c.change}</strong></p>
+            <p><strong>{rcaServerText(c.change, formatRcaTime)}</strong></p>
             <ul>{c.steps.map(step => <li key={step}>{step}</li>)}</ul>
           </div>)}
         </details>}
@@ -533,14 +533,14 @@ export default function RootCausePanel({ testId, model, report, history, history
           <summary>Where the added time went ({attributed.length})</summary>
           <p className="run-report-muted">By phase, and again by call: each adds up to the change. It says where the time went, not why.</p>
           {attributed.map((x, i) => <div key={i}>
-            <p><strong>{x.change}</strong></p>
+            <p><strong>{rcaServerText(x.change, formatRcaTime)}</strong></p>
             <ul>{x.lines.map(line => <li key={line}>{rcaServerText(line, formatRcaTime)}</li>)}</ul>
           </div>)}
         </details>}
         {failed.length > 0 && <details open>
           <summary>Results behind each change ({failed.length})</summary>
           {failed.map((e, i) => <div key={i}>
-            <p><strong>{e.change}</strong></p>
+            <p><strong>{rcaServerText(e.change, formatRcaTime)}</strong></p>
             <ul>{e.details.map(line => <li key={line}>{rcaServerText(line, formatRcaTime)}</li>)}</ul>
           </div>)}
         </details>}

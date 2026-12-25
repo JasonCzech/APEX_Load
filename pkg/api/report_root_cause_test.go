@@ -69,7 +69,7 @@ func TestReportRootCauseFromV2(t *testing.T) {
 		!slices.Equal(top.Path, []string{"Checkout", "http:cart"}) || top.Competing[0] != "Garbage collection" || len(top.Contradicting) != 0 || top.Evidence[0] != "monitor_points.jsonl#cpu" {
 		t.Fatalf("%+v", top)
 	}
-	if len(view.Contributions) != 1 || view.Contributions[0].Change != "Checkout · p95 latency (+300 ms, against earlier intervals at the same load)" ||
+	if len(view.Contributions) != 1 || view.Contributions[0].Change != "Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05 12:03:20 UTC" ||
 		view.Contributions[0].Steps[0] != "POST /pay: +270 ms mean, 90% of the change" {
 		t.Fatalf("%+v", view.Contributions)
 	}
@@ -490,6 +490,28 @@ func TestReportRCAEffectOfPatternsAndChance(t *testing.T) {
 	} {
 		if got := rcaEffectText(a); got != want {
 			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+// Two alike changes of one series are told apart by when each began.
+func TestReportHeadingsSayWhenAChangeBegan(t *testing.T) {
+	at := time.Date(2026, 10, 5, 10, 5, 0, 0, time.UTC)
+	change := rca.Anomaly{ID: "a", Series: "transaction/Checkout/error_rate", Scope: rca.ScopeTime, Onset: at, Effect: 20, Unit: "%",
+		Contributions: []rca.Contribution{{Action: "POST /pay"}}, Errors: []rca.ErrorClassShare{{Class: "timeout"}}}
+	again := change
+	again.ID, again.Onset = "b", at.Add(35*time.Minute)
+	anomalies := []rca.Anomaly{change, again}
+	steps, results := reportStepContributions(anomalies, nil), reportErrorStructure(anomalies, nil)
+	spent := reportAttributions(&rca.Assessment{Attributions: []rca.Attribution{{Symptom: "a"}, {Symptom: "b"}}}, map[string]rca.Anomaly{"a": change, "b": again}, nil)
+	if len(steps) != 2 || len(results) != 2 || len(spent) != 2 {
+		t.Fatalf("%+v %+v %+v", steps, results, spent)
+	}
+	for i, want := range []string{"from 2026-10-05 10:05:00 UTC", "from 2026-10-05 10:40:00 UTC"} {
+		for _, heading := range []string{steps[i].Change, results[i].Change, spent[i].Change} {
+			if !strings.HasSuffix(heading, want) {
+				t.Errorf("%q does not end in %q", heading, want)
+			}
 		}
 	}
 }
