@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -211,7 +213,135 @@ func TestRCAEnrichmentLeavesRequestsForOtherProviders(t *testing.T) {
 	if len(fake.paths) != kubernetesEnrichmentCalls || got.Calls != kubernetesEnrichmentCalls || got.Stopped != "" || len(got.Diagnostics) != kubernetesEnrichmentCalls {
 		t.Fatalf("%d requests, %+v", len(fake.paths), got)
 	}
-	if got.Sources[0].State != enrichmentPartial || !strings.Contains(got.Sources[0].Reason, errKubernetesCalls.Error()) || got.Sources[1].State != enrichmentUnavailable {
+	if got.Sources[0].State != enrichmentPartial || got.Sources[0].Reason != errKubernetesCalls.Error()+": 10 of 20 namespaces were not read in full" || got.Sources[1].State != enrichmentUnavailable {
 		t.Fatalf("%+v", got.Sources)
 	}
+}
+
+// A cluster that was not read, or not to the end, is not said to have
+// forgotten what happened.
+func TestRCAEnrichmentStoppedBeforeAClusterWasRead(t *testing.T) {
+	at := time.Now().UTC().Add(-3 * time.Hour)
+	fixture := func(t *testing.T, namespaces ...string) (*Server, storage.RunMonitorJob, *fakeKubernetes) {
+		t.Helper()
+		fake := newFakeKubernetes(t)
+		recent := time.Now().UTC().Add(-time.Minute)
+		for _, name := range namespaces {
+			fake.pages[name] = [][]map[string]any{{kubernetesEventObject("u-"+name, "Evicted", "Pod", "web-1", "", recent, recent)}}
+		}
+		s, job := endedKubernetesFixture(t, fake, namespaces...)
+		job.StartedAt = at.Add(-time.Hour)
+		return s, job, fake
+	}
+	for _, c := range []struct {
+		name  string
+		calls int
+		want  string
+	}{
+		{"no request was left", 0, errEnrichmentCalls.Error() + ": 2 of 2 namespaces were not read in full"},
+		{"one namespace was read", 1, "namespace cart: " + errEnrichmentCalls.Error()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, job, fake := fixture(t, "shop", "cart")
+			left := c.calls
+			answer, err := s.pullKubernetesDiagnostics(context.Background(), job, providerPull{From: at, To: at.Add(time.Minute), Kubernetes: &kubernetesListings{}, Call: func() error {
+				if left == 0 {
+					return errEnrichmentCalls
+				}
+				left--
+				return nil
+			}})
+			if !errors.Is(err, errEnrichmentCalls) || answer.Missing != c.want || len(fake.paths) != c.calls {
+				t.Fatalf("%q %v after %v", answer.Missing, err, fake.paths)
+			}
+		})
+	}
+	t.Run("the time ran out", func(t *testing.T) {
+		s, job, fake := fixture(t, "shop", "cart")
+		limit := rcaEnrichmentMaxTime
+		t.Cleanup(func() { rcaEnrichmentMaxTime = limit })
+		rcaEnrichmentMaxTime = 500 * time.Millisecond
+		fake.answers["shop"] = func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+		got := s.pullRCAEnrichment(context.Background(), "second", enrichmentPlanAround(at), []storage.RunMonitorJob{job})
+		if got.Stopped != "time" || got.Sources[0].State != enrichmentPartial || got.Sources[0].Reason != kubernetesOutOfTime+": 2 of 2 namespaces were not read in full" {
+			t.Fatalf("%+v", got)
+		}
+	})
+	t.Run("other providers used the requests", func(t *testing.T) {
+		s, job, fake := fixture(t, "shop")
+		greedy := job
+		greedy.Source.ID, greedy.Source.Pack = "a-greedy", monitorprovider.PackDynatrace
+		provider := providerDescriptors[monitorprovider.PackDynatrace]
+		t.Cleanup(func() { providerDescriptors[monitorprovider.PackDynatrace] = provider })
+		stub := provider
+		stub.PullDiagnostics = func(_ *Server, _ context.Context, _ storage.RunMonitorJob, pull providerPull) (providerAnswer, error) {
+			for range rcaEnrichmentMaxCalls {
+				if err := pull.Call(); err != nil {
+					return providerAnswer{}, err
+				}
+			}
+			return providerAnswer{}, nil
+		}
+		providerDescriptors[monitorprovider.PackDynatrace] = stub
+		got := s.pullRCAEnrichment(context.Background(), "second", enrichmentPlanAround(at), []storage.RunMonitorJob{job, greedy})
+		if len(fake.paths) != 0 || got.Stopped != "requests" || len(got.Sources) != 2 || got.Sources[1].State != enrichmentPartial || got.Sources[1].Reason != "namespace shop: "+errEnrichmentCalls.Error() {
+			t.Fatalf("%+v", got)
+		}
+		for _, l := range got.limitations() {
+			if strings.Contains(l.Detail, "about an hour") {
+				t.Fatalf("%+v", l)
+			}
+		}
+	})
+}
+
+// One namespace whose answer is of no use leaves the others'.
+func TestRCAEnrichmentReadsPastAFailingNamespace(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)
+	limit := kubernetesRequestTimeout
+	t.Cleanup(func() { kubernetesRequestTimeout = limit })
+	kubernetesRequestTimeout = 500 * time.Millisecond
+	hang := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	garbled := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{")) }
+	for _, c := range []struct {
+		name       string
+		namespaces []string
+		answers    map[string]http.HandlerFunc
+		found      int
+		state      string
+		want       string
+	}{
+		{"timed out", []string{"busy", "shop", "cart"}, map[string]http.HandlerFunc{"busy": hang}, 2, enrichmentPartial, "namespace busy: the Kubernetes API did not answer in time"},
+		{"undecodable", []string{"busy", "shop", "cart"}, map[string]http.HandlerFunc{"busy": garbled}, 2, enrichmentPartial, "namespace busy: the Kubernetes API could not be read"},
+		{"two of them", []string{"busy", "shop", "odd"}, map[string]http.HandlerFunc{"busy": hang, "odd": garbled}, 1, enrichmentPartial, "2 of 3 namespaces were not read in full, the first busy: the Kubernetes API did not answer in time"},
+		{"a cluster that answers nothing", []string{"a", "b", "shop", "cart"}, map[string]http.HandlerFunc{"a": hang, "b": hang}, 0, enrichmentUnavailable, "the Kubernetes API did not answer in time: 4 of 4 namespaces were not read in full"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fake := newFakeKubernetes(t)
+			for _, name := range c.namespaces {
+				fake.pages[name] = [][]map[string]any{{kubernetesEventObject("u-"+name, "Evicted", "Pod", "web-1", "", at, at)}}
+			}
+			fake.answers = c.answers
+			s, job := endedKubernetesFixture(t, fake, c.namespaces...)
+			got := s.pullRCAEnrichment(context.Background(), "second", enrichmentPlanAround(at), []storage.RunMonitorJob{job})
+			if len(got.Diagnostics) != c.found || got.Sources[0].State != c.state || got.Sources[0].Reason != c.want {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+	t.Run("forbidden before the requests ran out", func(t *testing.T) {
+		fake := newFakeKubernetes(t)
+		namespaces := []string{"private"}
+		for i := range 12 {
+			name := fmt.Sprintf("shop-%02d", i)
+			namespaces = append(namespaces, name)
+			fake.pages[name] = [][]map[string]any{{}}
+		}
+		s, job := endedKubernetesFixture(t, fake, namespaces...)
+		got := s.pullRCAEnrichment(context.Background(), "second", enrichmentPlanAround(at), []storage.RunMonitorJob{job})
+		// The forbidden one was asked twice, which leaves eight.
+		if want := errKubernetesCalls.Error() + ": 5 of 13 namespaces were not read in full, the first private: the token may not list events in this namespace"; got.Sources[0].Reason != want {
+			t.Fatalf("%+v", got.Sources)
+		}
+	})
 }

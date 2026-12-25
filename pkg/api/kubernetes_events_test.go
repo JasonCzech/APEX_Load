@@ -29,21 +29,27 @@ func kubernetesEventObject(uid, reason, kind, name, message string, first, last 
 }
 
 type fakeKubernetes struct {
-	t      *testing.T
-	pages  map[string][][]map[string]any
-	paths  []string
-	server *httptest.Server
+	t     *testing.T
+	pages map[string][][]map[string]any
+	// answers replace a namespace's pages; their requests are not in paths.
+	answers map[string]http.HandlerFunc
+	paths   []string
+	server  *httptest.Server
 }
 
 func newFakeKubernetes(t *testing.T) *fakeKubernetes {
-	f := &fakeKubernetes{t: t, pages: map[string][][]map[string]any{}}
+	f := &fakeKubernetes{t: t, pages: map[string][][]map[string]any{}, answers: map[string]http.HandlerFunc{}}
 	f.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		namespace := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/namespaces/"), "/")[0]
+		if answer := f.answers[namespace]; answer != nil {
+			answer(w, r)
+			return
+		}
 		f.paths = append(f.paths, r.Method+" "+r.URL.Path)
 		if r.Header.Get("Authorization") != "Bearer fixture-token" {
 			w.WriteHeader(401)
 			return
 		}
-		namespace := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/namespaces/"), "/")[0]
 		pages, ok := f.pages[namespace]
 		if !ok {
 			w.WriteHeader(403)

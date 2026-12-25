@@ -155,6 +155,9 @@ func kubernetesDiagnostics(records []kubeops.EventRecord, namespace string, from
 	return out
 }
 
+// kubernetesRequestTimeout is a variable so tests can reach it.
+var kubernetesRequestTimeout = 10 * time.Second
+
 // kubernetesClient reads the source's cluster with the project's own token.
 // The cluster registration, which only an administrator can change, gives the
 // address and its CA as they are now; connections to it are checked by the
@@ -174,7 +177,7 @@ func (s *Server) kubernetesClient(ctx context.Context, source storage.MonitorSou
 	}
 	client, err := kubeops.NewRemoteClient(kubeops.Config{
 		Namespace: source.Kubernetes.Namespaces[0], APIServerURL: connection.APIServerURL, CAPEM: connection.CACertificatePEM, TLSMode: connection.TLSMode,
-		TokenSource: kubernetesTokenSource{StaticTokenSource: kubeops.StaticTokenSource{Value: token}, call: call}, DialGuard: s.clusterDialGuard(), RequestTimeout: 10 * time.Second,
+		TokenSource: kubernetesTokenSource{StaticTokenSource: kubeops.StaticTokenSource{Value: token}, call: call}, DialGuard: s.clusterDialGuard(), RequestTimeout: kubernetesRequestTimeout,
 	})
 	if err != nil {
 		return nil, errors.New("the registered cluster's address or certificate is not usable")

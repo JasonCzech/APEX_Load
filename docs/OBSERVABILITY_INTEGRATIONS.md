@@ -634,7 +634,10 @@ a live system by this project unless its qualification record says so.
   goes: a time more than an hour ago is `enrichment_partial` unless the cluster
   still holds an event as old. A registration changed after the run ended is not
   used, because it may name another cluster. A namespace that cannot be read
-  leaves the others' events.
+  leaves the others' events. Reading ends at a cluster that cannot be reached,
+  at the second namespace that times out, and when the requests or the time are
+  used up; the reason then says how many namespaces were not read in full, and
+  nothing is said about how far back the cluster's events go.
 - **Qualification.** Fixture-tested only (`docs/qa/qualification/kubernetes.json`).
 
 A source is created through the API; the dashboard has no form for it:
