@@ -3,6 +3,8 @@ package rca
 import (
 	"slices"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // ReasonProvisional is why no hypothesis of a run still in progress is more
@@ -34,6 +36,9 @@ type ProvisionalResult struct {
 	Validity Validity
 	// Changes are the anomalies that began in the level, earliest first.
 	Changes []Anomaly
+	// Unjudged are the symptoms and causes with too few intervals in the level
+	// for a change in them to be found, symptoms first.
+	Unjudged []string
 	// Hypotheses are at most low confidence.
 	Hypotheses  []Hypothesis
 	Limitations []Limitation
@@ -42,6 +47,8 @@ type ProvisionalResult struct {
 // Why AnalyzeProvisional gives no reading.
 const (
 	ProvisionalOverBudget = "over_budget"
+	// ProvisionalNoEvidence: no symptom had enough intervals in the level for a
+	// change to be found, and no cause changed.
 	ProvisionalNoEvidence = "no_evidence"
 )
 
@@ -74,7 +81,13 @@ func AnalyzeProvisional(input ProvisionalInput, params Params, budgeter *Budgete
 	out.Changes = slices.DeleteFunc(anomalies, func(a Anomaly) bool {
 		return a.Scope != ScopeTime || !input.Level.holds(a.Onset)
 	})
+	var symptomJudged bool
+	out.Unjudged, symptomJudged = unjudgedIn(input.Level, detecting.Series, detection.Judged, params.Detect)
 	if len(out.Changes) == 0 {
+		if !symptomJudged {
+			// Nothing was found because nothing was looked at.
+			return ProvisionalResult{Skipped: ProvisionalNoEvidence}
+		}
 		return out
 	}
 	graph, limitations := BuildGraph(GraphInput{Generators: input.Generators}, budgeter)
@@ -96,6 +109,52 @@ func AnalyzeProvisional(input ProvisionalInput, params Params, budgeter *Budgete
 		h := &out.Hypotheses[i]
 		h.Confidence, h.Probability = ConfidenceLow, nil
 		h.ConfidenceReasons = append(slices.Clone(h.ConfidenceReasons), ReasonProvisional)
+	}
+	return out
+}
+
+// unjudgedIn are the symptoms and causes that detection judged over too few
+// buckets of a level to confirm a change there, symptoms first, and whether it
+// judged any symptom over enough.
+func unjudgedIn(level LoadLevel, series []Series, judged JudgedSeries, params DetectParams) (unjudged []string, symptomJudged bool) {
+	var causes []string
+	for _, s := range series {
+		role := s.role()
+		if role != RoleSymptom && role != RoleCause {
+			continue
+		}
+		if s = s.over(level); s.Bucket <= 0 {
+			s.Bucket = MedianStep(sortedPoints(s.Points))
+		}
+		need := params.ConfirmBuckets
+		if s.eventRule() != "" {
+			need = 1 // an event is a change by itself
+		}
+		seconds := 0.0
+		for _, span := range judged.spans[ScopeTime][s.ID] {
+			// Every bucket judged began in a level, and none after this one.
+			seconds += max(0, span.to.Sub(latest(span.from, level.Start)).Seconds())
+		}
+		// Buckets may be a little apart from their width.
+		enough := s.Bucket > 0 && seconds >= (float64(need)-.5)*s.Bucket.Seconds()
+		switch {
+		case enough:
+			symptomJudged = symptomJudged || role == RoleSymptom
+		case role == RoleSymptom:
+			unjudged = append(unjudged, s.ID)
+		default:
+			causes = append(causes, s.ID)
+		}
+	}
+	return append(unjudged, causes...), symptomJudged
+}
+
+// MayBeFirst reports, of each change, whether it may have begun before all the
+// others: none began earlier by more than both onsets' uncertainty.
+func MayBeFirst(changes []Anomaly) []bool {
+	out := make([]bool, len(changes))
+	for i, a := range changes {
+		out[i] = !slices.ContainsFunc(changes, func(b Anomaly) bool { return onsetOrder(b, a) == signatures.Precedes })
 	}
 	return out
 }

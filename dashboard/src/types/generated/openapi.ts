@@ -99721,7 +99721,10 @@ export interface operations {
               "changes": Array<{
                 "amount": string;
                 "direction": string;
+                "may_be_first"?: boolean;
                 "onset": string;
+                "onset_uncertainty_ms"?: number;
+                "pattern"?: string;
                 "title": string;
               }>;
               "computed_at": string;
@@ -99732,11 +99735,13 @@ export interface operations {
                 "end": string;
                 "label": string;
                 "rate"?: number;
+                "read_from"?: (string) | null;
                 "start": string;
                 "vusers"?: number;
               };
               "missing_evidence": Array<string>;
               "more_changes"?: number;
+              "order_unclear"?: boolean;
               "possible_explanations": Array<{
                 "confidence": string;
                 "evidence": Array<string>;

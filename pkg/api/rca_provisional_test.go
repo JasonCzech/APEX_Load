@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/livetable"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -295,8 +297,7 @@ func TestRCAProvisionalBudgetBreachKeepsNothing(t *testing.T) {
 			p.elapsed = func() time.Time { calls++; return start.Add(time.Duration(calls) * 400 * time.Millisecond) }
 		},
 		"memory": func(p *rcaProvisionalService) {
-			reads := uint64(0)
-			p.heap = func() uint64 { reads++; return reads * (20 << 20) }
+			p.budget.MaxHeapBytes = 60 * uint64(summaryRecordBytes)
 		},
 		"slow pass": func(p *rcaProvisionalService) {
 			p.budget.MaxWallTime = 20 * time.Millisecond
@@ -324,7 +325,7 @@ func TestRCAProvisionalBudgetBreachKeepsNothing(t *testing.T) {
 			f.service.mu.Lock()
 			last := f.service.runs[provisionalRunID].levelEnd
 			f.service.mu.Unlock()
-			f.service.read(context.Background(), provisionalRunID, f.identity(), f.at(60), last)
+			f.service.read(context.Background(), provisionalRunID, f.identity(), rcaProvisionalBoundary{end: f.at(60)}, last)
 			if again := f.get(); len(again.Readings) != 1 {
 				t.Fatalf("read again: %+v", again)
 			}
@@ -378,10 +379,24 @@ func TestRCAProvisionalNeverDelaysOrBreaksPublishing(t *testing.T) {
 		}
 	}
 	f.service.mu.Lock()
-	queued, skipped := len(f.service.queue), f.service.skipped
+	queued, waiting := len(f.service.queue), ""
+	for id, run := range f.service.runs {
+		if !run.boundary.end.IsZero() && !slices.Contains(f.service.queue, id) {
+			waiting = id
+		}
+	}
+	f.service.queue = f.service.queue[1:]
 	f.service.mu.Unlock()
-	if queued != maxRCAProvisionalQueue || skipped != 5 {
-		t.Fatalf("queued %d, skipped %d", queued, skipped)
+	if queued != maxRCAProvisionalQueue || waiting == "" {
+		t.Fatalf("queued %d, waiting %q", queued, waiting)
+	}
+	// A level the queue had no room for is lined up at a later interval.
+	f.service.observe(rcaProvisionalSample{id: waiting, identity: rcaProvisionalIdentity{started: f.started.UnixMicro()}, at: f.at(13), window: 10, active: 130, vusers: 50})
+	f.service.mu.Lock()
+	lined := slices.Contains(f.service.queue, waiting)
+	f.service.mu.Unlock()
+	if !lined {
+		t.Fatalf("%s lost its level", waiting)
 	}
 	published := make(chan struct{})
 	go func() {
@@ -408,7 +423,7 @@ func TestRCAProvisionalNeverDelaysOrBreaksPublishing(t *testing.T) {
 			delete(f.service.runs, id)
 		}
 	}
-	f.service.runs[provisionalRunID].boundary = time.Time{}
+	f.service.runs[provisionalRunID].boundary = rcaProvisionalBoundary{}
 	f.service.mu.Unlock()
 	close(release)
 	f.publish(f.run, 12, 200, steadyCheckout)
@@ -548,12 +563,12 @@ func TestRCAProvisionalLifetime(t *testing.T) {
 		f := read(t, newProvisionalFixture)
 		ended := time.Now()
 		f.set(func(run *ManagedTest) { run.Status, run.EndedAt = "COMPLETE", &ended })
-		f.service.sweep()
+		f.service.sweep(context.Background())
 		if got := f.get(); !got.Available || got.Reason != rcaProvisionalEnded {
 			t.Fatalf("%+v", got)
 		}
 		f.service.now = func() time.Time { return ended.Add(rcaProvisionalRetention) }
-		f.service.sweep()
+		f.service.sweep(context.Background())
 		if holds(f) {
 			t.Fatal("kept past its time")
 		}
@@ -566,7 +581,7 @@ func TestRCAProvisionalLifetime(t *testing.T) {
 		f.publish(f.run, 60, 50, steadyCheckout)
 		f.set(func(run *ManagedTest) { run.Status = "COMPLETE" })
 		f.readAll()
-		f.service.sweep()
+		f.service.sweep(context.Background())
 		if holds(f) {
 			t.Fatal("a tracker outlived its run")
 		}
@@ -589,7 +604,7 @@ func TestRCAProvisionalLifetime(t *testing.T) {
 		f.server.runner.mu.Lock()
 		delete(f.server.runner.tests, provisionalRunID)
 		f.server.runner.mu.Unlock()
-		f.service.sweep()
+		f.service.sweep(context.Background())
 		if holds(f) {
 			t.Fatal("kept after the run was deleted")
 		}
@@ -604,12 +619,12 @@ func TestRCAProvisionalLifetime(t *testing.T) {
 	t.Run("leadership lost", func(t *testing.T) {
 		f := read(t, newProvisionalFixture)
 		f.server.runner.leadership = &executionLeadership{now: time.Now}
-		f.service.sweep()
+		f.service.sweep(context.Background())
 		if holds(f) {
 			t.Fatal("kept by a follower")
 		}
 		f.service.runs[provisionalRunID] = &rcaProvisionalRun{identity: f.identity()}
-		f.service.read(context.Background(), provisionalRunID, f.identity(), f.at(60), time.Time{})
+		f.service.read(context.Background(), provisionalRunID, f.identity(), rcaProvisionalBoundary{end: f.at(60)}, time.Time{})
 		if len(f.service.runs[provisionalRunID].readings) != 0 {
 			t.Fatal("a follower read a level")
 		}
@@ -726,13 +741,17 @@ func TestRCAProvisionalTrackerFindsTheArchivesLevels(t *testing.T) {
 				summaries = append(summaries, IntervalSummaryRecord{Timestamp: at, SampleWindowSeconds: 10, ActiveVUsers: i.vusers, TargetTPS: i.rate, ActiveRuntimeSeconds: &clock})
 				p.observe(rcaProvisionalSample{id: "r", identity: identity, at: at, window: 10, rate: i.rate, active: active, vusers: i.vusers})
 				run := p.runs["r"]
-				if run.boundary.IsZero() {
+				if run.boundary.end.IsZero() {
 					continue
 				}
-				if level, _, ok := rcaProvisionalLevel(archiveLoadLevels(summaries, started, tc.model), run.boundary, last); ok {
+				if level, _, ok := rcaProvisionalLevel(archiveLoadLevels(summaries, started, tc.model), run.boundary.end, last); ok {
+					// What it followed is the level the archive finds.
+					if followed, _, _, ok := run.boundary.levelAt(started, level.End, tc.model); !ok || followed.Start.Sub(level.Start).Abs() > time.Millisecond || followed.End != level.End || math.Abs(followed.VUsers-level.VUsers)+math.Abs(followed.Rate-level.Rate) > .05*(level.VUsers+level.Rate) {
+						t.Errorf("followed %+v, found %+v", followed, level)
+					}
 					read, last = append(read, level), level.End
 				}
-				run.boundary, p.queue = time.Time{}, nil
+				run.boundary, p.queue = rcaProvisionalBoundary{}, nil
 			}
 			// The last interval ends every level before it.
 			want := archiveLoadLevels(summaries, started, tc.model)
@@ -996,5 +1015,296 @@ func TestRCAProvisionalTypesAreUnreachable(t *testing.T) {
 	}
 	if len(seen) < 100 {
 		t.Fatalf("only %d types were looked at", len(seen))
+	}
+}
+
+// cut drops all but the latest intervals of the run's history, as its bounds do.
+func (f *provisionalFixture) cut(keep int) {
+	f.set(func(run *ManagedTest) { trimManagedTestHistoryToLimits(run, keep, maxManagedTestHistoryBytes) })
+}
+
+// A level longer than the history held is said to be cut, with its true start,
+// and never to be one in which nothing changed.
+func TestRCAProvisionalLevelLongerThanTheHistory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		slowFrom, keep int
+		read           bool
+	}{
+		"slow since before what is held": {100, 150, false},
+		"slowed within what is held":     {250, 150, true},
+		"hardly any of it held":          {100, 5, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newProvisionalFixture(t)
+			f.publish(f.run, 300, 50, slowerFrom(tc.slowFrom))
+			f.publish(f.run, 1, 100, slowerFrom(tc.slowFrom))
+			f.cut(tc.keep)
+			f.readAll()
+			got := f.get()
+			if len(got.Readings) != 1 {
+				t.Fatalf("%+v", got)
+			}
+			r := got.Readings[0]
+			if !r.Level.Start.Equal(f.at(3)) || !r.Level.End.Equal(f.at(300)) || r.Level.VUsers != 50 || r.Level.Label != "50 VUsers" {
+				t.Errorf("level %+v", r.Level)
+			}
+			if !tc.read {
+				if r.State != rcaProvisionalSkipped || r.SkippedReason != rcaProvisionalStartGone || r.Validity != nil || r.Level.ReadFrom != nil || len(r.MissingEvidence) == 0 {
+					t.Fatalf("%+v", r)
+				}
+				return
+			}
+			if r.State != rcaProvisionalReadingState || r.Level.ReadFrom == nil || !r.Level.ReadFrom.After(f.at(151)) || len(r.Changes) == 0 {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+	// History cut before the level began says nothing of the level.
+	f := newProvisionalFixture(t)
+	f.publish(f.run, 60, 50, steadyCheckout)
+	f.publish(f.run, 60, 100, steadyCheckout)
+	f.publish(f.run, 1, 10, steadyCheckout)
+	f.cut(70)
+	f.readAll()
+	if got := f.get(); len(got.Readings) != 1 || got.Readings[0].State != rcaProvisionalNothingFound || got.Readings[0].Level.ReadFrom != nil || !got.Readings[0].Level.Start.Equal(f.at(63)) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A level with too few intervals to judge, or nothing to judge, is not one in
+// which nothing changed.
+func TestRCAProvisionalLevelThatCouldNotBeJudged(t *testing.T) {
+	for name, publish := range map[string]func(*provisionalFixture){
+		"a 20x slowdown in a level of a few long intervals": func(f *provisionalFixture) {
+			f.publish(f.run, 12, 50, func(i int) float64 {
+				if i > 8 {
+					return 2000
+				}
+				return 100
+			})
+		},
+		"no evidence of transactions or generators": func(f *provisionalFixture) {
+			for range 60 {
+				f.points++
+				live := provisionalPoint(f.at(f.points), f.points, 50, 100)
+				live.NativeEvidence, live.Resources = nil, nil
+				f.publishPoint(f.run, live)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newProvisionalFixture(t)
+			publish(f)
+			f.publish(f.run, 1, 100, steadyCheckout)
+			f.readAll()
+			got := f.get()
+			if len(got.Readings) != 1 || got.Readings[0].State != rcaProvisionalSkipped || got.Readings[0].SkippedReason != rcaProvisionalTooLittle {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+func TestRCAProvisionalNamesWhatWasNotJudged(t *testing.T) {
+	result := rca.ProvisionalResult{
+		Unjudged:    []string{"transaction/Checkout/p95_ms", "transaction/Search/p95_ms", "transaction/Pay/p95_ms", "transaction/Login/p95_ms", "monitor/dynatrace/src/cpu/abc"},
+		Limitations: []rca.Limitation{{Code: rca.LimitationSeriesCoarsened, Detail: "2 series were longer than their point budget"}, {Code: rca.LimitationInsufficientBaseline, Detail: "said by name"}},
+	}
+	reading := rcaProvisionalReading(rcaProvisionalSnapshot{}, rca.ProvisionalInput{}, result, []string{"a source"}, time.Now())
+	want := append(slices.Clone(rcaProvisionalAlwaysMissing), rcaProvisionalUnjudgedIs+"Checkout · p95 latency, Search · p95 latency, Pay · p95 latency, 2 more", rcaLimitationText(result.Limitations[0]), "a source")
+	if !slices.Equal(reading.MissingEvidence, want) {
+		t.Fatalf("%q", reading.MissingEvidence)
+	}
+	if !slices.ContainsFunc(want, func(text string) bool { return strings.Contains(text, "came with the load step") }) {
+		t.Error("a change that came with the load step is not said to be missed")
+	}
+	assertNoRootCause(t, reading)
+}
+
+// Which change was first is only said when the evidence tells, and a change that
+// is no step is not said to be one.
+func TestRCAProvisionalChangesSayHowSureTheyAre(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 3, 0, 0, time.UTC)
+	change := func(id string, after, uncertainty time.Duration, pattern string, effect float64) rca.Anomaly {
+		return rca.Anomaly{ID: id, Series: "transaction/" + id + "/p95_ms", Role: rca.RoleSymptom, Unit: "ms", Direction: rca.DirectionIncrease, Pattern: pattern, Effect: effect, Onset: at.Add(after), OnsetUncertainty: uncertainty}
+	}
+	read := func(changes ...rca.Anomaly) RCAProvisionalReading {
+		return rcaProvisionalReading(rcaProvisionalSnapshot{}, rca.ProvisionalInput{}, rca.ProvisionalResult{Changes: changes}, nil, at)
+	}
+	got := read(change("CPU", 0, time.Minute, "", 40), change("Checkout", 20*time.Second, time.Second, "", 300), change("Search", 3*time.Minute, time.Second, "", 10))
+	if !got.OrderUnclear || !got.Changes[0].MayBeFirst || !got.Changes[1].MayBeFirst || got.Changes[2].MayBeFirst || got.Changes[0].OnsetUncertaintyMs != 60_000 {
+		t.Errorf("%+v", got)
+	}
+	if got := read(change("CPU", 0, time.Second, "", 40), change("Checkout", 20*time.Second, time.Second, "", 300)); got.OrderUnclear || !got.Changes[0].MayBeFirst || got.Changes[1].MayBeFirst {
+		t.Errorf("%+v", got)
+	}
+	// One left out of the list may have been first too.
+	many := []rca.Anomaly{}
+	for i := range maxRCAProvisionalChanges {
+		many = append(many, change(strconv.Itoa(i), time.Duration(i)*10*time.Second, time.Second, "", 1))
+	}
+	if got := read(append(many, change("late", time.Minute, 2*time.Minute, "", 1))...); !got.OrderUnclear || got.MoreChanges != 1 {
+		t.Errorf("%+v", got)
+	}
+	got = read(change("A", 0, 0, rca.PatternDispersion, -40), change("B", 0, 0, rca.PatternTail, 40), change("C", 0, 0, rca.PatternBursts, 40), change("D", 0, 0, "", 40))
+	for i, want := range []RCAProvisionalChange{{Pattern: rca.PatternDispersion, Amount: "+40 ms spread"}, {Pattern: rca.PatternTail, Amount: "+40 ms"}, {Pattern: rca.PatternBursts, Amount: "+40 ms"}, {Amount: "+40 ms"}} {
+		if c := got.Changes[i]; c.Pattern != want.Pattern || c.Amount != want.Amount {
+			t.Errorf("%+v, want %+v", c, want)
+		}
+	}
+}
+
+// What an archive would tell of a level's validity and a run in progress cannot
+// is said, and keeps the level from being called valid, or invalid for it.
+func TestRCAProvisionalValidityOfWhatIsNotMeasured(t *testing.T) {
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	level := rca.LoadLevel{Start: started.Add(30 * time.Second), End: started.Add(200 * time.Second), VUsers: 50}
+	judge := func(change func(*rcaProvisionalSnapshot, []IntervalSummaryRecord)) (rca.Validity, []string) {
+		run := rcaProvisionalSnapshot{id: "r", project: "p", started: started}
+		var summaries []IntervalSummaryRecord
+		var resources []ResourceSample
+		for i := 1; i <= 20; i++ {
+			at := started.Add(time.Duration(i) * provisionalWindow)
+			summaries = append(summaries, IntervalSummaryRecord{Timestamp: at, SampleWindowSeconds: 10, ActiveVUsers: 50, TotalTx: 200, Telemetry: &TelemetryHealth{DroppedResultsAvailable: true}})
+			resources = append(resources, ResourceSample{Timestamp: at, CPUProcessPct: 20})
+		}
+		change(&run, summaries)
+		input, missing := rcaProvisionalValidity(run, run.manifest(nil), level, summaries, resources)
+		input.SteadyLevels = []rca.TimeRange{{Start: level.Start, End: level.End}}
+		return rca.AssessValidity(input, rca.DefaultValidityRules), missing
+	}
+	dropFrom := func(from int) func(*rcaProvisionalSnapshot, []IntervalSummaryRecord) {
+		return func(_ *rcaProvisionalSnapshot, summaries []IntervalSummaryRecord) {
+			for i := from; i < len(summaries); i++ {
+				summaries[i].Telemetry.DroppedResults = 1
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		change  func(*rcaProvisionalSnapshot, []IntervalSummaryRecord)
+		verdict string
+		missing int
+	}{
+		"nothing amiss":                      {func(*rcaProvisionalSnapshot, []IntervalSummaryRecord) {}, rca.ValidityValid, 0},
+		"one of thousands of results lost":   {dropFrom(10), rca.ValidityUnknown, 1},
+		"results lost before the level":      {dropFrom(0), rca.ValidityValid, 0},
+		"device sessions nobody has counted": {func(run *rcaProvisionalSnapshot, _ []IntervalSummaryRecord) { run.devices = true }, rca.ValidityUnknown, 1},
+		"a live table that held VUsers back": {func(run *rcaProvisionalSnapshot, _ []IntervalSummaryRecord) {
+			run.tables = []RunArchiveLiveTableSummary{{TableID: "t", Observations: &livetable.Observations{Version: 1, Throttled: 3}}}
+		}, rca.ValiditySuspect, 0},
+	} {
+		if got, missing := judge(tc.change); got.Verdict != tc.verdict || len(missing) != tc.missing {
+			t.Errorf("%s: %s %q, missing %q", name, got.Verdict, got.Reasons, missing)
+		}
+	}
+}
+
+// provisionalGateStore is a store whose projects cannot always be read.
+type provisionalGateStore struct {
+	*storage.SQLiteStore
+	fails atomic.Bool
+}
+
+func (s *provisionalGateStore) GetProjectContext(ctx context.Context, id string) (*storage.Project, error) {
+	if s.fails.Load() {
+		return nil, errors.New("database is locked")
+	}
+	return s.SQLiteStore.GetProjectContext(ctx, id)
+}
+
+// A project whose settings cannot be read has not turned the feature off.
+func TestRCAProvisionalUnreadableSettingsDropNothing(t *testing.T) {
+	f := newStoredProvisionalFixture(t)
+	store := &provisionalGateStore{SQLiteStore: f.server.store.(*storage.SQLiteStore)}
+	project, err := store.GetProject(storage.DefaultProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Settings.Analysis = &storage.ProjectAnalysisSettings{RootCause: storage.ProjectRootCauseSettings{Enabled: true, Present: true}}
+	if err := store.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envRCAV2Projects, "")
+	t.Setenv(envRCAV2PresentProjects, "")
+	f.server.store = sqliteOverlay(store)
+	now := time.Now()
+	f.service.now = func() time.Time { return now }
+
+	f.publish(f.run, 60, 50, steadyCheckout)
+	f.publish(f.run, 1, 100, steadyCheckout)
+	f.readAll()
+	if len(f.get().Readings) != 1 {
+		t.Fatal("no reading")
+	}
+	store.fails.Store(true)
+	if reply := timeslotRequest(t, f.server, http.MethodGet, "/api/v1/tests/"+f.run.ID+"/provisional-analysis", nil); reply.Code != http.StatusServiceUnavailable {
+		t.Fatalf("%d %s", reply.Code, reply.Body)
+	}
+	f.service.sweep(context.Background())
+	// A level that ends meanwhile is not shown, and is read once they can be.
+	f.publish(f.run, 59, 100, steadyCheckout)
+	f.publish(f.run, 1, 10, steadyCheckout)
+	f.readAll()
+	f.service.sweep(context.Background())
+	f.readAll()
+	store.fails.Store(false)
+	if got := f.get(); len(got.Readings) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	now = now.Add(rcaProvisionalSweepInterval)
+	f.service.sweep(context.Background())
+	f.readAll()
+	if got := f.get(); len(got.Readings) != 2 || got.Readings[0].Level.VUsers != 100 {
+		t.Fatalf("%+v", got)
+	}
+	// Turned off, they are dropped.
+	project, err = store.GetProject(storage.DefaultProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Settings.Analysis.RootCause.Present = false
+	if err := store.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	f.service.sweep(context.Background())
+	if f.service.runs[provisionalRunID] != nil {
+		t.Fatal("kept after the project turned it off")
+	}
+}
+
+// The last interval of a run has no VUser left. It ends the last level, which is
+// not read, however soon the worker looks; a pause ends one that is.
+func TestRCAProvisionalLastIntervalQueuesNothing(t *testing.T) {
+	f := newProvisionalFixture(t)
+	f.publish(f.run, 60, 50, steadyCheckout)
+	f.publish(f.run, 1, 0, steadyCheckout)
+	f.service.sweep(context.Background())
+	f.readAll()
+	if got := f.get(); got.Available {
+		t.Fatalf("%+v", got)
+	}
+	f.publish(f.run, 1, 0, steadyCheckout)
+	f.readAll()
+	if got := f.get(); len(got.Readings) != 1 || got.Readings[0].Level.VUsers != 50 {
+		t.Fatalf("the run went on: %+v", got)
+	}
+}
+
+// A controller that did not drive an ended run does not say its readings are gone.
+func TestRCAProvisionalEndedRunOfAnotherController(t *testing.T) {
+	f := newProvisionalFixture(t)
+	ended := time.Now()
+	f.set(func(run *ManagedTest) { run.Status, run.EndedAt = "COMPLETE", &ended })
+	if got := f.get(); got.Reason != rcaProvisionalEnded {
+		t.Fatalf("%+v", got)
+	}
+	f.set(func(run *ManagedTest) { run.executionSlot = 1 })
+	if got := f.get(); got.Reason != rcaProvisionalNotHeld {
+		t.Fatalf("another slot's: %+v", got)
+	}
+	f.set(func(run *ManagedTest) { run.executionSlot = 0 })
+	f.server.runner.leadership = &executionLeadership{now: time.Now}
+	if got := f.get(); got.Reason != rcaProvisionalNotHeld {
+		t.Fatalf("a follower's: %+v", got)
 	}
 }

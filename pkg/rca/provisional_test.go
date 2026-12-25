@@ -100,3 +100,85 @@ func TestProvisionalWithoutEvidence(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// levelOf is a level whose checkout slows from slowAt on, sampled every bucket,
+// beside a monitor polled every poll.
+func levelOf(length, slowAt, bucket, poll time.Duration) ProvisionalInput {
+	level := LoadLevel{Start: detectStart, End: detectStart.Add(length), VUsers: 50}
+	series := func(id, kind, unit, observation string, step time.Duration, value func(time.Duration) float64) Series {
+		s := Series{ID: id, Kind: kind, Unit: unit, Observation: observation, Bucket: step}
+		for at := time.Duration(0); at+step <= length; at += step {
+			s.Points = append(s.Points, SeriesPoint{At: detectStart.Add(at), Value: value(at) + float64(int(at/step)*7%5), Valid: true})
+		}
+		return s
+	}
+	return ProvisionalInput{Level: level, Detection: DetectionInput{Levels: []LoadLevel{level}, Series: []Series{
+		series("monitor/dynatrace/src/cpu/abc", SeriesProvider, "%", ObservationSnapshot, poll, func(time.Duration) float64 { return 30 }),
+		series("transaction/Checkout/p95_ms", SeriesLatency, "ms", ObservationInterval, bucket, func(at time.Duration) float64 {
+			if at >= slowAt {
+				return 2000
+			}
+			return 100
+		}),
+	}}}
+}
+
+// A level too short for its intervals is not one in which nothing changed.
+func TestProvisionalSaysWhatItCouldNotJudge(t *testing.T) {
+	const checkout, cpu = "transaction/Checkout/p95_ms", "monitor/dynatrace/src/cpu/abc"
+	for name, tc := range map[string]struct {
+		length, bucket, poll time.Duration
+		skipped              bool
+		unjudged             []string
+	}{
+		"10 s buckets, 90 s":             {90 * time.Second, 10 * time.Second, 10 * time.Second, true, nil},
+		"15 s buckets, 140 s":            {140 * time.Second, 15 * time.Second, 15 * time.Second, true, nil},
+		"60 s buckets, 5 min":            {5 * time.Minute, time.Minute, time.Minute, true, nil},
+		"only one bucket could be told":  {110 * time.Second, 10 * time.Second, 10 * time.Second, true, nil},
+		"1 s buckets, a 30 s monitor":    {time.Minute, time.Second, 30 * time.Second, false, []string{cpu}},
+		"1 s buckets, monitor as often":  {time.Minute, time.Second, time.Second, false, nil},
+		"long enough for either of them": {20 * time.Minute, 10 * time.Second, 30 * time.Second, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := AnalyzeProvisional(levelOf(tc.length, tc.length*7/10, tc.bucket, tc.poll), DefaultParams, NewBudgeter(DefaultBudget, nil, nil))
+			if tc.skipped {
+				if got.Skipped != ProvisionalNoEvidence {
+					t.Fatalf("%+v", got)
+				}
+				return
+			}
+			if got.Skipped != "" || !slices.Equal(got.Unjudged, tc.unjudged) || !slices.ContainsFunc(got.Changes, func(a Anomaly) bool { return a.Series == checkout }) {
+				t.Fatalf("skipped %q, unjudged %q, changes %+v", got.Skipped, got.Unjudged, got.Changes)
+			}
+		})
+	}
+	// Without any symptom there is nothing to have found a change in.
+	input := levelOf(20*time.Minute, time.Hour, 10*time.Second, 10*time.Second)
+	input.Detection.Series = input.Detection.Series[:1]
+	if got := AnalyzeProvisional(input, DefaultParams, NewBudgeter(DefaultBudget, nil, nil)); got.Skipped != ProvisionalNoEvidence {
+		t.Fatalf("no symptom: %+v", got)
+	}
+	input.Detection.Series = nil
+	if got := AnalyzeProvisional(input, DefaultParams, NewBudgeter(DefaultBudget, nil, nil)); got.Skipped != ProvisionalNoEvidence {
+		t.Fatalf("no series: %+v", got)
+	}
+}
+
+func TestMayBeFirst(t *testing.T) {
+	change := func(at, uncertainty int) Anomaly {
+		return Anomaly{Onset: detectStart.Add(time.Duration(at) * time.Second), OnsetUncertainty: time.Duration(uncertainty) * time.Second}
+	}
+	for name, tc := range map[string]struct {
+		changes []Anomaly
+		want    []bool
+	}{
+		"none":                       {nil, []bool{}},
+		"told apart":                 {[]Anomaly{change(0, 5), change(60, 5)}, []bool{true, false}},
+		"a coarse one before a fine": {[]Anomaly{change(0, 60), change(20, 1), change(90, 1)}, []bool{true, true, false}},
+		"a coarse one after both":    {[]Anomaly{change(0, 1), change(10, 1), change(40, 60)}, []bool{true, false, true}},
+	} {
+		if got := MayBeFirst(tc.changes); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

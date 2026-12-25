@@ -730392,9 +730392,16 @@ paths:
                                 type: string
                               direction:
                                 type: string
+                              may_be_first:
+                                type: boolean
                               onset:
                                 type: string
                                 format: date-time
+                              onset_uncertainty_ms:
+                                type: integer
+                                format: int64
+                              pattern:
+                                type: string
                               title:
                                 type: string
                             required:
@@ -730424,6 +730431,10 @@ paths:
                             rate:
                               type: number
                               format: double
+                            read_from:
+                              type: string
+                              format: date-time
+                              nullable: true
                             start:
                               type: string
                               format: date-time
@@ -730441,6 +730452,8 @@ paths:
                         more_changes:
                           type: integer
                           format: int64
+                        order_unclear:
+                          type: boolean
                         possible_explanations:
                           type: array
                           items:

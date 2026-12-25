@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -33,8 +34,12 @@ type rcaProvisionalSnapshot struct {
 	test                          *ManagedTest
 	started                       time.Time
 	// history are the installed points, which are never changed.
-	history    []*LiveMetrics
-	trimmed    bool
+	history []*LiveMetrics
+	trimmed bool
+	// devices says the run drives mobile devices, and tables are what its live
+	// tables did so far.
+	devices    bool
+	tables     []RunArchiveLiveTableSummary
 	shards     []GeneratorShardSummary
 	groups     []TestGroup
 	workload   *rca.WorkloadKey
@@ -45,6 +50,15 @@ type rcaProvisionalSnapshot struct {
 // this controller drives and that is under way. It holds the runner's lock for
 // no longer than copying the history's pointers takes.
 func (tr *TestRunner) rcaProvisionalSnapshot(id string) (rcaProvisionalSnapshot, bool) {
+	out, ok := tr.rcaProvisionalRunSnapshot(id)
+	if ok {
+		// It takes the runner's lock itself.
+		out.tables = tr.liveTableArchiveSummaries(id)
+	}
+	return out, ok
+}
+
+func (tr *TestRunner) rcaProvisionalRunSnapshot(id string) (rcaProvisionalSnapshot, bool) {
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
 	test := tr.tests[id]
@@ -55,6 +69,7 @@ func (tr *TestRunner) rcaProvisionalSnapshot(id string) (rcaProvisionalSnapshot,
 		id: test.ID, project: normalizeProjectID(test.ProjectID), scenario: test.ScenarioID, status: test.Status, identity: rcaProvisionalIdentityOf(test), test: test,
 		started: *test.StartedAt, history: slices.Clone(test.History), trimmed: test.historyTrimmed > 0,
 		shards: slices.Clone(test.GeneratorShards), continuity: runContinuityStatusLocked(test),
+		devices: runHasDeviceObserver(test.Groups),
 	}
 	if initial := test.initialArchiveProvenance; initial != nil {
 		out.groups, out.workload = initial.Groups, initial.Workload
@@ -91,6 +106,16 @@ func (run rcaProvisionalSnapshot) summaries() []IntervalSummaryRecord {
 	}
 	slices.SortStableFunc(out, func(a, b IntervalSummaryRecord) int { return a.Timestamp.Compare(b.Timestamp) })
 	return out
+}
+
+// beginsAfter reports whether the first interval held began after a time.
+func (run rcaProvisionalSnapshot) beginsAfter(at time.Time) bool {
+	for _, live := range run.history {
+		if live != nil && !live.Timestamp.IsZero() {
+			return live.Timestamp.Add(-time.Duration(live.SampleWindowSeconds * float64(time.Second))).After(at)
+		}
+	}
+	return true
 }
 
 // resources are the load generators' samples up to until. A distributed point
@@ -130,7 +155,7 @@ func (run rcaProvisionalSnapshot) resources(until time.Time) []ResourceSample {
 func (run rcaProvisionalSnapshot) manifest(jobs []storage.RunMonitorJob) *RunArchiveManifest {
 	started := run.started
 	out := &RunArchiveManifest{TestID: run.id, Continuity: run.continuity, Provenance: RunArchiveProvenance{
-		ProjectID: run.project, ScenarioID: run.scenario, StartedAt: &started, GeneratorShards: run.shards, Groups: run.groups, Workload: run.workload,
+		ProjectID: run.project, ScenarioID: run.scenario, StartedAt: &started, GeneratorShards: run.shards, Groups: run.groups, Workload: run.workload, LiveTables: run.tables,
 	}}
 	for _, job := range jobs {
 		out.MonitorCoverage = append(out.MonitorCoverage, runMonitorCoverageForJob(job))
@@ -153,16 +178,88 @@ func (run rcaProvisionalSnapshot) eachDistribution(until time.Time, visit func(I
 	}
 }
 
+// rcaProvisionalRounding is how far apart one level's times may be: they are
+// reckoned in seconds from the run's start.
+const rcaProvisionalRounding = time.Millisecond
+
+// What a held record takes, its strings and maps by a guess.
+const (
+	seriesPointBytes = 40
+	recordExtraBytes = 256
+)
+
+var (
+	summaryRecordBytes  = int(reflect.TypeFor[IntervalSummaryRecord]().Size()) + recordExtraBytes
+	resourceSampleBytes = int(reflect.TypeFor[ResourceSample]().Size()) + recordExtraBytes
+	metricPointBytes    = int(reflect.TypeFor[analysis.MetricPoint]().Size()) + recordExtraBytes
+)
+
+// rcaProvisionalUse counts the memory a pass's evidence takes, which is what the
+// pass is held to. The process's heap would charge it with what the rest of the
+// controller took meanwhile.
+type rcaProvisionalUse struct{ kept, reading uint64 }
+
+func (u *rcaProvisionalUse) bytes() uint64 { return u.kept + u.reading }
+
+// keep counts records held until the pass ends.
+func (u *rcaProvisionalUse) keep(count, size int) { u.kept += uint64(count * size) }
+
+// hold counts the points of readers still being filled, in place of what was
+// counted of them before.
+func (u *rcaProvisionalUse) hold(readers ...*rcaSeriesReader) {
+	points := 0
+	for _, reader := range readers {
+		for _, s := range reader.series {
+			points += len(s.Points)
+		}
+	}
+	u.reading = uint64(points * seriesPointBytes)
+}
+
+// Evidence validity is judged by in an archive that a run in progress has not
+// got, so a level it would matter to is not called valid.
+const (
+	validityGapDroppedShareUnmeasured = "dropped_results_share_unmeasured"
+	validityGapDeviceSessionsUnread   = "device_sessions_unread"
+)
+
+// rcaProvisionalValidity is the evidence a level's validity is judged by, and
+// what for people it lacks. Results are dropped, and counted, one by one, while
+// an interval only holds its transactions: a share of those would be too large.
+func rcaProvisionalValidity(run rcaProvisionalSnapshot, manifest *RunArchiveManifest, level rca.LoadLevel, summaries []IntervalSummaryRecord, resources []ResourceSample) (input rca.ValidityInput, missing []string) {
+	intervals := archiveValidityIntervals(manifest, summaries)
+	dropped, before := false, int64(0)
+	for i := range intervals {
+		interval := &intervals[i]
+		if interval.DroppedResults == nil {
+			continue
+		}
+		if total := *interval.DroppedResults; total > before {
+			dropped = dropped || interval.End.After(level.Start) && interval.Start.Before(level.End)
+			before = total
+		}
+		interval.DroppedResults = nil
+	}
+	input = archiveValidityInput(manifest, intervals, summaries, resources, nil)
+	if dropped {
+		input.EvidenceGaps = append(input.EvidenceGaps, validityGapDroppedShareUnmeasured)
+		missing = append(missing, "How large a share of the results was dropped: some were in this level, and all are counted once the run has ended")
+	}
+	if run.devices {
+		input.EvidenceGaps = append(input.EvidenceGaps, validityGapDeviceSessionsUnread)
+		missing = append(missing, "Whether every device session opened and kept its device")
+	}
+	return input, missing
+}
+
 // rcaProvisionalLevel is the newest of the run's steady levels that ended at or
 // before boundary and after the last one read, and the levels up to it.
 func rcaProvisionalLevel(levels []rca.LoadLevel, boundary, last time.Time) (rca.LoadLevel, []rca.LoadLevel, bool) {
-	// Levels are reckoned in seconds from the run's start.
-	const rounding = time.Millisecond
 	for i, level := range slices.Backward(levels) {
-		if level.End.After(boundary.Add(rounding)) {
+		if level.End.After(boundary.Add(rcaProvisionalRounding)) {
 			continue
 		}
-		if !level.End.After(last.Add(rounding)) {
+		if !level.End.After(last.Add(rcaProvisionalRounding)) {
 			break
 		}
 		return level, levels[:i+1], true
@@ -172,7 +269,7 @@ func rcaProvisionalLevel(levels []rca.LoadLevel, boundary, last time.Time) (rca.
 
 // rcaProvisionalInput reads a level's evidence for the engine. missing says, for
 // people, what of it was left out.
-func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summaries []IntervalSummaryRecord, level rca.LoadLevel, levels []rca.LoadLevel, sources metricSLALiveSources, kinds []rcaMetricKind, limits rcaProvisionalLimits, budget rca.Budget, budgeter *rca.Budgeter) (input rca.ProvisionalInput, missing []string) {
+func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summaries []IntervalSummaryRecord, level rca.LoadLevel, levels []rca.LoadLevel, sources metricSLALiveSources, kinds []rcaMetricKind, limits rcaProvisionalLimits, budget rca.Budget, budgeter *rca.Budgeter, use *rcaProvisionalUse) (input rca.ProvisionalInput, missing []string) {
 	var jobs []storage.RunMonitorJob
 	if sources.monitors != nil {
 		var err error
@@ -187,17 +284,25 @@ func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summar
 	until := level.End.Add(time.Millisecond)
 	resources := run.resources(until)
 	input = rca.ProvisionalInput{Level: level, Detection: rca.DetectionInput{Levels: levels}}
-	input.Validity = archiveValidityInput(manifest, archiveValidityIntervals(manifest, summaries), summaries, resources, nil)
+	use.keep(len(resources), resourceSampleBytes)
+	var unjudged []string
+	input.Validity, unjudged = rcaProvisionalValidity(run, manifest, level, summaries, resources)
+	missing = append(missing, unjudged...)
 
 	// The transactions and what explains them are what a reading is about; the
 	// steps' own series are detail no explanation rests on.
 	limit, cut := budget.MaxSeries, 0
 	transactions := newTransactionCollector(manifest, limit, budget.MaxSeriesPoints, map[string]bool{}, "")
+	// No reading uses the slices of several dimensions at once.
+	transactions.joint.reader.limit = 0
 	read := 0
 	run.eachDistribution(until, func(record IntervalDistributionRecord) bool {
 		transactions.add(record)
-		read++
-		return read%100 != 0 || !budgeter.Exhausted()
+		if read++; read%100 != 0 {
+			return true
+		}
+		use.hold(transactions.transactions.reader, transactions.actions.reader)
+		return !budgeter.Exhausted()
 	})
 	if read == 0 {
 		missing = append(missing, "Response times and errors of each transaction: this run's intervals hold none")
@@ -222,8 +327,10 @@ func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summar
 	room(devices)
 
 	monitors := newRCASeriesReader(limit, budget.MaxSeriesPoints)
+	use.hold(reader, devices)
 	points, unread := rcaProvisionalMonitorPoints(ctx, run, jobs, level, sources, limits)
 	missing = append(missing, unread...)
+	use.keep(len(points), metricPointBytes)
 	collected := newMonitorCollector(manifest, monitors, newRCAMetricSemantics(manifest, kinds), nil)
 	for i := range points {
 		collected.add(&points[i])
@@ -232,6 +339,10 @@ func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summar
 		missing = append(missing, "Monitor metrics whose meaning is not known")
 	}
 	room(monitors)
+	use.hold(reader, devices, monitors)
+	for _, s := range generators.series {
+		use.keep(len(s.Points), seriesPointBytes)
+	}
 
 	if cut > 0 {
 		missing = append(missing, fmt.Sprintf("%d series over the limit of %d a provisional reading takes", cut, budget.MaxSeries))

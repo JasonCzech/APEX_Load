@@ -2868,15 +2868,21 @@ A project gets readings when its root-cause analyses are both computed and shown
 **When one appears.** Levels are found with the rule the archive uses: load
 within 5% of its mean, with no pause or missed interval, for about 90 seconds or
 more (the first 30 are left out). The end of an authored stage at which the load
-does not change is no boundary. A run that ends while its load is steady gets no
-reading of its last level. If a newer level ends while one is waiting, only the
-newer one is read.
+does not change is no boundary. A run whose
+load is steady to its end gets no reading of its last level: an interval without
+any VUser ends a level only once another interval follows it. A run that ramps
+down first may get one. If a newer level ends while one is waiting, only the newer
+one is read. A level the queue (64 runs) has no room for waits for a later
+interval.
 
 **What it uses.** The intervals the controller holds in memory (transactions,
 load generators, devices and model latencies), read with the archive's own code,
 and what the run's monitors have delivered. Every reading lists what it lacks:
 
 - comparison with a baseline run
+- comparison with the run's other loads: a level is compared with its own earlier
+  intervals and with earlier levels at the same load, so a change that came with
+  the load step, or in the level's first intervals, may not be found
 - request-level evidence (calls, dependencies, errors and phases)
 - approved system mappings
 - monitor data that arrives later
@@ -2885,13 +2891,38 @@ It also names a monitor source it left out because that source could not be read
 or holds more than one reading takes, and says when the run's oldest intervals are
 no longer in memory. Changes that chance explains are not listed. A possible
 explanation is never more than `low` confidence, whatever the evidence, and has no
-probability. `nothing_found` means that no change was found, not that the run is
-healthy.
+probability.
+
+**What it could judge.** A measurement needs 10 intervals to compare with (at
+least 5 when they are long) and 3 more for a change to show in. Those with fewer in
+a level are named under what is missing. When that is so of every transaction
+measurement and nothing else changed, the level is `skipped`, not `nothing_found`:
+a level of 90 seconds sampled every 10 seconds is too short, for example.
+`nothing_found` means that no change was found, not that the run is healthy.
+
+**Long levels.** The controller holds at most 3,600 intervals of a run, or 64 MiB.
+When a level began before the first of them, the reading keeps the level's true
+start and gives `level.read_from`, from when on it was read. If no change is found
+there, the level is `skipped`, for an earlier change would be missed.
+
+**What moved first.** Every change has the uncertainty of its start
+(`onset_uncertainty_ms`). When more than one may have been first, `order_unclear`
+is set, those have `may_be_first`, and the panel names no first one. `pattern` says
+that a change is no step: more variable (`dispersion`), in the slowest results only
+(`tail`) or in `bursts`.
+
+**Whether the level carried its load.** Shared live tables are judged as in the
+archive. What share of the results was dropped, and whether every device session
+opened and kept its device, is only known from the archive. A level in which
+results were dropped, or of a run with mobile devices, is therefore never called
+valid: it is `unknown` unless something else is known against it.
 
 **Limits.** A controller reads one level at a time, apart from the publication of
-metrics, which never waits for it. A reading may take 5 seconds and 64 MiB of heap
-growth, over 300 series of 3,600 points; its monitor reads may take 200 batches,
-50,000 points and 2 seconds. Out of time or memory it keeps nothing it had found:
+metrics, which never waits for it. A reading may take 5 seconds, and
+64 MiB for its evidence, over 300 series of 3,600 points; its monitor reads may take
+200 batches, 50,000 points and 2 seconds. The time is checked between database
+calls, so one that does not answer can hold up later readings, but not the
+dropping of old ones. Out of time or memory it keeps nothing it had found:
 the reading is `skipped`, with the reason, and the level is not tried again. A
 reading is at most 32 KiB.
 
@@ -2904,7 +2935,9 @@ code to that (`TestRCAProvisionalIsNamedNowhereElse`,
 latest 5 readings of up to 64 runs. They are dropped when the run is deleted,
 started again or moves to another controller, when the project turns the feature
 off, once the run's own analysis completes, and 30 minutes after the run ends.
-After a restart or a failover the next level to end gives the next reading.
+After a restart or a failover the next level to end gives the next reading, of what
+the new controller saw of it. While a project's settings cannot be read, nothing is
+dropped or shown: the route answers 503 and a level that ends waits.
 
 **Where it is shown.** In Command Center, which is the live view of a run, as a
 **Load level reading** panel marked **Provisional**. It shows the level and its
@@ -2914,8 +2947,9 @@ are folded below the latest one. There is no panel until a level was read, or in
 project that does not show root-cause analyses. A reading changes no run status and
 raises no alert or notification. When the run ends, its report takes over from
 Command Center and shows the analysis of the archive. Where run reports are turned
-off, Command Center keeps the panel until that analysis completes, or for 30
-minutes, and then shows the analysis in the run's banner. On a page whose
+off, Command Center keeps the panel until such an analysis completes, or for 30
+minutes, and then shows the analysis in the run's banner. In a project without
+automatic analysis someone has to request it. On a page whose
 controller does not drive the run, only readings that arrive while the page is open
 are shown.
 
