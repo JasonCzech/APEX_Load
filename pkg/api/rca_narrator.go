@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/rca"
 )
 
 // The narrator has the configured AI model write an analysis up. Nothing the
@@ -60,7 +62,7 @@ Every sentence is checked by a program against the IDs it cites, and one bad sen
   <cause> is the leading hypothesis
   The analysis ranked <count> hypotheses - cite the analysis
 - State one change in a sentence. Copy names, amounts, units and times exactly as given; a change in a % series is in pts. Calculate, round and compare nothing yourself.
-- Name a cause only with its hypothesis's "wording" and "confidence", and only for that hypothesis's "symptom". Never write "root cause" or "caused by" in any other way.
+- Name a cause only with its hypothesis's "wording" and "confidence", and only for that hypothesis's "symptom"; one without a "symptom" is given without a confidence. Never write "root cause" or "caused by" in any other way.
 - Add no advice, opinion, heading, link or fact that is not in the JSON.
 Reply with the text alone.`
 
@@ -83,7 +85,7 @@ type rcaNarratorChange struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Change    string `json:"change"`
-	Began     string `json:"began"`
+	Began     string `json:"began,omitempty"`
 	Recovered string `json:"recovered_by,omitempty"`
 }
 
@@ -91,7 +93,7 @@ type rcaNarratorSuspect struct {
 	ID         string `json:"id"`
 	Cause      string `json:"cause"`
 	Wording    string `json:"wording"`
-	Confidence string `json:"confidence"`
+	Confidence string `json:"confidence,omitempty"`
 	Symptom    string `json:"symptom,omitempty"`
 }
 
@@ -108,7 +110,12 @@ func (f *narrationFacts) narratorFacts() rcaNarratorFacts {
 		if len(out.Hypotheses) == rcaNarrativeLeads {
 			break
 		}
-		out.Hypotheses = append(out.Hypotheses, rcaNarratorSuspect{h.ID, rcaCauseNoun(h.Signature), rcaCausedBy(h.Confidence), h.Confidence, h.ConfidenceSymptom})
+		suspect := rcaNarratorSuspect{h.ID, rcaCauseNoun(h.Signature), rcaCausedBy(h.Confidence), h.Confidence, rcaConfidenceSymptom(h)}
+		// Without the symptom its confidence is for, it allows no more than the least.
+		if suspect.Symptom == "" {
+			suspect.Wording, suspect.Confidence = rcaCausedBy(rca.ConfidenceLow), ""
+		}
+		out.Hypotheses = append(out.Hypotheses, suspect)
 		order = append(order, h.Symptoms...)
 		for _, step := range h.Chain {
 			order = append(order, step.From, step.To)
@@ -125,6 +132,9 @@ func (f *narrationFacts) narratorFacts() rcaNarratorFacts {
 		}
 		seen[id] = true
 		change := rcaNarratorChange{ID: id, Name: rcaSeriesTitle(x.Series), Change: rcaChangeWords(x), Began: formatReportDateTime(x.Onset)}
+		if rcaChangedThroughout(f.a, x) {
+			change.Began = ""
+		}
 		if x.Recovered {
 			change.Recovered = formatReportDateTime(x.End)
 		}

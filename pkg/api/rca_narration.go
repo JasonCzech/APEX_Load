@@ -61,7 +61,7 @@ type RCANarrationIssue struct {
 }
 
 var (
-	narrationReferencePattern = regexp.MustCompile(`\b(?:anomaly|hypothesis|evidence)-[0-9a-f]{16}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	narrationReferencePattern = regexp.MustCompile(`\b(?:anomaly|hypothesis|evidence|mapping)-[0-9a-f]{16}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
 	narrationTimestampPattern = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:Z|\s?UTC)?`)
 	narrationClockPattern     = regexp.MustCompile(`\b\d{1,2}:\d{2}(?::\d{2})?\b`)
 	narrationNumberPattern    = regexp.MustCompile(`[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`)
@@ -272,8 +272,14 @@ func rcaBundleFacts(bundle RCABundle) (map[string]bool, []float64, []time.Time) 
 			ids[ref.ID] = true
 		}
 	}
+	for _, m := range a.MappingOpportunities {
+		ids[m.ID] = true
+	}
 	for _, h := range a.Hypotheses {
 		ids[h.ID] = true
+		for _, id := range h.MappingOpportunityIDs {
+			ids[id] = true
+		}
 		for _, v := range h.Variants {
 			ids[v.ID] = true
 		}

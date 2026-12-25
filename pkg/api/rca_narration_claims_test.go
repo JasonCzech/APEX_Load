@@ -707,3 +707,275 @@ func TestNarrationClaimsAreJudgedInTime(t *testing.T) {
 		t.Fatalf("took %s", took)
 	}
 }
+
+// narrationSentence is a sentence and whether a critique, and the narrator, may say it.
+type narrationSentence struct {
+	text          string
+	loose, strict bool
+}
+
+func checkNarrationSentences(t *testing.T, bundle RCABundle, sentences []narrationSentence) {
+	t.Helper()
+	facts := newNarrationFacts(bundle)
+	for _, s := range sentences {
+		for _, strict := range []bool{false, true} {
+			want := s.loose
+			if strict {
+				want = s.strict
+			}
+			if check := facts.check(s.text, false, strict); check.OK != want {
+				t.Errorf("strict %v, want %v: %q: %+v", strict, want, s.text, check.Issues)
+			}
+		}
+	}
+}
+
+// A sentence that names a cause and a change says that the one made the other,
+// unless its words say less: the rule is one, and this is its table.
+func TestNarrationTiesACauseToAChange(t *testing.T) {
+	lead := func(text string) string { return cited(text, narrationSlowed, narrationLead) }
+	bold := []string{
+		"Resource pressure increased Checkout p95 latency by 300 ms", "Resource pressure slowed Checkout p95 latency by 300 ms", "Resource pressure degraded Checkout p95 latency",
+		"Resource pressure is why Checkout p95 latency rose by 300 ms", "Checkout p95 latency rose by 300 ms from resource pressure", "Checkout p95 latency rose by 300 ms under resource pressure",
+		"Checkout p95 latency rose by 300 ms as resource pressure starved it", "Checkout p95 latency rose by 300 ms: resource pressure is the problem", "Resource pressure is at fault for Checkout p95 latency",
+		"Resource pressure strangled Checkout p95 latency", "Checkout p95 latency rose by 300 ms; resource pressure hit Checkout p95 latency",
+		"Resource pressure is the leading hypothesis and slowed Checkout p95 latency", "Checkout p95 latency rose from resource pressure, which coincided with the release",
+		"Checkout p95 latency rose by 300 ms from resource pressure (low confidence)", "Resource pressure did not cause a restart but slowed Checkout p95 latency",
+		"Resource pressure did not cause a restart but Checkout p95 latency rose with resource pressure",
+	}
+	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium, rca.ConfidenceHigh} {
+		atLeast := func(rank int) bool { return narrationConfidenceRank(confidence) >= rank }
+		var table []narrationSentence
+		for _, text := range bold {
+			table = append(table, narrationSentence{text: lead(text)})
+		}
+		table = append(table,
+			narrationSentence{lead("Resource pressure did not cause a restart but is consistent with the rise in Checkout p95 latency"), atLeast(narrationSaysMedium), false},
+			narrationSentence{lead("Checkout p95 latency rose by 300 ms, consistent with resource pressure"), atLeast(narrationSaysMedium), atLeast(narrationSaysMedium)},
+			narrationSentence{lead("Resource pressure may have slowed Checkout p95 latency"), atLeast(narrationSaysMedium), false},
+			narrationSentence{lead("Resource pressure most likely slowed Checkout p95 latency"), atLeast(narrationSaysHigh), false},
+			narrationSentence{lead("Checkout p95 latency rose by 300 ms, which coincided with resource pressure"), true, true},
+			narrationSentence{lead("Checkout p95 latency rose by 300 ms at the same time as resource pressure"), true, false},
+			narrationSentence{lead("Resource pressure did not cause the rise in Checkout p95 latency"), true, false},
+			narrationSentence{lead("Resource pressure did not slow Checkout p95 latency"), true, false},
+			narrationSentence{lead("Resource pressure is the leading hypothesis for Checkout p95 latency"), true, true},
+			narrationSentence{lead("The confidence in resource pressure for Checkout p95 latency is " + confidence), true, false},
+			narrationSentence{lead("We are highly confident in resource pressure for Checkout p95 latency"), false, false},
+			narrationSentence{cited("We are highly confident in resource pressure", narrationLead), confidence == rca.ConfidenceHigh, false},
+			narrationSentence{cited("We are fully confident in resource pressure", narrationLead), false, false},
+			narrationSentence{"I would look at a slow query before anything else.", true, false},
+			narrationSentence{"To relieve resource pressure, give the service more memory.", true, false},
+		)
+		t.Run(confidence, func(t *testing.T) { checkNarrationSentences(t, narrationCorpusBundle(confidence), table) })
+	}
+}
+
+// Without a record of which symptom a confidence is for, it is for none of several.
+func TestNarrationClaimsOfAConfidenceForAnUnnamedSymptom(t *testing.T) {
+	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+	bundle.Assessment.Hypotheses[0].ConfidenceSymptom = ""
+	checkNarrationSentences(t, bundle, []narrationSentence{
+		{text: cited("Search p95 latency rose by 450 ms in short bursts, most likely caused by resource pressure (high confidence)", narrationBursts, narrationLead)},
+		{text: cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure (high confidence)", narrationSlowed, narrationLead)},
+		{text: cited("Checkout p95 latency rose by 300 ms, consistent with resource pressure", narrationSlowed, narrationLead)},
+		{cited("Checkout p95 latency rose by 300 ms, which coincided with resource pressure", narrationSlowed, narrationLead), true, true},
+	})
+	given := newNarrationFacts(bundle).narratorFacts().Hypotheses[0]
+	if given.Symptom != "" || given.Confidence != "" || given.Wording != rcaCausedBy(rca.ConfidenceLow) {
+		t.Errorf("%+v", given)
+	}
+	// Of one symptom it can be for no other.
+	bundle.Assessment.Hypotheses[0].Symptoms = []string{narrationSlowed}
+	checkNarrationSentences(t, bundle, []narrationSentence{{cited("Checkout p95 latency rose by 300 ms, most likely caused by resource pressure (high confidence)", narrationSlowed, narrationLead), true, true}})
+	if given := newNarrationFacts(bundle).narratorFacts().Hypotheses[0]; given.Symptom != narrationSlowed || given.Confidence != rca.ConfidenceHigh {
+		t.Errorf("%+v", given)
+	}
+}
+
+// The headline may cite the change it tells of beside the hypothesis.
+func TestNarrationQuotesCiteWhatTheyTell(t *testing.T) {
+	for confidence, wording := range map[string]string{rca.ConfidenceHigh: "most likely caused by", rca.ConfidenceMedium: "consistent with"} {
+		text := "Checkout · p95 latency rose by 300 ms, " + wording + " resource pressure (" + confidence + " confidence)"
+		bundle := narrationCorpusBundle(confidence)
+		if facts := newNarrationFacts(bundle); strings.TrimSuffix(facts.told[0].text, ".") != text {
+			t.Fatalf("the headline is %q", facts.told[0].text)
+		}
+		checkNarrationSentences(t, bundle, []narrationSentence{
+			{cited(text, narrationLead), true, true},
+			{cited(text, narrationSlowed, narrationLead), true, true},
+			{cited(text, narrationSlowRef, narrationLead), true, true},
+			{text: cited(text, narrationSlowed)},
+			{text: cited(text, narrationLogin, narrationLead)},
+			{text: cited(text, narrationBursts, narrationLead)},
+			{text: cited(text, narrationSecond, narrationLead)},
+		})
+	}
+}
+
+// The analysis's own text passes when it rests on a proposed mapping, when two
+// causes are told in the same words, and when a name begins as a list does.
+func TestNarrationClaimsAcceptEveryAnalysisAsTold(t *testing.T) {
+	const mapping, twin = "mapping-00000000000000aa", "hypothesis-0000000000000003"
+	for name, change := range map[string]func(*rca.Assessment){
+		"a mapping": func(a *rca.Assessment) {
+			a.MappingOpportunities = []rca.MappingOpportunity{{ID: mapping}}
+			a.Hypotheses[0].MappingOpportunityIDs = []string{mapping}
+		},
+		"two leads of one cause": func(a *rca.Assessment) {
+			second := a.Hypotheses[0]
+			second.ID, second.Nodes = twin, []string{"entity:billing-db"}
+			a.Hypotheses = []rca.Hypothesis{a.Hypotheses[0], second}
+		},
+		"a list number":     func(a *rca.Assessment) { a.Anomalies[1].Series = "transaction/1. Login/p95_ms" },
+		"a lower-case name": func(a *rca.Assessment) { a.Anomalies[1].Series = "transaction/order/p95_ms" },
+		"an unbroken space": func(a *rca.Assessment) { a.Anomalies[1].Series = "transaction/Check\u00a0out/p95_ms" },
+	} {
+		bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+		change(&bundle.Assessment)
+		facts := newNarrationFacts(bundle)
+		text := facts.deterministicText()
+		if name == "a mapping" && !strings.Contains(text, mapping) || name == "two leads of one cause" && !strings.Contains(text, twin) {
+			t.Fatalf("%s is not told:\n%s", name, text)
+		}
+		for _, written := range []string{text, strings.ReplaceAll(text, "\n- ", "\n> - ")} {
+			if check := facts.check(written, false, true); !check.OK {
+				t.Errorf("%s: %+v\n%s", name, check.Issues, written)
+			}
+		}
+	}
+	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+	bundle.Assessment.Anomalies[1].Series = "transaction/1. Login/p95_ms"
+	checkNarrationSentences(t, bundle, []narrationSentence{
+		{cited("1. Login · p95 latency rose by 300 ms", narrationSlowed), true, true},
+		{cited("1. Login error rate rose by 4 pts", narrationLogin), false, false},
+		{cited("1. 1. Login · p95 latency rose by 300 ms", narrationSlowed), true, true},
+		{"1. The fix is due.\n2. Cart throughput fell by 20/s [" + narrationCart + "].", true, false},
+	})
+}
+
+// Of one change, whatever words a sentence puts it in.
+func TestNarrationClaimsReadTheSameThingInOtherWords(t *testing.T) {
+	slow := func(text string) string { return cited(text, narrationSlowed) }
+	var refused []narrationSentence
+	for _, text := range []string{
+		// Amounts in words are amounts.
+		slow("Checkout p95 latency rose by three seconds"), slow("Checkout p95 latency rose by fifteen seconds"), slow("Checkout p95 latency rose by several seconds"), slow("Checkout p95 latency rose by a couple of seconds"),
+		slow("Checkout p95 latency rose by seconds"), slow("Checkout p95 latency rose fivefold"), slow("Checkout p95 latency rose by an order of magnitude"), slow("Checkout p95 latency rose by five"),
+		cited("Three devices failed", narrationRun), "It slowed by five seconds.", "It rose fivefold.",
+		// How far a limit was passed is not how far the series moved.
+		slow("Checkout p95 latency exceeded its limit by 300 ms"), slow("Checkout p95 latency exceeded its limit by 11%"), slow("Checkout p95 latency rose by 150 ms and exceeded its limit"),
+		// One change, or two for an order.
+		cited("Checkout p95 latency stayed flat", narrationLead), cited("cpu.time · Dynatrace stayed flat", narrationLead), cited("Search p95 latency recovered", narrationLead),
+		cited("Checkout p95 latency began before cpu.time · Dynatrace", narrationLead), cited("Checkout p95 latency began before cpu.time · Dynatrace", narrationSlowed, narrationLead),
+		cited("Checkout p95 latency and Login error rate stayed flat", narrationSlowed, narrationLogin), cited("Checkout p95 latency and Login error rate had recovered", narrationSlowed, narrationLogin),
+		cited("Checkout p95 latency changed prior to cpu.time · Dynatrace", narrationSlowed, narrationCPU), cited("Checkout p95 latency moved ahead of cpu.time · Dynatrace", narrationSlowed, narrationCPU),
+		// What the analysis decided.
+		cited("The analysis found no supported cause", narrationRun), "No supported cause was found.", "The run was valid.", "A slow query is the leading hypothesis.", cited("The run was valid", narrationRun),
+		// Chance orders nothing.
+		cited("Browse p95 latency began after Checkout p95 latency", narrationChance, narrationSlowed),
+		// Synonyms.
+		slow("Checkout p95 latency did not change"), slow("Checkout p95 latency is within its limit"), slow("Checkout p95 latency is under its limit"), slow("Checkout p95 latency remains elevated"),
+		slow("Checkout p95 latency rose by 300 ms per minute"), slow("Checkout p95 latency rose at midnight"),
+		cited("Export p95 latency varied less, by 45 ms", narrationSpread), slow("Checkout p95 latency varied more, by 300 ms"), cited("Search p95 latency rose in short bursts, by 45 ms", narrationBursts),
+	} {
+		refused = append(refused, narrationSentence{text: text})
+	}
+	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), append(refused,
+		narrationSentence{slow("Checkout p95 latency exceeded its limit by 150 ms"), true, false},
+		narrationSentence{slow("Checkout p95 latency exceeded its limit by 5%"), true, false},
+		narrationSentence{slow("Checkout p95 latency exceeded its limit after it rose by 300 ms"), true, false},
+		narrationSentence{slow("Checkout p95 latency is over its limit"), true, false},
+		narrationSentence{slow("Checkout p95 latency is not within its limit"), true, false},
+		narrationSentence{cited("Cart throughput remains lower", narrationCart), true, false},
+		narrationSentence{cited("The run was suspect", narrationRun), true, true},
+		narrationSentence{"Two things to try come to mind.", true, false},
+		narrationSentence{"One of these is worth a look.", true, false},
+		// What the model is given to copy.
+		narrationSentence{cited("Search · p95 latency rose in short bursts, by 450 ms", narrationBursts), true, true},
+		narrationSentence{cited("Export · p95 latency varied more, by 45 ms", narrationSpread), true, true},
+		narrationSentence{slow("Checkout p95 latency changed"), true, true},
+	))
+}
+
+// Every change the model is given is one it may copy, whatever its unit and shape.
+func TestNarrationClaimsAcceptTheChangesGiven(t *testing.T) {
+	for _, unit := range []string{"ms", "%", "MiB", "°C", "GiB", "percent", "1/s", "", "widgets"} {
+		for _, pattern := range []string{"", rca.PatternBursts, rca.PatternTail, rca.PatternDispersion} {
+			for _, effect := range []float64{6, -6, 0.4, 1200, math.Inf(1)} {
+				bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+				x := &bundle.Assessment.Anomalies[0]
+				x.Series, x.Unit, x.Pattern, x.Effect, x.ReferenceMedian, x.ObservedMedian = "device/Pixel 9/battery_temp_c", unit, pattern, effect, nil, nil
+				facts := newNarrationFacts(bundle)
+				for _, given := range facts.narratorFacts().Changes {
+					text := cited(given.Name+" "+given.Change, given.ID)
+					if check := facts.check(text, false, true); !check.OK {
+						t.Errorf("%q: %+v", text, check.Issues)
+					}
+				}
+				if wrong := cited(rcaSeriesTitle(x.Series)+" rose by 7 "+unit, x.ID); facts.check(wrong, false, false).OK {
+					t.Errorf("accepted %q for %v %s", wrong, effect, pattern)
+				}
+			}
+		}
+	}
+}
+
+// How a true sentence is laid out changes nothing.
+func TestNarrationClaimsReadALayout(t *testing.T) {
+	facts := newNarrationFacts(narrationCorpusBundle(rca.ConfidenceHigh))
+	when := facts.told[slices.IndexFunc(facts.told, func(q narrationQuote) bool { return q.title == rcaClaimTitle(rcaClaimWhen) })]
+	quote := strings.TrimSuffix(when.titled(), ".") + " [" + strings.Join(when.refs, ", ") + "]."
+	slow, ref := "Checkout p95 latency rose by 300 ms", " ["+narrationSlowed+"]."
+	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceHigh), []narrationSentence{
+		{"Checkout p95 latency rose by 300\u00a0ms" + ref, true, true},
+		{"Checkout p95 latency rose by 300\u202fms" + ref, true, true},
+		{"Checkout p95 latency rose by 450\u00a0ms" + ref, false, false},
+		{"Checkout p95 latency rose by **300 ms**" + ref, true, true},
+		{"**Checkout p95 latency** rose by **300** ms" + ref, true, true},
+		{"Checkout p95 latency rose by 300*2 ms" + ref, false, false},
+		{slow + ", most likely caused by resource pressure (" + narrationSlowed + "; " + narrationLead + ").", true, true},
+		{"Checkout p95 latency rose\nby 300 ms" + ref, true, true},
+		{slow + "\n" + strings.TrimSpace(ref), true, true},
+		{"Checkout p95 latency rose\nby 450 ms" + ref, false, false},
+		{"(1) " + slow + ref, true, true}, {"**1.** " + slow + ref, true, true}, {"- 1. " + slow + ref, true, true}, {"> " + slow + ref, true, true},
+		{"Checkout's 95th percentile latency rose by 300 ms" + ref, true, true},
+		{"Checkout's 99th percentile latency rose by 300 ms" + ref, false, false},
+		{"> " + quote, true, true},
+		// The next sentence may open with a name in lower case.
+		{quote + " " + cited("cpu.time · Dynatrace rose by 60 pts", narrationCPU), true, true},
+	})
+}
+
+// A transaction named by an everyday word does not make a claim of the prose that
+// holds the word.
+func TestNarrationClaimsTellAWordFromAName(t *testing.T) {
+	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+	bundle.Assessment.Anomalies[2].Series = "transaction/Order/error_rate"
+	checkNarrationSentences(t, bundle, []narrationSentence{
+		{"In order to confirm this, compare the pool settings.", true, false},
+		{"Order the checks by cost.", true, false},
+		{cited("In order to confirm this, look at Checkout", narrationSlowed), true, false},
+		{"Order failed.", false, false},
+		{"The rise in order is odd.", false, false},
+		{"This is worse for Order than it looks.", false, false},
+		{cited("Order rose by 300 ms", narrationSlowed), false, false},
+		{cited("order rose by 300 ms", narrationSlowed), false, false},
+		{cited("Order error rate rose by 4 pts", narrationLogin), true, true},
+	})
+}
+
+// A change that was there when its level was first judged did not begin then.
+func TestNarrationClaimsOfAChangeFromTheStart(t *testing.T) {
+	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+	x := bundle.Assessment.Anomalies[1]
+	bundle.Assessment.Detection.Levels = []rca.LoadLevel{{Start: x.Onset, End: x.End}}
+	checkNarrationSentences(t, bundle, []narrationSentence{
+		{text: cited("Checkout p95 latency began to change at 12:03:20 UTC", narrationSlowed)},
+		{cited("Checkout p95 latency rose by 300 ms", narrationSlowed), true, true},
+	})
+	for _, given := range newNarrationFacts(bundle).narratorFacts().Changes {
+		if (given.Began == "") != (given.ID == narrationSlowed) {
+			t.Errorf("%+v", given)
+		}
+	}
+}

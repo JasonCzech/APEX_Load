@@ -2672,12 +2672,23 @@ summary's view lists its own findings the same way, with no hypothesis.
   - Its numbers, times, directions and names are of what it cites, in the right
     unit, sign and place: `from` is what a series was, `to` what it became, `by`
     how much it changed (`wrong_binding`, `unsupported_number`,
-    `unsupported_time`). A claim with a number, time or direction cites one change.
-    Small counts are checked too; a list's own numbering is not. Times are UTC.
+    `unsupported_time`). In a claim about a limit, `by` is how far the limit was
+    passed. A claim with a number, time, direction or recovery cites one change, and
+    one of the order of two changes cites both. A small number in words is read like
+    its digits where it has a unit or counts what an analysis lists or a run has
+    (hypotheses, series, devices, hosts and the like); other amounts in words are
+    rejected. A list's own numbering is not checked. Times are UTC.
+  - What the analysis decided (that it supports a cause, which hypothesis leads,
+    whether the run is valid) is cited and held against it.
   - A cause is stated no more strongly than its hypothesis's confidence: `most
     likely caused by` for high, `consistent with` for medium, `coincided with` for
     low, and never `the root cause is` (`overstated_cause`). The claim names that
-    hypothesis's cause (`wrong_signature`) and one of its symptoms.
+    hypothesis's cause (`wrong_signature`) and one of its symptoms. A sentence that
+    names a cause and a series is read as saying that the one made the other,
+    whatever its verb, unless it says one of the above, denies it plainly, or only
+    says that the hypothesis leads or how sure it is. Where an analysis with
+    several symptoms does not record which one its confidence is for, only
+    `coincided with` is allowed.
   - Opinions that hold none of these are not read, so a critique that passes is not
     thereby true.
 

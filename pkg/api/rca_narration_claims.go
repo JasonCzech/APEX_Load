@@ -56,6 +56,8 @@ type narrationNamed struct {
 	signatures []string
 	// whole says it names one series entirely, not only what the series is of.
 	whole bool
+	// everyday says it is a single word, which prose may hold with its own meaning.
+	everyday bool
 }
 
 // narrationClaim is one sentence or list item.
@@ -202,7 +204,7 @@ func (f *narrationFacts) quote(n *RCANarrative) {
 			refs = []string{f.a.AnalysisID}
 		}
 		f.quotes = append(f.quotes, narrationQuote{text: c.Text, refs: refs, title: rcaClaimTitle(c.Kind),
-			alone: slices.Contains([]string{rcaClaimWhat, rcaClaimNextCheck, rcaClaimMissing}, c.Kind) || c.Kind == rcaClaimWhen && strings.Contains(c.Text, " began to change at ")})
+			alone: slices.Contains([]string{rcaClaimWhat, rcaClaimNextCheck, rcaClaimMissing}, c.Kind) || c.Kind == rcaClaimWhen && (strings.Contains(c.Text, " began to change at ") || strings.Contains(c.Text, " already differed from the baseline run "))})
 	}
 	f.told = slices.Clone(f.quotes)
 	slices.SortStableFunc(f.quotes, func(x, y narrationQuote) int { return len(y.text) - len(x.text) })
@@ -221,7 +223,9 @@ func (f *narrationFacts) nameSeries(series, owner string) {
 	for _, of := range []string{subject + " ", subject + "'s "} {
 		f.name(of+metric, owner, "", true)
 		if metric == "p95 latency" {
-			f.name(of+"p95", owner, "", true)
+			for _, written := range []string{"p95", "95th percentile", "95th percentile latency"} {
+				f.name(of+written, owner, "", true)
+			}
 		}
 	}
 }
@@ -229,7 +233,7 @@ func (f *narrationFacts) nameSeries(series, owner string) {
 // name records a phrase. One made only of words the check reads is not a name:
 // a transaction called "not" would hide what a sentence says.
 func (f *narrationFacts) name(phrase, owner, signature string, whole bool) {
-	phrase = narrationLower(strings.TrimSpace(phrase))
+	phrase = narrationLower(strings.TrimSpace(narrationSpaces(phrase)))
 	if len(phrase) < 2 || narrationReferencePattern.MatchString(phrase) || signature == "" && narrationOnlyReserved(phrase) {
 		return
 	}
@@ -239,6 +243,7 @@ func (f *narrationFacts) name(phrase, owner, signature string, whole bool) {
 		f.names[phrase] = n
 	}
 	n.whole = n.whole && whole
+	n.everyday = signature == "" && len(n.signatures) == 0 && !whole && narrationPlainWord.MatchString(phrase)
 	if owner != "" {
 		n.owners[owner] = true
 	}
@@ -259,7 +264,14 @@ func narrationLower(text string) string {
 	return string(out)
 }
 
+// narrationSpaces writes the spaces that do not break a line as spaces, as many as
+// they have bytes, so that offsets stay the narrative's.
+func narrationSpaces(text string) string {
+	return strings.NewReplacer("\u00a0", "  ", "\u202f", "   ", "\u2007", "   ", "\u2009", "   ").Replace(text)
+}
+
 var (
+	narrationPlainWord    = regexp.MustCompile(`^\p{L}+$`)
 	narrationReservedWord = regexp.MustCompile(`[\p{L}\p{N}_']+`)
 	narrationArticle      = regexp.MustCompile(`^(?:an?|the) `)
 )
@@ -294,12 +306,16 @@ type narrationReader struct {
 }
 
 var (
-	narrationListMarker = regexp.MustCompile(`^[ \t]*(?:(?:[-*•]|\d{1,2}[.)]|#{1,6})[ \t]+)?`)
+	narrationListMarker = regexp.MustCompile(`^(?:[ \t]+|>|(?:[-*•+]|#{1,6})[ \t]+)*`)
+	narrationListNumber = regexp.MustCompile(`^(?:\*\*|__)?(?:\d{1,2}[.)]|\(\d{1,2}\))(?:\*\*|__)?[ \t]+`)
+	narrationNewLine    = regexp.MustCompile(`^\r?\n[ \t]*(\S)`)
+	narrationEmphasis   = regexp.MustCompile(`^\*{1,3}`)
+	narrationNth        = regexp.MustCompile(`^(\d{2})(?:th|st|nd|rd)[ -]percentile(?:[^\p{L}\p{N}_]|$)`)
 	narrationCiteGroup  = regexp.MustCompile(`^(?:\[[^\[\]()\n]+\]|\([^\[\]()\n]+\))`)
 	narrationWordStart  = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}_]*(?:['’][\p{L}]+)*`)
 	narrationQuantity   = regexp.MustCompile(`^[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`)
 	narrationRange      = regexp.MustCompile(`^ ?[-–—/×^:] ?\d|^[,.]?\d`)
-	narrationUnit       = regexp.MustCompile(`^ ?(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|percentage points?|points?|pts?|pp|percent|per second)(?:[^\p{L}\p{N}_]|$)|^ ?(%|/s)`)
+	narrationUnit       = regexp.MustCompile(`^ {0,3}(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|percentage points?|points?|pts?|pp|percent|per second)(?:[^\p{L}\p{N}_]|$)|^ {0,3}(%|/s)`)
 )
 
 // narrationUnitNames are the units as the bundle writes them.
@@ -312,6 +328,7 @@ var narrationUnitNames = map[string]string{
 }
 
 func (f *narrationFacts) claims(narrative string) []narrationClaim {
+	narrative = narrationSpaces(narrative)
 	r := &narrationReader{f: f, text: narrative, lower: narrationLower(narrative), line: true, closed: -1}
 	for r.pos < len(r.text) {
 		r.next()
@@ -352,6 +369,10 @@ func (r *narrationReader) next() {
 	if r.line {
 		r.line = false
 		r.pos += len(narrationListMarker.FindString(r.text[r.pos:]))
+		// A number may be how a name begins, and then it is no list's.
+		if number := narrationListNumber.FindString(r.text[r.pos:]); number != "" && len(r.nameHere()) <= len(number) {
+			r.pos += len(number)
+		}
 		if r.pos >= len(r.text) {
 			return
 		}
@@ -362,6 +383,10 @@ func (r *narrationReader) next() {
 	rest := r.text[r.pos:]
 	switch rest[0] {
 	case '\n', '\r':
+		if r.wrapped() {
+			r.pos++
+			return
+		}
 		r.end(false)
 		r.pos++
 		r.line, r.closed = true, -1
@@ -392,8 +417,16 @@ func (r *narrationReader) next() {
 			r.pos++
 			return
 		}
+	case '*':
+		// Emphasis is not said.
+		marks := len(narrationEmphasis.FindString(rest))
+		before, after := isNarrationWordByte(r.before()), len(rest) > marks && isNarrationWordByte(rest[marks])
+		if apart := strings.ContainsRune(" \t", rune(r.before())) && (len(rest) == marks || strings.ContainsRune(" \t", rune(rest[marks]))); !apart && !(before && after) {
+			r.pos += marks
+			return
+		}
 	}
-	if r.cited() || r.named() || r.moment() || r.number() {
+	if r.cited() || r.named() || r.moment() || r.percentile() || r.number() {
 		return
 	}
 	if word := narrationWordStart.FindString(rest); word != "" {
@@ -432,6 +465,59 @@ func narrationMixedScript(word string) bool {
 	return latin && other
 }
 
+// nameHere is the longest name, or name that opens a text of the analysis, that
+// begins at the reader's place.
+func (r *narrationReader) nameHere() string {
+	rest := r.lower[r.pos:]
+	for _, phrase := range r.f.phrases[rest[0]] {
+		if strings.HasPrefix(rest, phrase) {
+			return phrase
+		}
+	}
+	return ""
+}
+
+// wrapped reports a line break within a sentence: the line before it has neither
+// ended nor cited anything, and the next goes on as a sentence does.
+func (r *narrationReader) wrapped() bool {
+	if len(r.open.tokens) == 0 || len(r.open.cites) > 0 {
+		return false
+	}
+	line := r.text[strings.LastIndexByte(r.text[:r.pos], '\n')+1 : r.pos]
+	line = strings.TrimSpace(line)
+	if strings.HasPrefix(line, "#") || strings.HasSuffix(line, ":") || narrationTitle(line) {
+		return false
+	}
+	next := narrationNewLine.FindStringSubmatchIndex(r.text[r.pos:])
+	if next == nil {
+		return false
+	}
+	at := r.pos + next[2]
+	first, _ := utf8.DecodeRuneInString(r.text[at:])
+	return narrationListNumber.FindString(r.text[at:]) == "" && (unicode.IsLower(first) || unicode.IsDigit(first) || strings.ContainsRune("[(+-−±", first) && narrationListMarker.FindString(r.text[at:]) == "")
+}
+
+// narrationTitle reports a title of the narrative's own.
+func narrationTitle(line string) bool {
+	line = strings.Trim(line, ":.")
+	for _, title := range rcaClaimTitles {
+		if line == title {
+			return true
+		}
+	}
+	return false
+}
+
+// percentile takes "95th percentile" as p95.
+func (r *narrationReader) percentile() bool {
+	m := narrationNth.FindStringSubmatch(r.lower[r.pos:])
+	if m == nil || narrationWordRune(rune(r.before())) {
+		return false
+	}
+	r.add(narrationToken{kind: narrationWord, text: "p" + m[1]}, len("95th percentile"))
+	return true
+}
+
 // quoted takes a text of the deterministic narrative, with the citations after
 // it, that is a claim of its own.
 func (r *narrationReader) quoted() bool {
@@ -439,13 +525,13 @@ func (r *narrationReader) quoted() bool {
 		quote := &r.f.quotes[i]
 		// Under another title it would say something else.
 		rest, titled := strings.CutPrefix(r.text[r.pos:], quote.title+": ")
-		body := strings.TrimSuffix(quote.text, ".")
+		body := strings.TrimSuffix(narrationSpaces(quote.text), ".")
 		if body == "" || !strings.HasPrefix(rest, body) {
 			continue
 		}
 		tail := rest[len(body):]
 		full := len(tail)
-		tail = strings.TrimPrefix(tail, ".")
+		tail, stopped := strings.CutPrefix(tail, ".")
 		var cites []narrationCite
 		for {
 			trimmed := strings.TrimLeft(tail, " \t")
@@ -461,12 +547,22 @@ func (r *narrationReader) quoted() bool {
 			tail = trimmed[len(group):]
 		}
 		if len(tail) < full && strings.HasPrefix(tail, ".") {
-			tail = tail[1:]
+			tail, stopped = tail[1:], true
 		}
 		// It ends there, or it is another sentence that begins the same way.
 		following := strings.TrimLeft(tail, " \t")
-		if letter, _ := utf8.DecodeRuneInString(following); following != "" && letter != '\n' && letter != '\r' && !(following != tail && (unicode.IsUpper(letter) || letter == '§')) {
+		if letter, _ := utf8.DecodeRuneInString(following); following != "" && letter != '\n' && letter != '\r' && !(following != tail && (stopped || unicode.IsUpper(letter) || letter == '§')) {
 			continue
+		}
+		// Two hypotheses of one cause may be told in the same words.
+		for k := i; k < len(r.f.quotes); k++ {
+			other := &r.f.quotes[k]
+			if other.text == quote.text && other.title == quote.title && !slices.ContainsFunc(other.refs, func(ref string) bool {
+				return !slices.ContainsFunc(cites, func(c narrationCite) bool { return c.id == ref })
+			}) {
+				quote = other
+				break
+			}
 		}
 		end := len(r.text) - len(tail)
 		r.out = append(r.out, narrationClaim{start: r.pos, end: end, cites: cites, quote: quote, titled: titled && quote.title != ""})
@@ -483,7 +579,7 @@ func (f *narrationFacts) citesIn(group string) []string {
 		return nil
 	}
 	var ids []string
-	for _, id := range strings.FieldsFunc(group[1:len(group)-1], func(r rune) bool { return r == ' ' || r == ',' || r == '\t' }) {
+	for _, id := range strings.FieldsFunc(group[1:len(group)-1], func(r rune) bool { return r == ' ' || r == ',' || r == ';' || r == '\t' }) {
 		if !f.ids[id] && narrationReferencePattern.FindString(id) != id {
 			return nil
 		}
@@ -533,7 +629,13 @@ func (r *narrationReader) named() bool {
 		if len(rest) > len(phrase) && narrationWordRune(after) && narrationWordRune(last) {
 			continue
 		}
-		r.add(narrationToken{kind: narrationName, text: phrase, name: r.f.names[phrase]}, len(phrase))
+		name := r.f.names[phrase]
+		// "In order to" is of no transaction called Order: a word is a name where it is
+		// written as one within a sentence, or where the sentence says something of it.
+		if name.everyday && !r.speaksOf(rest[len(phrase):]) && (len(r.open.tokens) == 0 || r.text[r.pos:r.pos+len(phrase)] == phrase) {
+			return false
+		}
+		r.add(narrationToken{kind: narrationName, text: phrase, name: name}, len(phrase))
 		for _, possessive := range []string{"'s", "’s"} {
 			if tail := r.lower[r.pos:]; strings.HasPrefix(tail, possessive+" ") {
 				r.pos += len(possessive)
@@ -542,6 +644,35 @@ func (r *narrationReader) named() bool {
 		return true
 	}
 	return false
+}
+
+var narrationNextWord = regexp.MustCompile(`^(?:'s|’s)? +([\p{L}\p{N}'’]+)`)
+
+// speaksOf reports whether a sentence says something of the word at the reader's
+// place, as it does of a series: how it moved, or what of it was measured.
+func (r *narrationReader) speaksOf(after string) bool {
+	said := func(word string) bool {
+		for _, set := range []map[string]bool{narrationUp, narrationDown, narrationSlow, narrationFast, narrationWorse, narrationBetter, narrationCalm, narrationChanged, narrationBreach, narrationMet, narrationMetrics, narrationState} {
+			if set[word] {
+				return true
+			}
+		}
+		return narrationPercentile.MatchString(word)
+	}
+	next := ""
+	if m := narrationNextWord.FindStringSubmatch(after); m != nil {
+		next = m[1]
+	}
+	if said(next) {
+		return true
+	}
+	n := len(r.open.tokens)
+	// "Resource pressure on billing".
+	if n > 1 && r.open.tokens[n-1].text == "on" && r.open.tokens[n-2].kind == narrationName {
+		return true
+	}
+	// "The rise in Order", though not "rose in order to".
+	return next != "to" && next != "that" && n > 1 && slices.Contains([]string{"in", "of", "for"}, r.open.tokens[n-1].text) && said(r.open.tokens[n-2].text)
 }
 
 func narrationWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
@@ -566,6 +697,10 @@ func (r *narrationReader) number() bool {
 	}
 	length := len(raw)
 	tail := r.lower[r.pos+length:]
+	// "**300** ms".
+	if marks := len(narrationEmphasis.FindString(tail)); marks > 0 && strings.HasPrefix(tail[marks:], " ") {
+		length, tail = length+marks, tail[marks:]
+	}
 	if narrationRange.MatchString(tail) {
 		t.bad, t.badKind = "a number is written whole, and a range as from one number to another", narrationUnsupportedNumber
 	}
@@ -578,7 +713,7 @@ func (r *narrationReader) number() bool {
 		length += unit[group+1]
 	} else {
 		for _, known := range r.f.units {
-			trimmed := strings.TrimPrefix(tail, " ")
+			trimmed := strings.TrimLeft(tail, " ")
 			after, _ := utf8.DecodeRuneInString(strings.TrimPrefix(trimmed, known))
 			if strings.HasPrefix(trimmed, known) && (len(trimmed) == len(known) || !narrationWordRune(after)) {
 				t.unit = known
