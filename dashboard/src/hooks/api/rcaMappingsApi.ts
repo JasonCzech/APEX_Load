@@ -12,7 +12,7 @@ const DECISIONS_PER_PROJECT = 1000
 const scoped = (projectId: string, extra: Record<string, string> = {}) => new URLSearchParams({ project_id: projectId, ...extra }).toString()
 
 // rcaDecisionsApi reads and writes a project's decisions of one kind.
-function rcaDecisionsApi<Definition>(route: string) {
+function rcaDecisionsApi<Definition>(route: 'rca-mappings' | 'rca-metric-kinds') {
   return {
     // list reads every page: the controller serves at most 100 at a time. It
     // lists a deleted decision by its last revision, which decides nothing.

@@ -160,6 +160,30 @@ var dynamicDashboardCallRules = []dynamicCallRule{
 		},
 		Reason: "action is a TypeScript union restricted to the five remote-run control routes",
 	},
+	{
+		File:           "rcaMappingsApi.ts",
+		Callee:         "request",
+		ArgumentPrefix: "/analysis/${route}?",
+		Routes: []routeKey{
+			{Method: "GET", Path: "/api/v1/analysis/rca-mappings"},
+			{Method: "POST", Path: "/api/v1/analysis/rca-mappings"},
+			{Method: "GET", Path: "/api/v1/analysis/rca-metric-kinds"},
+			{Method: "POST", Path: "/api/v1/analysis/rca-metric-kinds"},
+		},
+		Reason: "route is a TypeScript union restricted to the two kinds of root-cause decision",
+	},
+	{
+		File:           "rcaMappingsApi.ts",
+		Callee:         "request",
+		ArgumentPrefix: "/analysis/${route}/",
+		Routes: []routeKey{
+			{Method: "PUT", Path: "/api/v1/analysis/rca-mappings/{param}"},
+			{Method: "DELETE", Path: "/api/v1/analysis/rca-mappings/{param}"},
+			{Method: "PUT", Path: "/api/v1/analysis/rca-metric-kinds/{param}"},
+			{Method: "DELETE", Path: "/api/v1/analysis/rca-metric-kinds/{param}"},
+		},
+		Reason: "route is a TypeScript union restricted to the two kinds of root-cause decision",
+	},
 }
 
 var (
