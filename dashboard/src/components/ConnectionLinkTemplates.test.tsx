@@ -75,10 +75,40 @@ describe('ConnectionLinkTemplates', () => {
     await act(async () => button('Save link templates').click())
     expect(container.querySelector('[role="alert"]')!.textContent).toBe('link host is not one of the connection\'s')
     expect(input('Entity link')!.value).toBe('https://elsewhere.example.test/{entity_id}')
-    mocks.request.mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }))
+    // Loading again would drop what was typed over one mistake in it.
+    expect(button('Load again')).toBeUndefined()
+    mocks.request.mockRejectedValueOnce(Object.assign(new Error('revision conflict or resource limit'), { status: 409 }))
+    await act(async () => button('Save link templates').click())
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe('revision conflict or resource limit')
+    expect(button('Load again')).toBeUndefined()
+    mocks.request.mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 })).mockResolvedValue({ revision: 4, settings: {} })
     await act(async () => button('Save link templates').click())
     expect(container.querySelector('[role="alert"]')!.textContent).toContain('changed since they were loaded')
+    expect(input('Entity link')!.value).toBe('https://elsewhere.example.test/{entity_id}')
     await act(async () => button('Load again').click())
     expect(input('Entity link')!.value).toBe('')
+  })
+
+  it('keeps what was typed while the section is closed', async () => {
+    await open()
+    await type('Entity link', ENTITY)
+    for (const shown of [false, true]) {
+      await act(async () => {
+        const details = container.querySelector('details')!
+        details.open = shown
+        details.dispatchEvent(new Event('toggle'))
+      })
+    }
+    expect(input('Entity link')!.value).toBe(ENTITY)
+    expect(mocks.request).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to load again what could not be loaded', async () => {
+    mocks.request.mockRejectedValueOnce(new Error('link settings unavailable'))
+    await open()
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe('link settings unavailable')
+    await act(async () => button('Load again').click())
+    expect(input('Time window link')!.value).toBe(WINDOW)
+    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 })

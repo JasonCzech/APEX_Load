@@ -28,9 +28,14 @@ const FIELDS: { key: Exclude<keyof Templates, 'ui_url'>; label: string; help: st
 // person's.
 export default function ConnectionLinkTemplates({ projectId, kind, connectionId, name }: { projectId: string; kind: 'dynatrace' | 'elk'; connectionId: string; name: string }) {
   const [open, setOpen] = useState(false)
-  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+  // Closing hides the form and keeps what was typed in it.
+  const [opened, setOpened] = useState(false)
+  return <details open={open} onToggle={event => {
+    setOpen(event.currentTarget.open)
+    if (event.currentTarget.open) setOpened(true)
+  }}>
     <summary>Link templates<span className="sr-only"> of {name}</span></summary>
-    {open && <LinkTemplatesForm projectId={projectId} kind={kind} connectionId={connectionId} name={name} />}
+    {opened && <LinkTemplatesForm projectId={projectId} kind={kind} connectionId={connectionId} name={name} />}
   </details>
 }
 
@@ -40,6 +45,9 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name }: { projectId:
   const [draft, setDraft] = useState<Templates>(EMPTY)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // outdated says that what is shown is not what is saved, or that nothing could
+  // be read: loading again, which drops what was typed, is the way on.
+  const [outdated, setOutdated] = useState(false)
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
 
@@ -50,9 +58,14 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name }: { projectId:
   useEffect(() => {
     const controller = new AbortController()
     setError('')
+    setOutdated(false)
     request<ConnectionLinks>(path, { signal: controller.signal })
       .then(read => { if (!controller.signal.aborted) show(read) })
-      .catch(err => { if (!controller.signal.aborted) setError(getErrorMessage(err, 'Unable to load the link templates')) })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        setError(getErrorMessage(err, 'Unable to load the link templates'))
+        setOutdated(true)
+      })
     return () => controller.abort()
   }, [path, reload])
 
@@ -62,13 +75,19 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name }: { projectId:
     if (!links || busy) return false
     setBusy(true)
     setError('')
+    setOutdated(false)
     setNotice('')
     try {
       show(await request<ConnectionLinks>(path, { method: 'PUT', body: JSON.stringify({ revision: links.revision, ...(Object.fromEntries(Object.entries(draft).map(([key, value]) => [key, value.trim()]))) }) }))
       setNotice('Link templates saved. Reports use them at once.')
       return true
     } catch (err) {
-      setError((err as { status?: number })?.status === 409
+      // The controller answers 409 to every save it could not store: another
+      // person's change is told from the rest by the revision there is now.
+      const changed = (err as { status?: number })?.status === 409 &&
+        await request<ConnectionLinks>(path).then(now => now.revision !== links.revision, () => false)
+      setOutdated(changed)
+      setError(changed
         ? 'The link templates changed since they were loaded, so yours were not saved. Load them again and repeat your change.'
         : getErrorMessage(err, 'Unable to save the link templates'))
       return false
@@ -95,7 +114,7 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name }: { projectId:
   }
   return <div role="group" aria-label={`Link templates of ${name}`}>
     {error && <p className="form-error" role="alert">{error}</p>}
-    {error && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setReload(value => value + 1)}>Load again</button>}
+    {error && outdated && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setReload(value => value + 1)}>Load again</button>}
     {notice && <p role="status">{notice}</p>}
     {!links && !error && <p role="status">Loading the link templates…</p>}
     {links && <>
