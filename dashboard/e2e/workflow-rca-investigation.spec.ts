@@ -316,3 +316,149 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
 
   // EX6.2 retired the composer's own layout: the exported root-cause section is checked in Go.
 })
+
+// What the panel tells beside the hypotheses, the ticket for whoever can fix a
+// cause, the devices' evidence, and an analysis cancelled while it runs. The
+// run is real; its archive and analyses are fixtures, as above.
+test('root cause tells what is behind each change, hands a cause over and stops an analysis', async ({ page }) => {
+  test.setTimeout(90000)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const scriptId = await seedScript(request, workspace)
+  const runId = idOf(await json(await request.post('/api/v1/tests', { data: { project_id: workspace.projectId, application_id: workspace.applicationId, release_id: workspace.releaseId, name: 'Checkout soak', duration: '10m', groups: [{ name: 'checkout', script_id: scriptId, vusers: 20 }] } })))
+
+  const change = 'Checkout · p95 latency (+300 ms, against earlier intervals at the same load)'
+  const steps = ['POST /pay: +270 ms mean, 90% of the change', 'Other steps and time outside requests: +30 ms mean, 10% of the change']
+  const moment = { device: 'Pixel 8', group: 'checkout', vuser_id: 4, session_key: 's-4', recording: 'r-4', anomaly_id: 'anomaly-sym' }
+  const presented = (id: string, revision: number) => rcaTestResponse({
+    analysis_id: id, revision,
+    view: rcaTestReportView({
+      contributions: [{ change, steps, hypotheses: [1, 2] }],
+      errors: [{ change, details: ['HTTP 5xx errors (mostly 503): 75% of the failures, +60 pts', 'First at 2026-10-05 12:03:20 UTC in POST /pay, HTTP 503: payment # unavailable'] }],
+    }),
+    device_excerpts: [{ ...moment, log: 'device/s-4.log', from: '2026-10-05T12:03:10Z', to: '2026-10-05T12:03:30Z', clock_error_ms: 40, omitted_lines: 2, digest: 'd', lines: [
+      { line: 7, at: '2026-10-05T12:03:21Z', text: 'payment screen stopped responding', crash: true }, { line: 8, at: '2026-10-05T12:03:22Z', text: 'retrying the payment' },
+    ] }],
+    device_media: [
+      { ...moment, kind: 'device_screenshot', artifact: 'shot-1', at: '2026-10-05T12:03:21Z', action: 'POST /pay' },
+      { ...moment, kind: 'device_video', artifact: 'video-1', at: '2026-10-05T12:03:20Z', offset_ms: 65_000 },
+    ],
+  })
+  let evidence: 'shown' | 'expired' | 'restricted' = 'shown'
+  const answer = (id: string, revision: number) => {
+    const response = presented(id, revision)
+    if (evidence === 'expired') return { ...response, device_media_expired: true }
+    // The controller leaves the evidence itself out for a viewer.
+    return evidence === 'restricted' ? { ...response, device_excerpts: undefined, device_media: undefined, device_evidence_restricted: true } : response
+  }
+  const ticket = '# Resource pressure\n\nCheckout slowed by 300 ms.\n'
+  let handoff = ''
+  let requested: unknown
+  let state = 'running'
+  let cancels = 0
+  await page.route('**/api/v1/tests**', async route => {
+    const url = new URL(route.request().url()); const path = url.pathname; const method = route.request().method()
+    const base = `/api/v1/tests/${runId}`; const analyses = `${base}/archive/root-cause/analyses`
+    if (path === base && method === 'GET') {
+      const response = await route.fetch(); const payload = await response.json()
+      return route.fulfill({ response, json: { ...payload, status: 'COMPLETE', started_at: '2026-10-05T12:00:00Z', ended_at: '2026-10-05T12:10:00Z',
+        archive: { test_id: runId, schema_version: '1', archive_path: '/archive', manifest_path: '/archive/manifest.json', transaction_count: 12000, resource_sample_count: 0, interval_summary_count: 0, created_at: '2026-10-05T12:10:00Z', completed_at: '2026-10-05T12:10:01Z' } } })
+    }
+    if (path === `${base}/archive/report`) return route.fulfill({ json: { manifest: { test_id: runId, test_name: 'Checkout soak', status: 'COMPLETE' }, overview: { transactions: 12000 }, by_action: {}, error_patterns: [] } })
+    if (path === `${base}/archive/summaries`) return route.fulfill({ json: { summaries: [], total: 0 } })
+    if (path === `${base}/archive/resources`) return route.fulfill({ json: { samples: [], total: 0 } })
+    if (path === `${base}/archive/transactions`) return route.fulfill({ json: { transactions: [], total: 0 } })
+    if (path === `${base}/archive/analysis`) return route.fulfill({ status: 404, json: { error: 'no analysis' } })
+    if (path === `${base}/archive/exemplars`) return route.fulfill({ json: { exemplars: [], total: 0 } })
+    if (path === `${base}/archive/device/artifacts/shot-1`) return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') })
+    // Past its retention between the page's load and the click.
+    if (path === `${base}/archive/device/artifacts/video-1`) return route.fulfill({ status: 404, json: { error: 'not found' } })
+    if (path === `${analyses}/rca-1/handoff`) {
+      handoff = url.search
+      return route.fulfill({ contentType: 'text/markdown', body: ticket })
+    }
+    if (path === analyses && method === 'POST') {
+      requested = route.request().postDataJSON()
+      return route.fulfill({ status: 202, json: { analysis_id: 'rca-2', revision: 3, state: 'queued', presented: true, analysis_enabled: true } })
+    }
+    if (path === `${analyses}/rca-2/cancel` && method === 'POST') {
+      cancels++
+      state = 'cancelled'
+    }
+    if (path === `${analyses}/rca-2` || path === `${analyses}/rca-2/cancel`) return route.fulfill({ json: { analysis_id: 'rca-2', revision: 3, state, presented: true, analysis_enabled: true } })
+    if (path === `${base}/archive/root-cause/v2` || path === `${analyses}/rca-1`) return route.fulfill({ json: answer('rca-1', 2) })
+    return route.continue()
+  })
+
+  await page.goto(`/#/report/${runId}?section=diagnostics&analysis=rca-1&${scopeQuery(workspace)}`)
+  const panel = page.getByRole('region', { name: 'Root cause', exact: true })
+  const part = (summary: RegExp) => panel.locator('details').filter({ has: page.locator(':scope > summary', { hasText: summary }) })
+  // Opens a part that is folded and leaves an open one.
+  const opened = async (summary: RegExp) => {
+    const details = part(summary)
+    await expect(details).toHaveCount(1)
+    if (!await details.evaluate(el => (el as HTMLDetailsElement).open)) await details.locator(':scope > summary').click()
+    return details
+  }
+
+  // Which steps and which failures are behind the change, in the server's
+  // words, its times in the page's zone.
+  const contributed = await opened(/^Steps behind each change \(1\)/)
+  await expect(contributed).toContainText(change)
+  await expect(contributed.getByRole('listitem')).toHaveText(steps)
+  const failures = await opened(/^Results behind each change \(1\)/)
+  await expect(failures.getByRole('listitem')).toHaveText([
+    'HTTP 5xx errors (mostly 503): 75% of the failures, +60 pts',
+    `First at ${await pageDateTime(page, '2026-10-05T12:03:20Z')} in POST /pay, HTTP 503: payment # unavailable`,
+  ])
+
+  // The hand-off is one hypothesis's, and reaches the clipboard as it was sent.
+  const first = panel.getByRole('listitem', { name: 'Hypothesis 1: Resource pressure' })
+  await first.getByRole('button', { name: 'Copy as ticket', exact: true }).click()
+  await expect(first).toContainText('Copied as a ticket, in Markdown.')
+  expect(Object.fromEntries(new URLSearchParams(handoff))).toEqual({ hypothesis: 'hypothesis-cpu', format: 'markdown' })
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ticket)
+
+  // The device's log around the onset, and its media, loaded only when asked.
+  const devices = await opened(/^Devices at the symptom \(1\)/)
+  await expect(devices).toContainText('Pixel 8 (virtual user 4, checkout), at Checkout · p95 latency')
+  await expect(devices).toContainText('2 more lines are not shown')
+  await expect(devices.getByRole('region', { name: 'Device log lines' })).toContainText(`${await pageClock(page, '2026-10-05T12:03:21Z')}  [crash] payment screen stopped responding`)
+  await expect(devices.locator('img, video')).toHaveCount(0)
+  const screenshot = devices.getByRole('listitem').filter({ hasText: 'Screenshot at' })
+  await screenshot.getByRole('button', { name: 'Show', exact: true }).click()
+  await expect.poll(() => screenshot.getByRole('img').evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(1)
+  await screenshot.getByRole('button', { name: 'Hide', exact: true }).click()
+  await expect(screenshot.getByRole('img')).toHaveCount(0)
+  const video = devices.getByRole('listitem').filter({ hasText: 'Video from 1:05' })
+  await video.getByRole('button', { name: 'Show', exact: true }).click()
+  await expect(video.getByRole('alert')).toContainText('It could not be shown: the file is gone')
+
+  // The files expire before the analysis; a viewer is told what is held back.
+  evidence = 'expired'
+  await page.reload()
+  await expect((await opened(/^Devices at the symptom \(1\)/)).getByText('expired', { exact: true })).toHaveCount(2)
+  await expect(devices.getByRole('button', { name: 'Show', exact: true })).toHaveCount(0)
+  await expect(devices.getByRole('region', { name: 'Device log lines' })).toBeVisible()
+  evidence = 'restricted'
+  await page.reload()
+  const restricted = await opened(/^Devices at the symptom$/)
+  await expect(restricted.getByRole('note')).toHaveText('Device logs, video and screenshots need editor access to this project.')
+  await expect(restricted).not.toContainText('Pixel 8')
+
+  // An analysis asked for with page metrics as symptoms is stopped while it
+  // runs; the latest completed one is a click away.
+  await panel.getByRole('checkbox', { name: 'Page metrics as symptoms' }).check()
+  await panel.getByRole('button', { name: 'Re-analyze', exact: true }).click()
+  await expect(panel.getByText('Analysis revision 3 is running…', { exact: true })).toBeVisible()
+  expect(requested).toEqual({ enrich: false, browser_symptoms: true })
+  await panel.getByRole('button', { name: 'Cancel analysis', exact: true }).click()
+  const notice = panel.getByText('Analysis revision 3 was cancelled before it completed.', { exact: true })
+  await expect(notice).toBeFocused()
+  await expect(panel.getByRole('button', { name: 'Cancel analysis', exact: true })).toHaveCount(0)
+  expect(cancels).toBe(1)
+  await panel.getByRole('button', { name: 'Show latest analysis', exact: true }).click()
+  await expect(first).toBeVisible()
+})
