@@ -334,6 +334,9 @@ func (f *narrationFacts) claims(narrative string) []narrationClaim {
 		r.next()
 	}
 	r.end(false)
+	for i := range r.out {
+		r.out[i].settle(narrative)
+	}
 	return r.out
 }
 
@@ -629,13 +632,7 @@ func (r *narrationReader) named() bool {
 		if len(rest) > len(phrase) && narrationWordRune(after) && narrationWordRune(last) {
 			continue
 		}
-		name := r.f.names[phrase]
-		// "In order to" is of no transaction called Order: a word is a name where it is
-		// written as one within a sentence, or where the sentence says something of it.
-		if name.everyday && !r.speaksOf(rest[len(phrase):]) && (len(r.open.tokens) == 0 || r.text[r.pos:r.pos+len(phrase)] == phrase) {
-			return false
-		}
-		r.add(narrationToken{kind: narrationName, text: phrase, name: name}, len(phrase))
+		r.add(narrationToken{kind: narrationName, text: phrase, name: r.f.names[phrase]}, len(phrase))
 		for _, possessive := range []string{"'s", "’s"} {
 			if tail := r.lower[r.pos:]; strings.HasPrefix(tail, possessive+" ") {
 				r.pos += len(possessive)
@@ -646,33 +643,75 @@ func (r *narrationReader) named() bool {
 	return false
 }
 
-var narrationNextWord = regexp.MustCompile(`^(?:'s|’s)? +([\p{L}\p{N}'’]+)`)
+var (
+	// narrationMeasured are the nouns for what is measured of a transaction, beside
+	// the metrics.
+	narrationMeasured = narrationWordSet("response responses request requests time times duration durations performance percentile")
+	// narrationObjects open what follows a word that is a verb: "Order the checks".
+	narrationObjects = narrationWordSet("the a an your our these those this that any all each every both more for to through in at on by with up out into attention")
+)
 
-// speaksOf reports whether a sentence says something of the word at the reader's
-// place, as it does of a series: how it moved, or what of it was measured.
-func (r *narrationReader) speaksOf(after string) bool {
-	said := func(word string) bool {
-		for _, set := range []map[string]bool{narrationUp, narrationDown, narrationSlow, narrationFast, narrationWorse, narrationBetter, narrationCalm, narrationChanged, narrationBreach, narrationMet, narrationMetrics, narrationState} {
-			if set[word] {
-				return true
-			}
+// settle tells the names of one everyday word from the word itself, now that the
+// whole claim is read. It is one rule: the word is the name, but for "in order to",
+// and but for a claim that measures nothing where the word is in lower case, or
+// opens the sentence as a verb does or without a citation. What could be either in
+// a claim that does measure something is the name, for a change put on the wrong
+// transaction is worse than a sentence that must be written again.
+func (c *narrationClaim) settle(text string) {
+	measures := false
+	for i, t := range c.tokens {
+		if t.kind == narrationName && t.name.everyday {
+			measures = c.measures()
+			break
 		}
-		return narrationPercentile.MatchString(word)
+		if i == len(c.tokens)-1 {
+			return
+		}
 	}
-	next := ""
-	if m := narrationNextWord.FindStringSubmatch(after); m != nil {
-		next = m[1]
+	for i := range c.tokens {
+		t := &c.tokens[i]
+		if t.kind != narrationName || !t.name.everyday {
+			continue
+		}
+		lower := text[t.start:t.end] == t.text
+		if next := c.word(i + 1); lower && t.text == "order" && c.word(i-1) == "in" && next == "to" && c.word(i+2) != "" ||
+			!measures && !c.measuresOf(i) && (lower || i == 0 && (len(c.cites) == 0 || next == "" || narrationObjects[next])) {
+			t.kind, t.name = narrationWord, nil
+		}
 	}
-	if said(next) {
-		return true
+}
+
+func (c *narrationClaim) word(i int) string {
+	if i < 0 || i >= len(c.tokens) || c.tokens[i].kind != narrationWord {
+		return ""
 	}
-	n := len(r.open.tokens)
-	// "Resource pressure on billing".
-	if n > 1 && r.open.tokens[n-1].text == "on" && r.open.tokens[n-2].kind == narrationName {
-		return true
+	return c.tokens[i].text
+}
+
+// measures reports whether a claim says how something moved, how much or when, or
+// ties a cited thing to a cause.
+func (c *narrationClaim) measures() bool {
+	return slices.ContainsFunc(c.tokens, func(t narrationToken) bool {
+		switch t.kind {
+		case narrationNumber, narrationMoment:
+			return true
+		case narrationName:
+			return len(t.name.signatures) > 0 && len(c.cites) > 0
+		}
+		return t.kind == narrationWord && slices.ContainsFunc([]map[string]bool{narrationUp, narrationDown, narrationSlow, narrationFast, narrationWorse, narrationBetter, narrationCalm, narrationChanged, narrationBreach, narrationMet, narrationAmount, narrationFold},
+			func(set map[string]bool) bool { return set[t.text] })
+	})
+}
+
+// measuresOf reports whether the words beside a name are of what is measured of it,
+// or of its state, or say that a cause is on it.
+func (c *narrationClaim) measuresOf(i int) bool {
+	said := func(word string) bool {
+		return narrationMetrics[word] || narrationState[word] || narrationMeasured[word] || narrationPercentile.MatchString(word)
 	}
-	// "The rise in Order", though not "rose in order to".
-	return next != "to" && next != "that" && n > 1 && slices.Contains([]string{"in", "of", "for"}, r.open.tokens[n-1].text) && said(r.open.tokens[n-2].text)
+	before := c.word(i - 1)
+	return said(c.word(i+1)) || slices.Contains([]string{"in", "of", "for", "on"}, before) && said(c.word(i-2)) ||
+		before == "on" && i > 1 && c.tokens[i-2].kind == narrationName
 }
 
 func narrationWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }

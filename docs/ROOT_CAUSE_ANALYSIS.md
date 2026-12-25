@@ -2686,9 +2686,22 @@ summary's view lists its own findings the same way, with no hypothesis.
     hypothesis's cause (`wrong_signature`) and one of its symptoms. A sentence that
     names a cause and a series is read as saying that the one made the other,
     whatever its verb, unless it says one of the above, denies it plainly, or only
-    says that the hypothesis leads or how sure it is. Where an analysis with
-    several symptoms does not record which one its confidence is for, only
-    `coincided with` is allowed.
+    says that the hypothesis leads or how sure it is. A plain denial puts `not`,
+    `never`, `cannot` or `unlikely` right before what it denies (`does not explain`,
+    `is not the root cause of`, `is unlikely to have caused`) and denies all of it:
+    `not the only cause` is none. It may be of any series the claim cites, a symptom
+    of the hypothesis or not. Where an analysis with several symptoms does not
+    record which one its confidence is for, only `coincided with` is allowed.
+  - No hypothesis is called proven, confirmed or certain, at any confidence and
+    whether or not the sentence names a series (`overstated_cause`); that it is not,
+    or is yet to be, may be said.
+  - A change that was there when its load level was first judged has no known start,
+    so no time or order is accepted for when it rose, changed or began.
+  - A transaction or component named by one everyday word (Login, Search, Order) is
+    read as that name in any claim that says how something moved, how much, when or
+    why, in lower case too. Only `in order to`, and a claim that measures nothing,
+    may use the word as prose, so write `look through the logs` where a transaction
+    is called Search.
   - Opinions that hold none of these are not read, so a critique that passes is not
     thereby true.
 
