@@ -1,7 +1,7 @@
 import { test, expect, seedScript, json, idOf, login } from './support/workflow'
 import { createWorkspace, scopeQuery } from './support/workspace'
 import { rcaTestMappingCandidates, rcaTestResponse } from '../src/components/rca/rcaTestFixture'
-import type { RcaMappingDecision } from '../src/types/rca'
+import type { RcaMappingDecision, RcaMetricKindDecision } from '../src/types/rca'
 
 // The project, the run and the mapping decisions are real. The run's archive,
 // its analyses and the candidates are served from fixtures that answer from
@@ -123,4 +123,75 @@ test('an approved mapping raises a hypothesis\'s confidence once its run is anal
     await expect(settings).toContainText('http:pay.shop.local')
     await expect(page.getByRole('region', { name: 'Mapping decisions', exact: true })).toContainText('cart-service')
   }
+})
+
+// Everything here is the controller's own: what it saves, refuses and lists.
+test('what a metric measures is decided, corrected against somebody else\'s change and deleted in Settings', async ({ page }) => {
+  test.setTimeout(90000)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const project = `project_id=${encodeURIComponent(workspace.projectId)}`
+  const kindsPath = '/api/v1/analysis/rca-metric-kinds'
+  const decisions = async () => (await json(await request.get(`${kindsPath}?${project}`)) as unknown as RcaMetricKindDecision[] | null || []).filter(d => !d.deleted)
+
+  // Decisions belong to root-cause analysis: a project without it has none.
+  await page.goto(`/#/settings?setting=rca-mappings&${scopeQuery(workspace)}`)
+  // A session that signed in before the workspace existed reloads its
+  // project list.
+  await page.reload()
+  const screen = page.getByRole('tabpanel', { name: 'Root-cause mappings' })
+  await expect(screen.getByText('Root-cause analyses are off')).toHaveCount(2)
+  await expect(screen.getByRole('form', { name: 'Decide what a metric measures' })).toHaveCount(0)
+  await json(await request.put(`/api/v1/projects/${workspace.projectId}/analysis-settings`, { data: { expected_revision: 0, root_cause: { enabled: true, present: true, auto_analyze: false, auto_enrich: false }, business_keys: { enabled: false } } }))
+  await page.reload()
+
+  await expect(screen).toContainText('No metric has been decided.')
+  const form = screen.getByRole('form', { name: 'Decide what a metric measures', exact: true })
+  await form.getByLabel('Source ID').fill('prom')
+  await form.getByLabel('Metric (for Prometheus, the query ID)').fill('shop_queue')
+  await form.getByLabel('Measures').selectOption({ label: 'CPU' })
+  await expect(form.getByLabel('Worsens').locator('option').first()).toHaveText('As usual for it (higher is worse)')
+  await form.getByLabel('Limit it cannot pass (optional)').fill('80')
+  await expect(form.getByRole('note')).toContainText('The limit is not used if the metric is reported in another unit than this.')
+  await form.getByLabel('Unit (optional)').fill('%')
+  await form.getByRole('button', { name: 'Save decision', exact: true }).click()
+  await expect(screen.getByText('Decision saved', { exact: true })).toBeVisible()
+  await expect(screen).toContainText('the limit only if the metric is reported in % or without a unit')
+  const row = screen.getByRole('table', { name: 'Metric decisions', exact: true }).getByRole('row').filter({ hasText: 'shop_queue' })
+  await expect(row.getByRole('cell')).toHaveText(['prom', 'shop_queue', 'CPU', 'Higher is worse', '80 %', '1', /Change/])
+  const [first] = await decisions()
+  expect(first.definition).toMatchObject({ source_id: 'prom', metric: 'shop_queue', kind: 'cpu', bound: 80, unit: '%' })
+
+  // Somebody else decides otherwise while this page shows revision 1: the
+  // page's own change is refused and kept, then saved over what is there now.
+  await row.getByRole('button', { name: 'Change what shop_queue of prom measures', exact: true }).click()
+  const change = screen.getByRole('form', { name: 'Change a metric decision', exact: true })
+  await expect(change.getByLabel('Source ID')).not.toBeEditable()
+  await json(await request.put(`${kindsPath}/${first.id}?${project}`, { data: { name: first.name, revision: 1, definition: { source_id: 'prom', metric: 'shop_queue', kind: 'memory' } } }))
+  await change.getByLabel('Measures').selectOption({ label: 'Garbage collection' })
+  await change.getByLabel('Limit it cannot pass (optional)').fill('')
+  await change.getByRole('button', { name: 'Save decision', exact: true }).click()
+  await expect(screen.getByText('The decision changed since it was loaded', { exact: true })).toBeVisible()
+  await expect(screen).toContainText('shop_queue of prom: it is now Memory. Your change was not saved')
+  await expect(row).toContainText('Memory')
+  expect((await decisions())[0].definition.kind).toBe('memory')
+  await expect(form.getByLabel('Measures')).toHaveValue('gc')
+  await expect(form).toContainText('This metric has a decision, which saving replaces.')
+  await form.getByRole('button', { name: 'Save decision', exact: true }).click()
+  await expect(screen.getByText('Decision changed', { exact: true })).toBeVisible()
+  await expect(row.getByRole('cell')).toHaveText(['prom', 'shop_queue', 'Garbage collection', 'Higher is worse', '—', '3', /Change/])
+  expect((await decisions()).map(d => [d.id, d.revision, d.definition.kind])).toEqual([[first.id, 3, 'gc']])
+
+  // Deleting asks first, and leaves nothing decided.
+  const remove = row.getByRole('button', { name: 'Delete the decision about shop_queue of prom', exact: true })
+  const confirm = page.getByRole('alertdialog', { name: 'Delete metric decision' })
+  await remove.click()
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(row).toBeVisible()
+  await remove.click()
+  await confirm.getByRole('button', { name: 'Delete decision', exact: true }).click()
+  await expect(screen.getByText('Decision deleted', { exact: true })).toBeVisible()
+  await expect(screen).toContainText('No metric has been decided.')
+  expect(await decisions()).toEqual([])
 })
