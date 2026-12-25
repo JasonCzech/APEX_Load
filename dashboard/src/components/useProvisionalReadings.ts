@@ -1,0 +1,125 @@
+import { useEffect, useRef, useState } from 'react'
+
+import { fetchProvisionalReadings } from '../hooks/api/useProvisionalReadingApi'
+import type { ProvisionalReading } from '../types/provisionalReading'
+import { isCompletedTestStatus, isPendingTestStatus } from '../utils/testStatusUtils'
+import { parseProvisionalReading, withProvisionalReading } from './provisionalReadingModel'
+
+/** First wait before asking an ended run again whether its own analysis is complete, or after a failure. */
+export const PROVISIONAL_RETRY_MS = 15_000
+export const PROVISIONAL_MAX_RETRY_MS = 60_000
+/** Focus and visibility events this close to the last request ask nothing. */
+const REFOCUS_MS = 5_000
+
+export interface ProvisionalReadings {
+  /** Newest first; empty when there is nothing to show. */
+  readings: ProvisionalReading[]
+  ended: boolean
+  /** Readings were shown here, and the analysis of the run's archive has since replaced them. */
+  replaced: boolean
+}
+
+type Held = { run: string; readings: ProvisionalReading[]; replaced: boolean }
+const NOTHING: Held = { run: '', readings: [], replaced: false }
+
+function isRefusal(error: unknown): boolean {
+  const status = (error as { status?: number } | null)?.status
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429
+}
+
+/**
+ * A run's provisional readings: those its controller holds, and each new one as
+ * the metrics stream delivers it (`streamed`). They are read again when the
+ * stream opens or loses events (`streamEpoch`), when the page gets focus, and,
+ * once the run has ended, until the analysis of its archive replaces them or
+ * the controller lets them go.
+ */
+export function useProvisionalReadings({ testId, status, startedAt, streamed, streamEpoch = 0 }: {
+  testId?: string
+  status?: string
+  startedAt?: string
+  streamed?: ProvisionalReading
+  streamEpoch?: number
+}): ProvisionalReadings {
+  const ended = isCompletedTestStatus(status)
+  // One execution of the run: starting it again starts with nothing.
+  const run = testId && status && !isPendingTestStatus(status) ? `${testId}\n${startedAt ?? ''}` : ''
+  const [held, setHeld] = useState<Held>(NOTHING)
+  const streamedRef = useRef(streamed)
+  streamedRef.current = streamed
+
+  useEffect(() => {
+    if (!run || !testId) return
+    // The stream keeps its last reading, which may be of an earlier execution.
+    if (!streamed || streamed.test_id !== testId || (startedAt && Date.parse(streamed.level.start) < Date.parse(startedAt))) return
+    setHeld(before => {
+      const same = before.run === run
+      if (same && before.replaced) return before
+      return { run, replaced: false, readings: withProvisionalReading(same ? before.readings : [], streamed) }
+    })
+  }, [run, startedAt, streamed, testId])
+
+  useEffect(() => {
+    if (!run || !testId) return
+    let settled = false
+    let tries = 0
+    let askedAt = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let controller: AbortController | undefined
+
+    const again = () => {
+      const delay = Math.min(PROVISIONAL_RETRY_MS * 2 ** tries++, PROVISIONAL_MAX_RETRY_MS)
+      // A hidden page asks when it is shown again.
+      timer = setTimeout(() => { if (document.visibilityState !== 'hidden') void load() }, delay)
+    }
+    const load = async () => {
+      clearTimeout(timer)
+      controller?.abort()
+      controller = new AbortController()
+      const { signal } = controller
+      const streamedBefore = streamedRef.current
+      askedAt = Date.now()
+      try {
+        const answer = await fetchProvisionalReadings(testId, signal)
+        if (signal.aborted) return
+        const gone = answer.reason === 'disabled' || answer.reason === 'replaced'
+        const readings = gone ? [] : (answer.readings ?? []).flatMap(value => parseProvisionalReading(value, testId) ?? [])
+        settled = ended && (gone || (answer.reason === 'ended' && readings.length === 0))
+        setHeld(before => {
+          const shown = before.run === run ? before : { ...NOTHING, run }
+          // Another controller drives the run: only the stream brings its readings.
+          if (answer.reason === 'not_held_here') return shown
+          if (gone) return { run, readings: [], replaced: answer.reason === 'replaced' && (shown.replaced || shown.readings.length > 0) }
+          // One that arrived while this was being answered may not be in the answer.
+          const arrived = streamedRef.current
+          return { run, replaced: false, readings: arrived && arrived !== streamedBefore && arrived.test_id === testId ? withProvisionalReading(readings, arrived) : readings }
+        })
+        if (!ended) tries = 0
+        else if (!settled) again()
+      } catch (error) {
+        if (signal.aborted) return
+        if (!isRefusal(error)) {
+          again()
+          return
+        }
+        settled = true
+        setHeld({ ...NOTHING, run })
+      }
+    }
+    const refocus = () => {
+      if (!settled && document.visibilityState !== 'hidden' && Date.now() - askedAt >= REFOCUS_MS) void load()
+    }
+
+    void load()
+    window.addEventListener('focus', refocus)
+    document.addEventListener('visibilitychange', refocus)
+    return () => {
+      controller?.abort()
+      clearTimeout(timer)
+      window.removeEventListener('focus', refocus)
+      document.removeEventListener('visibilitychange', refocus)
+    }
+  }, [ended, run, streamEpoch, testId])
+
+  return held.run === run && run ? { readings: held.readings, ended, replaced: held.replaced } : { readings: [], ended, replaced: false }
+}

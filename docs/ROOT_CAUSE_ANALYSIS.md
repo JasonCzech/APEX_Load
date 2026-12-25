@@ -2906,6 +2906,19 @@ started again or moves to another controller, when the project turns the feature
 off, once the run's own analysis completes, and 30 minutes after the run ends.
 After a restart or a failover the next level to end gives the next reading.
 
+**Where it is shown.** In Command Center, which is the live view of a run, as a
+**Load level reading** panel marked **Provisional**. It shows the level and its
+load, whether the load generators could carry it, what moved first, possible
+explanations (always "Low confidence") and what is still missing. Earlier levels
+are folded below the latest one. There is no panel until a level was read, or in a
+project that does not show root-cause analyses. A reading changes no run status and
+raises no alert or notification. When the run ends, its report takes over from
+Command Center and shows the analysis of the archive. Where run reports are turned
+off, Command Center keeps the panel until that analysis completes, or for 30
+minutes, and then shows the analysis in the run's banner. On a page whose
+controller does not drive the run, only readings that arrive while the page is open
+are shown.
+
 `GET /api/v1/tests/{id}/provisional-analysis` returns them, and each is sent to the
 run's viewers as an `rca_provisional` WebSocket message. See the
 [API user guide](API_USER_GUIDE.md).

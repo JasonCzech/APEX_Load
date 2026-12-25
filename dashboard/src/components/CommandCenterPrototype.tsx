@@ -18,6 +18,7 @@ import PageViewToggle from './PageViewToggle'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import { hasMetricSlaStatus, judgedMetricSlas, useMetricSlaLiveStatus, type MetricSlaLiveStatus as MetricSlaLiveStatusState } from './useMetricSlaLiveStatus'
 import { metricSlaDeviceLines as deviceSlaLinesFor, metricSlaRouteLatencyLines, type MetricSlaChartLine, type MetricSlaDeviceChartLine } from './metricSlaChartLines'
+import { useProvisionalReadings } from './useProvisionalReadings'
 import StatusBadge from './StatusBadge'
 import CommandCenterOverview, { type CommandCenterOverviewProps } from './CommandCenterOverview'
 import { useTestApi } from '../hooks/api/useTestApi'
@@ -113,6 +114,7 @@ import { useClientRenderReporter } from './clientRenderReporter'
 
 const TestExecutionScenarioEditor = lazy(() => import('./TestExecutionScenarioEditor'))
 const MetricSlaLiveStatus = lazy(() => import('./MetricSlaLiveStatus'))
+const ProvisionalReadingPanel = lazy(() => import('./ProvisionalReadingPanel'))
 const CommandCenterLiveDiagnostics = lazy(() => import('./CommandCenterLiveDiagnostics'))
 
 type VariantId = 'ops' | 'grafana'
@@ -1122,7 +1124,9 @@ export default function CommandCenterPrototype({
       activeLiveTest.status,
     )
     : undefined
-  const { localMetricsHistory, latestMetrics, calibrationProgress } = useExecutionMetricsStream(testId || '', streamStatus)
+  const { localMetricsHistory, latestMetrics, calibrationProgress, provisionalReading, streamEpoch } = useExecutionMetricsStream(testId || '', streamStatus)
+  // Display only: no run control, SLA, alert or export on this page reads it.
+  const provisional = useProvisionalReadings({ testId: activeLiveTest ? testId : undefined, status: streamStatus, startedAt: activeLiveTest?.started_at, streamed: provisionalReading, streamEpoch })
   const liveMetrics = latestMetrics || activeLiveTest?.live_metrics
   const hasLiveRoute = Boolean(testId)
   const liveMode = Boolean(testId && activeLiveTest)
@@ -2265,8 +2269,16 @@ export default function CommandCenterPrototype({
           onOpenArchive={testId && (onOpenArchive || onOpenExecution) ? () => (onOpenArchive || onOpenExecution)?.(testId) : undefined}
           onOpenResults={onOpenResults}
           testId={testId}
+          analysisArrived={provisional.replaced}
           onOpenRootCause={testId && onOpenRootCause ? () => onOpenRootCause(testId) : undefined}
         />
+      )}
+      {liveMode && provisional.readings.length > 0 && (
+        <LazyLoadBoundary title="Provisional readings could not be loaded.">
+          <Suspense fallback={null}>
+            <ProvisionalReadingPanel readings={provisional.readings} ended={provisional.ended} />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
       {liveMode && testId && (
         routeTab === 'live-tables'
@@ -2907,8 +2919,9 @@ function NotesIcon() {
 // shows only once the archive is ready, when an automatic analysis would
 // already be queued, so a run without one says so plainly. Nothing for a
 // project that does not present root cause, or without the API (tests that
-// render the banner alone).
-function useHistoricalRootCause(testId?: string) {
+// render the banner alone). analysisArrived reads it again: an analysis
+// completed while the page was open.
+function useHistoricalRootCause(testId?: string, analysisArrived = false) {
   const api = useOptionalApi()
   const [response, setResponse] = useState<RcaAnalysisResponse | null>(null)
   useEffect(() => {
@@ -2919,7 +2932,7 @@ function useHistoricalRootCause(testId?: string) {
       .then(next => { if (!controller.signal.aborted) setResponse(normalizeRcaResponse(next)) })
       .catch(() => { if (!controller.signal.aborted) setResponse(null) })
     return () => controller.abort()
-  }, [api, testId])
+  }, [analysisArrived, api, testId])
   if (!response?.presented) return null
   const base = { state: response.state, presented: true, analysis_enabled: response.analysis_enabled !== false, auto_analyze: response.auto_analyze, hypothesis_count: 0, anomaly_count: 0 } as const
   return rcaSummaryLine(response.state === 'completed' ? rcaSummaryWithResponse({ ...base, state: 'running', latest: undefined }, response) : base)
@@ -2935,6 +2948,7 @@ function CommandCenterHistoricalBanner({
   onOpenArchive,
   onOpenResults,
   testId,
+  analysisArrived,
   onOpenRootCause,
 }: {
   status: TestStatus
@@ -2946,9 +2960,10 @@ function CommandCenterHistoricalBanner({
   onOpenArchive?: () => void
   onOpenResults?: () => void
   testId?: string
+  analysisArrived?: boolean
   onOpenRootCause?: () => void
 }) {
-  const rootCause = useHistoricalRootCause(archiveReady ? testId : undefined)
+  const rootCause = useHistoricalRootCause(archiveReady ? testId : undefined, analysisArrived)
   return (
     <section className="command-history-banner" aria-label="Historical run snapshot">
       <div>

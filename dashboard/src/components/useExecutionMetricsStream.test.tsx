@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TestStatus, WSMessage } from '../types'
 import { getClientTelemetryReceipt } from './clientTelemetryReceipt'
 import { latencySeriesKeyForTarget, routeLatencyDetailSeriesKeyForTarget } from './latencySeries'
+import { provisionalReadingFixture } from './provisionalReadingFixture'
 import { EXECUTION_STREAM_HISTORY_LIMIT, useExecutionMetricsStream } from './useExecutionMetricsStream'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -26,7 +27,7 @@ vi.mock('../hooks/api/useTestApi', () => ({
 }))
 
 function MetricsStreamHarness({ status = 'RUNNING', testId = 'test-1' }: { status?: TestStatus; testId?: string }) {
-  const { localMetricsHistory, latestMetrics, liveRetention, calibrationProgress } = useExecutionMetricsStream(testId, status)
+  const { localMetricsHistory, latestMetrics, liveRetention, calibrationProgress, provisionalReading, streamEpoch } = useExecutionMetricsStream(testId, status)
   const latest = localMetricsHistory[localMetricsHistory.length - 1]
 
   return (
@@ -51,6 +52,8 @@ function MetricsStreamHarness({ status = 'RUNNING', testId = 'test-1' }: { statu
       <span data-testid="received-at">{String(latestMetrics?.telemetry?.client_received_at ?? '')}</span>
       <span data-testid="exemplar-windows">{String(liveRetention.exemplars.length)}</span>
       <span data-testid="stable-phase">{liveRetention.stable.phase}</span>
+      <span data-testid="provisional">{provisionalReading ? `${provisionalReading.test_id}:${provisionalReading.sequence}` : ''}</span>
+      <span data-testid="stream-epoch">{String(streamEpoch)}</span>
       <span data-testid="calibration">{calibrationProgress ? `${calibrationProgress.group}:${calibrationProgress.state}:${calibrationProgress.step ?? 0}` : ''}</span>
     </div>
   )
@@ -532,6 +535,26 @@ describe('useExecutionMetricsStream', () => {
     })
     expect(text('exemplar-windows')).toBe('0')
     expect(text('stable-phase')).toBe('waiting')
+  })
+
+  it('hands on a provisional reading of this run without touching its metrics, and drops it on a run change', async () => {
+    await act(async () => {
+      root.render(<MetricsStreamHarness />)
+    })
+    const provisional = (testId: string) => ({ type: 'rca_provisional', test_id: testId, timestamp: '2026-12-20T10:04:02Z', data: provisionalReadingFixture({ test_id: testId }) }) as unknown as WSMessage
+    await emit(provisional('test-2'))
+    expect(readTestId('provisional')).toBe('')
+    await emit(provisional('test-1'))
+    expect(readTestId('provisional')).toBe('test-1:1')
+    expect(readTestId('count')).toBe('0')
+    expect(readTestId('received-at')).toBe('')
+    expect(readTestId('stream-epoch')).toBe('0')
+    await triggerOpen()
+    expect(readTestId('stream-epoch')).toBe('1')
+    await act(async () => {
+      root.render(<MetricsStreamHarness testId="test-2" />)
+    })
+    expect(readTestId('provisional')).toBe('')
   })
 
   async function emit(message: WSMessage) {

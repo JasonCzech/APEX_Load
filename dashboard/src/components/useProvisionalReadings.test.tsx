@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ProvisionalReading, ProvisionalReadingsResponse } from '../types/provisionalReading'
+import { provisionalReadingFixture as reading } from './provisionalReadingFixture'
+import { PROVISIONAL_RETRY_MS, useProvisionalReadings, type ProvisionalReadings } from './useProvisionalReadings'
+
+const fetchMock = vi.hoisted(() => vi.fn())
+vi.mock('../hooks/api/useProvisionalReadingApi', () => ({ fetchProvisionalReadings: fetchMock }))
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const answer = (reason: string | undefined, readings: ProvisionalReading[] = []): ProvisionalReadingsResponse =>
+  ({ schema_version: 'apexload.root_cause_provisional.v1', available: readings.length > 0, reason, readings })
+const second = reading({ sequence: 2, level: { ...reading().level, start: '2026-12-20T10:05:00Z', end: '2026-12-20T10:08:00Z' }, computed_at: '2026-12-20T10:08:02Z' })
+
+type Props = Parameters<typeof useProvisionalReadings>[0]
+
+describe('useProvisionalReadings', () => {
+  let container: HTMLDivElement
+  let root: Root
+  let latest: ProvisionalReadings
+  function Harness(props: Props) {
+    latest = useProvisionalReadings(props)
+    return null
+  }
+  const base: Props = { testId: 'run-1', status: 'RUNNING', startedAt: '2026-12-20T10:00:00Z' }
+  const render = (props: Partial<Props> = {}) => act(async () => { root.render(<Harness {...base} {...props} />) })
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const sequences = () => latest.readings.map(item => item.sequence)
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    fetchMock.mockReset().mockResolvedValue(answer('none_yet'))
+    container = document.createElement('div')
+    root = createRoot(container)
+  })
+  afterEach(async () => {
+    await act(async () => { root.unmount() })
+    vi.useRealTimers()
+  })
+
+  it('asks nothing of a run that has not started', async () => {
+    await render({ status: 'QUEUED' })
+    await render({ testId: undefined })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(latest).toEqual({ readings: [], ended: false, replaced: false })
+  })
+
+  it('adds streamed readings to those the controller holds', async () => {
+    fetchMock.mockResolvedValue(answer(undefined, [reading()]))
+    await render()
+    expect(sequences()).toEqual([1])
+    await render({ streamed: second })
+    expect(sequences()).toEqual([2, 1])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a reading that arrives while an older answer is on its way', async () => {
+    let resolve!: (value: ProvisionalReadingsResponse) => void
+    fetchMock.mockReturnValue(new Promise(done => { resolve = done }))
+    await render()
+    await render({ streamed: second })
+    await act(async () => { resolve(answer(undefined, [reading()])) })
+    expect(sequences()).toEqual([2, 1])
+  })
+
+  it('reads again when the stream opens or loses events, and drops what a disabled project held', async () => {
+    fetchMock.mockResolvedValue(answer(undefined, [reading()]))
+    await render()
+    fetchMock.mockResolvedValue(answer('disabled'))
+    await render({ streamEpoch: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(latest).toEqual({ readings: [], ended: false, replaced: false })
+  })
+
+  it('reads again when the page gets focus, not at every focus event', async () => {
+    await render()
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await wait(6_000)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps streamed readings on a page whose controller does not drive the run', async () => {
+    fetchMock.mockResolvedValue(answer('not_held_here'))
+    await render({ streamed: reading() })
+    expect(sequences()).toEqual([1])
+  })
+
+  it('shows an ended run\'s readings until its own analysis replaces them, then asks no more', async () => {
+    fetchMock.mockResolvedValue(answer('ended', [reading()]))
+    await render()
+    await render({ status: 'COMPLETE' })
+    expect(latest).toMatchObject({ ended: true, replaced: false })
+    expect(sequences()).toEqual([1])
+    fetchMock.mockResolvedValue(answer('replaced'))
+    await wait(PROVISIONAL_RETRY_MS)
+    expect(latest).toEqual({ readings: [], ended: true, replaced: true })
+    const asked = fetchMock.mock.calls.length
+    await wait(600_000)
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(fetchMock).toHaveBeenCalledTimes(asked)
+  })
+
+  it('does not call an analysis that was already there a replacement', async () => {
+    fetchMock.mockResolvedValue(answer('replaced'))
+    await render({ status: 'COMPLETE' })
+    expect(latest).toEqual({ readings: [], ended: true, replaced: false })
+  })
+
+  it('starts with nothing when the run is started again', async () => {
+    fetchMock.mockResolvedValue(answer(undefined, [reading()]))
+    await render({ streamed: second })
+    fetchMock.mockReturnValue(new Promise(() => undefined))
+    await render({ streamed: second, startedAt: '2026-12-20T11:00:00Z' })
+    expect(latest.readings).toEqual([])
+  })
+
+  it('tries again after a failure and stops at a refusal', async () => {
+    fetchMock.mockRejectedValue(Object.assign(new Error('unavailable'), { status: 503 }))
+    await render({ streamed: reading() })
+    expect(sequences()).toEqual([1])
+    fetchMock.mockRejectedValue(Object.assign(new Error('denied'), { status: 403 }))
+    await wait(PROVISIONAL_RETRY_MS)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(latest.readings).toEqual([])
+    await wait(600_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
