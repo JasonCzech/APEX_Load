@@ -241,6 +241,18 @@ class FaultsTest(unittest.TestCase):
         second = rcafaults.apply(self.lab, "restart", [], True)
         self.assertTrue(rcafaults.clear(self.lab, second)["verified"] and rcafaults.clear(self.lab, first)["verified"])
 
+    def test_a_restart_is_over_when_the_service_is_as_fast_as_before(self):
+        entry = rcafaults.apply(self.lab, "restart", [])
+        self.lab.cold, burst, left = 0, FakeLab.burst, iter((90, 60, 30, 10))
+
+        def warming(lab, *args):
+            lab.slow = next(left)
+            return burst(lab, *args)
+        with mock.patch.object(FakeLab, "burst", warming):
+            rcafaults.clear(self.lab, entry)
+        self.assertTrue(entry["verified"] and entry["clear_verified"], entry)
+        self.assertEqual(entry["evidence"]["after"]["median_ms"], 20)
+
     def test_a_generator_short_of_cpu_is_a_control(self):
         entry = rcafaults.apply(self.lab, "generator", [])
         during = entry["evidence"]["during"]

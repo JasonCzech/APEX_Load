@@ -4,12 +4,14 @@ A real system with known faults, for the
 [root-cause evaluation corpus](../../docs/qa/rca-eval/README.md). It runs on a
 disposable [kind](https://kind.sigs.k8s.io) cluster on this host.
 
-**Status: the lab has run live (arm64), its faults have not.** `up` works: every pod gets
-ready, Prometheus scrapes every target and every query of `queries.json` returns data.
-The faults' defaults are not confirmed, and the resource minimums below are estimates.
+**Status: the lab and its faults have run live (arm64), a trial has not.** `up` works: every
+pod gets ready, Prometheus scrapes every target and every query of `queries.json` returns
+data. With its default parameters every fault but `generator` showed and cleared three
+times, with no load but the probes' own. How the faults look under a run's steady load is
+not confirmed, and the resource minimums below are estimates.
 Unit tests cover the scripts, on a fake Docker, kind and system, and
 [`cmd/apexrca-sut`](../../cmd/apexrca-sut), without PostgreSQL or Kafka. Do not collect
-trials before `rcafaults.py cycle` passes.
+trials on a new lab before `rcafaults.py cycle` passes.
 
 ```
 load generator (outside) -> gateway -> service -> PostgreSQL
@@ -104,6 +106,9 @@ beforehand. A fault that does not show within a minute is taken out, and the com
 - **It is gone** when its effect no longer shows and clients get only 200, or what the
   other faults still in force answer (429 of `rate_limit`, 503 of `retry_storm`). Clear
   several in the reverse of the order they went in, as `clear` without a kind does.
+- **A restart is over** when the median is also less than 20 ms over the one before it. The
+  cold service's delay falls evenly over its warm-up, so it is still there well after it is
+  too small to show the fault.
 - **A control** has no second look. It fails at the first one, before it, at its start or
   at its end, that finds a failed request, a median of 150 ms or more or 100 ms over the
   one before it, a setting in force, or a container that restarted.
