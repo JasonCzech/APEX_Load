@@ -53,6 +53,8 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
   const reading = useRef<AbortController | null>(null)
+  // loaded is the last reload that was answered: one that closing the section or
+  // a new revision interrupted is made again.
   const loaded = useRef(0)
 
   const show = (read: ConnectionLinks) => {
@@ -64,16 +66,21 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision
     // again drops it.
     if (!open || now.current.dirty && reload === loaded.current) return
     const drop = reload !== loaded.current
-    loaded.current = reload
     const controller = new AbortController()
     reading.current = controller
     setError('')
     setNotice('')
     setOutdated(false)
     request<ConnectionLinks>(path, { signal: controller.signal })
-      .then(read => { if (!controller.signal.aborted && (drop || !now.current.dirty)) show(read) })
+      .then(read => {
+        if (controller.signal.aborted) return
+        loaded.current = reload
+        if (drop || !now.current.dirty) show(read)
+      })
       .catch(err => {
-        if (controller.signal.aborted || !drop && now.current.dirty) return
+        if (controller.signal.aborted) return
+        loaded.current = reload
+        if (!drop && now.current.dirty) return
         setError(getErrorMessage(err, 'Unable to load the link templates'))
         setOutdated(true)
       })
@@ -84,8 +91,10 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision
   const dirty = Boolean(links) && (Object.keys(EMPTY) as (keyof Templates)[]).some(key => draft[key].trim() !== saved[key])
   const save = async () => {
     if (!links || busy) return false
-    // What is still being read is older than what this saves.
+    // What is still being read is older than what this saves, and is not to be
+    // read again over what is typed next.
     reading.current?.abort()
+    loaded.current = reload
     setBusy(true)
     setError('')
     setOutdated(false)

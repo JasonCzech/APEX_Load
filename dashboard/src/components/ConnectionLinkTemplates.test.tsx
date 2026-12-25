@@ -131,6 +131,37 @@ describe('ConnectionLinkTemplates', () => {
     expect(input('Time window link')!.value).toBe(WINDOW)
   })
 
+  const conflict = async () => {
+    await open()
+    await type('Entity link', ENTITY)
+    mocks.request.mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 })).mockResolvedValueOnce({ revision: 4, settings: {} })
+    await act(async () => button('Save link templates').click())
+    mocks.request.mockReturnValueOnce(new Promise(() => undefined)).mockResolvedValue({ revision: 4, settings: {} })
+    await act(async () => button('Load again').click())
+  }
+
+  it('loads again when the section was closed before the answer', async () => {
+    await conflict()
+    await toggle(false)
+    await toggle(true)
+    expect(input('Entity link')!.value).toBe('')
+    await type('Entity link', ENTITY)
+    await toggle(false)
+    await toggle(true)
+    expect(input('Entity link')!.value).toBe(ENTITY)
+    await act(async () => button('Save link templates').click())
+    expect(JSON.parse(mocks.request.mock.lastCall![1].body).revision).toBe(4)
+  })
+
+  it('does not load again over what is typed after a save took its place', async () => {
+    await conflict()
+    await act(async () => button('Save link templates').click())
+    await type('Entity link', `${ENTITY}?tab=1`)
+    await toggle(false)
+    await toggle(true)
+    expect(input('Entity link')!.value).toBe(`${ENTITY}?tab=1`)
+  })
+
   it('offers to load again what could not be loaded', async () => {
     mocks.request.mockRejectedValueOnce(new Error('link settings unavailable'))
     await open()
