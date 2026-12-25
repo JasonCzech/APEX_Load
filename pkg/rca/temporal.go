@@ -139,7 +139,7 @@ func newTemporalJudge(anomalies []Anomaly, all []Series, graph Graph, levels []L
 				continue
 			}
 			// grade leaves out what is measured on the symptom's own requests.
-			if s := series[cause.Series]; !sameRequests(s, symptom, walker.connected(seriesNodes(s), reached[symptom.Series])) {
+			if s := series[cause.Series]; !sameRequests(s, walker.connected(seriesNodes(s), reached[symptom.Series])) {
 				offered++
 			}
 		}

@@ -396,6 +396,36 @@ func TestNarrationClaimsOrderOnlyWhatTheOnsetsDo(t *testing.T) {
 	}
 }
 
+// What may be measured on the symptom's own requests did not begin before it, unless
+// the analysis compared the two as measured apart.
+func TestNarrationClaimsDoNotOrderASymptomsOwnRequests(t *testing.T) {
+	const payments = "dependency/http:payments/server_ms"
+	for name, tc := range map[string]struct {
+		relation string
+		ok       bool
+	}{"same requests": {rca.RelationSameRequests, false}, "not compared": {"", false}, "measured apart": {rca.RelationPrecedes, true}} {
+		bundle := narrationCorpusBundle(rca.ConfidenceMedium)
+		a := &bundle.Assessment
+		a.Anomalies[0].Series, a.Anomalies[0].Unit, a.Anomalies[0].Nodes = payments, "ms", nil
+		a.Hypotheses[0].Chain[0].Relation = tc.relation
+		if tc.relation == "" {
+			a.Hypotheses[0].Chain = nil
+		}
+		title := rcaSeriesTitle(payments)
+		for _, text := range []string{title + " began before Checkout p95 latency", "Checkout p95 latency began after " + title} {
+			check := checkRCANarrationClaims(bundle, cited(text, narrationCPU, narrationSlowed))
+			if check.OK != tc.ok || !tc.ok && (len(check.Issues) != 1 || !strings.Contains(check.Issues[0].Detail, "which of the two came first is not known")) {
+				t.Errorf("%s, %s: %+v", name, text, check)
+			}
+		}
+		// What changed once the symptom was under way is later.
+		a.Anomalies[0].Onset, a.Hypotheses[0].Chain = a.Anomalies[1].Onset.Add(time.Minute), nil
+		if check := checkRCANarrationClaims(bundle, cited("Checkout p95 latency began before "+title, narrationCPU, narrationSlowed)); !check.OK {
+			t.Errorf("%s, later: %+v", name, check)
+		}
+	}
+}
+
 // TestNarrationClaimsRejectEveryMutation changes one thing at a time in each true
 // sentence, to every other value the bundle offers: whatever still passes must say
 // the same.

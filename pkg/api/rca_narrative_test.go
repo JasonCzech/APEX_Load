@@ -358,6 +358,18 @@ func TestRCANarrativeIsInTheAnalysisResponse(t *testing.T) {
 	}
 }
 
+// The headline names the place among causes that are as well supported.
+func TestRCANarrativeHeadlineNamesThePlaceAmongLeads(t *testing.T) {
+	a := narrativeTestAssessment(rca.ConfidenceMedium)
+	place := a.Hypotheses[0]
+	place.ID, place.Signature, place.LocatesOnly = "place", "downstream_slowdown", true
+	a.Hypotheses = append([]rca.Hypothesis{place}, a.Hypotheses...)
+	want := " Of a slow dependency, only the place is known: that is where the run's own requests changed; what caused it there is not known."
+	if n := narrativeOf(a); !strings.Contains(n.Headline, "a slow dependency or resource pressure") || !strings.HasSuffix(n.Headline, want) {
+		t.Fatal(n.Headline)
+	}
+}
+
 // A cause known from the symptom's own requests is a place: the answer says so.
 func TestRCANarrativeSaysThatAPlaceIsNoCause(t *testing.T) {
 	for _, tc := range []struct {

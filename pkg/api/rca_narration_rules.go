@@ -1965,7 +1965,22 @@ func (j *narrationJudge) order() {
 	}
 	if first.Onset.IsZero() || second.Onset.IsZero() || !first.Onset.Add(first.OnsetUncertainty).Before(second.Onset.Add(-second.OnsetUncertainty)) {
 		j.claimIssue(narrationWrongBinding, "the onsets, with their uncertainty, do not show that order")
+	} else if j.ofOneMeasurement(first, second) {
+		j.claimIssue(narrationWrongBinding, rcaSeriesTitle(first.Series)+" may be measured on the requests of "+rcaSeriesTitle(second.Series)+", so which of the two came first is not known")
 	}
+}
+
+// ofOneMeasurement reports whether a change that seems to come first may be of the
+// second one's own requests. The analysis says so of those it compared.
+func (j *narrationJudge) ofOneMeasurement(first, second rca.Anomaly) bool {
+	for _, h := range j.f.a.Hypotheses {
+		for _, step := range h.Chain {
+			if step.From == first.ID && step.To == second.ID {
+				return step.Relation == rca.RelationSameRequests
+			}
+		}
+	}
+	return rca.MayBeFirst([]rca.Anomaly{first, second})[1]
 }
 
 // rcaUnrecoveredText says when it was last seen that a change had not recovered.

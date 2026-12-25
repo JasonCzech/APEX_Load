@@ -142,6 +142,43 @@ func TestMessagesAndThrottlingOfTheSymptomDoNotOrderIt(t *testing.T) {
 	}
 }
 
+// What a device ran made the requests its user waited for: they do not order a time
+// of the device, nor make the step's own evidence surer when the two are told as one.
+func TestADevicesOwnRequestsDoNotOrderItsTimes(t *testing.T) {
+	graph, _ := BuildGraph(GraphInput{Calls: []GraphCall{{Transaction: "Search", Action: "Open search", DependencyType: "http", Target: "api"}},
+		Runs: []GraphRun{onPixel("Open search")}}, nil)
+	earlier := func(id, kind, measures, unit string) Series {
+		s := deviceSamples("Pixel 8", DeviceUITime, 20, 300, deviceSlowAt-5)
+		s.ID, s.Kind, s.Measures, s.Unit, s.Role, s.Nodes = id, kind, measures, unit, RoleCause, []string{DependencyNodeID("http:api")}
+		return s
+	}
+	dns := earlier("dependency/http:api/dns_ms", SeriesLatency, signatures.KindDNS, "ms")
+	age := earlier("dependency/http:api/messaging/age_ms", SeriesClient, signatures.KindConsumerLag, "ms")
+	screen := deviceSamples("Pixel 8", DeviceUITime, 400, 900, deviceSlowAt)
+	for name, tc := range map[string]struct {
+		series    []Series
+		signature string
+		symptoms  int
+		place     bool
+	}{
+		"a network phase":               {[]Series{screen, dns}, "network_phase", 1, true},
+		"a message age":                 {[]Series{screen, age}, "consumer_lag", 1, false},
+		"a network phase, and the step": {[]Series{screen, slowStep(deviceSlowAt), dns}, "network_phase", 2, true},
+	} {
+		hypotheses, _ := explainAll(t, graph, tc.series...)
+		h := hypothesisFor(hypotheses, tc.signature)
+		if h == nil || h.Confidence != ConfidenceMedium || h.LocatesOnly != tc.place || len(h.Symptoms) != tc.symptoms || !slices.Contains(h.ConfidenceReasons, ReasonSameRequests) {
+			t.Errorf("%s: %+v", name, h)
+			continue
+		}
+		for _, step := range h.Chain {
+			if step.Relation != RelationSameRequests {
+				t.Errorf("%s: %+v", name, step)
+			}
+		}
+	}
+}
+
 // What a provider measures of the dependency is measured apart: it keeps its
 // order, and the high confidence that gives.
 func TestAProvidersMeasureOfADependencyKeepsItsOrder(t *testing.T) {
@@ -171,6 +208,9 @@ func TestSharedRequestsMayBothBeFirst(t *testing.T) {
 		if got := MayBeFirst([]Anomaly{at(requests, 1), at("transaction/checkout/p95_ms", 3)}); !slices.Equal(got, []bool{true, true}) {
 			t.Errorf("%s: %v", requests, got)
 		}
+	}
+	if got := MayBeFirst([]Anomaly{at("dependency/http:api/dns_ms", 1), at("device/Pixel 8/ui_ms", 3), at("device/Pixel 8/cpu_pct", 5)}); !slices.Equal(got, []bool{true, true, false}) {
+		t.Fatal(got)
 	}
 	if got := MayBeFirst([]Anomaly{at("dependency/kafka:orders/broker/depth", 1), at("transaction/checkout/p95_ms", 3)}); !slices.Equal(got, []bool{true, false}) {
 		t.Fatal(got)

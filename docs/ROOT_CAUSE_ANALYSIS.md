@@ -1626,8 +1626,8 @@ device's launch and screen times.
   dependency (server time, error rate, DNS, connection and TLS time, response size,
   retries and throttling, and of messages the acknowledgement time, age, offset lag
   and redeliveries) is measured on the run's own requests, and so are a transaction's
-  or an action's throttling (`throttle_rate`) and the results of the transaction that
-  made them.
+  or an action's throttling (`throttle_rate`), the results of the transaction that
+  made them, and the launch and screen times of the device that ran it.
   Where the graph connects the two they are one measurement read twice, on
   windows and in numbers of their own, so which seems to begin first is chance.
   Their order is unknown (`same_requests` in the chain), and neither a lag, a
@@ -2564,7 +2564,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   it is. The wording follows the confidence: high is "most likely caused by",
   medium "consistent with", low "coincided with", and none says what the root
   cause is. A cause of medium or high confidence that is only a place
-  (`locates_only`) is said to be one, in the headline and where it is explained
+  (`locates_only`) is said to be one, in the headline, which names it where another
+  cause is as well supported, and where it is explained
   (`rca_narrative.v2`). Hypotheses of the same confidence and score that do not
   follow from another are all named, up to three, unless the run's validity
   limits the confidence of only one. Only a change for the worse is a symptom to
@@ -2846,6 +2847,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   - A change that was there when its load level was first judged has no known start,
     so no time or order is accepted for when it rose, changed or began. That the
     series itself `was already higher at` a time may be said.
+  - A change of a dependency's requests is not said to have begun before one of the
+    symptom's results that may be of the same requests (**The symptom's own
+    requests**), unless the analysis compared the two as measured apart.
   - A transaction or component named by one everyday word (Login, Search, Order) is
     read as that name in any claim that says how something moved, how much, when or
     why, in lower case too. Only `in order to`, and a claim that measures nothing,
@@ -2981,8 +2985,8 @@ was not read.
 (`onset_uncertainty_ms`). When more than one may have been first, `order_unclear`
 is set, those have `may_be_first`, and the panel names no first one. What is
 measured on the run's own requests (see **The symptom's own requests**) and seems to
-change before a transaction or an action does not order the two, as they may be its
-own; what changed later is later. `pattern` says
+change before a transaction, an action or a device's launch or screen time does not
+order the two, as they may be its own; what changed later is later. `pattern` says
 that a change is no step: more variable (`dispersion`), in the slowest results only
 (`tail`) or in `bursts`.
 

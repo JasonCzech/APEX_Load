@@ -433,8 +433,16 @@ func (n *rcaNarrator) supported() string {
 		}
 		sentences = append(sentences, text+sure+".")
 	}
+	var places []string
+	for _, h := range leads {
+		if rcaIsPlace(h) {
+			places = appendUniqueStrings(places, rcaCauseNoun(h.Signature))
+		}
+	}
 	if !slices.ContainsFunc(leads, func(h rca.Hypothesis) bool { return !rcaIsPlace(h) }) {
 		sentences = append(sentences, rcaLocatesOnlyText)
+	} else if len(places) > 0 {
+		sentences = append(sentences, "Of "+strings.Join(places, " and ")+", only the place is known: "+rcaLowerFirst(rcaLocatesOnlyText))
 	}
 	for _, h := range leads {
 		n.explained(h, len(leads) > 1)

@@ -310,16 +310,16 @@ func callEvidence(series, evidence string) bool {
 }
 
 // ownRequests reports whether a cause is measured on the run's own requests and
-// messages, as a symptom of the transaction or action that made them is. What a
-// broker says of its queue, and a provider of a dependency, are measured apart.
+// messages, as a symptom of the transaction or action that made them is, and of the
+// device that ran it. What a broker says of its queue, and a provider of a dependency, are measured apart.
 func ownRequests(s Series) bool {
 	return s.Kind != SeriesBroker && ofRequests(s.ID)
 }
 
 // sameRequests reports whether a cause is measured on a symptom's own requests. That
 // a dependency's are the symptom's is known only where a call of it is (connected).
-func sameRequests(cause Series, symptom Anomaly, connected bool) bool {
-	return connected && ownRequests(cause) && !DeviceSeries(symptom.Series)
+func sameRequests(cause Series, connected bool) bool {
+	return connected && ownRequests(cause)
 }
 
 // ofRequests reports whether an ID is of a dependency's series, or of how many
@@ -890,7 +890,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if walk.excludes(s.ID, evidence, connected) || walk.excludesDevice(s, connected) {
 				continue
 			}
-			shared := sameRequests(s, symptom, connected)
+			shared := sameRequests(s, connected)
 			if reason := drained(a, symptom, evidence); reason != "" {
 				available := ctx.Available[evidence]
 				available.Slight = append(available.Slight, reason)

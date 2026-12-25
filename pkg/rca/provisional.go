@@ -183,8 +183,8 @@ func (s Series) measuredIn(level LoadLevel) bool {
 
 // MayBeFirst reports, of each change, whether it may have begun before all the
 // others: none began earlier by more than both onsets' uncertainty. What is measured
-// on requests may be on those of a transaction or an action, whose results come after
-// them: that it seems to have changed before them says nothing. One that changed later is
+// on requests may be on those of a transaction, an action or what a device ran, whose
+// results come after them: that it seems to have changed before them says nothing. One that changed later is
 // later (sharedOrder).
 func MayBeFirst(changes []Anomaly) []bool {
 	out := make([]bool, len(changes))
@@ -197,10 +197,12 @@ func MayBeFirst(changes []Anomaly) []bool {
 }
 
 // mayBeRequestsOf reports whether one series is measured on the run's own requests
-// (ownRequests), and the other of a transaction or an action that may have made them.
+// (ownRequests), and the other of a transaction or an action that may have made them,
+// or a time that a device's user waited for one.
 func mayBeRequestsOf(requests, results string) bool {
+	_, metric, device := deviceMetricOf(results)
 	return ofRequests(requests) && !strings.Contains(requests, "/"+SeriesBroker+"/") &&
-		(strings.HasPrefix(results, NodeTransaction+"/") || strings.HasPrefix(results, NodeAction+"/"))
+		(strings.HasPrefix(results, NodeTransaction+"/") || strings.HasPrefix(results, NodeAction+"/") || device && metric.Kind == "")
 }
 
 // Holds reports whether the level was under way at a time.
