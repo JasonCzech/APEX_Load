@@ -15,7 +15,7 @@ import RcaCauseTable from './RcaCauseTable'
 import RcaDevices from './RcaDevices'
 import RcaHistory from './RcaHistory'
 import RcaTimeline from './RcaTimeline'
-import RcaVerdicts, { RcaAcceptance, RcaAcceptedCauses, RcaCurrentVerdicts, useRcaVerdicts } from './RcaVerdicts'
+import RcaVerdicts, { RcaAcceptance, RcaAcceptedCauses, RcaCurrentVerdicts } from './RcaVerdicts'
 import {
   formatRcaDuration,
   formatRcaClock,
@@ -73,6 +73,7 @@ import {
   rcaToldHypothesis,
   rcaWebLink,
 } from './rcaModel'
+import { useRcaVerdicts } from './useRcaVerdicts'
 import { useRcaPhases } from './useRcaPhases'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
 import './RootCause.css'

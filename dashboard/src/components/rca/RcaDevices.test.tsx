@@ -46,6 +46,9 @@ describe('RcaDevices', () => {
     await render({ device_excerpts: [excerpt], device_media: [video, screenshot] })
     expect(container.textContent).toContain('Devices at the symptom (1)')
     expect(container.querySelector('pre')!.textContent).toContain('[crash] FATAL EXCEPTION: main')
+    const log = container.querySelector<HTMLElement>('[role="region"][aria-label="Device log lines"]')!
+    expect(log.tabIndex).toBe(0)
+    expect(log.contains(container.querySelector('pre'))).toBe(true)
     expect(container.textContent).toContain('12 more lines are not shown')
     expect(container.textContent).toContain('Video from 1:05')
     expect(container.querySelector('video, img')).toBeNull()
@@ -53,6 +56,7 @@ describe('RcaDevices', () => {
     await act(async () => { showVideo.click(); showImage.click() })
     const element = container.querySelector('video')!
     expect(element.src).toContain('/api/v1/tests/run-1/archive/device/artifacts/video.mp4')
+    expect(element.muted).toBe(true)
     await act(async () => { element.dispatchEvent(new Event('loadedmetadata')) })
     expect(element.currentTime).toBe(65)
     await act(async () => { container.querySelector('img')!.dispatchEvent(new Event('error')) })

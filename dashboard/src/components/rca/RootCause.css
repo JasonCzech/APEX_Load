@@ -333,6 +333,13 @@
   overflow-wrap: anywhere;
 }
 
+.rca-device-log pre {
+  margin: 0;
+  font-size: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+}
+
 .rca-device-media {
   display: block;
   max-width: 100%;

@@ -7,37 +7,13 @@ import { getErrorMessage } from '../../utils/errorUtils'
 import { fromDatetimeLocal, toDatetimeLocal } from '../settingsPageFormatters'
 import RcaBadge from './RcaBadge'
 import { formatRcaTime } from './rcaModel'
+import type { RcaVerdictsModel } from './useRcaVerdicts'
 
 const SIGNATURES = Object.entries(RCA_SIGNATURE_TITLES).sort(([, a], [, b]) => a.localeCompare(b))
 const NONE = ''
 
 // How long a cause is accepted for unless the administrator says otherwise.
 const ACCEPT_DAYS = 30
-
-export interface RcaVerdictsModel {
-  verdicts: RcaAnalystVerdict[]
-  loading: boolean
-  error: string
-  reload: () => void
-}
-
-// useRcaVerdicts reads what analysts said of an analysis.
-export function useRcaVerdicts(testId: string, analysisId?: string): RcaVerdictsModel {
-  const [state, setState] = useState<{ key?: string; verdicts: RcaAnalystVerdict[]; error: string }>({ verdicts: [], error: '' })
-  const [round, setRound] = useState(0)
-  const key = analysisId ? `${testId}/${analysisId}` : ''
-  useEffect(() => {
-    if (!analysisId) return
-    const controller = new AbortController()
-    rcaVerdictsApi.list(testId, analysisId, controller.signal).then(
-      verdicts => { if (!controller.signal.aborted) setState({ key, verdicts: verdicts || [], error: '' }) },
-      err => { if (!controller.signal.aborted) setState(was => ({ key, verdicts: was.key === key ? was.verdicts : [], error: getErrorMessage(err, 'Unable to load the verdicts') })) },
-    )
-    return () => controller.abort()
-  }, [testId, analysisId, key, round])
-  const current = state.key === key
-  return { verdicts: current ? state.verdicts : [], error: current ? state.error : '', loading: Boolean(key) && !current, reload: () => setRound(n => n + 1) }
-}
 
 // RcaCurrentVerdicts are what analysts say of one hypothesis now, beside the
 // analysis's own confidence and never in place of it.

@@ -33,7 +33,7 @@ function RcaMedia({ testId, media, expired, restricted }: { testId: string; medi
       {source.loading && <span role="status"> Loading…</span>}
       {open && error && <p className="run-report-error" role="alert">{error}</p>}
       {open && source.src && !error && (video
-        ? <video className="rca-device-media" src={source.src} crossOrigin={deviceArtifactCrossOrigin()} controls preload="metadata" aria-label={what}
+        ? <video className="rca-device-media" src={source.src} crossOrigin={deviceArtifactCrossOrigin()} controls muted playsInline preload="metadata" aria-label={what} // Screen recordings have no sound to caption.
           onLoadedMetadata={event => { event.currentTarget.currentTime = from }} onError={() => setFailed(true)} />
         : <img className="rca-device-media" src={source.src} crossOrigin={deviceArtifactCrossOrigin()} alt={what} onError={() => setFailed(true)} />)}
     </li>
@@ -51,7 +51,7 @@ function RcaDeviceLog({ excerpt }: { excerpt: RcaDeviceExcerpt }) {
       </p>
       {excerpt.lines.length === 0
         ? <p>{omitted > 0 ? 'None of its lines are shown: another log of this device had more to tell.' : excerpt.incomplete ? 'It holds no line of this time.' : 'The device logged nothing in this time.'}</p>
-        : <pre className="rca-device-log" tabIndex={0} aria-label="Device log lines">{excerpt.lines.map(line => `${line.at ? formatRcaClock(line.at) : '-'}  ${line.crash ? '[crash] ' : ''}${line.text}`).join('\n')}</pre>}
+        : <div className="rca-device-log" role="region" tabIndex={0} aria-label="Device log lines"><pre>{excerpt.lines.map(line => `${line.at ? formatRcaClock(line.at) : '-'}  ${line.crash ? '[crash] ' : ''}${line.text}`).join('\n')}</pre></div>}
     </div>
   )
 }
