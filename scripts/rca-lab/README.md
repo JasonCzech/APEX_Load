@@ -28,9 +28,9 @@ You need Docker, kind, kubectl and Go, at least 6 CPUs and 10 GiB of memory for
 Docker, and 20 GiB of free disk. `preflight` refuses anything less.
 
 The lab downloads nothing by itself. `preflight` lists the images that are missing,
-with the `docker pull` command for each. The OpenTelemetry Collector has no pin yet:
-choose a release of `otel/opentelemetry-collector-contrib` (the configuration uses its
-`spanmetrics` connector) and put its digest in `images.json`.
+with the `docker pull` command for each. `images.json` pins them by digest. The
+OpenTelemetry Collector is release 0.167.0 of `otel/opentelemetry-collector-contrib`; a
+later one must still have the `spanmetrics` connector the configuration uses.
 
 ## Use
 
