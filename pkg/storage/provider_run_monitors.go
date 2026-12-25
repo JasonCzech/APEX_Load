@@ -15,6 +15,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/analysis"
 
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 // ResolveRunMonitorBindings preserves the distinction between inheritance and
@@ -858,6 +859,31 @@ func VerifyProviderHeadContent(head ObservationHead, value any) error {
 	}
 	return nil
 }
+
+// finishEndedRunMonitorLoadTx ends the collection of a run that is over. Only a
+// full save of the run does that with its terminal status: one that ended through
+// a status write alone, as every run the controller executes itself does, still
+// has its monitors collecting, while their batches are refused. Its archive waits
+// for them, so finalizing it is where that is put right.
+func finishEndedRunMonitorLoadTx(tx *storeTx, project, run string, now time.Time) error {
+	var status string
+	var ended sql.NullTime
+	err := tx.QueryRow(`SELECT status,end_time FROM tests WHERE id=? AND project_id=?`, run, project).Scan(&status, &ended)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !runcontract.IsTerminalTestStatus(status) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	at := now
+	if ended.Valid {
+		at = ended.Time
+	}
+	return finishRunMonitorLoadTx(tx, project, run, at)
+}
+
+// CloseExpiredProviderMonitors ends what a run's monitors were still doing: the
+// collection of a run that is over, and a reconciliation past its deadline.
 func (s *SQLiteStore) CloseExpiredProviderMonitors(project, run string, now time.Time) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -865,6 +891,9 @@ func (s *SQLiteStore) CloseExpiredProviderMonitors(project, run string, now time
 	}
 	defer tx.Rollback()
 	if _, err = lockProjectForOwnedMutation(tx, project); err != nil {
+		return err
+	}
+	if err = finishEndedRunMonitorLoadTx(tx, project, run, now); err != nil {
 		return err
 	}
 	rows, err := tx.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE project_id=? AND test_id=? AND state='flushing' AND expires_at<=?`, project, run, now.UTC())

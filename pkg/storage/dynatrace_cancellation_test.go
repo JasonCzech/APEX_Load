@@ -94,3 +94,37 @@ func TestDynatraceSingleControllerCancellationClearsOnlyTerminalCursor(t *testin
 		t.Fatal(job, err)
 	}
 }
+
+// A run the controller executes itself ends through a status write, not a save.
+func TestARunEndedByItsStatusAloneReconcilesItsMonitors(t *testing.T) {
+	s, source, start := dynatraceMonitorFixture(t)
+	jobs, err := s.StartRunMonitors(source.ProjectID, "monitor-run", "monitor-scenario", start, start.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := func(now time.Time) *RunMonitorJob {
+		t.Helper()
+		if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", now); err != nil {
+			t.Fatal(err)
+		}
+		job, err := s.GetRunMonitorJob(source.ProjectID, jobs[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	end := start.Add(time.Minute)
+	if job := state(end); job.State != "collecting" {
+		t.Fatalf("a run that goes on has its monitors %s", job.State)
+	}
+	if result, err := s.UpdateTestStatusIfActive("monitor-run", "COMPLETE", &end, ""); err != nil || result != TestStatusTransitionUpdated {
+		t.Fatal(result, err)
+	}
+	job := state(end.Add(time.Second))
+	if job.State != "reconciling" || job.LoadEndedAt == nil || !job.LoadEndedAt.Equal(end) || !job.ExpiresAt.Equal(end.Add(5*time.Minute)) {
+		t.Fatalf("ended run's monitor: %+v", job)
+	}
+	if job = state(end.Add(6 * time.Minute)); job.State != "incomplete" {
+		t.Fatalf("past its deadline the monitor is %s", job.State)
+	}
+}
