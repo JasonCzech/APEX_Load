@@ -854,7 +854,9 @@ evidence.
   first. The series does not read as unchanged there either. A symptom's change
   that breached a target, and series of events, are never rejected.
   `detection.tests` counts for each family what was `tested`, `untested` (no
-  baseline at any level) and `rejected`. With parameters the table was not made
+  baseline at any level) and `rejected`, at which `level`. The panel, the
+  Engineer exports and `apexctl rca show` say it as "Changes tested against
+  chance". With parameters the table was not made
   for nothing is rejected (`fdr_not_applied`). After a change of the detector
   or its parameters `TestNullTable` fails; make the table again with
   `APEXLOAD_RCA_NULL_TABLE=write go test ./pkg/rca -run TestNullTable -timeout 60m`

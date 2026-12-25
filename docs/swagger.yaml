@@ -22991,6 +22991,10 @@ paths:
                                 type: string
                         causes_summary:
                           type: string
+                        change_tests:
+                          type: array
+                          items:
+                            type: string
                         changes:
                           type: array
                           items:
@@ -588449,6 +588453,10 @@ paths:
                             - title
                       causes_summary:
                         type: string
+                      change_tests:
+                        type: array
+                        items:
+                          type: string
                       changes:
                         type: array
                         items:
@@ -594037,6 +594045,10 @@ paths:
                             - title
                       causes_summary:
                         type: string
+                      change_tests:
+                        type: array
+                        items:
+                          type: string
                       changes:
                         type: array
                         items:
@@ -599241,6 +599253,10 @@ paths:
                             - title
                       causes_summary:
                         type: string
+                      change_tests:
+                        type: array
+                        items:
+                          type: string
                       changes:
                         type: array
                         items:
@@ -603608,6 +603624,10 @@ paths:
                             - title
                       causes_summary:
                         type: string
+                      change_tests:
+                        type: array
+                        items:
+                          type: string
                       changes:
                         type: array
                         items:

@@ -66,6 +66,10 @@ type ReportRootCause struct {
 	// is not measured.
 	ConfidenceModel []string                    `json:"confidence_model,omitempty"`
 	Hypotheses      []ReportRootCauseHypothesis `json:"hypotheses"`
+	// ChangeTests say how many of the run's series were tested for changes that
+	// chance explains, and how many changes were set aside for it; absent when
+	// none were tested.
+	ChangeTests []string `json:"change_tests,omitempty"`
 	// Observations are what else the run showed: they name no cause and are
 	// ranked among none. They are read from the report, not from the analysis.
 	Observations []ReportObservation `json:"observations,omitempty"`
@@ -1064,6 +1068,31 @@ func rcaConfidenceModelLines(m *rca.ConfidenceModel) []string {
 	return lines
 }
 
+// rcaChangeTestLines say, for the symptoms and for the causes, how many tests
+// for a change were made, what could not be tested and what was set aside as
+// chance.
+func rcaChangeTestLines(tests []rca.DetectionTests) []string {
+	var lines []string
+	for _, t := range tests {
+		if t.Tested+t.Untested == 0 {
+			continue
+		}
+		family := "Symptoms"
+		if t.Family == rca.RoleCause {
+			family = "Causes"
+		}
+		count := func(n int, one, many string) string {
+			if n == 1 {
+				return "1 " + one
+			}
+			return formatReportCount(int64(n)) + " " + many
+		}
+		lines = append(lines, fmt.Sprintf("%s: %s for a change; %s not tested, for want of a baseline; %s set aside as chance. About %s at most of the tests whose changes are kept are chance.", family,
+			count(t.Tested, "test", "tests"), count(t.Untested, "series", "series"), count(t.Rejected, "change", "changes"), rcaShareText(t.Level)))
+	}
+	return lines
+}
+
 // rcaProbabilityText is a hypothesis's probability in words, or nothing without
 // one.
 func rcaProbabilityText(probability *float64) string {
@@ -1114,8 +1143,8 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		Source: reportRootCauseV2, SchemaVersion: a.SchemaVersion, AnalysisID: a.AnalysisID, Revision: a.Revision, CompletedAt: completedAt,
 		Engine: a.Inputs.Engine, Outcome: a.Outcome, Summary: narrative.Headline, Narrative: narrative,
 		Validity: a.Validity.Verdict, ValidityReasons: append([]string{}, a.Validity.Reasons...), Acceptance: a.Acceptance.Status,
-		ConfidenceModel: rcaConfidenceModelLines(a.ConfidenceModel),
-		Hypotheses:      []ReportRootCauseHypothesis{}, Coverage: append([]rca.Coverage{}, a.Coverage...),
+		ConfidenceModel: rcaConfidenceModelLines(a.ConfidenceModel), ChangeTests: rcaChangeTestLines(a.Detection.Tests),
+		Hypotheses: []ReportRootCauseHypothesis{}, Coverage: append([]rca.Coverage{}, a.Coverage...),
 	}
 	facts := rcaCauseFactsOf(rcaAnalysisPayload{Assessment: a})
 	view.facts = facts

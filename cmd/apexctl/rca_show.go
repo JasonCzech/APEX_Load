@@ -42,6 +42,8 @@ type rcaShown struct {
 		Acceptance      string             `json:"acceptance"`
 		Hypotheses      []rcaShownCause    `json:"hypotheses"`
 		Unexplained     []string           `json:"unexplained"`
+		ConfidenceModel []string           `json:"confidence_model"`
+		ChangeTests     []string           `json:"change_tests"`
 		Limitations     []string           `json:"limitations"`
 		Narrative       *rcaShownNarration `json:"narrative"`
 	} `json:"view"`
@@ -69,6 +71,7 @@ type rcaShownCause struct {
 	Explains      []string `json:"explains"`
 	Impact        []string `json:"impact"`
 	Reasons       []string `json:"reasons"`
+	Probability   string   `json:"probability_text"`
 	Contradicting []string `json:"contradicting"`
 	NextSteps     []struct {
 		Text string `json:"text"`
@@ -298,6 +301,9 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.list("Impact", h.Impact)
 		p.list("Evidence for it", h.Reasons)
 		p.list("Evidence against it", h.Contradicting)
+		if h.Probability != "" {
+			p.line("Probability: " + h.Probability)
+		}
 		var steps []string
 		for _, step := range h.NextSteps {
 			steps = append(steps, p.link(step.Text, step.URL))
@@ -310,6 +316,11 @@ func (p *rcaPage) view(shown *rcaShown) {
 	if len(view.Unexplained) > 0 {
 		p.heading(3, "Unexplained")
 		p.list("No cause explains", view.Unexplained)
+	}
+	if len(view.ConfidenceModel)+len(view.ChangeTests) > 0 {
+		p.heading(3, "How it was judged")
+		p.list("How confidence was measured", view.ConfidenceModel)
+		p.list("Changes tested against chance", view.ChangeTests)
 	}
 	if view.Narrative != nil {
 		var missing []string

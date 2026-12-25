@@ -271,6 +271,9 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 	for i, line := range view.ConfidenceModel {
 		rows = append(rows, [3]string{fmt.Sprintf("confidence_model_%d", i+1), "text", line})
 	}
+	for i, line := range view.ChangeTests {
+		rows = append(rows, [3]string{fmt.Sprintf("change_tests_%d", i+1), "text", line})
+	}
 	for i, o := range view.Observations {
 		key := fmt.Sprintf("observation_%d", i+1)
 		rows = append(rows, [3]string{key, "category", o.Category}, [3]string{key, "severity", o.Severity}, [3]string{key, "title", o.Title}, [3]string{key, "detail", o.Text}, [3]string{key, "evidence", strings.Join(o.Evidence, "; ")})

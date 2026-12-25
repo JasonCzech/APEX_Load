@@ -8370,6 +8370,7 @@ export interface operations {
                 "title"?: string;
               }>;
               "causes_summary"?: string;
+              "change_tests"?: Array<string>;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
@@ -37612,6 +37613,7 @@ export interface operations {
                 "title": string;
               }>;
               "causes_summary"?: string;
+              "change_tests"?: Array<string>;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
@@ -97638,6 +97640,7 @@ export interface operations {
                 "title": string;
               }>;
               "causes_summary"?: string;
+              "change_tests"?: Array<string>;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
@@ -98599,6 +98602,7 @@ export interface operations {
                 "title": string;
               }>;
               "causes_summary"?: string;
+              "change_tests"?: Array<string>;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;
@@ -117080,6 +117084,7 @@ export interface operations {
                 "title": string;
               }>;
               "causes_summary"?: string;
+              "change_tests"?: Array<string>;
               "changes"?: Array<string>;
               "completed_at"?: (string) | null;
               "confidence"?: string;

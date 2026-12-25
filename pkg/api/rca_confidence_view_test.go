@@ -37,3 +37,25 @@ func TestRootCauseConfidenceModelView(t *testing.T) {
 		t.Fatalf("the table has %q", got)
 	}
 }
+
+// TestRootCauseChangeTestsView: the report says what was tested against chance in
+// each family that had anything to test.
+func TestRootCauseChangeTestsView(t *testing.T) {
+	a := causesTestAssessment()
+	a.Detection.Tests = nil
+	if view := reportRootCauseFromV2(a, nil); view.ChangeTests != nil {
+		t.Fatalf("nothing was tested, yet it says %v", view.ChangeTests)
+	}
+	a.Detection.Tests = []rca.DetectionTests{{Family: rca.RoleSymptom, Tested: 1, Untested: 3, Rejected: 1, Level: 0.1}, {Family: rca.RoleCause, Tested: 1240, Rejected: 12, Level: 0.1}}
+	want := []string{
+		"Symptoms: 1 test for a change; 3 series not tested, for want of a baseline; 1 change set aside as chance. About 10% at most of the tests whose changes are kept are chance.",
+		"Causes: 1,240 tests for a change; 0 series not tested, for want of a baseline; 12 changes set aside as chance. About 10% at most of the tests whose changes are kept are chance.",
+	}
+	if got := reportRootCauseFromV2(a, nil).ChangeTests; !slices.Equal(got, want) {
+		t.Fatalf("says\n%s", strings.Join(got, "\n"))
+	}
+	a.Detection.Tests = []rca.DetectionTests{{Family: rca.RoleSymptom, Level: 0.1}}
+	if got := reportRootCauseFromV2(a, nil).ChangeTests; got != nil {
+		t.Fatalf("a family with no series says %v", got)
+	}
+}

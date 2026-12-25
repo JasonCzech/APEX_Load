@@ -198,6 +198,7 @@ func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHy
 		add("Next actions", texts(view.NextActions)...)
 	}
 	add("How confidence was measured", texts(view.ConfidenceModel)...)
+	add("Changes tested against chance", texts(view.ChangeTests)...)
 	add("Faults and what follows from them", texts(view.Faults)...)
 	add("Not explained", texts(view.Unexplained)...)
 	for at := 0; at < len(view.Causes); {

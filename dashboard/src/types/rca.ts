@@ -910,6 +910,9 @@ export interface ReportRootCause {
   // confidence_model says how often each confidence word was right on labelled
   // trials; absent while that is not measured.
   confidence_model?: string[]
+  // change_tests say how many series were tested for changes chance explains,
+  // and how many changes were set aside for it.
+  change_tests?: string[]
   hypotheses: ReportRootCauseHypothesis[]
   // observations are what else the run showed; none is a cause.
   observations?: ReportObservation[]

@@ -140,6 +140,8 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   const unfiltered = unfilteredNote(ctx, 'the root-cause analysis')
   const measured = response?.view?.confidence_model || []
   if (measured.length) notes.push(`How confidence was measured: ${measured.join(' ')}`)
+  const tested = response?.view?.change_tests || []
+  if (tested.length) notes.push(`Changes tested against chance: ${tested.join(' ')}`)
   if (response?.view?.causes_summary) notes.push(`Causes considered: ${response.view.causes_summary}`)
   if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')

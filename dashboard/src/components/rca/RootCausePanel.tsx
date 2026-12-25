@@ -517,6 +517,10 @@ export default function RootCausePanel({ testId, model, report, history, history
               acceptance={(told => told && response?.analysis_id && <RcaAcceptance hypothesis={told} projectId={projectId} testId={testId} analysisId={response.analysis_id} canAccept={canAcceptCauses} onChange={model.reload} />)(rcaToldHypothesis(response, h.id))}
               onReviewMapping={projectId && analysisEnabled ? opportunity => setMappings({ open: true, linked: rcaLinkedCandidate(opportunity, testId, response) }) : undefined}
               onInvestigate={() => investigate(h)} onClose={() => onRouteChange({ ...pinned, hypothesis: undefined, window: undefined })} />)}</ol>}
+        {(response?.view?.change_tests?.length ?? 0) > 0 && <details>
+          <summary>Changes tested against chance</summary>
+          <ul aria-label="Changes tested against chance">{response!.view!.change_tests!.map(line => <li key={line}>{line}</li>)}</ul>
+        </details>}
         {(response?.view?.confidence_model?.length ?? 0) > 0 && <details>
           <summary>How confidence was measured</summary>
           <ul aria-label="How confidence was measured">{response!.view!.confidence_model!.map(line => <li key={line}>{line}</li>)}</ul>
