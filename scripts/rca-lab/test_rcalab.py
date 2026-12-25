@@ -22,7 +22,7 @@ class Host:
         self.commands, self.containers, self.images = [], {}, dict.fromkeys(PINS.values(), "sha256:pulled")
         self.images["postgres:16"] = "sha256:someone-elses"
         self.info = {"ID": "engine-1", "NCPU": 8, "MemTotal": 16 * GIB, "OSType": "linux", "Architecture": "aarch64"}
-        self.fail = None
+        self.fail, self.built = None, "sha256:built"
         self.generator = {"Id": GENERATOR, "Config": {"Labels": None}, "State": {"Running": True, "StartedAt": "t1"}, "HostConfig": {"NanoCpus": 0, "CpuQuota": 0}}
 
     def __call__(self, argv, *, timeout=60, check=True, text=None, env=None, cwd=None):
@@ -54,7 +54,7 @@ class Host:
         elif argv[:3] == ["docker", "image", "rm"]:
             del self.images[argv[3]]
         elif argv[:2] == ["docker", "build"]:
-            self.images[argv[argv.index("--tag") + 1]] = "sha256:built"
+            self.images[argv[argv.index("--tag") + 1]] = self.built
         elif argv[:3] == ["kind", "create", "cluster"]:
             self.containers[NODE] = argv[argv.index("--name") + 1]
             Path(argv[argv.index("--kubeconfig") + 1]).write_text("private")
@@ -138,10 +138,13 @@ class OwnershipTest(LabCase):
         self.assertEqual(self.record()["images"][tag], "sha256:built")
         self.assertIn(tag, self.imported)
         self.assertFalse(any("secret-token" in word for command in self.host.commands for word in command))
-        # A second one, for another token: another pod of the same image.
-        builds = len(self.host.ran("docker", "build"))
+        # A second one, for another token or after the source changed: built and loaded
+        # again, and the image before it does not stay behind without a name.
+        self.host.built = "sha256:changed"
         self.agent("another")
-        self.assertEqual(len(self.host.ran("docker", "build")), builds)
+        self.assertEqual(self.record()["images"][tag], "sha256:changed")
+        self.assertEqual(self.imported.count(tag), 2)
+        self.assertEqual(self.host.ran("docker", "image", "rm"), [["docker", "image", "rm", tag]])
         self.assertEqual(sum("delete" in c for c in self.host.ran("kubectl")), 2)
         self.down()
         self.assertEqual(self.host.images, before)
@@ -155,6 +158,15 @@ class OwnershipTest(LabCase):
         self.assertEqual(sum("collector-agent" in tag for tag in self.imported), 1)
         self.down()
         self.assertEqual(self.host.images, before)
+
+    def test_an_agent_does_not_replace_an_image_that_is_not_the_labs(self):
+        self.up()
+        self.agent()
+        tag = "apexrca-lab/collector-agent:" + self.record()["run_id"]
+        self.host.images[tag] = "sha256:another"
+        with self.assertRaisesRegex(LabError, "now another image"):
+            self.agent()
+        self.assertEqual(self.host.images[tag], "sha256:another")
 
     def test_no_agent_without_a_lab(self):
         with self.assertRaisesRegex(LabError, "no lab"):
@@ -387,6 +399,25 @@ class QueriesTest(unittest.TestCase):
         windows = [int(w) for q in queries for w in re.findall(r"rate\(container_[^[]*\[(\d+)s\]", q["expression"])]
         self.assertEqual(len(windows), 3)
         self.assertGreaterEqual(min(windows), 2 * 20 + 5)
+
+    def test_the_measuring_side_is_not_measured(self):
+        # An analysis that names one of the lab's own tools blames no part of the system.
+        measuring = {"prometheus", "otel-collector", "exporter", rcamanifests.AGENT}
+        tags = dict.fromkeys(("sut", *rcamanifests.THIRD_PARTY), "image")
+        kinds = {o["metadata"]["name"]: o["kind"] for o in rcamanifests.objects(tags, "") if o["kind"] in ("Deployment", "StatefulSet")}
+        queries = json.loads((rcalab.HERE / "queries.json").read_text())
+        checked = 0
+        for query in queries:
+            for metric, selector in re.findall(r"\b((?:container|go|kube_deployment)_\w+)\{([^}]*)\}", query["expression"]):
+                label = "deployment" if metric.startswith("kube_") else "pod"
+                pattern = re.search(rf'\b{label}=~"([^"]*)"', selector)[1]
+                seen = {name for name, kind in kinds.items() if (label == "pod" or kind == "Deployment")
+                        and re.fullmatch(pattern, name + "-7d9f-x2x" if label == "pod" else name)}
+                expected = {name for name, kind in kinds.items() if label == "pod" or kind == "Deployment"} - measuring
+                with self.subTest(query=query["name"], metric=metric):
+                    self.assertEqual(seen, expected)
+                checked += 1
+        self.assertEqual(checked, 7)
 
     def test_a_count_of_waiting_sessions_is_read_over_a_window(self):
         # Waits for the lock come and go within seconds: of the samples of a fault that

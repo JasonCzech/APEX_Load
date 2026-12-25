@@ -1,7 +1,7 @@
 [
   {
     "name": "pod_cpu_cores",
-    "expression": "sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[60s]))",
+    "expression": "sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=\"rca-lab\",pod=~\"(gateway|service|consumer|postgres|kafka)-.+\",container!=\"\",container!=\"POD\"}[60s]))",
     "unit": "cores",
     "semantics": "rate",
     "allowed_labels": [
@@ -13,7 +13,7 @@
   },
   {
     "name": "pod_cpu_throttled_percent",
-    "expression": "100 * sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[60s])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"}[60s]))",
+    "expression": "100 * sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=\"rca-lab\",pod=~\"(gateway|service|consumer|postgres|kafka)-.+\",container!=\"\",container!=\"POD\"}[60s])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{namespace=\"rca-lab\",pod=~\"(gateway|service|consumer|postgres|kafka)-.+\",container!=\"\",container!=\"POD\"}[60s]))",
     "unit": "percent",
     "semantics": "gauge",
     "allowed_labels": [
@@ -25,7 +25,7 @@
   },
   {
     "name": "pod_memory_bytes",
-    "expression": "sum by (namespace, pod) (container_memory_working_set_bytes{namespace=\"rca-lab\",container!=\"\",container!=\"POD\"})",
+    "expression": "sum by (namespace, pod) (container_memory_working_set_bytes{namespace=\"rca-lab\",pod=~\"(gateway|service|consumer|postgres|kafka)-.+\",container!=\"\",container!=\"POD\"})",
     "unit": "bytes",
     "semantics": "gauge",
     "allowed_labels": [
@@ -37,7 +37,7 @@
   },
   {
     "name": "go_gc_cpu_cores",
-    "expression": "sum by (namespace, pod) (rate(go_cpu_classes_gc_total_cpu_seconds_total{namespace=\"rca-lab\"}[30s]))",
+    "expression": "sum by (namespace, pod) (rate(go_cpu_classes_gc_total_cpu_seconds_total{namespace=\"rca-lab\",pod=~\"(gateway|service|consumer|postgres|kafka)-.+\"}[30s]))",
     "unit": "cores",
     "semantics": "rate",
     "allowed_labels": [
@@ -132,7 +132,7 @@
   },
   {
     "name": "deployment_replicas_desired",
-    "expression": "sum by (namespace, deployment) (kube_deployment_spec_replicas{namespace=\"rca-lab\"})",
+    "expression": "sum by (namespace, deployment) (kube_deployment_spec_replicas{namespace=\"rca-lab\",deployment=~\"gateway|service|consumer\"})",
     "unit": "replicas",
     "semantics": "gauge",
     "allowed_labels": [
@@ -144,7 +144,7 @@
   },
   {
     "name": "deployment_replicas_available",
-    "expression": "sum by (namespace, deployment) (kube_deployment_status_replicas_available{namespace=\"rca-lab\"})",
+    "expression": "sum by (namespace, deployment) (kube_deployment_status_replicas_available{namespace=\"rca-lab\",deployment=~\"gateway|service|consumer\"})",
     "unit": "replicas",
     "semantics": "gauge",
     "allowed_labels": [

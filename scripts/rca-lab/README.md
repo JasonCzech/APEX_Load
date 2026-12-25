@@ -55,6 +55,10 @@ source and the evidence kind of each; `kind` is not a field of the source, and a
 The container CPU rates are over 60 s, as the kubelet samples a container only every 10
 to 20 s; so they rise and fall up to a minute after the CPU does. Sessions that wait for a
 lock are averaged over 30 s, as each waits for a moment only and most samples find none.
+CPU, throttling, memory, garbage collection and replicas are read of the system only: the
+gateway, service, consumer, PostgreSQL and Kafka. Prometheus, the OpenTelemetry Collector
+and the exporter run in the same namespace, but they measure, and an analysis would take
+one of them for a suspect.
 
 ## What it may touch
 
@@ -163,7 +167,16 @@ In a plan, say what is right of both: the signature `load_generator`, and the va
 
 `collect.py` runs the trials of a plan, one after another, and records each in the
 corpus. A pilot of three (`pool`, `lock`, `healthy`) was recorded with it, one of them after
-a stop. Before the first trial you need:
+a stop.
+
+**The pilot is void for evaluation.** It tried out the lab, in a scratch corpus. The lab
+was then changed by what its trials showed: the lock query, which pods the queries read
+and where the collector agent runs. Two of the three, `pool-001` and `lock-001`, are
+`held_out` by their seeds, and reading them is in no ledger. Neither its trials nor its
+seed, `pilot-1`, may enter `docs/qa/rca-eval`. A real plan needs a new seed, and once its
+held-out trials exist, the lab and its queries must not be tuned by them.
+
+Before the first trial you need:
 
 - this lab, up, with `rcafaults.py cycle` passing;
 - a controller of this commit, outside the cluster and on this host, so that both have
@@ -211,8 +224,9 @@ this host's port 18490. The product's own collector agent asks it from inside th
 The agent reaches the controller as `host.docker.internal`, which Docker Desktop leads to
 this host's loopback address; on another Docker engine it may not. Its token goes that
 way unencrypted, but does not leave the host. The agent approves the lab's Prometheus and
-nothing else. `agent` again replaces it, for another token. `down` removes it and its image.
-It has a namespace of its own, as the queries read every pod of the lab's.
+nothing else. `agent` again builds it from the source as it is now and replaces it: run it
+after you check out another commit, and for another token. `down` removes it and its image.
+It has a namespace of its own, apart from the system that is measured.
 
 After a run the agent reads the whole run again, twice, within five minutes. In the pilot
 the second pass did not fit, at the 60 requests a minute that are the most a connection may

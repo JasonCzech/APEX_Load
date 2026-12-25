@@ -376,19 +376,20 @@ class Lab:
             if not self.nodes() or not self.owned["ready"]:
                 raise LabError("the lab is not running: rcalab.py up")
             tag = f"apexrca-lab/{rcamanifests.AGENT}:{self.owned['run_id']}"
-            built = self.owned["images"].get(tag)
-            if not built or self.image_id(tag) != built:
-                arch = ARCHITECTURES[self.engine()["Architecture"]]
-                say(f"building the collector agent for linux/{arch}")
-                # Named first, so that down finds it; one agent image for each lab.
-                self.owned["images"][tag] = None
-                self.save()
-                self.build(tag, arch, "apexload-collector-agent", HERE / "collector-agent.Dockerfile")
-                with open(self.state / "images.log", "ab") as log:
-                    stream_import(tag, arch, self.owned["node_id"], log)
-                # Only once the node has it: an agent command that failed before is done again.
-                self.owned["images"][tag] = self.image_id(tag)
-                self.save()
+            arch = ARCHITECTURES[self.engine()["Architecture"]]
+            say(f"building the collector agent for linux/{arch}")
+            # Every time, as the source may have changed since. The image before it goes
+            # first, or it would stay behind without a name.
+            if tag in self.owned["images"] and (left := self.remove_image(tag)):
+                raise LabError(left)
+            # Named before it is made, so that down finds it; one agent image for each lab.
+            self.owned["images"][tag] = None
+            self.save()
+            self.build(tag, arch, "apexload-collector-agent", HERE / "collector-agent.Dockerfile")
+            self.owned["images"][tag] = self.image_id(tag)
+            self.save()
+            with open(self.state / "images.log", "ab") as log:
+                stream_import(tag, arch, self.owned["node_id"], log)
             # Docker Desktop's name for the host reaches its loopback address too.
             objects = rcamanifests.agent_objects(tag, f"http://host.docker.internal:{controller_port}", collector_id, public_key, token)
             # A pod reads its token when it starts, so another token takes another pod.
@@ -414,6 +415,17 @@ class Lab:
             return None
         raise LabError(f"cannot look for image {tag}: {result.stderr.strip()[-300:]}")
 
+    def remove_image(self, tag: str) -> str | None:
+        """Remove a tag of the record's, unless it is another image now. Says why it was left."""
+        current = self.image_id(tag)
+        if current is None:
+            return None
+        if self.owned["images"][tag] not in (None, current):
+            return f"{tag} is now another image"
+        # Without force: an image something uses stays, and so does one with other tags.
+        result = self.execute(["docker", "image", "rm", tag], check=False)
+        return f"{tag}: {result.stderr.strip()[-200:]}" if result.returncode else None
+
     def wait_until_answering(self, timeout: float = 180) -> None:
         """Every route answers, as fast as it does once the service is warm."""
         deadline = time.monotonic() + timeout
@@ -438,18 +450,7 @@ class Lab:
                 if self.nodes():
                     raise LabError("the cluster is still there; the ownership record was kept")
             self.close_journal()
-            kept = []
-            for tag, recorded in owned["images"].items():
-                current = self.image_id(tag)
-                if current is None:
-                    continue
-                if recorded not in (None, current):
-                    kept.append(f"{tag} is now another image")
-                    continue
-                # Without force: an image something uses stays, and so does one with other tags.
-                result = self.execute(["docker", "image", "rm", tag], check=False)
-                if result.returncode:
-                    kept.append(f"{tag}: {result.stderr.strip()[-200:]}")
+            kept = [left for tag in owned["images"] if (left := self.remove_image(tag))]
             if kept:
                 raise LabError("the cluster is gone, but these images were left and the ownership record kept:\n  " + "\n  ".join(kept))
             self.kubeconfig.unlink(missing_ok=True)
