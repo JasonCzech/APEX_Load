@@ -5,6 +5,7 @@ import type { ELKConnection } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 
 import { elkCanEnable, elkMissing } from './captureConnectionModel'
+import ConnectionLinkTemplates from './ConnectionLinkTemplates'
 import { CaptureSetupHelp, CaptureCorrelationHelp, CaptureConnectionHealth } from './CaptureConnectionShared'
 import { useNavigationGuard } from '../hooks/NavigationGuardProvider'
 import { settingsHref } from './settingsNavigation'
@@ -192,6 +193,7 @@ function ELKConnectionEditor({ projectId, canManage = false, canView = true, sum
             <button className="btn btn-danger btn-sm" type="button" disabled={busy || editorOpen} onClick={() => setDeleting(connection.id)}>Delete</button>
             {deleting === connection.id && <div role="group" aria-label="Confirm connection deletion"><p>Delete {connection.name}? It will no longer be available for new tests. Existing run snapshots are unchanged.</p><button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={async () => { setBusy(true); try { await api.deleteELKConnection(projectId, connection.id); if (!mounted.current) return; setDeleting(null); if (editing?.id === connection.id) resetDraft(); await load() } catch (err) { setError(getErrorMessage(err, 'Delete failed')) } finally { setBusy(false) } }}>Confirm delete</button><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setDeleting(null)}>Keep connection</button></div>}
           </div>}
+          {canManage && !summaryOnly && <ConnectionLinkTemplates projectId={projectId} kind="elk" connectionId={connection.id} name={connection.name} />}
         </div>)}
       </div>
     )}

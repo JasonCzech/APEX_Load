@@ -1,0 +1,110 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+import { request } from '../hooks/apiClient'
+import { useNavigationGuard } from '../hooks/NavigationGuardProvider'
+import { getErrorMessage } from '../utils/errorUtils'
+
+const EMPTY = { ui_url: '', trace_template: '', window_template: '', entity_template: '' }
+type Templates = typeof EMPTY
+
+// ConnectionLinks is a connection's saved templates and those in effect (Go
+// ConnectionLinksResponse).
+interface ConnectionLinks {
+  revision: number
+  settings: Partial<Templates>
+  effective_trace_template?: string
+  effective_window_template?: string
+}
+
+const FIELDS: { key: Exclude<keyof Templates, 'ui_url'>; label: string; help: string }[] = [
+  { key: 'trace_template', label: 'Trace link', help: 'Opens one trace. Use {trace_id}, and {from_utc} and {to_utc} for the time around it.' },
+  { key: 'window_template', label: 'Time window link', help: 'Opens a part of a run. Use {from_utc} and {to_utc} only.' },
+  { key: 'entity_template', label: 'Entity link (optional)', help: 'Opens one monitored entity from a hypothesis\'s next steps. Use {entity_id}, and {from_utc} and {to_utc} if the page takes a time. Without one there are no entity links.' },
+]
+
+// ConnectionLinkTemplates edits how reports open a connection's product: a
+// trace, a time window and a monitored entity. The controller checks each
+// template against the connection's hosts and refuses a save over another
+// person's.
+export default function ConnectionLinkTemplates({ projectId, kind, connectionId, name }: { projectId: string; kind: 'dynatrace' | 'elk'; connectionId: string; name: string }) {
+  const [open, setOpen] = useState(false)
+  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Link templates<span className="sr-only"> of {name}</span></summary>
+    {open && <LinkTemplatesForm projectId={projectId} kind={kind} connectionId={connectionId} name={name} />}
+  </details>
+}
+
+function LinkTemplatesForm({ projectId, kind, connectionId, name }: { projectId: string; kind: 'dynatrace' | 'elk'; connectionId: string; name: string }) {
+  const path = `/projects/${encodeURIComponent(projectId)}/monitoring/connection-links/${kind}/${encodeURIComponent(connectionId)}`
+  const [links, setLinks] = useState<ConnectionLinks | null>(null)
+  const [draft, setDraft] = useState<Templates>(EMPTY)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [reload, setReload] = useState(0)
+
+  const show = (read: ConnectionLinks) => {
+    setLinks(read)
+    setDraft({ ...EMPTY, ...read.settings })
+  }
+  useEffect(() => {
+    const controller = new AbortController()
+    setError('')
+    request<ConnectionLinks>(path, { signal: controller.signal })
+      .then(read => { if (!controller.signal.aborted) show(read) })
+      .catch(err => { if (!controller.signal.aborted) setError(getErrorMessage(err, 'Unable to load the link templates')) })
+    return () => controller.abort()
+  }, [path, reload])
+
+  const saved: Templates = { ...EMPTY, ...links?.settings }
+  const dirty = Boolean(links) && (Object.keys(EMPTY) as (keyof Templates)[]).some(key => draft[key].trim() !== saved[key])
+  const save = async () => {
+    if (!links || busy) return false
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      show(await request<ConnectionLinks>(path, { method: 'PUT', body: JSON.stringify({ revision: links.revision, ...(Object.fromEntries(Object.entries(draft).map(([key, value]) => [key, value.trim()]))) }) }))
+      setNotice('Link templates saved. Reports use them at once.')
+      return true
+    } catch (err) {
+      setError((err as { status?: number })?.status === 409
+        ? 'The link templates changed since they were loaded, so yours were not saved. Load them again and repeat your change.'
+        : getErrorMessage(err, 'Unable to save the link templates'))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const now = useRef({ dirty, save, discard: () => setDraft(saved) })
+  now.current = { dirty, save, discard: () => setDraft(saved) }
+  const guard = useMemo(() => ({
+    id: `connection-links-${kind}-${connectionId}`,
+    label: `link templates of ${name}`,
+    isDirty: () => now.current.dirty,
+    save: () => now.current.save(),
+    discard: () => now.current.discard(),
+  }), [connectionId, kind, name])
+  useNavigationGuard(guard, dirty)
+
+  const effective = { trace_template: links?.effective_trace_template, window_template: links?.effective_window_template, entity_template: undefined }
+  const change = (key: keyof Templates, value: string) => {
+    setNotice('')
+    setDraft(current => ({ ...current, [key]: value }))
+  }
+  return <div role="group" aria-label={`Link templates of ${name}`}>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {error && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setReload(value => value + 1)}>Load again</button>}
+    {notice && <p role="status">{notice}</p>}
+    {!links && !error && <p role="status">Loading the link templates…</p>}
+    {links && <>
+      <p>Each is an HTTPS address on one of the connection's own hosts{kind === 'elk' ? ' or on Kibana\'s' : ''}, with the values to fill in.</p>
+      <div className="capture-form-grid">
+        {kind === 'elk' && <label><span>Kibana URL for links</span><input type="url" value={draft.ui_url} placeholder="https://kibana.example.com" disabled={busy} onChange={event => change('ui_url', event.target.value)} /><small>With it, trace and time window links open Discover unless a template says otherwise.</small></label>}
+        {FIELDS.map(field => <label key={field.key}><span>{field.label}</span><input type="text" autoComplete="off" spellCheck={false} maxLength={2048} value={draft[field.key]} placeholder={effective[field.key] || ''} disabled={busy} onChange={event => change(field.key, event.target.value)} /><small>{field.help}{!saved[field.key] && effective[field.key] ? ' The one shown is used while this is empty.' : ''}</small></label>)}
+      </div>
+      <button type="button" className="btn btn-primary btn-sm" disabled={busy || !dirty} onClick={() => void save()}>{busy ? 'Saving…' : 'Save link templates'}</button>
+    </>}
+  </div>
+}

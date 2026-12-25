@@ -496,8 +496,10 @@ without links and with `links_unavailable`.
   Dynatrace connections have no default until a template is saved (use your
   tenant's timeframe parameters). `GET /api/v1/tests/{id}/archive/root-cause/links?from=&to=`
   (viewer) compiles them for one window of the run; the root-cause
-  investigation offers them as "Open this window in …". Templates are set
-  through the API; the dashboard has no editor for them yet.
+  investigation offers them as "Open this window in …". Project
+  administrators edit the trace, window and entity templates, and an ELK
+  connection's Kibana URL, under **Link templates** of the connection in
+  Settings › Test Capture & Publishing, or through the API.
 - **Entity templates.** An `entity_template` opens one monitored entity. It must use
   `{entity_id}`, may use `{from_utc}` and `{to_utc}`, and refuses `{trace_id}`; it is
   validated like the others and has no default. An analysis's response offers it

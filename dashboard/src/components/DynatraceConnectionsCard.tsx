@@ -5,6 +5,7 @@ import type { DynatraceConnection } from '../types'
 import { getErrorMessage } from '../utils/errorUtils'
 
 import { dynatraceMissing } from './captureConnectionModel'
+import ConnectionLinkTemplates from './ConnectionLinkTemplates'
 import { CaptureSetupHelp, CaptureCorrelationHelp, CaptureConnectionHealth } from './CaptureConnectionShared'
 import { useNavigationGuard } from '../hooks/NavigationGuardProvider'
 import { settingsHref } from './settingsNavigation'
@@ -190,6 +191,7 @@ function DynatraceConnectionEditor({ projectId, canManage = false, summaryOnly =
           {canManage && !summaryOnly && <div className="capture-actions"><button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen} onClick={() => { setEditing(c); setDraft(draftFrom(c)); setOauthScopesText(null); setNumberDrafts({}); setEditorOpen(true); setNotice('') }}>Edit</button><button className="btn btn-secondary btn-sm" type="button" disabled={busy || editorOpen || dynatraceMissing(draftFrom(c), c).length > 0} onClick={() => void inspect(c.id, 'verify')}>Test saved connection</button><button className="btn btn-danger btn-sm" type="button" disabled={busy || editorOpen} onClick={() => setDeleting(c.id)}>Delete</button>
             <button type="button" className="btn btn-secondary btn-sm" disabled={busy || editorOpen} onClick={() => chooseDiscoveryConnection(c.id)}>Discover metrics and entities</button>
             {deleting === c.id && <div role="group" aria-label="Confirm connection deletion"><p>Delete {c.name}? It will no longer be available for new tests. Existing run snapshots are unchanged.</p><button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={async () => { setBusy(true); try { await api.deleteDynatraceConnection(projectId, c.id, c.revision); if (!mounted.current) return; setDeleting(null); if (editing?.id === c.id) resetDraft(); await load() } catch (err) { setError(getErrorMessage(err, 'Delete failed')) } finally { setBusy(false) } }}>Confirm delete</button><button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setDeleting(null)}>Keep connection</button></div>}</div>}
+          {canManage && !summaryOnly && projectId && <ConnectionLinkTemplates projectId={projectId} kind="dynatrace" connectionId={c.id} name={c.name} />}
         </div>)}
       </div>
     )}
