@@ -51,7 +51,7 @@ const (
 	maxRCAProvisionalReadings     = 5
 	maxRCAProvisionalChanges      = 5
 	maxRCAProvisionalExplanations = 3
-	maxRCAProvisionalMissing      = 12
+	maxRCAProvisionalMissing      = 13
 	maxRCAProvisionalBytes        = 32 << 10
 	rcaProvisionalRetention       = 30 * time.Minute
 	rcaProvisionalSweepInterval   = time.Minute
@@ -733,6 +733,7 @@ var rcaProvisionalAlwaysMissing = []string{
 	"Comparison with the run's other loads: a change that came with the load step, or in this level's first intervals, may not be found",
 	"Request-level evidence: calls, dependencies, errors and phases",
 	"Approved system mappings",
+	"Monitor events, logs and traces, such as restarts, deployments and alerts",
 	"Monitor data that arrives later",
 }
 

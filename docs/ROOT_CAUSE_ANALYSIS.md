@@ -2885,12 +2885,14 @@ and what the run's monitors have delivered. Every reading lists what it lacks:
   the load step, or in the level's first intervals, may not be found
 - request-level evidence (calls, dependencies, errors and phases)
 - approved system mappings
+- monitor events, logs and traces, such as restarts, deployments and alerts
 - monitor data that arrives later
 
 It also names a monitor source it left out because that source could not be read
 or holds more than one reading takes, and a source from which nothing was read for
 the level: its collection may have failed, it may be polled too rarely, or its
-data may not have arrived yet. It says when the run's oldest intervals are no
+data may not have arrived yet. A source set up to give no metric, such as
+Kubernetes events, is not named there. It says when the run's oldest intervals are no
 longer in memory. Changes that chance explains are not listed. A possible
 explanation is never more than `low` confidence, whatever the evidence, and has no
 probability.

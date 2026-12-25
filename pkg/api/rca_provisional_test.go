@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/dynatrace"
+	"github.com/jasonczech/apexload/pkg/elastic"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/livetable"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
@@ -860,6 +862,9 @@ func TestRCAProvisionalNamesASourceThatGaveNothing(t *testing.T) {
 		"never delivered":                      {"linux-hosts", nil, 0, true},
 		"one sample in the level":              {"linux-hosts", []int{-40, 40}, 0, false},
 		"only after the level":                 {"linux-hosts", []int{241}, 0, true},
+		"cloud minute reaches in":              {"cloudwatch", []int{-80, -20}, 0, false},
+		"cloud minute ends at the start":       {"cloudwatch", []int{-60}, 0, true},
+		"azure minute reaches in":              {"azure-monitor", []int{-20}, 0, false},
 		"provider with earlier points only":    {provider, []int{-120, -60}, 60, true},
 		"provider's bucket reaches in":         {provider, []int{-10}, 300, false},
 		"provider that never gave a point":     {provider, nil, 0, true},
@@ -903,6 +908,41 @@ func TestRCAProvisionalNamesASourceThatGaveNothing(t *testing.T) {
 	_, missing := rcaProvisionalMonitorPoints(context.Background(), run, jobs, level, (&liveMonitors{}).sources(), defaultRCAProvisionalLimits)
 	if len(missing) != 1 || !strings.HasSuffix(missing[0], ": Source a, Source b, Source c, 2 more") {
 		t.Fatalf("%q", missing)
+	}
+}
+
+// A source that gives only events, logs or traces never has a metric point, so it is
+// not silent for lacking one. One that is to give any metric still is.
+func TestRCAProvisionalEventSourceIsNotSilent(t *testing.T) {
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	run := rcaProvisionalSnapshot{id: "r", project: "p", started: started}
+	level := rca.LoadLevel{Start: started.Add(10 * time.Minute), End: started.Add(14 * time.Minute)}
+	for name, tc := range map[string]struct {
+		source storage.MonitorSource
+		silent bool
+	}{
+		"kubernetes":            {storage.MonitorSource{Pack: monitorprovider.PackKubernetes, Kubernetes: &storage.KubernetesSelection{Namespaces: []string{"shop"}}}, false},
+		"elastic logs":          {storage.MonitorSource{Pack: monitorprovider.PackElastic, Elastic: &elastic.Selection{Logs: true, Errors: true, Queries: []elastic.Query{{Name: "slow", Kind: "log"}}}}, false},
+		"elastic metric":        {storage.MonitorSource{Pack: monitorprovider.PackElastic, Elastic: &elastic.Selection{Logs: true, Metrics: []elastic.MetricSelection{{Name: "cpu"}}}}, true},
+		"elastic health":        {storage.MonitorSource{Pack: monitorprovider.PackElastic, Elastic: &elastic.Selection{ClusterHealth: true}}, true},
+		"elastic query":         {storage.MonitorSource{Pack: monitorprovider.PackElasticQuery, ElasticQuery: &storage.ElasticQuerySelection{}}, true},
+		"log analytics":         {storage.MonitorSource{Pack: monitorprovider.PackLogAnalytics, LogAnalytics: &storage.LogAnalyticsSelection{}}, true},
+		"dynatrace problems":    {storage.MonitorSource{Pack: monitorprovider.PackDynatrace, Dynatrace: &dynatrace.Selection{Problems: true, Grail: []dynatrace.GrailQuery{{Name: "errors", Kind: "log"}}}}, false},
+		"dynatrace metric":      {storage.MonitorSource{Pack: monitorprovider.PackDynatrace, Dynatrace: &dynatrace.Selection{Problems: true, Metrics: []dynatrace.MetricSelection{{Name: "cpu"}}}}, true},
+		"dynatrace grail value": {storage.MonitorSource{Pack: monitorprovider.PackDynatrace, Dynatrace: &dynatrace.Selection{Grail: []dynatrace.GrailQuery{{Name: "cpu", Kind: "metric"}}}}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.source.ID, tc.source.Name = "source-a", "Source a"
+			job := storage.RunMonitorJob{ID: "a", StartedAt: started, NextSequence: 1, Source: tc.source}
+			_, missing := rcaProvisionalMonitorPoints(context.Background(), run, []storage.RunMonitorJob{job}, level, (&liveMonitors{}).sources(), defaultRCAProvisionalLimits)
+			var want []string
+			if tc.silent {
+				want = []string{rcaProvisionalSourcesSilent + "Source a"}
+			}
+			if !slices.Equal(missing, want) {
+				t.Fatalf("missing %q, want %q", missing, want)
+			}
+		})
 	}
 }
 

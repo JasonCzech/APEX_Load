@@ -455,6 +455,9 @@ func rcaProvisionalMonitorPoints(ctx context.Context, run rcaProvisionalSnapshot
 	var quiet []storage.MonitorSource
 	heard := map[string]bool{}
 	for _, job := range jobs {
+		if !rcaProvisionalMeasures(job.Source) {
+			continue
+		}
 		var read []analysis.MetricPoint
 		reason := ""
 		switch {
@@ -468,10 +471,12 @@ func rcaProvisionalMonitorPoints(ctx context.Context, run rcaProvisionalSnapshot
 			continue
 		}
 		quiet = append(quiet, job.Source)
+		// A collector's points do not carry the bucket they are of.
+		width := collectorPacks[job.Source.Pack].bucket
 		for _, point := range read {
 			if !point.TimestampUTC.After(level.End) && !point.TimestampUTC.Before(run.started) {
 				points = append(points, point)
-				heard[job.Source.ID] = heard[job.Source.ID] || rcaProvisionalReaches(point, level.Start)
+				heard[job.Source.ID] = heard[job.Source.ID] || rcaProvisionalReaches(point, width, level.Start)
 			}
 		}
 	}
@@ -488,10 +493,26 @@ func rcaProvisionalMonitorPoints(ctx context.Context, run rcaProvisionalSnapshot
 	return points, missing
 }
 
+// rcaProvisionalMeasures reports whether a source is set up to give any metric.
+// One that gives only events, logs or traces has no points however well it works,
+// so their absence says nothing of it.
+func rcaProvisionalMeasures(source storage.MonitorSource) bool {
+	switch {
+	case source.Pack == monitorprovider.PackKubernetes:
+		return false
+	case source.Elastic != nil && (source.Elastic.ClusterHealth || source.Elastic.KibanaHealth || source.Elastic.LogstashHealth):
+		return true // health is measured, but not declared as a metric
+	}
+	metrics, dynamic := metricSLASourceMetrics(source)
+	return dynamic || len(metrics) > 0
+}
+
 // rcaProvisionalReaches reports whether a point is of a time or bucket that is
-// not over before start.
-func rcaProvisionalReaches(point analysis.MetricPoint, start time.Time) bool {
-	return !point.TimestampUTC.Before(start) || point.Provider != nil && point.Provider.WindowKind != "instant" && point.Provider.BucketEnd.After(start)
+// not over before start. width is that of the buckets a collector times at their
+// start, 0 for readings taken at an instant.
+func rcaProvisionalReaches(point analysis.MetricPoint, width time.Duration, start time.Time) bool {
+	return !point.TimestampUTC.Before(start) || point.TimestampUTC.Add(width).After(start) ||
+		point.Provider != nil && point.Provider.WindowKind != "instant" && point.Provider.BucketEnd.After(start)
 }
 
 // rcaProvisionalSourcesSilent does not say why: a source may have failed, never
