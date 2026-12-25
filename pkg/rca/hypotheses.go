@@ -1199,6 +1199,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		}
 		verdicts = append(verdicts, symptomVerdicts(symptom.Anomaly, all, results, became))
 		breached[symptom.ID] = s.Target.Status == TargetFail && !s.Target.Ambiguous
+		if s.Target.Status == TargetFail {
+			// It has no peak to be ranked by, and matters more than any change.
+			peak[symptom.ID] = math.Inf(1)
+		}
 	}
 	placeLoose(merged, loose, verdicts)
 	hypotheses := make([]Hypothesis, 0, len(merged))
@@ -1325,10 +1329,14 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		h.States = append(h.States, state.ID)
 	}
 	connected, precedes, allFollow := false, false, len(r.Supporting) > 0
+	// counts says some connected evidence did not begin after the symptom, which
+	// alone earns more than low, and earlier that one series is both connected and
+	// first.
+	counts, earlier := false, false
 	// qualifying is the strongest observation that is itself both connected
 	// and first, by its onset or by the lag through the run: only one series
 	// that is both allows high confidence. ceiling is the most any connected
-	// observation's size allows.
+	// observation that counts allows by its size.
 	var qualifying *signatures.Observation
 	ceiling := ConfidenceLow
 	var sized, noted, lagged []string
@@ -1353,6 +1361,8 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		h.Supporting = append(h.Supporting, causes[o.AnomalyID].Evidence...)
 		connected = connected || o.Connected
 		precedes = precedes || o.Order == signatures.Precedes
+		counted := o.Connected && o.Order != signatures.Follows
+		counts, earlier = counts || counted, earlier || counted && o.Order == signatures.Precedes
 		fit := fits[o.AnomalyID]
 		if fit.reason != "" {
 			sized = append(sized, fit.reason)
@@ -1360,7 +1370,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		if fit.note != "" {
 			noted = append(noted, fit.note)
 		}
-		if o.Connected && (fit.ceiling == "" || confidenceOrder(fit.ceiling) < confidenceOrder(ceiling)) {
+		if counted && (fit.ceiling == "" || confidenceOrder(fit.ceiling) < confidenceOrder(ceiling)) {
 			if ceiling = fit.ceiling; ceiling == "" {
 				ceiling = ConfidenceHigh
 			}
@@ -1393,12 +1403,12 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		h.Confidence = ConfidenceLow
 	case qualifying != nil && clean:
 		h.Confidence = ConfidenceHigh
-	case connected:
+	case counts:
 		h.Confidence = ConfidenceMedium
 	default:
 		h.Confidence = ConfidenceLow
 	}
-	if connected && confidenceOrder(h.Confidence) < confidenceOrder(ceiling) {
+	if counts && confidenceOrder(h.Confidence) < confidenceOrder(ceiling) {
 		h.Confidence = ceiling
 	}
 	if sig.Ceiling != "" && confidenceOrder(h.Confidence) < confidenceOrder(sig.Ceiling) {
@@ -1424,7 +1434,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		switch {
 		case connected && !apart && !allFollow:
 			h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonSameRequests)
-		case precedes && connected && len(sized) > 0:
+		case earlier:
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence began before the symptom by more than both onsets' uncertainty")
 		case precedes && connected:
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "no single series is both connected and earlier: the one that began before the symptom is not the connected one")
@@ -1434,6 +1444,8 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence began after the symptom, while it was under way")
 		case len(lagged) > 0:
 			h.ConfidenceReasons = append(h.ConfidenceReasons, uniqueSorted(lagged)...)
+		case connected && !counts:
+			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence connected to the symptom began after it, while it was under way")
 		default:
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence and the symptom began within their onsets' uncertainty, so their order is unknown")
 		}
@@ -1530,7 +1542,8 @@ func strongestState(states []signatures.State) *signatures.State {
 
 // rankDeeperFirst lifts a hypothesis about something behind a dependency just
 // above the one that only names the dependency, when they share a symptom:
-// the deeper cause says why the dependency slowed or failed.
+// the deeper cause says why the dependency slowed or failed. One that is less
+// certain is lifted only when some of its evidence did not follow the symptom.
 func rankDeeperFirst(hypotheses []Hypothesis, walker graphWalker) []Hypothesis {
 	for i := 0; i < len(hypotheses); i++ {
 		if !signatures.Downstream(hypotheses[i].Signature) {
@@ -1542,7 +1555,8 @@ func rankDeeperFirst(hypotheses []Hypothesis, walker graphWalker) []Hypothesis {
 		}
 		deeper := func(h Hypothesis) bool {
 			return !signatures.Downstream(h.Signature) && aboutSystem(h.Signature) && slices.ContainsFunc(h.Nodes, func(id string) bool { return behind[id] }) &&
-				slices.ContainsFunc(h.Symptoms, func(id string) bool { return slices.Contains(hypotheses[i].Symptoms, id) })
+				shareAny(h.Symptoms, hypotheses[i].Symptoms) &&
+				(confidenceOrder(h.Confidence) <= confidenceOrder(hypotheses[i].Confidence) || !h.onlyFollows(hypotheses[i].Symptoms))
 		}
 		var above, below []Hypothesis
 		var names []string
@@ -1569,6 +1583,21 @@ func rankDeeperFirst(hypotheses []Hypothesis, walker graphWalker) []Hypothesis {
 		i += len(above)
 	}
 	return hypotheses
+}
+
+// onlyFollows reports whether all the changes behind a hypothesis began after
+// those of the symptoms it explains.
+func (h Hypothesis) onlyFollows(symptoms []string) bool {
+	follows := false
+	for _, step := range h.Chain {
+		if slices.Contains(symptoms, step.To) {
+			if step.Relation != signatures.Follows {
+				return false
+			}
+			follows = true
+		}
+	}
+	return follows
 }
 
 // partialCheckEnd ends the span checked for cut bursts when a device's kept

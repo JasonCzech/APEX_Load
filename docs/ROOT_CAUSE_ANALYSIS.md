@@ -2037,10 +2037,9 @@ device's launch and screen times.
   measured; without a model they show neither. The
   model only lowers a word; the rules and the validity caps stay as ceilings,
   and what comes from what is still decided by the evidence. A model records the
-  scoring fingerprint it was fitted to (`rca.ScoringFingerprint`: the engine
-  version without the model). On any other it is not used, and
-  `confidence_model_stale` says so. The fingerprint does not cover the archive
-  adapter's version, so a change of adapter that moves scores needs a new fit too.
+  scoring fingerprint it was fitted to (`rca.Params.ConfidenceFingerprint`: the
+  engine version without the model, and the archive adapter's). On any other it is not used, and
+  `confidence_model_stale` says so.
   `apexctl rca confidence fit` makes the file from a corpus that meets its
   minimums ([how](qa/rca-eval/README.md#fitting-the-confidence-model)).
 - **Hypotheses** carry the symptoms they explain (one cause behind several
@@ -2510,7 +2509,7 @@ summary's view lists its own findings the same way, with no hypothesis.
   requested, its revision), the run's validity, the series judged, a
   sentence saying how to read the outcome, and the hypotheses in their ranked order (highest
   confidence first, except that a cause ranks above the dependency it lies
-  behind and what follows from a cause directly after it), with
+  behind, unless it is less certain and only began after the symptom, and what follows from a cause directly after it), with
   their confidence reasons, evidence chain, contradicting evidence,
   competing hypotheses and the check that would disprove each. With no
   hypothesis open, the panel draws the run's largest changes (the anomalies
@@ -2669,7 +2668,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   the newest earlier run whose workload the baseline qualification does not refuse.
   A cause in both is `recurring`. One in only one of them is `new` or `resolved`
   only when the other analysis could have found it: it could judge the signature for
-  every symptom, it judged every kind of evidence that showed the cause, at that
+  every symptom, it has no cause of the signature elsewhere with evidence at that
+  place too, it judged every kind of evidence that showed the cause, at that
   place and against the same, its list of hypotheses and its changes were not cut, its
   budget did not run out before the hypotheses, its run was not invalid and the same
   engine version made both. Against the same means that what showed within the run

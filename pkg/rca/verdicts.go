@@ -120,7 +120,8 @@ func observationIDs(observations []signatures.Observation) []string {
 	return ids
 }
 
-// boundVerdicts keeps the verdicts of the largest symptoms, largest first,
+// boundVerdicts keeps the verdicts of the largest symptoms, largest first and
+// breached targets without an onset before them,
 // and clears references to hypotheses that were not kept.
 func boundVerdicts(verdicts []SymptomVerdicts, peak map[string]float64, hypotheses []Hypothesis) ([]SymptomVerdicts, []Limitation) {
 	slices.SortStableFunc(verdicts, func(a, b SymptomVerdicts) int {

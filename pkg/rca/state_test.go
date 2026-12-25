@@ -3,6 +3,7 @@ package rca
 import (
 	"fmt"
 	"math"
+	"math/rand"
 	"slices"
 	"strings"
 	"testing"
@@ -402,5 +403,18 @@ func TestAPartOfAThingIsNotItsLimit(t *testing.T) {
 	held := judgeStates([]Series{user, idle}, oneLevel(stateBuckets), DefaultDetectParams)
 	if _, said := held[user.ID]; said || len(held[idle.ID].levels) != 1 || held[idle.ID].levels[0].State != StateSaturated {
 		t.Fatalf("%+v", held)
+	}
+}
+
+// A target breached throughout is judged first, however many changes there were.
+func TestVerdictsOfABreachedTargetAreKept(t *testing.T) {
+	input := stateRun(wobbling(900), TargetFail, oneLevel(stateBuckets), stateSeries(signatures.KindCPU, "%", 100, wobbling(99)))
+	for i := range MaxVerdictSymptoms + 5 {
+		s := detectSeries(fmt.Sprintf("transaction/t%02d/p95_ms", i), stepped(rand.New(rand.NewSource(int64(i))), stateBuckets, stateBuckets/2, 200, 900, 5))
+		input.Detection.Series = append(input.Detection.Series, s)
+	}
+	a := Analyze(input, nil)
+	if len(a.Verdicts) != MaxVerdictSymptoms || !hasLimitation(a.Limitations, LimitationVerdictsTruncated) || a.Verdicts[0].Symptom != "transaction_rule:1" {
+		t.Fatalf("%d verdicts, the first for %s", len(a.Verdicts), a.Verdicts[0].Symptom)
 	}
 }

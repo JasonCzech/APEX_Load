@@ -568,3 +568,84 @@ func TestAnEarlierEpisodeDoesNotOrderTheOneThatBeganWithTheSymptom(t *testing.T)
 		}
 	}
 }
+
+// evictions are pods evicted at the service the fixture's cause is of, or at
+// another connected to the symptom, each at its time.
+func evictions(series []Series, graph GraphInput, at ...time.Duration) ([]Anomaly, []Series, Graph) {
+	node := series[1].Nodes
+	series = series[:1:1]
+	var out []Anomaly
+	for i, onset := range at {
+		id := "event/k8s/api-" + string(rune('a'+i)) + "/eviction"
+		series = append(series, Series{ID: id, Kind: SeriesEvent, Events: EventsRare, Measures: signatures.KindEviction, Role: RoleCause, Nodes: node})
+		out = append(out, Anomaly{ID: id, Series: id, Onset: detectStart.Add(onset), End: detectStart.Add(onset + time.Minute), OnsetUncertainty: 10 * time.Second, Scope: ScopeTime, Direction: DirectionIncrease, PeakZ: 10})
+	}
+	built, _ := BuildGraph(graph, nil)
+	return out, series, built
+}
+
+func fixtureGraph() GraphInput {
+	return GraphInput{
+		Calls:    []GraphCall{{Transaction: "checkout", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local"}},
+		Entities: []GraphEntity{{Provider: "dynatrace", ID: "SERVICE-1", Name: "api.shop.local", Type: "SERVICE"}},
+		Mappings: []GraphMapping{{ID: "m", Revision: 1, Dependency: "http:api.shop.local", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: MappingApproved}},
+	}
+}
+
+// What keeps coming back is low, and so is what only came after the symptom: the
+// two together are no more. One that came first alone is what it was.
+func TestWeakEvidenceDoesNotAddUpToMedium(t *testing.T) {
+	anomalies, series, _ := hypothesisFixture(0, 10*time.Second, true)
+	for name, tc := range map[string]struct {
+		at         []time.Duration
+		recurring  bool
+		confidence string
+	}{
+		"one that keeps coming back":    {[]time.Duration{8 * time.Minute}, true, ConfidenceLow},
+		"one after the symptom":         {[]time.Duration{13 * time.Minute}, false, ConfidenceLow},
+		"both":                          {[]time.Duration{8 * time.Minute, 13 * time.Minute}, true, ConfidenceLow},
+		"one before, and another after": {[]time.Duration{8 * time.Minute, 13 * time.Minute}, false, ConfidenceHigh},
+	} {
+		evicted, of, graph := evictions(series, fixtureGraph(), tc.at...)
+		evicted[0].Recurring = tc.recurring
+		hypotheses, _, _ := Hypothesize(append([]Anomaly{anomalies[0]}, evicted...), of, allJudged(of), graph, oneLevel(200), DefaultDetectParams)
+		if h := hypothesisFor(hypotheses, "node_pressure"); h == nil || h.Confidence != tc.confidence || len(h.Chain) != len(tc.at) {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}
+
+// A cause behind a dependency that only began after the symptom is no reason to
+// doubt the dependency, which stays first.
+func TestALaterCauseIsNotLiftedAboveItsDependency(t *testing.T) {
+	anomalies, series, _ := hypothesisFixture(0, 10*time.Second, true)
+	server := downstreamSeries("http:api.shop.local", "server_ms", signatures.KindDownstreamLatency, nil)
+	slowed := Anomaly{ID: "server", Series: server.ID, Onset: detectStart.Add(8 * time.Minute), End: detectStart.Add(20 * time.Minute), OnsetUncertainty: 10 * time.Second, Scope: ScopeTime, Direction: DirectionIncrease, PeakZ: 12}
+	for at, first := range map[time.Duration]string{8 * time.Minute: "node_pressure", 13 * time.Minute: "downstream_slowdown"} {
+		evicted, of, graph := evictions(series, fixtureGraph(), at)
+		of = append(of, server)
+		hypotheses, _, _ := Hypothesize(append([]Anomaly{anomalies[0], slowed}, evicted...), of, allJudged(of), graph, oneLevel(200), DefaultDetectParams)
+		near, deep := hypothesisFor(hypotheses, "downstream_slowdown"), hypothesisFor(hypotheses, "node_pressure")
+		if near == nil || deep == nil || hypotheses[0].Signature != first || confidenceOrder(near.Confidence) > confidenceOrder(ConfidenceMedium) {
+			t.Fatalf("evicted at %s: %+v", at, hypotheses)
+		}
+		if behind := reasonWith(near.ConfidenceReasons, ReasonCauseBehind); behind != (first == "node_pressure") {
+			t.Errorf("evicted at %s: %v", at, near.ConfidenceReasons)
+		}
+	}
+}
+
+// That the connected series is not the earlier one is said whatever limits it.
+func TestALimitDoesNotHideThatNoSeriesIsBothConnectedAndEarlier(t *testing.T) {
+	anomalies, series, graph := hypothesisFixture(10*time.Minute, 10*time.Second, true)
+	anomalies[1].Pattern = PatternBursts
+	other := Series{ID: "monitor/other", Kind: SeriesProvider, Measures: signatures.KindCPU}
+	earlier := anomalies[1]
+	earlier.ID, earlier.Series, earlier.Pattern, earlier.Onset = "earlier", other.ID, "", detectStart.Add(7*time.Minute)
+	series = append(series, other)
+	hypotheses, _, _ := Hypothesize(append(anomalies, earlier), series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+	h := hypothesisFor(hypotheses, "resource_pressure")
+	if h == nil || h.Confidence != ConfidenceMedium || !reasonWith(h.ConfidenceReasons, "no single series is both connected and earlier") || reasonWith(h.ConfidenceReasons, "the evidence began before") {
+		t.Fatalf("%+v", h)
+	}
+}
