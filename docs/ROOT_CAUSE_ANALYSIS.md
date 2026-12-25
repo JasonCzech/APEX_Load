@@ -1604,6 +1604,11 @@ device's launch and screen times.
   - `co_recovered`: both ended, the cause at most 3 of the wider buckets and
     the clock uncertainty after the symptom and at most 5 minutes before it.
 
+  A fault that comes and goes is judged by the episode at hand: where a series
+  changed again as the symptom began, too close to it to order, its earlier
+  episodes that were over by then are no evidence for that symptom, so they do not
+  make the cause come first. Events are over at once and keep their own rule.
+
   A cause that began later than its symptom is never compared, nor are discrete
   events. At most 32 causes of a symptom, connected ones and then the strongest
   first, and 2,000 pairs in all are (`temporal_pairs_capped`). On synthetic

@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -528,6 +529,42 @@ func TestACauseLongOverSettlesNoCheck(t *testing.T) {
 		h := hypothesisFor(hypotheses, "resource_pressure")
 		if h == nil || h.FalsificationResult == nil || h.FalsificationResult.Status != want {
 			t.Errorf("recovered %t: %+v", recovered, h)
+		}
+	}
+}
+
+// A fault that comes back: the episode that ended before the symptom does not
+// say that the one which began with it came first.
+func TestAnEarlierEpisodeDoesNotOrderTheOneThatBeganWithTheSymptom(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lead, end  time.Duration // of the earlier episode
+		later      time.Duration
+		direction  string
+		relations  []string
+		confidence string
+	}{
+		"ended, and came back with the symptom": {7 * time.Minute, 8 * time.Minute, 10 * time.Minute, DirectionIncrease, []string{RelationUnordered}, ConfidenceMedium},
+		"ended, and came back before it":        {7 * time.Minute, 8 * time.Minute, 9 * time.Minute, DirectionIncrease, []string{RelationPrecedes, RelationPrecedes}, ConfidenceHigh},
+		"still under way":                       {7 * time.Minute, 15 * time.Minute, 10 * time.Minute, DirectionIncrease, []string{RelationPrecedes, RelationUnordered}, ConfidenceHigh},
+		"ended, and fell with the symptom":      {7 * time.Minute, 8 * time.Minute, 10 * time.Minute, DirectionDecrease, []string{RelationPrecedes}, ConfidenceHigh},
+	} {
+		anomalies, series, graph := hypothesisFixture(tc.lead, 10*time.Second, true)
+		again := anomalies[1]
+		anomalies[1].End, anomalies[1].Recovered = detectStart.Add(tc.end), true
+		again.ID, again.Onset, again.Direction = "cpu-again", detectStart.Add(tc.later), tc.direction
+		anomalies = append(anomalies, again)
+		hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+		h := hypothesisFor(hypotheses, "resource_pressure")
+		if h == nil {
+			t.Errorf("%s: no hypothesis", name)
+			continue
+		}
+		var relations []string
+		for _, step := range h.Chain {
+			relations = append(relations, step.Relation)
+		}
+		if !slices.Equal(relations, tc.relations) || h.Confidence != tc.confidence {
+			t.Errorf("%s: %v %s, want %v %s: %v", name, relations, h.Confidence, tc.relations, tc.confidence, h.ConfidenceReasons)
 		}
 	}
 }

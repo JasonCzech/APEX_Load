@@ -478,6 +478,21 @@ func onsetOrder(cause, symptom Anomaly) string {
 	return signatures.Unordered
 }
 
+// seriesDirection is a series and the way it changed.
+type seriesDirection struct{ series, direction string }
+
+// beganWith is what changed as the symptom began, too close to it to say which
+// was first.
+func beganWith(symptom Anomaly, anomalies []Anomaly) map[seriesDirection]bool {
+	out := map[seriesDirection]bool{}
+	for _, a := range anomalies {
+		if a.ID != symptom.ID && a.Scope == symptom.Scope && a.End.After(symptom.Onset) && onsetOrder(a, symptom) == signatures.Unordered {
+			out[seriesDirection{a.Series, a.Direction}] = true
+		}
+	}
+	return out
+}
+
 // loadCoincident reports whether an onset fell at a load step: within its
 // uncertainty of the settle period that starts a level.
 func loadCoincident(a Anomaly, levels []LoadLevel, settle time.Duration) bool {
@@ -744,6 +759,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		if names := validity.overlapping(symptom); len(names) > 0 {
 			ctx.Available[signatures.KindValidityAnomaly] = signatures.Availability{Any: true, Names: names}
 		}
+		began := beganWith(symptom, anomalies)
 		causes := map[string]Anomaly{}
 		fits := map[string]dependencyFit{}
 		causeNodes := map[string][]string{}
@@ -760,6 +776,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			pressure := evidence == signatures.KindGeneratorPressure && a.Direction == DirectionIncrease
 			strained := s.Kind == SeriesDeviceMetric && a.Direction == DirectionIncrease
 			if a.Onset.Before(windowStart) && (!pressure && !strained || s.Kind == SeriesEvent || !a.End.After(symptom.Onset)) || a.Onset.After(symptom.End) {
+				continue
+			}
+			if s.eventRule() == "" && s.Kind != SeriesEvent && began[seriesDirection{a.Series, a.Direction}] && !a.End.After(symptom.Onset) {
+				// The series came back with the symptom: that episode is the
+				// evidence, and the one over before it orders nothing. Events
+				// are over at once, and their burst was chosen above.
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)

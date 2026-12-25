@@ -440,3 +440,23 @@ func TestCutJustAfterTheOnsetIsPartial(t *testing.T) {
 		t.Fatal("a cut after the kept burst made it partial")
 	}
 }
+
+// A device's strongest burst stands for its crashes, also where a weaker one
+// came with the symptom: an earlier episode that is over is dropped only for
+// series that last.
+func TestAStrongerEarlierCrashBurstStaysTheEvidence(t *testing.T) {
+	symptom := Anomaly{ID: "symptom", Series: "transaction/Search/error_rate", Onset: detectStart.Add(60 * detectBucket), End: detectStart.Add(100 * detectBucket),
+		OnsetUncertainty: detectBucket, Scope: ScopeTime, Direction: DirectionIncrease, PeakZ: 12, Evidence: []EvidenceRef{{ID: "e-symptom", Kind: "interval"}}}
+	crashes := deviceCrashes(100, 5)
+	burst := func(id string, bucket, z float64) Anomaly {
+		at := detectStart.Add(time.Duration(bucket) * detectBucket)
+		return Anomaly{ID: id, Series: crashes.ID, Onset: at, End: at.Add(detectBucket), OnsetUncertainty: detectBucket, Scope: ScopeTime,
+			Direction: DirectionIncrease, PeakZ: z, Recovered: true, Evidence: []EvidenceRef{{ID: "e-" + id, Kind: "archive_row"}}}
+	}
+	series := []Series{{ID: symptom.Series, Kind: SeriesErrorRate}, crashes}
+	anomalies := []Anomaly{symptom, burst("strong", 50, 9), burst("weak", 60, 4)}
+	hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), Graph{}, oneLevel(100), DefaultDetectParams)
+	if h := hypothesisFor(hypotheses, "device_app_crash"); h == nil || len(h.Chain) != 1 || h.Chain[0].From != "strong" {
+		t.Fatalf("%+v", h)
+	}
+}
