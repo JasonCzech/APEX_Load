@@ -367,7 +367,8 @@ it.
 A candidate is not a trial. Its `needs` list what it lacks: a second reviewer who judged
 on their own, evidence of the cause that is not from the analysis, the fault's start and
 end, the run's archive, and customers' names removed. `disputed` marks one that another
-analyst contradicts. Customers' archives never enter the repository.
+analyst contradicts. A cause in somebody's own words beside a confirmed one is not
+marked, as only a reader can tell whether it is the same. Customers' archives never enter the repository.
 
 ### Promoting a candidate
 
@@ -376,8 +377,9 @@ apexctl rca trial promote --corpus docs/qa/rca-eval --candidates FILE --promotio
 ```
 
 It records the candidate's run as a trial with the `origin` `field`, which counts
-toward no release bar. The promotion file adds what the candidates lack. Keep it
-outside the repository, as it lists the names that were removed:
+toward no release bar. The promotion file adds what the candidates lack. It lists the
+names that were removed, so it is refused, as the candidates file is, in a corpus or
+in any Git repository:
 
 ```json
 {
@@ -401,17 +403,23 @@ It fails and records nothing when any of these is missing:
 
 | Needed | How it is judged |
 | --- | --- |
-| A second reviewer | Two people whose verdicts in the candidates name each root the trial expects (one of them, where `any` is right), by its signature or in their own words, both `independent`: they judged without knowing the other's verdict. Verdicts of service accounts and imported ones do not count, and neither does a disputed one. `name` is the candidates' name for the person, `as` the corpus's |
+| A second reviewer | Two people whose verdicts in the candidates name each root the trial expects (one of them, where `any` is right) at the same place, by its signature or in their own words, both `independent`: they judged without knowing the other's verdict. Verdicts of service accounts and imported ones do not count, and neither does a disputed one. Where the trial expects no signature, all the reviewers have to name one cause. `name` is the candidates' name for the person, `as` the corpus's |
+| One place | A confirmed hypothesis puts the cause at the candidate's `target_entity`. A root's `target_entity` has to be there, by whole ID or by the entity ID that ends it, for each reviewer who confirmed one, and at least one reviewer has to have named a place, so or in their own words. Where the recorded run calls the place something else, `places` in the promotion file says so: `{"service:acme-orders": "service:orders"}` |
 | Evidence of the cause that is not from the analysis | At least one `incident_record`, `change_log` or `metric`, with a reference that is not the analysis itself |
-| A known fault window | `fault_start` and a later `fault_end`, of one reviewer's verdict or of `trial`, that overlap the run |
-| A retained archive | The controller has the run's archive, and it matches its own hashes. Its digest is pinned. `run_id` names another run than the candidate's, where a cleaned copy is what is kept |
-| Customers' identifiers removed | None of `removed_names` is in the trial or in the assessment, in capitals or not |
+| A known fault window | `fault_start` and a later `fault_end`, of one listed reviewer's verdict or of `trial`, that overlap the run |
+| A retained archive | The controller has the run's archive, and it matches its own hashes. Its digest is pinned. `run_id` names another run than the candidate's, where a cleaned copy is what is kept; the trial's `field` then has the `reviewed_run_id` and its `reviewed_evidence_digest` |
+| Customers' identifiers removed | None of `removed_names`, nor a reviewer's `name` as a whole word, is in the trial or in the assessment, in capitals or not |
 
 A program cannot tell whether the reviewers were independent, whether the evidence
-shows the cause, or whether `removed_names` is complete: whoever promotes the
-candidate answers for those. Only the names listed are looked for, and only in what
+shows the cause, whether a cause in somebody's own words is the one the trial expects,
+whether the run `run_id` names is a copy of the reviewed one, or whether
+`removed_names` is complete: whoever promotes the candidate answers for those. Somebody
+who gave a cause in their own words and is not listed as a reviewer stops the promotion. Only the names listed are looked for, and only in what
 enters the corpus, not in the archive's other files. Of the analysis, only the
-assessment is saved, without device logs. The run may have failed. The rest of
+assessment is saved, without device logs. The run may have failed. A replay
+(`apexctl rca eval --replay`) saves a new assessment, which can name what the old one
+did not, and has no list of names to look for: it warns, and whoever commits the
+assessment searches it for them first. The rest of
 `trial` is as in [Trial labels](#trial-labels), and the seed is `field/` and the ID.
 
 Verdicts are of the runs somebody chose to judge, usually after reading the analysis.

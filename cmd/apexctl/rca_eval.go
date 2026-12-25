@@ -91,6 +91,10 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 			if err := replayRCATrial(ctx, client, *corpus, t, *timeout); err != nil {
 				return fmt.Errorf("trial %s: %w", t.ID, err)
 			}
+			// The names are not kept, so nobody but the curator can look for them.
+			if t.Origin == rca.OriginField {
+				fmt.Fprintf(os.Stderr, "warning: trial %s: %s is new and was not searched for customers' names; check it before it is committed\n", t.ID, t.Assessment)
+			}
 		}
 		// It may say now what this engine takes the pinned digests to be.
 		if manifest, err = readRCAEvalManifest(*corpus); err != nil {

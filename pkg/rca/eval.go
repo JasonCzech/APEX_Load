@@ -117,8 +117,12 @@ type EvalLab struct {
 // trial. A field trial has all of it, or the manifest is not valid.
 type EvalField struct {
 	// AnalysisID is the analysis the verdicts were on.
-	AnalysisID string            `json:"analysis_id"`
-	Reviews    []EvalFieldReview `json:"reviews"`
+	AnalysisID string `json:"analysis_id"`
+	// ReviewedRunID and ReviewedEvidenceDigest are of the run that analysis was of,
+	// where the trial's own is another: a copy without the customer's names.
+	ReviewedRunID          string            `json:"reviewed_run_id,omitempty"`
+	ReviewedEvidenceDigest string            `json:"reviewed_evidence_digest,omitempty"`
+	Reviews                []EvalFieldReview `json:"reviews"`
 	// CauseEvidence shows the cause without the analysis.
 	CauseEvidence []EvalCauseEvidence `json:"cause_evidence"`
 	// IdentifiersRemoved says that the names of customers, their systems and their
@@ -1050,7 +1054,7 @@ func recovers(s EvalSignature, h Hypothesis) bool {
 	if h.Signature != s.Signature {
 		return false
 	}
-	return s.TargetEntity == "" || slices.ContainsFunc(h.Nodes, func(node string) bool { return isEntity(node, s.TargetEntity) })
+	return s.TargetEntity == "" || slices.ContainsFunc(h.Nodes, func(node string) bool { return IsEntity(node, s.TargetEntity) })
 }
 
 // earliestCause is the earliest onset among the anomalies a hypothesis's

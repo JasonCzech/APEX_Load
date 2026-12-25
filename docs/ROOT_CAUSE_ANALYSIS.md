@@ -2773,7 +2773,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   trial candidates --project ID --out FILE` for the project's verdicts, in a file kept
   outside it (see the [corpus README](qa/rca-eval/README.md#candidates-from-analysts-verdicts)),
   and `apexctl rca trial promote --corpus DIR --candidates FILE --promotion FILE`,
-  which records one of them as a field trial and fails when a second reviewer,
+  which records one of them as a field trial and fails when a second reviewer who
+  names the same cause at the same place,
   independent evidence of the cause, the fault's window, the archive or the removal
   of customers' names is missing
   ([Promoting a candidate](qa/rca-eval/README.md#promoting-a-candidate)); `--wait DURATION` (at most 10m) on `analyze`,

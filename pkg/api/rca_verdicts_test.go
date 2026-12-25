@@ -401,6 +401,48 @@ func TestRCATrialCandidatesOfAProject(t *testing.T) {
 	}
 }
 
+// Who names the confirmed cause without choosing the hypothesis agrees with it, and
+// only a person says when the fault was.
+func TestRCATrialCandidatesOfOneCauseAreNotDisputed(t *testing.T) {
+	at := time.Now()
+	end := at.Add(time.Minute)
+	verdict := func(author, hypothesis, verdict, signature, words string) storage.RCAProjectVerdict {
+		v := storage.RCAProjectVerdict{RCAVerdict: storage.RCAVerdict{AnalysisID: "rca-1", CreatedBy: author, AuthorKind: "user", Hypothesis: hypothesis, Verdict: verdict, ActualCause: words}}
+		if verdict == storage.RCAVerdictConfirmed {
+			v.Signature = signature
+		} else {
+			v.ActualSignature = signature
+		}
+		return v
+	}
+	confirmed := verdict("ann", "h", storage.RCAVerdictConfirmed, "pool_exhaustion", "")
+	for name, tc := range map[string]struct {
+		other storage.RCAProjectVerdict
+		want  string
+	}{
+		"the same cause":                {verdict("bob", "", storage.RCAVerdictActualCause, "pool_exhaustion", ""), "candidate"},
+		"their own words":               {verdict("bob", "", storage.RCAVerdictActualCause, "", "The pool was full"), "candidate"},
+		"another cause":                 {verdict("bob", "", storage.RCAVerdictActualCause, "garbage_collection", ""), "disputed"},
+		"another than this hypothesis":  {verdict("bob", "h", storage.RCAVerdictActualCause, "", "The pool was full"), "disputed"},
+		"none of the hypotheses is it":  {verdict("bob", "", storage.RCAVerdictRejected, "", ""), "disputed"},
+		"another hypothesis is not one": {verdict("bob", "h2", storage.RCAVerdictRejected, "", ""), "candidate"},
+	} {
+		for _, verdicts := range [][]storage.RCAProjectVerdict{{confirmed, tc.other}, {tc.other, confirmed}} {
+			for _, c := range newRCATrialCandidates(verdicts) {
+				if c.Status != tc.want {
+					t.Errorf("%s: %s is %s", name, c.Verdict, c.Status)
+				}
+			}
+		}
+	}
+	robot := confirmed
+	robot.CreatedBy, robot.AuthorKind, robot.FaultStart, robot.FaultEnd = "robot", "service_account", &at, &end
+	if got := newRCATrialCandidates([]storage.RCAProjectVerdict{robot, confirmed})[0]; got.FaultStart != nil || got.Reviews[0].FaultStart == nil ||
+		!slices.ContainsFunc(got.Needs, func(n RCATrialNeed) bool { return n.Code == rcaNeedFaultWindow }) {
+		t.Errorf("%+v", got)
+	}
+}
+
 // An analysis that found nothing but accepted causes is not announced.
 func TestRCAAcceptedCausesAloneAreNotAnnounced(t *testing.T) {
 	server, store, analysis, payload := rcaVerdictServer(t)

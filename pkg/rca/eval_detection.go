@@ -186,13 +186,13 @@ func changed(a Assessment, role string, target EvalSignature) bool {
 			return false
 		}
 		return slices.ContainsFunc(seriesNodes(Series{ID: x.Series, Nodes: x.Nodes}), func(node string) bool {
-			return isEntity(node, target.TargetEntity) || isEntity(a.Graph.Resolve(node), target.TargetEntity)
+			return IsEntity(node, target.TargetEntity) || IsEntity(a.Graph.Resolve(node), target.TargetEntity)
 		})
 	})
 }
 
-// isEntity reports whether a node is an entity: by its whole ID, or by the
+// IsEntity reports whether a node is an entity: by its whole ID, or by the
 // entity ID that ends it.
-func isEntity(node, entity string) bool {
+func IsEntity(node, entity string) bool {
 	return node == entity || strings.HasSuffix(node, ":"+entity)
 }

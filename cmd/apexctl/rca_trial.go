@@ -51,7 +51,8 @@ names what is missing, unless the promotion file (apexload.rca_trial_promotion.v
 and the candidates give two reviewers who judged on their own, evidence of the
 cause that is not from the analysis, and the fault's start and end; the run's
 archive is kept; and none of the names the promotion file lists is left in the
-trial or its assessment. Field trials count toward no release bar.
+trial or its assessment, nor a reviewer's. Both files are refused in a corpus or a
+Git repository. Field trials count toward no release bar.
 
 Common flags: --api URL --api-key KEY --bearer-token TOKEN`
 

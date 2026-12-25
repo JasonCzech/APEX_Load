@@ -107,7 +107,8 @@ var rcaTrialCandidateNotes = []string{
 }
 
 // rcaVerdictsDisagree reports whether two verdicts on one analysis cannot both be
-// right.
+// right. A cause in somebody's own words may be the confirmed one, which only a
+// reader can tell.
 func rcaVerdictsDisagree(a, b storage.RCAVerdict) bool {
 	if a.AnalysisID != b.AnalysisID {
 		return false
@@ -116,6 +117,9 @@ func rcaVerdictsDisagree(a, b storage.RCAVerdict) bool {
 		a, b = b, a
 	}
 	if a.Verdict == storage.RCAVerdictConfirmed {
+		if b.Verdict == storage.RCAVerdictActualCause && b.Hypothesis == "" {
+			return b.ActualSignature != "" && b.ActualSignature != a.Signature
+		}
 		return b.Verdict != storage.RCAVerdictConfirmed && (b.Hypothesis == "" || b.Hypothesis == a.Hypothesis)
 	}
 	return a.Hypothesis == b.Hypothesis && a.ActualSignature != "" && b.ActualSignature != "" && a.ActualSignature != b.ActualSignature
@@ -152,13 +156,15 @@ func newRCATrialCandidates(verdicts []storage.RCAProjectVerdict) []RCATrialCandi
 		c.Reviews = append(c.Reviews, RCATrialReview{Reviewer: name, Kind: v.AuthorKind, ReviewedAt: v.CreatedAt, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note})
 		// An automation's verdict is nobody's review, and who an imported one is
 		// from is only what a file says.
-		if v.AuthorKind != "service_account" && v.AuthorKind != rcaImportedAuthor && !g.people[v.CreatedBy] {
-			g.people[v.CreatedBy] = true
-			c.Reviewers = append(c.Reviewers, name)
-		}
-		// The newest that says when, and rather one that says until when.
-		if v.FaultStart != nil && (c.FaultStart == nil || c.FaultEnd == nil && v.FaultEnd != nil) {
-			c.FaultStart, c.FaultEnd = v.FaultStart, v.FaultEnd
+		if v.AuthorKind != "service_account" && v.AuthorKind != rcaImportedAuthor {
+			if !g.people[v.CreatedBy] {
+				g.people[v.CreatedBy] = true
+				c.Reviewers = append(c.Reviewers, name)
+			}
+			// The newest that says when, and rather one that says until when.
+			if v.FaultStart != nil && (c.FaultStart == nil || c.FaultEnd == nil && v.FaultEnd != nil) {
+				c.FaultStart, c.FaultEnd = v.FaultStart, v.FaultEnd
+			}
 		}
 		if slices.ContainsFunc(verdicts, func(other storage.RCAProjectVerdict) bool { return rcaVerdictsDisagree(v.RCAVerdict, other.RCAVerdict) }) {
 			c.Status = "disputed"

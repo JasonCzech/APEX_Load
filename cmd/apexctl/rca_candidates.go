@@ -91,23 +91,45 @@ func rcaCandidatesPath(target string) (string, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("--out: %w", err)
 	}
-	for at := dir; ; at = filepath.Dir(at) {
+	return path, checkOutsideRCACorpus(path)
+}
+
+// checkOutsideRCACorpus fails for a file, its links followed, in or below a corpus
+// or a Git repository.
+func checkOutsideRCACorpus(path string) error {
+	for at := filepath.Dir(path); ; at = filepath.Dir(at) {
 		corpus, err := isRCACorpus(at)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if corpus {
-			return "", fmt.Errorf("%s is in the evaluation corpus %s: verdicts are not trials, so write them elsewhere", path, at)
+			return fmt.Errorf("%s is in the evaluation corpus %s: it is no trial and can name customers' systems and people, so keep it elsewhere", path, at)
 		}
 		if _, err := os.Lstat(filepath.Join(at, ".git")); err == nil {
-			return "", fmt.Errorf("%s is in the repository %s: the file can name customers' systems and people, so write it elsewhere", path, at)
+			return fmt.Errorf("%s is in the repository %s: it can name customers' systems and people, so keep it elsewhere", path, at)
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("--out: %w", err)
+			return fmt.Errorf("cannot tell whether %s is in a repository: %w", path, err)
 		}
 		if at == filepath.Dir(at) {
-			return path, nil
+			return nil
 		}
 	}
+}
+
+// readOutsideRCACorpus reads a file that names customers' systems and people, and
+// refuses one from where it could be committed.
+func readOutsideRCACorpus(name string, limit int64) ([]byte, error) {
+	path, err := filepath.Abs(name)
+	if err != nil {
+		return nil, err
+	}
+	if path, err = filepath.EvalSymlinks(path); err != nil {
+		return nil, err
+	}
+	if err := checkOutsideRCACorpus(path); err != nil {
+		return nil, err
+	}
+	return readBounded(path, limit)
 }
 
 // isRCACorpus reports whether a directory is an evaluation corpus: this
