@@ -212,13 +212,15 @@ func (p lastingPlaces) of(id string, seen map[string]bool) []lastingPlace {
 				namespace, name = "", value
 			}
 			// The name is a guess that one rollout after another gives alike.
-			for _, workload := range PodWorkloads(name) {
-				if both {
-					workload = namespace + "/" + workload
-				}
-				return []lastingPlace{{InfrastructureNodeID(InfraWorkload, workload), placeIsWorkload}}
+			workloads := PodWorkloads(name)
+			if len(workloads) == 0 {
+				return nil
 			}
-			return nil
+			workload := workloads[0]
+			if both {
+				workload = namespace + "/" + workload
+			}
+			return []lastingPlace{{InfrastructureNodeID(InfraWorkload, workload), placeIsWorkload}}
 		}
 		return []lastingPlace{{id, placeIsInfrastructure}}
 	}

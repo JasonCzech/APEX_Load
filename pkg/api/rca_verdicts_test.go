@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -276,6 +277,30 @@ func TestRCAAcceptsACauseFoundBeforeTheIndex(t *testing.T) {
 	body["test_id"], body["analysis_id"] = "night-1", analyses[0]
 	if saved := readRCAReply[RCAAcceptedCause](t, timeslotRequest(t, server, http.MethodPut, rcaAcceptedTestPath, body), http.StatusOK); saved.Place != "orders" {
 		t.Fatalf("%+v", saved)
+	}
+}
+
+// unreadableRCAAnalysisStore fails to read any one analysis.
+type unreadableRCAAnalysisStore struct{ *storage.SQLiteStore }
+
+func (unreadableRCAAnalysisStore) GetRCAAnalysis(string, string, string) (*storage.RCAAnalysis, error) {
+	return nil, errors.New("database is locked")
+}
+
+// An analysis that cannot be read is not one that did not find the cause.
+func TestRCAAcceptedCauseLookupFailureIsNotAMissingCause(t *testing.T) {
+	payload := rcaHistoryPayload(t, "e", nil, nil, [2]string{"retries", "orders"})
+	server, store, analyses := rcaHistoryServer(t, false, payload)
+	body := map[string]any{
+		"cause_key": payload.Assessment.Hypotheses[0].CauseKey, "reason": "known", "expires_at": time.Now().AddDate(0, 0, 3),
+		"test_id": "night-1", "analysis_id": "not-one",
+	}
+	if reply := timeslotRequest(t, server, http.MethodPut, rcaAcceptedTestPath, body); reply.Code != http.StatusNotFound {
+		t.Fatalf("an unknown analysis: %d", reply.Code)
+	}
+	server.store, body["analysis_id"] = sqliteOverlay(unreadableRCAAnalysisStore{store}), analyses[0]
+	if reply := timeslotRequest(t, server, http.MethodPut, rcaAcceptedTestPath, body); reply.Code != http.StatusServiceUnavailable {
+		t.Fatalf("an analysis that cannot be read: %d: %s", reply.Code, reply.Body.String())
 	}
 }
 

@@ -332,9 +332,9 @@ func (p *rcaPage) view(shown *rcaShown) {
 // assessment presents the answer of a controller that sends no view of it: what it
 // decided, by the names the assessment has.
 func (p *rcaPage) assessment(a *rca.Assessment) {
-	p.line("Outcome: " + strings.ReplaceAll(string(a.Outcome), "_", " "))
+	p.line("Outcome: " + strings.ReplaceAll(a.Outcome, "_", " "))
 	if a.Validity.Verdict != "" {
-		p.line("Run validity: " + string(a.Validity.Verdict))
+		p.line("Run validity: " + a.Validity.Verdict)
 	}
 	if len(a.Hypotheses) == 0 {
 		return

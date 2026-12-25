@@ -268,10 +268,10 @@ func rcaHypothesisChart(h rca.Hypothesis, picks []rcaChartPick, levels []rca.Loa
 	// Each step of a sampled series is as wide as holds a sample.
 	step := max(finest.Truncate(time.Millisecond), gap, time.Millisecond)
 	if need := to.Sub(from) / (maxRCAChartPoints - 2); need > step {
-		step *= (need + step - 1) / step
+		step *= (need + step - 1) / step //nolint:durationcheck // the factor is a count of steps
 	}
 	lead := (anchor.Sub(from) + step - 1) / step
-	start := anchor.Add(-lead * step)
+	start := anchor.Add(-lead * step) //nolint:durationcheck // lead is a count of steps
 	n := int((to.Sub(start) + step - 1) / step)
 	if n < 2 {
 		return RCAHypothesisChart{}, false

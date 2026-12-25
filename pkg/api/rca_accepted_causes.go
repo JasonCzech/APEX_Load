@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -158,8 +159,11 @@ func (s *Server) rcaKnownCause(store storage.RCAVerdictStore, project string, re
 		return "", "", false, nil
 	}
 	analysis, err := analyses.GetRCAAnalysis(project, request.TestID, request.AnalysisID)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", false, nil // Not one of the project's.
+	}
+	if err != nil {
+		return "", "", false, err
 	}
 	for _, c := range rcaCauseFactsOf(rcaAnalysisPayloadOf(analysis)).causes {
 		if c.CauseKey == request.CauseKey {
