@@ -2898,8 +2898,10 @@ least 5 when they are long) and 3 more for a change to show in. Those with fewer
 a level are named under what is missing. When that is so of every transaction
 measurement and nothing else changed, the level is `skipped`, not `nothing_found`:
 a level of 90 seconds sampled every 10 seconds is too short, for example. A
-measurement without one usable value so far, such as the time to a first token of
-responses that are not streamed, is named apart: a longer level would not help it.
+measurement without one usable value in what was read of the level is named apart.
+It may never have had one, such as the time to a first token of responses that are
+not streamed, or its source may have stopped giving them: earlier levels are not
+always read, so the reading does not say which.
 `nothing_found` means that no change was found, not that the run is healthy.
 
 **Long levels.** The controller holds at most 3,600 intervals of a run, or 64 MiB.

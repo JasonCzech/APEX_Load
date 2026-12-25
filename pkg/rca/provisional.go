@@ -39,9 +39,10 @@ type ProvisionalResult struct {
 	// Unjudged are the symptoms and causes with too few intervals in the level
 	// for a change in them to be found, symptoms first.
 	Unjudged []string
-	// Unmeasured are the symptoms and causes without one usable value so far,
-	// such as the time to a first token of responses that are not streamed. A
-	// longer level would not help them.
+	// Unmeasured are the symptoms and causes without one usable value in what
+	// was given of the level, such as the time to a first token of responses that
+	// are not streamed. They may have had one before: the series need not reach
+	// back to the run's start.
 	Unmeasured []string
 	// Hypotheses are at most low confidence.
 	Hypotheses  []Hypothesis
@@ -118,9 +119,9 @@ func AnalyzeProvisional(input ProvisionalInput, params Params, budgeter *Budgete
 }
 
 // unjudgedIn are the symptoms and causes that detection judged over too few
-// buckets of a level to confirm a change there, those of them without any valid
-// point at all, symptoms first in both, and whether it judged any symptom over
-// enough.
+// buckets of a level to confirm a change there, apart from them those without any
+// valid point in the level, symptoms first in both, and whether it judged any
+// symptom over enough.
 func unjudgedIn(level LoadLevel, series []Series, judged JudgedSeries, params DetectParams) (unjudged, unmeasured []string, symptomJudged bool) {
 	var causes, unmeasuredCauses []string
 	for _, s := range series {
@@ -128,7 +129,7 @@ func unjudgedIn(level LoadLevel, series []Series, judged JudgedSeries, params De
 		if role != RoleSymptom && role != RoleCause {
 			continue
 		}
-		if !slices.ContainsFunc(s.Points, func(p SeriesPoint) bool { return p.Valid }) {
+		if !slices.ContainsFunc(s.Points, func(p SeriesPoint) bool { return p.Valid && level.Holds(p.At) }) {
 			if role == RoleSymptom {
 				unmeasured = append(unmeasured, s.ID)
 			} else {

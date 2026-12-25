@@ -742,7 +742,9 @@ const (
 	rcaProvisionalTooLittle  = "This level had too few intervals, or too little evidence, for a change in it to be found."
 	rcaProvisionalStartGone  = "The controller no longer holds the first part of this level, so it cannot tell whether anything changed in it."
 	rcaProvisionalUnjudgedIs = "Too few intervals in this level for a change to be found: "
-	rcaProvisionalUnmeasured = "No usable value in this run so far: "
+	// It claims no more than was read: the level's start may be gone, and a
+	// monitor is not read back to the run's start.
+	rcaProvisionalUnmeasured = "No usable value in what was read of this level: "
 )
 
 // rcaProvisionalUnread is the reading of a level that was not read.

@@ -179,6 +179,34 @@ func TestProvisionalTellsUnmeasuredFromUnjudged(t *testing.T) {
 	}
 }
 
+// A cause that had good values in an earlier level and none in this one is said
+// to have none in this one, whether or not the earlier level was read.
+func TestProvisionalUnmeasuredIsOfTheLevelAlone(t *testing.T) {
+	const cpu = "monitor/dynatrace/src/cpu/abc"
+	for name, earlierRead := range map[string]bool{"earlier level read": true, "earlier level not read": false} {
+		t.Run(name, func(t *testing.T) {
+			input := levelOf(40*time.Minute, 34*time.Minute, 10*time.Second, 10*time.Second)
+			first := LoadLevel{Start: detectStart, End: detectStart.Add(20*time.Minute - time.Second), VUsers: 50}
+			second := LoadLevel{Start: detectStart.Add(20 * time.Minute), End: input.Level.End, VUsers: 100}
+			input.Level, input.Detection.Levels = second, []LoadLevel{first, second}
+			monitor := &input.Detection.Series[0]
+			var points []SeriesPoint
+			for _, p := range monitor.Points {
+				if second.Holds(p.At) {
+					points = append(points, SeriesPoint{At: p.At})
+				} else if earlierRead {
+					points = append(points, p)
+				}
+			}
+			monitor.Points = points
+			got := AnalyzeProvisional(input, DefaultParams, NewBudgeter(DefaultBudget, nil, nil))
+			if got.Skipped != "" || len(got.Unjudged) != 0 || !slices.Equal(got.Unmeasured, []string{cpu}) || len(got.Changes) == 0 {
+				t.Fatalf("skipped %q, unjudged %q, unmeasured %q, changes %+v", got.Skipped, got.Unjudged, got.Unmeasured, got.Changes)
+			}
+		})
+	}
+}
+
 func TestMayBeFirst(t *testing.T) {
 	change := func(at, uncertainty int) Anomaly {
 		return Anomaly{Onset: detectStart.Add(time.Duration(at) * time.Second), OnsetUncertainty: time.Duration(uncertainty) * time.Second}

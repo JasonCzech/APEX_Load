@@ -1109,6 +1109,48 @@ func TestRCAProvisionalLevelThatCouldNotBeJudged(t *testing.T) {
 	}
 }
 
+// A collector is read back to the level's start only, so one that stopped giving
+// values under load is not said to have given none in the whole run.
+func TestRCAProvisionalSourceThatBrokeInTheLevel(t *testing.T) {
+	f := newProvisionalFixture(t)
+	f.publish(f.run, 60, 100, steadyCheckout)
+	f.publish(f.run, 60, 200, steadyCheckout)
+	f.publish(f.run, 1, 10, steadyCheckout)
+	run, ok := f.server.runner.rcaProvisionalSnapshot(provisionalRunID)
+	if !ok {
+		t.Fatal("not readable")
+	}
+	summaries := run.summaries()
+	level, levels, ok := rcaProvisionalLevel(archiveLoadLevels(summaries, run.started, archiveArrivalModel(run.workload)), f.at(120), time.Time{})
+	if !ok || level.VUsers != 200 || len(levels) != 2 {
+		t.Fatalf("level %+v of %+v", level, levels)
+	}
+	monitors := &liveMonitors{jobs: []storage.RunMonitorJob{provisionalMonitorJob("a", "linux-hosts", 120, run.started)}, evidence: map[string][]analysis.MetricPoint{}}
+	value := 30.0
+	for i := range 120 {
+		at, key := f.at(i+1), "batch-"+strconv.Itoa(i)
+		point := analysis.MetricPoint{SchemaVersion: analysis.SchemaVersion, ProjectID: run.project, RunID: run.id, Source: "source-a", MetricName: "cpu", Kind: analysis.KindGauge, Host: "host-1", Unit: "percent", TimestampUTC: at, Value: &value, Quality: analysis.QualityValid}
+		if i >= 60 {
+			point.Value, point.Quality = nil, analysis.QualityMissing
+		}
+		monitors.evidence[key] = []analysis.MetricPoint{point}
+		monitors.receipts = append(monitors.receipts, storage.MonitorBatchReceipt{JobID: "a", Sequence: int64(i), ArtifactKey: key, SampleCount: 1, ReceivedAt: at.Add(time.Second)})
+	}
+	use := &rcaProvisionalUse{}
+	budgeter := rca.NewBudgeter(f.service.budget, nil, use.bytes)
+	input, missing := rcaProvisionalInput(context.Background(), run, summaries, level, levels, monitors.sources(), nil, defaultRCAProvisionalLimits, f.service.budget, budgeter, use)
+	reading := rcaProvisionalReading(run, input, rca.AnalyzeProvisional(input, rca.DefaultParams, budgeter), missing, time.Now())
+	said := slices.DeleteFunc(slices.Clone(reading.MissingEvidence), func(text string) bool { return !strings.Contains(strings.ToLower(text), "cpu") })
+	if len(said) != 1 || !strings.HasPrefix(said[0], "No usable value in what was read of this level: ") {
+		t.Fatalf("%q", reading.MissingEvidence)
+	}
+	for _, text := range reading.MissingEvidence {
+		if strings.Contains(text, "in this run") || strings.Contains(text, "so far") {
+			t.Errorf("claims more than was read: %q", text)
+		}
+	}
+}
+
 func TestRCAProvisionalNamesWhatWasNotJudged(t *testing.T) {
 	result := rca.ProvisionalResult{
 		Unjudged:    []string{"transaction/Checkout/p95_ms", "transaction/Search/p95_ms", "transaction/Pay/p95_ms", "transaction/Login/p95_ms", "monitor/dynatrace/src/cpu/abc"},
