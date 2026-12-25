@@ -1793,6 +1793,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.mux.Handle("POST /api/v1/scripts/import/sample", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/sample", auth(http.HandlerFunc(s.handleImportSample))))))
 	s.mux.Handle("POST /api/v1/scripts/import/{id}/assets/upload", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/assets/upload", auth(http.HandlerFunc(s.handleUploadImportAsset))))))
 	s.mux.Handle("POST /api/v1/scripts/import/{id}/java-classpath/upload", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/java-classpath/upload", auth(http.HandlerFunc(s.handleUploadJavaClasspathJar))))))
+	s.mux.Handle("POST /api/v1/scripts/import/{id}/device-app/upload", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/device-app/upload", auth(http.HandlerFunc(s.handleUploadDeviceApp))))))
 	s.mux.Handle("POST /api/v1/scripts/import/{id}/java-compile", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/java-compile", auth(http.HandlerFunc(s.handleCompileJavaSource))))))
 	s.mux.Handle("POST /api/v1/scripts/import/k6", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/k6", auth(http.HandlerFunc(s.handleImportK6))))))
 	s.mux.Handle("POST /api/v1/scripts/export/k6", cors(log(s.withOwnerRouting("POST /api/v1/scripts/export/k6", auth(http.HandlerFunc(s.handleExportK6))))))

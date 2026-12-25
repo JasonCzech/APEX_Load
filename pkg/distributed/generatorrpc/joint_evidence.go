@@ -97,6 +97,8 @@ func jointAggregateFromEngine(name string, metrics *engine.ActionMetrics) Metric
 		Name:           name,
 		Count:          metrics.Count,
 		Errors:         metrics.Errors,
+		NotTimed:       metrics.NotTimed,
+		NotTimedErrors: metrics.NotTimedErrors,
 		AvgMs:          float64(metrics.AvgDuration.Microseconds()) / 1000.0,
 		P50Ms:          float64(metrics.P50.Microseconds()) / 1000.0,
 		P90Ms:          float64(metrics.P90.Microseconds()) / 1000.0,

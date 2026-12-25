@@ -81,10 +81,13 @@ func TestDistributedObservationRequiresEveryContributor(t *testing.T) {
 		name             string
 		second           int64
 		missing, removed bool
+		lifecycle        string
 		want             time.Time
 	}{
 		{name: "all fresh", second: now.Add(-time.Second).UnixMilli(), want: now.Add(4 * time.Second)},
 		{name: "silent shard", second: now.Add(-time.Minute).UnixMilli(), want: now.Add(-55 * time.Second)},
+		{name: "finalizing shard", second: now.Add(-time.Minute).UnixMilli(), lifecycle: generatorrpc.MetricsLifecycleFinalizing, want: now.Add(liveObservationFreshness)},
+		{name: "completed shard", second: now.Add(-time.Minute).UnixMilli(), lifecycle: "COMPLETE", want: now.Add(liveObservationFreshness)},
 		{name: "missing shard", missing: true, want: time.Unix(0, 0)},
 		{name: "removed shard", missing: true, removed: true, want: now.Add(liveObservationFreshness)},
 		{name: "legacy missing timestamp", want: time.Unix(0, 0)},
@@ -97,7 +100,7 @@ func TestDistributedObservationRequiresEveryContributor(t *testing.T) {
 			}
 			batches := map[string]generatorrpc.MetricsBatch{"a": {TimestampUnixMs: now.UnixMilli()}}
 			if !tc.missing {
-				batches["b"] = generatorrpc.MetricsBatch{TimestampUnixMs: tc.second}
+				batches["b"] = generatorrpc.MetricsBatch{TimestampUnixMs: tc.second, LifecycleState: tc.lifecycle}
 			}
 			got := distributedObservationValidUntilLocked(run, batches, now)
 			if !got.Equal(tc.want) {

@@ -341,6 +341,7 @@ export function formatScenarioBrowserSummary(test: TestSummary): string {
 }
 
 export function formatMetricSlaFamilyLabel(family: MetricSLAFamily): string {
+  if (family === 'device') return 'Device'
   return family === 'network_latency' ? 'Network latency' : 'Monitor'
 }
 

@@ -17,6 +17,7 @@ This document consolidates all competitor positioning, support matrices, the eva
   - [k6](#k6)
   - [NeoLoad](#neoload)
   - [JMeter](#jmeter)
+  - [Kobiton](#kobiton)
   - [DevWeb](#devweb)
 - [Competitive Parity Areas](#competitive-parity-areas)
   - [Developer Experience](#developer-experience)
@@ -106,7 +107,7 @@ These dimensions are returned by `GET /api/v1/system/parity-status` in the `comp
 | Database (SQL) & Network (DNS/TCP/UDP/FTP/SMTP/POP3/IMAP/LDAP) | Supported | Extensions | Enterprise | `pkg/protocol/database`, `pkg/protocol/network` | Oracle 2-Tier thick client and MAPI/Tuxedo remain external-runner or review-only. |
 | WebSocket | Supported | Supported | Supported | `pkg/protocol/websocket` | More subscription-protocol fixtures. |
 | gRPC | Supported | Supported | Varies | `pkg/protocol/grpc` | Service-specific proto fixtures. |
-| Mobile device observer (Appium) | Supported (device observer) | N/A | Mobile integration | `pkg/protocol/appium`, `docs/PROTOCOL_SUPPORT.md#mobile-device-observer-appium` | Single real device or simulator UX observer paired with HTTP/API load; not high-density mobile UI load. |
+| Mobile device observer (Appium) | Supported (device observer) | N/A | Mobile integration | `pkg/protocol/appium`, `docs/PROTOCOL_SUPPORT.md#mobile-device-observer-appium` | One real device or simulator per VUser, at most 20 in an observer group, beside HTTP/API load; not high-density mobile UI load. Real devices (iPad or Android) and the device clouds are untested: see [Kobiton](#kobiton). |
 | Browser UX canaries | Partial | k6 browser (Playwright-based) | RealBrowser (packaged) | `/api/v1/system/browser-benchmarks`, `docs/ROADMAP.md#browser-and-mobile` | Attach benchmark artifacts before raising density claims. |
 | High-density browser load | Non-goal until evidence | Resource intensive | Packaged sizing guidance | — | Do not claim without hardware-specific benchmark evidence. |
 | SAP GUI / Citrix / Oracle Forms | Gap / non-goal | Not core | Packaged | — | Complete demand assessment first. |
@@ -140,6 +141,7 @@ These dimensions are returned by `GET /api/v1/system/parity-status` in the `comp
 4. k6 compatibility means import/export or result ingestion only — APEX Load does not run k6 JavaScript.
 5. NeoLoad SAP GUI / Citrix / Oracle Forms parity is a gap/non-goal unless a customer-backed decision changes it.
 6. Benchmark claims require reproducible artifacts with hardware, generator class, protocol mix, and run metadata.
+7. Native mobile is observer-scoped: APEX Load measures devices beside the load and does not make load with them. The device observer is supported within that scope; native mobile automation as a whole is Partial. Say that real devices (iPad or Android), BrowserStack and Kobiton are untested until they have been run.
 
 ---
 
@@ -177,7 +179,7 @@ also documents HTTP/2; APEX must not claim CloudTest lacks it.
 | HTTP media streaming | HLS/HDS/CMAF and multi-CDN marketing claims | Streaming-response pacing exists; bounded HLS/DASH playback metrics remain | **Partial** |
 | CLI and transaction thresholds | SCommand repository/run/monitor/report workflows | Run/wait/status, JSON/JUnit, global and exact archived transaction rules, and library export/import exist; run-bound monitor, preparation and analysis verbs are implemented | **Partial** |
 | Report output | Word/HTML and widget image/CSV export | HTML/PDF/DOCX/CSV/JSON/JSONL/Parquet exist; report charts export accessible CSV/SVG, while remaining operational charts still need the shared export wrapper | **Partial** |
-| Native mobile automation | TouchTest remains in current terminology | Appium device observer (`protocol: "appium"`, one real device or simulator paired with HTTP load) plus browser mobile emulation; high-density mobile UI load remains out of scope | **Partial / observer-scoped** |
+| Native mobile automation | TouchTest remains in current terminology | Appium device observer (`protocol: "appium"`, one real device or simulator per VUser beside HTTP load, at most 20 in an observer group) plus browser mobile emulation. TouchTest assets import as review evidence only. High-density mobile UI load, an APEX-owned device lab and TouchTest playback remain out of scope | **Partial / observer-scoped** |
 
 #### CloudTest outcome-parity implementation rules
 
@@ -349,6 +351,58 @@ These overstatements existed in earlier docs and are now corrected:
 
 ---
 
+### Kobiton
+
+**Positioning:** Kobiton is a real-device cloud: it runs an app on real phones and tablets and records what happens there. Its pages describe scripts and HAR files for load tools (JMeter, k6 and NeoLoad), and name no load generator of its own. APEX Load generates the load and measures a few devices beside it, in the same run and report. The two can work together: with the `kobiton` device provider, a device observer opens its session on a Kobiton device.
+
+**What was tested.** iPad support was checked on a simulated iPad only, Android support on emulators only, and lists of several iPads against a fake server only. The `kobiton` and `browserstack` providers are written from public documentation and tested against fake servers only. No real iPad, no real Android device and no live cloud account has been used yet.
+
+Statements about Kobiton come from the pages listed in [Device provider capabilities](guides/DEVICE_PROVIDER_CAPABILITIES.md#sources) (read 22 December 2026) and from Kobiton's [mobile performance testing](https://kobiton.com/capabilities/mobile-performance-testing/) and [scriptless test automation](https://kobiton.com/capabilities/scriptless-test-automation/) pages (read 24 December 2026). None was checked on a live account.
+
+#### What APEX Load measures on a device
+
+This table shows what a device observer gives on an iPad and on Android. The [user guide](APPLICATION_USER_GUIDE.md#measuring-a-real-device-under-load) has the details.
+
+| Outcome | On an iPad | On Android |
+| --- | --- | --- |
+| Step time to the next screen | Yes. A step whose next screen was already there passes, but is not timed | Yes |
+| App launch time, cold and warm | Yes, until an element you name can be found. iOS gives no launch time of its own to compare with | Yes, with Android's own launch time beside it when Android reports one |
+| Crashes | Yes, when the script names the app (`appium:bundleId` or an App ID) and APEX Load has seen it in front: it sees that the app stopped. It reads the reason from the iOS log only on your own Appium server, not on a device cloud | Yes, from the device log, with the exception |
+| Freezes | Only on request: off by default, on your own Appium server only, with XCUITest driver 12.22.4 or later. Otherwise the report says "not measured on iOS" | Yes, "not responding" (ANR) events from the device log |
+| CPU and memory of the app | **Not measured** | Yes |
+| Battery | The level only; a simulator reports none | Level and temperature |
+| Network bytes, janky frames | **Not measured** | Yes; the bytes are the whole device's, not the app's. Frames, and the temperature above, only with the `local` and `kobiton` providers |
+| Video of the screen | Yes, off by default. On your own Appium server a real iPad needs iPadOS 18 or newer and a tunnel on the Mac | Yes, off by default |
+| Whole device log | **Not kept** | Yes, off by default |
+| Device timeline | Yes: a lane for each device under the load graphs of the run report | Yes |
+| Report section | Yes: **Device experience**, in the Engineer and Audit profiles and the exports | Yes |
+| SLAs | A built-in target of 2 seconds for screen changes, targets of your own for steps and launches, and device SLAs on crashes and battery drop; on freezes only with the check above | The same, and device SLAs on freezes, memory, CPU and janky frames |
+| Baselines | Step and launch times (P90) can be judged for each device, with at least 100 timed samples on each side. Crash counts are only listed: use a device SLA to fail a run on crashes | The same; the memory maximum is listed too |
+| Several devices in one run | Up to 20 in an observer group, one VUser each | The same |
+
+Device metrics are on by default for every provider except Generic, which is the default provider: turn on **Device metrics** there. With `local`, frames and temperature also need Appium started with `--allow-insecure=uiautomator2:adb_shell`.
+
+On BrowserStack and Kobiton the video is the cloud's own recording, which APEX Load downloads after the session.
+
+#### What Kobiton has and APEX Load has not, or leaves to it
+
+- **The devices.** APEX Load has no device lab. The device is yours, on your own Appium server, or a cloud's.
+- **Network capture on the device.** Kobiton documents a HAR capture, on dedicated devices only. A device observer captures no traffic, and APEX Load does not fetch the cloud's capture.
+- **Load scripts from the device's traffic.** Kobiton's page describes scripts for JMeter, k6 and NeoLoad made from the captured payloads. APEX Load can record an app's traffic from a phone or tablet through its own recording proxy and make a load script from it (Recording Studio, **Phone or tablet**), or from a HAR file that you import. Apps that do not trust the proxy's certificate cannot be recorded, which is most Android apps. It makes no script from a device observer's session, and does not fetch the cloud's capture.
+- **Device log.** Kobiton documents a downloadable device log for a session. APEX Load keeps none for an iPad and does not fetch the cloud's.
+- **Device metrics in the cloud's own session page.** Kobiton documents memory, CPU, network, battery and temperature, for its `xium` runtime. APEX Load does not read them, so an iPad on Kobiton gets no CPU or memory in the APEX Load report.
+- **Frame rate.** APEX Load measures no frame rate. On Android it has the share of janky frames and the P90 frame time; on an iPad it has neither. The metrics Kobiton documents on the pages we read do not include it either.
+- **Scriptless authoring.** Kobiton's page describes making a test, and an Appium script, from a manual session. APEX Load records no device steps: you write them in the script editor or as JSON.
+
+**Do not claim:**
+
+- That a real device (iPad or Android), Kobiton or BrowserStack has been tested, until it has been
+- CPU, memory, frame or network figures from an iPad
+- High-density mobile UI load, or a device lab
+- That APEX Load replaces Kobiton for functional or manual device testing
+
+---
+
 ### DevWeb
 
 DevWeb (OpenText's JavaScript-based HTTP testing engine) overlaps heavily with APEX Load's HTTP/WebSocket/gRPC protocol coverage. The key differentiator is runtime model: APEX Load uses Go goroutines rather than a JavaScript VM.
@@ -454,6 +508,7 @@ APEX Load is a self-hosted, Kubernetes-native performance testing platform for H
 | --- | --- |
 | k6 compatibility | Constrained HTTP import/export and result ingestion only; APEX does not run k6 JavaScript. |
 | Browser testing | Diagnostic browser canaries paired with protocol load; no high-density browser claim without release benchmark artifacts. |
+| Native mobile | The Appium device observer is supported beside protocol load; native mobile automation as a whole is not: no high-density mobile UI load. iPad support checked on a simulated iPad only, Android support on emulators only, device clouds against fake servers only. |
 | LoadRunner correlation parity | Rules, replay diagnostics, and guided repair exist; VuGen-class breadth remains deeper. |
 | Published scale | Design targets require release evidence before customer-facing claims. |
 
@@ -463,6 +518,7 @@ APEX Load is a self-hosted, Kubernetes-native performance testing platform for H
 - SAP GUI, Citrix, Oracle Forms, and native desktop UI protocols.
 - Full k6 JavaScript runtime compatibility.
 - Full TruClient/native desktop automation parity.
+- High-density mobile UI load, an APEX-owned device lab, and TouchTest playback.
 
 #### Fast Evaluation Path
 

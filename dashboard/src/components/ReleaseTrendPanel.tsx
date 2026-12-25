@@ -370,7 +370,10 @@ export function ReleaseTrendPanel({
         row.point.peak_active_vusers,
         acceptance(row.point.run_id),
         comparison.eligibility.status,
-        comparison.reason || comparison.eligibility.reasons.join('; '),
+        comparison.reason ||
+          [...comparison.eligibility.reasons, comparison.latencyNote]
+            .filter(Boolean)
+            .join('; '),
         comparison.regressions.join('; '),
       ]),
     )
@@ -746,6 +749,7 @@ export function ReleaseTrendPanel({
               (latest?.comparison.regressions.length
                 ? `${latest.comparison.eligibility.status === 'Comparable' ? 'Regressed' : 'Potential regression (unverified)'}: ${latest.comparison.regressions.join('; ')}`
                 : 'No selected regression rule exceeded; acceptance is separate.')}
+            {latest?.comparison.latencyNote && ` ${latest.comparison.latencyNote}`}
             {latest?.comparison.baseline && (
               <span>
                 {' '}
@@ -906,6 +910,11 @@ export function ReleaseTrendPanel({
                       <small className="analysis-id">
                         {comparison.eligibility.status}
                       </small>
+                      {comparison.latencyNote && (
+                        <small className="analysis-id">
+                          {comparison.latencyNote}
+                        </small>
+                      )}
                     </td>
                     <td>
                       {validTrendStats(row.stats)
@@ -1037,6 +1046,9 @@ export function ReleaseTrendPanel({
                   {selected.comparison.eligibility.reasons.map((reason) => (
                     <li key={reason}>{reason}</li>
                   ))}
+                  {selected.comparison.latencyNote && (
+                    <li>{selected.comparison.latencyNote}</li>
+                  )}
                   {selected.comparison.regressions.map((reason) => (
                     <li key={reason}>{reason}</li>
                   ))}

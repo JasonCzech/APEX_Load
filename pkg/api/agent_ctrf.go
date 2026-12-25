@@ -7,6 +7,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/buildinfo"
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 // agentCTRFSpecVersion is the CTRF specification version the report claims.
@@ -95,6 +96,9 @@ func buildAgentCTRF(brief *AgentBrief) AgentCTRFReport {
 			}
 			goal := brief.ctrf.goal[row.Scope]
 			switch {
+			case goal.p95NotTimed:
+				test.Status = "skipped"
+				test.Message = "Not timed: " + dsl.TransactionSLANotTimedReason
 			case row.Samples == 0 || row.SLAResult == "na" || row.SLAResult == "" || row.P95Ms == nil:
 				test.Status = "skipped"
 			case goal.p95Failed:
@@ -198,6 +202,9 @@ func buildAgentCTRF(brief *AgentBrief) AgentCTRFReport {
 		case "fail":
 			test.Status = "failed"
 			test.Message = fmt.Sprintf("%s met %s in %s of requests, %s required", name, agentFormatNumber(result.ThresholdMs, "ms"), agentFormatNumber(result.MetPct, "pct"), agentFormatNumber(result.RequiredMetPct, "pct"))
+		}
+		if responseTimeSLAOnlyNotTimed(result) {
+			test.Message = "Not timed: " + dsl.TransactionSLANotTimedReason
 		}
 		tests = append(tests, test)
 	}
@@ -314,7 +321,8 @@ func agentCTRFInputsOf(report *RunArchiveReport) agentCTRFInputs {
 	}
 	for name, row := range rows {
 		goal := agentCTRFGoal{errorFailed: hasErrLimit && row.ErrorPct > maxErrPct}
-		if row.HasSLA && row.SLAMs > 0 {
+		goal.p95NotTimed = row.HasSLA && row.LatencyNotTimed
+		if row.HasSLA && row.SLAMs > 0 && !row.LatencyNotTimed {
 			goal.p95Failed = row.P95Ms > row.SLAMs
 			goal.p95Warned = !goal.p95Failed && row.ResultKind == "warn"
 		}

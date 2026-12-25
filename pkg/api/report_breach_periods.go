@@ -69,6 +69,9 @@ type RunArchiveBreachWindows struct {
 // breachPoint is one interval as the page's timeline reads it, or a lost
 // interval's marker (gap).
 type breachPoint struct {
+	// notTimed: none of the interval\'s attempts was timed, so p95 is unknown
+	// though the interval was busy.
+	notTimed bool
 	t        int64
 	windowMs float64
 	p95      *float64
@@ -142,7 +145,8 @@ var breachOverflowNames = []string{"[other]", "__other__"}
 
 // breachPoints reads the summaries as the page's timeline does
 // (mapArchiveSummarySamples, then populationTimelineHistory): an interval
-// that completed nothing measured no P95 or error rate; on the script basis
+// that completed nothing measured no P95 or error rate, and one of which no
+// attempt was timed no P95; on the script basis
 // the error rate is the script transactions' errors over their attempts,
 // unknown when the interval names no transactions or folded some into an
 // overflow row.
@@ -172,7 +176,11 @@ func breachPoints(summaries []IntervalSummaryRecord, basis string, scriptNames m
 		}
 		measured := summary.TotalTx+summary.TotalErrors > 0
 		if measured {
-			point.p95 = breachFinite(summary.P95Ms)
+			if summary.noResponseTime() {
+				point.notTimed = true
+			} else {
+				point.p95 = breachFinite(summary.P95Ms)
+			}
 			if basis == breachBasisRecorded {
 				point.errorPct = breachFinite(summary.ErrorPct)
 			}
@@ -342,11 +350,13 @@ func markBreachLostIntervals(points []breachPoint) ([]breachPoint, int) {
 func rawBreachWindows(points []breachPoint, p95Limit, maxError *float64) []RunArchiveBreachWindow {
 	windows := []RunArchiveBreachWindow{}
 	var open *RunArchiveBreachWindow
+	slow := false // the last timed interval over a limit was over the P95 one
 	closeWindow := func() {
 		if open != nil {
 			windows = append(windows, *open)
 			open = nil
 		}
+		slow = false
 	}
 	for _, point := range points {
 		if point.gap {
@@ -356,14 +366,17 @@ func rawBreachWindows(points []breachPoint, p95Limit, maxError *float64) []RunAr
 		if point.p95 == nil && point.errorPct == nil {
 			continue
 		}
-		breached := (p95Limit != nil && point.p95 != nil && *point.p95 > *p95Limit) ||
-			(maxError != nil && point.errorPct != nil && *point.errorPct > *maxError)
-		if breached {
+		overP95 := p95Limit != nil && point.p95 != nil && *point.p95 > *p95Limit
+		if overP95 || (maxError != nil && point.errorPct != nil && *point.errorPct > *maxError) {
+			slow = overP95 || slow && point.notTimed
 			if open == nil {
 				open = &RunArchiveBreachWindow{StartMs: point.t}
 			}
 			open.EndMs = point.t
 			continue
+		}
+		if slow && point.notTimed {
+			continue // nothing says the response time is under the limit again
 		}
 		closeWindow()
 	}

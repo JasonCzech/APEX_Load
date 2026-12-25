@@ -57,7 +57,8 @@ export default function TestExecutionScenarioEditor({ open, test, onClose, onSel
       groups: initialScenario.groups.map(group => ({
         name: group.name,
         script_id: group.scriptId,
-        vusers: group.vusers,
+        // The controller sizes a device group from its script's list as it is now.
+        vusers: group.deviceCount ? 0 : group.vusers,
         ramp_up: group.rampUp,
         ramp_down: group.rampDown,
         initialization: group.initialization,

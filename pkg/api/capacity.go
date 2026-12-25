@@ -963,10 +963,13 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 		// it. With scale-out on a protected reason (a peer or generator
 		// wait) also outranks the local block, which cannot see that state.
 		// A quota-ledger refusal is not protected: it is shown only while
-		// no block exists.
+		// no block exists. Nor does a wait for an app upload outrank a block
+		// while no upload is under way.
 		protected := pendingPromotionReasonMustRemainVisible(test.PendingReason)
 		switch {
-		case protected && tr.scaleOutEnabled:
+		case tr.deviceAppUploads[test.ID] != nil:
+			// The upload, not the queue, is what the run waits for.
+		case protected && tr.scaleOutEnabled && !strings.HasPrefix(test.PendingReason, pendingDeviceAppUploadReasonPrefix):
 		case blocked:
 			test.PendingReason = reason
 		case protected:
@@ -986,6 +989,7 @@ func (tr *TestRunner) refreshPendingQueueMetadataWithTimeslotsLocked(now time.Ti
 func pendingPromotionReasonMustRemainVisible(reason string) bool {
 	reason = strings.TrimSpace(reason)
 	return strings.HasPrefix(reason, "pending test promotion ") ||
+		strings.HasPrefix(reason, pendingDeviceAppUploadReasonPrefix) ||
 		strings.HasPrefix(reason, "waiting for peak pod capacity:") ||
 		strings.HasPrefix(reason, "waiting for controller capacity") ||
 		reason == pendingNoUsableGeneratorReason ||

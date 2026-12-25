@@ -73,7 +73,7 @@ All inputs are defined in `action.yml`. In `auth-mode: api-key`, also provide th
 | `release-id` | `""` | Optional release correlation ID. |
 | `test-name` | `""` | Optional display name for the test run. |
 | `auth-mode` | `oidc` | `oidc` (default short-lived GitHub OIDC exchange) or `api-key` (reads `APEXLOAD_API_KEY` from the environment). |
-| `vusers` | `"10"` | Number of VUsers. |
+| `vusers` | `""` | Number of VUsers. Empty means 10, or one per device for a `script-path` script with a device list (`config.appium.devices`). For a `script-id` script with a device list, set it to the number of devices. |
 | `duration` | `1m` | Test target duration. |
 | `ramp-up` | `0s` | Ramp-up duration. |
 | `base-url` | `""` | Policy-controlled base URL override. |

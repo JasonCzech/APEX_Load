@@ -61,6 +61,7 @@ const SCOREBOARD_RESULT_LABELS: Record<string, string> = {
   warn: 'Near-limit SLAs only',
   pass: 'Passing SLAs only',
   no_sla: 'Rows without an SLA only',
+  not_timed: 'Not timed only',
   not_observed: 'Not observed only',
 }
 

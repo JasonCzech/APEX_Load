@@ -4,6 +4,7 @@ import { type LiveObservationState } from '../utils/liveObservation'
 import { generatorResourceColumns } from './generatorResourceColumns'
 import { filterAndSortRows } from './commandCenterTableSort'
 import CommandCenterBrowserGroups from './CommandCenterBrowserGroups'
+import CommandCenterDeviceOpeningNote from './CommandCenterDeviceOpeningNote'
 import CommandCenterLiveTables from './CommandCenterLiveTables'
 import ResourceSnapshotList from './ResourceSnapshotList'
 import DialogLayer from './ux/DialogLayer'
@@ -17,7 +18,7 @@ import { ProjectContext } from '../hooks/projectContext'
 import PageViewToggle from './PageViewToggle'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import { hasMetricSlaStatus, judgedMetricSlas, useMetricSlaLiveStatus, type MetricSlaLiveStatus as MetricSlaLiveStatusState } from './useMetricSlaLiveStatus'
-import { metricSlaRouteLatencyLines, type MetricSlaChartLine } from './metricSlaChartLines'
+import { metricSlaDeviceLines as deviceSlaLinesFor, metricSlaRouteLatencyLines, type MetricSlaChartLine, type MetricSlaDeviceChartLine } from './metricSlaChartLines'
 import StatusBadge from './StatusBadge'
 import CommandCenterOverview, { type CommandCenterOverviewProps } from './CommandCenterOverview'
 import { useTestApi } from '../hooks/api/useTestApi'
@@ -92,6 +93,7 @@ import {
 } from '../utils/snapshotFormatUtils'
 import { errorRateBasisLabel, errorRateLabel, groupRunCounts, liveCountsErrorPercent, livePopulation, liveRate, liveRunCounts, liveThroughputPopulation, throughputLabel, type ErrorRateBasis, type LivePopulation } from '../utils/liveErrorRate'
 import { formatPercentValue } from '../utils/numberFormat'
+import { timedCount } from '../utils/responseTime'
 import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import './TestExecution.css'
 import './CommandCenterPrototype.css'
@@ -2294,6 +2296,7 @@ export default function CommandCenterPrototype({
         />
       )}
 
+      {liveMode && !historicalRun && runStatus === 'RUNNING' && <CommandCenterDeviceOpeningNote test={displayTest} />}
       {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <section className="command-panel" aria-label="No request samples"><h3>No request samples</h3><p>Response times, throughput and error rates are unavailable until requests are captured. Load values describe VUser allocation; they do not establish workload execution.</p><LoadModelPanel runId={testId} groups={groups} test={displayTest} runStatus={runStatus} history={liveMode ? localMetricsHistory : []} /></section>}
       {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && <NoRequestSamplesMetricSlas status={metricSlaStatus} />}
       {noRequestSamples && runStatus !== 'RESERVED' && runStatus !== 'QUEUED' && (
@@ -3312,6 +3315,7 @@ function GrafanaWallView({
   renderGoalComparison,
 }: GrafanaWallViewProps) {
   const metricSlaLines = useMemo(() => metricSlaRouteLatencyLines(judgedMetricSlas(metricSlaStatus)), [metricSlaStatus])
+  const deviceSlaLines = useMemo(() => deviceSlaLinesFor(judgedMetricSlas(metricSlaStatus)), [metricSlaStatus])
   const [activeGraphGroupTab, setActiveGraphGroupTab] = useCommandViewState<GraphGroupTabId>('graphTab', 'test_results')
   const [underLoadDisplayMode, setUnderLoadDisplayMode] = useCommandViewState<UnderLoadDisplayMode>('underLoadMode', 'graphs')
   const [graphOptionsTarget, setGraphOptionsTarget] = useState<HTMLElement | null>(null)
@@ -3385,6 +3389,7 @@ function GrafanaWallView({
             externalControlsTarget={graphOptionsTarget}
             runFinished={isHistoricalRunStatus(runStatus)}
             metricSlaLines={metricSlaLines}
+            metricSlaDeviceLines={deviceSlaLines}
             routeLatencyTargetNames={routeLatencyTargetNames}
             renderGoalComparison={renderGoalComparison}
           />
@@ -4708,6 +4713,7 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
     let tpsSamples = 0
     let weightedArt = 0
     let artWeight = 0
+    let notTimedGroups = 0
     const weightedPercentiles = { p50: 0, p90: 0, p95: 0, p99: 0 }
     const percentileWeights = { p50: 0, p90: 0, p95: 0, p99: 0 }
 
@@ -4720,6 +4726,7 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
       const groupTargetTps = point[`${group.name}_targetTps`]
       const groupTransactions = point[`${group.name}_transactions`]
       const groupErrors = point[`${group.name}_errors`]
+      const groupNotTimed = Number(point[`${group.name}_notTimed`] ?? 0)
       const groupP50 = point[`${group.name}_p50`]
       const groupP90 = point[`${group.name}_p90`]
       const groupP95 = point[`${group.name}_p95`]
@@ -4757,7 +4764,7 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
       }
       if (typeof groupArt === 'number' && Number.isFinite(groupArt)) {
         const attempts = typeof groupTransactions === 'number' && Number.isFinite(groupTransactions) && typeof groupErrors === 'number' && Number.isFinite(groupErrors)
-          ? groupTransactions + groupErrors
+          ? timedCount(groupTransactions + groupErrors, groupNotTimed)
           : 0
         const weight = attempts > 0 ? attempts : typeof groupVusers === 'number' && Number.isFinite(groupVusers) && groupVusers > 0 ? groupVusers : 1
         weightedArt += groupArt * weight
@@ -4765,8 +4772,9 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
         hasGroupData = true
       }
       const attempts = typeof groupTransactions === 'number' && Number.isFinite(groupTransactions) && typeof groupErrors === 'number' && Number.isFinite(groupErrors)
-        ? groupTransactions + groupErrors
+        ? timedCount(groupTransactions + groupErrors, groupNotTimed)
         : 0
+      if (groupNotTimed > 0) notTimedGroups += 1
       if (attempts > 0) {
         // Weight each percentile only by the attempts of groups that actually
         // reported it. A group that omits a percentile (e.g. p95) must not
@@ -4823,18 +4831,21 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
       }
     }
     const attempts = selectedTransactions + selectedErrors
+    // Selected groups with attempts that were not timed, and no usable
+    // figure, have no response time: a gap, not the whole run's.
+    const unscoped = <T,>(value: T) => notTimedGroups > 0 ? null : value
 
     return {
       ...scopedPoint,
       vusers: vuserSamples > 0 ? selectedVUsers : point.vusers,
       tps: tpsSamples > 0 ? Math.round(selectedTps * 10) / 10 : point.tps,
       targetTps: selectedTargetTps > 0 ? Math.round(selectedTargetTps * 10) / 10 : point.targetTps,
-      avgMs: artWeight > 0 ? Math.round((weightedArt / artWeight) * 10) / 10 : point.avgMs,
+      avgMs: artWeight > 0 ? Math.round((weightedArt / artWeight) * 10) / 10 : unscoped(point.avgMs),
       errorPct: attempts > 0 ? Math.round((selectedErrors / attempts * 100) * 100) / 100 : point.errorPct,
-      p50: percentileWeights.p50 > 0 ? Math.round((weightedPercentiles.p50 / percentileWeights.p50) * 10) / 10 : point.p50,
-      p90: percentileWeights.p90 > 0 ? Math.round((weightedPercentiles.p90 / percentileWeights.p90) * 10) / 10 : point.p90,
-      p95: percentileWeights.p95 > 0 ? Math.round((weightedPercentiles.p95 / percentileWeights.p95) * 10) / 10 : point.p95,
-      p99: percentileWeights.p99 > 0 ? Math.round((weightedPercentiles.p99 / percentileWeights.p99) * 10) / 10 : point.p99,
+      p50: percentileWeights.p50 > 0 ? Math.round((weightedPercentiles.p50 / percentileWeights.p50) * 10) / 10 : unscoped(point.p50),
+      p90: percentileWeights.p90 > 0 ? Math.round((weightedPercentiles.p90 / percentileWeights.p90) * 10) / 10 : unscoped(point.p90),
+      p95: percentileWeights.p95 > 0 ? Math.round((weightedPercentiles.p95 / percentileWeights.p95) * 10) / 10 : unscoped(point.p95),
+      p99: percentileWeights.p99 > 0 ? Math.round((weightedPercentiles.p99 / percentileWeights.p99) * 10) / 10 : unscoped(point.p99),
     }
   })
 }
@@ -4842,6 +4853,7 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
 interface ArchiveTransactionBucket {
   transactions: number
   errors: number
+  notTimed: number
   totalDurationMs: number
   durations: number[]
   byGroup: Record<string, ArchiveTransactionBucketStats>
@@ -4855,12 +4867,16 @@ interface ArchiveTransactionBucket {
 interface ArchiveTransactionSeriesStats {
   count: number
   errors: number
+  /** In count, not in totalDurationMs: rows without a response time. */
+  notTimed: number
   totalDurationMs: number
 }
 
 interface ArchiveTransactionBucketStats {
   transactions: number
   errors: number
+  /** In transactions, in none of the durations: rows without a response time. */
+  notTimed: number
   totalDurationMs: number
   durations: number[]
 }
@@ -4869,6 +4885,7 @@ function emptyArchiveTransactionBucket(): ArchiveTransactionBucket {
   return {
     transactions: 0,
     errors: 0,
+    notTimed: 0,
     totalDurationMs: 0,
     durations: [],
     byGroup: {},
@@ -4877,11 +4894,12 @@ function emptyArchiveTransactionBucket(): ArchiveTransactionBucket {
   }
 }
 
-function addArchiveTransactionSeries(series: Map<string, ArchiveTransactionSeriesStats>, name: string, durationMs: number, success: boolean) {
-  const stats = series.get(name) ?? { count: 0, errors: 0, totalDurationMs: 0 }
+function addArchiveTransactionSeries(series: Map<string, ArchiveTransactionSeriesStats>, name: string, durationMs: number, success: boolean, timed: boolean) {
+  const stats = series.get(name) ?? { count: 0, errors: 0, notTimed: 0, totalDurationMs: 0 }
   series.set(name, stats)
   stats.count += 1
-  stats.totalDurationMs += durationMs
+  if (timed) stats.totalDurationMs += durationMs
+  else stats.notTimed += 1
   if (!success) stats.errors += 1
 }
 
@@ -4894,7 +4912,7 @@ function compactArchiveTransactionSeries(series: Map<string, ArchiveTransactionS
   const overflow = series.get(ARCHIVE_TRANSACTION_OVERFLOW)
   if (names.length + (overflow ? 1 : 0) <= MAX_TRANSACTION_CHART_SERIES) return series
   const compacted = new Map<string, ArchiveTransactionSeriesStats>()
-  const folded = { count: 0, errors: 0, totalDurationMs: 0 }
+  const folded = { count: 0, errors: 0, notTimed: 0, totalDurationMs: 0 }
   names.forEach((name, index) => {
     const stats = series.get(name)!
     if (index < MAX_TRANSACTION_CHART_SERIES - 1) {
@@ -4903,11 +4921,13 @@ function compactArchiveTransactionSeries(series: Map<string, ArchiveTransactionS
     }
     folded.count += stats.count
     folded.errors += stats.errors
+    folded.notTimed += stats.notTimed
     folded.totalDurationMs += stats.totalDurationMs
   })
   if (overflow) {
     folded.count += overflow.count
     folded.errors += overflow.errors
+    folded.notTimed += overflow.notTimed
     folded.totalDurationMs += overflow.totalDurationMs
   }
   compacted.set(ARCHIVE_TRANSACTION_OVERFLOW, folded)
@@ -4919,7 +4939,8 @@ function compactArchiveTransactionSeries(series: Map<string, ArchiveTransactionS
 function applyArchiveTransactionSeries(point: MetricsHistoryPoint, series: Map<string, ArchiveTransactionSeriesStats>, seconds: number) {
   compactArchiveTransactionSeries(series).forEach((stats, name) => {
     point[transactionChartSeriesKey(name, 'tps')] = roundedTenth(Math.max(0, stats.count - stats.errors) / seconds)
-    point[transactionChartSeriesKey(name, 'avgMs')] = stats.count > 0 ? roundedTenth(stats.totalDurationMs / stats.count) : 0
+    const timed = timedCount(stats.count, stats.notTimed)
+    if (timed > 0 || stats.count === 0) point[transactionChartSeriesKey(name, 'avgMs')] = timed > 0 ? roundedTenth(stats.totalDurationMs / timed) : 0
     point[transactionChartSeriesKey(name, 'errorPct')] = stats.count > 0 ? roundedHundredth(stats.errors / stats.count * 100) : 0
   })
 }
@@ -4928,6 +4949,7 @@ function emptyArchiveTransactionBucketStats(): ArchiveTransactionBucketStats {
   return {
     transactions: 0,
     errors: 0,
+    notTimed: 0,
     totalDurationMs: 0,
     durations: [],
   }
@@ -4981,12 +5003,15 @@ function applyBucketStats(point: MetricsHistoryPoint, stats: ArchiveTransactionB
   const transactions = stats.transactions
   const errorPct = transactions > 0 ? roundedHundredth(stats.errors / transactions * 100) : 0
   point.tps = transactions > 0 ? roundedTenth(transactions / seconds) : 0
-  point.avgMs = transactions > 0 ? roundedTenth(stats.totalDurationMs / transactions) : 0
+  // Rows of which none was timed have no response time: a gap, not 0 ms.
+  const timed = timedCount(transactions, stats.notTimed)
+  const none = transactions > 0 && timed === 0 ? null : 0
+  point.avgMs = timed > 0 ? roundedTenth(stats.totalDurationMs / timed) : none
   point.errorPct = errorPct
-  point.p50 = transactions > 0 ? roundedTenth(percentile(stats.durations, 0.50)) : 0
-  point.p90 = transactions > 0 ? roundedTenth(percentile(stats.durations, 0.90)) : 0
-  point.p95 = transactions > 0 ? roundedTenth(percentile(stats.durations, 0.95)) : 0
-  point.p99 = transactions > 0 ? roundedTenth(percentile(stats.durations, 0.99)) : 0
+  point.p50 = timed > 0 ? roundedTenth(percentile(stats.durations, 0.50)) : none
+  point.p90 = timed > 0 ? roundedTenth(percentile(stats.durations, 0.90)) : none
+  point.p95 = timed > 0 ? roundedTenth(percentile(stats.durations, 0.95)) : none
+  point.p99 = timed > 0 ? roundedTenth(percentile(stats.durations, 0.99)) : none
 }
 
 export function buildSelectedGroupChartHistoryFromTransactions(
@@ -5016,19 +5041,25 @@ export function buildSelectedGroupChartHistoryFromTransactions(
     const success = transaction.success !== false
     bucket.transactions += 1
     groupStats.transactions += 1
-    bucket.totalDurationMs += durationMs
-    groupStats.totalDurationMs += durationMs
-    bucket.durations.push(durationMs)
-    groupStats.durations.push(durationMs)
+    const timed = transaction.property_dimensions?.device_transition !== 'not_timed'
+    if (timed) {
+      bucket.totalDurationMs += durationMs
+      groupStats.totalDurationMs += durationMs
+      bucket.durations.push(durationMs)
+      groupStats.durations.push(durationMs)
+    } else {
+      bucket.notTimed += 1
+      groupStats.notTimed += 1
+    }
     if (!success) {
       bucket.errors += 1
       groupStats.errors += 1
     }
     const transactionName = transaction.action_name?.trim() || 'unnamed'
-    addArchiveTransactionSeries(bucket.byTransaction, transactionName, durationMs, success)
+    addArchiveTransactionSeries(bucket.byTransaction, transactionName, durationMs, success, timed)
     if (transaction.business_transaction) {
       hasBusinessTransactions = true
-      addArchiveTransactionSeries(bucket.byBusinessTransaction, transactionName, durationMs, success)
+      addArchiveTransactionSeries(bucket.byBusinessTransaction, transactionName, durationMs, success, timed)
     }
   })
 
@@ -5132,6 +5163,8 @@ interface CommandRuntimeGraphsProps {
   runFinished?: boolean
   /** Metric SLA limits for the Route Latency chart. */
   metricSlaLines?: readonly MetricSlaChartLine[]
+  /** Device SLA limits for the device charts. */
+  metricSlaDeviceLines?: readonly MetricSlaDeviceChartLine[]
   /** Route latency series key → probed target name, from the run's archive. */
   routeLatencyTargetNames?: ReadonlyMap<string, string>
   renderGoalComparison?: (history: MetricsHistoryPoint[]) => ReactNode
@@ -5180,6 +5213,7 @@ function CommandRuntimeGraphs({
   externalControlsTarget = null,
   runFinished = false,
   metricSlaLines,
+  metricSlaDeviceLines,
   routeLatencyTargetNames,
   renderGoalComparison,
 }: CommandRuntimeGraphsProps) {
@@ -5266,6 +5300,7 @@ function CommandRuntimeGraphs({
         latestMetrics={activeMetrics}
         slaPoliciesByGroup={slaPoliciesByGroup}
         metricSlaLines={metricSlaLines}
+        metricSlaDeviceLines={metricSlaDeviceLines}
         routeLatencyTargetNames={routeLatencyTargetNames}
         surface="command-center"
         storageScope={`apexload.commandCenter.${variant}`}

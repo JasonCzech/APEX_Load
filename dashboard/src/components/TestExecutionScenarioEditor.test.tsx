@@ -117,6 +117,17 @@ describe('TestExecutionScenarioEditor', () => {
     expect(onSelectTest.mock.invocationCallOrder[0]).toBeLessThan(onClose.mock.invocationCallOrder[0])
   })
 
+  it('lets the controller size a device group when it validates the run\'s copy', async () => {
+    const groups = [
+      { name: 'Phones', script_id: 'script-2', protocol: 'appium', role: 'observer', vusers: 3, device_count: 3 },
+      { name: 'Checkout', script_id: 'script-1', protocol: 'http', vusers: 5 },
+    ]
+    await act(async () => root.render(<TestExecutionScenarioEditor open test={{ id: 'test-phones', name: 'Phones run', status: 'QUEUED', total_vusers: 8, duration: '10m', created_at: '2026-05-12T20:00:00Z', groups } as never} onClose={vi.fn()} onSelectTest={vi.fn()} />))
+    await flushPromises()
+    const payload = apiMock.getScenarioValidationContext.mock.calls[0][0] as { groups: Array<{ vusers: number }> }
+    expect(payload.groups.map(group => group.vusers)).toEqual([0, 5])
+  })
+
   it('tells the revise dialog when the run replays a TPS traffic profile', async () => {
     const run = (runtimeTarget: 'tps' | 'vusers') => ({
       id: 'test-profile', name: 'Profile run', status: 'QUEUED', project_id: 'project-2', total_vusers: 5, duration: '10m', created_at: '2026-05-12T20:00:00Z', scenario_mode: runtimeTarget === 'tps' ? 'goal_oriented' : 'vuser_driven',

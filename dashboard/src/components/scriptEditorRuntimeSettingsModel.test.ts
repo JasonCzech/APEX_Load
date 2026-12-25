@@ -23,6 +23,7 @@ import {
   parseExactLineList,
   parseKeyValueLines,
   rebuildRunBlockChildren,
+  runtimeComparisonValue,
   runtimeOverrideFromScriptConfig,
   runBlockActionsWeightsSurviveParsing,
   runtimeSettingsSectionIsAvailable,
@@ -256,6 +257,60 @@ describe('scriptEditorRuntimeSettingsModel', () => {
     expect(capabilities).toMatchObject({ appium: true, requiresBaseURL: false, httpTransport: false })
     expect(runtimeSettingsSectionIsAvailable('appium', 'appium')).toBe(true)
     expect(runtimeSettingsSectionIsAvailable('appium', 'http')).toBe(false)
+  })
+
+  it('takes auto transactions none and left out as the same value', () => {
+    expect(runtimeComparisonValue({ iterations: 0, auto_transactions: 'none' })).toBe(runtimeComparisonValue({ iterations: 0 }))
+    expect(runtimeComparisonValue({ auto_transactions: 'per_action' })).not.toBe(runtimeComparisonValue({}))
+    expect(runtimeComparisonValue({ mode: 'none' })).not.toBe(runtimeComparisonValue({}))
+    expect(runtimeComparisonValue(undefined)).toBeUndefined()
+  })
+
+  it('makes each device step a transaction on a switch to Appium, and takes that back on a switch away', () => {
+    const script: ScriptDefinition = {
+      name: 'Device draft', version: '1.0.0', protocol: 'http', config: { base_url: '', run_logic: { iterations: 3 } }, actions: [],
+    }
+    const appium = transitionScriptProtocol(script, 'appium').script
+    expect(appium.config.run_logic).toEqual({ iterations: 3, auto_transactions: 'per_action' })
+    const back = transitionScriptProtocol(appium, 'http').script
+    expect(back.config.run_logic).toEqual({ iterations: 3 })
+    // A mode the author chose is kept either way.
+    const chosen = transitionScriptProtocol({ ...script, config: { ...script.config, run_logic: { auto_transactions: 'none' } } }, 'appium').script
+    expect(chosen.config.run_logic?.auto_transactions).toBe('none')
+    const changed = structuredClone(appium)
+    changed.config.run_logic = { iterations: 3, auto_transactions: 'none' }
+    expect(transitionScriptProtocol(changed, 'http').script.config.run_logic?.auto_transactions).toBe('none')
+    // Once the author has built steps, per_action may be theirs and stays.
+    const built = structuredClone(appium)
+    built.actions = [{ ...built.actions[0], target: 'Search' }]
+    expect(transitionScriptProtocol(built, 'http').script.config.run_logic?.auto_transactions).toBe('per_action')
+    const httpPerAction: ScriptDefinition = {
+      ...script, config: { base_url: '', run_logic: { auto_transactions: 'per_action' } }, actions: [{ name: 'GET', type: 'GET', method: 'GET', target: '/' }],
+    }
+    const viaAppium = transitionScriptProtocol(transitionScriptProtocol(httpPerAction, 'appium').script, 'http').script
+    expect(viaAppium.config.run_logic?.auto_transactions).toBe('per_action')
+    // The seeded step was deleted: the draft has no steps, so the seed goes too.
+    const emptied = transitionScriptProtocol({ ...appium, actions: [] }, 'http').script
+    expect(emptied.config.run_logic).toEqual({ iterations: 3 })
+    const initOnly = transitionScriptProtocol({ ...appium, actions: [], init: [{ name: 'Sign in', type: 'appium_tap', target: 'x' }] }, 'http').script
+    expect(initOnly.config.run_logic?.auto_transactions).toBe('per_action')
+    // Nothing else in run_logic: the block goes with the seed.
+    const bare = transitionScriptProtocol(transitionScriptProtocol({ ...script, config: { base_url: '' } }, 'appium').script, 'http').script
+    expect(bare.config.run_logic).toBeUndefined()
+    // Staying on Appium seeds nothing.
+    const kept = transitionScriptProtocol({ ...appium, config: { ...appium.config, run_logic: {} } }, 'appium').script
+    expect(kept.config.run_logic?.auto_transactions).toBeUndefined()
+  })
+
+  it('keeps the Appium block a script carries, provider and timing included', () => {
+    const script: ScriptDefinition = {
+      name: 'Device', version: '1.0.0', protocol: 'http', config: {
+        base_url: '',
+        appium: { server_url: 'http://lab:4723', provider: { name: 'local' }, timing: { settle: 'none', hub_correction: false } },
+      }, actions: [{ name: 'GET', type: 'GET', method: 'GET', target: '/' }],
+    }
+    const appium = transitionScriptProtocol(script, 'appium').script.config.appium
+    expect(appium).toMatchObject({ server_url: 'http://lab:4723', provider: { name: 'local' }, timing: { settle: 'none', hub_correction: false } })
   })
 
   it('seeds an Event Hubs draft the backend can validate without pinning an auth mode', () => {

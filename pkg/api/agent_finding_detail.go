@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -171,6 +172,9 @@ func agentFindingSeries(report *RunArchiveReport, finding AgentFinding) *AgentSe
 	series.Downsampled = bucket > 1
 	for start := 0; start < len(points); start += bucket {
 		end := min(start+bucket, len(points))
+		if peak && !slices.ContainsFunc(points[start:end], func(p RunArchiveSummaryPoint) bool { return p.HasP95() || p.NotTimed == 0 }) {
+			continue // no attempt of these intervals was timed
+		}
 		aggregate := 0.0
 		for i := start; i < end; i++ {
 			v := value(points[i])

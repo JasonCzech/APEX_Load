@@ -27,8 +27,13 @@ func metricSLASentence(sla analysis.MetricSLA) string {
 		comparator = cliSafeText(sla.Comparator, 16)
 	}
 	metric := sla.Metric
-	if sla.Family == analysis.MetricSLAFamilyNetworkLatency {
+	switch sla.Family {
+	case analysis.MetricSLAFamilyNetworkLatency:
 		if entry, ok := analysis.RouteLatencyMetric(sla.Metric); ok {
+			metric = strings.ToLower(entry.DisplayName[:1]) + entry.DisplayName[1:]
+		}
+	case analysis.MetricSLAFamilyDevice:
+		if entry, ok := analysis.DeviceMetric(sla.Metric); ok {
 			metric = strings.ToLower(entry.DisplayName[:1]) + entry.DisplayName[1:]
 		}
 	}
@@ -97,11 +102,25 @@ func metricSLAStatusText(status string) string {
 	}
 }
 
-// metricSLAResultLines is one line per metric SLA that applied to the run.
+// metricSLADeviceUnjudged reports a fail-severity device SLA (a system default,
+// or a scenario's override of one) that judged nothing although the run had a
+// device observer: it does not change the exit code, so it is shown with its
+// reason, or a gate that never looked would pass in silence.
+func metricSLADeviceUnjudged(result analysis.MetricSLAResult) bool {
+	return result.Status == analysis.MetricSLAStatusNotApplicable && result.SLA.Family == analysis.MetricSLAFamilyDevice &&
+		result.SLA.Severity == analysis.MetricSLASeverityFail && result.Message != analysis.MetricSLANoDeviceObserverMessage
+}
+
+// metricSLAResultLines is one line per metric SLA that applied to the run, and
+// one per device fail SLA that judged nothing.
 func metricSLAResultLines(results []analysis.MetricSLAResult) []string {
 	lines := make([]string, 0, len(results))
 	for _, result := range results {
 		if result.Status == analysis.MetricSLAStatusNotApplicable {
+			if metricSLADeviceUnjudged(result) {
+				lines = append(lines, fmt.Sprintf("Metric SLA %s: judged nothing [%s]: %s", metricSLASentence(result.SLA.MetricSLA),
+					metricSLAStatusText(result.Status), cliSafeText(result.Message, 512)))
+			}
 			continue
 		}
 		observed := "n/a"
@@ -113,6 +132,9 @@ func metricSLAResultLines(results []analysis.MetricSLAResult) []string {
 		if result.Legacy {
 			line += " (provider-pinned)"
 		}
+		if result.Status == analysis.MetricSLAStatusNotEvaluated && result.Message != "" {
+			line += ": " + cliSafeText(result.Message, 512)
+		}
 		lines = append(lines, line)
 	}
 	return lines
@@ -121,11 +143,12 @@ func metricSLAResultLines(results []analysis.MetricSLAResult) []string {
 // metricSLAJUnitTestcases is one testcase per metric SLA that applied: a
 // breach of a fail-severity SLA is a failure, a fail-severity SLA the run could
 // not judge is an error, a warning passes, and a warning-severity SLA that was
-// not judged is skipped.
+// not judged is skipped. A device fail SLA that did not apply and judged
+// nothing (metricSLADeviceUnjudged) is skipped too.
 func metricSLAJUnitTestcases(classname string, results []analysis.MetricSLAResult) []junitTestcase {
 	cases := make([]junitTestcase, 0, len(results))
 	for _, result := range results {
-		if result.Status == analysis.MetricSLAStatusNotApplicable {
+		if result.Status == analysis.MetricSLAStatusNotApplicable && !metricSLADeviceUnjudged(result) {
 			continue
 		}
 		sentence := metricSLASentence(result.SLA.MetricSLA)
@@ -134,6 +157,8 @@ func metricSLAJUnitTestcases(classname string, results []analysis.MetricSLAResul
 		message := cliSafeText(result.Message, 512)
 		switch result.Status {
 		case analysis.MetricSLAStatusPass:
+		case analysis.MetricSLAStatusNotApplicable:
+			testcase.Skipped = &junitSkipped{Message: truncateMessage("not applicable: " + message)}
 		case analysis.MetricSLAStatusWarning:
 			// A warning never fails the run; the note says it was breached.
 			testcase.SystemOut = "Warning: " + strings.Join(metricSLAResultLines([]analysis.MetricSLAResult{result}), "; ")
@@ -193,7 +218,7 @@ func metricSLAsJudged(results []analysis.MetricSLAResult) bool {
 // that always reads its SLA status (apexctl run) has a summary even when it
 // had none.
 func slaSummaryHasCriteria(sla *SLASummary) bool {
-	if len(sla.Details) > 0 || len(sla.TransactionRuleResults) > 0 || len(sla.TransactionResponseTimeSLAResults) > 0 {
+	if len(sla.Details) > 0 || len(sla.Notes) > 0 || len(sla.TransactionRuleResults) > 0 || len(sla.TransactionResponseTimeSLAResults) > 0 {
 		return true
 	}
 	for _, result := range sla.MetricSLAResults {

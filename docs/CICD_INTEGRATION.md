@@ -14,7 +14,7 @@ surface the result in its native test UI.
 | `apexctl ci run` | passed | SLA breach, a run the project's validity gate fails (`run_invalid`), a `fail_ci` telemetry acceptance failure (`telemetry_failed`), or a run that executed and then failed or was aborted (`execution_error` or `cancelled` with status `FAILED`, `ABORTED` or `NO_RESULTS`) | configuration (including an unmapped inconclusive telemetry verdict, `telemetry_inconclusive`), other execution errors, timeout, or cancellation (see JSON `outcome`; the agent-v1 contract README lists every outcome and code) |
 | `apexctl run` | test ran, no SLA breach | execution error **or** SLA breach | 2: bad arguments or configuration, including refused runtime overrides ([per-run runtime overrides](#per-run-runtime-overrides)); 3: controller or transport failure |
 | `apexctl status` | not breached, not failed | SLA breached, or test FAILED/ABORTED | bad args / fetch error |
-| `apexctl wait` | terminal COMPLETE, not breached | breach, or test FAILED/ABORTED | 2: bad arguments; 3: timeout before a terminal state, or controller or transport failure |
+| `apexctl wait` | terminal COMPLETE, not breached | breach, a metric SLA or monitoring criterion that could not be judged (`sla_incomplete`), or test FAILED/ABORTED | 2: bad arguments; 3: timeout before a terminal state, or controller or transport failure |
 
 A pipeline that simply runs `apexctl run ... ` and lets a non-zero exit fail the
 step already has a working performance gate.
@@ -113,13 +113,22 @@ matches no default is ignored without an error, so a mistyped id changes nothing
 - `id` is required: 1 to 64 characters of `a-z`, `0-9`, `_` or `-`.
 - `enabled` must be sent as `true`. `apexctl` refuses a file that omits it; a direct
   API request that omits it is accepted and the SLA is not applied.
-- `family` is `network_latency` or `monitor`, `statistic` is `avg`, `min` or `max`,
+- `family` is `network_latency`, `monitor` or `device`, `statistic` is `avg`, `min` or `max`,
   `comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`, and `severity` is `fail` or
   `warning`.
 - A `network_latency` SLA uses a route latency metric with its own unit (`ms`, or
   `percent` for `probe_success_pct`) and cannot carry `source_id` or `pack`.
+- A `device` SLA judges a device observer's series, one per device label: `app_crashes`
+  and `app_not_responding` (`count`, running totals), `mem_pss_mb` and
+  `mem_pss_growth_mb` (`MiB`), `cpu_pct`, `battery_drop_pct` and `janky_frames_pct`
+  (`percent`). It uses `avg` or `max` only, cannot carry `source_id` or `pack`, may
+  filter only on `device_label`, and needs no monitoring. `app_not_responding` is not
+  measured on iOS unless the script turned the freeze check on
+  (`appium:settings[accessibilityDeadline]`). Without the check, a `fail` SLA on it is not
+  evaluated for an iPad or iPhone, which ends the run `sla_incomplete`.
 - Optional fields are `name`, `source_id` (one attached monitor), `pack`,
-  `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95),
+  `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95, or 60 for a
+  `device` SLA),
   `start_offset_seconds` and `end_offset_seconds`. Both offsets count seconds from the
   start of load and bound the judged window, so the end offset must be greater than
   the start offset; it does not trim the tail of the run.
@@ -130,6 +139,54 @@ run monitoring is off for the project, or when its `source_id` is not in the req
 metric, a fail-severity SLA cannot be judged and the run ends `monitoring_incomplete`.
 
 The same object is `goals.metric_slas` on `POST /api/v1/ci/runs`.
+
+A crash gate for a run with a device observer group fails the run on any app crash on
+any device:
+
+```json
+{
+  "additional": [
+    {
+      "id": "no-app-crashes",
+      "family": "device",
+      "metric": "app_crashes",
+      "unit": "count",
+      "statistic": "max",
+      "comparator": "eq",
+      "threshold": 0,
+      "severity": "fail",
+      "enabled": true
+    }
+  ]
+}
+```
+
+A crash breaches it (`sla_breached`, exit 1). When the gate cannot judge a device (no
+device reported, a device session never opened or reported nothing, crash detection was
+off on a device, or an iPad's app was never seen in front),
+the run's SLA status carries `sla_incomplete: true` and `apexctl run --api` and
+`apexctl wait` exit 1; a CI run ends `monitoring_incomplete` (exit 3), as for any
+fail-severity SLA that could not be judged. A run without a device observer group leaves
+the gate not evaluated. A system default with the same rule instead ignores the devices it cannot judge (not
+applicable). When a fail-severity device default judged nothing, `apexctl` prints "judged
+nothing [not applicable]" with the reason and adds a skipped JUnit test case. The exit
+code does not change. A default on a sampled metric, such as memory, still
+makes the run incomplete when a device reported it for too little of the run.
+
+To compare two device runs, pin the earlier one as a baseline, then ask for the
+comparison on the later run, naming the baseline and the device acceptance metrics
+(`allow_other_scenarios` only when the two runs used different scenarios):
+
+```bash
+curl -sS -X POST "$APEX/api/v1/tests/$CURRENT/baseline-comparisons" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"baseline_ids":["'"$BASELINE"'"],"regression_metrics":["device_ui_p90","device_launch_p90"]}'
+```
+
+The response's `devices` rows hold each device's step times side by side and `verdict`
+the regression verdict; `GET .../baseline-comparisons/{comparison_id}?format=csv`
+exports them. App launch time is judged by a
+transaction SLA on the launch step (for example P90 at most 1,500 ms on `Launch app`).
 
 | Result | CI outcome | `apexctl ci run` exit |
 | --- | --- | --- |
@@ -210,6 +267,56 @@ the path grammar and rules.
   like run evidence: script literals and token-shaped values print as written
   when it is off. Turn it on for scripts whose CI logs are shared widely.
 
+### Test a fresh app build
+
+A pipeline that builds a mobile app can run the device script on that build. Upload the
+app to the device cloud with the cloud's own API, then give the run the reference it
+answers:
+
+```
+apexctl run --api https://apexload.internal --script mobile-observer.json \
+  --runtime-overrides "{\"override_fields\":[\"appium.app.ref\",\"appium.app.version\",\"appium.app.build\"],\"appium\":{\"app\":{\"ref\":\"$APP_URL\",\"version\":\"$APP_VERSION\",\"build\":\"$BUILD_NUMBER\"}}}"
+```
+
+For BrowserStack, `APP_URL` is the `app_url` of the upload's answer (`bs://…`). An
+overridden reference replaces the script's app, a stored app file too, and drops the
+version and build the script declared, so pass the new ones. An app that the script's
+capabilities name still wins: name it in `config.appium.app` instead. The run and its
+report show the build, and a baseline comparison shows both runs' builds.
+
+### Test on several devices
+
+A script with a device list (`config.appium.devices`) runs one VUser per device; the user
+guide's [Several devices in one group](APPLICATION_USER_GUIDE.md#several-devices-in-one-group)
+section describes it. The VUser count must be left out or be the list's length; any other
+count is refused with both numbers.
+
+| Command | Without `--vusers` |
+| --- | --- |
+| `apexctl run`, `apexctl ci run --script-path` | One VUser per listed device. With `apexctl run --api`, a list in the runtime overrides counts too |
+| `apexctl ci run --script-id` | 10. `apexctl` does not see the script, so pass `--vusers` with the list's length |
+| The `apexload-run` action | The same as `apexctl ci run`: leave `vusers` empty with `script-path`; with `script-id`, set it to the list's length |
+
+The CI API (`POST /api/v1/ci/runs`) requires `execution.vusers`: send the list's length.
+The project's GitHub Actions policy limits this count as it does for any run.
+
+```yaml
+- uses: JasonCzech/Project_Stormrunner/.github/actions/apexload-run@v1
+  with:
+    controller-url: https://apexload.internal
+    project-id: project-a
+    script-id: mobile-observer
+    vusers: "3" # the script lists three devices; leave it out with script-path
+```
+
+The run fails before it starts when the device provider says that a listed device does
+not exist or is busy, or when the Appium server does not answer. When only some devices
+open, the run goes on with those, and each device that did not open counts as one error,
+so an error threshold can still fail the gate. A run in which no device opened ends
+`FAILED`. A local run (`apexctl run` without `--api`, or `--execution-mode=local`) is
+stricter: it opens the devices one after another, asks no provider first, and fails when
+one of them does not open.
+
 ## Patterns
 
 ### Pattern A — run-and-gate (self-contained)
@@ -264,7 +371,8 @@ accepted only for explicit non-production development.
 GitHub Actions is the sole supported CI/CD path. Obsolete Jenkins, Azure
 Pipelines, and copy-to-activate workflow templates have been removed so the
 canonical action and active workflows remain the only executable integration
-contract.
+contract. The [recipes for mobile app builds](#mobile-app-builds-on-other-ci-systems) on
+other CI systems are documentation to copy, not supported integrations.
 
 ## Copy-ready GitHub Actions gates
 
@@ -389,6 +497,53 @@ the controller-backed distributed gate:
     require-sla: "true"
 ```
 
+### Gate a fresh mobile build
+
+The action has no input for runtime overrides, so write the new app into the device script
+before the gate. The `upload` step is yours: it uploads the `.ipa` to the device cloud and
+sets the output `app-ref` to the reference the cloud answers.
+
+```yaml
+- name: Put the new app into the device script
+  env:
+    APP_REF: ${{ steps.upload.outputs.app-ref }}
+    APP_VERSION: "4.2.0"
+    APP_BUILD: ${{ github.run_number }}
+  run: |
+    jq 'del(.config.appium.capabilities | .["appium:app"], .app, .["kobiton:app"])
+      | .config.appium.app = ((.config.appium.app // {} | del(.file))
+      + {ref: env.APP_REF, version: env.APP_VERSION, build: env.APP_BUILD})' \
+      performance/ipad-observer.json > performance/ipad-observer.ci.json
+- id: device
+  uses: JasonCzech/Project_Stormrunner/.github/actions/apexload-run@v1
+  with:
+    controller-url: https://apexload.internal.example
+    project-id: checkout-service
+    script-path: performance/ipad-observer.ci.json
+    vusers: "1" # one iPad; leave it out for a script with a device list
+    duration: 5m
+    max-error-count: "0"
+    evidence-directory: apexload-results
+- if: always()
+  uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+  with:
+    name: apexload-device-evidence
+    path: apexload-results
+```
+
+An app that the script's capabilities name wins over `config.appium.app`, and the gate would
+then measure the old app. The `jq` step removes the usual keys. Remove such a key inside
+`appium:options` yourself. `APP_VERSION` and `APP_BUILD` are labels for the report: pass what
+your build puts into the app.
+
+The project's GitHub Actions policy must allow the protocol `appium` and the device cloud's
+hub as a target host, if it limits them. The CI API runs one script, so this gate measures
+the app without load beside it. For a scenario with load, use the script of the
+[recipes below](#mobile-app-builds-on-other-ci-systems) in a job step; that run has no
+Check. To fail the gate on an app crash, see the crash gate in
+[Metric SLAs](#metric-slas): the action has no input for it, `apexctl ci run` has
+`--metric-slas-file`.
+
 ### API-key rotation and air-gapped mirroring
 
 Create one service account per project with only the `ci_runner` project role,
@@ -406,6 +561,692 @@ plus the matching public key as shown above. The consumer needs no APEX source
 or Go toolchain. See
 [GITHUB_ACTIONS_RELEASE_AND_DEPLOYMENT.md](GITHUB_ACTIONS_RELEASE_AND_DEPLOYMENT.md#github-enterprise-server-compatibility)
 for runner/tool mirrors and the qualification gate.
+
+## Mobile app builds on other CI systems
+
+These recipes build an iPad app on Jenkins, Azure DevOps or Bitrise, run a load test with
+a device observer beside the load, and fail the build on its verdict.
+
+They are documentation to copy, not maintained integrations. GitHub Actions stays the only
+supported integration, and the controller's CI API (`apexctl ci run`, the Check, the
+`ci_runner` keys) works with GitHub only. The recipes use the general API with an ordinary
+service account instead.
+
+**What was tried.** The shell script and the [device gates](#device-gates) ran from start to
+finish with a controller, HTTP load and an iPad simulator: a build that passes, one whose
+app starts too slowly, a cancelled job, an iPad lost during the run, and one that never
+opened. Downloading
+`apexctl` and uploading an app were tried with stand-ins only. The three CI files have not
+run on their CI systems, and nothing here has run against a real iPad, a BrowserStack
+account or a Kobiton account.
+
+### Prepare APEX Load once
+
+1. Save the device script and, in the same project, a scenario with your HTTP load groups
+   and the iPad's group as an observer. The recipes start this scenario. `apexctl run --api`
+   cannot do that: it runs one script as one group. If you need only the device script,
+   use it as in [Test a fresh app build](#test-a-fresh-app-build). Turn the scenario's
+   shakeout off: a shakeout that fails waits for a person, and the job waits with it.
+2. Put the pass criteria in the scenario, see [Device gates](#device-gates): a script there
+   adds them. Without them a
+   run that completes can fail only on what applies by itself: the deployment's default
+   metric SLAs, a response-time SLA in a script (`config.transaction_sla`), and for a device
+   script without a default target there the built-in target of 2 seconds for 95% of its
+   screen changes. The user guide describes that target, and how to change it, under "The
+   built-in 2-second target".
+3. Keep nothing a run needs in the scenario-wide runtime settings. The recipe sends the new
+   app as the run's settings, and they **replace all of the scenario-wide ones** for that
+   run. Lost with them are, for example, response-time targets per transaction and their
+   must-meet share, a default target written there through the API
+   (`runtime_settings.transaction_sla`), and redaction (`log.redact_run_evidence` and the
+   redaction rules), so the report that the job publishes can show what you meant to hide.
+   Put such settings in the scripts or on each group: a group's own settings stay. The
+   scenario editor's **Default transaction SLA in seconds** stays too, since it is saved
+   with the scenario's goals. It judges every group, the iPad's too. The iPad's group must
+   not set the app itself. Remove an app that the script's capabilities name: it would win.
+4. Create a [service account](AUTH_RBAC_OPERATIONS_RUNBOOK.md#service-accounts) with the
+   project role `editor` on that project only, the scopes `tests:run` and `results:read`,
+   and an expiry date. Add `scripts:write` only if APEX Load uploads the app. Store the key
+   in the CI system's secret store. A `ci_runner` key is refused (403).
+5. Get the public key that verifies APEX Load releases from your release owner and commit
+   it, for example as `ci/apexload-release-signing-key.pem`. It is not a secret, but it is
+   what the check trusts: review changes to it, and never download it beside the binary.
+
+### What the recipe does
+
+1. **Build the app.** The `.ipa` must be signed the way your device cloud, or the
+   [held iPad](#a-held-ipad), needs it.
+2. **Get `apexctl`.** The script downloads `apexctl_<version>_<os>_<arch>`, `SHA256SUMS` and
+   `SHA256SUMS.sig` of one release, checks the signature with your public key and then the
+   binary's checksum. Releases have Linux (`amd64`, `arm64`) and Apple silicon macOS
+   (`darwin_arm64`) binaries for these agents, and none for Intel Macs: on those, build the
+   app there and run the script in a second job on Linux, as the Azure DevOps file does.
+   `APEXCTL_VERSION` in the examples is a placeholder: name a release your release owner
+   gives you, one that has `apexctl report export`. If the agent cannot
+   read the release page without signing in, mirror the files unchanged and point
+   `APEXCTL_RELEASES` at the mirror.
+3. **Name the app.** Set one of these:
+
+   | Variable | What happens |
+   | --- | --- |
+   | `APP_FILE` | The script uploads the `.ipa` to APEX Load (`POST /api/v1/scripts/import/{id}/device-app/upload`; `apexctl` has no command for it) and the run gets it as `appium.app.file`. The controller sends it to the cloud before any load starts. BrowserStack and Kobiton only, at most 256 MiB. The shipped ingress takes 64 MB (`proxy-body-size`): raise it for a larger app. The project's domain must allow imports (`script_builder.imports`). APEX Load keeps each uploaded file |
+   | `APP_REF` | You upload the app with the cloud's own tool in an earlier step and pass the reference it answers, such as `bs://…` or `kobiton-store:…`. The run gets it as `appium.app.ref` |
+   | `APP_INSTALLED=yes` | The build is on the iPad already. The run only gets the version and build, for the report |
+
+   `APP_VERSION` and `APP_BUILD` are always required. APEX Load does not read them from the
+   app: pass the values that your build puts into it, or the report names a wrong build.
+
+   The settings have the form that `--runtime-overrides` takes, see
+   [Test a fresh app build](#test-a-fresh-app-build).
+4. **Run and wait.** The script creates the run, notes its id, starts it and calls
+   `apexctl wait`, which waits for the verdict and writes the JUnit file.
+5. **Keep the results.** `apexload-results/` holds `junit.xml` and, once there is a verdict,
+   usually `report.html`; a run that failed before its load began may have none. The build
+   fails on a non-zero exit; the CI files publish the folder either way. A run that never
+   started has no JUnit file. **Before you publish the report**, make sure that it holds no
+   credentials: those written in a script, unlike project secrets, can appear in it as long
+   as the script's `log.redact_run_evidence` is off, which is the default. Everyone who can
+   open the build can open the report.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The run completed and passed |
+| 1 | An SLA was breached, a metric SLA or monitoring criterion could not be judged (`sla_incomplete`), or the run ended `FAILED` or `ABORTED`. For a run that ended `FAILED` the log shows the run's own reason, for example an app that the device cloud refused, or an iPad that did not open |
+| 2 | A setting is missing or wrong, the signature or checksum did not match, or the JUnit file could not be written |
+| 3 | The controller or the release page could not be reached or refused a request (an upload to APEX Load too), or there was no verdict in time |
+| 130, 143 | The job was cancelled |
+
+`apexctl` itself uses 0 to 3 the same way: see [Exit codes](#exit-codes).
+
+**The iPad did not open.** With one iPad named in the script, the run ends `FAILED` at its
+start and the log shows the reason. A group with a list of devices behaves differently:
+beside a load group the run completes, the log shows only which
+[device gates](#device-gates) failed, and without those gates the build passes. The reason
+is then in the report's **Device experience** section.
+
+**No verdict.** With exit code 3 after the wait, the log shows the status the run had, and
+the script aborts the run.
+
+**The time limit.** `RUN_TIMEOUT` is how long the script waits for the verdict before it
+aborts the run and ends with 3: `60m` unless you set it, written like `90m` or `2h`. It
+includes the time the run spends in a queue and on uploading the app. Make it longer than
+the scenario needs and shorter than the limit of the CI step.
+
+**A cancelled job.** `apexctl wait` and `apexctl run --api` do not stop a run when they are
+interrupted: `apexctl` ends and the run goes on. Only `apexctl ci run` aborts its run. The
+script therefore catches the signal and aborts the run itself, also when `apexctl wait`
+runs out of time. A CI system may kill it before that, so the Jenkins and Azure files call
+it again with `abort`. If neither gets through, the run goes on until its planned end.
+
+### The shared script
+
+Commit this once, for example as `ci/apexload-mobile.sh`. All three CI files call it, so
+there is one copy to maintain. The agent needs `curl`, `jq` and `openssl`. The API key
+reaches `curl` in a private file and `apexctl` in the environment, never on a command line.
+
+```sh
+#!/bin/sh
+# Runs a saved APEX Load scenario on a fresh app build and gates the job on it.
+#   apexload-mobile.sh run     start the run, wait for its verdict, keep the results
+#   apexload-mobile.sh abort   end a run that a stopped job left behind
+# The configuration comes from environment variables. Never add `set -x`.
+set -eu
+umask 077
+
+results=apexload-results
+running=$results/running-test-id
+wait_pid=
+work=$(mktemp -d)
+
+die() { echo "$1" >&2; exit 2; }
+
+need() {
+  for name in "$@"; do
+    [ -n "$(printenv "$name")" ] || die "set the environment variable $name"
+  done
+}
+
+# api METHOD PATH [curl option...]: the answer goes to $work/answer.
+api() {
+  method=$1 path=$2
+  shift 2
+  code=$(curl --silent --show-error --connect-timeout 30 --max-time 900 \
+    --request "$method" --header "@$work/key" --output "$work/answer" \
+    --write-out '%{http_code}' "$@" "${APEXLOAD_API%/}$path") || return 3
+  case $code in 2??) return 0 ;; esac
+  echo "$method $path answered HTTP $code" >&2
+  cat "$work/answer" >&2 || :
+  return 3
+}
+
+abort_run() {
+  [ -s "$running" ] || return 0
+  read -r id <"$running"
+  if api POST "/api/v1/tests/$id/abort" --data '' --max-time 20; then
+    echo "Aborted run $id"
+    rm -f "$running"
+  else
+    echo "Run $id may still be going: abort it in APEX Load" >&2
+    return 3
+  fi
+}
+
+# Runs at every exit: ends a run that has no verdict yet.
+cleanup() {
+  status=$?
+  trap - EXIT
+  trap '' INT TERM
+  [ -z "$wait_pid" ] || kill "$wait_pid" 2>/dev/null || :
+  abort_run || { sleep 5 && abort_run; } || [ "$status" -ne 0 ] || status=3
+  rm -rf "$work"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# why prints the reason of a run that has not completed, such as why the device
+# cloud refused the app.
+why() {
+  api GET "/api/v1/tests/$test_id" --max-time 20 || return 0
+  jq -r 'select(.status != "COMPLETE") | "Run status \(.status): \(.error // "no reason given")"' \
+    "$work/answer" >&2 || :
+}
+
+install_apexctl() {
+  version=${APEXCTL_VERSION#v}
+  os=$(uname -s | tr '[:upper:]' '[:lower:]')
+  case $(uname -m) in
+    arm64 | aarch64) arch=arm64 ;;
+    x86_64 | amd64) arch=amd64 ;;
+    *) die "no apexctl for $(uname -m)" ;;
+  esac
+  [ "$os-$arch" != darwin-amd64 ] || die "no apexctl for Intel Macs: run this step on Linux"
+  asset=apexctl_${version}_${os}_${arch}
+  for file in "$asset" SHA256SUMS SHA256SUMS.sig; do
+    curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+      --output "$work/$file" "$APEXCTL_RELEASES/v$version/$file" || exit 3
+  done
+  openssl dgst -sha256 -verify "$APEXCTL_PUBLIC_KEY" \
+    -signature "$work/SHA256SUMS.sig" "$work/SHA256SUMS" >/dev/null ||
+    die "the signature of SHA256SUMS does not match $APEXCTL_PUBLIC_KEY"
+  expected=$(awk -v name="$asset" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
+  actual=$(openssl dgst -sha256 -r "$work/$asset" | cut -d ' ' -f 1)
+  if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+    die "the checksum of $asset does not match SHA256SUMS"
+  fi
+  apexctl=$work/$asset
+  chmod 700 "$apexctl"
+}
+
+mkdir -p "$results"
+# A reused workspace must not publish the last build's results as this one's.
+[ "${1:-}" != run ] || rm -f "$results/junit.xml" "$results/report.html"
+for tool in curl jq openssl; do
+  command -v "$tool" >/dev/null || die "this agent has no $tool"
+done
+need APEXLOAD_API APEXLOAD_API_KEY
+# printf is part of the shell, so the key is on no command line.
+printf 'X-APEXLoad-API-Key: %s\n' "$APEXLOAD_API_KEY" >"$work/key"
+
+case ${1:-} in
+  abort) exit 0 ;; # cleanup does it
+  run) ;;
+  *) die "usage: apexload-mobile.sh run|abort" ;;
+esac
+
+need APEXLOAD_SCENARIO_ID APP_VERSION APP_BUILD
+abort_run || : # a killed job may have left its run in this workspace
+rm -f "$running"
+
+if [ -n "${APEXCTL_PATH:-}" ]; then
+  apexctl=$APEXCTL_PATH # an apexctl that is on the agent already
+else
+  need APEXCTL_VERSION APEXCTL_RELEASES APEXCTL_PUBLIC_KEY
+  install_apexctl
+fi
+
+# The app: a file APEX Load uploads, a reference the device cloud answered, or
+# the build that is on the held iPad already.
+if [ -n "${APP_FILE:-}" ]; then
+  need APEXLOAD_PROJECT_ID
+  [ -f "$APP_FILE" ] || die "there is no file $APP_FILE (APP_FILE)"
+  api POST "/api/v1/scripts/import/device-app/device-app/upload?project_id=$APEXLOAD_PROJECT_ID" \
+    --form "file=@$APP_FILE"
+  jq '{file: {file_name, storage_ref, sha256, size_bytes}}' "$work/answer" >"$work/app"
+elif [ -n "${APP_REF:-}" ]; then
+  jq -n '{ref: env.APP_REF}' >"$work/app"
+elif [ "${APP_INSTALLED:-}" = yes ]; then
+  echo '{}' >"$work/app"
+else
+  die "set APP_FILE, APP_REF or APP_INSTALLED=yes"
+fi
+jq '. + {version: env.APP_VERSION, build: env.APP_BUILD}
+  | {scenario_id: env.APEXLOAD_SCENARIO_ID,
+     runtime_settings: {override_fields: (keys | map("appium.app." + .)), appium: {app: .}}}' \
+  "$work/app" >"$work/request"
+
+# Creating a run starts nothing, so its id is on disk before any load runs.
+api POST /api/v1/tests --header 'Content-Type: application/json' --data "@$work/request"
+test_id=$(jq -er .id "$work/answer") || exit 3
+echo "$test_id" >"$running"
+echo "APEX Load run $test_id"
+api POST "/api/v1/tests/$test_id/start" --data '' || {
+  why
+  exit 3
+}
+
+# In the background, so that a signal reaches this script while it waits.
+gate=0
+"$apexctl" wait --api "$APEXLOAD_API" --test "$test_id" \
+  --timeout "${RUN_TIMEOUT:-60m}" --junit "$results/junit.xml" &
+wait_pid=$!
+wait "$wait_pid" || gate=$?
+wait_pid=
+
+if [ "$gate" -le 1 ]; then # a verdict, so the run is over
+  rm -f "$running"
+  [ "$gate" -eq 0 ] || why
+  # A failed run's archive can come a little later than its verdict.
+  for pause in 5 15 30 0; do
+    "$apexctl" report export "$test_id" --format html -o "$results/report.html" && break
+    [ "$pause" -gt 0 ] || echo "No report could be exported: look at the run in APEX Load" >&2
+    sleep "$pause"
+  done
+else
+  why # no verdict: cleanup ends the run
+fi
+exit "$gate"
+```
+
+### Jenkins
+
+Needs the Credentials Binding and JUnit plugins. Store the API key as a **Secret text**
+credential with the ID `apexload-api-key`, and the udid of your iPad as one with the ID
+`apexload-ipad-udid`. The file is for [a held iPad](#a-held-ipad): its agent is the Mac
+that holds the iPad, and it installs the build there (not tried on a real iPad). For
+BrowserStack or Kobiton, remove the install stage and the udid, and set `APP_FILE` in place
+of `APP_INSTALLED`.
+
+```groovy
+pipeline {
+  agent { label 'ipad-mac' }
+  options {
+    timeout(time: 3, unit: 'HOURS')
+    disableConcurrentBuilds()
+  }
+  environment {
+    APEXLOAD_API         = 'https://apexload.internal'
+    APEXLOAD_PROJECT_ID  = 'project-a'
+    APEXLOAD_SCENARIO_ID = 'your-scenario-id'
+    APEXCTL_VERSION      = 'v1.0.0'
+    APEXCTL_RELEASES     = 'https://artifacts.corp.example/apexload/releases/download'
+    APEXCTL_PUBLIC_KEY   = 'ci/apexload-release-signing-key.pem'
+    APP_INSTALLED        = 'yes' // BrowserStack and Kobiton: APP_FILE = 'build/Shop.ipa'
+    APP_VERSION          = '4.2.0'
+    APP_BUILD            = "${env.BUILD_NUMBER}"
+  }
+  stages {
+    stage('Build the app') {
+      steps { sh './ci/build-ipa.sh' }
+    }
+    stage('Install the app on the iPad') {
+      environment { IPAD_UDID = credentials('apexload-ipad-udid') }
+      steps { sh 'xcrun devicectl device install app --device "$IPAD_UDID" build/Shop.ipa' }
+    }
+    stage('Load test with an iPad') {
+      steps {
+        withCredentials([string(credentialsId: 'apexload-api-key', variable: 'APEXLOAD_API_KEY')]) {
+          timeout(time: 2, unit: 'HOURS') {
+            sh 'exec sh ci/apexload-mobile.sh run'
+          }
+        }
+      }
+      post {
+        always {
+          junit testResults: 'apexload-results/junit.xml', allowEmptyResults: true
+          archiveArtifacts artifacts: 'apexload-results/*', allowEmptyArchive: true
+          withCredentials([string(credentialsId: 'apexload-api-key', variable: 'APEXLOAD_API_KEY')]) {
+            sh 'sh ci/apexload-mobile.sh abort'
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+### Azure DevOps
+
+Create the variable group `apexload` with the secret variable `APEXLOAD_API_KEY`. Azure
+gives a secret only to steps that list it under `env`. The app is built on a Mac and the
+load test runs in a second job on Linux, because the Macs that Microsoft hosts have Intel
+processors, for which there is no `apexctl`. `APP_FILE` in it is for BrowserStack and
+Kobiton only. For [a held iPad](#a-held-ipad), set `APP_INSTALLED: "yes"` in its place and
+install the build in a job on the Mac that holds the iPad.
+
+```yaml
+trigger:
+  - main
+
+variables:
+  - group: apexload
+  - name: APEXLOAD_API
+    value: https://apexload.internal
+  - name: APEXLOAD_PROJECT_ID
+    value: project-a
+  - name: APEXLOAD_SCENARIO_ID
+    value: your-scenario-id
+  - name: APEXCTL_VERSION
+    value: v1.0.0
+  - name: APEXCTL_RELEASES
+    value: https://artifacts.corp.example/apexload/releases/download
+  - name: APEXCTL_PUBLIC_KEY
+    value: ci/apexload-release-signing-key.pem
+  - name: APP_VERSION
+    value: 4.2.0
+  - name: APP_BUILD
+    value: $(Build.BuildId)
+
+jobs:
+  - job: build_app
+    pool:
+      vmImage: macOS-15
+    steps:
+      - checkout: self
+      - script: ./ci/build-ipa.sh
+        displayName: Build the app
+      - publish: build/Shop.ipa
+        artifact: app
+
+  - job: mobile_load
+    dependsOn: build_app
+    pool:
+      vmImage: ubuntu-24.04
+    timeoutInMinutes: 180
+    cancelTimeoutInMinutes: 5
+    steps:
+      - checkout: self
+        clean: true
+      - download: current
+        artifact: app
+      - script: exec sh ci/apexload-mobile.sh run
+        displayName: Load test with an iPad
+        timeoutInMinutes: 120
+        env:
+          APEXLOAD_API_KEY: $(APEXLOAD_API_KEY)
+          APP_FILE: $(Pipeline.Workspace)/app/Shop.ipa
+      - script: exec sh ci/apexload-mobile.sh abort
+        displayName: End a run that is still going
+        condition: always()
+        env:
+          APEXLOAD_API_KEY: $(APEXLOAD_API_KEY)
+      - task: PublishTestResults@2
+        condition: always()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: apexload-results/junit.xml
+      - publish: apexload-results
+        artifact: apexload-results-$(System.JobAttempt) # a rerun needs a new name
+        condition: always()
+```
+
+The time your agents allow for one job can be shorter than `timeoutInMinutes`: on
+Microsoft-hosted agents it is 60 minutes without a paid parallel job and 6 hours with one.
+Set `RUN_TIMEOUT` well below it. A Microsoft-hosted agent must be able to reach the controller; use your own agents if it
+cannot.
+
+### Bitrise
+
+Add `APEXLOAD_API_KEY` under **Secrets** and do not expose it to pull requests. `APP_FILE`
+in this file is for BrowserStack and Kobiton only. For [a held iPad](#a-held-ipad), set
+`APP_INSTALLED: "yes"` in its place and install the build in a step before the load test.
+
+```yaml
+format_version: "25"
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+project_type: ios
+
+app:
+  envs:
+    - APEXLOAD_API: https://apexload.internal
+    - APEXLOAD_PROJECT_ID: project-a
+    - APEXLOAD_SCENARIO_ID: your-scenario-id
+    - APEXCTL_VERSION: v1.0.0
+    - APEXCTL_RELEASES: https://artifacts.corp.example/apexload/releases/download
+    - APEXCTL_PUBLIC_KEY: ci/apexload-release-signing-key.pem
+    - APP_FILE: build/Shop.ipa
+    - APP_VERSION: "4.2.0"
+    - APP_BUILD: $BITRISE_BUILD_NUMBER
+
+workflows:
+  mobile-load:
+    steps:
+      - git-clone@8: {}
+      - script@1:
+          title: Build the app
+          inputs:
+            - content: |
+                #!/bin/sh
+                set -eu
+                exec ./ci/build-ipa.sh
+      - script@1:
+          title: Load test with an iPad
+          timeout: 7200
+          inputs:
+            - content: |
+                #!/bin/sh
+                set -eu
+                exec sh ci/apexload-mobile.sh run
+      - script@1:
+          title: End a run that is still going
+          is_always_run: true
+          inputs:
+            - content: |
+                #!/bin/sh
+                set -eu
+                exec sh ci/apexload-mobile.sh abort
+      - deploy-to-bitrise-io@3:
+          is_always_run: true
+          inputs:
+            - deploy_path: apexload-results
+```
+
+This keeps the JUnit file and the report as build artifacts. To see the results under
+**Test Reports** as well, add Bitrise's step **Export test results to Test Reports** before
+the last one, set it to run even when a step failed, and point it at
+`apexload-results/junit.xml`.
+
+Do not count on the last two steps when you abort a build by hand or when it reaches a time
+limit of your plan: the machine may be gone before they run. Then look for the run in APEX
+Load and abort it there. The run's id is in the build log. Choose a `RUN_TIMEOUT` that fits
+into your plan's limit.
+
+### Device gates
+
+These gates suit an iPad. They go in the scenario's `goal_config`, so every run of the
+scenario has them. Rules in a script's own `goal_config` do not apply to a scenario run. A
+crash gate alone is not enough: it stays green when the iPad is lost during the run or its
+steps fail.
+
+- **No crash.** The metric SLA `no-app-crashes`. It fails the run on any app crash on any
+  device. It also fails the build when no device could be watched, for example because the
+  iPad's session never opened (`sla_incomplete`).
+- **App start time.** The rule with `p90_duration_ms`. Failed launches count in the
+  percentile too, and one that fails quickly makes it look better. Measure the launch
+  with an `appium_launch_app` step. A time rule on another step is not judged, and does not
+  fail the build, when the step's next screen was already there each time: the log then
+  shows `not_evaluated`.
+- **Every step has a transaction of its own.** The rules below judge transactions. Check
+  that **Automatic transaction wrapping** (in the script's Runtime settings › Run logic &
+  pacing) is **Per action** in the device script:
+  `config.run_logic.auto_transactions: "per_action"`. Without it a `minimum_count` on a step
+  finds 0 and fails a healthy build, and the built-in 2-second target does not judge the
+  steps. Steps in the script's `init` have no transaction: write no rules for them.
+- **Every step ran and worked.** Two rules for each step: `error_count` 0, and
+  `minimum_count`. **You need both.** A rule sees only the step it names. If no such step
+  ran, `error_count` is 0 and passes, and a time rule is not judged: neither fails the
+  build. `minimum_count` does, so it also catches a misspelled name. Write the pair for
+  every device step (`appium_…`) of the script's `actions`, not for pauses and other steps
+  that do not reach the device, and set the number a little below that of a healthy run.
+- **The iPad stayed.** The rule on `session renewal`. When APEX Load loses the session and
+  cannot open a new one before the next iteration, it records a failed action with that
+  name. Without a loss the rule counts 0 and passes. A loss in the very last iteration
+  shows only as an error of the step it hit.
+
+One case escapes all transaction rules: a distributed run in which a load generator was
+replaced, because the scenario has `assignment.tolerate_generator_loss` or an operator
+evacuated the generator, when that generator's results are missing. None of the rules is
+judged then, `minimum_count` included, and the log shows `not_evaluated` for each.
+
+The scenario editor has no fields for transaction rules, so set them through the API, once.
+The script below does it. Save it as `apexload-device-gates.sh` and run it with the name of
+the iPad's group, the name of the launch step, its P90 limit in milliseconds, the least
+number of times each step must run, and then the names of the other device steps:
+
+```sh
+APEXLOAD_API=https://apexload.internal APEXLOAD_SCENARIO_ID=your-scenario-id \
+  sh apexload-device-gates.sh iPad "Launch app" 1500 20 "Open the order"
+```
+
+It needs `curl`, `jq` 1.6 or newer, and the key in `APEXLOAD_API_KEY`. It keeps the
+scenario's other rules, and running it again replaces its own. It was tried against a
+stand-in for the controller only.
+
+```sh
+#!/bin/sh
+# Adds the device gates to a scenario; a second run replaces them. Usage:
+#   sh apexload-device-gates.sh GROUP LAUNCH_STEP P90_MS MIN_RUNS STEP...
+# Needs curl and jq, and APEXLOAD_API, APEXLOAD_API_KEY and APEXLOAD_SCENARIO_ID.
+set -eu
+umask 077
+
+[ "$#" -ge 5 ] || {
+  echo 'usage: apexload-device-gates.sh GROUP LAUNCH_STEP P90_MS MIN_RUNS STEP...' >&2
+  exit 2
+}
+group=$1 launch=$2 p90=$3 min=$4
+shift 4
+: "${APEXLOAD_API:?set APEXLOAD_API}" "${APEXLOAD_API_KEY:?set APEXLOAD_API_KEY}"
+: "${APEXLOAD_SCENARIO_ID:?set APEXLOAD_SCENARIO_ID}"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# printf is part of the shell, so the key is on no command line.
+printf 'X-APEXLoad-API-Key: %s\n' "$APEXLOAD_API_KEY" >"$work/key"
+url=${APEXLOAD_API%/}/api/v1/scenarios/$APEXLOAD_SCENARIO_ID
+
+curl --fail --silent --show-error --header "@$work/key" \
+  --dump-header "$work/headers" --output "$work/answer" "$url"
+etag=$(awk 'tolower($1) == "etag:" { print $2 }' "$work/headers" | tr -d '\r')
+[ -n "$etag" ] || { echo "the answer has no ETag" >&2; exit 1; }
+
+# The scenario as PUT takes it, with these rules in place of any that judge the
+# same transaction of the group the same way.
+jq --arg group "$group" --arg launch "$launch" --argjson p90 "$p90" --argjson min "$min" '
+  def rule($transaction; $metric; $comparator; $threshold):
+    {transaction: $transaction, group: $group, metric: $metric,
+     comparator: $comparator, threshold: $threshold, severity: "fail"};
+  ([rule($launch; "p90_duration_ms"; "lte"; $p90),
+    (([$launch] + $ARGS.positional)[]
+      | rule(.; "error_count"; "lte"; 0), rule(.; "minimum_count"; "gte"; $min)),
+    (rule("session renewal"; "error_count"; "lte"; 0) + {population: "action"})]) as $rules
+  | ($rules | map([.group, .transaction, .metric])) as $replaced
+  | .authoring_projection.scenario // error("the answer has no authoring_projection")
+  | .goal_config.transaction_rules = [
+      (.goal_config.transaction_rules // [])[]
+      | select([.group, .transaction, .metric] as $key | any($replaced[]; . == $key) | not)
+    ] + $rules
+  | .goal_config.metric_slas.additional = [
+      (.goal_config.metric_slas.additional // [])[] | select(.id != "no-app-crashes")
+    ] + [{id: "no-app-crashes", family: "device", metric: "app_crashes", unit: "count",
+          statistic: "max", comparator: "eq", threshold: 0, severity: "fail", enabled: true}]
+' "$work/answer" --args "$@" >"$work/scenario"
+
+code=$(curl --silent --show-error --request PUT --header "@$work/key" \
+  --header 'Content-Type: application/json' --header "If-Match: $etag" \
+  --data "@$work/scenario" --output "$work/answer" --write-out '%{http_code}' "$url")
+case $code in
+2??) echo "Device gates saved for group $group" ;;
+*)
+  echo "PUT answered HTTP $code" >&2
+  cat "$work/answer" >&2
+  exit 1
+  ;;
+esac
+```
+
+To do it by hand, send the service account's key as the header
+`X-APEXLoad-API-Key`; its role and scopes are enough.
+
+1. Read the scenario with `GET /api/v1/scenarios/{id}` and keep the answer's `ETag` header.
+2. Take the object `authoring_projection.scenario` from the answer. Not the whole answer:
+   `PUT` refuses that.
+3. Add both parts below to its `goal_config`, beside what is already there.
+4. Send the object as JSON (`Content-Type: application/json`) with
+   `PUT /api/v1/scenarios/{id}` and the kept tag as `If-Match`.
+
+The two parts, with two of the script's steps as an example:
+
+```json
+{
+  "metric_slas": {
+    "additional": [
+      {
+        "id": "no-app-crashes",
+        "family": "device",
+        "metric": "app_crashes",
+        "unit": "count",
+        "statistic": "max",
+        "comparator": "eq",
+        "threshold": 0,
+        "severity": "fail",
+        "enabled": true
+      }
+    ]
+  },
+  "transaction_rules": [
+    { "transaction": "Launch app", "group": "iPad", "metric": "p90_duration_ms", "comparator": "lte", "threshold": 1500, "severity": "fail" },
+    { "transaction": "Launch app", "group": "iPad", "metric": "error_count", "comparator": "lte", "threshold": 0, "severity": "fail" },
+    { "transaction": "Launch app", "group": "iPad", "metric": "minimum_count", "comparator": "gte", "threshold": 20, "severity": "fail" },
+    { "transaction": "Open the order", "group": "iPad", "metric": "error_count", "comparator": "lte", "threshold": 0, "severity": "fail" },
+    { "transaction": "Open the order", "group": "iPad", "metric": "minimum_count", "comparator": "gte", "threshold": 20, "severity": "fail" },
+    { "transaction": "session renewal", "group": "iPad", "population": "action", "metric": "error_count", "comparator": "lte", "threshold": 0, "severity": "fail" }
+  ]
+}
+```
+
+`transaction` is the name of a step's transaction in your device script and `group` the
+name of the iPad's group in the scenario, both written exactly the same. Without `group`, a
+rule also counts the transactions of that name in the HTTP load.
+
+The built-in target of 2 seconds for screen changes applies as well, and these rules do not
+replace it. A default response-time target of the script or of the iPad's group
+(`config.transaction_sla.default_threshold_ms` in a script) does, and so does the scenario
+editor's **Default transaction SLA in seconds**. A target for one transaction replaces it
+for that transaction only. Do not write such a target into the scenario-wide runtime
+settings: the recipe's run replaces those (step 3 of [Prepare](#prepare-apex-load-once)).
+
+Do not gate an iPad on memory, CPU or janky
+frames: APEX Load does not measure them there. The
+[user guide](APPLICATION_USER_GUIDE.md) describes the metrics under "Device SLAs,
+baselines and gates".
+
+### A held iPad
+
+The recipe also fits an iPad on your own Mac, set up as in
+[Held iPads](APPLICATION_USER_GUIDE.md#held-ipads). Leave out `APP_FILE` and `APP_REF`, set
+`APP_INSTALLED=yes` (the Jenkins file does), and install the build before the load test, for example with
+`xcrun devicectl device install app --device <udid> build/Shop.ipa` on that Mac (not tried
+on a real iPad). The app must be signed for that iPad: a development or ad hoc profile that
+lists it. Install over the old build instead of removing it first, or its sign-in is lost,
+and do not name the app file in the script (`appium:app`). The generator that runs the
+iPad's group must reach the Appium server. With Appium on `127.0.0.1`, as in that section,
+that is a generator or controller on the same Mac. The CI agent needs to reach only the
+APEX Load controller, and that Mac for the installation. Let one run at a time use an
+iPad: `disableConcurrentBuilds()` does that for one Jenkins job; in Azure DevOps use a pool
+with one agent, in Bitrise limit the concurrent builds. Other pipelines and people can
+still start a run on the same iPad.
 
 ## Deployment pipelines
 
@@ -450,6 +1291,8 @@ visible in the test UI rather than buried in the build log:
 
 - **GitHub Actions:** `dorny/test-reporter` (reporter `java-junit`) or upload as
   an artifact.
+- **Jenkins, Azure DevOps, Bitrise:** see the
+  [recipes for mobile app builds](#mobile-app-builds-on-other-ci-systems).
 
 ## Feature acceptance evidence
 

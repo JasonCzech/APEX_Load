@@ -8,6 +8,7 @@ import { websocketSummaryLines } from '../utils/websocketDiagnostics'
 import { GoalConfig, LiveDependencyMap, LiveErrorPattern, MetricsHistoryPoint, RunComparisonBaseline, TransactionResponseTimeSLAResult, TxMetrics } from '../types'
 import TransactionResponseTimeSLATable from './TransactionResponseTimeSLATable'
 import { formatDateTime } from '../utils/dateTime'
+import { hasNoResponseTime } from '../utils/responseTime'
 import { isDegradedLivePercentileQuality, percentileQualityDescription } from '../utils/percentileQuality'
 
 interface MetricsSummary {
@@ -1022,8 +1023,8 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
                     <td>{tx.count}</td>
                     <td className={tx.errors > 0 ? 'error-cell' : ''}>{tx.errors}</td>
                     <td>{formatTelemetryValue(tx.avg_ms, ' ms')}{formatTelemetryDelta(tx.avg_ms, previous?.avg_ms, ' ms')}</td>
-                    <td>{tx.p50_ms?.toFixed(1)}</td>
-                    <td>{tx.p90_ms?.toFixed(1)}</td>
+                    <td>{hasNoResponseTime(tx) ? 'n/a' : tx.p50_ms?.toFixed(1)}</td>
+                    <td>{hasNoResponseTime(tx) ? 'n/a' : tx.p90_ms?.toFixed(1)}</td>
                     <td>{formatTelemetryValue(tx.p95_ms, ' ms')}{formatTelemetryDelta(tx.p95_ms, previous?.p95_ms, ' ms')}</td>
                     <td>{formatTelemetryValue(tx.p99_ms, ' ms')}{formatTelemetryDelta(tx.p99_ms, previous?.p99_ms, ' ms')}</td>
                     <td className={sla?.breached ? 'error-cell' : ''}>{formatSLALabel(sla)}</td>
@@ -1037,7 +1038,10 @@ export default function TestExecutionSummary({ transactions, metrics, baseline, 
         </div>
       )}
 
-      {metrics && (
+      {metrics && hasNoResponseTime(metrics) && (
+        <p className="percentile-quality-note" role="note">Response times: not timed in this window. The screens were already there before the commands or came at an unknown time.</p>
+      )}
+      {metrics && !hasNoResponseTime(metrics) && (
         <div className="percentile-bar">
           <div className="pct-item">
             <span className="pct-label">P50</span>

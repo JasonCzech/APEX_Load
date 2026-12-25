@@ -17,6 +17,7 @@ const validityGapGeneratorArchiveMissing = "generator_archive_missing"
 func archiveValidityIntervals(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) []rca.ValidityInterval {
 	started := archiveRunStarted(manifest)
 	intervals := make([]rca.ValidityInterval, 0, len(summaries))
+	untimedLatency := archiveTimedMeanLatency(summaries)
 	for i, summary := range summaries {
 		seconds, _ := loadComparisonIntervalSeconds(summaries, i, started)
 		if seconds <= 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
@@ -26,6 +27,9 @@ func archiveValidityIntervals(manifest *RunArchiveManifest, summaries []Interval
 			Start: summary.Timestamp.Add(-time.Duration(seconds * float64(time.Second))), End: summary.Timestamp,
 			Attempts: summary.TotalTx + summary.TotalErrors, TPS: summary.TPS, AvgLatencyMs: summary.AvgResponseMs,
 			TargetMissed: summary.ThroughputTargetMissed,
+		}
+		if summary.noResponseTime() {
+			interval.AvgLatencyMs = untimedLatency
 		}
 		if telemetry := summary.Telemetry; telemetry != nil {
 			if telemetry.DroppedResultsAvailable {
@@ -39,6 +43,22 @@ func archiveValidityIntervals(manifest *RunArchiveManifest, summaries []Interval
 	}
 	sort.SliceStable(intervals, func(i, j int) bool { return intervals[i].End.Before(intervals[j].End) })
 	return intervals
+}
+
+// archiveTimedMeanLatency is the mean latency of the intervals with one. It
+// stands in for an interval of which no attempt was timed, so that interval
+// neither raises nor lowers the latency change the verdict looks for.
+func archiveTimedMeanLatency(summaries []IntervalSummaryRecord) float64 {
+	var sum, count float64
+	for _, summary := range summaries {
+		if !summary.noResponseTime() && summary.AvgResponseMs > 0 {
+			sum, count = sum+summary.AvgResponseMs, count+1
+		}
+	}
+	if count == 0 {
+		return 0
+	}
+	return sum / count
 }
 
 func archiveRunStarted(manifest *RunArchiveManifest) time.Time {

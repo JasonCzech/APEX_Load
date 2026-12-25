@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -30,7 +31,7 @@ func (tr *TestRunner) executionPlanAggregatePeak(plan *storage.ExecutionPlan) in
 		if !entry.IsEnabled() {
 			continue
 		}
-		scenario, ok := tr.executionPlanGovernanceScenario(entry.ScenarioID)
+		scenario, ok := tr.executionPlanGovernanceScenario(entry)
 		if !ok {
 			continue
 		}
@@ -50,12 +51,13 @@ func (tr *TestRunner) executionPlanAggregatePeak(plan *storage.ExecutionPlan) in
 // zero-VUser estimate. When publication revalidation detects a changed durable
 // scenario, governance reads the current durable load model; a legacy
 // in-memory-only scenario remains supported when no durable row exists.
-func (tr *TestRunner) executionPlanGovernanceScenario(id string) (*StoredScenario, bool) {
+func (tr *TestRunner) executionPlanGovernanceScenario(entry storage.ExecutionPlanEntry) (*StoredScenario, bool) {
 	if tr == nil {
 		return nil, false
 	}
+	id := entry.ScenarioID
 	if scenario, ok := tr.GetScenario(id); ok {
-		return scenario, true
+		return tr.scenarioAsPlanEntryRun(scenario, entry), true
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
@@ -68,26 +70,48 @@ func (tr *TestRunner) executionPlanGovernanceScenario(id string) (*StoredScenari
 		return nil, false
 	}
 	if tr.scenarioStore == nil {
-		return cached, true
+		return tr.scenarioAsPlanEntryRun(cached, entry), true
 	}
 	current, scripts, err := tr.scenarioStore.GetScenario(cached.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return cached, true
+		return tr.scenarioAsPlanEntryRun(cached, entry), true
 	}
 	if err != nil || current == nil {
 		return nil, false
 	}
 	refs := make([]ScenarioScriptRef, 0, len(scripts))
 	for _, script := range scripts {
-		refs = append(refs, ScenarioScriptRef{VUsers: script.VUsers, StartOffset: script.StartOffset, Stages: cloneLoadStages(script.Stages)})
+		refs = append(refs, ScenarioScriptRef{
+			Name: script.Name, ScriptID: script.ScriptID, Role: script.Role, VUsers: script.VUsers, StartOffset: script.StartOffset, Stages: cloneLoadStages(script.Stages),
+			RuntimeSettings: decodeStoredRuntimeSettings(script.RuntimeSettings),
+		})
 	}
-	return &StoredScenario{
-		ID:             current.ID,
-		ScenarioMode:   normalizeScenarioMode(current.ScenarioMode),
-		GoalConfig:     decodeStoredGoalConfig(current.GoalConfig),
-		TrafficProfile: decodeStoredTrafficProfile(current.TrafficProfile),
-		Scripts:        refs,
-	}, true
+	return tr.scenarioAsPlanEntryRun(&StoredScenario{
+		ID: current.ID,
+		// Without a duration no group has a window, and the peak is 0.
+		Duration:        current.Duration,
+		TerminationMode: current.TerminationMode,
+		ScenarioMode:    normalizeScenarioMode(current.ScenarioMode),
+		GoalConfig:      decodeStoredGoalConfig(current.GoalConfig),
+		TrafficProfile:  decodeStoredTrafficProfile(current.TrafficProfile),
+		RuntimeSettings: decodeStoredRuntimeSettings(current.RuntimeSettings),
+		Scripts:         refs,
+	}, entry), true
+}
+
+// scenarioAsPlanEntryRun is scenarioAsRun for a run the entry creates: the
+// entry's runtime row may hold another device list than the scenario's.
+func (tr *TestRunner) scenarioAsPlanEntryRun(scenario *StoredScenario, entry storage.ExecutionPlanEntry) *StoredScenario {
+	// An unusable row creates no run, whatever the peak says.
+	overrides, _, err := executionPlanEntryRuntimeSettings(entry)
+	if scenario == nil || overrides == nil || err != nil {
+		return tr.scenarioAsRun(scenario)
+	}
+	layered := *scenario
+	layered.RuntimeSettings = mergeRuntimeSettings(scenario.RuntimeSettings, overrides)
+	sized := *scenario
+	sized.Scripts = tr.scenarioAsRun(&layered).Scripts
+	return &sized
 }
 
 func scenarioPeakVUsers(scenario *StoredScenario) int {
@@ -95,7 +119,7 @@ func scenarioPeakVUsers(scenario *StoredScenario) int {
 		return 0
 	}
 	duration, _ := time.ParseDuration(strings.TrimSpace(scenario.Duration))
-	groups := make([]TestGroup, 0, len(scenario.Scripts))
+	groups, total := make([]TestGroup, 0, len(scenario.Scripts)), 0
 	for _, script := range scenario.Scripts {
 		groupPeak := script.VUsers
 		for _, stage := range script.Stages {
@@ -103,11 +127,17 @@ func scenarioPeakVUsers(scenario *StoredScenario) int {
 				groupPeak = stage.TargetVUsers
 			}
 		}
+		total += groupPeak
 		groups = append(groups, TestGroup{
 			Name: script.Name, VUsers: groupPeak, StartOffset: script.StartOffset, Stages: cloneLoadStages(script.Stages),
 		})
 	}
 	peak := trafficProfileCapacityVUsers(scenario.TrafficProfile, groups, duration, scenario.GoalConfig)
+	// As admissionVUserCeiling: a scenario that ends by iterations has no
+	// duration, so its groups have no windows to overlap.
+	if peak <= 0 || dsl.CanonicalTerminationMode(scenario.TerminationMode) == dsl.TerminationIterations {
+		peak = max(peak, total)
+	}
 	if strings.EqualFold(scenario.ScenarioMode, "goal_oriented") && scenario.GoalConfig != nil && scenario.GoalConfig.MaxVUsers != nil && *scenario.GoalConfig.MaxVUsers > peak {
 		peak = *scenario.GoalConfig.MaxVUsers
 	}
@@ -402,7 +432,7 @@ func (tr *TestRunner) executionPlanApprovalContentHashForPeak(plan *storage.Exec
 			entryFP.ParameterOverrides = canonicalJSONValue(entry.ParameterOverrides)
 		}
 		if scenario, ok := tr.GetScenario(entry.ScenarioID); ok {
-			entryFP.Scenario = executionPlanScenarioApprovalFingerprint(scenario)
+			entryFP.Scenario = executionPlanScenarioApprovalFingerprint(tr.scenarioAsPlanEntryRun(scenario, entry))
 		}
 		fp.Entries = append(fp.Entries, entryFP)
 	}

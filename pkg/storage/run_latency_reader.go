@@ -81,22 +81,75 @@ func (s *SQLiteStore) RunIntervalRowsRetainedFrom(ctx context.Context, testID st
 // the same window the writer trim keeps, whether or not the paced trim has
 // run. See RunLatencyCursor for how each dialect orders and resumes.
 func (s *SQLiteStore) ListRunLatencyAfter(ctx context.Context, testID string, after RunLatencyCursor, limit int) ([]RunLatencyRow, error) {
+	rows, err := s.listRunIntervalColumnAfter(ctx, testID, "latency_json", true, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RunLatencyRow, len(rows))
+	for i, row := range rows {
+		out[i] = RunLatencyRow{Timestamp: row.Timestamp, LatencyJSON: row.DeviceJSON, Cursor: row.Cursor}
+	}
+	return out, nil
+}
+
+// RunDeviceRow is one persisted interval row's device observer summary
+// (device_json, protocol.DeviceSummary): the row's timestamp, the encoded
+// summary ("" when the interval has none) and the cursor that resumes a read
+// after it. Timestamp is returned as RunLatencyRow's is.
+type RunDeviceRow struct {
+	Timestamp  time.Time
+	DeviceJSON string
+	Cursor     RunLatencyCursor
+}
+
+// RunDeviceReader reads a run's persisted interval rows with their device
+// observer summaries incrementally (device SLAs judged while the run is
+// active). Every interval row is returned, with or without a summary: a
+// device's crash totals carry through the intervals that report nothing.
+type RunDeviceReader interface {
+	// ListRunDeviceAfter returns the run's interval rows after the cursor,
+	// oldest first, at most limit (1 to MaxRunLatencyPage); a zero cursor
+	// starts at the oldest row the store retains for the run. Rows are
+	// ordered and resumed as ListRunLatencyAfter's are.
+	ListRunDeviceAfter(ctx context.Context, testID string, after RunLatencyCursor, limit int) ([]RunDeviceRow, error)
+	RunIntervalRowsRetainedFrom(ctx context.Context, testID string) (time.Time, bool, error)
+}
+
+// ListRunDeviceAfter reads test_interval_summaries. It never writes.
+func (s *SQLiteStore) ListRunDeviceAfter(ctx context.Context, testID string, after RunLatencyCursor, limit int) ([]RunDeviceRow, error) {
+	return s.listRunIntervalColumnAfter(ctx, testID, "device_json", false, after, limit)
+}
+
+// listRunIntervalColumnAfter reads one JSON column of a run's interval rows
+// after the cursor (see RunLatencyCursor). column is one of the fixed
+// column names above, never caller text; with required set, only rows that
+// carry a value are returned. The value comes back in DeviceJSON.
+func (s *SQLiteStore) listRunIntervalColumnAfter(ctx context.Context, testID, column string, required bool, after RunLatencyCursor, limit int) ([]RunDeviceRow, error) {
 	testID = strings.TrimSpace(testID)
 	if testID == "" {
-		return nil, errors.New("run latency read requires a test id")
+		return nil, errors.New("run interval read requires a test id")
+	}
+	switch column {
+	case "latency_json", "device_json":
+	default:
+		return nil, errors.New("unsupported run interval column")
 	}
 	if limit < 1 || limit > MaxRunLatencyPage {
-		return nil, errors.New("run latency page must contain 1-3600 rows")
+		return nil, errors.New("run interval page must contain 1-3600 rows")
 	}
 	if after.Seq < 0 || after.Ties < 0 {
-		return nil, errors.New("invalid run latency cursor")
+		return nil, errors.New("invalid run interval cursor")
 	}
 	postgres := s.db.dialect == storeDialectPostgres
-	query := `SELECT timestamp, latency_json FROM test_interval_summaries
-		WHERE test_id = ? AND latency_json IS NOT NULL AND latency_json <> ''`
+	filter := ``
+	if required {
+		filter = ` AND ` + column + ` IS NOT NULL AND ` + column + ` <> ''`
+	}
+	query := `SELECT timestamp, ` + column + ` FROM test_interval_summaries
+		WHERE test_id = ?` + filter
 	if !postgres {
-		query = `SELECT rowid, timestamp, latency_json FROM test_interval_summaries
-		WHERE test_id = ? AND latency_json IS NOT NULL AND latency_json <> ''`
+		query = `SELECT rowid, timestamp, ` + column + ` FROM test_interval_summaries
+		WHERE test_id = ?` + filter
 	}
 	args := []any{testID}
 	if after.IsZero() {
@@ -128,7 +181,7 @@ func (s *SQLiteStore) ListRunLatencyAfter(ctx context.Context, testID string, af
 		return nil, err
 	}
 	defer rows.Close()
-	out := []RunLatencyRow{}
+	out := []RunDeviceRow{}
 	cursor := after
 	for rows.Next() {
 		var at time.Time
@@ -151,7 +204,7 @@ func (s *SQLiteStore) ListRunLatencyAfter(ctx context.Context, testID string, af
 			}
 			cursor = RunLatencyCursor{Seq: seq, Timestamp: at}
 		}
-		out = append(out, RunLatencyRow{Timestamp: at, LatencyJSON: encoded.String, Cursor: cursor})
+		out = append(out, RunDeviceRow{Timestamp: at, DeviceJSON: encoded.String, Cursor: cursor})
 	}
 	return out, rows.Err()
 }

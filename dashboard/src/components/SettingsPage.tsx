@@ -1934,7 +1934,7 @@ export default function SettingsPage({
         ...prev,
         archive_retention: { ...prev.archive_retention, enabled: Boolean(value) },
       }))
-    } else if (key === 'default_retention_days' || key === 'har_retention_days') {
+    } else if (key === 'default_retention_days' || key === 'har_retention_days' || key === 'device_evidence_retention_days') {
       const field = `archive_retention.${key}`
       updateCapacityDraftNumber(field, String(value), parsed => {
         setSettings(prev => ({
@@ -5657,6 +5657,19 @@ export default function SettingsPage({
                 />
               </div>
               {renderFieldIssues('archive_retention.har_retention_days')}
+              <div className="setting-row">
+                <div className="setting-info">
+                  <label className="setting-label" htmlFor={fieldDomId('archive_retention.device_evidence_retention_days')}>Device evidence retention days</label>
+                  <span id={fieldDescId('archive_retention.device_evidence_retention_days')} className="setting-desc">Device screen recordings, screenshots and device logs can show personal data, so they can be downloaded for this many days after a run (7 by default). The files are not deleted then: they stay in the run archive until that archive is pruned, and archive pruning is off unless you enable it and apply it.</span>
+                </div>
+                <input id={fieldDomId('archive_retention.device_evidence_retention_days')} {...fieldAccessibility('archive_retention.device_evidence_retention_days', fieldDescId('archive_retention.device_evidence_retention_days'))} aria-label="Device evidence retention days"
+                  className="settings-input settings-input-number"
+                  inputMode="numeric"
+                  value={capacityFieldDrafts['archive_retention.device_evidence_retention_days'] ?? String(settings.archive_retention.device_evidence_retention_days ?? 7)}
+                  onChange={event => updateArchiveRetention('device_evidence_retention_days', event.target.value)}
+                />
+              </div>
+              {renderFieldIssues('archive_retention.device_evidence_retention_days')}
               <div className="setting-row">
                 <div className="setting-info">
                   <label className="setting-label" htmlFor={fieldDomId('archive_retention.har_artifact_dir')}>HAR Artifact Directory</label>

@@ -71,7 +71,13 @@ Current support: [messaging protocols](PROTOCOL_SUPPORT.md#broker-and-messaging-
 
 ## Browser and mobile
 
-Use BE-1–BE-4 and BI-1–BI-4 with the [browser acceptance inventory](qa/BROWSER_ACCEPTANCE.md) and [intelligence acceptance inventory](qa/BROWSER_INTELLIGENCE_ACCEPTANCE.md). Capture, document finality, findings, baseline anomalies, interactions, journeys and report workflows have staged implementations; broader browser/platform acceptance and measured benchmark publication remain distinct gates. Native mobile automation remains a product-fit non-goal.
+Use BE-1–BE-4 and BI-1–BI-4 with the [browser acceptance inventory](qa/BROWSER_ACCEPTANCE.md) and [intelligence acceptance inventory](qa/BROWSER_INTELLIGENCE_ACCEPTANCE.md). Capture, document finality, findings, baseline anomalies, interactions, journeys and report workflows have staged implementations; broader browser/platform acceptance and measured benchmark publication remain distinct gates.
+
+Native mobile is observer-scoped and supported: an [Appium device observer](PROTOCOL_SUPPORT.md#mobile-device-observer-appium) measures one real device or simulator per VUser, at most 20 in an observer group, beside HTTP load. High-density mobile UI load, an APEX-owned device lab and TouchTest playback stay out of scope. Still open, because none of it has run on a real device or a live cloud account:
+
+- a real iPad: iPad support has been checked on a simulated iPad only, and lists of several iPads against a fake server only;
+- a real Android device: Android support has been checked on emulators only;
+- the device clouds: the BrowserStack and Kobiton adapters are built from public documentation and tested against fake servers only. [What a live account must confirm](guides/DEVICE_PROVIDER_CAPABILITIES.md#to-check-with-a-live-account).
 
 Preserve the diagnostic canary maximum of **5 browser VUsers per generator**, starting with 1–2. Higher density requires `APEXLOAD_BROWSER_DENSITY_OVERRIDE=true` and attached benchmark evidence; internal capacity ceilings are not published density claims. The [benchmark procedure](PERFORMANCE_BENCHMARKS.md#browser-benchmark-artifacts) and [historical capacity rationale](archive/ROADMAP_2026-10-19.md#capacity-ceiling-published-density-versus-internal-ceilings) retain the qualification details.
 
@@ -94,6 +100,8 @@ The [canonical capability ledger](../pkg/api/cloudtest_parity_catalog.json) owns
 | Automation/reporting | `cli_automation`, `word_widget_export` |
 | Migration | `cloudtest_import` |
 | Explicit decisions | `native_mobile`, `rum_pairing` |
+
+`native_mobile` is decided as observer-scoped: see [Browser and mobile](#browser-and-mobile).
 
 Remaining gates:
 

@@ -64,6 +64,8 @@ func applyTransactionSLARules(root string, manifest *RunArchiveManifest) error {
 
 	// Rule indexes keep scope intersections exact and the working set bounded.
 	stats := make([]*transactionSLAAccumulator, len(rules))
+	// Successes a duration rule leaves out because they were not timed.
+	notTimed := make([]int64, len(rules))
 	// The same accumulator as the report's per-transaction percentiles, so a
 	// rule's verdict and the report table read one quantile definition.
 	quantileBudget := newArchiveQuantileBudget()
@@ -86,6 +88,12 @@ func applyTransactionSLARules(root string, manifest *RunArchiveManifest) error {
 				population = "transaction"
 			}
 			if archiveEventPopulation(event) != population || event.ActionName != rule.Transaction || (rule.Group != "" && rule.Group != event.Group) || (rule.Protocol != "" && rule.Protocol != protocols[event.Group]) || !transactionSLAJudgesIteration(rule, event) {
+				continue
+			}
+			if transactionSLARowNotTimed(rule, event) {
+				if event.Success {
+					notTimed[i]++
+				}
 				continue
 			}
 			// A phase rule judges each sample's time in that phase, over the
@@ -199,6 +207,8 @@ func applyTransactionSLARules(root string, manifest *RunArchiveManifest) error {
 		result := evaluateTransactionSLARule(rule, stats[i], transactionSLARunSeconds(manifest))
 		if archiveSLAIncomplete(manifest) || (rule.Protocol != "" && !transactionSLAProtocolKnown(rule, protocols)) {
 			result.Status, result.Observed, result.Message = "not_evaluated", nil, "Incomplete archive source coverage for "+rule.Transaction
+		} else if notTimed[i] > 0 && (stats[i] == nil || stats[i].count == stats[i].errors) {
+			result.Status, result.Observed, result.Message = "not_evaluated", nil, transactionSLARuleNotTimedMessage(rule)
 		}
 		results = append(results, result)
 		if result.Status == "not_evaluated" {

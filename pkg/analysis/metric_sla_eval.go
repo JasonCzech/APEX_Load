@@ -164,6 +164,43 @@ func (a *MetricSLASampleAccumulator) AddPoint(p MetricPoint) {
 	a.Add(p.TimestampUTC, *p.Value)
 }
 
+// AddAggregate records count samples known only by their summary: their
+// mean, lowest and highest value (a reporting interval's summary of a
+// device series). The samples count individually, so an average weighs
+// each by its count; the bucket containing at is marked covered. A
+// non-positive count, or a non-finite value, adds nothing.
+func (a *MetricSLASampleAccumulator) AddAggregate(at time.Time, count int64, mean, low, high float64) {
+	if count <= 0 || at.Before(a.from) || at.After(a.until) {
+		return
+	}
+	for _, v := range []float64{mean, low, high} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return
+		}
+	}
+	a.count += int(min(count, int64(math.MaxInt32)))
+	a.sum += mean * float64(count)
+	a.min = math.Min(a.min, low)
+	a.max = math.Max(a.max, high)
+	a.mark(at)
+}
+
+// MergeCoverage marks every bucket other marked. Both accumulators must
+// share their window start and bucket width.
+func (a *MetricSLASampleAccumulator) MergeCoverage(other *MetricSLASampleAccumulator) {
+	if other == nil || !other.from.Equal(a.from) || other.bucket != a.bucket {
+		return
+	}
+	if len(other.covered) > len(a.covered) {
+		grown := make([]uint64, len(other.covered))
+		copy(grown, a.covered)
+		a.covered = grown
+	}
+	for i, word := range other.covered {
+		a.covered[i] |= word
+	}
+}
+
 // MarkCovered records that the series was observed in the bucket containing
 // at without contributing a value (for example a failed latency probe).
 func (a *MetricSLASampleAccumulator) MarkCovered(at time.Time) {
@@ -224,7 +261,7 @@ func JudgeMetricSLASamples(sla MetricSLA, acc *MetricSLASampleAccumulator) Metri
 	}
 	required := sla.MinCoveragePct
 	if required == 0 {
-		required = DefaultMetricSLAMinCoveragePct
+		required = MetricSLADefaultMinCoveragePct(sla.Family)
 	}
 	if acc.Samples() == 0 {
 		result.Message = "no samples in the SLA window"

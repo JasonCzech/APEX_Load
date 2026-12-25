@@ -499,6 +499,10 @@ func (a *desktopControllerLifecycle) initializeController(ctx context.Context, s
 		setup.BeforeServerPublication()
 	}
 
+	// The embedded controller executes local runs: reclaim the device
+	// evidence scratch one that stopped mid-session left.
+	api.ReclaimStaleDeviceEvidenceScratch()
+
 	// Initialize the API Server
 	capability := setup.Capability
 	server := api.NewServer(api.ServerConfig{

@@ -21,6 +21,6 @@ export default function ReleaseReadinessSummary({ report }: { report: RunArchive
   return <section className="run-report-panel release-readiness" aria-label="Release readiness">
     <h2>Release readiness</h2>
     <p className="run-report-muted">No acceptance criteria are set for this run, so there is no pass/fail verdict. Set SLAs on the scenario to get one. Until then:</p>
-    <p><strong>Release trend:</strong> {trendSentence}</p>
+    <p><strong>Release trend:</strong> {trendSentence}{trend?.has_baseline && trend.note ? ` ${trend.note}` : ''}</p>
   </section>
 }
