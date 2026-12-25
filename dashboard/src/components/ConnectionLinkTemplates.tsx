@@ -26,7 +26,7 @@ const FIELDS: { key: Exclude<keyof Templates, 'ui_url'>; label: string; help: st
 // trace, a time window and a monitored entity. The controller checks each
 // template against the connection's hosts and refuses a save over another
 // person's.
-export default function ConnectionLinkTemplates({ projectId, kind, connectionId, name }: { projectId: string; kind: 'dynatrace' | 'elk'; connectionId: string; name: string }) {
+export default function ConnectionLinkTemplates({ projectId, kind, connectionId, name, revision }: { projectId: string; kind: 'dynatrace' | 'elk'; connectionId: string; name: string; revision?: number }) {
   const [open, setOpen] = useState(false)
   // Closing hides the form and keeps what was typed in it.
   const [opened, setOpened] = useState(false)
@@ -35,11 +35,13 @@ export default function ConnectionLinkTemplates({ projectId, kind, connectionId,
     if (event.currentTarget.open) setOpened(true)
   }}>
     <summary>Link templates<span className="sr-only"> of {name}</span></summary>
-    {opened && <LinkTemplatesForm projectId={projectId} kind={kind} connectionId={connectionId} name={name} />}
+    {opened && <LinkTemplatesForm key={`${projectId}/${kind}/${connectionId}`} projectId={projectId} kind={kind} connectionId={connectionId} name={name} open={open} revision={revision} />}
   </details>
 }
 
-function LinkTemplatesForm({ projectId, kind, connectionId, name }: { projectId: string; kind: 'dynatrace' | 'elk'; connectionId: string; name: string }) {
+// LinkTemplatesForm reads the templates each time it is opened, and when the
+// connection's revision changes, whose hosts the default templates are of.
+function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision }: { projectId: string; kind: 'dynatrace' | 'elk'; connectionId: string; name: string; open: boolean; revision?: number }) {
   const path = `/projects/${encodeURIComponent(projectId)}/monitoring/connection-links/${kind}/${encodeURIComponent(connectionId)}`
   const [links, setLinks] = useState<ConnectionLinks | null>(null)
   const [draft, setDraft] = useState<Templates>(EMPTY)
@@ -50,29 +52,40 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name }: { projectId:
   const [outdated, setOutdated] = useState(false)
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
+  const reading = useRef<AbortController | null>(null)
+  const loaded = useRef(0)
 
   const show = (read: ConnectionLinks) => {
     setLinks(read)
     setDraft({ ...EMPTY, ...read.settings })
   }
   useEffect(() => {
+    // What was typed is kept, at the revision it was typed over: only loading
+    // again drops it.
+    if (!open || now.current.dirty && reload === loaded.current) return
+    const drop = reload !== loaded.current
+    loaded.current = reload
     const controller = new AbortController()
+    reading.current = controller
     setError('')
+    setNotice('')
     setOutdated(false)
     request<ConnectionLinks>(path, { signal: controller.signal })
-      .then(read => { if (!controller.signal.aborted) show(read) })
+      .then(read => { if (!controller.signal.aborted && (drop || !now.current.dirty)) show(read) })
       .catch(err => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || !drop && now.current.dirty) return
         setError(getErrorMessage(err, 'Unable to load the link templates'))
         setOutdated(true)
       })
     return () => controller.abort()
-  }, [path, reload])
+  }, [path, reload, open, revision])
 
   const saved: Templates = { ...EMPTY, ...links?.settings }
   const dirty = Boolean(links) && (Object.keys(EMPTY) as (keyof Templates)[]).some(key => draft[key].trim() !== saved[key])
   const save = async () => {
     if (!links || busy) return false
+    // What is still being read is older than what this saves.
+    reading.current?.abort()
     setBusy(true)
     setError('')
     setOutdated(false)

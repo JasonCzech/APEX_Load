@@ -26,13 +26,14 @@ describe('ConnectionLinkTemplates', () => {
     container.remove()
   })
 
+  const toggle = (shown: boolean) => act(async () => {
+    const details = container.querySelector('details')!
+    details.open = shown
+    details.dispatchEvent(new Event('toggle'))
+  })
   const open = async (kind: 'dynatrace' | 'elk' = 'dynatrace') => {
     await act(async () => { root.render(<ConnectionLinkTemplates projectId="p" kind={kind} connectionId="dt" name="Tenant" />) })
-    await act(async () => {
-      const details = container.querySelector('details')!
-      details.open = true
-      details.dispatchEvent(new Event('toggle'))
-    })
+    await toggle(true)
   }
   const input = (label: string) => Array.from(container.querySelectorAll('label')).find(l => l.textContent!.startsWith(label))?.querySelector('input')
   const type = (label: string, value: string) => act(async () => {
@@ -92,15 +93,42 @@ describe('ConnectionLinkTemplates', () => {
   it('keeps what was typed while the section is closed', async () => {
     await open()
     await type('Entity link', ENTITY)
-    for (const shown of [false, true]) {
-      await act(async () => {
-        const details = container.querySelector('details')!
-        details.open = shown
-        details.dispatchEvent(new Event('toggle'))
-      })
-    }
+    await toggle(false)
+    await toggle(true)
     expect(input('Entity link')!.value).toBe(ENTITY)
     expect(mocks.request).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the templates again when it is reopened with nothing typed', async () => {
+    await open()
+    mocks.request.mockResolvedValue({ revision: 5, settings: { entity_template: ENTITY }, effective_trace_template: 'https://moved.example.test/trace/{trace_id}' })
+    await toggle(false)
+    expect(mocks.request).toHaveBeenCalledTimes(1)
+    await toggle(true)
+    expect(input('Trace link')!.placeholder).toBe('https://moved.example.test/trace/{trace_id}')
+    expect(input('Entity link')!.value).toBe(ENTITY)
+    await type('Trace link', 'https://moved.example.test/t/{trace_id}')
+    await act(async () => button('Save link templates').click())
+    expect(JSON.parse(mocks.request.mock.lastCall![1].body).revision).toBe(5)
+  })
+
+  it('reads them again when the connection is changed while it is open', async () => {
+    await open()
+    mocks.request.mockResolvedValue({ revision: 3, settings: {}, effective_trace_template: 'https://moved.example.test/trace/{trace_id}' })
+    await act(async () => { root.render(<ConnectionLinkTemplates projectId="p" kind="dynatrace" connectionId="dt" name="Tenant" revision={2} />) })
+    expect(input('Trace link')!.placeholder).toBe('https://moved.example.test/trace/{trace_id}')
+  })
+
+  it('does not replace what is typed while it reads again', async () => {
+    await open()
+    await toggle(false)
+    let answer: (read: unknown) => void = () => undefined
+    mocks.request.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    await toggle(true)
+    await type('Entity link', ENTITY)
+    await act(async () => answer({ revision: 5, settings: {} }))
+    expect(input('Entity link')!.value).toBe(ENTITY)
+    expect(input('Time window link')!.value).toBe(WINDOW)
   })
 
   it('offers to load again what could not be loaded', async () => {
