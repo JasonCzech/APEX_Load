@@ -8,6 +8,7 @@ import {
   TestSummary,
 } from '../types'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
+import { overridesSetDeviceList } from './deviceGroupModel'
 import { newGroupRoleForScript } from './observerGroupModel'
 import {
   isFieldOverridden,
@@ -258,6 +259,8 @@ function updateScenarioGroup(group: ScenarioDraftGroup, patch: Partial<ScenarioD
       ...patch,
       revisionSourceGroupIndex: undefined,
       revisionNewGroup: true,
+      deviceCount: undefined,
+      deviceCountFromOverride: undefined,
       // Masked credentials and canonical runtime fields belong to the old
       // source script identity. A replacement starts clean unless the same
       // action explicitly supplies a new profile.
@@ -375,6 +378,8 @@ export function buildScenarioDraftFromTest(test: TestSummary): ScenarioDraft {
         revisionSourceGroupIndex: groupIndex,
         ...(group.role ? { role: group.role } : {}),
         vusers: group.vusers,
+        ...(group.device_count ? { deviceCount: group.device_count } : {}),
+        ...(overridesSetDeviceList({ group: group.runtime_settings, scenario: test.runtime_settings }) ? { deviceCountFromOverride: true } : {}),
         rampUp: group.ramp_up || '',
 			rampDown: group.ramp_down || '',
 			startOffset: group.start_offset || '',

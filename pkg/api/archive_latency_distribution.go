@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -66,9 +67,12 @@ type ArchiveLatencyDistribution struct {
 	Group      string     `json:"group,omitempty"`
 	From       *time.Time `json:"from,omitempty"`
 	To         *time.Time `json:"to,omitempty"`
-	// Count and Errors are the attempts the distribution describes.
-	Count  int64 `json:"count"`
-	Errors int64 `json:"errors"`
+	// Count and Errors are the attempts the distribution describes. NotTimed
+	// of them had no response time (device steps whose screen was already
+	// there): they are in no bin, percentile or heatmap cell.
+	Count    int64 `json:"count"`
+	Errors   int64 `json:"errors"`
+	NotTimed int64 `json:"not_timed,omitempty"`
 	// OverSlaCount is populated when the caller specifies sla_ms > 0: the number
 	// of samples whose merged distribution duration exceeds sla_ms.
 	OverSlaCount *int64 `json:"over_sla_count,omitempty"`
@@ -112,6 +116,7 @@ type LatencyHistogramSeries struct {
 	IsOther      bool     `json:"is_other,omitempty"`
 	Count        int64    `json:"count"`
 	Errors       int64    `json:"errors,omitempty"`
+	NotTimed     int64    `json:"not_timed,omitempty"` // in Count, not in Counts
 	OverSlaCount *int64   `json:"over_sla_count,omitempty"`
 	P50Ms        *float64 `json:"p50_ms,omitempty"`
 	P95Ms        *float64 `json:"p95_ms,omitempty"`
@@ -522,6 +527,9 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 			if !query.matchesName(name) || metric.Count <= 0 {
 				continue
 			}
+			if noResponseTime(metric.Count, metric.NotTimed) {
+				continue // no distribution to choose a form for
+			}
 			f := facts[name]
 			if f == nil {
 				if len(facts) >= latencyDistributionMaxNames {
@@ -530,18 +538,18 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 				f = &latencyKeyFacts{}
 				facts[name] = f
 			}
-			hasSketch := engine.DurationSketchForCount(metric.DurationSketch, metric.Count) != nil
-			hasDigest := engine.ValidateDurationDigest(metric.DurationDigest, metric.Count) == nil
+			hasSketch := engine.DurationSketchForCount(metric.DurationSketch, metric.timed()) != nil
+			hasDigest := engine.ValidateDurationDigest(metric.DurationDigest, metric.timed()) == nil
 			switch {
 			case hasSketch || hasDigest:
 				f.mergeable++
 				if hasSketch {
 					f.sketch++
-					f.sketchSamples += metric.Count
+					f.sketchSamples += metric.timed()
 				}
 				if hasDigest {
 					f.digest++
-					f.digestSamples += metric.Count
+					f.digestSamples += metric.timed()
 				}
 				if metric.PercentileQuality == intervalPercentileRows {
 					f.rows++
@@ -741,17 +749,24 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 			if metric.Count <= 0 || !selected(name) {
 				continue
 			}
-			if mode == latencyQualityScalar {
+			if noResponseTime(metric.Count, metric.NotTimed) {
+				if acc := seriesByName[name]; acc != nil {
+					acc.errors += metric.Errors
+					acc.notTimed += metric.NotTimed
+				}
+			} else if mode == latencyQualityScalar {
 				scalar.add(metric)
 			} else if !columns.mergeMetric(columns.midpoint(at, line.WindowSeconds), metric, mode) {
 				continue
 			} else if acc := seriesByName[name]; acc != nil {
 				acc.merge.mergeMetric(metric, mode)
-				acc.count += metric.Count
+				acc.count += metric.timed()
 				acc.errors += metric.Errors
+				acc.notTimed += metric.NotTimed
 			}
 			out.Count += metric.Count
 			out.Errors += metric.Errors
+			out.NotTimed += metric.NotTimed
 			contributed = true
 		}
 		if contributed {
@@ -767,7 +782,7 @@ func buildArchiveLatencyDistribution(ctx context.Context, record *storage.RunArc
 	}
 	if mode == latencyQualityScalar {
 		out.PercentileCurve = scalar.curve()
-		if out.Count == 0 {
+		if out.Count == out.NotTimed {
 			out.Quality = ""
 		}
 		return out, nil
@@ -905,7 +920,7 @@ func (m *latencyMerge) binCounts(edges []float64) []int64 {
 
 func (m *latencyMerge) mergeMetric(metric IntervalDistributionMetric, mode string) bool {
 	if mode == latencyQualityDigest {
-		if engine.ValidateDurationDigest(metric.DurationDigest, metric.Count) != nil {
+		if engine.ValidateDurationDigest(metric.DurationDigest, metric.timed()) != nil {
 			return false
 		}
 		if m.digest == nil {
@@ -914,7 +929,7 @@ func (m *latencyMerge) mergeMetric(metric IntervalDistributionMetric, mode strin
 		m.digest.Merge(engine.NewTDigestFromSnapshot(*metric.DurationDigest))
 		return true
 	}
-	sketch := engine.DurationSketchForCount(metric.DurationSketch, metric.Count)
+	sketch := engine.DurationSketchForCount(metric.DurationSketch, metric.timed())
 	if sketch == nil {
 		return false
 	}
@@ -954,9 +969,11 @@ type latencySeriesAcc struct {
 	name    string
 	group   string
 	isOther bool
-	count   int64
-	errors  int64
-	merge   latencyMerge
+	// count is the timed attempts, which merge holds; notTimed the others.
+	count    int64
+	errors   int64
+	notTimed int64
+	merge    latencyMerge
 }
 
 func seriesQuantiles(acc *latencySeriesAcc) (*float64, *float64, *float64) {
@@ -993,8 +1010,9 @@ func reconcileHistogramSeriesCounts(totalCounts []int64, series []*latencySeries
 			Name:         active[0].name,
 			Group:        active[0].group,
 			IsOther:      active[0].isOther,
-			Count:        active[0].count,
+			Count:        active[0].count + active[0].notTimed,
 			Errors:       active[0].errors,
+			NotTimed:     active[0].notTimed,
 			OverSlaCount: overPtr,
 			P50Ms:        p50,
 			P95Ms:        p95,
@@ -1204,8 +1222,9 @@ func reconcileHistogramSeriesCounts(totalCounts []int64, series []*latencySeries
 			Name:         acc.name,
 			Group:        acc.group,
 			IsOther:      acc.isOther,
-			Count:        acc.count,
+			Count:        acc.count + acc.notTimed,
 			Errors:       acc.errors,
+			NotTimed:     acc.notTimed,
 			OverSlaCount: overPtr,
 			P50Ms:        p50,
 			P95Ms:        p95,
@@ -1379,7 +1398,7 @@ type latencyScalarAccumulator struct {
 }
 
 func (a *latencyScalarAccumulator) add(metric IntervalDistributionMetric) {
-	weight := float64(metric.Count)
+	weight := float64(metric.timed())
 	a.count += weight
 	a.p50 += metric.P50 * weight
 	a.p90 += metric.P90 * weight
@@ -1411,6 +1430,8 @@ type latencyDistributionRow struct {
 	Population          string    `json:"population"`
 	BusinessTransaction bool      `json:"business_transaction"`
 	DependencyType      string    `json:"dependency_type"`
+	// PropertyDimensions tell the rows that were not timed.
+	PropertyDimensions map[string]string `json:"property_dimensions"`
 }
 
 // latencyRowScanMaxRecords and latencyRowScanMaxBytes bound the rows a
@@ -1479,7 +1500,10 @@ func mergeLatencyRows(ctx context.Context, record *storage.RunArchiveRecord, que
 		}
 		at := row.Timestamp.UTC()
 		ns := row.DurationMs * float64(time.Millisecond)
-		columns.addValue(at, ns)
+		notTimed := protocol.DeviceRowNotTimed(row.PropertyDimensions)
+		if !notTimed {
+			columns.addValue(at, ns)
+		}
 		intervals[columns.columnFor(at)] = struct{}{}
 		var acc *latencySeriesAcc
 		if row.ActionName == latencyOverflowKey {
@@ -1501,8 +1525,13 @@ func mergeLatencyRows(ctx context.Context, record *storage.RunArchiveRecord, que
 				}
 			}
 		}
-		acc.merge.addValue(ns)
-		acc.count++
+		if notTimed {
+			acc.notTimed++
+			out.NotTimed++
+		} else {
+			acc.merge.addValue(ns)
+			acc.count++
+		}
 		if !row.Success {
 			acc.errors++
 		}
@@ -1530,14 +1559,16 @@ func mergeLatencyRows(ctx context.Context, record *storage.RunArchiveRecord, que
 			if name == latencyOverflowKey {
 				continue
 			}
-			if acc := byName[name]; acc != nil {
+			if acc := byName[name]; acc != nil && acc.count > 0 {
 				candidates = append(candidates, acc)
 			}
 		}
 	} else {
 		candidates = make([]*latencySeriesAcc, 0, len(byName))
 		for _, acc := range byName {
-			candidates = append(candidates, acc)
+			if acc.count > 0 {
+				candidates = append(candidates, acc)
+			}
 		}
 		sort.Slice(candidates, func(i, j int) bool {
 			if candidates[i].count != candidates[j].count {
@@ -1559,12 +1590,16 @@ func mergeLatencyRows(ctx context.Context, record *storage.RunArchiveRecord, que
 		overflowAcc.merge.mergeFrom(&tail.merge)
 		overflowAcc.count += tail.count
 		overflowAcc.errors += tail.errors
+		overflowAcc.notTimed += tail.notTimed
 	}
 	if overflowAcc != nil && overflowAcc.count > 0 {
 		orderedSeries = append(orderedSeries, overflowAcc)
 	}
-	out.Quality = latencyQualityRows
 	out.Intervals = len(intervals)
+	if out.Count == out.NotTimed {
+		return nil
+	}
+	out.Quality = latencyQualityRows
 	columns.finish(out, query.bins, orderedSeries, query.slaMs)
 	return nil
 }

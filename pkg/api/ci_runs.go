@@ -84,7 +84,7 @@ func ciRequireSLAOnlyByShadowedMetricSLAs(goals ciRunGoalsRequest, defaults []an
 	if !goals.RequireSLA || goals.loadGoalsEvaluated() || len(goals.MonitorRules) > 0 || !goals.MetricSLAs.HasEnabledAdditional() {
 		return false
 	}
-	if script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA) {
+	if dsl.ScriptHasTransactionSLATarget(script) {
 		return false
 	}
 	for _, sla := range analysis.ResolveMetricSLAs(defaults, goals.MetricSLAs).SLAs {
@@ -207,7 +207,10 @@ type ciRunResponse struct {
 	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
 	// MetricSLAResults are the run's metric SLA outcomes, legacy
 	// provider-pinned rules included (marked legacy).
-	MetricSLAResults                  []analysis.MetricSLAResult         `json:"metric_sla_results,omitempty"`
+	MetricSLAResults []analysis.MetricSLAResult `json:"metric_sla_results,omitempty"`
+	// DeviceNotes say which device sessions were simulators or not confirmed
+	// to be real devices.
+	DeviceNotes                       []string                           `json:"device_notes,omitempty"`
 	MonitoringIncomplete              bool                               `json:"-"`
 	SchemaVersion                     int                                `json:"schema_version"`
 	TestID                            string                             `json:"test_id"`
@@ -217,15 +220,23 @@ type ciRunResponse struct {
 	SLABreached                       bool                               `json:"sla_breached"`
 	SLADetails                        []string                           `json:"sla_details,omitempty"`
 	TransactionResponseTimeSLAResults []TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
-	Transactions                      int64                              `json:"transactions"`
-	Errors                            int64                              `json:"errors"`
-	TPS                               float64                            `json:"tps"`
-	DurationMs                        int64                              `json:"duration_ms"`
-	ResultsPresent                    bool                               `json:"results_present"`
-	StatusURL                         string                             `json:"status_url"`
-	ReportURL                         string                             `json:"report_url"`
-	CheckURL                          string                             `json:"check_url,omitempty"`
-	Error                             string                             `json:"error,omitempty"`
+	// latencyGoalNotTimed: the archive found no timed success for the run's
+	// P95 goal (RunArchiveManifest.LatencyGoalNotTimed).
+	latencyGoalNotTimed bool
+	Transactions        int64   `json:"transactions"`
+	Errors              int64   `json:"errors"`
+	TPS                 float64 `json:"tps"`
+	DurationMs          int64   `json:"duration_ms"`
+	ResultsPresent      bool    `json:"results_present"`
+	StatusURL           string  `json:"status_url"`
+	ReportURL           string  `json:"report_url"`
+	CheckURL            string  `json:"check_url,omitempty"`
+	Error               string  `json:"error,omitempty"`
+	// DeviceEvidenceNotChecked counts the archive's device evidence files
+	// (screen recordings and screenshots) whose content the terminal
+	// evidence check did not hash: device evidence is not checked until
+	// downloaded. Each is checked against its manifest entry.
+	DeviceEvidenceNotChecked int `json:"device_evidence_not_checked,omitempty" openapi:"readonly"`
 
 	terminalEvidenceChecked  bool `json:"-"`
 	terminalEvidenceVerified bool `json:"-"`
@@ -1104,7 +1115,7 @@ func validateCIRunRequest(req ciRunCreateRequest, policy storage.GitHubActionsPo
 			return fmt.Errorf("execution.variables[%q] is invalid or too large", key)
 		}
 	}
-	hasScriptSLA := dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	hasScriptSLA := dsl.ScriptHasTransactionSLATarget(script)
 	if req.Goals.RequireSLA && !req.Goals.evaluated() && !hasScriptSLA {
 		return fmt.Errorf("goals.require_sla is true but no SLA threshold was supplied")
 	}
@@ -2568,7 +2579,7 @@ func ciSLAEvidenceComplete(config *GoalConfig, live *LiveMetrics) bool {
 	configured := false
 	if config.P95LatencyMs != nil {
 		configured = true
-		if live.TotalTx <= 0 {
+		if live.TotalTx <= 0 || livePercentilesNotTimed(live) {
 			return false
 		}
 	}

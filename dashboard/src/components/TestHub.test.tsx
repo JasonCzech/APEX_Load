@@ -10195,6 +10195,94 @@ describe('TestHub', () => {
     expect(Math.max(...observerStages.map((stage: { target_vusers?: number }) => stage.target_vusers ?? 0))).toBe(1)
   })
 
+  it('sizes a group by its script\'s device list, takes it out of the load shape and saves a count of 0', async () => {
+    const scripts = [
+      { id: 'script-appium', name: 'Phones', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z', script: { config: { base_url: '', appium: { devices: [{ name: 'Pixel 8' }, { name: 'Pixel 7' }, { name: 'Galaxy S24' }] } } } },
+      { id: 'script-http', name: 'Orders API', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+    ]
+    const stored: StoredScenario = {
+      id: 'scn-device-list', name: 'Devices beside load', duration: '5m', scenario_mode: 'vuser_driven',
+      scripts: [
+        { order: 0, script_id: 'script-appium', script_name: 'Phones', protocol: 'appium', role: 'observer', vusers: 0 },
+        { order: 1, script_id: 'script-http', script_name: 'Orders API', protocol: 'http', vusers: 20 },
+      ],
+      created_at: '', updated_at: '', script_count: 2,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts, count: 2 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await flushPromises()
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    const count = container.querySelector('[data-scenario-field="group.vusers"]')
+    expect(count?.textContent).toContain('3 devices, 3 VUsers')
+    expect(container.querySelector('#scenario-group-vusers-input')).toBeNull()
+    await clickWizardStep('Start')
+    await selectManualShapeByName('Stepped Ramp')
+    await act(async () => setInputValue(findControlByLabel<HTMLInputElement>(container, 'Ending load level', 'input')!, '16'))
+    await clickButton('Save scenario')
+    await flushPromises()
+    expect(apiMock.updateScenario).toHaveBeenCalledOnce()
+    const payload = apiMock.updateScenario.mock.calls[0][1]
+    expect(payload.groups[0]).toMatchObject({ role: 'observer', vusers: 0 })
+    expect(payload.groups[0].stages ?? []).toEqual([])
+    expect(payload.groups[1].vusers).toBe(16)
+    expect(payload.groups[1].stages?.length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    ['traffic profile', 'iPad Search: a traffic profile cannot drive a group with a device list'],
+    ['capacity sweep', 'iPad Search: a capacity sweep cannot change the VUsers of a group with a device list'],
+  ])('finds a %s set for the name an unnamed device group runs under', async (kind, problem) => {
+    const stored = {
+      id: 'scn-device-profile', name: 'Mapped devices', duration: '5m', scenario_mode: 'vuser_driven',
+      ...(kind === 'capacity sweep' ? { goal_config: { workload_shape_config: { capacity_sweep: { group: 'iPad Search', levels: [2, 4], measure_duration: '1m' } } } } : {
+        traffic_profile: { version: 1, runtime_target: 'vusers', interpolation: 'step', value_semantics: 'vusers', source_duration: '5m0s', target_duration: '5m0s', source: { kind: 'file', file: { filename: 'traffic.csv', timestamp_column: 'timestamp', value_columns: ['a'] } }, mappings: [{ series_key: 'a', series_name: 'a', group_name: 'iPad Search', points: [{ offset_ms: 0, target: 2 }], peak_target: 2 }] },
+      }),
+      scripts: [{ order: 0, script_id: 'script-appium', script_name: 'iPad Search', protocol: 'appium', role: 'observer', vusers: 0 }],
+      created_at: '', updated_at: '', script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts: [{ id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '', script: { config: { base_url: '', appium: { devices: [{ name: 'Pixel 8' }] } } } }], count: 1 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await flushPromises()
+    await clickButton('Save scenario')
+    await flushPromises()
+    expect(apiMock.updateScenario).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain(problem)
+  })
+
+  it('sizes a device group in the library row and details, and offers it no stages to generate', async () => {
+    const scripts = [{ id: 'script-appium', name: 'Phones', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z', script: { config: { base_url: '', appium: { devices: [{ name: 'Pixel 8' }, { name: 'Pixel 7' }, { name: 'Galaxy S24' }] } } } }]
+    const stored = {
+      id: 'scn-device-library', name: 'Devices only', duration: '5m', scenario_mode: 'vuser_driven',
+      scripts: [{ order: 0, name: 'Phones', script_id: 'script-appium', script_name: 'Phones', protocol: 'appium', role: 'observer', vusers: 0, stages: [{ type: 'hold', duration: '5m', target_vusers: 0 }] }],
+      created_at: '', updated_at: '', script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts, count: 1 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    const row = Array.from(container.querySelectorAll('tr.clickable-row')).find(item => item.textContent?.includes('Devices only'))
+    expect(row?.textContent).toContain('3 VUsers')
+    await act(async () => row?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    await flushPromises()
+    const details = container.querySelector('.workspace-details-list')
+    expect(details?.textContent).toContain('3 devices, 3 VUsers')
+    expect(container.textContent).not.toMatch(/\b0 VUsers/)
+    await clickButton('Edit')
+    await flushPromises()
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Ramp pattern')
+    // Its stage is still there to remove; .btn would show a button that is only marked hidden.
+    expect(container.querySelector('.scenario-stage-row')).not.toBeNull()
+    expect(Array.from(container.querySelectorAll('button')).filter(button => /^Regenerate|Add stage|Enable stages/.test(button.textContent ?? ''))).toEqual([])
+  })
+
   it('seeds a closed-VUser model from the load group and lets its peak pass the observer cap when an observer comes first', async () => {
     const scripts = [
       { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },

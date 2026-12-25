@@ -42,6 +42,9 @@ func TestUpdateTestGroupRuntimeSettingsKeepsGroupSchedule(t *testing.T) {
 		managed := server.runner.tests[test.ID]
 		return managed.Groups[0], managed.groupSpecs[0].StartOffset.String()
 	}
+	server.runner.mu.Lock()
+	server.runner.tests[test.ID].Groups[0].earlyEnd = time.Minute
+	server.runner.mu.Unlock()
 	before, beforeSpec := snapshot()
 	if before.StartOffset != "1m" || before.TargetDuration == "" || before.RuntimeState == "" {
 		t.Fatalf("precondition: start_offset=%q target_duration=%q runtime_state=%q", before.StartOffset, before.TargetDuration, before.RuntimeState)
@@ -53,8 +56,8 @@ func TestUpdateTestGroupRuntimeSettingsKeepsGroupSchedule(t *testing.T) {
 	if after.StartOffset != before.StartOffset || afterSpec != beforeSpec {
 		t.Fatalf("start offset changed: group %q -> %q, spec %s -> %s", before.StartOffset, after.StartOffset, beforeSpec, afterSpec)
 	}
-	if after.TargetDuration != before.TargetDuration || after.RuntimeState != before.RuntimeState {
-		t.Fatalf("schedule bookkeeping changed: target_duration %q -> %q, runtime_state %q -> %q", before.TargetDuration, after.TargetDuration, before.RuntimeState, after.RuntimeState)
+	if after.TargetDuration != before.TargetDuration || after.RuntimeState != before.RuntimeState || after.earlyEnd != before.earlyEnd {
+		t.Fatalf("schedule bookkeeping changed: target_duration %q -> %q, runtime_state %q -> %q, early end %s -> %s", before.TargetDuration, after.TargetDuration, before.RuntimeState, after.RuntimeState, before.earlyEnd, after.earlyEnd)
 	}
 	if after.script.Config.Pacing.DelayMs != 2000 {
 		t.Fatalf("pacing edit not applied: %+v", after.script.Config.Pacing)
@@ -308,7 +311,7 @@ func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.
 		"Name": true, "ScriptID": true, "Role": true, "VUsers": true, "RampUp": true, "RampDown": true,
 		"StartOffset": true, "Stages": true, "Iterations": true, "RuntimeSettings": true, "Assignment": true,
 		"InitStrategy": true, "TransactionResponseTimeSLAMs": true, "scenarioTransactionResponseTimeSLAMs": true, "dataBindings": true,
-		"runtimeSecretScope": true, "iterationCompletion": true, "literalRuntimeIdentities": true,
+		"runtimeSecretScope": true, "iterationCompletion": true, "literalRuntimeIdentities": true, "stagesFromLoadShape": true,
 	}
 	exempt := map[string]string{
 		"RevisionSourceGroupIndex":    "the recompile passes the prior group itself, not a revision request index",
@@ -322,6 +325,7 @@ func TestCommandCenterRecompileAccountsForEveryCreateGroupEntryField(t *testing.
 		"dataPoolLinks":               "the recompile passes the prior group as its revision source, so links reuse the rows the test copied instead of reading the data pool again",
 		"deferDataPoolLinks":          "set only while validating a load model, never for run compilation",
 		"linkedRowsSource":            "the recompile passes the prior group as its revision source, which the link resolver prefers, so the rows that group copied are reused without it",
+		"storedVUserCount":            "the edit keeps the run's count, so a device list of another length is refused",
 		"declaredLiveTables":          "the recompile passes the prior group as its revision source, whose DeclaredLiveTables the compile copies, so the live tables the run admitted are kept",
 	}
 	entryType := reflect.TypeOf(CreateGroupEntry{})

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -65,8 +66,12 @@ type IntervalDistributionRecord struct {
 // P50 to P99 are milliseconds as the source reported them, or quantiles of a
 // reconstructed sketch.
 type IntervalDistributionMetric struct {
-	Count             int64                   `json:"count"`
-	Errors            int64                   `json:"errors"`
+	Count  int64 `json:"count"`
+	Errors int64 `json:"errors"`
+	// NotTimed is how many of Count had no response time (device steps whose
+	// screen was already there). The distributions and percentiles hold the
+	// other attempts.
+	NotTimed          int64                   `json:"not_timed,omitempty"`
 	DurationDigest    *engine.TDigestSnapshot `json:"duration_digest,omitempty"`
 	PercentileQuality string                  `json:"percentile_quality"`
 	P50               float64                 `json:"p50_ms"`
@@ -79,6 +84,11 @@ type IntervalDistributionMetric struct {
 	// LLM carries interval-level TTFT, TPOT, token throughput and throttle
 	// rate when the key executed LLM requests in the interval.
 	LLM *LiveLLMMetrics `json:"llm,omitempty"`
+}
+
+// timed is how many attempts the distributions hold.
+func (m IntervalDistributionMetric) timed() int64 {
+	return engine.TimedCount(m.Count, m.NotTimed)
 }
 
 // persistIntervalDistributionArchive writes interval_distributions.jsonl once,
@@ -223,15 +233,16 @@ func copyNativeIntervalDistributions(ctx context.Context, reader storage.NativeI
 }
 
 func intervalDistributionFromNative(m storage.NativeIntervalMetric) IntervalDistributionMetric {
-	out := IntervalDistributionMetric{Count: m.Count, Errors: m.Errors, PercentileQuality: intervalPercentileNativeScalar, P50: m.P50, P90: m.P90, P95: m.P95, P99: m.P99}
+	out := IntervalDistributionMetric{Count: m.Count, Errors: m.Errors, NotTimed: nativeNotTimed(m), PercentileQuality: intervalPercentileNativeScalar, P50: m.P50, P90: m.P90, P95: m.P95, P99: m.P99}
 	if m.DurationDigest != nil && engine.ValidateDurationDigest(m.DurationDigest, m.DurationDigest.Count) == nil {
 		out.DurationDigest = engine.CloneTDigestSnapshot(m.DurationDigest)
 		out.PercentileQuality = intervalPercentileNativeDigest
 	}
-	if engine.DurationSketchForCount(m.DurationSketch, m.Count) != nil {
+	if engine.DurationSketchForCount(m.DurationSketch, out.timed()) != nil {
 		out.DurationSketch = engine.CloneDurationSketchSnapshot(m.DurationSketch)
 		out.PercentileQuality = intervalPercentileNativeSketch
 	}
+	out.PercentileQuality = notTimedQuality(out.PercentileQuality, m.Count, out.NotTimed)
 	return out
 }
 
@@ -283,6 +294,8 @@ type intervalDistributionRow struct {
 	Population          string    `json:"population"`
 	BusinessTransaction bool      `json:"business_transaction"`
 	DependencyType      string    `json:"dependency_type"`
+	// PropertyDimensions tell the rows that were not timed.
+	PropertyDimensions map[string]string `json:"property_dimensions"`
 }
 
 // reconstructIntervalDistributions rebuilds transaction and action
@@ -303,9 +316,9 @@ func reconstructIntervalDistributions(ctx context.Context, record *storage.RunAr
 		return truncated, nil
 	}
 	type accumulator struct {
-		digest        *engine.TDigest
-		sketch        *engine.DurationSketch
-		count, errors int64
+		digest                  *engine.TDigest
+		sketch                  *engine.DurationSketch
+		count, errors, notTimed int64
 	}
 	// buckets[window][dimension][key]
 	buckets := make([]map[string]map[string]*accumulator, len(windows))
@@ -356,6 +369,10 @@ func reconstructIntervalDistributions(ctx context.Context, record *storage.RunAr
 		if !tx.Success {
 			acc.errors++
 		}
+		if protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+			acc.notTimed++
+			return nil
+		}
 		acc.digest.Add(tx.DurationMs * float64(time.Millisecond))
 		acc.sketch.Add(tx.DurationMs * float64(time.Millisecond))
 		return nil
@@ -380,9 +397,13 @@ func reconstructIntervalDistributions(ctx context.Context, record *storage.RunAr
 			metrics := make(map[string]IntervalDistributionMetric, len(keys))
 			for _, key := range keys {
 				acc := values[key]
+				if noResponseTime(acc.count, acc.notTimed) {
+					metrics[key] = IntervalDistributionMetric{Count: acc.count, Errors: acc.errors, NotTimed: acc.notTimed, PercentileQuality: archivePercentileQualityUnavailable}
+					continue
+				}
 				digest, sketch := acc.digest.Snapshot(), acc.sketch.Snapshot()
 				metrics[key] = IntervalDistributionMetric{
-					Count: acc.count, Errors: acc.errors, DurationDigest: &digest, DurationSketch: &sketch, PercentileQuality: intervalPercentileRows,
+					Count: acc.count, Errors: acc.errors, NotTimed: acc.notTimed, DurationDigest: &digest, DurationSketch: &sketch, PercentileQuality: intervalPercentileRows,
 					P50: acc.sketch.Quantile(.50) / float64(time.Millisecond), P90: acc.sketch.Quantile(.90) / float64(time.Millisecond),
 					P95: acc.sketch.Quantile(.95) / float64(time.Millisecond), P99: acc.sketch.Quantile(.99) / float64(time.Millisecond),
 				}

@@ -60,6 +60,13 @@ describe('settingsHelpCatalog', () => {
     expect(SETTINGS_DESTINATION_HELP.retention.implications).toMatch(/only when someone runs Apply Retention/)
   })
 
+  it('says that device evidence past its window is no longer served and deleted', () => {
+    const entry = SETTINGS_FIELD_HELP['archive_retention.device_evidence_retention_days']
+    expect(entry.whatItDoes).toContain('device logs')
+    expect(entry.implications).toContain('APEX deletes the files from the run archive')
+    expect(entry.implications).toContain('cannot be brought back')
+  })
+
   it('falls back cleanly for unknown destination IDs', () => {
     const fallback = getDestinationHelp('unknown-panel-id')
     expect(fallback.id).toBe('unknown-panel-id')

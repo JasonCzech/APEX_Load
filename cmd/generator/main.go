@@ -18,6 +18,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/hostnet"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/protocol/browser"
 	_ "github.com/jasonczech/apexload/pkg/protocol/builtin"
 	httpprotocol "github.com/jasonczech/apexload/pkg/protocol/http"
@@ -32,10 +33,17 @@ import (
 const (
 	generatorTerminationBudget = 120 * time.Second
 	shutdownSafetyMargin       = 10 * time.Second
-	serviceShutdownTimeout     = 10 * time.Second
+	archiveShutdownMargin      = 10 * time.Second
+	browserShutdownTimeout     = 10 * time.Second
 	grpcShutdownTimeout        = 5 * time.Second
-	activeVUserDrainTimeout    = generatorTerminationBudget - shutdownSafetyMargin - serviceShutdownTimeout - 2*grpcShutdownTimeout
 )
+
+// serviceShutdownTimeout is how long the generator's service may take to stop:
+// its runs drain, the last one ends after its hard stop, and the archives are
+// finished after that.
+func serviceShutdownTimeout(drain time.Duration) time.Duration {
+	return drain + generatorrpc.RunSupervisionHardGrace + archiveShutdownMargin
+}
 
 type grpcStopper interface {
 	GracefulStop()
@@ -100,6 +108,7 @@ func main() {
 
 	cfg := config.LoadGeneratorConfigFromEnv(os.Getenv)
 	reclaimAbandonedBrowserHAR()
+	reclaimStaleDeviceEvidenceScratch()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -259,7 +268,7 @@ func main() {
 	// signal. Skipping directly to os.Exit can leave open run manifests and the
 	// durable terminal evidence needed by the replacement controller. Do not
 	// wait for a natural drain when one listener is already unavailable.
-	shutdownGeneratorRuntime(controlService, healthServer, grpcServer, healthGRPCServer, waitForNaturalDrain)
+	shutdownGeneratorRuntime(controlService, healthServer, grpcServer, healthGRPCServer, supervisionConfig.Drain, waitForNaturalDrain)
 	if err := closeJavaHosts(); err != nil {
 		slog.Error("Java host cleanup request failed")
 		serverFailed = true
@@ -291,7 +300,7 @@ func startGeneratorSafetyWatchdog(requests <-chan generatorrpc.SelfTerminationRe
 	return triggered
 }
 
-func shutdownGeneratorRuntime(service generatorShutdownService, health healthStatusSetter, controlServer grpcStopper, healthServer grpcStopper, waitForNaturalDrain bool) {
+func shutdownGeneratorRuntime(service generatorShutdownService, health healthStatusSetter, controlServer grpcStopper, healthServer grpcStopper, drain time.Duration, waitForNaturalDrain bool) {
 	if service == nil {
 		return
 	}
@@ -301,13 +310,13 @@ func shutdownGeneratorRuntime(service generatorShutdownService, health healthSta
 	}
 	_ = waitForNaturalDrain // Shutdown owns the bounded soft/hard drain sequence.
 
-	drainCtx, drainCancel := context.WithTimeout(context.Background(), serviceShutdownTimeout)
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), serviceShutdownTimeout(drain))
 	if err := service.Shutdown(drainCtx); err != nil {
 		slog.Warn("generator service shutdown incomplete", "err", err)
 	}
 	drainCancel()
 	// Browser VUsers' browsers close before their Playwright driver exits.
-	browser.ShutdownPool(10 * time.Second)
+	browser.ShutdownPool(browserShutdownTimeout)
 	if controlServer != nil && !gracefulStopWithTimeout(controlServer, grpcShutdownTimeout) {
 		slog.Warn("generator control gRPC graceful shutdown timed out; forced stop")
 	}
@@ -383,6 +392,21 @@ func loadLocalDotEnv() {
 			return
 		}
 		slog.Warn("failed to load local .env", "err", err)
+	}
+}
+
+// reclaimStaleDeviceEvidenceScratch removes the device evidence scratch
+// directories (screen recording segments, screenshots) a generator that
+// stopped mid-session left, untouched for an hour; a live session
+// refreshes its own, so another generator on the host never takes it.
+func reclaimStaleDeviceEvidenceScratch() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	reclaimed, err := protocol.ReclaimStaleDeviceEvidenceScratch(ctx, "", protocol.DeviceEvidenceScratchStaleAfter)
+	if err != nil {
+		slog.Warn("device evidence scratch cleanup incomplete", "reclaimed", reclaimed, "err", err)
+	} else if reclaimed > 0 {
+		slog.Info("reclaimed device evidence scratch directories", "reclaimed", reclaimed)
 	}
 }
 

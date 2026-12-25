@@ -167,7 +167,7 @@ func (d *runArchiveHTMLReportData) ScalabilityView() *reportScalabilityView {
 			Stage:      point.StageIndex + 1,
 			VUsers:     formatReportCount(int64(point.VUsers)),
 			Throughput: formatReportThroughput(point.Throughput),
-			P95:        strings.TrimSuffix(formatReportMs(point.P95Ms), " ms"),
+			P95:        strings.TrimSuffix(reportResponseTime(point, point.P95Ms, formatReportMs), " ms"),
 			P95Group:   firstNonEmptyReportText(point.P95Group, "—"),
 			Flags:      reportScalabilityFlags(point),
 		})
@@ -297,7 +297,7 @@ func scalabilityCSV(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error
 		entries := [][2]string{
 			{"vusers", strconv.Itoa(point.VUsers)},
 			{"throughput", formatCSVFloat(point.Throughput)},
-			{"p95_ms", formatCSVFloat(point.P95Ms)},
+			{"p95_ms", csvResponseTime(point, point.P95Ms)},
 			{"p95_group", point.P95Group},
 			{"partial", strconv.FormatBool(point.Partial)},
 			{"ramp_down", strconv.FormatBool(point.RampDown)},

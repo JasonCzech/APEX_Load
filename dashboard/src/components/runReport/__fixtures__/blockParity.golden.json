@@ -4,6 +4,7 @@
     "card.browser",
     "card.browser_findings",
     "card.connection",
+    "card.device_experience",
     "card.error_patterns",
     "card.errors_state",
     "card.errors_timeline",
@@ -640,6 +641,290 @@
                 "",
                 "",
                 ""
+              ]
+            ]
+          }
+        ]
+      },
+      "card.device_experience": {
+        "population": "script",
+        "facts": [
+          {
+            "label": "Devices",
+            "value": "5",
+            "tone": "neutral"
+          },
+          {
+            "label": "Steps run",
+            "value": "1,289",
+            "tone": "neutral"
+          },
+          {
+            "label": "Steps failed",
+            "value": "6",
+            "tone": "warn"
+          }
+        ],
+        "tables": [
+          {
+            "caption": "Devices",
+            "columns": [
+              "Device",
+              "Status",
+              "Provider",
+              "Model",
+              "OS",
+              "Window (points)",
+              "App",
+              "Network",
+              "Active (UTC)"
+            ],
+            "rows": [
+              [
+                "Pixel 8 · Android 15",
+                "Ran",
+                "local",
+                "Google Pixel 8",
+                "Android 15",
+                "not available: not reported",
+                "com.example.app 4.2.0 (120), read from the device",
+                "4G (good)",
+                "10:00:00–10:20:05"
+              ],
+              [
+                "Pixel 7 · Android 14",
+                "Ran (renewed on another device)",
+                "local",
+                "Pixel 7",
+                "Android 14",
+                "not available: not reported",
+                "not available: app build not recorded",
+                "not available: no network shaping was recorded for the device's steps",
+                "10:01:00–10:19:00"
+              ],
+              [
+                "Mobile, VUser 2",
+                "Never started: could not create the appium session",
+                "—",
+                "—",
+                "—",
+                "—",
+                "not available: app build not recorded",
+                "not available: the session never started",
+                "10:00:01–10:00:01"
+              ],
+              [
+                "Phones, device 2 (Galaxy S24, Android 14)",
+                "Never started: could not create the appium session",
+                "—",
+                "—",
+                "—",
+                "—",
+                "not available: app build not recorded",
+                "not available: the session never started",
+                "10:00:02–10:00:05"
+              ],
+              [
+                "iPad · iOS 27.3 · 0a1b2c",
+                "Ran",
+                "local",
+                "iPad (simulator, not iPad performance)",
+                "iPadOS 27.3",
+                "820x1180 portrait",
+                "com.example.shop 4.2.0 (120), declared in the script",
+                "not available: no network shaping was recorded for the device's steps",
+                "10:02:00–10:18:00"
+              ]
+            ]
+          },
+          {
+            "caption": "Device outcomes",
+            "columns": [
+              "Device",
+              "Steps",
+              "Failed",
+              "Crashes",
+              "Not responding",
+              "Evidence"
+            ],
+            "rows": [
+              [
+                "Pixel 8 · Android 15",
+                "1,234",
+                "3",
+                "1",
+                "0",
+                "2 videos, 6 screenshots, 1 device log; left out: 3 screenshots (the session reached its screenshot limit)"
+              ],
+              [
+                "Pixel 7 · Android 14",
+                "40",
+                "0",
+                "not available: crash detection was off",
+                "not available: crash detection was off",
+                "not available: the evidence index lists no session of this device"
+              ],
+              [
+                "Mobile, VUser 2",
+                "1",
+                "1",
+                "not available: the session never started",
+                "not available: the session never started",
+                "not available: the session never started"
+              ],
+              [
+                "Phones, device 2 (Galaxy S24, Android 14)",
+                "2",
+                "2",
+                "not available: the session never started",
+                "not available: the session never started",
+                "not available: the session never started"
+              ],
+              [
+                "iPad · iOS 27.3 · 0a1b2c",
+                "12",
+                "0",
+                "0",
+                "not available: not measured on iOS",
+                "not available: the evidence index lists no session of this device"
+              ]
+            ]
+          },
+          {
+            "caption": "Step timings",
+            "columns": [
+              "Device",
+              "Step",
+              "Times run",
+              "Failed",
+              "Not timed",
+              "UI P50 (ms)",
+              "UI P90 (ms)",
+              "UI P95 (ms)",
+              "Within target",
+              "Target (ms)",
+              "Launch"
+            ],
+            "rows": [
+              [
+                "Pixel 8 · Android 15",
+                "Open settings",
+                "1,200",
+                "3",
+                "0",
+                "≈123",
+                "≈1,834",
+                "≈2,211",
+                "66.7%",
+                "2,000",
+                "—"
+              ],
+              [
+                "Pixel 8 · Android 15",
+                "Type user",
+                "30",
+                "0",
+                "30",
+                "not available: no run settled on a screen (a command-only step)",
+                "not available: no run settled on a screen (a command-only step)",
+                "not available: no run settled on a screen (a command-only step)",
+                "not available: no run was judged (the target judges successful single screen transitions)",
+                "not available: no run was judged (the target judges successful single screen transitions)",
+                "—"
+              ],
+              [
+                "Pixel 7 · Android 14",
+                "Launch",
+                "4",
+                "0",
+                "0",
+                "846",
+                "912",
+                "930",
+                "not available: no response-time target applies",
+                "not available: no response-time target applies",
+                "cold 3, warm 1"
+              ]
+            ]
+          },
+          {
+            "caption": "Step command times and timeouts",
+            "columns": [
+              "Device",
+              "Step",
+              "Timed out",
+              "UI P50 (ms)",
+              "UI P90 (ms)",
+              "Command P50 (ms)",
+              "Command P90 (ms)"
+            ],
+            "rows": [
+              [
+                "Pixel 8 · Android 15",
+                "Open settings",
+                "2",
+                "≈123",
+                "≈1,834",
+                "≈71.2",
+                "≈1,402"
+              ],
+              [
+                "Pixel 8 · Android 15",
+                "Type user",
+                "0",
+                "not available: no run settled on a screen (a command-only step)",
+                "not available: no run settled on a screen (a command-only step)",
+                "not available: command times are summarised only over runs with a UI time: no run settled on a screen (a command-only step)",
+                "not available: command times are summarised only over runs with a UI time: no run settled on a screen (a command-only step)"
+              ],
+              [
+                "Pixel 7 · Android 14",
+                "Launch",
+                "0",
+                "846",
+                "912",
+                "not available: no command time was recorded",
+                "not available: no command time was recorded"
+              ]
+            ]
+          },
+          {
+            "caption": "Device resources",
+            "columns": [
+              "Device",
+              "Samples",
+              "CPU avg (%)",
+              "CPU max (%)",
+              "Memory max (MiB)",
+              "Memory growth (MiB)",
+              "Battery drop (points)",
+              "Janky frames (%)",
+              "Sources"
+            ],
+            "rows": [
+              [
+                "Pixel 8 · Android 15",
+                "1,210",
+                "21.5",
+                "64.0",
+                "190.2",
+                "-12.4",
+                "5.0",
+                "not available: gfxinfo did not answer within 5000 ms",
+                "CPU: top (app); Memory: dumpsys meminfo (app); Battery: dumpsys battery (device); Janky frames: not available: gfxinfo did not answer within 5000 ms"
+              ]
+            ]
+          },
+          {
+            "caption": "Evidence files",
+            "columns": [
+              "Device",
+              "Files"
+            ],
+            "rows": [
+              [
+                "Pixel 8 · Android 15",
+                "device_video_a_00001.mp4; device_log_a_00001.txt"
               ]
             ]
           }

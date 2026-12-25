@@ -480,7 +480,7 @@ describe('Browser access fields', () => {
 
 describe('Appium secret references', () => {
   it('names the project secrets the server URL and capabilities reference', () => {
-    act(() => root.render(<AppiumRuntimeFields config={{ server_url: 'https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub/wd/hub', capabilities: { 'appium:app': '{{secret.APP_URL}}' } }} onChange={vi.fn()} />))
+    act(() => root.render(<AppiumRuntimeFields config={{ server_url: 'https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub/wd/hub', capabilities: { 'appium:app': '{{secret.APP_URL}}' } }} appUpload={{ uploading: '', error: '', upload: vi.fn() }} onChange={vi.fn()} />))
     const notes = Array.from(container.querySelectorAll('[data-secret-reference-note]')).map(note => note.textContent)
     expect(notes[0]).toContain('CLOUD_USER, CLOUD_KEY')
     expect(notes[1]).toContain('APP_URL')
@@ -515,6 +515,11 @@ describe('WebSocket runtime section', () => {
   })
 })
 
+// What an app upload answers beside the file name: the file picker sets them, no input shows them.
+const APP_UPLOAD_FIELDS: Record<string, string> = Object.fromEntries(
+  ['sha256', 'size_bytes', 'storage_ref'].map(name => [`config.appium.app.file.${name}`, 'set by the app file upload']),
+)
+
 describe('native protocol Author sections render catalog fields in their catalog group', () => {
   // Each field sits under the data-canonical-group sub-group its catalog
   // group names, inside its protocol's section; the fields that are the
@@ -523,10 +528,11 @@ describe('native protocol Author sections render catalog fields in their catalog
     { protocol: 'websocket', section: 'websocket', prefix: 'config.websocket.', testId: 'websocket-runtime-section', targetFields: [], config: {} },
     { protocol: 'database', section: 'database', prefix: 'config.database.', testId: 'database-runtime-section', targetFields: ['config.database.driver'], config: { database: { driver: 'sqlite' } } },
     { protocol: 'network', section: 'network', prefix: 'config.network.', testId: 'network-runtime-section', targetFields: ['config.network.subprotocol', 'config.network.host', 'config.network.port'], config: { network: { subprotocol: 'smtp' } } },
-    { protocol: 'appium', section: 'appium', prefix: 'config.appium.', testId: 'appium-runtime-section', targetFields: [], config: {} },
+    { protocol: 'appium', section: 'appium', prefix: 'config.appium.', testId: 'appium-runtime-section', targetFields: [], config: { appium: { provider: { name: 'browserstack' } } } },
+    { protocol: 'appium', section: 'appium', prefix: 'config.appium.', testId: 'appium-runtime-section', targetFields: [], config: { appium: { provider: { name: 'browserstack' }, capabilities: { platformName: 'iOS' } } } },
   ]
 
-  it.each(cases)('lays out every $protocol catalog field under its catalog group', ({ protocol, section, prefix, testId, targetFields, config }) => {
+  it.each(cases)('lays out every $protocol catalog field under its catalog group ($config.appium.capabilities.platformName)', ({ protocol, section, prefix, testId, targetFields, config }) => {
     render(script(protocol, config), section)
     // Each canonical group shows the section's part of that group only.
     const rendered = new Map<string, string | undefined>()
@@ -557,7 +563,7 @@ describe('native protocol Author sections render catalog fields in their catalog
       expect(runtimeConfigField(path)?.group, path).toBe('target_identity')
     }
     const missing = RUNTIME_CONFIG_FIELDS.map(field => field.path)
-      .filter(path => path.startsWith(prefix) && !rendered.has(path) && !targetFields.includes(path))
+      .filter(path => path.startsWith(prefix) && !rendered.has(path) && !targetFields.includes(path) && !(path in APP_UPLOAD_FIELDS))
     expect(missing).toEqual([])
   })
 })
@@ -576,7 +582,7 @@ describe('native protocol sections cover their catalog fields', () => {
     { prefix: 'config.websocket.', value: script('websocket', {}), sections: ['websocket'], notRendered: {} },
     { prefix: 'config.database.', value: script('database', { database: {} }), sections: ['script_config', 'database'], notRendered: {} },
     { prefix: 'config.network.', value: script('network', { network: { subprotocol: 'smtp' } }), sections: ['script_config', 'network'], notRendered: {} },
-    { prefix: 'config.appium.', value: script('appium', {}), sections: ['appium'], notRendered: {} },
+    { prefix: 'config.appium.', value: script('appium', { appium: { provider: { name: 'browserstack' } } }), sections: ['appium'], notRendered: APP_UPLOAD_FIELDS },
   ]
 
   for (const { prefix, value, sections, notRendered } of COVERAGE) {

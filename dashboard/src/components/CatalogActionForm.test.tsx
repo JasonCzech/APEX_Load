@@ -7,7 +7,8 @@ import type { ScriptActionDefinition } from '../types/scripts'
 import CatalogActionForm from './CatalogActionForm'
 import { LIVE_TABLE_SPEC } from './catalogActionFormFixture'
 import { setCachedDslActionCatalog, type DslActionCatalog, type DslCatalogAction } from './dslActionCatalog'
-import type { LiveTableFormContext } from './catalogActionFormModel'
+import { appiumTapFormContext, type LiveTableFormContext } from './catalogActionFormModel'
+import type { ScriptDefinition } from '../types/scripts'
 
 const requestMock = vi.hoisted(() => vi.fn())
 vi.mock('../hooks/apiClient', () => ({ request: requestMock }))
@@ -165,6 +166,10 @@ describe('CatalogActionForm', () => {
     await render({ type: 'kafka_produce', target: 'orders', params: { partition: 2 } })
     expect((field('Target') as HTMLInputElement).value).toBe('orders')
     const headers = field('Headers') as HTMLTextAreaElement
+    // The control is named by its caption, not by the help that shares its label.
+    for (const [control, name] of [[field('Partition'), 'Partition'], [headers, 'Headers']] as const) {
+      expect(container.querySelector(`[id="${control!.getAttribute('aria-labelledby')}"]`)!.textContent).toBe(name)
+    }
     await act(async () => { type(headers, '{"trace":"1"}') })
     await act(async () => { headers.dispatchEvent(new FocusEvent('blur', { bubbles: true })); headers.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(current.headers).toEqual({ trace: '1' })
@@ -213,5 +218,44 @@ describe('CatalogActionForm', () => {
   it('sends an unknown type to Source', async () => {
     await render({ type: 'teleport' })
     expect(container.textContent).toContain('does not describe the teleport action')
+  })
+})
+
+const APPIUM_TAP: DslCatalogAction = {
+  type: 'appium_tap', protocols: ['appium'], summary: 'Taps.',
+  fields: [
+    { name: 'target', kind: 'string', required: true },
+    { name: 'params.settle', kind: 'string' },
+    { name: 'params.ready', kind: 'string', label: "Next screen's element" },
+  ],
+}
+const iosScript = (appium: Record<string, unknown>) => ({ name: 's', protocol: 'appium', version: '1', actions: [], config: { base_url: '', appium } }) as unknown as ScriptDefinition
+const PROMPT = "Name the next screen's element for a tap that waits for the server."
+
+describe('the next screen element of an iPad tap', () => {
+  it('is asked for while it is missing, and only there', async () => {
+    setCachedDslActionCatalog(catalog([APPIUM_TAP]))
+    const context = appiumTapFormContext(iosScript({ capabilities: { platformName: 'iOS' } }))
+    await render({ type: 'appium_tap', target: 'Cart' }, context)
+    const input = field("Next screen's element") as HTMLInputElement
+    expect(container.textContent).toContain(PROMPT)
+    const described = input.getAttribute('aria-describedby')!.split(' ')
+    expect(described.map(id => container.querySelector(`[id="${id}"]`)?.textContent).join(' ')).toContain(PROMPT)
+    await act(async () => type(input, 'Cart items'))
+    expect(current.params).toEqual({ ready: 'Cart items' })
+    expect(container.textContent).not.toContain(PROMPT)
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await render({ type: 'appium_tap', target: 'Cart', params: { settle: 'none' } }, context)
+    expect(container.textContent).not.toContain(PROMPT)
+  })
+
+  it('is not asked for outside an iPad script whose taps wait for a screen', async () => {
+    expect(appiumTapFormContext(iosScript({ capabilities: { platformName: 'Android' } }))).toBeUndefined()
+    expect(appiumTapFormContext(iosScript({ capabilities: { platformName: 'iOS' }, timing: { settle: 'none' } }))).toBeUndefined()
+    setCachedDslActionCatalog(catalog([APPIUM_TAP]))
+    await render({ type: 'appium_tap', target: 'Cart' })
+    expect(container.textContent).not.toContain(PROMPT)
   })
 })

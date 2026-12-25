@@ -724,6 +724,15 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     implications: 'Shorter HAR windows reduce storage footprint and limit exposure of retained network captures once Apply Retention is run; expired HAR artifacts are not pruned on a schedule.',
   },
   {
+    key: 'archive_retention.device_evidence_retention_days',
+    label: 'Device evidence retention days',
+    destinationId: 'retention',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Integer >= 1 day (7 by default)',
+    whatItDoes: 'Sets how many days after a run its device screen recordings, screenshots and device logs can be downloaded.',
+    implications: 'They can show personal data on the device, so after this window they stop being served and APEX deletes the files from the run archive, on disk or in object storage, at its next hourly check. The rest of the run stays, and its integrity check records when the files were deleted. A shorter value deletes older files at the next check; they cannot be brought back. Copies that are not the archive, such as bucket object versions, backups or downloads, are not touched.',
+  },
+  {
     key: 'archive_retention.har_artifact_dir',
     label: 'HAR Artifact Directory',
     destinationId: 'retention',
@@ -2202,6 +2211,8 @@ function resolveFieldRawForSystem(
       return { valueText: formatDraftOrNumber(draft, settings.archive_retention.default_retention_days, 'days') }
     case 'archive_retention.har_retention_days':
       return { valueText: formatDraftOrNumber(draft, settings.archive_retention.har_retention_days ?? 7, 'days') }
+    case 'archive_retention.device_evidence_retention_days':
+      return { valueText: formatDraftOrNumber(draft, settings.archive_retention.device_evidence_retention_days ?? 7, 'days') }
     case 'archive_retention.har_artifact_dir':
       return { valueText: formatCatalogText(settings.archive_retention.har_artifact_dir, 'Controller default') }
     case 'thresholds.max_error_rate_pct':

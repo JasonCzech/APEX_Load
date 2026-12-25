@@ -12,7 +12,11 @@ describe('test execution chart series colours', () => {
     const colors = taxonomy?.keys?.map(key => key.c) ?? []
     expect(colors.length).toBeGreaterThan(1)
     expect(new Set(colors).size).toBe(colors.length)
-    for (const color of colors) expect(color).toMatch(/^var\(--chart-\d\)$/)
+    // Past the eight slots (the device app classes), a slot mixed with the
+    // text colour: still derived from a slot, never a status token.
+    for (const color of colors) expect(color).toMatch(/^(var\(--chart-\d\)|color-mix\(in srgb, var\(--chart-\d\) \d+%, var\(--text-primary\)\))$/)
+    const slots = colors.filter(color => color.startsWith('var('))
+    expect(slots).toHaveLength(8)
   })
 
   it.each(chartConfigs.map(chart => [chart.id, chart] as const))('%s does not colour series with status tokens', (_id, chart) => {

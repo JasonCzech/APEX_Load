@@ -536,7 +536,7 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 			formatReportCount(ov.PeakActiveVUsers), headline.PeakTPS, formatReportPercentage(headline.ErrorPct), headline.Label, verdict,
 		)
 		ann.SectionComments["decision"] = ""
-		ann.SectionComments["business_impact"] = fmt.Sprintf("%s: %s error rate and %s average response time.", headline.Label, formatReportPercentage(headline.ErrorPct), formatReportMs(headline.AvgResponseMs))
+		ann.SectionComments["business_impact"] = fmt.Sprintf("%s: %s error rate and %s.", headline.Label, formatReportPercentage(headline.ErrorPct), headline.averageResponseText(""))
 		ann.SectionComments["sla"] = deriveReportVerdict(report).Explanation
 		ann.SectionComments["risks"] = defaultRiskComment(report)
 		ann.SectionComments["recommendations"] = ""
@@ -548,17 +548,20 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 		ann.SectionComments["audit_scope"] = ""
 		ann.SectionComments["exceptions"] = ""
 		ann.SectionComments["evidence_notes"] = deriveReportVerdict(report).Explanation
-		ann.SectionComments["integrity_notes"] = fmt.Sprintf("Evidence coverage scored %.0f%% with %s.", report.Completeness.ScorePct, reportCountNoun(int64(len(report.Completeness.Findings)), "coverage finding", "coverage findings"))
+		ann.SectionComments["integrity_notes"] = fmt.Sprintf("Evidence coverage scored %.0f%% with %s.", report.Completeness.ScorePct, reportCountNoun(completenessCoverageFindings(report.Completeness), "coverage finding", "coverage findings"))
 		ann.SectionComments["approvals"] = ""
 	default:
 		ann.NarrativePopulation = headline.PopulationKey()
 		ann.ExecutiveNarrative = fmt.Sprintf(
-			"This run captured %s. %s peaked at %.1f attempts/s with a %s error rate and a %s average response time, reaching %s active VUsers. The test %s.",
-			reportCountNoun(ov.Transactions, "archive record", "archive records"), headline.Label, headline.PeakTPS, formatReportPercentage(headline.ErrorPct), formatReportMs(headline.AvgResponseMs), formatReportCount(ov.PeakActiveVUsers), verdict,
+			"This run captured %s. %s peaked at %.1f attempts/s with a %s error rate and %s, reaching %s active VUsers. The test %s.",
+			reportCountNoun(ov.Transactions, "archive record", "archive records"), headline.Label, headline.PeakTPS, formatReportPercentage(headline.ErrorPct), headline.averageResponseText("a "), formatReportCount(ov.PeakActiveVUsers), verdict,
 		)
 		// The narrative already states the record count and error rate.
 		ann.SectionComments["overview"] = ""
 		ann.SectionComments["performance"] = fmt.Sprintf("Throughput peaked at %.1f attempts/s and response time ranged from %.1f ms to %.1f ms (avg %s; %s).", headline.PeakTPS, headline.MinResponseMs, headline.MaxResponseMs, formatReportMs(headline.AvgResponseMs), headline.Label)
+		if headline.noResponseTime() {
+			ann.SectionComments["performance"] = fmt.Sprintf("Throughput peaked at %.1f attempts/s; no response time was timed (%s).", headline.PeakTPS, headline.Label)
+		}
 		ann.SectionComments["sla"] = deriveReportVerdict(report).Explanation
 		ann.SectionComments["bottlenecks"] = ""
 		ann.SectionComments["errors"] = defaultRiskComment(report)
@@ -690,6 +693,9 @@ func defaultRiskComment(report *RunArchiveReport) string {
 	}
 	var risks []string
 	for _, finding := range report.Completeness.Findings {
+		if isDeviceCondition(finding) {
+			continue // the verdict note says it
+		}
 		if finding.Severity == "critical" || finding.Severity == "high" || finding.Severity == "warning" {
 			risks = append(risks, finding.Message)
 		}

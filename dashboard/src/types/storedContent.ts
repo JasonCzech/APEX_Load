@@ -151,7 +151,10 @@ export interface StoredScenario {
     script_name?: string
     protocol?: string
     role?: 'load' | 'observer'
+    /** 0 for a group with a device list: the list sizes it (storedScenarioAsRun). */
     vusers: number
+    /** Set by storedScenarioAsRun, never stored: how many devices the group's list names. */
+    device_count?: number
     ramp_up?: string
 		ramp_down?: string
 		start_offset?: string

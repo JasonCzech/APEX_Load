@@ -1,0 +1,32 @@
+{
+  "name": "Shop on the iPad, with and without load",
+  "version": "1.0.0",
+  "protocol": "appium",
+  "config": {
+    "appium": {
+      "server_url": "http://127.0.0.1:4723",
+      "provider": { "name": "local" },
+      "app": { "version": "4.2.0", "build": "118" },
+      "capabilities": {
+        "platformName": "iOS",
+        "appium:automationName": "XCUITest",
+        "appium:udid": "{{secret.IPAD_UDID}}",
+        "appium:bundleId": "com.example.shop",
+        "appium:noReset": true,
+        "appium:xcodeOrgId": "YOUR_TEAM_ID",
+        "appium:xcodeSigningId": "Apple Development",
+        "appium:updatedWDABundleId": "com.example.webdriveragent",
+        "appium:derivedDataPath": "/Users/YOUR_MAC_ACCOUNT/apex-webdriveragent",
+        "appium:usePrebuiltWDA": true,
+        "appium:wdaLaunchTimeout": 80000
+      }
+    },
+    "pacing": { "type": "fixed_delay", "delay_ms": 5000 },
+    "run_logic": { "auto_transactions": "per_action" }
+  },
+  "actions": [
+    { "name": "Open the app", "type": "appium_launch_app", "target": "Shop home", "params": { "mode": "cold" } },
+    { "name": "Open the cart", "type": "appium_tap", "target": "Cart", "params": { "ready": "Cart items" } },
+    { "name": "Open checkout", "type": "appium_tap", "target": "Checkout", "params": { "ready": "Delivery options" } }
+  ]
+}

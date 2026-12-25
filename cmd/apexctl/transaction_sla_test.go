@@ -151,3 +151,41 @@ func TestRunPreparedTestAndResolveResultCarryTransactionSLAWithoutGoals(t *testi
 		t.Fatalf("ciResultFromResponse lost TransactionResponseTimeSLAResults: %+v", ciRes)
 	}
 }
+
+// A target whose transaction ran and was never timed is not evaluated, with
+// its reason, and the P95 goal is not judged on command times.
+func TestEvaluateLocalSLADoesNotJudgeUntimedDeviceSteps(t *testing.T) {
+	limit := 2000.0
+	row := engine.TransactionResponseTimeSLACompliance{Group: "ipads", Transaction: "Open list", ThresholdMs: 1500, RequiredMetPct: 95, TotalCount: 200}
+	summary := evaluateLocalSLA(&engine.RunResult{
+		TotalTransactions: 200, NotTimedTransactions: 200,
+		FinalSnapshot: engine.MetricsSnapshot{Transactions: 5, NotTimed: 5, TransactionResponseTimeSLA: []engine.TransactionResponseTimeSLACompliance{row}},
+	}, &runcontract.GoalConfig{P95LatencyMs: &limit})
+	if summary.Evaluated || summary.Breached || len(summary.Details) != 0 {
+		t.Fatalf("a run with only untimed steps was judged: %+v", summary)
+	}
+	if len(summary.Notes) != 1 || !strings.Contains(summary.Notes[0], "P95 latency was not judged") {
+		t.Fatalf("notes = %v", summary.Notes)
+	}
+	result := summary.TransactionResponseTimeSLAResults[0]
+	if result.Status != "not_evaluated" || responseTimeSLAStatus(result) != "not_evaluated: its screen was already there before the command or came at an unknown time" {
+		t.Fatalf("row = %+v, printed %q", result, responseTimeSLAStatus(result))
+	}
+	ci := CIResult{Outcome: ciOutcomePassed, Status: "COMPLETE", Transactions: 200, SLANotes: summary.Notes, TransactionResponseTimeSLAResults: summary.TransactionResponseTimeSLAResults}
+	if err := enforceCIRequirements(ciArgs{requireSLA: true}, &ci); err == nil || !strings.Contains(err.Error(), "ipads / Open list: not_evaluated: its screen was already there") {
+		t.Fatalf("--require-sla error = %v", err)
+	}
+
+	failing := row
+	failing.ExcludedErrorCount = 200
+	mixed := evaluateLocalSLA(&engine.RunResult{
+		TotalTransactions: 200, NotTimedTransactions: 100, TotalErrors: 200,
+		FinalSnapshot: engine.MetricsSnapshot{Transactions: 5, NotTimed: 2, P95: 3 * time.Second, TransactionResponseTimeSLA: []engine.TransactionResponseTimeSLACompliance{failing}},
+	}, &runcontract.GoalConfig{P95LatencyMs: &limit})
+	if !mixed.Breached || len(mixed.Notes) != 0 {
+		t.Fatalf("a run with timed steps judges its P95: %+v", mixed)
+	}
+	if got := responseTimeSLAStatus(mixed.TransactionResponseTimeSLAResults[0]); got != "not_evaluated" {
+		t.Fatalf("a target with only errors gives the untimed reason: %q", got)
+	}
+}

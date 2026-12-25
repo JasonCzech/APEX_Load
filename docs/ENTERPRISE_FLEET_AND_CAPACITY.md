@@ -262,7 +262,8 @@ The shipped contract is:
 - lease TTL: `60s`
 - controller renewal interval: `10s`
 - graceful abandonment drain: `5s`
-- hard cancellation grace: `1s`, followed by process self-termination when work
+- hard cancellation grace: `1s` (`5s` for a run that records the screen of an iPad on
+  its own Appium server), followed by process self-termination when work
   still cannot be stopped
 
 The controller accepts TTLs from 30 to 60 seconds and requires the generator's

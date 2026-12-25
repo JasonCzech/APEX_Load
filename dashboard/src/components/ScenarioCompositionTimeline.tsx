@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { formatTimeCompact, parseDurationToSeconds } from '../utils/timeUtils'
 import type { LoadStageDraft } from '../types'
+import { deviceCountText } from './deviceGroupModel'
 import './ScenarioCompositionTimeline.css'
 
 export type CompositionTimelineGroup = {
@@ -11,6 +12,8 @@ export type CompositionTimelineGroup = {
   ramp_up?: string
   ramp_down?: string
   vusers: number
+  /** How many devices the group's device list names. */
+  device_count?: number
   stages?: LoadStageDraft[]
   role?: 'load' | 'observer'
   /** What sets the group's load when its VUsers do not, e.g. "peak 12 TPS" from a traffic profile. */
@@ -116,7 +119,7 @@ export function ScenarioCompositionTimeline({ duration, groups, onOffsetChange, 
                 <div className={`composition-track ${selectedGroupIndex === index ? 'selected' : ''}`} key={`${group.script_id || 'group'}-${index}`}>
                   <button type="button" className="composition-track-label" aria-pressed={selectedGroupIndex === index} aria-controls={children ? 'scenario-active-group-panel' : undefined} onClick={() => onGroupSelect?.(index)}>
                     <strong>{displayName}</strong>
-                    <span>{group.loadLabel || `${group.vusers} VUsers`} · {group.role || 'load'}</span>
+                    <span>{group.loadLabel || (group.device_count ? deviceCountText(group.device_count) : `${group.vusers} VUsers`)} · {group.role || 'load'}</span>
                   </button>
                   <div className="composition-track-lane">
                     <div className="composition-clip" aria-hidden="true" style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%` }}>

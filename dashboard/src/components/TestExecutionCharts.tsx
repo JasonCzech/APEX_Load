@@ -80,6 +80,8 @@ import {
   isStatTileChart,
   buildImportedDashboardCharts,
   buildLLMCharts,
+  buildDeviceCharts,
+  isDeviceChart,
   latestRouteLatencyValues,
   presetExemptChartIds,
   loadImpactHeatmapChart,
@@ -132,7 +134,10 @@ import {
   type ResponsePercentileKey,
   type ResponseTimeNetworkMode,
   type RouteLatencyMode,
+  DEVICE_CPU_CHART_ID,
+  DEVICE_MEMORY_CHART_ID,
 } from './testExecutionChartModel'
+import { deviceSeriesKey, deviceSeriesLabels, mergeDeviceSeriesLabels } from './deviceHistorySeries'
 import { carryForwardPositiveResponseTimes } from './testExecutionArchiveChartModel'
 import { hasGoalTarget } from './goalTargetComparisonModel'
 import {
@@ -142,7 +147,7 @@ import {
   routeLatencySeriesLabel,
   routeLatencyTargetLabelFromKey,
 } from './latencySeries'
-import { visibleMetricSlaChartLines, type MetricSlaChartLine } from './metricSlaChartLines'
+import { visibleMetricSlaChartLines, visibleMetricSlaDeviceLines, type MetricSlaChartLine, type MetricSlaDeviceChartLine } from './metricSlaChartLines'
 import { transactionChartSeriesKey, transactionChartSeriesName, transactionChartSeriesNames } from './transactionChartSeries'
 import {
   isExecutionChartClick,
@@ -228,6 +233,8 @@ interface Props {
   slaPoliciesByGroup?: TransactionSlaPolicyMap
   /** Metric SLA limits for the Route Latency chart, precomputed by the caller. */
   metricSlaLines?: readonly MetricSlaChartLine[]
+  /** Device SLA limits for the Device CPU and Device memory charts, precomputed by the caller. */
+  metricSlaDeviceLines?: readonly MetricSlaDeviceChartLine[]
   /**
    * Route latency series key → probed target name, from the run's history or archive, so a limit
    * pinned to a target by name still finds its series once live metrics are gone.
@@ -241,7 +248,7 @@ interface Props {
 }
 
 type ChartDropPosition = 'before' | 'after'
-export type GraphGroupTabId = 'test_results' | 'under_load' | 'infrastructure' | 'llm' | 'prometheus' | 'imported'
+export type GraphGroupTabId = 'test_results' | 'under_load' | 'infrastructure' | 'llm' | 'device' | 'prometheus' | 'imported'
 export type UnderLoadDisplayMode = 'graphs' | 'heatmap'
 type ChartCardSize = { width: number; height: number }
 type ChartCardElement = HTMLElement | null
@@ -282,6 +289,7 @@ const graphGroupTabs: Array<{ id: GraphGroupTabId; label: string }> = [
   { id: 'under_load', label: 'Under Load' },
   { id: 'infrastructure', label: 'Infrastructure' },
   { id: 'llm', label: 'LLM' },
+  { id: 'device', label: 'Device' },
   { id: 'prometheus', label: 'Prometheus' },
   { id: 'imported', label: 'Dashboards' },
 ]
@@ -313,6 +321,7 @@ function graphGroupForChart(chart: ChartConfig): GraphGroupTabId {
   if (isLoadImpactChart(chart) || isLoadImpactHeatmapChart(chart) || isLoadImpactPercentilesChart(chart)) return 'under_load'
   if (infrastructureChartIds.has(chart.id)) return 'infrastructure'
   if (llmChartIds.has(chart.id)) return 'llm'
+  if (isDeviceChart(chart)) return 'device'
   return 'test_results'
 }
 
@@ -609,6 +618,7 @@ export default function TestExecutionCharts({
   liveRetention,
   slaPoliciesByGroup,
   metricSlaLines,
+  metricSlaDeviceLines,
   routeLatencyTargetNames,
   renderGoalComparison,
 }: Props) {
@@ -842,9 +852,35 @@ export default function TestExecutionCharts({
     [filteredData, latestMetrics],
   )
   const llmCharts = useMemo(() => buildLLMCharts(hasLLMData), [hasLLMData])
+  // Device observer charts appear once the run reports a device window, and
+  // stay for the run: filteredData is the chosen time range's slice, and a
+  // device too busy to be sampled in a short range must not lose its charts
+  // (and the Device tab, sending the viewer back to Test results).
+  const windowDeviceCpuLabels = useMemo(() => deviceSeriesLabels(filteredData, 'cpu_pct'), [filteredData])
+  const windowDeviceMemoryLabels = useMemo(() => deviceSeriesLabels(filteredData, 'mem_pss_mb'), [filteredData])
+  const windowDeviceBatteryLabels = useMemo(() => deviceSeriesLabels(filteredData, 'battery_pct'), [filteredData])
+  const [deviceLabelsSeen, setDeviceLabelsSeen] = useState<{ runId: string | undefined; cpu: readonly string[]; memory: readonly string[]; battery: readonly string[] }>(() => ({ runId, cpu: [], memory: [], battery: [] }))
+  const deviceLabelsBase = deviceLabelsSeen.runId === runId ? deviceLabelsSeen : { runId, cpu: [], memory: [], battery: [] }
+  const deviceCpuLabels = mergeDeviceSeriesLabels(deviceLabelsBase.cpu, windowDeviceCpuLabels)
+  const deviceMemoryLabels = mergeDeviceSeriesLabels(deviceLabelsBase.memory, windowDeviceMemoryLabels)
+  const deviceBatteryLabels = mergeDeviceSeriesLabels(deviceLabelsBase.battery, windowDeviceBatteryLabels)
+  if (deviceLabelsBase !== deviceLabelsSeen || deviceCpuLabels !== deviceLabelsSeen.cpu || deviceMemoryLabels !== deviceLabelsSeen.memory || deviceBatteryLabels !== deviceLabelsSeen.battery) {
+    setDeviceLabelsSeen({ runId, cpu: deviceCpuLabels, memory: deviceMemoryLabels, battery: deviceBatteryLabels })
+  }
+  const deviceCpuLabelSignature = deviceCpuLabels.join('\u0000')
+  const deviceMemoryLabelSignature = deviceMemoryLabels.join('\u0000')
+  const deviceBatteryLabelSignature = deviceBatteryLabels.join('\u0000')
+  const deviceCharts = useMemo(() => buildDeviceCharts(
+    deviceCpuLabelSignature ? deviceCpuLabelSignature.split('\u0000') : [],
+    deviceMemoryLabelSignature ? deviceMemoryLabelSignature.split('\u0000') : [],
+    deviceBatteryLabelSignature ? deviceBatteryLabelSignature.split('\u0000') : [],
+  ), [deviceCpuLabelSignature, deviceMemoryLabelSignature, deviceBatteryLabelSignature])
+  // The Device tab shows once a device chart has a series: a window from a
+  // device with no CPU or memory sample yet would leave it empty.
+  const hasDeviceData = deviceCharts.length > 0
   const showGoalComparisonCard = Boolean(renderGoalComparison) && hasGoalTarget(filteredData)
   const goalComparisonCharts = useMemo(() => showGoalComparisonCard ? [goalTargetComparisonChart] : [], [showGoalComparisonCard])
-  const allChartConfigs = useMemo(() => [...goalComparisonCharts, ...chartConfigs, ...llmCharts, ...prometheusGraphCharts, ...importedDashboardCharts, ...loadImpactGraphCharts], [goalComparisonCharts, llmCharts, loadImpactGraphCharts, prometheusGraphCharts, importedDashboardCharts])
+  const allChartConfigs = useMemo(() => [...goalComparisonCharts, ...chartConfigs, ...llmCharts, ...deviceCharts, ...prometheusGraphCharts, ...importedDashboardCharts, ...loadImpactGraphCharts], [goalComparisonCharts, llmCharts, deviceCharts, loadImpactGraphCharts, prometheusGraphCharts, importedDashboardCharts])
   const allChartIds = useMemo(() => allChartConfigs.map(chart => chart.id), [allChartConfigs])
   const allChartIdSignature = allChartIds.join('|')
   const visibleLoadImpactChartIdSignature = visibleLoadImpactChartIds.join('|')
@@ -1185,6 +1221,7 @@ export default function TestExecutionCharts({
   const showImportedTab = importedDashboardsAvailable ?? importedDashboardCharts.length > 0
   const visibleGraphGroupTabs = graphGroupTabs.filter(tab => {
     if (tab.id === 'llm') return hasLLMData
+    if (tab.id === 'device') return hasDeviceData
     if (tab.id === 'prometheus') return showPrometheusTab
     if (tab.id === 'imported') return showImportedTab
     return true
@@ -1398,7 +1435,7 @@ export default function TestExecutionCharts({
   }
 
   const contextChart = chartMenu ? displayedCharts.find(chart => chart.id === chartMenu.chartId) : undefined
-  const graphGroupCounts: Record<GraphGroupTabId, number> = { test_results: 0, under_load: 0, infrastructure: 0, llm: 0, prometheus: 0, imported: 0 }
+  const graphGroupCounts: Record<GraphGroupTabId, number> = { test_results: 0, under_load: 0, infrastructure: 0, llm: 0, device: 0, prometheus: 0, imported: 0 }
   visibleCharts.forEach(chart => {
     graphGroupCounts[graphGroupForChart(chart)] += 1
   })
@@ -3941,6 +3978,11 @@ export default function TestExecutionCharts({
                   },
                 ).map(line => ({ ...line, label: chartTimeUnit === 'seconds' && line.labelSeconds ? line.labelSeconds : line.label }))
               : []
+            const deviceSlaMetric = chart.id === DEVICE_CPU_CHART_ID ? 'cpu_pct' : chart.id === DEVICE_MEMORY_CHART_ID ? 'mem_pss_mb' : undefined
+            // A device limit pinned to one device is drawn only while that device's series is shown.
+            const deviceSlaLines = deviceSlaMetric && metricSlaDeviceLines?.length
+              ? visibleMetricSlaDeviceLines(metricSlaDeviceLines, deviceSlaMetric, label => visibleMetricKeys.includes(deviceSeriesKey(deviceSlaMetric, label)))
+              : []
             const showDetails = expandedChart === chart.id || (commandCenterSurface ? showGraphTableRows : chartDensity === 'standard')
             const accessibleTableId = chartDomIdFor(chart.id, 'data-table')
             const visibleRowsForA11y = metricRows.filter(row => visibleMetricKeys.includes(row.key))
@@ -4389,6 +4431,17 @@ export default function TestExecutionCharts({
                 {renderChartGradientDefs(chart, metricRows, visibleMetricKeys)}
                 {chart.keys!.filter(key => showMetric(key.k)).map((key) => (
                   <Area key={key.k} yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey(key.k)} name={key.n} stroke={key.c} fill={chartGradientFill(chart, key.k)} fillOpacity={1} isAnimationActive={false} connectNulls={chart.type !== 'area-stacked'} shape={chart.type === 'area-stacked' ? <ContinuousStackedArea stackKeys={observedStackKeys.slice(0, observedStackKeys.indexOf(displayMetricKey(key.k)) + 1)} /> : undefined} stackId={chart.type === 'area-stacked' ? (chart.stackId ?? 'stack') : undefined} />
+                ))}
+                {deviceSlaLines.map((line, index) => (
+                  <ReferenceLine
+                    key={`device-sla-${line.key}`}
+                    yAxisId={metricAxisIdForChart}
+                    y={line.y}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{ value: line.label, position: index % 2 === 0 ? 'insideTopRight' : 'insideBottomRight', fill: 'var(--text-secondary)', fontSize: 11 }}
+                  />
                 ))}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}

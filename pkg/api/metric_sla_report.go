@@ -286,12 +286,17 @@ func metricSLAComparatorText(comparator string) string {
 	}
 }
 
-// metricSLAMetricDisplayName names a metric: route latency metrics by their
-// catalogue name, anything else by its metric name (monitored metric names
+// metricSLAMetricDisplayName names a metric: route latency and device
+// metrics by their catalogue name, anything else by its metric name (monitored metric names
 // are open-ended, and the dashboard reads the same rule from the result).
 func metricSLAMetricDisplayName(sla analysis.MetricSLA) string {
-	if sla.Family == analysis.MetricSLAFamilyNetworkLatency {
+	switch sla.Family {
+	case analysis.MetricSLAFamilyNetworkLatency:
 		if entry, ok := analysis.RouteLatencyMetric(sla.Metric); ok {
+			return strings.ToLower(entry.DisplayName[:1]) + entry.DisplayName[1:]
+		}
+	case analysis.MetricSLAFamilyDevice:
+		if entry, ok := analysis.DeviceMetric(sla.Metric); ok {
 			return strings.ToLower(entry.DisplayName[:1]) + entry.DisplayName[1:]
 		}
 	}

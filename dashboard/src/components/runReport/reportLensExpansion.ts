@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import type { ReportLens } from '../../appRouting'
 
 /** The page's result sections, as the audience lens weighs them. */
-export type LensArea = 'Verdict' | 'Performance' | 'Time' | 'Errors' | 'Infrastructure' | 'Comparison' | 'Browser' | 'Setup'
+export type LensArea = 'Verdict' | 'Performance' | 'Time' | 'Errors' | 'Infrastructure' | 'Comparison' | 'Browser' | 'Device' | 'Setup'
 
 /**
  * How a section's collapsible cards open for an audience: all expanded, all

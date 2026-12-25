@@ -3248,6 +3248,7 @@ func (s *Server) writeArchivedSLAReport(w http.ResponseWriter, id string, manife
 		// Report and CI treat incomplete acceptance evidence as Inconclusive;
 		// clients see the same signal here.
 		SLAIncomplete: monitoringAcceptanceIncomplete(manifest),
+		DeviceNotes:   manifest.DeviceKindNotes,
 	}
 	if freeze := metricSLAsFromManifest(manifest); freeze != nil {
 		report.MetricSLAs, report.MetricSLAsFrozen = analysis.CloneResolvedMetricSLAs(freeze.SLAs), true
@@ -3320,11 +3321,43 @@ func managedTestHasTransactionResponseTimeSLA(test *ManagedTest) bool {
 		if group.TransactionResponseTimeSLAMs != nil {
 			return true
 		}
-		if group.ResolvedTransactionSLA != nil && group.ResolvedTransactionSLA.HasJudgedTarget() {
+		policy := group.ResolvedTransactionSLA
+		if policy == nil || !policy.HasJudgedTarget() {
+			continue
+		}
+		if policy.HasCriterionBeforeJudging() {
+			return true
+		}
+		// The Appium built-in alone: whether it judged anything is known
+		// only from the archive (live rows and per-window counts do not
+		// survive every reload), so a finished run waits on the archive,
+		// which answers "no criteria" when it judged nothing. Not a run
+		// that never started (no archive comes), nor a script that cannot
+		// emit a transaction the built-in judges (only its iteration). A
+		// group whose shipped script is no longer held, and was not
+		// recorded as unable to, waits.
+		if test.StartedAt == nil {
+			continue
+		}
+		if !groupCannotEmitDeviceTransitionTransaction(group) {
 			return true
 		}
 	}
 	return false
+}
+
+// appiumScriptEmitsNoDeviceTransitions reports an Appium script that emits
+// no transaction the built-in transition SLA judges (only its iteration):
+// TestGroup.NoDeviceTransitionTransactions, which other protocols leave unset.
+func appiumScriptEmitsNoDeviceTransitions(script *dsl.Script) bool {
+	return script != nil && strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") && !dsl.ScriptCanEmitDeviceTransitionTransaction(script)
+}
+
+func groupCannotEmitDeviceTransitionTransaction(group TestGroup) bool {
+	if group.script != nil {
+		return appiumScriptEmitsNoDeviceTransitions(group.script)
+	}
+	return group.NoDeviceTransitionTransactions
 }
 
 func goalConfigOnlyHasTransactionResponseTimeSLA(config *GoalConfig) bool {

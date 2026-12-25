@@ -1,7 +1,9 @@
 import { IntervalSummaryRecord, MetricsHistoryPoint, ResourceSample, TestStatus } from '../types'
 import { resourceImpactHistoryValues } from './generatorImpact'
 import { routeLatencySeriesValuesForTarget } from './latencySeries'
-import { transactionChartSeriesKey, transactionCountKey } from './transactionChartSeries'
+import { transactionChartSeriesKey, transactionChartSeriesName, transactionCountKey } from './transactionChartSeries'
+import { deviceHistoryValues } from './deviceHistorySeries'
+import { hasNoResponseTime } from '../utils/responseTime'
 import {
   executionChartMinuteRangeValue,
   type ExecutionChartTimeRange,
@@ -183,6 +185,7 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
         p90: responseTime(summary.p90_ms),
         p95: responseTime(summary.p95_ms),
         p99: responseTime(summary.p99_ms),
+        ...(hasNoResponseTime(summary) ? { responseNotTimed: 1 } : {}),
         ...networkPhaseHistoryValues(summary),
         llmTtftP50Ms: roundedOptional(summary.llm?.summary?.p50_ttft_ms),
         llmTtftP95Ms: roundedOptional(summary.llm?.summary?.p95_ttft_ms),
@@ -209,6 +212,7 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
           point[`${name}_vusers`] = groupMetric.vusers
           point[`${name}_transactions`] = groupMetric.transactions
           point[`${name}_errors`] = groupMetric.errors
+          if (groupMetric.not_timed) point[`${name}_notTimed`] = groupMetric.not_timed
           point[`${name}_targetTps`] = groupMetric.target_tps
           if (finiteNumber(groupMetric.attempted_tps) && groupMetric.attempted_tps > 0) {
             point[`${name}_attemptedTps`] = groupMetric.attempted_tps
@@ -226,6 +230,7 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
         point.archiveRequests = requests.count
         point.archiveRequestErrors = requests.errors
       }
+      if (summary.device) Object.assign(point, deviceHistoryValues(summary.device))
       if (summary.transactions) {
         // The interval names its transactions: one missing from it completed none.
         point.transactionBreakdown = 1
@@ -243,6 +248,7 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
           if (transactionAttempts !== undefined) {
             point[transactionCountKey(name, 'attempts')] = transactionAttempts
             point[transactionCountKey(name, 'errors')] = finiteNumber(transactionMetric.errors) ? transactionMetric.errors : 0
+            if (transactionMetric.not_timed) point[transactionCountKey(name, 'notTimed')] = transactionMetric.not_timed
           }
           if (
             typeof transactionMetric.sla_eligible === 'number'
@@ -429,12 +435,23 @@ function responseTimeMetricSuffix(key: string) {
   ))
 }
 
+// Whether the line at key had attempts at the point and none of them was timed.
+function responseNotTimedAt(point: MetricsHistoryPoint, key: string, metric: string) {
+  if (key === metric) return point.responseNotTimed === 1
+  if (!Number.isNaN(point[key])) return false
+  const transaction = transactionChartSeriesName(key)
+  const notTimed = point[transaction === undefined ? `${key.slice(0, -metric.length)}notTimed` : transactionCountKey(transaction, 'notTimed')]
+  return typeof notTimed === 'number' && notTimed > 0
+}
+
 // Empty engine intervals carry 0 ms (and resource-only archive rows carry NaN)
 // because no response-time samples were observed. Those are absence sentinels,
 // not measured zero-duration responses. Keep each response-time line at its last
 // positive observation until a new positive sample arrives. This runs before
 // markDataGaps, so an actual missing sampling window still receives a value-less
 // gap-boundary row. Runtime graphs may connect across it without adding samples.
+// An interval whose attempts were not timed had responses of unknown time: it
+// stays a gap.
 export function carryForwardPositiveResponseTimes(points: MetricsHistoryPoint[]): MetricsHistoryPoint[] {
   if (points.length === 0) return points
 
@@ -453,6 +470,7 @@ export function carryForwardPositiveResponseTimes(points: MetricsHistoryPoint[])
       }
       const metric = responseTimeMetricSuffix(key)
       if (!metric) return
+      if (responseNotTimedAt(point, key, metric)) return
       const previous = previousPositive.get(key)
       if (previous === undefined) return
       if (next === point) {

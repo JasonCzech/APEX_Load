@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,6 +105,9 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 		},
 	}
 	if in.sla != nil {
+		for index, note := range in.sla.DeviceNotes {
+			suite.Properties = append(suite.Properties, junitProperty{Name: fmt.Sprintf("device_note.%d", index), Value: cliSafeText(note, 512)})
+		}
 		for index, result := range in.sla.TransactionRuleResults {
 			encoded, err := json.Marshal(result)
 			if err != nil {
@@ -169,8 +173,14 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 		suite.Cases = append(suite.Cases, junitTestcase{Name: "sla", Classname: classname, Time: "0"})
 	} else {
 		message := "no SLA thresholds configured"
+		if in.sla != nil && slices.ContainsFunc(in.sla.MetricSLAResults, metricSLADeviceUnjudged) {
+			message = "no SLA judged the run; see the metric_sla cases"
+		}
 		if in.sla != nil && slaSummaryHasCriteria(in.sla) {
 			message = "SLA thresholds could not be fully evaluated"
+			if lines := slaNotJudgedLines(in.sla.Notes, in.sla.TransactionResponseTimeSLAResults); len(lines) > 0 {
+				message += ": " + truncateMessage(strings.Join(lines, "; "))
+			}
 		}
 		suite.Cases = append(suite.Cases, junitTestcase{
 			Name:      "sla",

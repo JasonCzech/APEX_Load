@@ -194,30 +194,37 @@ type stagedRemoteHAR struct {
 // can never exhaust the disk the required archive needs; a HAR it refuses is
 // omitted.
 func fetchRemoteHARArtifacts(ctx context.Context, source *optionalEvidenceSource, testID, sourceIdentity, dir string, declared []RunArchiveEvidenceArtifact, budget *remoteHARBudget, transfer *remoteArchiveTransferBudget) ([]stagedRemoteHAR, map[string]int64) {
-	omitted := map[string]int64{}
+	return fetchRemoteEvidenceArtifacts(ctx, source, testID, sourceIdentity, dir, declared, validDeclaredHAR, nil, budget, transfer)
+}
+
+// fetchRemoteEvidenceArtifacts fetches declared optional artifacts that pass
+// valid; onOmit, when set, hears each artifact left out and why.
+func fetchRemoteEvidenceArtifacts(ctx context.Context, source *optionalEvidenceSource, testID, sourceIdentity, dir string, declared []RunArchiveEvidenceArtifact, valid func(RunArchiveEvidenceArtifact) bool, onOmit func(name, reason string), budget *remoteHARBudget, transfer *remoteArchiveTransferBudget) ([]stagedRemoteHAR, map[string]int64) {
+	counts := map[string]int64{}
+	omitted := omissionRecorder{counts: counts, onOmit: onOmit}
 	var staged []stagedRemoteHAR
 	for _, entry := range declared {
-		if !validDeclaredHAR(entry) {
-			omitted[harOmittedInvalid]++
+		if !valid(entry) {
+			omitted.add(entry.Name, harOmittedInvalid)
 			continue
 		}
 		if !source.canFetch(entry.Name) {
-			omitted[harOmittedSourceUnavailable]++
+			omitted.add(entry.Name, harOmittedSourceUnavailable)
 			continue
 		}
 		if (source.cached == nil || !source.cached.hasOptional(entry.Name)) && source.stalled {
-			omitted[harOmittedTransfer]++
+			omitted.add(entry.Name, harOmittedTransfer)
 			continue
 		}
 		if reason := budget.reserve(entry.Bytes); reason != "" {
-			omitted[reason]++
+			omitted.add(entry.Name, reason)
 			continue
 		}
 		path := filepath.Join(dir, entry.Name)
 		artifact, err := transfer.reserveOptional(entry.Bytes)
 		if err != nil {
 			budget.release(entry.Bytes)
-			omitted[harOmittedTransfer]++
+			omitted.add(entry.Name, harOmittedTransfer)
 			continue
 		}
 		copied, err := source.fetch(ctx, testID, entry.Name, sourceIdentity, path, entry.Bytes, artifact)
@@ -232,16 +239,30 @@ func fetchRemoteHARArtifacts(ctx context.Context, source *optionalEvidenceSource
 			transfer.release(entry.Bytes)
 			budget.release(entry.Bytes)
 			if errors.Is(err, errOptionalEvidenceSourceUnavailable) {
-				omitted[harOmittedSourceUnavailable]++
+				omitted.add(entry.Name, harOmittedSourceUnavailable)
 			} else {
-				omitted[harOmittedTransfer]++
+				omitted.add(entry.Name, harOmittedTransfer)
 			}
 			continue
 		}
 		entry.SourceIdentity = sourceIdentity
 		staged = append(staged, stagedRemoteHAR{entry: entry, path: path})
 	}
-	return staged, omitted
+	return staged, counts
+}
+
+// omissionRecorder counts omitted optional artifacts by reason and tells
+// onOmit which one.
+type omissionRecorder struct {
+	counts map[string]int64
+	onOmit func(name, reason string)
+}
+
+func (r omissionRecorder) add(name, reason string) {
+	r.counts[reason]++
+	if r.onOmit != nil {
+		r.onOmit(name, reason)
+	}
 }
 
 // optionalEvidenceFetchTimeout bounds one optional artifact's fetch by its
@@ -444,7 +465,7 @@ func copyStagedHARBytes(staged stagedRemoteHAR, workingDir string) (err error) {
 		return err
 	}
 	defer source.Close()
-	destination, err := createArchiveArtifactExclusive(workingDir, staged.entry.Name, 0o644, false)
+	destination, err := createArchiveArtifactExclusive(workingDir, staged.entry.Name, archiveArtifactCopyMode(staged.entry.Name), false)
 	if err != nil {
 		return err
 	}

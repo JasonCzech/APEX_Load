@@ -440,6 +440,7 @@
       "Patterns",
       "Supported integration",
       "Copy-ready GitHub Actions gates",
+      "Mobile app builds on other CI systems",
       "Deployment pipelines",
       "Publishing the JUnit report",
       "Feature acceptance evidence"
@@ -870,6 +871,14 @@
       "Browser VUsers",
       "Troubleshooting"
     ]
+  },
+  {
+    "id": "device-provider-capabilities",
+    "area": "user-guide",
+    "title": "Device provider capabilities",
+    "path": "docs/guides/DEVICE_PROVIDER_CAPABILITIES.md",
+    "owner": "APEX Load maintainers",
+    "group": "Protocols & runtimes"
   },
   {
     "id": "prometheus-monitoring",

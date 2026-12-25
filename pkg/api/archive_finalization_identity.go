@@ -58,7 +58,7 @@ func (tr *TestRunner) inspectArchiveFinalizationSource(ctx context.Context, job 
 				if e != nil {
 					return nil, e
 				}
-				bucket, e := runtime.openBucket(ctx)
+				bucket, e := openArchiveObjectBucket(ctx, runtime)
 				if e != nil {
 					return nil, e
 				}

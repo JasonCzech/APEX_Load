@@ -366,7 +366,7 @@ export default function RunReportRightRail({
               {rtSla && (
                 <div>
                   <dt>SLA missed</dt>
-                  <dd>{rtSla.status === 'not_observed' ? MISSING_VALUE : `${rtSla.missed_count.toLocaleString()} (${formatFixed(rtSla.missed_pct, 2)}%)`}</dd>
+                  <dd>{rtSla.status === 'not_observed' || rtSla.status === 'not_evaluated' ? MISSING_VALUE : `${rtSla.missed_count.toLocaleString()} (${formatFixed(rtSla.missed_pct, 2)}%)`}</dd>
                 </div>
               )}
               {slaRow && (

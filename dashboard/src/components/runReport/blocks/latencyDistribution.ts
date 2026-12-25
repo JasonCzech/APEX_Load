@@ -4,6 +4,8 @@ import { buildEffectiveSlaPoliciesByGroup, resolveArchiveProvenanceConfig } from
 import type { LatencyDistributionView } from '../charts/LatencyDistribution'
 import {
   coverageText,
+  latencyNotTimedText,
+  latencyTimedCount,
   hasMixedSlaTargets,
   heatmapColumns,
   LATENCY_MARKED_PERCENTILES,
@@ -285,6 +287,10 @@ export async function snapshotLatencyDistribution(ctx: BlockContext, view: Laten
   }
   throwIfAborted(options.signal)
   if (data.unavailable_reason) return finishSnapshot({ scope: baseScope, notes: [`The distribution of script transactions is not available for this run: ${data.unavailable_reason}.`, ...notes] })
+  const notTimedText = latencyNotTimedText(data)
+  const timed = latencyTimedCount(data)
+  if (notTimedText && timed === 0) return finishSnapshot({ scope: baseScope, notes: [notTimedText, ...notes] })
+  if (notTimedText) notes.push(notTimedText)
   const views = latencyViews(data)
   if (!views.length || data.count === 0) return finishSnapshot({ scope: baseScope, notes: ['No samples were recorded in this scope and window.', ...notes] })
   const chosen = view.mode ?? 'histogram'
@@ -298,7 +304,7 @@ export async function snapshotLatencyDistribution(ctx: BlockContext, view: Laten
   }
   const curve = (data.percentile_curve ?? []).filter(point => Number.isFinite(point.ms) && point.ms >= 0)
   const marks = LATENCY_MARKED_PERCENTILES.flatMap(p => { const value = percentileAt(curve, p); return value === undefined ? [] : [{ p, value }] })
-  const sampleText = `${data.count.toLocaleString('en-US')} sample${data.count === 1 ? '' : 's'}`
+  const sampleText = `${timed.toLocaleString('en-US')} sample${timed === 1 ? '' : 's'}`
   // The card's captions: the coverage line belongs with the scope, so a reader sees what the percentiles cover.
   const coverage = coverageText(data) ?? (data.incomplete ? 'Some intervals were incomplete or kept only scalar percentiles; the distribution leaves them out.' : '')
   if (data.quality === 'scalar') notes.push('Only the P50, P90, P95 and P99 were recorded for this scope, so the curve is drawn through them and there is no histogram or heatmap.')
@@ -319,12 +325,12 @@ export async function snapshotLatencyDistribution(ctx: BlockContext, view: Laten
   return finishSnapshot({
     scope: [baseScope, sampleText, coverage].filter(Boolean).join(' · '),
     facts: [
-      snapshotFact('Samples', data.count.toLocaleString('en-US')),
+      snapshotFact('Samples', timed.toLocaleString('en-US')),
       ...marks.map(mark => snapshotFact(`P${mark.p}`, ms(mark.value), hasLimit && mark.p === 95 ? (mark.value > slaMs! ? 'bad' : 'good') : 'neutral')),
       ...(hasLimit ? [snapshotFact('Limit', ms(slaMs))] : []),
       // The card's "Over SLA" pill: the server's exact count over the limit it was asked about.
       ...(hasLimit && typeof data.over_sla_count === 'number' && Number.isFinite(data.over_sla_count) && data.over_sla_count >= 0
-        ? [snapshotFact('Over SLA', `${data.over_sla_count.toLocaleString('en-US')} (${(data.count > 0 ? (data.over_sla_count / data.count) * 100 : 0).toFixed(1)}%)`, data.over_sla_count > 0 ? 'bad' : 'good')]
+        ? [snapshotFact('Over SLA', `${data.over_sla_count.toLocaleString('en-US')} (${(timed > 0 ? (data.over_sla_count / timed) * 100 : 0).toFixed(1)}%)`, data.over_sla_count > 0 ? 'bad' : 'good')]
         : []),
     ],
     figures: captured.figures,

@@ -8,6 +8,8 @@ export interface MetricSlaCatalogEntry { metric: string; unit: string; display_n
 /** What a metric SLA can name. (The generated contract leaves a pack's metric entries untyped.) */
 export interface MetricSlaCatalog {
   route_latency: MetricSlaCatalogEntry[]
+  /** Device observer metrics (family `device`), one series per device label. Absent from an older controller. */
+  device?: MetricSlaCatalogEntry[]
   packs: Array<{ pack: string; dynamic: boolean; metrics: MetricSlaCatalogEntry[] }>
 }
 /** Deployment-wide defaults, what a metric SLA can name, and the project's monitor sources. */

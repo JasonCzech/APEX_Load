@@ -73,6 +73,7 @@ pkg/
                    registered external clusters; see docs/CLUSTERS_AND_CLOUD.md.
   recordagent/   — Local recording-agent runtime (Playwright/Chromium provisioning + bridge)
   recordbridge/  — Standalone recording bridge and shared recording/replay session services
+  deviceprovider/ — Device observer providers (generic, local): plan the Appium session, read back the device session record; depends on neither engine nor API
   collectoragent/ — Monitoring collector with signed jobs, sealed credentials, Linux/Prometheus, SSH, OTLP and restricted Java packs
   compute/       — Provider-neutral async capacity backends (Kubernetes, Azure Container Apps/Jobs, Azure Container Instances, ECS Fargate)
   telemetry/     — Opt-in OpenTelemetry tracing setup + HTTP instrumentation (off unless APEXLOAD_OTEL_ENABLED)
@@ -166,7 +167,7 @@ real franz-go network adapter opt-in via `-tags kafka_real`; Event Hubs Kafka-en
 `eventhubs_produce` + observer-probe `eventhubs_consume`; in-memory mock by default, real
 azeventhubs/AMQP adapter opt-in via `-tags eventhubs_real`), database (SQL query/exec/transactions),
 network (DNS/TCP/UDP/FTP/SMTP/POP3/IMAP/LDAP), browser (replay + canary diagnostics), and
-appium (a device observer: one real device or simulator driven through an Appium server's WebDriver
+appium (a device observer: one real device or simulator per VUser, driven through an Appium server's WebDriver
 API while the HTTP groups supply the load).
 Bruno Runner is retired and excluded from builds; its source is preserved under `_retired/bruno-runner`. Native Bruno HTTP import remains available.
 `sap_gui` actions are authorable/importable via the DSL catalog but have no registered runtime

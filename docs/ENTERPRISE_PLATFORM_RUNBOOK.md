@@ -2106,6 +2106,19 @@ script credential values exceed the redaction matcher limit, although those
 values are still not redacted from that generator's evidence. Upgrade the
 generator fleet before relying on the note.
 
+Device lists (`config.appium.devices`) with mixed versions: a script with a list
+needs generators that advertise `device_matrix_v1`. An older generator is not
+chosen for it, and refuses it if asked, so with no newer generator free the
+run cannot be placed. Upgrade the generators that run Appium groups before using
+a list. An older controller is not protected in this way. It does not know the
+field, drops it when it reads the script, and runs the group without the list:
+every VUser then opens the device the capabilities name, and saving the script
+on that controller removes the list for good. No migration comes with the
+field, so no schema check stops it. Upgrade every controller replica before
+anyone adds a list. Before a rollback, and while replicas of mixed versions run,
+stop the runs that use one and turn off their schedules. No setting turns the
+feature off; to stop using it, empty the script's device list.
+
 Release note, execution plan entries: a stored plan entry row without
 `override_fields` (a v1 row) now layers over the scenario's runtime defaults.
 It replaces only the sections it carries, each section whole as before; the
@@ -2159,6 +2172,13 @@ version `116`, the last migration on it; an install already at `117` runs
 only `118`, `119` and `120`) to this one. Pick the case that
 matches the install. Each case takes a backup before the roll, because a
 backup is the only way back (see **Rolling back** below).
+
+**Old device files are deleted.** This release deletes device screen recordings,
+screenshots and device logs from run archives once **Device evidence retention days**
+(Settings › Archive & HAR retention, 7 by default) have passed, for runs you already have
+too. The primary controller starts soon after it comes up, checks every hour and takes at most 25 runs at a time, so a large backlog takes hours. The files cannot be brought back. Before you upgrade,
+raise the value or download what you need. Each deletion also needs free disk for a copy
+of that run's archive.
 
 **What runs at the first start.** The first controller of this release that
 starts runs four migrations, `117`, `118`, `119` and `120`. Each runs in a

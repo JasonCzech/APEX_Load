@@ -35,6 +35,13 @@ const (
 	integrityArtifactMissing      = "missing"
 	integrityArtifactInvalid      = "invalid"
 	integrityArtifactUnverifiable = "unverifiable"
+	// integrityArtifactNotChecked is an object-store archive's device file
+	// (video segment or screenshot) not downloaded yet: verification never
+	// fetches it, and its content is checked when it is first downloaded.
+	// It counts as unverifiable, so the verdict is at most verified_partial.
+	integrityArtifactNotChecked = "not_checked"
+	// integrityNotCheckedDetail explains a not_checked artifact.
+	integrityNotCheckedDetail = "device evidence not checked until downloaded"
 )
 
 // RunArchiveIntegrityArtifact is the verification outcome for a single archived
@@ -72,6 +79,7 @@ func verifyRunArchiveIntegrity(record *storage.RunArchiveRecord, manifest *RunAr
 
 	report.Total = len(manifest.Artifacts)
 	verifyRunArchiveManifestTrust(record, report)
+	lazy := lazyArchiveArtifacts(manifest)
 	for _, artifact := range manifest.Artifacts {
 		entry := RunArchiveIntegrityArtifact{
 			Name:           artifact.Name,
@@ -95,6 +103,22 @@ func verifyRunArchiveIntegrity(record *storage.RunArchiveRecord, manifest *RunAr
 			continue
 		}
 		info, statErr := os.Stat(path)
+		if descriptor, isLazy := lazy[artifact.Name]; isLazy && record != nil && archiveRecordBackend(record) != archiveBackendFilesystem && os.IsNotExist(statErr) {
+			// An object-store archive's device files are fetched only when
+			// served: one not fetched yet is checked against its manifest
+			// entry, and its content when it is served.
+			if checkLazyArchiveArtifact(manifest, descriptor) != nil {
+				entry.Status = integrityArtifactMismatch
+				entry.Detail = "device artifact does not match the manifest's device evidence entry"
+				report.Mismatched++
+			} else {
+				entry.Status = integrityArtifactNotChecked
+				entry.Detail = integrityNotCheckedDetail
+				report.Unverifiable++
+			}
+			report.Artifacts = append(report.Artifacts, entry)
+			continue
+		}
 		if statErr != nil {
 			entry.Status = integrityArtifactMissing
 			if os.IsNotExist(statErr) {
@@ -128,6 +152,12 @@ func verifyRunArchiveIntegrity(record *storage.RunArchiveRecord, manifest *RunAr
 	}
 
 	finalizeRunArchiveIntegrityStatus(report)
+	// Files deleted at the end of their retention are no longer artifacts of
+	// the archive (so none is missing); the report says so.
+	if deletion := manifest.DeviceEvidenceDeleted; deletion != nil {
+		report.Summary += fmt.Sprintf(" %s deleted on %s, when the %d-day retention of device evidence ended.",
+			reportCountNoun(int64(len(deletion.Files)), "device evidence file was", "device evidence files were"), deletion.DeletedAt.UTC().Format("2006-01-02"), deletion.RetentionDays)
+	}
 	return report
 }
 
@@ -191,11 +221,32 @@ func finalizeRunArchiveIntegrityStatus(report *RunArchiveIntegrityReport) {
 	report.Summary = runArchiveIntegritySummary(report)
 }
 
+// integrityNotCheckedCount is how many artifacts are device evidence not
+// downloaded yet.
+func integrityNotCheckedCount(report *RunArchiveIntegrityReport) int {
+	count := 0
+	for _, artifact := range report.Artifacts {
+		if artifact.Status == integrityArtifactNotChecked {
+			count++
+		}
+	}
+	return count
+}
+
 func runArchiveIntegritySummary(report *RunArchiveIntegrityReport) string {
 	switch report.Status {
 	case integrityStatusVerified:
 		return fmt.Sprintf("All %d artifacts verified against their recorded SHA-256.", report.Matched)
 	case integrityStatusVerifiedPartial:
+		notChecked := integrityNotCheckedCount(report)
+		switch {
+		case notChecked == report.Unverifiable:
+			return fmt.Sprintf("%d of %d artifacts verified against their recorded SHA-256; %d device evidence files (screen recordings and screenshots) are not checked until downloaded.",
+				report.Matched, report.Total, notChecked)
+		case notChecked > 0:
+			return fmt.Sprintf("%d of %d artifacts verified against their recorded SHA-256; %d had no recorded hash and could not be checked, and %d device evidence files are not checked until downloaded.",
+				report.Matched, report.Total, report.Unverifiable-notChecked, notChecked)
+		}
 		return fmt.Sprintf("%d of %d artifacts verified against their recorded SHA-256; %d had no recorded hash and could not be checked.",
 			report.Matched, report.Total, report.Unverifiable)
 	case integrityStatusTampered:

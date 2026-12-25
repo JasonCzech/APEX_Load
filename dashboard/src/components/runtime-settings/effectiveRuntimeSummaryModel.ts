@@ -45,6 +45,7 @@ import {
 } from './scenarioOverrideOptions'
 import { formatRuntimeUnitValue } from '../runtimeTiming'
 import { REDACTED_SECRET, formatOverrideValue } from './scenarioOverrideValues'
+import { describeDeviceList } from '../deviceListModel'
 
 // The read-only "effective runtime settings" summary shared by the queued
 // scenario preview, the test manifest, the run report and the archive. It
@@ -502,6 +503,7 @@ function describeObjectFields(path: string, value: Record<string, unknown>): str
 }
 
 function describeValue(path: string, value: unknown): Pick<EffectiveRuntimeEntry, 'kind' | 'text' | 'secretName'> {
+  if (path === 'appium.devices') return { kind: Array.isArray(value) && value.length > 0 ? 'value' : 'cleared', text: describeDeviceList(value) }
   const leaf = path.slice(path.lastIndexOf('.') + 1)
   // A zero timeout is passed to no protocol (each applies its own only when > 0), so a
   // listed timeout with no value reads as the engine default, not as "0".

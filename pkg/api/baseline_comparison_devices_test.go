@@ -1,0 +1,697 @@
+package api
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func p90(v float64) *float64 { return &v }
+
+func deviceTiming(device, session, step string, runs int64, ui float64, launch bool) DeviceExperienceTiming {
+	timing := DeviceExperienceTiming{Device: device, SessionKey: session, Step: step, Count: runs, UIP90Ms: p90(ui)}
+	if launch {
+		timing.LaunchCold, timing.LaunchColdTimed = runs, runs
+	}
+	return timing
+}
+
+// deviceComparisonManifest is a fully recorded setup, the same for every
+// run, so the device rows carry no setup qualification.
+func deviceComparisonManifest() *RunArchiveManifest {
+	provenance := RunArchiveProvenance{ScenarioID: "scenario", TotalVUsers: 2, Duration: "10m", Assignment: &GeneratorAssignmentSettings{}, ComparisonFingerprint: "fp", ControllerEnv: map[string]string{"APEXLOAD_ENV": "lab"},
+		Groups: []TestGroup{{Name: "devices", Protocol: "appium", VUsers: 2}}}
+	initial := provenance
+	manifest := &RunArchiveManifest{Provenance: provenance, InitialProvenance: &initial}
+	manifest.Provenance.GeneratorInventory = []GeneratorInventoryEntry{{}}
+	return manifest
+}
+
+func deviceComparisonRun(id string, experience *RunArchiveDeviceExperience) *baselineComparisonRun {
+	return &baselineComparisonRun{
+		identity:  BaselineRunIdentity{ID: id, Status: "COMPLETE", ArchiveAvailable: true},
+		manifest:  deviceComparisonManifest(),
+		resources: map[string]baselineResourceSeries{},
+		devices:   baselineDeviceMeasurements(experience, nil),
+	}
+}
+
+func crashes(n int64) *int64 { return &n }
+
+func TestBaselineComparesDeviceRowsByLabelAndStep(t *testing.T) {
+	current := deviceComparisonRun("current", &RunArchiveDeviceExperience{
+		Devices: []DeviceExperienceDevice{
+			{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 270, Crashes: crashes(1)},
+			{Name: "galaxy-s23", SessionKey: "devices/2", Group: "devices", VUserID: 2, DeviceLabel: "galaxy-s23", Started: true, Steps: 10, Crashes: crashes(0)},
+		},
+		Timings: []DeviceExperienceTiming{
+			deviceTiming("pixel-7", "devices/1", "Login", 150, 800, false),
+			deviceTiming("pixel-7", "devices/1", "Launch app", 120, 1500, true),
+			deviceTiming("galaxy-s23", "devices/2", "Login", 10, 900, false),
+		},
+		Resources: []DeviceExperienceResource{{Device: "pixel-7", DeviceLabel: "pixel-7", MemoryMax: DeviceExperienceValue{Value: p90(412)}}},
+	})
+	baseline := deviceComparisonRun("baseline", &RunArchiveDeviceExperience{
+		Devices: []DeviceExperienceDevice{
+			{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 270, Crashes: crashes(0)},
+			{Name: "iphone-15", SessionKey: "devices/3", Group: "devices", VUserID: 3, DeviceLabel: "iphone-15", Started: true, Steps: 5},
+		},
+		Timings: []DeviceExperienceTiming{
+			deviceTiming("pixel-7", "devices/1", "Login", 160, 600, false),
+			deviceTiming("pixel-7", "devices/1", "Launch app", 110, 1400, true),
+			deviceTiming("iphone-15", "devices/3", "Login", 5, 700, false),
+		},
+	})
+	request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric, baselineDeviceLaunchP90Metric}}
+	if err := validateBaselineRegressionRequest(request); err != nil {
+		t.Fatalf("device regression metrics are accepted: %v", err)
+	}
+	out := compareBaselineRuns(current, []*baselineComparisonRun{baseline}, request, defaultBaselineComparisonPolicy())
+	if out == nil {
+		t.Fatal("no comparison")
+	}
+	rows := map[string]BaselineComparisonRow{}
+	for _, row := range out.Devices {
+		rows[row.Device+"|"+row.Name] = row
+	}
+	if len(out.Devices) != 7 {
+		t.Fatalf("rows: %d %v", len(out.Devices), rows)
+	}
+	login := rows["pixel-7|Login"]
+	cell := login.Baselines["baseline"]
+	if login.Current == nil || cell.Measurement == nil || cell.Delta == nil || *cell.Delta != 200 || len(cell.Qualification) != 0 {
+		t.Fatalf("pixel-7 Login pairs by device and step: %+v %+v", login, cell)
+	}
+	launch := rows["pixel-7|Launch app"]
+	if !launch.Current.Device.Launch || launch.Current.Device.LaunchP90Ms == nil || launch.Current.Device.UIP90Ms != nil {
+		t.Fatalf("a launch step carries launch time: %+v", launch.Current.Device)
+	}
+	whole := rows["pixel-7|Whole run"]
+	if whole.Current.Device.MemoryMaxMB == nil || *whole.Current.Device.MemoryMaxMB != 412 || *whole.Current.Device.Crashes != 1 || *whole.Baselines["baseline"].Measurement.Device.Crashes != 0 {
+		t.Fatalf("whole-run row: %+v", whole)
+	}
+	for _, key := range []string{"galaxy-s23|Login", "iphone-15|Login", "galaxy-s23|Whole run", "iphone-15|Whole run"} {
+		row := rows[key]
+		cell := row.Baselines["baseline"]
+		if !strings.Contains(strings.Join(cell.Qualification, ";"), "absent from one run") {
+			t.Fatalf("%s is listed as unmatched: %+v", key, row)
+		}
+	}
+	if out.Verdict.Status != "regressed" {
+		t.Fatalf("verdict: %+v", out.Verdict)
+	}
+	judged := map[string]string{}
+	for _, e := range out.Verdict.Evidence {
+		judged[e.RowID+"|"+e.Metric] = e.Status
+	}
+	if judged[login.ID+"|"+baselineDeviceUIP90Metric] != "regressed" || judged[launch.ID+"|"+baselineDeviceLaunchP90Metric] != "passed" || len(out.Verdict.Evidence) != 2 {
+		t.Fatalf("only matched device steps are judged, each by its own metric: %v", judged)
+	}
+	found := false
+	for _, f := range out.Findings {
+		found = found || (f.Category == "device" && f.RowID == login.ID)
+	}
+	if !found {
+		t.Fatalf("device finding: %+v", out.Findings)
+	}
+}
+
+func TestBaselineDeviceRegressionNeedsEnoughSamples(t *testing.T) {
+	experience := func(runs int64, ui float64) *RunArchiveDeviceExperience {
+		return &RunArchiveDeviceExperience{
+			Devices: []DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: runs}},
+			Timings: []DeviceExperienceTiming{deviceTiming("pixel-7", "devices/1", "Login", runs, ui, false)},
+		}
+	}
+	request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}
+	out := compareBaselineRuns(deviceComparisonRun("current", experience(60, 2000)), []*baselineComparisonRun{deviceComparisonRun("baseline", experience(150, 500))}, request, defaultBaselineComparisonPolicy())
+	if out.Verdict.Status != "not_evaluated" || len(out.Verdict.Evidence) != 1 {
+		t.Fatalf("verdict: %+v", out.Verdict)
+	}
+	if e := out.Verdict.Evidence[0]; e.Status != "not_evaluated" || !strings.Contains(e.Reason, "Too few samples") {
+		t.Fatalf("a device step with 60 UI times gets no verdict: %+v", e)
+	}
+	// Transaction-only metrics leave device rows out of the verdict.
+	plain := compareBaselineRuns(deviceComparisonRun("current", experience(150, 2000)), []*baselineComparisonRun{deviceComparisonRun("baseline", experience(150, 500))}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}}, defaultBaselineComparisonPolicy())
+	for _, e := range plain.Verdict.Evidence {
+		if isBaselineDeviceMetric(e.Metric) {
+			t.Fatalf("device evidence without a device metric: %+v", e)
+		}
+	}
+	// A run without device observers has no device rows.
+	none := compareBaselineRuns(deviceComparisonRun("current", nil), []*baselineComparisonRun{deviceComparisonRun("baseline", nil)}, request, defaultBaselineComparisonPolicy())
+	if len(none.Devices) != 0 || none.Verdict.Status != "not_evaluated" {
+		t.Fatalf("no devices: %+v", none)
+	}
+}
+
+func deviceExperienceOf(devices []DeviceExperienceDevice, timings ...DeviceExperienceTiming) *RunArchiveDeviceExperience {
+	return &RunArchiveDeviceExperience{Devices: devices, Timings: timings}
+}
+
+func TestBaselineDeviceRowsPairByLabelPerVUserWhenShared(t *testing.T) {
+	// The baseline ran one pixel-7; the current run adds a second VUser on
+	// another phone also labelled pixel-7. The report names them apart.
+	baseline := deviceComparisonRun("baseline", deviceExperienceOf(
+		[]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 150}},
+		deviceTiming("pixel-7", "devices/1", "Login", 150, 600, false)))
+	current := deviceComparisonRun("current", deviceExperienceOf(
+		[]DeviceExperienceDevice{
+			{Name: "pixel-7 (devices, VUser 1)", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 150},
+			{Name: "pixel-7 (devices, VUser 2)", SessionKey: "devices/2", Group: "devices", VUserID: 2, DeviceLabel: "pixel-7", Started: true, Steps: 150},
+		},
+		deviceTiming("pixel-7 (devices, VUser 1)", "devices/1", "Login", 150, 640, false),
+		deviceTiming("pixel-7 (devices, VUser 2)", "devices/2", "Login", 150, 900, false)))
+	request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}
+	out := compareBaselineRuns(current, []*baselineComparisonRun{baseline}, request, defaultBaselineComparisonPolicy())
+	rows := map[string]BaselineComparisonRow{}
+	for _, row := range out.Devices {
+		rows[row.Device+"|"+row.Name] = row
+	}
+	same := rows["pixel-7 (devices, VUser 1)|Login"]
+	if cell := same.Baselines["baseline"]; same.Current == nil || cell.Measurement == nil || cell.Delta == nil || *cell.Delta != 40 {
+		t.Fatalf("the same VUser's device pairs with itself: %+v", rows)
+	}
+	other := rows["pixel-7 (devices, VUser 2)|Login"]
+	if !strings.Contains(strings.Join(other.Baselines["baseline"].Qualification, ";"), "absent from one run") {
+		t.Fatalf("the added device is unmatched: %+v", other)
+	}
+	if out.Verdict.Status != "passed" {
+		t.Fatalf("the matched step is judged: %+v", out.Verdict)
+	}
+	// A label each run gives one device pairs even when its VUser moved.
+	moved := deviceComparisonRun("moved", deviceExperienceOf(
+		[]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "phones/4", Group: "phones", VUserID: 4, DeviceLabel: "pixel-7", Started: true, Steps: 150}},
+		deviceTiming("pixel-7", "phones/4", "Login", 150, 610, false)))
+	paired := compareBaselineRuns(moved, []*baselineComparisonRun{baseline}, request, defaultBaselineComparisonPolicy())
+	if len(paired.Devices) != 2 || paired.Devices[1].Baselines["baseline"].Delta == nil {
+		t.Fatalf("a unique label pairs across groups: %+v", paired.Devices)
+	}
+}
+
+func TestBaselineDeviceRegressionSelectsTheObserverGroup(t *testing.T) {
+	experience := func(ui float64) *RunArchiveDeviceExperience {
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 150}},
+			deviceTiming("pixel-7", "devices/1", "Login", 150, ui, false))
+	}
+	for _, tc := range []struct {
+		groups []string
+		status string
+	}{{[]string{"devices"}, "regressed"}, {[]string{"web"}, "not_evaluated"}} {
+		request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}, RegressionGroups: tc.groups}
+		out := compareBaselineRuns(deviceComparisonRun("current", experience(2000)), []*baselineComparisonRun{deviceComparisonRun("baseline", experience(500))}, request, defaultBaselineComparisonPolicy())
+		if out.Verdict.Status != tc.status {
+			t.Fatalf("groups %v select the device observer group: %+v", tc.groups, out.Verdict)
+		}
+	}
+}
+
+func TestBaselineDeviceMetricWithoutEvidenceIsNotAPass(t *testing.T) {
+	experience := func(label string) *RunArchiveDeviceExperience {
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: label, SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: label, Started: true, Steps: 150}},
+			deviceTiming(label, "devices/1", "Login", 150, 600, false))
+	}
+	request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{"successful_p95", baselineDeviceUIP90Metric, baselineDeviceLaunchP90Metric}}
+	for name, baseline := range map[string]*RunArchiveDeviceExperience{"renamed device": experience("pixel-8"), "device rows unreadable": nil} {
+		out := compareBaselineRuns(deviceComparisonRun("current", experience("pixel-7")), []*baselineComparisonRun{deviceComparisonRun("baseline", baseline)}, request, defaultBaselineComparisonPolicy())
+		if out.Verdict.Status != "not_evaluated" {
+			t.Fatalf("%s: %+v", name, out.Verdict)
+		}
+		reasons := map[string]string{}
+		for _, e := range out.Verdict.Evidence {
+			if isBaselineDeviceMetric(e.Metric) {
+				reasons[e.Metric] = e.Reason
+			}
+		}
+		if !strings.Contains(reasons[baselineDeviceUIP90Metric], "both runs") || !strings.Contains(reasons[baselineDeviceLaunchP90Metric], "launch step") {
+			t.Fatalf("%s: each requested device metric says why it was not judged: %v", name, reasons)
+		}
+	}
+}
+
+func TestBaselineCommandOnlyDeviceStepIsNotASampleShortfall(t *testing.T) {
+	experience := func(ui float64) *RunArchiveDeviceExperience {
+		home := DeviceExperienceTiming{Device: "pixel-7", SessionKey: "devices/1", Step: "Home", Count: 150, NoUITime: 150, UIUnavailable: deviceExperienceCommandOnly}
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 300}},
+			deviceTiming("pixel-7", "devices/1", "Login", 150, ui, false), home)
+	}
+	request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}
+	out := compareBaselineRuns(deviceComparisonRun("current", experience(610)), []*baselineComparisonRun{deviceComparisonRun("baseline", experience(600))}, request, defaultBaselineComparisonPolicy())
+	if out.Verdict.Status != "passed" || len(out.Verdict.Evidence) != 1 {
+		t.Fatalf("a command-only step is not judged: %+v", out.Verdict)
+	}
+	for _, row := range out.Devices {
+		if row.Name == "Home" && slices.Contains(row.Baselines["baseline"].Qualification, baselineDeviceTooFewSamples) {
+			t.Fatalf("a command-only step is not short of samples: %+v", row)
+		}
+		// A device row has no latency statistics it did not measure.
+		if row.Name == "Whole run" && slices.Contains(row.Current.AvailableStatistics, "mean") {
+			t.Fatalf("whole-run row statistics: %+v", row.Current.AvailableStatistics)
+		}
+	}
+	// One side command-only, the other timed: not judged, and the reason
+	// says why.
+	changed := compareBaselineRuns(deviceComparisonRun("current", experience(610)), []*baselineComparisonRun{deviceComparisonRun("baseline", deviceExperienceOf(
+		[]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 300}},
+		deviceTiming("pixel-7", "devices/1", "Login", 150, 600, false), deviceTiming("pixel-7", "devices/1", "Home", 150, 300, false)))}, request, defaultBaselineComparisonPolicy())
+	found := false
+	for _, e := range changed.Verdict.Evidence {
+		found = found || strings.Contains(e.Reason, "command-only")
+	}
+	if changed.Verdict.Status != "not_evaluated" || !found {
+		t.Fatalf("a step that lost its UI time: %+v", changed.Verdict)
+	}
+}
+
+func TestBaselineDeviceRowsReachEveryExport(t *testing.T) {
+	experience := func(ui float64) *RunArchiveDeviceExperience {
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 150, Crashes: crashes(2)}},
+			deviceTiming("pixel-7", "devices/1", "Login", 150, ui, false))
+	}
+	out := compareBaselineRuns(deviceComparisonRun("current", experience(800)), []*baselineComparisonRun{deviceComparisonRun("baseline", experience(600))}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}}, defaultBaselineComparisonPolicy())
+	out.ID = "cmp"
+	var csvOut strings.Builder
+	writeBaselineComparisonCSV(&csvOut, out)
+	if !strings.Contains(csvOut.String(), "cmp,device,baseline,pixel-7 / Login,ms,") || !strings.Contains(csvOut.String(), "pixel-7 / Whole run") {
+		t.Fatalf("comparison CSV lacks the device rows:\n%s", csvOut.String())
+	}
+	data := &runArchiveHTMLReportData{Report: &RunArchiveReport{BaselineComparison: out}, Profile: RunArchiveReportProfile{ID: "standard"}}
+	renderer := baselineComparisonReportRenderer()
+	html, err := renderer.HTML(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Devices — device observer steps", "pixel-7 / Login (devices)", "UI P90 800 ms · 150 samples", "UI P90 600 ms", "Change &#43;200", "2 crashes"} {
+		if !strings.Contains(string(html), want) {
+			t.Fatalf("HTML report lacks %q:\n%s", want, html)
+		}
+	}
+	if strings.Contains(string(html), "mean 0") {
+		t.Fatal("a device row shows latency statistics it does not have")
+	}
+	var lines []string
+	renderer.PDF(data, &lines)
+	if !strings.Contains(strings.Join(lines, "\n"), "Device pixel-7 / Login · baseline baseline · current UI P90 800 ms") {
+		t.Fatalf("PDF lines: %v", lines)
+	}
+	var rows []string
+	if err := renderer.CSV(data, func(section, key, field, value string) error {
+		rows = append(rows, key+"|"+value)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(rows, "\n"), "device/0|") {
+		t.Fatalf("report CSV lacks the device rows: %v", rows)
+	}
+}
+
+func TestBaselineDeviceWarningsNameTheReportBounds(t *testing.T) {
+	warnings := baselineDeviceWarnings(&RunArchiveDeviceExperience{DevicesOmitted: 3, TimingsOmittedRuns: 40, UnattributedCrashes: []DeviceExperienceCrashRemainder{{DeviceLabel: "pixel-7", Crashes: 2}, {DeviceLabel: "iPad Air", Crashes: 1}, {DeviceLabel: "pixel-8", Crashes: 1, NotResponding: 2}}})
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{"3 device observer VUsers", "40 step runs", "pixel-7: 2 crashes could", "iPad Air: 1 crash could", "pixel-8: 1 crash and 2 not-responding events could"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("warnings lack %q: %v", want, warnings)
+		}
+	}
+	if baselineDeviceWarnings(&RunArchiveDeviceExperience{}) != nil {
+		t.Fatal("no bound, no warning")
+	}
+}
+
+// deviceRowsByName indexes a comparison's device rows by "device|step".
+func deviceRowsByName(out *BaselineComparisonSnapshot) map[string]BaselineComparisonRow {
+	rows := map[string]BaselineComparisonRow{}
+	for _, row := range out.Devices {
+		rows[row.Device+"|"+row.Name] = row
+	}
+	return rows
+}
+
+func TestBaselineDeviceMetricIsJudgedPerBaseline(t *testing.T) {
+	experience := func(label string) *RunArchiveDeviceExperience {
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: label, SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: label, Started: true, Steps: 150}},
+			deviceTiming(label, "devices/1", "Login", 150, 600, false))
+	}
+	request := BaselineComparisonRequest{BaselineIDs: []string{"a", "b"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}
+	for _, tc := range []struct {
+		name     string
+		b        *RunArchiveDeviceExperience
+		reason   string
+		status   string
+		evidence int
+	}{
+		{"no device rows", nil, "the baseline has no device observer rows", "not_evaluated", 2},
+		{"another device", experience("pixel-8"), "both runs", "not_evaluated", 2},
+		{"the same device", experience("pixel-7"), "", "passed", 2},
+	} {
+		out := compareBaselineRuns(deviceComparisonRun("current", experience("pixel-7")), []*baselineComparisonRun{deviceComparisonRun("a", experience("pixel-7")), deviceComparisonRun("b", tc.b)}, request, defaultBaselineComparisonPolicy())
+		if out.Verdict.Status != tc.status || len(out.Verdict.Evidence) != tc.evidence {
+			t.Fatalf("%s: %+v", tc.name, out.Verdict)
+		}
+		for _, e := range out.Verdict.Evidence {
+			switch {
+			case e.BaselineID == "a" && e.Status != "passed":
+				t.Fatalf("%s: baseline a is judged: %+v", tc.name, e)
+			case e.BaselineID == "b" && (e.Metric != baselineDeviceUIP90Metric || !strings.Contains(e.Reason, tc.reason)):
+				t.Fatalf("%s: baseline b: %+v", tc.name, e)
+			case e.BaselineID == "":
+				t.Fatalf("%s: evidence names no baseline: %+v", tc.name, e)
+			}
+		}
+	}
+}
+
+func TestBaselineLaunchStepWithoutALaunchTimeIsNotEvaluated(t *testing.T) {
+	const allFailed = "no run of the step succeeded"
+	experience := func(pixel DeviceExperienceTiming) *RunArchiveDeviceExperience {
+		return deviceExperienceOf([]DeviceExperienceDevice{
+			{Name: "galaxy-s23", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "galaxy-s23", Started: true, Steps: 270},
+			{Name: "pixel-7", SessionKey: "devices/2", Group: "devices", VUserID: 2, DeviceLabel: "pixel-7", Started: true, Steps: 270},
+		}, deviceTiming("galaxy-s23", "devices/1", "Launch app", 120, 1400, true), deviceTiming("galaxy-s23", "devices/1", "Login", 150, 600, false), pixel)
+	}
+	launched := experience(deviceTiming("pixel-7", "devices/2", "Launch app", 120, 1500, true))
+	failed := DeviceExperienceTiming{Device: "pixel-7", SessionKey: "devices/2", Step: "Launch app", Count: 120, Failed: 120, UIUnavailable: allFailed, Launch: true}
+	unmarked := failed
+	unmarked.Launch = false
+	request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric, baselineDeviceLaunchP90Metric}}
+	for name, sides := range map[string][2]*RunArchiveDeviceExperience{
+		"every current launch failed":                 {experience(failed), launched},
+		"every baseline launch failed":                {launched, experience(failed)},
+		"the failed side does not say it is a launch": {experience(unmarked), launched},
+		"every launch failed in both":                 {experience(failed), experience(failed)},
+	} {
+		out := compareBaselineRuns(deviceComparisonRun("current", sides[0]), []*baselineComparisonRun{deviceComparisonRun("baseline", sides[1])}, request, defaultBaselineComparisonPolicy())
+		row := deviceRowsByName(out)["pixel-7|Launch app"]
+		var got []BaselineRegressionEvidence
+		for _, e := range out.Verdict.Evidence {
+			if e.RowID == row.ID {
+				got = append(got, e)
+			}
+		}
+		if out.Verdict.Status != "not_evaluated" || len(got) != 1 || got[0].Metric != baselineDeviceLaunchP90Metric || got[0].Status != "not_evaluated" || !strings.Contains(got[0].Reason, "No app launch time") || !strings.Contains(got[0].Reason, allFailed) {
+			t.Fatalf("%s: %+v", name, out.Verdict)
+		}
+		if row.Baselines["baseline"].Delta != nil {
+			t.Fatalf("%s: a delta without two launch times: %+v", name, row)
+		}
+	}
+}
+
+func TestBaselineDeviceRowsThatMixDevicesAreNotJudged(t *testing.T) {
+	experience := func(ui float64, renewed, parallel []string) *RunArchiveDeviceExperience {
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: "pixel-8", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-8", OtherLabels: renewed, ParallelLabels: parallel, Started: true, Steps: 150, Crashes: crashes(0)}},
+			deviceTiming("pixel-8", "devices/1", "Login", 150, ui, false))
+	}
+	request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}
+	for _, tc := range []struct {
+		name              string
+		current, baseline *RunArchiveDeviceExperience
+		want              []string
+	}{
+		{"the baseline's session was renewed on another phone", experience(600, nil, nil), experience(1800, []string{"moto-g"}, nil), []string{"in the baseline", "moto-g"}},
+		{"the current run has a parallel branch", experience(1800, nil, []string{"moto-g"}), experience(600, nil, nil), []string{"in the current run", "moto-g"}},
+		{"a long list is cut", experience(600, []string{"a", "b", "c", "d", "e", "f", "g"}, nil), experience(600, nil, nil), []string{"a, b, c, d, e and 2 more"}},
+	} {
+		out := compareBaselineRuns(deviceComparisonRun("current", tc.current), []*baselineComparisonRun{deviceComparisonRun("baseline", tc.baseline)}, request, defaultBaselineComparisonPolicy())
+		if out.Verdict.Status != "not_evaluated" || len(out.Verdict.Evidence) != 1 {
+			t.Fatalf("%s: %+v", tc.name, out.Verdict)
+		}
+		rows := deviceRowsByName(out)
+		texts := []string{out.Verdict.Evidence[0].Reason, strings.Join(rows["pixel-8|Login"].Baselines["baseline"].Qualification, ";"), strings.Join(rows["pixel-8|Whole run"].Baselines["baseline"].Qualification, ";")}
+		for i, text := range texts {
+			for _, want := range append([]string{"mix devices"}, tc.want...) {
+				if !strings.Contains(text, want) {
+					t.Fatalf("%s: text %d lacks %q: %q", tc.name, i, want, text)
+				}
+			}
+		}
+		if rows["pixel-8|Login"].Baselines["baseline"].Measurement == nil {
+			t.Fatalf("%s: the row is still listed", tc.name)
+		}
+		for _, f := range out.Findings {
+			if f.Category == "device" && f.Status != "unverified" {
+				t.Fatalf("%s: a change the phone may have made: %+v", tc.name, f)
+			}
+		}
+	}
+}
+
+func TestBaselineDeviceLabelSharingIsDecidedPerBaseline(t *testing.T) {
+	run := func(id string, users ...int) *baselineComparisonRun {
+		experience := &RunArchiveDeviceExperience{}
+		for _, vuser := range users {
+			session := DeviceSessionKey("devices", vuser)
+			experience.Devices = append(experience.Devices, DeviceExperienceDevice{Name: "pixel-7", SessionKey: session, Group: "devices", VUserID: vuser, DeviceLabel: "pixel-7", Started: true, Steps: 150})
+			experience.Timings = append(experience.Timings, deviceTiming("pixel-7", session, "Login", 150, 600, false))
+		}
+		return deviceComparisonRun(id, experience)
+	}
+	request := BaselineComparisonRequest{BaselineIDs: []string{"a", "b"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}
+	out := compareBaselineRuns(run("current", 1), []*baselineComparisonRun{run("a", 1, 2), run("b", 3)}, request, defaultBaselineComparisonPolicy())
+	rows := deviceRowsByName(out)
+	if len(out.Devices) != 4 {
+		t.Fatalf("one row per device of the current run and one for a's second: %v", rows)
+	}
+	// b has one pixel-7 as the current run has, so they pair whatever their
+	// VUsers and whatever a holds.
+	same := rows["pixel-7 (devices, VUser 1)|Login"]
+	if same.Baselines["a"].Measurement == nil || same.Baselines["b"].Measurement == nil || same.Baselines["b"].Measurement.Device.VUserID != 3 {
+		t.Fatalf("the current pixel-7 pairs with both baselines: %+v", same)
+	}
+	if out.Verdict.Status != "passed" || out.Verdict.Evaluated != 2 {
+		t.Fatalf("verdict: %+v", out.Verdict)
+	}
+	// Two devices in the current run: which of them b's is, is not known,
+	// and the row says so rather than that the device was absent.
+	shared := compareBaselineRuns(run("current", 1, 2), []*baselineComparisonRun{run("b", 3)}, BaselineComparisonRequest{BaselineIDs: []string{"b"}, RegressionMetrics: request.RegressionMetrics}, defaultBaselineComparisonPolicy())
+	for name, row := range deviceRowsByName(shared) {
+		if q := strings.Join(row.Baselines["b"].Qualification, ";"); !strings.Contains(q, "shared by several devices") {
+			t.Fatalf("%s: %q", name, q)
+		}
+	}
+}
+
+func TestBaselineDeviceFindingsAreRankedWithTheOthers(t *testing.T) {
+	experience := func(ui float64) *RunArchiveDeviceExperience {
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 150}},
+			deviceTiming("pixel-7", "devices/1", "Login", 150, ui, false))
+	}
+	const nothing = "No configured change threshold was exceeded"
+	compare := func(current, baseline *baselineComparisonRun) *BaselineComparisonSnapshot {
+		return compareBaselineRuns(current, []*baselineComparisonRun{baseline}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}}, defaultBaselineComparisonPolicy())
+	}
+	out := compare(deviceComparisonRun("current", experience(800)), deviceComparisonRun("baseline", experience(600)))
+	if len(out.Findings) != 1 || out.Findings[0].Category != "device" || strings.Contains(strings.Join(out.Warnings, "\n"), nothing) {
+		t.Fatalf("a device change is a change: %+v %v", out.Findings, out.Warnings)
+	}
+	if same := compare(deviceComparisonRun("current", experience(600)), deviceComparisonRun("baseline", experience(600))); len(same.Findings) != 0 || !strings.Contains(strings.Join(same.Warnings, "\n"), nothing) {
+		t.Fatalf("no change: %+v %v", same.Findings, same.Warnings)
+	}
+	// A verified device change ranks before the setup reviews.
+	out.Findings = nil
+	out.Setup = []BaselineSetupDifference{{BaselineID: "baseline", Field: "Environment", Status: "unverified"}}
+	buildBaselineFindings(out)
+	if len(out.Findings) != 2 || out.Findings[0].Category != "device" || out.Findings[1].Category != "setup" {
+		t.Fatalf("order: %+v", out.Findings)
+	}
+}
+
+func TestBaselineDeviceWholeRunTextSaysWhatIsMissing(t *testing.T) {
+	const reason = "crash detection was off"
+	entries := baselineDeviceMeasurements(&RunArchiveDeviceExperience{
+		Devices: []DeviceExperienceDevice{
+			{Name: "pixel-7 (devices, VUser 1)", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: " pixel-7 ", Started: true, Steps: 5, CrashesUnavailable: reason},
+			{Name: "pixel-7 (devices, VUser 2)", SessionKey: "devices/2", Group: "devices", VUserID: 2, DeviceLabel: "pixel-7", Started: true, Steps: 5, Crashes: crashes(2)},
+			{Name: "galaxy", SessionKey: "devices/3", Group: "devices", VUserID: 3, DeviceLabel: "galaxy", Started: true, Steps: 5, CrashesUnavailable: reason},
+		},
+		Resources: []DeviceExperienceResource{{DeviceLabel: "pixel-7", MemoryMax: DeviceExperienceValue{Value: p90(97.94)}}, {DeviceLabel: "galaxy", MemoryMax: DeviceExperienceValue{Value: p90(74.4)}}},
+	}, nil)
+	if len(entries) != 3 {
+		t.Fatalf("entries: %+v", entries)
+	}
+	for i, want := range []string{
+		"memory max 97.9 MiB (over every VUser on this device label) · crashes not available: " + reason,
+		"memory max 97.9 MiB (over every VUser on this device label) · 2 crashes",
+		"memory max 74.4 MiB · crashes not available: " + reason,
+	} {
+		if got := baselineDeviceMeasurementText(entries[i].m); got != want {
+			t.Fatalf("whole-run row %d = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestAgentFindingNamesTheRegressedDeviceAndStep(t *testing.T) {
+	experience := func(ui float64) *RunArchiveDeviceExperience {
+		devices := []DeviceExperienceDevice{
+			{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 150},
+			{Name: "pixel-8", SessionKey: "devices/2", Group: "devices", VUserID: 2, DeviceLabel: "pixel-8", Started: true, Steps: 150},
+		}
+		return deviceExperienceOf(devices, deviceTiming("pixel-7", "devices/1", "Login", 150, ui, false), deviceTiming("pixel-8", "devices/2", "Login", 150, ui, false))
+	}
+	out := compareBaselineRuns(deviceComparisonRun("current", experience(1200)), []*baselineComparisonRun{deviceComparisonRun("baseline", experience(600))},
+		BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}, defaultBaselineComparisonPolicy())
+	findings := agentRegressionFindings("current", out)
+	if len(findings) != 2 || findings[0].ID == findings[1].ID {
+		t.Fatalf("one finding per device: %+v", findings)
+	}
+	got := findings[0]
+	if !strings.Contains(got.Title, "pixel-7 / Login") || got.Metric.Unit != "ms" || got.Scope.Transaction != "Login" || got.Scope.Group != "devices" {
+		t.Fatalf("finding = %+v", got)
+	}
+}
+
+func TestBaselineLaunchRowsThatMixModesAreNotJudged(t *testing.T) {
+	launches := func(p90 float64, cold, warm int64) *RunArchiveDeviceExperience {
+		timing := deviceTiming("pixel-7", "devices/1", "Launch app", cold+warm, p90, true)
+		// Cold launches without a time are not behind the P90.
+		timing.LaunchCold, timing.LaunchWarm = cold+50, warm
+		timing.LaunchColdTimed, timing.LaunchWarmTimed = cold, warm
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 200}}, timing)
+	}
+	request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceLaunchP90Metric}}
+	for name, test := range map[string]struct {
+		current, baseline *RunArchiveDeviceExperience
+		want              string
+	}{
+		// The OS killed the app before more of the warm launches.
+		"a larger cold share is not a regression": {launches(1500, 30, 170), launches(400, 4, 196), "not_evaluated"},
+		// The OS restarted the app, so cold launches came out warm.
+		"warm launches do not pass a cold step": {launches(400, 0, 200), launches(1500, 200, 0), "not_evaluated"},
+		// 50 more cold launches have no time, so the P90s are all warm.
+		"launches without a time are no mix": {launches(400, 0, 200), launches(400, 0, 200), "passed"},
+		"a few of the other mode are judged": {launches(1500, 194, 6), launches(1000, 196, 4), "regressed"},
+	} {
+		out := compareBaselineRuns(deviceComparisonRun("current", test.current), []*baselineComparisonRun{deviceComparisonRun("baseline", test.baseline)}, request, defaultBaselineComparisonPolicy())
+		if out.Verdict.Status != test.want || len(out.Verdict.Evidence) != 1 {
+			t.Fatalf("%s: %+v", name, out.Verdict)
+		}
+		if reason := out.Verdict.Evidence[0].Reason; test.want == "not_evaluated" && !strings.Contains(reason, "mix cold and warm launches: the current run has") {
+			t.Fatalf("%s: reason %q", name, reason)
+		}
+		for _, finding := range out.Findings {
+			if finding.Category == "device" && test.want == "not_evaluated" && finding.Status != "unverified" {
+				t.Fatalf("%s: finding %+v", name, finding)
+			}
+		}
+	}
+	if got := baselineDeviceMeasurementText(&BaselineMeasurement{Device: &BaselineDeviceMeasurement{Step: "Launch app", Launch: true, LaunchP90Ms: p90(1500), Runs: 200, UISamples: 200, LaunchCold: 30, LaunchWarm: 170}}); got != "launch P90 1,500 ms · 200 samples (30 cold, 170 warm) · 0 of 200 runs failed · 0 not timed" {
+		t.Fatalf("launch row text = %q", got)
+	}
+}
+
+func TestBaselineUnreadableReportIsNotCalledAMissingObserver(t *testing.T) {
+	experience := deviceExperienceOf([]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 150}}, deviceTiming("pixel-7", "devices/1", "Login", 150, 600, false))
+	unread := deviceComparisonRun("baseline", nil)
+	unread.identity.DevicesUnavailable = "device observer rows are unavailable (the run report could not be read)"
+	out := compareBaselineRuns(deviceComparisonRun("current", experience), []*baselineComparisonRun{unread}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}, defaultBaselineComparisonPolicy())
+	if len(out.Verdict.Evidence) != 1 || !strings.Contains(out.Verdict.Evidence[0].Reason, "could not be read") || strings.Contains(out.Verdict.Evidence[0].Reason, "has no device observer rows") {
+		t.Fatalf("evidence = %+v", out.Verdict.Evidence)
+	}
+	cell := deviceRowsByName(out)["pixel-7|Login"].Baselines["baseline"]
+	if text := strings.Join(cell.Qualification, "; "); !strings.Contains(text, "The baseline's device observer rows are unavailable") || strings.Contains(text, "absent from one run") {
+		t.Fatalf("row qualification = %q", text)
+	}
+	if text := baselineDeviceSideText(cell.Measurement, out.Baselines[0]); text != "Not available" {
+		t.Fatalf("row text = %q", text)
+	}
+}
+
+func TestAgentDeviceFindingIDIgnoresOtherBaselines(t *testing.T) {
+	one := func(ui float64) *RunArchiveDeviceExperience {
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: "pixel-7", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 150}}, deviceTiming("pixel-7", "devices/1", "Login", 150, ui, false))
+	}
+	two := deviceExperienceOf([]DeviceExperienceDevice{
+		{Name: "pixel-7 (devices, VUser 1)", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "pixel-7", Started: true, Steps: 150},
+		{Name: "pixel-7 (devices, VUser 2)", SessionKey: "devices/2", Group: "devices", VUserID: 2, DeviceLabel: "pixel-7", Started: true, Steps: 150},
+	}, deviceTiming("pixel-7 (devices, VUser 1)", "devices/1", "Login", 150, 1200, false))
+	ids := func(baselines ...*baselineComparisonRun) string {
+		var names []string
+		for _, b := range baselines {
+			names = append(names, b.identity.ID)
+		}
+		out := compareBaselineRuns(deviceComparisonRun("current", one(1200)), baselines, BaselineComparisonRequest{BaselineIDs: names, RegressionMetrics: []string{baselineDeviceUIP90Metric}}, defaultBaselineComparisonPolicy())
+		findings := agentRegressionFindings("current", out)
+		if len(findings) != 1 {
+			t.Fatalf("findings = %+v", findings)
+		}
+		return findings[0].ID
+	}
+	alone := ids(deviceComparisonRun("b", one(600)))
+	if with := ids(deviceComparisonRun("b", one(600)), deviceComparisonRun("a", two)); with != alone {
+		t.Fatalf("the same regression has ID %s alone and %s beside a baseline that shares the label", alone, with)
+	}
+}
+
+// Runs that fail under load are missing from a step's times: the row names
+// them, and a clearly larger failed share does not pass.
+func TestBaselineDeviceStepWithMoreFailedRunsDoesNotPass(t *testing.T) {
+	experience := func(runs, failed int64, p50, ui float64) *RunArchiveDeviceExperience {
+		timing := deviceTiming("iPad", "devices/1", "Open order", runs, ui, false)
+		timing.Failed, timing.UIP50Ms = failed, p90(p50)
+		return deviceExperienceOf([]DeviceExperienceDevice{{Name: "iPad", SessionKey: "devices/1", Group: "devices", VUserID: 1, DeviceLabel: "iPad", Started: true, Steps: runs, FailedSteps: failed}}, timing)
+	}
+	compare := func(current, baseline *RunArchiveDeviceExperience) (*BaselineComparisonSnapshot, BaselineComparisonRow) {
+		out := compareBaselineRuns(deviceComparisonRun("current", current), []*baselineComparisonRun{deviceComparisonRun("baseline", baseline)},
+			BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}, defaultBaselineComparisonPolicy())
+		return out, deviceRowsByName(out)["iPad|Open order"]
+	}
+	finding := func(out *BaselineComparisonSnapshot, metric string) *BaselineComparisonFinding {
+		for i, f := range out.Findings {
+			if f.Category == "device" && f.Metric == metric {
+				return &out.Findings[i]
+			}
+		}
+		return nil
+	}
+	const rose = "More runs failed than in the baseline: 45 of 150 (30.0%) against 0 of 150 (0.0%). The times cover only the runs that succeeded"
+
+	out, row := compare(experience(150, 45, 500, 800), experience(150, 0, 480, 780))
+	if e := out.Verdict.Evidence[0]; out.Verdict.Status != "not_evaluated" || out.Verdict.Evaluated != 0 || e.Status != "not_evaluated" || e.Reason != rose {
+		t.Fatalf("45 failed runs do not pass: %+v", out.Verdict)
+	}
+	if !slices.Contains(row.Baselines["baseline"].Qualification, rose) {
+		t.Fatalf("the row says so: %q", row.Baselines["baseline"].Qualification)
+	}
+	if got, want := baselineDeviceMeasurementText(row.Current), "UI P90 800 ms · median 500 ms · 105 samples · 45 of 150 runs failed · 0 not timed"; got != want {
+		t.Fatalf("current %q, want %q", got, want)
+	}
+	if got, want := baselineDeviceMeasurementText(row.Baselines["baseline"].Measurement), "UI P90 780 ms · median 480 ms · 150 samples · 0 of 150 runs failed · 0 not timed"; got != want {
+		t.Fatalf("baseline %q, want %q", got, want)
+	}
+	if f := finding(out, "device failed runs"); f == nil || f.Status != "changed" || !strings.Contains(f.Message, "iPad / Open order: "+rose) {
+		t.Fatalf("finding: %+v", out.Findings)
+	}
+
+	// One or two stray failures are not a clear rise.
+	out, row = compare(experience(150, 2, 480, 780), experience(150, 0, 480, 780))
+	if out.Verdict.Status != "passed" || len(row.Baselines["baseline"].Qualification) != 0 || finding(out, "device failed runs") != nil {
+		t.Fatalf("2 failed runs: %+v %q", out.Verdict, row.Baselines["baseline"].Qualification)
+	}
+	// A baseline that failed as often is no rise.
+	if out, _ = compare(experience(150, 45, 480, 780), experience(150, 45, 480, 780)); out.Verdict.Evidence[0].Status == "regressed" || finding(out, "device failed runs") != nil {
+		t.Fatalf("equal shares: %+v", out.Verdict)
+	}
+	// Slower although the slowest runs are missing: it regressed.
+	out, _ = compare(experience(150, 45, 900, 1200), experience(150, 0, 480, 780))
+	if f := finding(out, "device UI P90"); out.Verdict.Status != "regressed" || f == nil || f.Status != "changed" {
+		t.Fatalf("slower with failures: %+v %+v", out.Verdict, out.Findings)
+	}
+	// Faster may only have lost the slow runs.
+	out, _ = compare(experience(150, 45, 300, 400), experience(150, 0, 480, 780))
+	if f := finding(out, "device UI P90"); out.Verdict.Status != "not_evaluated" || f == nil || f.Status != "unverified" {
+		t.Fatalf("faster with failures: %+v %+v", out.Verdict, out.Findings)
+	}
+	// With too few times as well, the reason names the failures first.
+	out, _ = compare(experience(150, 90, 500, 800), experience(150, 0, 480, 780))
+	if reason := out.Verdict.Evidence[0].Reason; !strings.HasPrefix(reason, "More runs failed than in the baseline: 90 of 150") || !strings.Contains(reason, "Too few samples") {
+		t.Fatalf("reason: %q", reason)
+	}
+	// Every run failed: no time, and the row still counts the failures.
+	all := experience(150, 150, 0, 0)
+	all.Timings[0].UIP50Ms, all.Timings[0].UIP90Ms, all.Timings[0].UIUnavailable = nil, nil, "no run of the step succeeded"
+	_, row = compare(all, experience(150, 0, 480, 780))
+	if got, want := baselineDeviceMeasurementText(row.Current), "no run of the step succeeded · 150 of 150 runs failed"; got != want {
+		t.Fatalf("all failed %q, want %q", got, want)
+	}
+}

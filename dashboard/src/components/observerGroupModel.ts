@@ -1,6 +1,7 @@
-// The backend's observerMaxVUsers (pkg/api/goal_controller.go): an observer
-// group is a diagnostic canary of at most five real browsers or devices.
+// The backend's observer caps (pkg/api/goal_controller.go): an observer group
+// is a diagnostic canary of a few real browsers, or of up to twenty devices.
 export const OBSERVER_MAX_VUSERS = 5
+export const DEVICE_OBSERVER_MAX_VUSERS = 20
 export const LOAD_GROUP_MAX_VUSERS = 1_000_000
 
 type GroupRole = 'load' | 'observer' | undefined
@@ -22,17 +23,22 @@ export function isObserverScriptError(message?: string): boolean {
   return Boolean(message?.includes(OBSERVER_SCRIPT_REQUIRED))
 }
 
-export function maxVUsersForRole(role: GroupRole): number {
-  return role === 'observer' ? OBSERVER_MAX_VUSERS : LOAD_GROUP_MAX_VUSERS
+/** The most VUsers an observer of this protocol may run; an unknown protocol takes the smaller cap. */
+export function observerMaxVUsers(protocol: string | undefined): number {
+  return protocol?.trim().toLowerCase() === 'appium' ? DEVICE_OBSERVER_MAX_VUSERS : OBSERVER_MAX_VUSERS
 }
 
-export function maxSharedVUsersForRoles(roles: GroupRole[]): number {
-  return roles.reduce((limit, role) => Math.min(limit, maxVUsersForRole(role)), LOAD_GROUP_MAX_VUSERS)
+export function maxVUsersForRole(role: GroupRole, protocol: string | undefined): number {
+  return role === 'observer' ? observerMaxVUsers(protocol) : LOAD_GROUP_MAX_VUSERS
 }
 
-export function clampVUsersForRole(value: number, role: GroupRole, minimum = 0): number {
+export function maxSharedVUsersForRoles(groups: Array<{ role?: GroupRole; protocol?: string }>): number {
+  return groups.reduce((limit, group) => Math.min(limit, maxVUsersForRole(group.role, group.protocol)), LOAD_GROUP_MAX_VUSERS)
+}
+
+export function clampVUsersForRole(value: number, role: GroupRole, protocol: string | undefined, minimum = 0): number {
   const finiteValue = Number.isFinite(value) ? Math.trunc(value) : minimum
-  return Math.min(maxVUsersForRole(role), Math.max(minimum, finiteValue))
+  return Math.min(maxVUsersForRole(role, protocol), Math.max(minimum, finiteValue))
 }
 
 // The single definition of "this group's demand is owned by its stages".
@@ -89,13 +95,13 @@ export function validateGroupExecutionEnvelope({
   if (role === 'observer' && !isObserverProtocol(protocol)) {
     return `${label}: ${OBSERVER_SCRIPT_REQUIRED}`
   }
-  const maximum = maxVUsersForRole(role)
+  const maximum = maxVUsersForRole(role, protocol)
   if (!Number.isSafeInteger(vusers)) {
     return `${label}: VUsers must be a positive whole number.`
   }
   if (vusers < 1 || vusers > maximum) {
     return role === 'observer'
-      ? `${label}: observer canaries must use between 1 and ${OBSERVER_MAX_VUSERS} VUsers.`
+      ? `${label}: observer canaries must use between 1 and ${maximum} VUsers.`
       : `${label}: load groups must use between 1 and ${LOAD_GROUP_MAX_VUSERS.toLocaleString()} VUsers.`
   }
   return undefined
@@ -134,12 +140,13 @@ export function scaleGroupStagesToPeak<TStage extends StageTargetEntry>(stages: 
 
 export function clampGroupIntoObserverRoleSnapshot<TStage extends StageTargetEntry>(
   group: { vusers: number; stages?: TStage[] },
+  protocol: string | undefined,
 ): { patch: { vusers?: number; stages?: TStage[] }; snapshot?: ObserverRoleClampSnapshot<TStage> } {
-  const clampedVUsers = clampVUsersForRole(group.vusers, 'observer', 1)
+  const clampedVUsers = clampVUsersForRole(group.vusers, 'observer', protocol, 1)
   const clampedStages = group.stages?.map(stage => ({
     ...stage,
     ...(stage.target_vusers !== undefined
-      ? { target_vusers: clampVUsersForRole(stage.target_vusers, 'observer') }
+      ? { target_vusers: clampVUsersForRole(stage.target_vusers, 'observer', protocol) }
       : {}),
   }))
   const vusersChanged = clampedVUsers !== group.vusers
@@ -174,9 +181,9 @@ export function newGroupRoleForScript(protocol: string | undefined, keepLoad: bo
 }
 
 /** The size a load shape keeps an observer at: its own VUsers, within the observer cap. */
-export function observerShapeSize(vusers: number): number {
+export function observerShapeSize(vusers: number, protocol: string | undefined): number {
   const size = Number.isFinite(vusers) ? Math.trunc(vusers) : 1
-  return Math.min(OBSERVER_MAX_VUSERS, Math.max(1, size))
+  return Math.min(observerMaxVUsers(protocol), Math.max(1, size))
 }
 
 /**

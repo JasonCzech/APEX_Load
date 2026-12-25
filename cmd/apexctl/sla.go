@@ -21,6 +21,45 @@ type SLASummary struct {
 	// MetricSLAResults are the run's metric SLA outcomes (route latency and
 	// monitored metrics), provider-pinned monitor rules first.
 	MetricSLAResults []analysis.MetricSLAResult `json:"metric_sla_results,omitempty"`
+	// Notes say why a goal was not judged. They are not breaches.
+	Notes []string `json:"notes,omitempty"`
+	// DeviceNotes say which device sessions were simulators or not confirmed
+	// to be real devices: the result is not an iPad's performance.
+	DeviceNotes []string `json:"device_notes,omitempty"`
+}
+
+// p95NotTimedNote is a local run's note when the P95 latency goal has no
+// timed success to judge.
+const p95NotTimedNote = "P95 latency was not judged: its transactions were not timed (" + dsl.TransactionSLANotTimedReason + ")"
+
+// p95GoalNotTimed reports that a run's successes, or those of the snapshot
+// its P95 is read from, all held a device step that was not timed.
+func p95GoalNotTimed(result *engine.RunResult) bool {
+	snap := result.FinalSnapshot
+	notTimed := snap.NotTimed - snap.NotTimedErrors
+	return result.NotTimedTransactions > 0 && result.NotTimedTransactions >= result.TotalTransactions ||
+		notTimed > 0 && notTimed >= snap.Transactions
+}
+
+// responseTimeSLAStatus is a response-time SLA row's status, with the reason
+// when its target was not judged because no success was timed.
+func responseTimeSLAStatus(row runcontract.TransactionResponseTimeSLAResult) string {
+	if row.Status == "not_evaluated" && dsl.TransactionSLAOnlyNotTimed(row.TotalCount, row.EligibleSuccessCount, row.ExcludedErrorCount) {
+		return row.Status + ": " + dsl.TransactionSLANotTimedReason
+	}
+	return row.Status
+}
+
+// slaNotJudgedLines lists the targets that judged nothing because no success
+// was timed: the notes, then one line per response-time SLA row.
+func slaNotJudgedLines(notes []string, rows []runcontract.TransactionResponseTimeSLAResult) []string {
+	lines := append([]string(nil), notes...)
+	for _, row := range rows {
+		if status := responseTimeSLAStatus(row); status != row.Status {
+			lines = append(lines, fmt.Sprintf("%s / %s: %s", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), status))
+		}
+	}
+	return lines
 }
 
 func resolveGoalConfig(script *dsl.Script, args runArgs) *runcontract.GoalConfig {
@@ -173,7 +212,9 @@ func evaluateLocalSLA(result *engine.RunResult, goalConfig *runcontract.GoalConf
 
 	if goalConfig != nil && goalConfig.P95LatencyMs != nil {
 		configured++
-		if result.TotalTransactions > 0 {
+		if p95GoalNotTimed(result) {
+			summary.Notes = append(summary.Notes, p95NotTimedNote)
+		} else if result.TotalTransactions > 0 {
 			evaluated++
 			p95Ms := float64(result.FinalSnapshot.P95) / float64(time.Millisecond)
 			if p95Ms > *goalConfig.P95LatencyMs {

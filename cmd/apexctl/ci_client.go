@@ -120,6 +120,7 @@ type CIMetrics struct {
 // CIRunResponse is returned by both create and status. Fields unavailable at
 // creation are omitted until the controller reaches a terminal state.
 type CIRunResponse struct {
+	DeviceNotes                       []string                                       `json:"device_notes,omitempty"`
 	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
 	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
 	MetricSLAResults                  []analysis.MetricSLAResult                     `json:"metric_sla_results,omitempty"`

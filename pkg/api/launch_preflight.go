@@ -574,6 +574,9 @@ func (tr *TestRunner) PreflightLaunch(req LaunchPreflightRequest) (*LaunchPrefli
 	}
 	warnings = append(warnings, observerIdentityOverlapLaunchWarnings(preview.Groups)...)
 	warnings = append(warnings, appiumLoadGroupLaunchWarnings(preview)...)
+	warnings = append(warnings, deviceGroupGeneratorLossLaunchWarnings(preview)...)
+	warnings = append(warnings, iosScriptLaunchWarnings(preview)...)
+	warnings = append(warnings, buildSnapshot.iosWDAPortLaunchWarnings(preview)...)
 
 	// Durable occurrence/reservation reads can block on another transaction.
 	// Keep them completely outside the global runner lock, then evaluate the
@@ -1396,7 +1399,7 @@ func appiumLoadGroupLaunchWarnings(test *ManagedTest) []LaunchConflict {
 					Source:     "device_observer",
 					ResourceID: name,
 					Message: fmt.Sprintf("Observer group %q is mapped by the traffic profile, which resizes it to the profile's targets; an observer above %d VUsers is refused mid-run. Remove its mapping to keep it at the size you set.",
-						name, observerMaxVUsers),
+						name, observerVUserCap(group.Protocol)),
 				})
 			}
 			continue
@@ -1411,6 +1414,29 @@ func appiumLoadGroupLaunchWarnings(test *ManagedTest) []LaunchConflict {
 			ResourceID: name,
 			Message: fmt.Sprintf("Group %q runs an Appium script as a load group, so goal-based scaling or the traffic profile may change its VUser count, and each VUser drives one device. Set the group's role to observer to keep it at the size you set.",
 				name),
+		})
+	}
+	return warnings
+}
+
+// deviceGroupGeneratorLossLaunchWarnings says that tolerating a lost
+// generator does not cover a device group: its phones may stay held by the
+// lost generator's sessions, so no other generator takes its VUsers over.
+func deviceGroupGeneratorLossLaunchWarnings(test *ManagedTest) []LaunchConflict {
+	if test == nil || !assignmentToleratesGeneratorLoss(test.Assignment) {
+		return nil
+	}
+	var warnings []LaunchConflict
+	for _, group := range test.Groups {
+		if !isDeviceGroup(group) {
+			continue
+		}
+		warnings = append(warnings, LaunchConflict{
+			Code:       "device_group_generator_loss",
+			Severity:   "warning",
+			Source:     "device_observer",
+			ResourceID: group.Name,
+			Message:    fmt.Sprintf("Group %q has a device list, so its VUsers cannot move to another generator: losing a generator that runs part of it ends the run, although the run tolerates generator loss.", group.Name),
 		})
 	}
 	return warnings
@@ -1626,7 +1652,7 @@ func (tr *TestRunner) launchCapacityEventForTestLocked(test *ManagedTest, now ti
 func (tr *TestRunner) launchCapacityEventForScenarioLocked(schedule *storage.ScenarioSchedule, scenario *StoredScenario, plannedAt time.Time) launchCapacityEvent {
 	groups := make([]TestGroup, 0, len(scenario.Scripts))
 	totalVUsers := 0
-	for _, script := range scenario.Scripts {
+	for _, script := range tr.scenarioScriptRefsLocked(scenario) {
 		totalVUsers = saturatingAddNonNegative(totalVUsers, script.VUsers)
 		groups = append(groups, TestGroup{
 			Name:                         script.Name,

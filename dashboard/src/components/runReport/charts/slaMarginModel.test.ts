@@ -18,6 +18,21 @@ describe('slaMarginRows', () => {
     expect(rows[0]).toMatchObject({ measured: 1149, limit: 800, unit: 'ms', measuredText: '1,149 ms', limitText: '800 ms' })
   })
 
+  it('judges no time of a transaction that was not timed, and still judges its error rate', () => {
+    const report = {
+      manifest: { provenance: { goal_config: { max_error_pct: 1 } } },
+      sla_rows: { 'Open list': { name: 'Open list', volume: 12, p95_ms: 480, sla_ms: 400, has_sla: true, error_pct: 0, result: 'Not timed', result_kind: 'not_timed', not_timed: 12, latency_not_timed: true } },
+      transaction_response_time_sla_results: [
+        { group: 'iPads', transaction: 'Open list', threshold_ms: 2000, total_count: 12, eligible_success_count: 0, excluded_error_count: 0, missed_count: 0, missed_pct: 0, met_pct: 0, required_met_pct: 95, status: 'not_evaluated' },
+      ],
+    } as unknown as RunArchiveReport
+    expect(slaMarginRows(report, null).map(row => [row.criterion, row.kind, row.statusLabel, row.measured])).toEqual([
+      ['error_rate', 'pass', 'Pass', 0],
+      ['latency', 'not_timed', 'Not timed', null],
+      ['response_time', 'not_timed', 'Not timed', null],
+    ])
+  })
+
   it('keeps every SLA row when nothing is collapsed', () => {
     const rows = slaMarginRows(csiReport, null).filter(row => row.criterion === 'latency')
     expect(rows.map(row => [row.name, row.kind])).toEqual([
