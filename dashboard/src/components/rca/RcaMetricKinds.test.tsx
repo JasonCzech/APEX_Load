@@ -64,12 +64,12 @@ describe('RcaMetricKinds', () => {
     await set('Source ID', 'prom')
     await set('Metric', 'busy')
     await set('Measures', 'pool')
-    expect(container.textContent).not.toContain('The limit is used only if')
+    expect(container.textContent).not.toContain('The limit is not used if')
     await set('Limit', '100')
-    expect(container.textContent).toContain('The limit is used only if this is the unit the metric is reported in.')
+    expect(container.textContent).toContain('The limit is not used if the metric is reported in another unit than this. A metric reported without a unit takes the limit as given')
     await set('Unit', 'connections')
     await submit()
-    expect(container.textContent).toContain('the limit only if the metric is reported in connections.')
+    expect(container.textContent).toContain('the limit only if the metric is reported in connections or without a unit, when it is taken as given.')
   })
 
   it('gives a metric that is evidence of nothing no limit or direction', async () => {

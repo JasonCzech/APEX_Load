@@ -110,7 +110,7 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
       ? rcaMetricKindsApi.update(projectId, current, definition)
       : rcaMetricKindsApi.create(projectId, clipRcaName(metricName(definition)), definition),
     // The controller learns a metric's unit from its values, not when this is saved.
-    definition.bound !== undefined && definition.unit ? `An analysis uses it once its run is analyzed again, and the limit only if the metric is reported in ${definition.unit}. One that cannot use the limit says so in its limitations.` : undefined)
+    definition.bound !== undefined && definition.unit ? `An analysis uses it once its run is analyzed again, and the limit only if the metric is reported in ${definition.unit} or without a unit, when it is taken as given. One whose metric has another unit says so in its limitations.` : undefined)
   }
   const edit = (row: RcaMetricKindDecision) => {
     setNotice(null)
@@ -179,7 +179,7 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
         <label className="settings-field">Limit it cannot pass (optional) <input className="settings-input" type="number" min={0} step="any" {...field('bound')} /></label>
       </>}
       <label className="settings-field">Unit (optional) <input className="settings-input" maxLength={64} {...field('unit')} /></label>
-      {draft.kind !== NONE && draft.bound.trim() !== '' && <p className="analysis-policy-note" role="note">The limit is used only if this is the unit the metric is reported in. Leave it empty to give the limit in the metric&apos;s own unit.</p>}
+      {draft.kind !== NONE && draft.bound.trim() !== '' && <p className="analysis-policy-note" role="note">The limit is not used if the metric is reported in another unit than this. A metric reported without a unit takes the limit as given, so give it on the metric&apos;s own scale. Leave the unit empty to give the limit in the metric&apos;s own unit.</p>}
       {replaces && <p className="analysis-policy-note" role="note">This metric has a decision, which saving replaces.</p>}
       <div className="settings-inline-actions">
         <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>Save decision</button>

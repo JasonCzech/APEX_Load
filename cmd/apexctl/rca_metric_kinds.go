@@ -30,7 +30,8 @@ lists the kinds there are; none makes the metric evidence of nothing. set
 replaces the metric's decision when it has one, and --revision refuses if it
 changed since you read it. The bound is the value the metric cannot pass, in
 --unit or, without one, in the metric's own unit. A bound in another unit than
-the metric is reported in is not used, and the analysis says so.
+the metric is reported in is not used, and the analysis says so. A metric
+reported without a unit takes the bound as given: give it on the metric's scale.
 Analyze a run again to use a decision (apexctl rca analyze).
 
 Common flags: --api URL --api-key KEY --bearer-token TOKEN`
@@ -69,7 +70,7 @@ func executeRCAMetricKindsCommand(ctx context.Context, args []string, out io.Wri
 	flags.set.StringVar(&decision.Metric, "metric", "", "metric name; for Prometheus, the query's ID")
 	flags.set.StringVar(&decision.Kind, "kind", "", "what it measures (apexctl rca metric-kinds kinds)")
 	flags.set.StringVar(&decision.Polarity, "polarity", "", "higher_is_worse or lower_is_worse; the kind's own when absent")
-	flags.set.StringVar(&decision.Unit, "unit", "", "unit the bound is in, which must be the metric's; its own when absent")
+	flags.set.StringVar(&decision.Unit, "unit", "", "unit the bound is in, which must be the metric's if that has one; its own when absent")
 	flags.set.Func("bound", "value the metric cannot pass", func(text string) error {
 		bound, err := strconv.ParseFloat(text, 64)
 		decision.Bound = &bound

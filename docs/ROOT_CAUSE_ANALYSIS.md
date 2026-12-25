@@ -1387,7 +1387,8 @@ device's launch and screen times.
   declared limit, and none stops a metric from being another's limit. `bound` is in
   `unit`, or without one in the metric's own. When `unit` is not the unit the metric
   is reported in, the bound is not used, a declared limit stays, and the analysis
-  says so (`metric_semantics_bound_unit`). Decisions are revisioned
+  says so (`metric_semantics_bound_unit`). A metric reported without a unit takes
+  the bound as given. Decisions are revisioned
   and have their own allowance of 1,000 per project. They are frozen into the
   evidence revision with their digest, the analysis's `metric_kinds` input, so
   a changed decision makes a new analysis. Of two that name one metric, the
