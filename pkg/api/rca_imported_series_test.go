@@ -142,7 +142,7 @@ func TestRCAImportedSeriesReportsWhatItCannotRead(t *testing.T) {
 	budgeter := rca.NewBudgeter(rca.DefaultBudget, nil, nil)
 	// Native analysis off for the project: nothing is read, and it says so.
 	t.Setenv("APEXLOAD_ANALYSIS_PROJECTS", "")
-	series, limitations, err := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
+	series, _, limitations, err := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if err != nil || len(series) != 0 || limitationCodes(limitations) != limitationImportedDatasetUnavailable {
 		t.Fatalf("%+v %+v %v", series, limitations, err)
 	}
@@ -151,22 +151,22 @@ func TestRCAImportedSeriesReportsWhatItCannotRead(t *testing.T) {
 	available := rcaNativeAnalysisAvailable
 	t.Cleanup(func() { rcaNativeAnalysisAvailable = available })
 	rcaNativeAnalysisAvailable = func() bool { return false }
-	if _, limitations, err := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); err != nil || limitationCodes(limitations) != limitationImportedDatasetUnavailable {
+	if _, _, limitations, err := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); err != nil || limitationCodes(limitations) != limitationImportedDatasetUnavailable {
 		t.Fatalf("unavailable build: %+v %v", limitations, err)
 	}
 	rcaNativeAnalysisAvailable = func() bool { return true }
 	// A frozen dataset that no longer matches is reported, never read.
-	series, limitations, err = server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
+	series, _, limitations, err = server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if err != nil || len(series) != 0 || limitationCodes(limitations) != limitationImportedDatasetChanged {
 		t.Fatalf("%+v %+v %v", series, limitations, err)
 	}
 	// Without intervals there is no window to read.
-	if _, limitations, _ := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, nil, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); limitationCodes(limitations) != limitationImportedDatasetUnavailable {
+	if _, _, limitations, _ := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, nil, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); limitationCodes(limitations) != limitationImportedDatasetUnavailable {
 		t.Fatalf("%+v", limitations)
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := server.rcaImportedSeries(cancelled, storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); err == nil {
+	if _, _, _, err := server.rcaImportedSeries(cancelled, storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); err == nil {
 		t.Fatal("cancellation was not reported")
 	}
 }

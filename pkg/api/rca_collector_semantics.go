@@ -212,6 +212,7 @@ func sampledMetricSeries(manifest *RunArchiveManifest, resources []ResourceSampl
 func joinSampledMetrics(input *rca.DetectionInput, sampled []rca.Series, budget rca.Budget) {
 	if room := rcaSeriesRoom(input.Series, budget); room >= 0 && len(sampled) > room {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d metrics of the resource samples", len(sampled)-room)})
+		input.LeaveOut(sampled[room:]...)
 		sampled = sampled[:room]
 	}
 	input.Series = append(input.Series, sampled...)

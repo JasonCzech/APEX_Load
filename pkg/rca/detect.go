@@ -339,6 +339,8 @@ type DetectionInput struct {
 	Levels   []LoadLevel
 	Series   []Series
 	Baseline *DetectionBaseline
+	// LeftOut are the series the caller had no room for (LeaveOut).
+	LeftOut []Series
 	// Limitations the caller found while building the series.
 	Limitations []Limitation
 	// DocumentsIncomplete says the run's own browser document evidence was
@@ -357,6 +359,15 @@ type DetectionInput struct {
 	// there are too many, and null the null table; unset they are the defaults.
 	lead time.Duration
 	null *nullTable
+}
+
+// LeaveOut records series the caller had no room for, without their points, so
+// that they count as never looked at (DetectionTests.Skipped).
+func (i *DetectionInput) LeaveOut(series ...Series) {
+	for _, s := range series {
+		s.Points, s.Widths = nil, nil
+		i.LeftOut = append(i.LeftOut, s)
+	}
 }
 
 // JudgedSeries records, per scope, the series detection compared with a
@@ -667,7 +678,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	isSymptom := func(a Anomaly) bool { return symptomKind(a, kindOf[a.Series]) != "" }
 	isDetail := func(a Anomaly) bool { return kindOf[a.Series].role() == RoleDetail }
 	var untested *Limitation
-	if detection.Tests, untested = out.controlDiscoveries(offered[:reached], offered[reached:], input.targets); untested != nil {
+	if detection.Tests, untested = out.controlDiscoveries(offered[:reached], slices.Concat(offered[reached:], input.LeftOut), input.targets); untested != nil {
 		limitations = append(limitations, *untested)
 	}
 	out.boundDeviceBursts(isDevice, isSymptom)

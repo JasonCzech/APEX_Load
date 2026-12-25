@@ -152,13 +152,27 @@ type rcaSeriesReader struct {
 	series    map[string]*rca.Series
 	// coarsening widens the buckets of a series longer than maxPoints.
 	coarsening map[string]*rca.Coarsening
-	// left are the series left out over the limit.
-	left          map[string]bool
-	droppedSeries int
+	// left are the series left out over the limit, without points.
+	left map[string]rca.Series
 }
 
 func newRCASeriesReader(limit, maxPoints int) *rcaSeriesReader {
-	return &rcaSeriesReader{limit: limit, maxPoints: maxPoints, series: map[string]*rca.Series{}, coarsening: map[string]*rca.Coarsening{}, left: map[string]bool{}}
+	return &rcaSeriesReader{limit: limit, maxPoints: maxPoints, series: map[string]*rca.Series{}, coarsening: map[string]*rca.Coarsening{}, left: map[string]rca.Series{}}
+}
+
+// leave notes a series left out.
+func (r *rcaSeriesReader) leave(s rca.Series) {
+	s.Points, s.Widths = nil, nil
+	r.left[s.ID] = s
+}
+
+// leftOut returns the series left out, in ID order.
+func (r *rcaSeriesReader) leftOut() []rca.Series {
+	out := make([]rca.Series, 0, len(r.left))
+	for _, id := range slices.Sorted(maps.Keys(r.left)) {
+		out = append(out, r.left[id])
+	}
+	return out
 }
 
 // add appends a point to a series, creating it from template when it is new.
@@ -166,9 +180,8 @@ func (r *rcaSeriesReader) add(template *rca.Series, point rca.SeriesPoint) {
 	s := r.series[template.ID]
 	if s == nil {
 		if r.limit >= 0 && len(r.series) >= r.limit {
-			if !r.left[template.ID] {
-				r.droppedSeries++
-				r.left[template.ID] = true
+			if _, noted := r.left[template.ID]; !noted {
+				r.leave(*template)
 			}
 			return
 		}
@@ -187,10 +200,10 @@ func (r *rcaSeriesReader) add(template *rca.Series, point rca.SeriesPoint) {
 
 // take moves another reader's series in, in ID order, as far as the limit goes.
 func (r *rcaSeriesReader) take(other *rcaSeriesReader) {
-	r.droppedSeries += other.droppedSeries
+	maps.Copy(r.left, other.left)
 	for _, id := range slices.Sorted(maps.Keys(other.series)) {
 		if r.limit >= 0 && len(r.series) >= r.limit {
-			r.droppedSeries++
+			r.leave(*other.series[id])
 			continue
 		}
 		r.series[id] = other.series[id]
@@ -244,6 +257,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		joint = newRCASeriesReader(limit, budget.MaxSeriesPoints)
 	}
 	addSummaryLLMSeries(transactions, archiveIdentityScope(manifest), summaries)
+	input.LeaveOut(transactions.leftOut()...)
 	judged := transactions.list()
 	jointSeries := joint.list()
 	var percentiles, phases []rca.Series
@@ -268,6 +282,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		input.Limitations = append(input.Limitations, rows.steps.limitations()...)
 		if limit >= 0 {
 			if ownDropped = max(0, len(own)-limit); ownDropped > 0 {
+				input.LeaveOut(own[limit:]...)
 				own = own[:limit]
 				input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDependencySeriesCut, Detail: fmt.Sprintf("the series budget left out %d dependency series", ownDropped)})
 			}
@@ -280,6 +295,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		if limit >= 0 && len(messages) > limit {
 			ownDropped += len(messages) - limit
 			input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationMessagingDimensionsCut, Detail: fmt.Sprintf("the series budget left out %d client measures of queues and topics", len(messages)-limit)})
+			input.LeaveOut(messages[limit:]...)
 			messages = messages[:limit]
 		}
 		own = append(own, messages...)
@@ -292,6 +308,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		if limit >= 0 && len(protocols) > limit {
 			ownDropped += len(protocols) - limit
 			input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDependencySeriesCut, Detail: fmt.Sprintf("the series budget left out %d series protocols gave of their dependencies", len(protocols)-limit)})
+			input.LeaveOut(protocols[limit:]...)
 			protocols = protocols[:limit]
 		}
 		own, detail = append(own, protocols...), append(detail, protocolDetail...)
@@ -306,7 +323,8 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 			unreadable("the brokers' state", err)
 		}
 		input.Limitations = append(input.Limitations, cut...)
-		own, ownDropped = append(own, brokers...), ownDropped+dropped
+		own, ownDropped = append(own, brokers...), ownDropped+len(dropped)
+		input.LeaveOut(dropped...)
 		if limit >= 0 {
 			limit = max(0, limit-len(brokers))
 		}
@@ -336,8 +354,9 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	if rated := read.rated; rated > 0 {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationCumulativeSeriesRated, Detail: fmt.Sprintf("%d counter series were read as the count added per bucket between samples; a counter reset is a gap", rated)})
 	}
-	if read.cut || monitors.droppedSeries > 0 {
-		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget or analysis budget left out monitor evidence (%d series)", monitors.droppedSeries)})
+	input.LeaveOut(monitors.leftOut()...)
+	if read.cut || len(monitors.left) > 0 {
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget or analysis budget left out monitor evidence (%d series)", len(monitors.left))})
 	}
 	// The devices' crash counts and then what they sampled (a few series per
 	// device) come next.
@@ -352,14 +371,17 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		ran = rows.devices
 	}
 	input.Limitations = append(input.Limitations, addDeviceMetricSeries(devices, manifest, summaries, ran)...)
-	if devices.droppedSeries > 0 {
-		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d device series", devices.droppedSeries)})
+	input.LeaveOut(devices.leftOut()...)
+	if len(devices.left) > 0 {
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d device series", len(devices.left))})
 	}
 	// Joint action-dimension slices take what the series budget leaves.
-	jointDropped := joint.droppedSeries
+	input.LeaveOut(joint.leftOut()...)
+	jointDropped := len(joint.left)
 	if limit >= 0 {
 		if remaining := max(0, limit-len(monitors.series)-len(devices.series)); len(jointSeries) > remaining {
 			jointDropped += len(jointSeries) - remaining
+			input.LeaveOut(jointSeries[remaining:]...)
 			jointSeries = jointSeries[:remaining]
 		}
 	}
@@ -367,7 +389,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d joint action-dimension series", jointDropped)})
 	}
 	// One record of what the budget cut, across every kind of series.
-	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(own) + ownDropped + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
+	budgeter.Series(len(transactions.series) + len(transactions.left) + len(own) + ownDropped + len(monitors.series) + len(monitors.left) + len(jointSeries) + jointDropped + len(devices.series) + len(devices.left))
 	input.Series = slices.Concat(judged, own, monitors.list(), jointSeries, devices.list(), percentiles, detail, failures, phases, actionDetail)
 	if rows != nil {
 		rows.devices.markHubTimeApart(input.Series)
@@ -375,6 +397,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	if budget.MaxSeries > 0 {
 		var dropped []rca.Series
 		input.Series, dropped = trimRCAYieldingSeries(input.Series, budget.MaxSeries)
+		input.LeaveOut(dropped...)
 		input.Limitations = append(input.Limitations, rcaYieldedLimitations(dropped)...)
 	}
 	return input, nil
@@ -837,12 +860,12 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 		// the actions say which request did.
 		for _, id := range slices.Sorted(maps.Keys(actions.reader.series)) {
 			if transactions.reader.limit >= 0 && len(transactions.reader.series) >= transactions.reader.limit {
-				transactions.reader.droppedSeries++
+				transactions.reader.leave(*actions.reader.series[id])
 				continue
 			}
 			transactions.reader.series[id] = actions.reader.series[id]
 		}
-		transactions.reader.droppedSeries += actions.reader.droppedSeries
+		maps.Copy(transactions.reader.left, actions.reader.left)
 		limitations = append(limitations, rca.Limitation{Code: limitationActionsJudged, Detail: "the run's scripts defined no business transactions, so its actions were judged beside their automatic per-iteration transactions"})
 	}
 	if left := len(actionNames) - len(actions.names); asDetail && left > 0 {
@@ -855,8 +878,8 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 	if len(chosen.names) == 0 {
 		limitations = append(limitations, rca.Limitation{Code: limitationIntervalDistributionsMissing, Detail: "no transaction intervals were available, so only provider series were judged"})
 	}
-	if chosen.reader.droppedSeries > 0 {
-		limitations = append(limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d %s series", chosen.reader.droppedSeries, chosen.dimension)})
+	if len(chosen.reader.left) > 0 {
+		limitations = append(limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d %s series", len(chosen.reader.left), chosen.dimension)})
 	}
 	return chosen.reader, joint.reader, detail, limitations, nil
 }

@@ -559,9 +559,9 @@ type brokerPoll struct {
 // of its partitions, and dead letters, those of forwarded messages apart. An entity named exactly as a dependency
 // of the run belongs to it. A poll that observed nothing, or only what was
 // older than the time between polls, is a gap.
-func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, clients *messagingCollector, budgeter *rca.Budgeter, limit, maxPoints int) ([]rca.Series, int, []rca.Limitation, error) {
+func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, clients *messagingCollector, budgeter *rca.Budgeter, limit, maxPoints int) (series, leftOut []rca.Series, limits []rca.Limitation, err error) {
 	if manifest.MonitorManagementFile == "" || clients == nil {
-		return nil, 0, nil, nil
+		return nil, nil, nil, nil
 	}
 	var limitations []rca.Limitation
 	read := 0
@@ -643,13 +643,13 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 			}
 		}
 	})); err != nil || len(limitations) > 0 {
-		return nil, 0, limitations, err
+		return nil, nil, limitations, err
 	}
 	if len(stats) == 0 {
 		if polls > 0 {
 			limitations = append(limitations, rca.Limitation{Code: limitationBrokerSnapshotStale, Detail: fmt.Sprintf("none of %d polls of the brokers observed anything", polls)})
 		}
-		return nil, 0, limitations, nil
+		return nil, nil, limitations, nil
 	}
 	// A name two brokers share does not say which of them the run used.
 	brokers := map[string]map[[2]string]bool{}
@@ -774,7 +774,7 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 		}
 		staleness[s.SourceID] = count
 	})); err != nil {
-		return nil, 0, limitations, err
+		return nil, nil, limitations, err
 	}
 	var old []string
 	for _, source := range slices.Sorted(maps.Keys(staleness)) {
@@ -791,13 +791,13 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 	if silent > 0 {
 		limitations = append(limitations, rca.Limitation{Code: limitationMessagingIncomplete, Detail: fmt.Sprintf("%d partitions seldom or never reported both a committed offset and an end, so they are not in their consumer group's lag", silent)})
 	}
-	if reader.droppedSeries > 0 {
-		limitations = append(limitations, rca.Limitation{Code: limitationManagementSeriesCut, Detail: fmt.Sprintf("the series budget left out %d series of the brokers' state", reader.droppedSeries)})
+	if len(reader.left) > 0 {
+		limitations = append(limitations, rca.Limitation{Code: limitationManagementSeriesCut, Detail: fmt.Sprintf("the series budget left out %d series of the brokers' state", len(reader.left))})
 	}
 	out := slices.DeleteFunc(reader.list(), func(s rca.Series) bool {
 		return !slices.ContainsFunc(s.Points, func(p rca.SeriesPoint) bool { return p.Valid })
 	})
-	return out, reader.droppedSeries, limitations, nil
+	return out, reader.leftOut(), limitations, nil
 }
 
 // listSome names the first items and counts the rest.

@@ -182,6 +182,13 @@ func TestRCADetectionEvidenceBudgetAndUnreadableSidecars(t *testing.T) {
 	if cut := budgeter.Truncations(); len(cut) != 1 || cut[0].Limit != rca.BudgetSeries || cut[0].Offered != 5 {
 		t.Fatalf("truncations %+v", cut)
 	}
+	// The analysis says that it never looked at the one left out.
+	if len(input.LeftOut) != 1 || input.LeftOut[0].Kind != rca.SeriesProvider || input.LeftOut[0].Points != nil {
+		t.Fatalf("left out %+v", input.LeftOut)
+	}
+	if _, detection, _ := rca.Detect(input, rca.DefaultDetectParams, budgeter); len(detection.Tests) != 2 || detection.Tests[1].Skipped != 1 || !strings.Contains(strings.Join(rcaChangeTestLines(detection.Tests), " "), "1 series not looked at") {
+		t.Fatalf("%+v", detection.Tests)
+	}
 	// A corrupt sidecar costs its evidence, not the analysis.
 	if err := os.WriteFile(filepath.Join(record.ArchivePath, "monitor_points.jsonl"), []byte("{not json\n"), 0o600); err != nil {
 		t.Fatal(err)

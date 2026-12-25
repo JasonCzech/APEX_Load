@@ -1549,6 +1549,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	joinSampledMetrics(&input.Detection, sampled, budget)
 	generators.join(whole, rcaSeriesRoom(input.Detection.Series, budget))
 	input.Detection.Series = append(input.Detection.Series, generators.series...)
+	input.Detection.LeaveOut(generators.leftOut...)
 	input.Detection.Limitations = append(input.Detection.Limitations, generators.limitations...)
 	if baselineArchive != nil {
 		baselineArchive.runGenerators = generators
@@ -1573,11 +1574,12 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		if budget.MaxSeries > 0 {
 			limit = max(0, budget.MaxSeries-rcaPrimarySeries(input.Detection.Series))
 		}
-		imported, limitations, err := s.rcaImportedSeries(ctx, normalizeProjectID(analysis.ProjectID), analysis.TestID, evidence.Datasets, summaries, limit, budgeter, budget.MaxWallTime/rcaImportedReadShare, semantics)
+		imported, leftOut, limitations, err := s.rcaImportedSeries(ctx, normalizeProjectID(analysis.ProjectID), analysis.TestID, evidence.Datasets, summaries, limit, budgeter, budget.MaxWallTime/rcaImportedReadShare, semantics)
 		if err != nil {
 			return nil, err
 		}
 		input.Detection.Series = append(input.Detection.Series, imported...)
+		input.Detection.LeaveOut(leftOut...)
 		input.Detection.Limitations = append(input.Detection.Limitations, limitations...)
 	}
 	input.Detection.Limitations = append(input.Detection.Limitations, semantics.limitations()...)
@@ -1606,6 +1608,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	if budget.MaxSeries > 0 {
 		var gaveWay []rca.Series
 		input.Detection.Series, gaveWay = trimRCAYieldingSeries(input.Detection.Series, budget.MaxSeries)
+		input.Detection.LeaveOut(gaveWay...)
 		input.Detection.Limitations = append(input.Detection.Limitations, rcaYieldedLimitations(gaveWay)...)
 	}
 	if frozen && evidence.DatasetsTruncated {

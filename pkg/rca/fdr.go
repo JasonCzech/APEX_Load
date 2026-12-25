@@ -26,7 +26,8 @@ type DetectionTests struct {
 	Family string `json:"family"`
 	// Tested counts the tests, one per series and scope, and Untested the
 	// series looked at with none: no level of theirs had a baseline. Skipped are
-	// those never looked at, as a limit of the analysis was reached first.
+	// those never looked at, as a limit of the analysis was reached first, here or
+	// where its evidence was read (DetectionInput.LeftOut).
 	// Series of events are judged by count and are in none.
 	Tested   int `json:"tested"`
 	Untested int `json:"untested"`
@@ -118,7 +119,7 @@ func (t levelTest) chance(null *nullTable) float64 {
 // levels, times how many there were. The Benjamini-Hochberg procedure keeps the
 // tests of a family that hold at most a share FDRLevel of chance ones. A
 // symptom that breached a limit matters whatever its chance. skipped are the
-// series detection never came to.
+// series detection never came to, or was not given.
 func (o *detectOutput) controlDiscoveries(series, skipped []Series, targets []Target) ([]DetectionTests, *Limitation) {
 	null := cmp.Or(o.null, nullScores())
 	if stale := null.stale(o.params); stale || o.params.FDRLevel <= 0 {

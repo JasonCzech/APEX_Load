@@ -132,6 +132,22 @@ func TestSeriesNeverLookedAtAreCountedApart(t *testing.T) {
 	}
 }
 
+// Nor is one its caller had no room for, which is where the series budget cuts.
+func TestSeriesLeftOutByTheCallerAreSkipped(t *testing.T) {
+	monitors := familySeries("monitor/m", RoleCause, 0, 6, 0)
+	input := DetectionInput{Levels: oneLevel(360), Series: append(familySeries("transaction/t", RoleSymptom, 0, 1, 0), monitors[:2]...)}
+	input.LeaveOut(monitors[2:]...)
+	for _, s := range input.LeftOut {
+		if s.Points != nil {
+			t.Fatalf("%s keeps its points", s.ID)
+		}
+	}
+	_, detection, _ := detect(t, input)
+	if symptoms, causes := detection.Tests[0], detection.Tests[1]; symptoms.Skipped != 0 || causes.Tested != 2 || causes.Untested != 0 || causes.Skipped != 4 {
+		t.Fatalf("%+v", detection.Tests)
+	}
+}
+
 // weakSymptom is a run in which one symptom changed no more than chance allows
 // among so many.
 func weakSymptom(t *testing.T) (DetectionInput, string) {

@@ -71,6 +71,8 @@ func generatorValues(sample ResourceSample, gcPct float64) []float64 {
 type generatorEvidence struct {
 	names  []string
 	series []rca.Series
+	// leftOut are those the series budget had no room for.
+	leftOut []rca.Series
 	// limitations say what of it is missing.
 	limitations []rca.Limitation
 }
@@ -262,6 +264,7 @@ func (g *generatorEvidence) join(whole []rca.Series, limit int) {
 	g.series = append(whole, g.series...)
 	if limit >= 0 && len(g.series) > limit {
 		g.limitations = append(g.limitations, rca.Limitation{Code: limitationGeneratorSeriesCut, Detail: fmt.Sprintf("the series budget left out %d load generator series", len(g.series)-limit)})
+		g.leftOut = g.series[limit:]
 		g.series = g.series[:limit]
 	}
 }

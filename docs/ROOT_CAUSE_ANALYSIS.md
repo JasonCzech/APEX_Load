@@ -858,7 +858,7 @@ evidence.
   that breached a target, and series of events, are never rejected.
   `detection.tests` counts for each family what was `tested`, `untested` (no
   baseline at any level), `skipped` (never looked at, as the series, wall-time or
-  heap budget was reached first) and `rejected`, at which `level`. The panel, the
+  heap budget was reached first, also where the evidence was read) and `rejected`, at which `level`. The panel, the
   Engineer exports and `apexctl rca show` say it as "Changes tested against
   chance". With parameters the table was not made
   for nothing is rejected (`fdr_not_applied`). After a change of the detector
