@@ -125,6 +125,8 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
       { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', confidence: 'medium', severity: 'minor', explains: ['Checkout · p95 latency'],
         impact: rcaTestImpact,
         chain: ['builtin:service.cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency'], competing: ['Garbage collection'],
+        reasons: ['The evidence is connected to the symptom through the run\'s graph', 'The evidence began before the symptom by more than both onsets\' uncertainty'],
+        limitations: ['The competing cause Database wait could not be judged: db wait not measured'],
         falsification: 'CPU stays below saturation while latency rises',
         disproof_status: 'holds', disproof: 'not met. builtin:service.cpu.time · Dynatrace changed as the cause would.', owner: 'Service owner',
         next_steps: [
@@ -134,6 +136,7 @@ export function rcaTestReportView(overrides: Partial<ReportRootCause> = {}): Rep
         ] },
       { id: 'hypothesis-gc', rank: 2, title: 'Garbage collection', confidence: 'low', severity: 'minor', explains: ['Checkout · p95 latency'],
         impact: rcaTestImpact,
+        reasons: ['No used graph path connects the evidence to the symptom; approve the dependency\'s mapping to connect it'], competing: ['Resource pressure'],
         contradicting: ['monitor_points.jsonl#monitor/prometheus/prom/jvm_gc_seconds_rate/0123456789ab'], falsification: 'GC pauses stay flat while latency rises' },
     ],
     observations: [{ category: 'oracle_db', severity: 'warning', title: 'Oracle database telemetry needs review', text: 'lock waits peaked at 4.0.', evidence: ['oracle_db'] }],

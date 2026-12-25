@@ -27,47 +27,29 @@ import {
   rcaAnomalyWindow,
   rcaClaimLabel,
   rcaClaimText,
-  rcaCollapseLabels,
-  rcaAddedTimeText,
-  rcaAttributionLines,
-  rcaContributionText,
-  rcaBreachedTargets,
-  rcaErrorDetails,
-  rcaStateLines,
-  rcaSymptomLabel,
   rcaEvidenceLabel,
   rcaEvidenceLink,
   rcaConfidenceLabel,
-  rcaHypothesisPath,
   rcaHypothesisWindow,
   rcaLargestChanges,
-  rcaLimitationLabel,
-  rcaLimitationText, rcaMappingImpactText, rcaMappingTargetText,
+  rcaMappingImpactText, rcaMappingTargetText,
   rcaOriginLabel,
   rcaOutcomeLabel,
   rcaReasonText,
   rcaRankingSentence,
-  rcaLimitationDetail,
   rcaSeriesInWords,
   rcaSeriesLabel,
+  rcaServerText,
   rcaSignatureLabel,
   rcaStatusLabel,
   rcaTone,
   rcaValidityConcerns,
   rcaValidityLabel,
-  rcaAgainst,
-  rcaBaselineSelectionText,
-  rcaLoadResponseText,
   rcaRunChangeText,
   rcaScopeText,
   rcaValidityReasonLabel,
   sameRcaWindow,
   type RcaWindow,
-  rcaRelationText,
-  rcaHypothesisRelations,
-  rcaFaultLines,
-  rcaUnexplainedLabels,
-  rcaTemporalText,
   rcaImpactLabel,
   rcaObservationText,
   rcaToldHypothesis,
@@ -193,33 +175,13 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
     if (await copyTextToClipboard(await handoff())) return 'Copied as a ticket, in Markdown.'
     throw new Error('The browser did not let the ticket be copied.')
   }
-  const anomaly = (id: string) => assessment.anomalies.find(a => a.id === id)
-  const label = (id: string) => rcaSymptomLabel(assessment, id)
   const title = rcaSignatureLabel(hypothesis.signature)
-  // One line per cause and relation: a cause that preceded several changes
-  // (or the same series' changes at different onsets) is read once.
-  const chainGroups = new Map<string, { cause: string; relation: string; detail: string; effects: string[] }>()
-  for (const step of hypothesis.chain) {
-    const cause = anomaly(step.from)
-    const causeText = `${label(step.from)}${cause ? ` (${formatRcaEffect(cause)})` : ''}`
-    const relation = rcaRelationText(step.relation)
-    const detail = rcaTemporalText(step.temporal)
-    const key = `${causeText}\u0000${relation}\u0000${detail}`
-    const group = chainGroups.get(key) || { cause: causeText, relation, detail, effects: [] }
-    group.effects.push(label(step.to))
-    chainGroups.set(key, group)
-  }
-  const path = rcaHypothesisPath(assessment, hypothesis)
   const events = hypothesis.supporting.filter(ref => ref.title)
-  const chain = [
-    ...[...chainGroups].map(([key, g]) => ({ key, text: `${g.cause} ${g.relation} ${rcaCollapseLabels(g.effects).join(', ')}${g.detail}` })),
-    ...rcaStateLines(hypothesis, assessment).map(text => ({ key: text, text })),
-  ]
   return (
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
       <div className="rca-hypothesis-heading">
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
-        <span title={hypothesis.confidence_reasons[0] ? rcaSeriesInWords(assessment, hypothesis.confidence_reasons[0], rcaReasonText) : undefined}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
+        <span title={told?.reasons?.[0]}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
         {told?.severity && <span title={told.impact?.[0]}><RcaBadge tone={rcaTone(told.severity)}>{rcaImpactLabel(told.severity)}</RcaBadge></span>}
         {told?.accepted && <span title={told.accepted.text}><RcaBadge tone="info">Accepted</RcaBadge></span>}
         {selected
@@ -228,25 +190,25 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
       </div>
       {acceptance}
       <RcaCurrentVerdicts verdicts={verdicts} />
-      <p><strong>Explains:</strong> {rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded'}</p>
+      <p><strong>Explains:</strong> {told?.explains?.join('; ') || 'No symptom recorded'}</p>
       {(told?.impact?.length ?? 0) > 0 && <div><strong>Impact:</strong><ul aria-label="Impact">{told!.impact!.map(line => <li key={line}>{line}</li>)}</ul></div>}
-      {rcaHypothesisRelations(hypothesis, assessment).map(line => <p key={line}><strong>Related causes:</strong> {line}</p>)}
-      {hypothesis.explains_pct != null && <p><strong>Added time:</strong> {rcaAddedTimeText(hypothesis)}</p>}
-      {path && <p><strong>Path:</strong> {path}</p>}
-      {chain.length > 0 && <ul className="rca-chain" aria-label="Evidence chain">{chain.map(line => <li key={line.key}>{line.text}</li>)}</ul>}
+      {told?.relation?.map(line => <p key={line}><strong>Related causes:</strong> {line}</p>)}
+      {told?.added_time && <p><strong>Added time:</strong> {told.added_time}</p>}
+      {(told?.path?.length ?? 0) > 0 && <p><strong>Path:</strong> {told!.path!.join(' → ')}</p>}
+      {(told?.chain?.length ?? 0) > 0 && <ul className="rca-chain" aria-label="Evidence chain">{told!.chain!.map(line => <li key={line}>{line}</li>)}</ul>}
       {hypothesis.confidence_cap && <p><strong>Confidence limited:</strong> {rcaSeriesInWords(assessment, hypothesis.confidence_cap.reason, rcaReasonText)}</p>}
       <details>
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>
-        <ul>{hypothesis.confidence_reasons.map((reason, i) => <li key={i}>{rcaSeriesInWords(assessment, reason, rcaReasonText)}</li>)}</ul>
+        <ul>{told?.reasons?.map((reason, i) => <li key={i}>{reason}</li>)}</ul>
       </details>
       {told?.probability_text && <p><strong>Probability:</strong> {told.probability_text}</p>}
       <RcaUndecidedMappings assessment={assessment} hypothesis={hypothesis} onReviewMapping={onReviewMapping} />
-      <p><strong>Contradicting evidence:</strong> {hypothesis.contradicting.length ? hypothesis.contradicting.map((ref, i) => <code key={i} className="rca-locator">{rcaEvidenceLabel(ref)}</code>) : 'None found.'}</p>
+      <p><strong>Contradicting evidence:</strong> {told?.contradicting?.length ? told.contradicting.map((text, i) => <code key={i} className="rca-locator">{text}</code>) : 'None found.'}</p>
       {events.length > 0 && <div><strong>Recorded events:</strong><ul aria-label="Recorded events">{events.map((ref, i) => {
         const link = rcaEvidenceLink(ref)
         return <li key={i}>{link ? <a href={link} target="_blank" rel="noopener noreferrer">{rcaEvidenceLabel(ref)}</a> : rcaEvidenceLabel(ref)}</li>
       })}</ul></div>}
-      {hypothesis.competing.length > 0 && <p><strong>Also supported:</strong> {hypothesis.competing.map(rcaSignatureLabel).join(', ')}</p>}
+      {(told?.competing?.length ?? 0) > 0 && <p><strong>Also supported:</strong> {told!.competing!.join(', ')}</p>}
       <p className="rca-falsification"><strong>Would disprove it:</strong> {hypothesis.falsification || 'No falsification check is defined for this signature.'}</p>
       {told?.disproof && <p><strong>Disproof check:</strong> {told.disproof}</p>}
       {(told?.next_steps?.length ?? 0) > 0 && <div><strong>Next steps:</strong><ol aria-label="Next steps">{told!.next_steps!.map(step => {
@@ -254,7 +216,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
         return <li key={`${step.text} ${step.connection_id || ''}`}>{link ? <a href={link} target="_blank" rel="noopener noreferrer">{step.text}</a> : step.text}</li>
       })}</ol></div>}
       {told?.owner && <p><strong>Likely owner:</strong> {told.owner}</p>}
-      {hypothesis.limitations.length > 0 && <ul className="rca-limitations" aria-label="Hypothesis limitations">{hypothesis.limitations.map((item, i) => <li key={i}>{rcaSeriesInWords(assessment, item, rcaLimitationText)}</li>)}</ul>}
+      {(told?.limitations?.length ?? 0) > 0 && <ul className="rca-limitations" aria-label="Hypothesis limitations">{told!.limitations!.map((item, i) => <li key={i}>{item}</li>)}</ul>}
       <div className="rca-hypothesis-actions" role="group" aria-label={`Use hypothesis ${hypothesis.rank}`}>
         <button type="button" className="btn btn-sm btn-ghost" disabled={busy} title="What, where, when, evidence, next steps and exemplar traces, for whoever can fix it" onClick={() => void act(copyHandoff)}>Copy as ticket</button>
         {actions && <>
@@ -413,8 +375,11 @@ export default function RootCausePanel({ testId, model, report, history, history
   const assessment = response?.assessment
   const pinned = response?.analysis_id ? { analysis: response.analysis_id, rev: response.revision ? String(response.revision) : undefined } : {}
   const selected = assessment?.hypotheses.find(h => h.id === route.hypothesis)
-  const faults = assessment ? rcaFaultLines(assessment) : []
-  const unexplained = assessment ? rcaUnexplainedLabels(assessment) : []
+  // What the server's view of the analysis says is shown as it says it: only the
+  // times in it are written in the page's zone.
+  const view = response?.view
+  const faults = view?.faults || []
+  const unexplained = view?.unexplained || []
   const window = parseRcaWindow(route.window)
   const pending = response?.state === 'queued' || response?.state === 'running'
   // The newest analysis may be queued or running (an automatic one, say)
@@ -456,14 +421,15 @@ export default function RootCausePanel({ testId, model, report, history, history
     : rcaOutcomeLabel(assessment?.outcome || '')
   const outcomeTone = assessment?.outcome === 'supported' && leading ? rcaTone(leading.confidence) : 'warning'
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
-  const contributed = (assessment?.anomalies || []).filter(a => a.contributions?.length)
+  const contributed = view?.contributions || []
+  const attributed = view?.attributions || []
+  const limitations = view?.limitations || []
   const responses = assessment?.load_response || []
   const changes = assessment?.changes || []
-  const chosen = rcaBaselineSelectionText(assessment?.baseline_selection)
-  const bends = responses.map(r => rcaLoadResponseText(assessment!, r)).filter(Boolean)
-  const observations = response?.view?.observations || []
-  const breached = assessment ? rcaBreachedTargets(assessment, formatRcaTime) : []
-  const failed = (assessment?.anomalies || []).filter(a => rcaErrorDetails(a, formatRcaTime).length > 0)
+  const bends = view?.load_response || []
+  const observations = view?.observations || []
+  const breached = view?.targets || []
+  const failed = view?.errors || []
 
   return (
     <section className="run-report-panel rca-panel" aria-label="Root cause" data-report-focus="root-cause">
@@ -507,8 +473,8 @@ export default function RootCausePanel({ testId, model, report, history, history
           <div><dt>Series judged</dt><dd>{detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'}</dd></div>
           <div><dt>Anomalies</dt><dd>{rcaAnomalyCountText(assessment)}</dd></div>
         </dl>
-        {response?.view?.decision && <p><strong>Decision needed:</strong> {response.view.decision}</p>}
-        {response?.view?.narrative && <RcaNarrativeText narrative={response.view.narrative} />}
+        {view?.decision && <p><strong>Decision needed:</strong> {view.decision}</p>}
+        {view?.narrative && <RcaNarrativeText narrative={view.narrative} />}
         {assessment.validity.reasons.length > 0 && <ul className="rca-validity-reasons" aria-label="Validity reasons">{assessment.validity.reasons.map((reason, i) => <li key={i}>{rcaValidityReasonLabel(reason)}</li>)}</ul>}
         {assessment.acceptance.details.length > 0 && <details><summary>Acceptance: {rcaStatusLabel(assessment.acceptance.status)} ({assessment.acceptance.details.length} details)</summary><ul>{assessment.acceptance.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul></details>}
 
@@ -521,13 +487,13 @@ export default function RootCausePanel({ testId, model, report, history, history
               acceptance={(told => told && response?.analysis_id && <RcaAcceptance hypothesis={told} projectId={projectId} testId={testId} analysisId={response.analysis_id} canAccept={canAcceptCauses} onChange={model.reload} />)(rcaToldHypothesis(response, h.id))}
               onReviewMapping={projectId && analysisEnabled ? opportunity => setMappings({ open: true, linked: rcaLinkedCandidate(opportunity, testId, response) }) : undefined}
               onInvestigate={() => investigate(h)} onClose={() => onRouteChange({ ...pinned, hypothesis: undefined, window: undefined })} />)}</ol>}
-        {(response?.view?.change_tests?.length ?? 0) > 0 && <details>
+        {(view?.change_tests?.length ?? 0) > 0 && <details>
           <summary>Changes tested against chance</summary>
-          <ul aria-label="Changes tested against chance">{response!.view!.change_tests!.map(line => <li key={line}>{line}</li>)}</ul>
+          <ul aria-label="Changes tested against chance">{view!.change_tests!.map(line => <li key={line}>{line}</li>)}</ul>
         </details>}
-        {(response?.view?.confidence_model?.length ?? 0) > 0 && <details>
+        {(view?.confidence_model?.length ?? 0) > 0 && <details>
           <summary>How confidence was measured</summary>
-          <ul aria-label="How confidence was measured">{response!.view!.confidence_model!.map(line => <li key={line}>{line}</li>)}</ul>
+          <ul aria-label="How confidence was measured">{view!.confidence_model!.map(line => <li key={line}>{line}</li>)}</ul>
         </details>}
         {faults.length > 0 && <div><strong>Faults and what follows from them:</strong><ul aria-label="Faults">{faults.map(line => <li key={line}>{line}</li>)}</ul></div>}
         {unexplained.length > 0 && <p><strong>Not explained:</strong> {unexplained.join('; ')}</p>}
@@ -552,30 +518,30 @@ export default function RootCausePanel({ testId, model, report, history, history
         </details>}
         {breached.length > 0 && <details open>
           <summary>Breached targets ({breached.length})</summary>
-          <ul>{breached.map(t => <li key={t.id}><RcaBadge tone={t.status === 'fail' ? 'danger' : 'warning'}>{t.status === 'fail' ? 'Failed' : 'Warning'}</RcaBadge> {t.text}
-            <ul>{t.findings.map((finding, i) => <li key={i}>{finding}</li>)}</ul></li>)}</ul>
+          <ul>{breached.map(t => <li key={t.target}><RcaBadge tone={t.status === 'fail' ? 'danger' : 'warning'}>{t.status === 'fail' ? 'Failed' : 'Warning'}</RcaBadge> {t.target}
+            <ul>{t.findings.map((finding, i) => <li key={i}>{rcaServerText(finding, formatRcaTime)}</li>)}</ul></li>)}</ul>
         </details>}
         {contributed.length > 0 && <details open>
           <summary>Steps behind each change ({contributed.length})</summary>
           <p className="run-report-muted">Each step's part of the change of its transaction's mean. Steps that run in parallel can add up to more than 100%.</p>
-          {contributed.map(a => <div key={a.id}>
-            <p><strong>{rcaSeriesLabel(assessment, a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {rcaAgainst(a)}</p>
-            <ul>{a.contributions!.map((c, i) => <li key={i}>{rcaContributionText(a, c)}</li>)}</ul>
+          {contributed.map((c, i) => <div key={i}>
+            <p><strong>{c.change}</strong></p>
+            <ul>{c.steps.map(step => <li key={step}>{step}</li>)}</ul>
           </div>)}
         </details>}
-        {(assessment.attributions || []).length > 0 && <details open>
-          <summary>Where the added time went ({assessment.attributions!.length})</summary>
+        {attributed.length > 0 && <details open>
+          <summary>Where the added time went ({attributed.length})</summary>
           <p className="run-report-muted">By phase, and again by call: each adds up to the change. It says where the time went, not why.</p>
-          {assessment.attributions!.map(x => <div key={x.symptom}>
-            <p><strong>{rcaSymptomLabel(assessment, x.symptom)}</strong>, against {x.against === 'baseline_run' ? 'the baseline run' : 'earlier intervals at the same load'}</p>
-            <ul>{rcaAttributionLines(x, formatRcaTime).map((line, i) => <li key={i}>{line}</li>)}</ul>
+          {attributed.map((x, i) => <div key={i}>
+            <p><strong>{x.change}</strong></p>
+            <ul>{x.lines.map(line => <li key={line}>{rcaServerText(line, formatRcaTime)}</li>)}</ul>
           </div>)}
         </details>}
         {failed.length > 0 && <details open>
           <summary>Results behind each change ({failed.length})</summary>
-          {failed.map(a => <div key={a.id}>
-            <p><strong>{rcaSeriesLabel(assessment, a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {rcaAgainst(a)}</p>
-            <ul>{rcaErrorDetails(a, formatRcaTime).map((line, i) => <li key={i}>{line}</li>)}</ul>
+          {failed.map((e, i) => <div key={i}>
+            <p><strong>{e.change}</strong></p>
+            <ul>{e.details.map(line => <li key={line}>{rcaServerText(line, formatRcaTime)}</li>)}</ul>
           </div>)}
         </details>}
         <details>
@@ -598,19 +564,16 @@ export default function RootCausePanel({ testId, model, report, history, history
           <p className="run-report-muted">What the run's report shows beside this analysis. None of it is ranked as a cause.</p>
           <ul aria-label="Observations">{observations.map((o, i) => <li key={i}>{rcaObservationText(o)}<br />{o.text}</li>)}</ul>
         </details>}
-        <RcaCauseTable assessment={assessment} view={response?.view} monitorSourcesHref={monitorSourcesHref} />
+        <RcaCauseTable assessment={assessment} view={view} monitorSourcesHref={monitorSourcesHref} />
         <details data-report-focus="rca-coverage">
           <summary>Evidence coverage ({assessment.coverage.filter(c => c.status !== 'complete' && c.status !== 'not_used').length} gaps)</summary>
           <RcaCoverageList coverage={assessment.coverage} monitorEvidenceHref={monitorEvidenceHref} monitorSourcesHref={monitorSourcesHref} />
         </details>
-        {(assessment.limitations.length > 0 || assessment.validity.limitations.length > 0) && <details data-report-focus="rca-limitations">
-          <summary>Limitations ({assessment.limitations.length + assessment.validity.limitations.length})</summary>
-          <ul className="rca-limitations">
-            {assessment.limitations.map((l, i) => <li key={`${l.code}-${i}`}><strong>{rcaLimitationLabel(l.code)}</strong>{l.detail ? `: ${rcaLimitationDetail(assessment, l)}` : ''}</li>)}
-            {assessment.validity.limitations.map((item, i) => <li key={`validity-${i}`}>{rcaLimitationLabel(item)}</li>)}
-          </ul>
+        {limitations.length > 0 && <details data-report-focus="rca-limitations">
+          <summary>Limitations ({limitations.length})</summary>
+          <ul className="rca-limitations">{limitations.map((item, i) => <li key={i}>{item}</li>)}</ul>
         </details>}
-        {chosen && <p className="run-report-muted">{chosen}</p>}
+        {view?.baseline_selection && <p className="run-report-muted">{view.baseline_selection}</p>}
         {changes.length > 0 && <details>
           <summary>Changed since the baseline ({changes.length})</summary>
           <ul>{changes.map((c, i) => <li key={i}>{rcaRunChangeText(c)}</li>)}</ul>

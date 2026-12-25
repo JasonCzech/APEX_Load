@@ -158,6 +158,12 @@ export function rcaClaimText(claim: Pick<RcaNarrativeClaim, 'text' | 'values'>, 
   return (claim.values ?? []).reduce((text, { at, text: written }) => (at && written ? text.split(written).join(formatTime(at)) : text), claim.text)
 }
 
+// rcaServerText writes the moments the server put in a text, which are in UTC,
+// in the page's zone.
+export function rcaServerText(text: string, formatTime: (iso: string) => string): string {
+  return text.replace(/\b(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC\b/g, (_match, day: string, clock: string) => formatTime(`${day}T${clock}Z`))
+}
+
 // rcaRankingSentence says how the supported hypotheses are ordered (engine
 // rankDeeperFirst and rankConsequences, after the sort by confidence).
 export const rcaRankingSentence = (count: number) => count === 1
@@ -453,11 +459,6 @@ export function rcaStepTexts(told: ReportRootCauseHypothesis | undefined): strin
   return (told?.next_steps || []).filter(step => step.kind !== 'link').map(step => step.text)
 }
 
-// rcaLimitationLabel names a limitation code for people.
-export function rcaLimitationLabel(code: string): string {
-  return humanize(code)
-}
-
 // rcaMappingTargetText names what a dependency may be: its name, and what
 // kind of thing it is where.
 export function rcaMappingTargetText(m: { label?: string; entity_name?: string; entity_id?: string; node_id?: string; provider?: string; type?: string }): string {
@@ -552,14 +553,6 @@ export function rcaSeriesInWords(assessment: RcaAssessment, text: string, say: (
   if (trimmed.search(pattern) !== 0) return say(named)
   const mark = '\u0000'
   return say(mark + named).replace(mark, '')
-}
-
-// rcaLimitationDetail states a limitation of the analysis for people (Go
-// rcaLimitationText).
-export function rcaLimitationDetail(assessment: RcaAssessment, { code, detail }: { code: string; detail?: string }): string {
-  if (!detail) return ''
-  const text = code === 'generator_metrics_missing' ? detail.replace(/\b[a-z]+(?:_[a-z]+)*_pct\b/g, name => RCA_METRIC_TITLES[name] || name) : detail
-  return rcaSeriesInWords(assessment, text, rcaReasonCodesInWords)
 }
 
 // rcaReasonText states an engine reason for people, naming the signatures it
@@ -760,19 +753,12 @@ export function rcaUnexplainedTargetCount(assessment: Pick<RcaAssessment, 'state
   return (assessment.state_symptoms || []).filter(s => s.target.status === 'fail' && !assessment.hypotheses.some(h => h.symptoms.includes(s.target.id))).length
 }
 
-// rcaHypothesisPath names the nodes from a symptom to a hypothesis's
-// evidence, or is empty when nothing connects them (Go reportHypothesisPath).
-export function rcaHypothesisPath(assessment: RcaAssessment, hypothesis: Pick<RcaHypothesis, 'path'>): string {
-  const path = hypothesis.path || []
-  return path.length > 1 ? path.map(id => rcaGraphNodeLabel(assessment, id)).join(' → ') : ''
-}
-
 // rcaPathText states a hypothesis's path where one must be stated: a cause
 // measured on the symptom itself is connected without any step between them,
 // and an analysis that stored no path does not say either way.
 export function rcaPathText(assessment: RcaAssessment, hypothesis: Pick<RcaHypothesis, 'path' | 'confidence_reasons'>): string {
   const path = hypothesis.path || []
-  if (path.length > 1) return rcaHypothesisPath(assessment, hypothesis)
+  if (path.length > 1) return path.map(id => rcaGraphNodeLabel(assessment, id)).join(' → ')
   if (path.length === 1) return `${rcaGraphNodeLabel(assessment, path[0])} (measured on it directly)`
   return hypothesis.confidence_reasons.some(reason => RCA_UNCONNECTED_REASONS.some(known => reason.startsWith(known))) ? 'Not connected' : 'Not recorded'
 }
@@ -823,14 +809,6 @@ export const rcaReasonCodesInWords = (text: string) => text.replace(/\b([a-z0-9]
 export function rcaSentence(text: string): string {
   const trimmed = rcaReasonCodesInWords(text).trim()
   return trimmed ? trimmed[0].toUpperCase() + trimmed.slice(1) : trimmed
-}
-
-// rcaLimitationText presents an engine limitation for people: the engine
-// names competing signatures by identifier ("competing resource_pressure
-// could not be judged"), which become their titles. Stored analyses keep the
-// engine's wording, so this covers old ones too.
-export function rcaLimitationText(text: string): string {
-  return rcaSentence(text.replace(/competing ([a-z][a-z0-9_]*) could not be judged/g, (_match, name: string) => `the competing cause ${rcaSignatureLabel(name)} could not be judged`))
 }
 
 export function formatRcaDuration(ns: number): string {

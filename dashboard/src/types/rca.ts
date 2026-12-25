@@ -939,6 +939,10 @@ export interface ReportRootCause {
   // and how many changes were set aside for it.
   change_tests?: string[]
   hypotheses: ReportRootCauseHypothesis[]
+  // faults say which hypotheses follow from which, when any does; unexplained
+  // are the symptoms no hypothesis explains.
+  faults?: string[]
+  unexplained?: string[]
   // observations are what else the run showed; none is a cause.
   observations?: ReportObservation[]
   coverage?: RcaCoverage[]
@@ -1046,6 +1050,10 @@ export interface ReportRootCauseHypothesis {
   impact?: string[]
   detail?: string
   explains?: string[]
+  // relation says what it follows from, or may, and what was taken into it;
+  // added_time how much of the added time was spent where the cause is.
+  relation?: string[]
+  added_time?: string
   reasons?: string[]
   // path names the nodes between the symptom and its evidence, in order.
   path?: string[]

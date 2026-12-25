@@ -11,7 +11,7 @@ import {
   rcaChangeCount,
   rcaLargestChanges,
   rcaPathText,
-  rcaLimitationDetail,
+  rcaServerText,
   rcaReasonText,
   rcaSeriesInWords,
   rcaPatternHypotheses,
@@ -171,6 +171,11 @@ describe('reason and path text', () => {
     expect(rcaReasonText('the run was suspect from 10:00:00 to 10:01:30 (device_lost), during the symptom')).toBe('The run was suspect from 10:00:00 to 10:01:30 UTC (devices were lost during the run), during the symptom')
     expect(rcaReasonText('a supported cause lies behind this dependency: database_wait, pool_exhaustion')).toBe('A supported cause lies behind this dependency: database wait, pool exhaustion')
   })
+  it('writes the times of the server\'s texts in the page\'s zone', () => {
+    const say = (iso: string) => `<${iso}>`
+    expect(rcaServerText('First at 2026-10-05 12:03:20 UTC in POST /pay, HTTP 503: down', say)).toBe('First at <2026-10-05T12:03:20Z> in POST /pay, HTTP 503: down')
+    expect(rcaServerText('Checkout: p95 ≤ 500 ms on 2026-10-05', say)).toBe('Checkout: p95 ≤ 500 ms on 2026-10-05')
+  })
   // The Go test TestRCAReasonsNameSeriesInWords has the same phrases.
   it('names series by their titles, in the title\'s own case', () => {
     const [cpu] = assessment().anomalies
@@ -182,10 +187,6 @@ describe('reason and path text', () => {
     expect(rcaSeriesInWords(a, `${cpu.series} is connected to the symptom`, rcaReasonText)).toBe('builtin:service.cpu.time · Dynatrace is connected to the symptom')
     expect(rcaSeriesInWords(a, `the symptom's changes follow those of ${cpu.series} by 10 s`, rcaReasonText)).toBe("The symptom's changes follow those of builtin:service.cpu.time · Dynatrace by 10 s")
     expect(rcaSeriesInWords(a, 'transaction/Add to cart/p95_ms bends between 10 and 20 VUsers', rcaReasonText)).toBe('Add to cart · p95 latency bends between 10 and 20 VUsers')
-    expect(rcaLimitationDetail(a, { code: 'state_bound_unknown', detail: `not known: ${cpu.series}, ${unlisted}; a decision settles it` }))
-      .toBe('not known: builtin:service.cpu.time · Dynatrace, builtin:service.pool usage · Dynatrace; a decision settles it')
-    expect(rcaLimitationDetail(a, { code: 'generator_metrics_missing', detail: 'no load generator recorded memory_pct, gc_pause_pct, ephemeral_port_pct' }))
-      .toBe('no load generator recorded memory, garbage collection pauses, ephemeral ports in use')
   })
   it('says a cause is not connected only when the engine did', () => {
     const a = assessment()

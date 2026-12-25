@@ -121,25 +121,22 @@ describe('RootCausePanel', () => {
     const response = rcaTestResponse()
     await render(model(response))
     expect(container.textContent).not.toContain('Steps behind each change')
-    response.assessment!.anomalies[1].contributions = [
-      { action: 'POST /pay', node: 'action:POST /pay', delta_ms: 270, share_pct: 90, basis: 'earlier_intervals' },
-      { action: 'other', delta_ms: -30, share_pct: -10, basis: 'earlier_intervals' },
-    ]
+    const steps = ['POST /pay: +270 ms mean, 90% of the change', 'Other steps and overlap between parallel steps: −30 ms mean, -10% of the change']
+    response.view!.contributions = [{ change: 'Checkout · p95 latency (+300 ms, against earlier intervals at the same load)', steps, hypotheses: [1, 2] }]
     await render(model({ ...response }))
     const text = container.textContent || ''
     expect(text).toContain('Steps behind each change (1)')
-    expect(text).toContain('POST /pay: +270 ms mean, 90% of the change')
-    expect(text).toContain('Other steps and overlap between parallel steps: −30 ms mean, -10% of the change')
+    expect(text).toContain('Checkout · p95 latency (+300 ms, against earlier intervals at the same load)')
+    for (const step of steps) expect(text).toContain(step)
   })
 
   it('says which hypotheses follow from which', async () => {
     const response = rcaTestResponse()
     await render(model(response))
     expect(container.textContent).not.toContain('Faults and what follows from them')
-    const [cause, effect] = response.assessment!.hypotheses
-    effect.secondary_to = cause.id
-    response.assessment!.faults = [{ root: cause.id, members: [cause.id, effect.id], symptoms: ['anomaly-sym'] }]
-    response.assessment!.unexplained_symptoms = ['anomaly-sym']
+    response.view!.hypotheses[1].relation = ['Follows from #1 Resource pressure']
+    response.view!.faults = ['#1 Resource pressure, with #2 Garbage collection']
+    response.view!.unexplained = ['Checkout · p95 latency']
     await render(model({ ...response }))
     const text = container.textContent || ''
     expect(text).toContain('Follows from #1 Resource pressure')
@@ -151,43 +148,22 @@ describe('RootCausePanel', () => {
     const response = rcaTestResponse()
     await render(model(response))
     expect(container.textContent).not.toContain('Results behind each change')
-    response.assessment!.anomalies[1].errors = [
-      { class: 'http_5xx', failures: 60, share_pct: 75, delta_pts: 60, status_code: 503 },
-      { class: 'timeout', failures: 20, share_pct: 25, delta_pts: 20 },
-    ]
-    response.assessment!.anomalies[1].first_failure = { at: '2026-10-05T12:03:20Z', class: 'http_5xx', status_code: 503, action: 'POST /pay', signature: 'payment # unavailable' }
-    response.assessment!.anomalies[0].success_shift = 'failures_only'
-    response.assessment!.anomalies[1].shape = { kind: 'tail', p50_change: -0.004, p95_change: 1.5, samples: 240 }
+    const change = 'Checkout · error rate (+80 pts, against earlier intervals at the same load)'
+    response.view!.errors = [{ change, details: ['HTTP 5xx errors (mostly 503): 75% of the failures, +60 pts', 'First at 2026-10-05 12:03:20 UTC in POST /pay, HTTP 503: payment # unavailable'] }]
     await render(model({ ...response }))
     const text = container.textContent || ''
-    expect(text).toContain('Results behind each change (2)')
-    expect(text).toContain('Only the slowest results moved: p50 +0%, p95 +150% (240 results)')
+    expect(text).toContain('Results behind each change (1)')
+    expect(text).toContain(change)
     expect(text).toContain('HTTP 5xx errors (mostly 503): 75% of the failures, +60 pts')
-    expect(text).toContain(' in POST /pay, HTTP 503: payment # unavailable')
-    expect(text).toContain('Successful requests did not move with it: the change is in the failed ones')
-    // A trimmed assessment may keep only the first failure.
-    response.assessment!.anomalies[1].errors = []
-    response.assessment!.anomalies[0].success_shift = 'successes_slowed'
-    await render(model({ ...response }))
-    expect(container.textContent).toContain('Results behind each change (2)')
-    expect(container.textContent).toContain(' in POST /pay, HTTP 503: payment # unavailable')
-    expect(container.textContent).toContain('Successful requests slowed: the fall comes from the failed ones')
+    // The server's times are UTC; the page's are the reader's.
+    expect(text).toContain(`First at ${formatRcaTime('2026-10-05T12:03:20Z')} in POST /pay, HTTP 503: payment # unavailable`)
   })
 
   it('names the path to a slow dependency', async () => {
     const response = rcaTestResponse()
-    const assessment = response.assessment!
-    const h = assessment.hypotheses[0]
-    h.signature = 'downstream_slowdown'
-    h.path = ['transaction:Checkout', 'action:POST /pay', 'dependency:http:payments']
-    assessment.graph!.nodes = [
-      { id: 'transaction:Checkout', kind: 'transaction', label: 'Checkout' },
-      { id: 'action:POST /pay', kind: 'action', label: 'POST /pay' },
-      { id: 'dependency:http:payments', kind: 'dependency', label: 'http:payments' },
-    ]
+    response.view!.hypotheses[0].path = ['Checkout', 'POST /pay', 'http:payments']
     await render(model(response))
     const cards = container.querySelectorAll('.rca-hypothesis')
-    expect(cards[0].textContent).toContain('Slow dependency')
     expect(cards[0].textContent).toContain('Path: Checkout → POST /pay → http:payments')
     expect(cards[1].textContent).not.toContain('Path:')
   })
