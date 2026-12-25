@@ -158,13 +158,47 @@ func (c bandCheck) result() Falsification {
 
 func eitherOf(kinds []string) string { return strings.Join(kinds, " or ") }
 
-// moved says a check holds because of what changed.
+// causeOverLong is how long a symptom may go on once its cause is back to normal
+// before that cause no longer accounts for it.
+const causeOverLong = 5 * time.Minute
+
+// outlasted is how long the symptom went on once the last of what changed was
+// back to normal, 0 when that is no longer than causeOverLong.
+func outlasted(observations []Observation) time.Duration {
+	least := observations[0].Outlasted
+	for _, o := range observations {
+		least = min(least, o.Outlasted)
+	}
+	if least <= causeOverLong {
+		return 0
+	}
+	return least
+}
+
+// moved says a check holds because of what changed, or is not settled when the
+// symptom went on long after that was over.
 func moved(observations []Observation) Falsification {
 	var ids, series []string
 	for _, o := range observations {
 		ids, series = append(ids, o.AnomalyID), append(series, o.Series)
 	}
+	if long := outlasted(observations); long > 0 {
+		return falsified(FalsificationNotChecked, someOf(series)+" changed as the cause would, but the symptom went on for "+long.Round(time.Second).String()+" once that was back to normal", nil, ids)
+	}
 	return falsified(FalsificationHolds, someOf(series)+" changed as the cause would", nil, ids)
+}
+
+// disproveBacklog: a queue that drained while the symptom went on is what the
+// check looks for, unless it filled again or was not watched throughout.
+func disproveBacklog(ctx Context, _ Result, decisive []Observation) Falsification {
+	out, a := moved(decisive), ctx.Available[KindQueueDepth]
+	again := slices.ContainsFunc(ctx.Observations, func(o Observation) bool {
+		return o.Connected && o.Kind == KindQueueDepth && !slices.ContainsFunc(decisive, func(d Observation) bool { return d.AnomalyID == o.AnomalyID })
+	})
+	if outlasted(decisive) > 0 && !again && !a.Partial && !a.Unjudged {
+		out.Status = FalsificationFails
+	}
+	return out
 }
 
 // atLimit says one does because of what stayed at its limit.
@@ -238,6 +272,9 @@ func disproveThreads(_ Context, r Result, decisive []Observation) Falsification 
 func disprovePayload(_ Context, r Result, decisive []Observation) Falsification {
 	if r.PhaseExplained {
 		out := moved(decisive)
+		if out.Status != FalsificationHolds {
+			return out
+		}
 		out.Reason += ", and the added bytes account for the added download time"
 		return out
 	}

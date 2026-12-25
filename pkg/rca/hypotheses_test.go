@@ -498,6 +498,9 @@ func TestLLMInferenceEvaluationCorpusAndFaultTrials(t *testing.T) {
 func TestContradictionSaysWhetherItIsConnected(t *testing.T) {
 	for mapped, want := range map[bool]string{true: ContradictionConnected, false: ContradictionWeak} {
 		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, mapped)
+		memory := series[1]
+		memory.ID, memory.Measures = memory.ID+"/memory", signatures.KindMemory
+		series = append(series, memory)
 		_, verdicts, _, _ := hypothesize(anomalies[:1], series, allJudged(series), graph, oneLevel(200), DefaultParams, nil, nil, nil, runStates{})
 		found := false
 		for _, v := range verdicts[0].Signatures {
@@ -512,6 +515,19 @@ func TestContradictionSaysWhetherItIsConnected(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("mapped %t: no verdict", mapped)
+		}
+	}
+}
+
+// How long a symptom outlasted its cause reaches the check of the hypothesis.
+func TestACauseLongOverSettlesNoCheck(t *testing.T) {
+	for recovered, want := range map[bool]string{false: signatures.FalsificationHolds, true: signatures.FalsificationNotChecked} {
+		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
+		anomalies[1].End, anomalies[1].Recovered = detectStart.Add(11*time.Minute), recovered
+		hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+		h := hypothesisFor(hypotheses, "resource_pressure")
+		if h == nil || h.FalsificationResult == nil || h.FalsificationResult.Status != want {
+			t.Errorf("recovered %t: %+v", recovered, h)
 		}
 	}
 }

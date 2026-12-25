@@ -1289,6 +1289,7 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 		}
 		detection := evidence.input.Detection
 		record = &rcaCauseRecord{Measured: rca.MeasureCauses(assessment, evidence.input), Workload: evidence.workload}
+		record.Measured.Run = analysis.TestID
 		excerpts = rcaEvidenceExcerpts(assessment, detection.Series)
 		charts = rcaHypothesisCharts(assessment, detection.Series, detection.Levels, func(h rca.Hypothesis) []string {
 			return rca.FlatIndicators(assessment, h, detection)

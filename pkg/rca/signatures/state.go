@@ -109,11 +109,13 @@ func (s Signature) JudgeState(w Weights, symptom string, levels map[string]Level
 	}
 	var support []contribution
 	var clear, unsettled []string
-	penalty, measured, connected := w.PenaltyFlatLoose, false, false
+	// It is ruled out when every kind had room on something connected.
+	penalty, measured, connected, refuted := w.PenaltyFlatLoose, false, false, true
+	var lacking []string
 	for _, kind := range kinds {
 		l, ok := levels[kind]
 		if !ok {
-			r.Missing = append(r.Missing, kind)
+			r.Missing, refuted, lacking = append(r.Missing, kind), false, append(lacking, notMeasuredThere(kind))
 			continue
 		}
 		measured = true
@@ -124,7 +126,10 @@ func (s Signature) JudgeState(w Weights, symptom string, levels map[string]Level
 		if l.Connected {
 			penalty = w.PenaltyFlat
 			connected = connected || len(l.Clear) > 0
+		} else {
+			lacking = append(lacking, notMeasuredThere(kind))
 		}
+		refuted = refuted && l.Connected && len(l.Clear) > 0
 		clear, unsettled = append(clear, l.Clear...), append(unsettled, l.Unsettled...)
 	}
 	switch {
@@ -136,7 +141,11 @@ func (s Signature) JudgeState(w Weights, symptom string, levels map[string]Level
 	case len(unsettled) > 0:
 		r.Verdict, r.Reasons = MissingEvidence, uniqueSorted(unsettled)
 	default:
-		r.Verdict, r.Score, r.Reasons, r.Refuted = Contradicted, -penalty, uniqueSorted(clear), connected
+		r.Verdict, r.Score, r.Reasons, r.Refuted = Contradicted, -penalty, clear, refuted
+		if connected {
+			r.Reasons = append(r.Reasons, lacking...)
+		}
+		r.Reasons = uniqueSorted(r.Reasons)
 	}
 	r.Missing = nil
 	return r

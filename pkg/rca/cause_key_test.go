@@ -156,52 +156,61 @@ func TestCauseKeyOfAChangeSinceTheBaseline(t *testing.T) {
 	}
 }
 
+// judgedBy reports whether an analysis could have found a cause that another did,
+// each by its own run.
+func judgedBy(m, by MeasuredCauses, signature, locus string) bool {
+	return m.Missed(by, CauseKey(signature, locus), signature, locus) == ""
+}
+
 func TestMeasureCauses(t *testing.T) {
 	a, input := podAssessment(t, "shop/api", "shop/api-6d5b8f7c9d-x2x4k", true)
 	cause := podCause(t, a)
 	measured := MeasureCauses(a, input)
-	if !measured.Judged(cause.Signature, cause.CauseLocus) {
+	if !judgedBy(measured, measured, cause.Signature, cause.CauseLocus) {
 		t.Fatalf("what was found was not judged: %+v", measured)
 	}
-	if measured.Judged(cause.Signature, "workload:shop/cart") {
+	if judgedBy(measured, measured, cause.Signature, "workload:shop/cart") {
 		t.Fatal("a workload nothing measured was judged")
 	}
 	// Other evidence at the place says nothing about this cause there.
 	elsewhere := measured
-	elsewhere.Loci = []string{locusKey(signatures.KindConsumerLag, cause.CauseLocus)}
-	if elsewhere.Judged(cause.Signature, cause.CauseLocus) {
+	elsewhere.Loci = []string{locusKey(signatures.KindConsumerLag, ScopeTime, cause.CauseLocus)}
+	if judgedBy(elsewhere, measured, cause.Signature, cause.CauseLocus) {
 		t.Fatal("a cause was judged where only another kind of evidence was measured")
 	}
 	// Nor does a list that was cut.
 	full := a.Limitations
 	a.Limitations = append(slices.Clone(full), Limitation{Code: LimitationHypothesesTruncated})
-	if MeasureCauses(a, input).Judged(cause.Signature, cause.CauseLocus) || !measured.Judged(cause.Signature, cause.CauseLocus) {
+	if judgedBy(MeasureCauses(a, input), measured, cause.Signature, cause.CauseLocus) || !judgedBy(measured, measured, cause.Signature, cause.CauseLocus) {
 		t.Fatal("a cause that may have been cut was judged")
 	}
 	a.Limitations = full
-	if measured.Judged(signatures.ConsumerLag.Name, cause.CauseLocus) {
+	if judgedBy(measured, measured, signatures.ConsumerLag.Name, cause.CauseLocus) {
 		t.Fatal("a signature without its evidence was judged")
 	}
-	if measured.Judged(signatures.ChangeIntroduced.Name, "change:script") {
+	if judgedBy(measured, measured, signatures.ChangeIntroduced.Name, "change:script") {
 		t.Fatal("changes were judged without a baseline")
 	}
-	input.Detection.Baseline = &DetectionBaseline{}
-	if !MeasureCauses(a, input).Judged(signatures.ChangeIntroduced.Name, "change:script") {
+	input.Detection.Baseline = &DetectionBaseline{TestID: "base"}
+	since := *a
+	since.Hypotheses = []Hypothesis{{Signature: signatures.ChangeIntroduced.Name, CauseLocus: "change:script", CauseKey: CauseKey(signatures.ChangeIntroduced.Name, "change:script")}}
+	if changed := MeasureCauses(&since, input); !judgedBy(changed, changed, signatures.ChangeIntroduced.Name, "change:script") {
 		t.Fatal("changes were not judged against the baseline")
 	}
+	input.Detection.Baseline = nil
 	// A symptom whose evidence was missing may have had the cause.
 	verdicts := slices.Clone(a.Verdicts)
 	a.Verdicts = append(a.Verdicts, SymptomVerdicts{Symptom: "s2", Signatures: []SignatureVerdict{{Signature: cause.Signature, Verdict: signatures.MissingEvidence}}})
-	if MeasureCauses(a, input).Judged(cause.Signature, cause.CauseLocus) {
+	if judgedBy(MeasureCauses(a, input), measured, cause.Signature, cause.CauseLocus) {
 		t.Fatal("a signature one symptom lacked the evidence for was judged")
 	}
 	// Without any symptom, what was measured was judged.
 	a.Verdicts = nil
-	if !MeasureCauses(a, input).Judged(cause.Signature, cause.CauseLocus) {
+	if !judgedBy(MeasureCauses(a, input), measured, cause.Signature, cause.CauseLocus) {
 		t.Fatal("a run without symptoms judged nothing")
 	}
 	a.Verdicts = verdicts
-	if stored := MeasuredCausesOf(a); !slices.Contains(stored.Signatures, cause.Signature) || stored.Judged(cause.Signature, cause.CauseLocus) {
+	if stored := MeasuredCausesOf(a); !slices.Contains(stored.Signatures, cause.Signature) || judgedBy(stored, measured, cause.Signature, cause.CauseLocus) {
 		t.Fatalf("an analysis that did not record where it measured: %+v", stored)
 	}
 	a.Detection.Status = DetectionSkipped
@@ -210,5 +219,83 @@ func TestMeasureCauses(t *testing.T) {
 	}
 	if got := MeasureCauses(nil, input); len(got.Signatures) != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// Whether an analysis could have found another's cause: every kind of evidence
+// that showed it, where it was, against the same.
+func TestMissedCauses(t *testing.T) {
+	const run, before = "run-2", "run-1"
+	signature, locus := signatures.ResourcePressure.Name, "workload:shop/api"
+	key := CauseKey(signature, locus)
+	cpu, memory := signatures.KindCPU, signatures.KindMemory
+	by := func(baseline string, shown ...CauseEvidence) MeasuredCauses {
+		return MeasuredCauses{Run: before, Baseline: baseline, Shown: map[string][]CauseEvidence{key: shown}}
+	}
+	at := func(baseline string, evidence ...CauseEvidence) MeasuredCauses {
+		out := MeasuredCauses{Run: run, Baseline: baseline, Signatures: []string{signature}}
+		for _, e := range evidence {
+			out.Loci = append(out.Loci, locusKey(e.Kind, e.Scope, locus))
+		}
+		return out
+	}
+	within, against := CauseEvidence{cpu, ScopeTime}, CauseEvidence{cpu, ScopeLoad}
+	cut := at("", within)
+	cut.HypothesesCut = true
+	for name, c := range map[string]struct {
+		m, by MeasuredCauses
+		want  string
+	}{
+		"judged the same":                      {at("", within), by("", within), ""},
+		"only the other kind measured":         {at("", CauseEvidence{memory, ScopeTime}), by("", within), CauseNotMeasured},
+		"one of two kinds measured":            {at("", within), by("", within, CauseEvidence{memory, ScopeTime}), CauseNotMeasured},
+		"no baseline now":                      {at("", within), by("base", against), CauseOtherBaseline},
+		"the run that had it is the baseline":  {at(before, within, against), by("base", against), CauseOtherBaseline},
+		"the same baseline":                    {at("base", within, against), by("base", against), ""},
+		"the same baseline, not judged":        {at("base", within), by("base", against), CauseNotMeasured},
+		"it is the baseline the cause is over": {at("older", within), by(run, against), ""},
+		"what showed it is not known":          {at("", within), by(""), CauseNotMeasured},
+		"causes left out":                      {cut, by("", within), CauseNotMeasured},
+	} {
+		if got := c.m.Missed(c.by, key, signature, locus); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// What an analysis did not get to, or dropped, it did not look for.
+func TestUnfinishedAnalysesJudgeNoCause(t *testing.T) {
+	a, input := podAssessment(t, "shop/api", "shop/api-6d5b8f7c9d-x2x4k", true)
+	cause, whole := podCause(t, a), MeasureCauses(a, input)
+	if len(whole.Shown[cause.CauseKey]) != 1 || whole.Shown[cause.CauseKey][0] != (CauseEvidence{signatures.KindCPU, ScopeTime}) {
+		t.Fatalf("%+v", whole.Shown)
+	}
+	for name, c := range map[string]struct {
+		change func(*Assessment)
+		judged bool
+	}{
+		"whole": {func(*Assessment) {}, true},
+		"no time for the reach": {func(a *Assessment) {
+			a.Limitations = []Limitation{{Code: LimitationStageSkipped, Detail: "impact reach: x"}}
+		}, true},
+		"no time for the hypotheses": {func(a *Assessment) {
+			a.Limitations = []Limitation{{Code: LimitationStageSkipped, Detail: "hypotheses: x"}}
+		}, false},
+		"no time for the graph": {func(a *Assessment) { a.Limitations = []Limitation{{Code: LimitationStageSkipped, Detail: "graph: x"}} }, false},
+		"no time for all load responses": {func(a *Assessment) {
+			a.Limitations = []Limitation{{Code: LimitationStageSkipped, Detail: "load response: x"}}
+		}, false},
+		"some of the cause's changes cut": {func(a *Assessment) {
+			a.Detection.Judged.markCut(input.Detection.Series[1].ID, detectStart, detectStart)
+		}, false},
+		"some of the symptom's cut": {func(a *Assessment) { a.Detection.Judged.markCut(symptomSeries, detectStart, detectStart) }, false},
+		"cut to fit its size":       {func(a *Assessment) { a.HypothesesCut = 1 }, false},
+	} {
+		later, input := podAssessment(t, "shop/api", "shop/api-7c9d6d5b8f-bbq7z", true)
+		later.Hypotheses, later.Verdicts = nil, nil
+		c.change(later)
+		if got := judgedBy(MeasureCauses(later, input), whole, cause.Signature, cause.CauseLocus); got != c.judged {
+			t.Errorf("%s: judged %t", name, got)
+		}
 	}
 }

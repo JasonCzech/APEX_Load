@@ -1426,11 +1426,14 @@ device's launch and screen times.
   it moved earlier, moved the other way or was not judged. Every signature's
   verdict for each symptom is kept in the assessment (`verdicts`, at most 50
   symptoms; `signature_verdicts_truncated`). A contradicted verdict's
-  `contradiction` is `connected` when what speaks against the cause has to do
-  with the symptom (a connected indicator that stayed flat with its limit known,
-  moved the other way, too early or only after the symptom, a resource that kept
-  its headroom, healthy generators) and `weak` otherwise. Engine v17 added it;
-  no conclusion changed.
+  `contradiction` is `connected` when every kind of evidence the cause could show
+  by was judged on something connected to the symptom and speaks against it (it
+  stayed flat with its limit known, moved the other way, too early or only after the
+  symptom, or kept its headroom), when the symptom's own time went elsewhere, or
+  when the generators were healthy. It is `weak` otherwise: a flat memory says
+  nothing of a CPU that was not measured or judged there, and the `reasons` say
+  which was not. A capacity limit is never more than `weak`, for no run measures
+  everything that can run out. Engine v17 added it; no conclusion changed.
 - **Impact.** `impact` on a hypothesis (`pkg/rca/impact.go`, engine v17) is the
   size, the reach and the SLA consequence of what it explains. It says nothing of
   how sure the hypothesis is, and ranking does not read it.
@@ -1475,15 +1478,19 @@ device's launch and screen times.
   `falsification` text names, for the `confidence_symptom`. It changes neither
   confidence nor rank, which weigh the same evidence.
   - `holds` ("Disproof check: not met"): evidence connected to the symptom moved as
-    the cause would or stayed at its limit; `references` are its anomalies and
-    states.
+    the cause would or stayed at its limit, and the symptom did not go on for over
+    five minutes once all of it was back to normal; `references` are its anomalies
+    and states.
   - `fails` ("met"): every connected indicator that was measured stayed within its
     baseline, or had room, so what supports the hypothesis was measured on
     something else; `references` are the series that stayed. Also when the symptom
-    outlasted, by over five minutes, the replicas an `autoscaling_lag` waited for.
+    outlasted, by over five minutes, the replicas an `autoscaling_lag` waited for or
+    the queue of a `broker_backlog`, which drained and did not fill again.
   - `not_checked` ("not checked: …"): nothing connected measured it, it was not
     judged through the window, was at its limit all along or its limit is not known,
-    or it moved too little, too early, too late or the other way. Evidence that
+    or it moved too little, too early, too late or the other way, or was back to
+    normal long before the symptom. An event is over at once, so how long it lasted
+    says nothing. Evidence that
     nothing connects to the symptom never settles a check. Fourteen signatures,
     `cpu_throttling`, `deployment_change` and most device causes among them, ask for
     what one run cannot show (a higher limit, the previous version, a cool device),
@@ -2531,10 +2538,16 @@ summary's view lists its own findings the same way, with no hypothesis.
   the newest earlier run whose workload the baseline qualification does not refuse.
   A cause in both is `recurring`. One in only one of them is `new` or `resolved`
   only when the other analysis could have found it: it could judge the signature for
-  every symptom, it measured evidence the signature needs at that place, its list of
-  hypotheses was not cut, its run was not invalid and the same engine version made
-  both. Otherwise the status is `unknown`, and `status_text` says why. Each analysis
-  keeps what it could judge as `cause_record`; analyses from before it have no
+  every symptom, it judged every kind of evidence that showed the cause, at that
+  place and against the same, its list of hypotheses and its changes were not cut, its
+  budget did not run out before the hypotheses, its run was not invalid and the same
+  engine version made both. Against the same means that what showed within the run
+  was judged within the run, and what showed against a baseline run was compared
+  with the same baseline run, unless the other run is itself that baseline. So a
+  cause found against a baseline is not `resolved` in a run without one, nor in a run
+  whose baseline is the slow run. Otherwise the status is `unknown`, and
+  `status_text` says why. Each analysis keeps what it could judge, and what showed
+  its causes, as `cause_record`; analyses from before it have no
   record of the places, so they give `recurring` or `unknown` only. The last good
   run is the newest earlier one that was valid and passed its acceptance criteria.
   Runs without a scenario have no history. The history is read from
@@ -2544,7 +2557,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   remain. Agent briefs match hypotheses by the same key and do not count one as new
   or resolved where the other run could not have found it.
   The revision difference lists the hypotheses added, removed, re-ranked or of
-  another confidence, and which inputs differ: evidence, provider answers, mapping
+  another confidence (one that is missing from an analysis that does not list all it
+  found is said to be not listed), and which inputs differ: evidence, provider answers, mapping
   and metric decisions, baseline, policy, page metrics or engine.
 - **Analyst verdicts.** An editor can say of a hypothesis that it was `confirmed`,
   `rejected`, or that the `actual_cause` was another, by signature or in words, with

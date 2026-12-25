@@ -63,6 +63,8 @@ func rcaCauseFactsOf(payload rcaAnalysisPayload) rcaCauseFacts {
 	out := rcaCauseFacts{engine: a.Inputs.Engine, validity: a.Validity.Verdict}
 	if payload.Record != nil {
 		out.measured = payload.Record.Measured
+		// The record is from before the assessment was cut to fit its size.
+		out.measured.HypothesesCut = out.measured.HypothesesCut || a.HypothesesCut > 0
 	} else {
 		out.measured = rca.MeasuredCausesOf(a)
 	}
@@ -81,17 +83,22 @@ func rcaCauseFactsOf(payload rcaAnalysisPayload) rcaCauseFacts {
 }
 
 // missed says why an analysis could not have found a cause another one did, or
-// "" when it could: only then does its absence say anything. what names the run.
-func (f rcaCauseFacts) missed(c rcaCause, engine, what string) string {
+// "" when it could: only then does its absence say anything. by is the analysis
+// that found it, and what names this one's run.
+func (f rcaCauseFacts) missed(c rcaCause, by rcaCauseFacts, what string) string {
 	switch {
-	case f.engine != engine:
+	case f.engine != by.engine:
 		return what + " was analyzed by another version of the engine, which may judge it differently"
 	case f.validity == rca.ValidityInvalid:
 		return what + " was invalid"
-	case !f.measured.Judged(c.Signature, c.Locus):
-		return what + " did not measure what would show it"
 	}
-	return ""
+	switch f.measured.Missed(by.measured, c.CauseKey, c.Signature, c.Locus) {
+	case "":
+		return ""
+	case rca.CauseOtherBaseline:
+		return "it showed against a baseline run, and " + what + " was compared with another one or none"
+	}
+	return what + " did not measure what would show it"
 }
 
 func (f rcaCauseFacts) has(key string) bool {
@@ -275,7 +282,7 @@ func rcaCompareRuns(current rcaCauseFacts, previous *rcaCauseFacts) (found, gone
 		case previous.has(c.CauseKey):
 			found = append(found, c.finding(rcaCauseRecurring, "It was also found in "+rcaThePreviousRun+"."))
 		default:
-			if why := previous.missed(c, current.engine, rcaThePreviousRun); why != "" {
+			if why := previous.missed(c, current, rcaThePreviousRun); why != "" {
 				found = append(found, c.finding(rcaCauseUnknown, "Whether it is new is not known: "+why+"."))
 			} else {
 				found = append(found, c.finding(rcaCauseNew, "It was looked for in "+rcaThePreviousRun+" and not found."))
@@ -289,7 +296,7 @@ func rcaCompareRuns(current rcaCauseFacts, previous *rcaCauseFacts) (found, gone
 		if current.has(c.CauseKey) {
 			continue
 		}
-		if why := current.missed(c, previous.engine, "this run"); why != "" {
+		if why := current.missed(c, *previous, "this run"); why != "" {
 			gone = append(gone, c.finding(rcaCauseUnknown, "Whether it is resolved is not known: "+why+"."))
 		} else {
 			gone = append(gone, c.finding(rcaCauseResolved, "It was found in "+rcaThePreviousRun+", and looked for and not found in this one."))
@@ -541,12 +548,19 @@ func newRCARevisionDiff(before, after rcaAnalysisPayload) RCARevisionDiff {
 			}
 		}
 	}
-	added, removed, changed := 0, 0, 0
+	// What was cut to fit the size may have been found.
+	cut := func(p rcaAnalysisPayload) bool { return p.Assessment != nil && p.Assessment.HypothesesLeftOut() }
+	added, removed, changed, unknown := 0, 0, 0, 0
 	for i, c := range now.causes {
 		item := RCADiffHypothesis{CauseKey: c.CauseKey, Title: c.Title, Place: c.Place, RankAfter: c.Rank, ConfidenceAfter: c.Confidence}
 		if pair[i] < 0 {
-			added++
 			item.Change, item.Text = "added", fmt.Sprintf("Added at #%d with %s confidence", c.Rank, c.Confidence)
+			if cut(before) {
+				unknown++
+				item.Text = fmt.Sprintf("Listed at #%d with %s confidence; the earlier analysis does not list all it found, so it may not be new", c.Rank, c.Confidence)
+			} else {
+				added++
+			}
 			out.Hypotheses = append(out.Hypotheses, item)
 			continue
 		}
@@ -569,13 +583,21 @@ func newRCARevisionDiff(before, after rcaAnalysisPayload) RCARevisionDiff {
 	}
 	for j, old := range was.causes {
 		if !taken[j] {
-			removed++
-			out.Hypotheses = append(out.Hypotheses, RCADiffHypothesis{CauseKey: old.CauseKey, Title: old.Title, Place: old.Place, Change: "removed", RankBefore: old.Rank, ConfidenceBefore: old.Confidence,
-				Text: fmt.Sprintf("Removed; it was #%d with %s confidence", old.Rank, old.Confidence)})
+			text := fmt.Sprintf("Removed; it was #%d with %s confidence", old.Rank, old.Confidence)
+			if cut(after) {
+				unknown++
+				text = fmt.Sprintf("Not listed; it was #%d with %s confidence, and this analysis does not list all it found, so it may still be there", old.Rank, old.Confidence)
+			} else {
+				removed++
+			}
+			out.Hypotheses = append(out.Hypotheses, RCADiffHypothesis{CauseKey: old.CauseKey, Title: old.Title, Place: old.Place, Change: "removed", RankBefore: old.Rank, ConfidenceBefore: old.Confidence, Text: text})
 		}
 	}
 	out.Summary = fmt.Sprintf("%s added, %d removed, %d changed in rank or confidence.", reportCountNoun(int64(added), "hypothesis", "hypotheses"), removed, changed)
-	if added+removed+changed == 0 {
+	if unknown > 0 {
+		out.Summary += fmt.Sprintf(" Whether %s came or went is not known: not all that was found is listed.", reportCountNoun(int64(unknown), "other", "others"))
+	}
+	if added+removed+changed+unknown == 0 {
 		out.Summary = "The hypotheses, their ranks and their confidence are the same."
 	}
 	if was.engine != now.engine {
@@ -674,7 +696,7 @@ func agentUncomparedCauses(current, baseline *ReportRootCause) map[string]bool {
 	mark := func(of, in *ReportRootCause) {
 		for i, h := range of.Hypotheses {
 			// A summary of the first version has no causes to compare with.
-			if of.Source != in.Source || i < len(of.facts.causes) && !in.facts.has(h.CauseKey) && in.facts.missed(of.facts.causes[i], of.facts.engine, "") != "" {
+			if of.Source != in.Source || i < len(of.facts.causes) && !in.facts.has(h.CauseKey) && in.facts.missed(of.facts.causes[i], of.facts, "") != "" {
 				out[agentRCAFindingID(h.CauseKey, agentSafeText(h.Title, agentTitleMaxRunes))] = true
 			}
 		}

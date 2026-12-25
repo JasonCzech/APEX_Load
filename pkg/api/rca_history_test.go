@@ -26,8 +26,12 @@ func rcaHistoryPayload(t *testing.T, engine string, workload []float64, measured
 	}
 	for i, c := range causes {
 		locus := "service:" + c[1]
+		var states []string
+		if judged[c[1]] {
+			states = []string{"state-" + c[1]}
+		}
 		a.Graph.Nodes = append(a.Graph.Nodes, rca.GraphNode{ID: locus, Label: c[1]})
-		a.Hypotheses = append(a.Hypotheses, rca.Hypothesis{ID: fmt.Sprintf("h%d", i+1), Rank: i + 1, Signature: c[0], CauseLocus: locus, CauseKey: rca.CauseKey(c[0], locus), Confidence: rca.ConfidenceHigh})
+		a.Hypotheses = append(a.Hypotheses, rca.Hypothesis{ID: fmt.Sprintf("h%d", i+1), Rank: i + 1, Signature: c[0], CauseLocus: locus, CauseKey: rca.CauseKey(c[0], locus), Confidence: rca.ConfidenceHigh, States: states})
 	}
 	// What the engine measured is told the way it is: from the state evidence.
 	for _, service := range []string{"orders", "cart"} {
@@ -35,7 +39,7 @@ func rcaHistoryPayload(t *testing.T, engine string, workload []float64, measured
 			continue
 		}
 		id := "monitor/prometheus/src/retries/" + service
-		a.StateEvidence = append(a.StateEvidence, rca.StateEvidence{Series: id})
+		a.StateEvidence = append(a.StateEvidence, rca.StateEvidence{ID: "state-" + service, Series: id})
 		input.Detection.Series = append(input.Detection.Series, rca.Series{ID: id, Kind: rca.SeriesProvider, Role: rca.RoleCause, Measures: signatures.KindRetries, Nodes: []string{"service:" + service}})
 	}
 	payload := rcaAnalysisPayload{Assessment: a, Inputs: a.Inputs, Record: &rcaCauseRecord{Measured: rca.MeasureCauses(a, input)}}
@@ -65,6 +69,13 @@ func TestRCAHistoryComparesRuns(t *testing.T) {
 	cut := facts("e2", both)
 	cut.measured.HypothesesCut = true
 	previous := facts("e2", both, orders)
+	// Orders showed only against a baseline run, which this run has another of.
+	key := rca.CauseKey(orders[0], "service:orders")
+	against := facts("e2", both, orders)
+	against.measured.Run, against.measured.Baseline = "night-1", "good"
+	against.measured.Shown = map[string][]rca.CauseEvidence{key: {{Kind: signatures.KindRetries, Scope: rca.ScopeLoad}}}
+	slow := facts("e2", both)
+	slow.measured.Run, slow.measured.Baseline = "night-2", "night-1"
 	for name, c := range map[string]struct {
 		current     rcaCauseFacts
 		previous    *rcaCauseFacts
@@ -81,6 +92,8 @@ func TestRCAHistoryComparesRuns(t *testing.T) {
 		"gone by another engine":   {facts("e3", both), &previous, "", "orders unknown"},
 		"not measured before":      {facts("e2", both, cart), ptrTo(facts("e2", []string{"orders"}, orders)), "cart unknown", "orders resolved"},
 		"nothing measured before":  {facts("e2", both, cart), ptrTo(facts("e2", nil)), "cart unknown", ""},
+		"no baseline now":          {facts("e2", both), &against, "", "orders unknown"},
+		"the slow run is baseline": {slow, &against, "", "orders unknown"},
 		"nothing found either way": {facts("e2", both), ptrTo(facts("e2", both)), "", ""},
 	} {
 		found, gone := rcaCompareRuns(c.current, c.previous)
@@ -345,5 +358,25 @@ func TestRCAHistoryInTheBrief(t *testing.T) {
 	}
 	if got, resolved := states(old, old); got != "" || resolved != 0 {
 		t.Errorf("two run summaries, which name no cause: %q, %d resolved", got, resolved)
+	}
+}
+
+// What a stored analysis lost to its size is not said to be gone, or new.
+func TestARevisionThatWasCutLosesNoCause(t *testing.T) {
+	both := []string{"orders", "cart"}
+	whole := rcaHistoryPayload(t, "e", nil, both, [2]string{"retries", "orders"}, [2]string{"retries", "cart"})
+	cut := rcaHistoryPayload(t, "e", nil, both, [2]string{"retries", "orders"})
+	if diff := newRCARevisionDiff(whole, cut); !strings.Contains(diff.Summary, "1 removed") {
+		t.Fatalf("%+v", diff)
+	}
+	cut.Assessment.HypothesesCut = 1
+	for _, diff := range []RCARevisionDiff{newRCARevisionDiff(whole, cut), newRCARevisionDiff(cut, whole)} {
+		if len(diff.Hypotheses) != 1 || !strings.Contains(diff.Hypotheses[0].Text, "does not list all it found") || !strings.Contains(diff.Summary, "0 hypotheses added, 0 removed") {
+			t.Errorf("%+v", diff)
+		}
+	}
+	index := rcaIndexOf(cut)
+	if index == nil || !strings.Contains(string(index.Measured), `"hypotheses_cut":true`) {
+		t.Errorf("%+v", index)
 	}
 }

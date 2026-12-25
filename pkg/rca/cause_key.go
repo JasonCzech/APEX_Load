@@ -18,14 +18,14 @@ const CauseLocusChange = "change:"
 const causeLocusSeries = "series:"
 
 // MaxMeasuredLoci bounds the places MeasuredCauses lists.
-const MaxMeasuredLoci = 1000
+const MaxMeasuredLoci = 3000
 
 // CauseKey names a cause across runs: its signature and where it is.
 func CauseKey(signature, locus string) string { return stableID("cause", signature, locus) }
 
-// locusKey names one kind of evidence at a place in MeasuredCauses, which may
-// list many.
-func locusKey(kind, locus string) string { return stableID("at", kind, locus) }
+// locusKey names one kind of evidence, judged in a scope, at a place in
+// MeasuredCauses, which may list many.
+func locusKey(kind, scope, locus string) string { return stableID("at", kind, scope, locus) }
 
 // keyCauses gives each hypothesis the locus and the key that name its cause in
 // other runs of the scenario. nodes are what the series measure, where neither
@@ -304,67 +304,146 @@ func lastingSeries(id string) string {
 	return strings.Join(parts, "/")
 }
 
-// MeasuredCauses is what an analysis could have found: without it, a cause that
-// is not among the hypotheses cannot be told from one nobody looked for.
+// MeasuredCauses is what an analysis could have found and what showed the causes
+// it did: without it, a cause that is not among the hypotheses cannot be told from
+// one nobody looked for.
 type MeasuredCauses struct {
+	// Run is the test analyzed, and Baseline the one it was compared with, if any.
+	Run      string `json:"run,omitempty"`
+	Baseline string `json:"baseline,omitempty"`
 	// Signatures could be judged for every symptom they can explain, or, when
 	// they can explain none of those there were, had their evidence measured.
 	Signatures []string `json:"signatures"`
-	// Loci are the keys of what kind of evidence was judged at which place, and
-	// LociCut says there were more. LociUnknown says the analysis did not record them.
+	// Loci are the keys of what kind of evidence was judged at which place and
+	// against what, and LociCut says there were more. LociUnknown says the
+	// analysis did not record them.
 	Loci        []string `json:"loci,omitempty"`
 	LociCut     bool     `json:"loci_cut,omitempty"`
 	LociUnknown bool     `json:"loci_unknown,omitempty"`
-	// HypothesesCut says more causes were found than are listed.
+	// HypothesesCut says more causes were found, or may have been, than are listed.
 	HypothesesCut bool `json:"hypotheses_cut,omitempty"`
+	// Shown is what showed each cause found, by its key.
+	Shown map[string][]CauseEvidence `json:"shown,omitempty"`
 }
 
-// Judged reports whether a cause could have been found: its signature could be
-// judged, and evidence it needs was measured where it was.
-func (m MeasuredCauses) Judged(signature, locus string) bool {
-	if m.HypothesesCut || !slices.Contains(m.Signatures, signature) {
-		return false
+// CauseEvidence is one kind of evidence that showed a cause where it is, and the
+// anomaly scope it was judged in, or causeHeld.
+type CauseEvidence struct {
+	Kind  string `json:"kind,omitempty"`
+	Scope string `json:"scope"`
+}
+
+// causeHeld is the scope of evidence that stayed at its limit, without a change.
+const causeHeld = "held"
+
+// Why an analysis could not have found a cause that another one did.
+const (
+	// CauseNotMeasured: not all the evidence that showed it was judged there.
+	CauseNotMeasured = "not_measured"
+	// CauseOtherBaseline: it showed against a baseline run, and this analysis had
+	// none or another, which may have the cause itself.
+	CauseOtherBaseline = "other_baseline"
+)
+
+// Missed says why an analysis could not have found the cause another one, by,
+// did, or "" when it could: only then does the cause's absence say anything. It
+// could when it judged every kind of evidence that showed the cause, where it
+// was, against the same: what changed within a run by that run, and what differed
+// from a baseline run by the same baseline. The baseline itself is what the other
+// was compared with, so what it judged of its own run is enough.
+func (m MeasuredCauses) Missed(by MeasuredCauses, key, signature, locus string) string {
+	shown := by.Shown[key]
+	if m.HypothesesCut || len(shown) == 0 || !slices.Contains(m.Signatures, signature) {
+		return CauseNotMeasured
+	}
+	reference := m.Run != "" && m.Run == by.Baseline
+	for _, e := range shown {
+		if e.Scope == ScopeLoad && !reference && (m.Baseline == "" || m.Baseline != by.Baseline) {
+			return CauseOtherBaseline
+		}
 	}
 	if strings.HasPrefix(locus, CauseLocusChange) {
-		return true
+		return ""
 	}
-	return !m.LociUnknown && slices.ContainsFunc(signatures.All(), func(sig signatures.Signature) bool {
-		return sig.Name == signature && slices.ContainsFunc(sig.Required, func(kind string) bool { return slices.Contains(m.Loci, locusKey(kind, locus)) })
+	for _, e := range shown {
+		scopes := []string{e.Scope}
+		if e.Scope == ScopeLoad && reference {
+			scopes = []string{ScopeTime, ScopeLoad, ScopeLevel}
+		}
+		if m.LociUnknown || !slices.ContainsFunc(scopes, func(scope string) bool { return slices.Contains(m.Loci, locusKey(e.Kind, scope, locus)) }) {
+			return CauseNotMeasured
+		}
+	}
+	return ""
+}
+
+// causeStages begin the details of the stage_skipped limitations of what causes
+// are found by.
+var causeStages = []string{"detection:", "state evidence and load response:", "load response:", "graph:", "hypotheses:", "temporal evidence:"}
+
+// interrupted reports whether the budget ran out before every cause was looked for.
+func (a *Assessment) interrupted() bool {
+	return slices.ContainsFunc(a.Limitations, func(l Limitation) bool {
+		return l.Code == LimitationStageSkipped && slices.ContainsFunc(causeStages, func(stage string) bool { return strings.HasPrefix(l.Detail, stage) })
 	})
 }
 
 // MeasureCauses says which causes an analysis could have found, from what it
-// judged.
+// judged, and what showed those it found.
 func MeasureCauses(a *Assessment, input AnalysisInput) MeasuredCauses {
 	out := MeasuredCauses{Signatures: []string{}}
 	if a == nil || a.Detection.Status == DetectionUnavailable || a.Detection.Status == DetectionSkipped {
 		return out
 	}
-	out.HypothesesCut = hypothesesCut(a)
+	if input.Detection.Baseline != nil {
+		out.Baseline = input.Detection.Baseline.TestID
+	}
+	out.HypothesesCut = a.HypothesesLeftOut()
 	places, loci, kinds := newLastingPlaces(a.Graph, input.Graph.DeviceCohorts), map[string]bool{}, map[string]bool{}
 	pressed := map[string]bool{}
 	for _, e := range a.StateEvidence {
 		pressed[e.Series] = true
 	}
-	judged := func(s Series) bool {
-		return s.role() == RoleCause && (pressed[s.ID] || slices.ContainsFunc([]string{ScopeTime, ScopeLoad, ScopeLevel}, func(scope string) bool { return a.Detection.Judged.Judged(scope, s.ID) }))
+	// where are the places a series says something of.
+	where := func(s Series) []string {
+		var out []string
+		for _, place := range places.all(seriesNodes(s)) {
+			out = append(out, place.id)
+		}
+		if len(out) == 0 {
+			out = []string{causeLocusSeries + lastingSeries(s.ID)}
+		}
+		return out
 	}
+	evidence := map[string]Series{}
 	for _, s := range input.Detection.Series {
-		if !judged(s) {
-			continue
-		}
+		cut := len(a.Detection.Judged.cut[s.ID]) > 0
+		// What a dropped change had for a cause was not looked for.
+		out.HypothesesCut = out.HypothesesCut || cut && s.role() == RoleSymptom
 		kind := measures(s)
-		if kind == "" || !deviceEvidence(s, kind) {
+		if s.role() != RoleCause || kind == "" || !deviceEvidence(s, kind) {
 			continue
 		}
-		kinds[kind] = true
-		found := places.all(seriesNodes(s))
-		for _, place := range found {
-			loci[locusKey(kind, place.id)] = true
+		evidence[s.ID] = s
+		var scopes []string
+		for _, scope := range []string{ScopeTime, ScopeLoad, ScopeLevel} {
+			if !cut && a.Detection.Judged.Judged(scope, s.ID) {
+				scopes = append(scopes, scope)
+			}
 		}
-		if len(found) == 0 {
-			loci[locusKey(kind, causeLocusSeries+lastingSeries(s.ID))] = true
+		if len(scopes) > 0 || pressed[s.ID] {
+			scopes = append(scopes, causeHeld)
 		}
+		for _, scope := range scopes {
+			kinds[kind] = true
+			for _, place := range where(s) {
+				loci[locusKey(kind, scope, place)] = true
+			}
+		}
+	}
+	out.Shown = a.shownCauses(evidence, where)
+	if a.interrupted() {
+		return out
 	}
 	out.Signatures = measuredSignatures(a, func(sig signatures.Signature) bool {
 		if sig.Name == signatures.ChangeIntroduced.Name {
@@ -386,19 +465,77 @@ func MeasureCauses(a *Assessment, input AnalysisInput) MeasuredCauses {
 	return out
 }
 
+// shownCauses is what showed each hypothesis's cause at its locus: the changes of
+// the kinds its signature is known by or, without any, what stayed at its limit.
+// where are the places a series says something of.
+func (a *Assessment) shownCauses(series map[string]Series, where func(Series) []string) map[string][]CauseEvidence {
+	required := map[string][]string{}
+	for _, sig := range signatures.All() {
+		required[sig.Name] = sig.Required
+	}
+	out := map[string][]CauseEvidence{}
+	for _, h := range a.Hypotheses {
+		if h.CauseKey == "" {
+			continue
+		}
+		if h.Signature == signatures.ChangeIntroduced.Name {
+			out[h.CauseKey] = []CauseEvidence{{Scope: ScopeLoad}}
+			continue
+		}
+		var found []CauseEvidence
+		add := func(id, scope string) {
+			s, ok := series[id]
+			if !ok || !slices.Contains(where(s), h.CauseLocus) {
+				return
+			}
+			if kind := measures(s); slices.Contains(required[h.Signature], kind) {
+				found = append(found, CauseEvidence{kind, scope})
+			}
+		}
+		for _, x := range a.Anomalies {
+			if slices.ContainsFunc(h.Chain, func(step ChainStep) bool { return step.From == x.ID }) {
+				add(x.Series, x.Scope)
+			}
+		}
+		if len(found) == 0 {
+			scope := causeHeld
+			if h.Signature == signatures.CapacityLimit.Name {
+				scope = ScopeLevel
+			}
+			for _, e := range a.StateEvidence {
+				if slices.Contains(h.States, e.ID) {
+					add(e.Series, scope)
+				}
+			}
+		}
+		found = append(found, out[h.CauseKey]...)
+		slices.SortFunc(found, func(x, y CauseEvidence) int {
+			return cmp.Or(cmp.Compare(x.Kind, y.Kind), cmp.Compare(x.Scope, y.Scope))
+		})
+		if found = slices.Compact(found); len(found) > 0 {
+			out[h.CauseKey] = found
+		}
+	}
+	return out
+}
+
 // MeasuredCausesOf says which signatures a stored analysis that did not record
 // it could judge, from its verdicts. Where it measured is not known.
 func MeasuredCausesOf(a *Assessment) MeasuredCauses {
 	out := MeasuredCauses{Signatures: []string{}, LociUnknown: true}
 	if a != nil {
-		out.HypothesesCut = hypothesesCut(a)
-		out.Signatures = measuredSignatures(a, func(signatures.Signature) bool { return false })
+		out.HypothesesCut = a.HypothesesLeftOut()
+		if !a.interrupted() {
+			out.Signatures = measuredSignatures(a, func(signatures.Signature) bool { return false })
+		}
 	}
 	return out
 }
 
-func hypothesesCut(a *Assessment) bool {
-	return slices.ContainsFunc(a.Limitations, func(l Limitation) bool { return l.Code == LimitationHypothesesTruncated })
+// HypothesesLeftOut reports whether more hypotheses were made than are listed, for
+// their number or for the assessment's size.
+func (a *Assessment) HypothesesLeftOut() bool {
+	return a.HypothesesCut > 0 || slices.ContainsFunc(a.Limitations, func(l Limitation) bool { return l.Code == LimitationHypothesesTruncated })
 }
 
 // measuredSignatures are the signatures no symptom lacked the evidence for:

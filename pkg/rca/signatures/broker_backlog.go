@@ -12,4 +12,5 @@ var BrokerBacklog = Signature{
 	Symptoms:      []string{KindLatency, KindThroughput},
 	Competing:     []string{"consumer_lag", "rebalance", "dead_letters"},
 	Falsification: "the queue's depth drains or stays flat while the symptom holds",
+	Disproof:      disproveBacklog,
 }

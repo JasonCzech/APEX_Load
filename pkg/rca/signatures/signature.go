@@ -212,6 +212,9 @@ type Observation struct {
 	// Replicas is how the replicas a KindReplicasDesired series wanted compare
 	// with those ready, nil when that was not measured.
 	Replicas *ReplicaGap
+	// Outlasted is how long the symptom went on once this was back to normal, 0
+	// when it was not or is an event, which is over at once.
+	Outlasted time.Duration
 	// AtBound says a count of threads was at or near the most there can be.
 	AtBound bool
 	// Recovered says, of a symptom, that it ended before its load level did.
@@ -391,10 +394,11 @@ type Result struct {
 	// symptom's window.
 	Unjudged []string
 	Score    float64
-	// Refuted says something that has to do with the symptom speaks against the
-	// signature: evidence connected to it, or where its own time went. What a
-	// series nothing connects to the symptom did is weak evidence, and what was
-	// not measured well enough to say is none.
+	// Refuted says what has to do with the symptom rules the signature out: every
+	// kind it could show by was judged on something connected to the symptom and
+	// speaks against it, or where the symptom's own time went does. What a series
+	// nothing connects to the symptom did is weak evidence, and one kind says
+	// nothing of another that was not measured or judged.
 	Refuted bool
 	// PhaseSupported says the symptom transaction's phase shift
 	// strengthened the signature; PhaseContradicted that it weakened it.
@@ -441,7 +445,9 @@ func (s Signature) Judge(ctx Context) Result {
 		return o.Kind == s.Principal && o.Order != Follows && s.indicates(o)
 	})
 	moved := map[string]bool{}
-	refused, unknown, refusedConnected := []string{}, map[string]bool{}, false
+	refused, unknown := []string{}, map[string]bool{}
+	// against are the kinds something connected to the symptom speaks against.
+	against := map[string]bool{}
 	var support, late []contribution
 	// After-onset (InWindow) support is weak and, however many series give
 	// it (one per device), adds at most what one unordered observation
@@ -459,7 +465,7 @@ func (s Signature) Judge(ctx Context) Result {
 				if lacking {
 					unknown[o.Kind] = true
 				} else if o.Connected {
-					refusedConnected = true
+					against[o.Kind] = true
 				}
 				continue
 			}
@@ -482,7 +488,7 @@ func (s Signature) Judge(ctx Context) Result {
 			continue
 		}
 		if o.Order == Follows {
-			r.Refuted = r.Refuted || o.Connected
+			against[o.Kind] = against[o.Kind] || o.Connected
 			r.Contradicting = append(r.Contradicting, o)
 			late = append(late, contributionOf(o, w.PenaltyFollows))
 			continue
@@ -503,7 +509,6 @@ func (s Signature) Judge(ctx Context) Result {
 	if len(r.Supporting) == 0 {
 		r.Reasons = append(r.Reasons, refused...)
 		explained = len(refused) > 0 && len(unknown) == 0
-		r.Refuted = r.Refuted || refusedConnected
 		for kind := range unknown {
 			r.Unjudged = append(r.Unjudged, kind)
 		}
@@ -517,7 +522,7 @@ func (s Signature) Judge(ctx Context) Result {
 			continue
 		}
 		r.Reasons = append(r.Reasons, available.Slight...)
-		r.Refuted = r.Refuted || available.SlightConnected
+		against[indicator.Kind] = against[indicator.Kind] || available.SlightConnected
 		if available.Unmeasured != "" {
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
 			r.Reasons = append(r.Reasons, indicator.Kind+" was not measured for "+available.Unmeasured)
@@ -528,11 +533,11 @@ func (s Signature) Judge(ctx Context) Result {
 			explained = true
 		case lead > 0:
 			explained = true
-			r.Refuted = r.Refuted || available.Connected
+			against[indicator.Kind] = against[indicator.Kind] || available.Connected
 			r.Reasons = append(r.Reasons, indicator.Kind+" had already moved "+lead.Round(time.Second).String()+" before the symptom, too early to count as its cause")
 		case available.otherWay(indicator.Direction):
 			explained = true
-			r.Refuted = r.Refuted || available.Connected
+			against[indicator.Kind] = against[indicator.Kind] || available.Connected
 			r.Reasons = append(r.Reasons, indicator.Kind+" moved the other way")
 		case available.Unjudged:
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
@@ -549,13 +554,15 @@ func (s Signature) Judge(ctx Context) Result {
 			explained = true
 			if available.Connected && !available.NoLimit {
 				r.Score -= w.PenaltyFlat
-				r.Refuted = true
+				against[indicator.Kind] = true
 			} else {
 				r.Score -= w.PenaltyFlatLoose
 			}
 			r.Reasons = append(r.Reasons, cmp.Or(available.Room, indicator.Kind+" stayed within its baseline"))
 		}
 	}
+	refuted, lacking := s.ruledOut(ctx, against, unknown)
+	r.Refuted, r.Reasons = refuted, append(r.Reasons, lacking...)
 	if s.Extra != nil {
 		score := r.Score
 		s.Extra(ctx, &r)
@@ -585,6 +592,34 @@ func (s Signature) Judge(ctx Context) Result {
 	}
 	r.Refuted = r.Refuted && r.Verdict == Contradicted
 	return r
+}
+
+// ruledOut reports whether every kind the signature could show by speaks against
+// it on something connected to the symptom, none of it left unjudged there. When
+// only some do, lacking says which were not measured there.
+func (s Signature) ruledOut(ctx Context, against, unknown map[string]bool) (refuted bool, lacking []string) {
+	if len(against) == 0 {
+		return false, nil
+	}
+	refuted, some := true, false
+	for _, kind := range s.checkedKinds() {
+		a := ctx.Available[kind]
+		if !against[kind] || unknown[kind] || a.Partial || a.Unjudged || a.Counted || a.Unmeasured != "" {
+			refuted = false
+		}
+		some = some || against[kind]
+		if !against[kind] && (!a.Any || !a.Connected) {
+			lacking = append(lacking, notMeasuredThere(kind))
+		}
+	}
+	if !some {
+		return refuted, nil
+	}
+	return refuted, lacking
+}
+
+func notMeasuredThere(kind string) string {
+	return kind + " was not measured on what the symptom depends on"
 }
 
 // decisive are the supporting observations a check of what was measured beside

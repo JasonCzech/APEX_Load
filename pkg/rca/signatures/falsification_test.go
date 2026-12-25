@@ -125,6 +125,37 @@ func TestFalsifyByMoreThanMovement(t *testing.T) {
 	}
 }
 
+// A check settles nothing by a cause that was long over while the symptom went
+// on; a queue that drained meanwhile is what its check looks for.
+func TestFalsifyWhenTheCauseEndedFirst(t *testing.T) {
+	over := func(kind string, by time.Duration) Observation {
+		o := cause(kind, true)
+		o.AnomalyID, o.Outlasted = kind+by.String(), by
+		return o
+	}
+	again := over(KindQueueDepth, 0)
+	again.Order = Follows
+	watched := map[string]Availability{KindQueueDepth: {Any: true, Connected: true}}
+	for name, tc := range map[string]struct {
+		sig  Signature
+		ctx  Context
+		r    []Observation
+		want string
+	}{
+		"a wait that ended with it":        {DatabaseWait, Context{}, []Observation{over(KindDBWait, time.Minute)}, FalsificationHolds},
+		"a wait that ended long before it": {DatabaseWait, Context{}, []Observation{over(KindDBWait, 49*time.Minute)}, FalsificationNotChecked},
+		"one of two lasted":                {DatabaseWait, Context{}, []Observation{over(KindDBWait, 49*time.Minute), over(KindDBWait, 0)}, FalsificationHolds},
+		"the queue drained":                {BrokerBacklog, Context{Available: watched}, []Observation{over(KindQueueDepth, 49*time.Minute)}, FalsificationFails},
+		"the queue lasted":                 {BrokerBacklog, Context{Available: watched}, []Observation{over(KindQueueDepth, time.Minute)}, FalsificationHolds},
+		"the queue filled again":           {BrokerBacklog, Context{Available: watched, Observations: []Observation{again}}, []Observation{over(KindQueueDepth, 49*time.Minute)}, FalsificationNotChecked},
+		"the queue was not watched on":     {BrokerBacklog, Context{Available: map[string]Availability{KindQueueDepth: {Any: true, Connected: true, Unjudged: true}}}, []Observation{over(KindQueueDepth, 49*time.Minute)}, FalsificationNotChecked},
+	} {
+		if got := tc.sig.Falsify(tc.ctx, Result{Supporting: tc.r}); got.Status != tc.want || len(got.References) == 0 {
+			t.Errorf("%s: %+v, want %s", name, got, tc.want)
+		}
+	}
+}
+
 func TestFalsifyState(t *testing.T) {
 	near, elsewhere := State{ID: "near", Series: "a/pool", Kind: KindPool, Connected: true}, State{ID: "other", Series: "b/pool", Kind: KindPool}
 	for name, tc := range map[string]struct {

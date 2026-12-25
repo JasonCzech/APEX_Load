@@ -3,6 +3,7 @@ package signatures
 import (
 	"math"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -50,7 +51,10 @@ func TestEverySignatureHasPositiveContradictedAndMissingCases(t *testing.T) {
 // connects to it, one whose limit is not known, or one at its limit all along
 // leaves the cause unsupported and no more.
 func TestOnlyConnectedEvidenceRefutes(t *testing.T) {
-	cpu := func(a Availability) map[string]Availability { a.Any = true; return map[string]Availability{KindCPU: a} }
+	cpu := func(a Availability) map[string]Availability {
+		a.Any = true
+		return map[string]Availability{KindCPU: a, KindMemory: {Any: true, Connected: true}}
+	}
 	late := Observation{AnomalyID: "late", Kind: KindCPU, Direction: Increase, PeakZ: 8, Order: Follows}
 	lateConnected := late
 	lateConnected.Connected = true
@@ -80,7 +84,7 @@ func TestOnlyConnectedEvidenceRefutes(t *testing.T) {
 	if r := ResourcePressure.Judge(Context{Symptom: latencySymptom(), Available: cpu(Availability{Connected: true}), Observations: []Observation{cause}}); r.Verdict != Supported || r.Refuted {
 		t.Errorf("supported and refuted: %+v", r)
 	}
-	if r := ResourcePressure.Judge(Context{Symptom: latencySymptom(), Available: cpu(Availability{Connected: true, Unjudged: true})}); r.Verdict != MissingEvidence || r.Refuted {
+	if r := PoolExhaustion.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindPool: {Any: true, Connected: true, Unjudged: true}}}); r.Verdict != MissingEvidence || r.Refuted {
 		t.Errorf("not judged and refuted: %+v", r)
 	}
 	if r := LoadGenerator.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindValidityAnomaly: {Any: true, Names: []string{"slowdown"}}}}); r.Verdict != Contradicted || !r.Refuted {
@@ -90,6 +94,55 @@ func TestOnlyConnectedEvidenceRefutes(t *testing.T) {
 		if r := PoolExhaustion.JudgeState(DefaultWeights, KindLatency, map[string]Levels{KindPool: {Connected: connected, Clear: []string{"room"}}}); r.Verdict != Contradicted || r.Refuted != connected {
 			t.Errorf("held, connected %t: %+v", connected, r)
 		}
+	}
+}
+
+// A cause is ruled out only when every kind it could show by speaks against it
+// on what the symptom depends on: one that was not measured or judged there may
+// be where it shows.
+func TestOneKindDoesNotRuleOutAnother(t *testing.T) {
+	flat := Availability{Any: true, Connected: true}
+	with := func(change func(*Availability)) Availability { a := flat; change(&a); return a }
+	late := Observation{AnomalyID: "late", Kind: KindMemory, Direction: Increase, PeakZ: 8, Order: Follows, Connected: true}
+	for name, tc := range map[string]struct {
+		cpu      Availability
+		observed []Observation
+		refuted  bool
+		reason   string
+	}{
+		"both flat":                      {flat, nil, true, ""},
+		"one flat, one late":             {flat, []Observation{late}, true, ""},
+		"not measured":                   {Availability{}, nil, false, "cpu was not measured on what"},
+		"measured only elsewhere":        {Availability{Any: true}, nil, false, "cpu was not measured on what"},
+		"not measured, the other late":   {Availability{}, []Observation{late}, false, "cpu was not measured on what"},
+		"not judged through the window":  {with(func(a *Availability) { a.Unjudged = true }), nil, false, "cpu was not judged"},
+		"partly cut":                     {with(func(a *Availability) { a.Partial = true }), nil, false, ""},
+		"only counted":                   {with(func(a *Availability) { a.Counted = true }), nil, false, "cpu was only counted"},
+		"a dependency nothing measured":  {with(func(a *Availability) { a.Unmeasured = "db" }), nil, false, "cpu was not measured for db"},
+		"at its limit all along":         {with(func(a *Availability) { a.Held = "cpu stayed at 95%" }), nil, false, "cpu stayed at 95%"},
+		"flat, its limit unknown":        {with(func(a *Availability) { a.NoLimit = true }), nil, false, ""},
+		"another replica moved too late": {with(func(a *Availability) { a.Unjudged = true }), []Observation{late}, false, "cpu was not judged"},
+	} {
+		r := ResourcePressure.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindCPU: tc.cpu, KindMemory: flat}, Observations: tc.observed})
+		if r.Verdict != Contradicted || r.Refuted != tc.refuted || !strings.Contains(strings.Join(r.Reasons, "; "), tc.reason) {
+			t.Errorf("%s: %s, refuted %t, %q", name, r.Verdict, r.Refuted, r.Reasons)
+		}
+	}
+	room := Levels{Connected: true, Clear: []string{"room"}}
+	for name, tc := range map[string]struct {
+		levels  map[string]Levels
+		refuted bool
+	}{
+		"both had room":           {map[string]Levels{KindCPU: room, KindMemory: room}, true},
+		"not measured":            {map[string]Levels{KindMemory: room}, false},
+		"measured only elsewhere": {map[string]Levels{KindMemory: room, KindCPU: {Clear: []string{"room"}}}, false},
+	} {
+		if r := ResourcePressure.JudgeState(DefaultWeights, KindLatency, tc.levels); r.Verdict != Contradicted || r.Refuted != tc.refuted {
+			t.Errorf("held, %s: %+v", name, r)
+		}
+	}
+	if r := CapacityLimit.JudgeBend(DefaultWeights, Levels{Connected: true, Clear: []string{"cpu stayed flat"}}, true); r.Refuted {
+		t.Errorf("one resource with room rules out every limit: %+v", r)
 	}
 }
 

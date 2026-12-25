@@ -865,6 +865,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				Order: onsetOrder(a, symptom), LoadCoincident: loadCoincident(a, levels, params.LevelSettle), Connected: connected,
 				Entity: named.of(s), Growth: a.growth(), Minor: fits[a.ID].ceiling == ConfidenceLow, AtBound: atBound,
 			})
+			if s.Kind != SeriesEvent && s.eventRule() == "" && a.Recovered {
+				ctx.Observations[len(ctx.Observations)-1].Outlasted = max(0, symptom.End.Sub(a.End))
+			}
 			switch o := &ctx.Observations[len(ctx.Observations)-1]; {
 			case connected && evidence == signatures.KindPayloadSize:
 				o.DownloadMs, o.DownloadKnown = walk.downloadBefore(seriesNodes(s), ctx.Phase)
