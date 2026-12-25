@@ -743,24 +743,16 @@ func runArchiveDeviceMatches(manifest *RunArchiveManifest, artifact RunArchiveAr
 	return false
 }
 
-// deviceEvidenceRetention is how long a run's device evidence is served.
-func deviceEvidenceRetention(settings ArchiveRetentionSettings) time.Duration {
-	days := settings.DeviceEvidenceRetentionDays
-	if days <= 0 {
-		days = protocol.DefaultDeviceEvidenceRetentionDays
-	}
-	retention, ok := checkedDuration(days, 24*time.Hour)
-	if !ok {
-		retention = time.Duration(protocol.DefaultDeviceEvidenceRetentionDays) * 24 * time.Hour
-	}
-	return retention
-}
-
 // deviceEvidenceExpiresAt is when a run's device evidence stops being
 // served: its retention after the run's archive completed, or else the run
 // ended, or else the archive was created. With none of those known it
-// answers false, and nothing is served (fail closed).
+// answers false, and nothing is served (fail closed). A zero time with true
+// means never: the files are kept with the archive.
 func deviceEvidenceExpiresAt(settings ArchiveRetentionSettings, test *ManagedTest, record *storage.RunArchiveRecord) (time.Time, bool) {
+	retention := deviceEvidenceRunRetention(settings, test)
+	if retention == 0 {
+		return time.Time{}, true
+	}
 	completed := time.Time{}
 	if record != nil {
 		completed = record.CompletedAt
@@ -774,13 +766,13 @@ func deviceEvidenceExpiresAt(settings ArchiveRetentionSettings, test *ManagedTes
 	if completed.IsZero() {
 		return time.Time{}, false
 	}
-	return completed.Add(deviceEvidenceRetention(settings)).UTC(), true
+	return completed.Add(retention).UTC(), true
 }
 
 // deviceEvidenceExpired reports device evidence past its retention, or
 // whose retention cannot be told.
 func deviceEvidenceExpired(expiresAt time.Time, known bool) bool {
-	return !known || !time.Now().Before(expiresAt)
+	return !known || !expiresAt.IsZero() && !time.Now().Before(expiresAt)
 }
 
 // deviceEvidenceRetentionSettings reads the archive retention settings from

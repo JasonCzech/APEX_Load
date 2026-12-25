@@ -22,7 +22,9 @@ step already has a working performance gate.
 ### Machine-readable output
 
 - `--format json` prints a result object (`status`, `sla_evaluated`,
-  `sla_breached`, `sla_details`, `transactions`, `errors`, `tps`, `duration_ms`).
+  `sla_breached`, `sla_details`, `transactions`, `errors`, `tps`, `duration_ms`, and
+  `device_notes` when an iOS device was a simulator or not confirmed). Nothing else goes to
+  standard output. The JSON of `apexctl wait` and `apexctl status` has `device_notes` too.
 - `--junit <path>` writes a JUnit XML report. The report contains an
   `execution` testcase (errors on a transport/runtime failure) and an `sla`
   testcase (fails on breach, with each breached threshold in the failure body;
@@ -1117,17 +1119,23 @@ APEXLOAD_API=https://apexload.internal APEXLOAD_SCENARIO_ID=your-scenario-id \
 ```
 
 It needs `curl`, `jq` 1.6 or newer, and the key in `APEXLOAD_API_KEY`. Run it again after
-you rename, add or drop a step, or change a limit.
+you rename the iPad's group, rename, add or drop a step, or change a limit.
 
 It records the rules it wrote in a state file,
 `apexload-device-gates.<scenario id>.json` in the folder you run it from
 (`APEXLOAD_GATES_STATE` names another file). **Keep that file with the script**, for
 example commit it. On a later run the script removes only the rules in that file that are
-still exactly as it wrote them, then adds the new ones. It never removes or changes
+still exactly as it wrote them, for the group you name and for any group that the scenario
+no longer has, then adds the new ones. So after you rename the iPad's group, run it with
+the new name: the rules for the old name go. Until then their `minimum_count` finds 0 and
+fails every build. **If you renamed another device's group too, run the script for that group as
+well**: this run removes the rules for its old name and writes none for the new one, so its
+steps would no longer be checked. The script says so for each group it finds gone. It never removes or changes
 another rule: not your own, not one you edited by hand, not one written without the state
-file (an earlier copy of this script, or a lost file). It prints the group's rules that it
-left alone. Read that list, and remove by hand any rule for a step that no longer exists:
-a `minimum_count` on such a step fails every build. It also leaves a metric SLA with the
+file (an earlier copy of this script, or a lost file). It prints the rules that it left
+alone for the group, and for groups the scenario does not have. Read that list, and remove
+by hand any rule for a step or a group that no longer exists:
+a `minimum_count` on such a step or group fails every build. It also leaves a metric SLA with the
 ID `no-app-crashes` as it is, and says so when that one would not fail a build on a crash.
 The script was tried against a stand-in for the controller only.
 
@@ -1136,7 +1144,8 @@ The script was tried against a stand-in for the controller only.
 # Writes the device gates into a scenario. Usage:
 #   sh apexload-device-gates.sh GROUP LAUNCH_STEP P90_MS MIN_RUNS STEP...
 # Needs curl and jq, and APEXLOAD_API, APEXLOAD_API_KEY and APEXLOAD_SCENARIO_ID.
-# A later run removes only rules that are still as an earlier run wrote them,
+# A later run removes only rules that are still as an earlier run wrote them, for
+# GROUP and for groups the scenario no longer has,
 # as recorded in the state file (APEXLOAD_GATES_STATE). Keep that file.
 set -eu
 umask 077
@@ -1157,7 +1166,7 @@ trap 'rm -rf "$work"' EXIT
 printf 'X-APEXLoad-API-Key: %s\n' "$APEXLOAD_API_KEY" >"$work/key"
 url=${APEXLOAD_API%/}/api/v1/scenarios/$APEXLOAD_SCENARIO_ID
 if [ -f "$state" ]; then cp "$state" "$work/old"; else echo '[]' >"$work/old"; fi
-# A file left from a PUT with no answer: its rules may be in the scenario, so they count too.
+# A file left from a PUT that may or may not have been saved: its rules count too.
 pending=
 if [ -f "$state.next" ]; then
   pending=yes
@@ -1184,9 +1193,13 @@ jq --arg group "$group" --arg launch "$launch" --argjson p90 "$p90" --argjson mi
     (([$launch] + $ARGS.positional)[]
       | rule(.; "error_count"; "lte"; 0), rule(.; "minimum_count"; "gte"; $min)),
     (rule("session renewal"; "error_count"; "lte"; 0) + {population: "action"})]) as $rules
-  # What an earlier run wrote for this group.
-  | [$old[0][] | select(.group == $group) | same] as $mine
   | .authoring_projection.scenario // error("the answer has no authoring_projection")
+  | [.groups[]?.name] as $groups
+  # The rule names a group that the scenario does not have, such as one renamed since.
+  | def gone: (.group // "") as $g | $g != "" and $g != $group and ($groups | index([$g]) | not);
+  def where: if gone then " (the scenario has no group \(.group))" else "" end;
+  # What an earlier run wrote for this group, or for a group that is gone.
+  [$old[0][] | select(.group == $group or gone) | same] as $mine
   | (.goal_config.transaction_rules // []) as $now
   | [$now[] | select(same as $r | any($mine[]; . == $r) | not)] as $others
   | [$others[] | same] as $there
@@ -1200,12 +1213,15 @@ jq --arg group "$group" --arg launch "$launch" --argjson p90 "$p90" --argjson mi
          statistic: "max", comparator: "eq", threshold: 0, severity: "fail", enabled: true}]
     else . end
   | {scenario: .,
-     state: ([$old[0][] | select(.group != $group)] + $added),
+     state: ([$old[0][] | select(.group != $group and (gone | not))] + $added),
      notes: (
        [$now[] | select(same as $r | any($mine[]; . == $r))
          | select(same as $r | any($added[] | same; . == $r) | not)
-         | "removed: \(text)"]
-       + [$others[] | select(.group == $group) | "left as it is: \(text)"]
+         | "removed: \(text)\(where)"]
+       + [[$old[0][] | select(gone) | .group]
+         | unique[]
+         | "The scenario has no group \(.), so its gates are gone. If you renamed that group, its new name needs its own run of this script (this run was for \($group))."]
+       + [$others[] | select(.group == $group or gone) | "left as it is: \(text)\(where)"]
        + [$crash[]
          | select(.metric != "app_crashes" or .severity != "fail" or .enabled == false
                   or .threshold != 0)
@@ -1214,7 +1230,9 @@ jq --arg group "$group" --arg launch "$launch" --argjson p90 "$p90" --argjson mi
 
 jq .scenario "$work/result" >"$work/scenario"
 # Written before the change, so that a folder that cannot be written stops here.
-jq .state "$work/result" >"$state.next"
+# It holds the earlier rules too: which ones the scenario has is not known until PUT answers.
+jq .state "$work/result" >"$work/state"
+jq -s 'add | unique' "$work/old" "$work/state" >"$state.next"
 
 code=$(curl --silent --show-error --connect-timeout 30 --max-time 120 \
   --request PUT --header "@$work/key" \
@@ -1225,13 +1243,21 @@ code=$(curl --silent --show-error --connect-timeout 30 --max-time 120 \
 }
 case $code in
 2??)
+  cp "$work/state" "$state.next"
   mv "$state.next" "$state"
   jq -r '.notes[]' "$work/result"
   echo "Device gates saved for group $group. Keep $state"
   ;;
-*)
+4??)
+  # Refused, so nothing was saved.
   if [ -n "$pending" ]; then cp "$work/old" "$state.next"; else rm -f "$state.next"; fi
   echo "PUT answered HTTP $code" >&2
+  cat "$work/answer" >&2
+  exit 1
+  ;;
+*)
+  # Such as a proxy's 502: the controller may have saved the rules all the same.
+  echo "PUT answered HTTP $code. Keep $state.next and run the script again." >&2
   cat "$work/answer" >&2
   exit 1
   ;;

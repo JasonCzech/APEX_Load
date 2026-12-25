@@ -5117,6 +5117,7 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 		}
 	}
 	prepared, prepareErr := tr.prepareTestForExecutionWithOptionsAndExpectedTerm(id, opts, &leaseTerm)
+	tr.auditFailedShakeout(prepareErr)
 	// Preserve lifecycle -> runner lock order through validation. Releasing the
 	// lifecycle gate first lets Stop/Abort acquire it and mutate the same object
 	// before the occurrence and parent schedule record that preparation succeeded.

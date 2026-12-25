@@ -215,10 +215,8 @@ func runTest() {
 		if slaSummary != nil && slaSummary.Incomplete {
 			out["sla_incomplete"] = true
 		}
-		if slaSummary != nil {
-			for _, note := range slaSummary.DeviceNotes {
-				fmt.Printf("  Devices:      %s\n", cliSafeText(note, 512))
-			}
+		if slaSummary != nil && len(slaSummary.DeviceNotes) > 0 {
+			out["device_notes"] = slaSummary.DeviceNotes
 		}
 		if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached) {
 			out["sla_evaluated"] = true
@@ -341,6 +339,11 @@ func runTest() {
 		fmt.Printf("  TPS:          %.1f\n", apiResult.FinalSnapshot.TPS)
 		for _, line := range httpVersionSummaryLines(apiResult.FinalSnapshot.HTTPVersions) {
 			fmt.Println(line)
+		}
+	}
+	if slaSummary != nil {
+		for _, note := range slaSummary.DeviceNotes {
+			fmt.Printf("  Devices:      %s\n", cliSafeText(note, 512))
 		}
 	}
 	if slaSummary != nil && (slaSummary.Evaluated || slaSummary.Breached || slaSummary.Incomplete || len(slaSummary.Notes) > 0 || len(slaSummary.TransactionResponseTimeSLAResults) > 0 || len(metricSLAResultLines(slaSummary.MetricSLAResults)) > 0) {

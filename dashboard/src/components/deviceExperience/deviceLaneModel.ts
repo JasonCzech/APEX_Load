@@ -10,6 +10,7 @@ import type {
   RunArchiveReport,
   TestSummary,
 } from '../../types'
+import { formatDateTime } from '../../utils/dateTime'
 import { deviceSeriesKey, type DeviceHistoryMetric } from '../deviceHistorySeries'
 import { timelineTimeBounds, timelineTimeWindow } from '../runReport/timelineSampling'
 import type { TimelineOverlay } from '../runReport/timelineOverlays'
@@ -566,4 +567,10 @@ export function laneSamplesEmptyText(view: LaneMetricView, points: readonly Metr
   return skipped > 0
     ? `No ${samples} samples in this window: the device was busy with steps (${skipped.toLocaleString()} sampling ${skipped === 1 ? 'tick' : 'ticks'} skipped).`
     : `No ${samples} samples for this device in this window.`
+}
+
+/** Until when a run's video, screenshots and device logs are shown, in a sentence; '' when the server gave no date. */
+export function deviceEvidenceExpiryText(what: string, expiresAt: string | undefined): string {
+  if (!expiresAt || !(Date.parse(expiresAt) > 0)) return ''
+  return `${what} is kept until ${formatDateTime(expiresAt)}, then deleted. Download it before then to keep it.`
 }

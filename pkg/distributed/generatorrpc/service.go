@@ -2905,6 +2905,7 @@ func (s *Service) metricsBatchForAssignment(testID string, assignment assignedTe
 		if groupStats.DevicesOpenedReported {
 			opened := groupStats.DevicesOpened
 			group.DevicesOpened = &opened
+			group.DeviceSessionError = groupStats.DeviceSessionError
 		}
 	}
 	batch.TransactionResponseTimeSla = transactionResponseTimeSLA
@@ -3885,6 +3886,9 @@ func (s *Service) finishExecutionMatching(testID string, groupName string, expec
 	s.finishStoppedTestWithState(testID, assignment, writer, finalState, finalError)
 }
 
+// maxDeviceSessionErrorBytes bounds the reason a batch carries.
+const maxDeviceSessionErrorBytes = 4 << 10
+
 // setDevicesOpened reports a device group's opened sessions; any other group
 // reports none.
 func setDevicesOpened(stats *GeneratorStats, execution *groupExecution) {
@@ -3893,6 +3897,12 @@ func setDevicesOpened(stats *GeneratorStats, execution *groupExecution) {
 		opened, reported = execution.engine.GroupDevicesOpened(execution.groupName)
 	}
 	stats.DevicesOpened, stats.DevicesOpenedReported = int32(opened), reported
+	stats.DeviceSessionError = ""
+	if reported {
+		if err := execution.engine.GroupDeviceSessionError(execution.groupName); err != nil {
+			stats.DeviceSessionError = truncateSnapshotField(err.Error(), maxDeviceSessionErrorBytes)
+		}
+	}
 }
 
 // recordDevicesOpened keeps the count a device group ended with, which may be

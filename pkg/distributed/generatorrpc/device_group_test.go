@@ -30,6 +30,8 @@ type deviceTestHub struct {
 	asks   int
 	// hold keeps a /status answer waiting; asked tells that one came.
 	hold, asked chan struct{}
+	// session keeps a session waiting until it is closed.
+	session chan struct{}
 }
 
 func newDeviceTestHub(t *testing.T) *deviceTestHub {
@@ -61,7 +63,15 @@ func newDeviceTestHub(t *testing.T) *deviceTestHub {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			hub.mu.Lock()
 			hub.opened = append(hub.opened, fmt.Sprint(body.Capabilities.AlwaysMatch["appium:udid"]))
+			wait := hub.session
 			hub.mu.Unlock()
+			if wait != nil {
+				select {
+				case <-wait:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			_, _ = w.Write([]byte(`{"value":{"sessionId":"s","capabilities":{}}}`))
 		case strings.HasSuffix(r.URL.Path, "/element"):
 			_, _ = w.Write([]byte(`{"value":{"element-6066-11e4-a5d6-4a0f6f0ba3b9":"e1"}}`))
@@ -77,6 +87,12 @@ func (h *deviceTestHub) openedDevices() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Sorted(slices.Values(h.opened))
+}
+
+func (h *deviceTestHub) holdSessions(until chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.session = until
 }
 
 func (h *deviceTestHub) set(status int, hold chan struct{}) {

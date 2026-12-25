@@ -147,9 +147,11 @@ func TestAppiumInitFailureOnScaleUpWritesDeviceSessionRow(t *testing.T) {
 	// The first session takes the server's only slot before a VUser is added.
 	eventually(t, "the first device opened", func() bool { return devicesOpened(t, mge, "Mobile") == 1 })
 	waitForActiveVUsers(t, mge, 1)
-	if err := scaleAfterInitialRamp(t, mge, "Mobile", 2); err == nil || !strings.Contains(err.Error(), "no device available") {
-		t.Fatalf("ScaleVUsers error = %v, want the init failure", err)
+	// The scale does not wait for the session, so it cannot say that it failed.
+	if err := scaleAfterInitialRamp(t, mge, "Mobile", 2); err != nil {
+		t.Fatalf("ScaleVUsers = %v", err)
 	}
+	eventually(t, "the failed session is written", func() bool { return len(deviceSessionRows(sink)) > 0 })
 	rows := deviceSessionRows(sink)
 	if len(rows) != 1 {
 		t.Fatalf("device session rows = %d, want 1", len(rows))

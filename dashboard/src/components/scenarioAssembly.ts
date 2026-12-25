@@ -129,7 +129,7 @@ export function formGroupsAsRun(form: ScenarioFormState, scriptOf: ScriptLookup,
   const shaped = Boolean(shapeId || form.goal_config?.workload_shape_config)
   const groups = form.groups.map(group => {
     const script = scriptOf(group.script_id)
-    return resolveDeviceGroup(group, { protocol: script?.protocol, group: group.runtimeSettings, scenario, script: script?.script?.config, shaped })
+    return resolveDeviceGroup(group, { protocol: script?.protocol, group: group.runtimeSettings, scenario, script: script?.script?.config, shaped, scenarioMode: form.scenario_mode })
   })
   return everyUnchanged(groups, form.groups) ? form.groups : groups
 }
@@ -148,13 +148,14 @@ export function draftAsRun(draft: ScenarioDraft, scriptOf: ScriptLookup): Scenar
       scenario: draft.runtimeSettings,
       script: fromRun ? undefined : script?.script?.config,
       shaped,
+      scenarioMode: draft.scenarioMode,
     })
   })
   return everyUnchanged(groups, draft.groups) ? draft : { ...draft, groups }
 }
 
 type StoredGroup = StoredScenario['scripts'][number]
-type ScenarioDraftSize = Pick<ScenarioDraftGroup, 'role' | 'vusers' | 'stages' | 'deviceCount'>
+type ScenarioDraftSize = Pick<ScenarioDraftGroup, 'role' | 'vusers' | 'stages' | 'deviceCount' | 'singleDevice'> & Pick<StoredGroup, 'initialization' | 'ramp_up' | 'ramp_down'>
 
 /**
  * A saved scenario with its device groups sized by their lists: a stored one
@@ -169,13 +170,15 @@ export function storedScenarioAsRun(
   const shaped = Boolean(scenario.workload_shape_id || scenario.goal_config?.workload_shape_config)
   const scripts = scenario.scripts.map(ref => {
     const script = scriptOf(ref.script_id)
-    const sized = resolveDeviceGroup<ScenarioDraftSize>({ role: ref.role, vusers: ref.vusers ?? 0, stages: ref.stages }, {
+    const sized = resolveDeviceGroup<ScenarioDraftSize>({ role: ref.role, vusers: ref.vusers ?? 0, stages: ref.stages, initialization: ref.initialization, ramp_up: ref.ramp_up, ramp_down: ref.ramp_down }, {
       protocol: script?.protocol ?? ref.protocol,
       group: rows.group ? rows.group(ref) : ref.runtime_settings,
       scenario: rows.scenario ?? scenario.runtime_settings,
       script: script?.script?.config,
       shaped,
+      scenarioMode: scenario.scenario_mode,
     })
+    if (sized.singleDevice) return { ...ref, vusers: sized.vusers, stages: sized.stages, ramp_up: sized.ramp_up, ramp_down: sized.ramp_down, initialization: sized.initialization, single_device: true }
     if (sized.deviceCount) return { ...ref, role: sized.role, vusers: sized.vusers, stages: sized.stages, device_count: sized.deviceCount }
     // Saved with a device list that is gone since: the controller's default count.
     return script?.protocol === 'appium' && ref.vusers === 0 && !ref.stages?.length ? { ...ref, vusers: storedGroupVUsers(ref) } : ref

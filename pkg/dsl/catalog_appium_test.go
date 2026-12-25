@@ -281,7 +281,7 @@ func TestLaunchAppValidatesModeAndReadyTarget(t *testing.T) {
 	}{
 		{"no mode", map[string]any{}, "ready", "params.mode"},
 		{"bad mode", map[string]any{"mode": "hot"}, "ready", "params.mode"},
-		{"no ready target", map[string]any{"mode": "warm"}, " ", "requires a target, the element that shows the app is ready"},
+		{"no ready target", map[string]any{"mode": "warm"}, " ", "requires Next screen's element (target)"},
 		{"bad locator", map[string]any{"mode": "warm", "using": "css"}, "ready", "(params.using) must be one of"},
 		{"settle", map[string]any{"mode": "cold", "settle": "stable"}, "ready", "params.settle does not apply"},
 		{"ready", map[string]any{"mode": "cold", "ready": "x"}, "ready", "params.ready does not apply"},
@@ -836,6 +836,20 @@ func TestAppiumReadyFieldLabels(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Fatal("no step has a ready element")
+	}
+	// The launch step waits for the same element, in target.
+	for _, spec := range appiumActionSpecs() {
+		if spec.Type != "appium_launch_app" {
+			continue
+		}
+		for _, field := range spec.Fields {
+			if field.Label == "" {
+				t.Errorf("%s has no label", field.Name)
+			}
+			if field.Name == "target" && field.Label != labels["params.ready"] || field.Name == "params.using" && field.Label != labels["params.ready_using"] {
+				t.Errorf("%s: label %q", field.Name, field.Label)
+			}
+		}
 	}
 }
 

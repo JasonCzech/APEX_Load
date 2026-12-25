@@ -75,6 +75,15 @@ describe('CreateTestGroupsEditor', () => {
     expect(container.textContent).not.toContain('Observer canaries are capped')
   })
 
+  it('does not offer a shared initialization to a group of one device', async () => {
+    await act(async () => root.render(
+      <CreateTestGroupsEditor scenarioMode="vuser_driven" groups={[draftGroup({ scriptId: 'script-appium', role: 'observer', vusers: 1, singleDevice: true })]} scripts={scripts} onAddGroup={vi.fn()} onUpdateGroup={vi.fn()} onRemoveGroup={vi.fn()} />,
+    ))
+    const atOnce = Array.from(container.querySelectorAll('option')).find(option => option.value === 'at_once')
+    expect(atOnce?.disabled).toBe(true)
+    expect(atOnce?.textContent).toBe('At once (not with one device)')
+  })
+
   it('leaves the count editable, with a note, when only the run knows whether its script lists devices', async () => {
     await act(async () => root.render(
       <CreateTestGroupsEditor scenarioMode="vuser_driven" groups={[draftGroup({ scriptId: 'script-appium', role: 'observer', vusers: 2, deviceCountUnknown: true })]} scripts={scripts} onAddGroup={vi.fn()} onUpdateGroup={vi.fn()} onRemoveGroup={vi.fn()} />,

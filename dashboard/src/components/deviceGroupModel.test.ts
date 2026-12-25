@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ScriptConfig } from '../types/scripts'
 import type { TrafficProfile } from '../types/trafficProfiles'
-import { deviceCountText, deviceGroupsProblem, resolveDeviceGroup } from './deviceGroupModel'
+import { deviceCountText, deviceGroupsProblem, groupInitUnavailableNote, resolveDeviceGroup } from './deviceGroupModel'
 
 const listed = { base_url: '', appium: { devices: [{ name: 'Pixel 8' }, { name: 'Pixel 7' }, { name: 'Galaxy S24' }] } } as ScriptConfig
 const plain = { base_url: '', appium: {} } as ScriptConfig
@@ -51,6 +51,39 @@ describe('resolveDeviceGroup', () => {
     expect(resolveDeviceGroup(group, { protocol: 'appium', group: row, shaped: false }).deviceCount).toBe(2)
     expect(resolveDeviceGroup(group, { protocol: 'appium', scenario: row, shaped: false }).deviceCount).toBe(2)
     expect(resolveDeviceGroup(group, { protocol: 'appium', shaped: false })).toEqual({ role: 'observer', vusers: 2, deviceCountFromOverride: true, deviceCountUnknown: true })
+  })
+})
+
+describe('a group of one device without a list', () => {
+  const ramp = [{ type: 'ramp_up', duration: '30s', target_vusers: 1 }, { type: 'hold', duration: '5m', target_vusers: 1 }]
+  const ipad = { role: 'observer' as const, vusers: 1, stages: ramp, initialization: 'at_once', ramp_up: '30s', ramp_down: '30s' }
+  const at = { protocol: 'appium', script: plain, shaped: true }
+
+  it('runs from its start offset to the end, whoever wrote its stages, and initializes per VUser', () => {
+    const alone = { ...ipad, stages: [], initialization: 'at_runtime', ramp_up: '', ramp_down: '', singleDevice: true }
+    expect(resolveDeviceGroup(ipad, at)).toEqual(alone)
+    expect(resolveDeviceGroup(ipad, { ...at, shaped: false })).toEqual(alone)
+    expect(resolveDeviceGroup({ ...ipad, role: 'load' as const }, { ...at, shaped: false })).toEqual({ ...alone, role: 'load' })
+    // A shape's own numbers size the load, not the device.
+    expect(resolveDeviceGroup({ ...ipad, stages: [{ target_vusers: 40 }] }, at).stages).toEqual([])
+    expect(groupInitUnavailableNote(alone)).toBe(' (not with one device)')
+    expect(groupInitUnavailableNote({ deviceCount: 2 })).toBe(' (not with a device list)')
+    expect(groupInitUnavailableNote({})).toBe('')
+  })
+
+  it('keeps its own ramps when no stages stand in for them', () => {
+    expect(resolveDeviceGroup({ ...ipad, stages: [] }, at)).toMatchObject({ ramp_up: '30s', ramp_down: '30s', singleDevice: true })
+  })
+
+  it('leaves alone what the controller leaves alone', () => {
+    const open = { ...plain, run_logic: { workload_model: 'open' } } as ScriptConfig
+    const two = { ...ipad, vusers: 2, stages: ramp.map(stage => ({ ...stage, target_vusers: 2 })) }
+    for (const [group, layers] of [[two, at], [ipad, { ...at, script: open }], [ipad, { ...at, protocol: 'browser' }], [ipad, { ...at, script: undefined }]] as const) {
+      expect(resolveDeviceGroup(group, layers)).toBe(group)
+    }
+    const goal = resolveDeviceGroup({ ...ipad, role: 'load' as const }, { ...at, scenarioMode: 'goal_oriented' })
+    expect(goal.stages).toBe(ramp)
+    expect(goal.initialization).toBe('at_runtime')
   })
 })
 

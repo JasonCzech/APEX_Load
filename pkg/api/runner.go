@@ -224,6 +224,9 @@ type TestRunner struct {
 	// telemetrySegmentMu serializes telemetry policy changes (TEL-B).
 	telemetrySegmentMu sync.Mutex
 	grantStateSeq      atomic.Uint64
+	// deviceDeletionWaits holds back the deletion of expired device files
+	// until the first sweep (deviceEvidenceSweeper).
+	deviceDeletionWaits atomic.Bool
 	// Run drivers register under mu before dispatch and stay owned through terminal finalization.
 	executionWorkerMu      sync.Mutex
 	executionWorkers       int
@@ -1469,7 +1472,7 @@ type TestGroup struct {
 	// is compiled or restored, so it is deliberately not part of the API JSON or
 	// the stored group snapshot.
 	scheduleOverriddenScriptIterations int
-	// deviceStagesDropped marks a device group whose load-shape stages the
+	// deviceStagesDropped marks a group of devices whose load stages the
 	// compile left out. Like the field above it is review provenance only.
 	deviceStagesDropped bool
 	// javaVuserCapacityPlan is the compact immutable admission projection for
@@ -4057,6 +4060,9 @@ type ScriptShakeoutResult struct {
 	// Warnings are notes that do not fail the shakeout, such as script-sourced
 	// run-evidence redaction dropped on a matcher bound.
 	Warnings []string `json:"warnings,omitempty"`
+	// runError, when set, stands for Error in the run's own error, which
+	// leaves APEX in CI answers: a device driver's words can name the device.
+	runError string
 }
 
 type DraftCapacityEstimate struct {

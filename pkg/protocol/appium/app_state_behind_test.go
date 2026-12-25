@@ -1,0 +1,616 @@
+package appium
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
+)
+
+func activateApp(bundle string) protocol.Action {
+	return protocol.Action{Name: "Open", Type: "appium_activate_app", Params: map[string]any{"bundle_id": bundle}}
+}
+
+func appIs(fake *fakeAppium, app string, state int) {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.xcui.app.stateOf == nil {
+		fake.xcui.app.stateOf = map[string]int{}
+	}
+	fake.xcui.app.stateOf[app] = state
+}
+
+func asksFor(fake *fakeAppium, app string) int {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	count := 0
+	for _, asked := range fake.xcui.app.asked {
+		if asked == app {
+			count++
+		}
+	}
+	return count
+}
+
+// behindMaps is a session whose script left the shop for Maps.
+func behindMaps(t *testing.T) (*fakeAppium, *Appium) {
+	t.Helper()
+	fake := &fakeAppium{}
+	device := startShop(t, fake, nil)
+	appIs(fake, shopApp, appStateBackground)
+	if result := run(t, device, activateApp(mapsApp)); !result.Success || device.ios.name != mapsApp {
+		t.Fatalf("%q, %s in front", result.ErrorMessage, device.ios.name)
+	}
+	return fake, device
+}
+
+// A crash of the app that the script left for another one counts and is shown
+// on the step, which does not fail; iOS ending it there is none.
+func TestIOSCrashOfAnAppBehindIsCounted(t *testing.T) {
+	for name, exit := range map[string]string{"crash": segvExit, "memory": jetsamExit, "SIGKILL": killExit, "closed": closedExit} {
+		fake, device := behindMaps(t)
+		logged(fake, 0, boardExit(shopApp, exit))
+		appIs(fake, shopApp, appStateNotRunning)
+		result := run(t, device, snap())
+		crash, shown := result.ProtocolEvidence[DeviceBackgroundCrashEvidence].(map[string]any)
+		want := 0
+		if name == "crash" {
+			want = 1
+		}
+		if !result.Success || device.crash.crashes != want || shown != (want == 1) || device.crash.relaunch || shown && crash["app"] != shopApp {
+			t.Errorf("%s: %d crashes, %v, %q", name, device.crash.crashes, crash, result.ErrorMessage)
+		}
+		if run(t, device, snap()); device.crash.crashes != want {
+			t.Errorf("%s: counted %d times", name, device.crash.crashes)
+		}
+	}
+}
+
+// It is looked for before the script opens the app again, also once the script
+// closed the app in front, and as the virtual user ends.
+func TestIOSCrashOfAnAppBehindIsFoundBeforeItOpensAgain(t *testing.T) {
+	for _, way := range []string{"opened", "opened, none in front", "flush"} {
+		fake, device := behindMaps(t)
+		if way == "opened, none in front" {
+			run(t, device, protocol.Action{Type: "appium_terminate_app", Params: map[string]any{"bundle_id": mapsApp}})
+			appIs(fake, mapsApp, appStateNotRunning)
+		}
+		logged(fake, 0, boardExit(shopApp, abortExit))
+		appIs(fake, shopApp, appStateNotRunning)
+		if way == "flush" {
+			device.flushCrashes()
+		} else {
+			result := run(t, device, activateApp(shopApp))
+			if result.ProtocolEvidence[DeviceBackgroundCrashEvidence] == nil {
+				t.Errorf("%s: %q %v", way, result.ErrorMessage, result.ProtocolEvidence)
+			}
+		}
+		if device.crash.crashes != 1 {
+			t.Errorf("%s: %d crashes", way, device.crash.crashes)
+		}
+	}
+}
+
+// An app behind that the script closed did not crash, and is not asked about
+// on the next step.
+func TestIOSAppBehindClosedByTheScript(t *testing.T) {
+	fake, device := behindMaps(t)
+	appIs(fake, shopApp, appStateNotRunning)
+	logged(fake, 0, boardExit(shopApp, segvExit))
+	setStates(fake)
+	// The check before the close finds the crash; one after it is the script's.
+	run(t, device, terminateShop)
+	before, asked := device.crash.crashes, asksFor(fake, shopApp)
+	logged(fake, 0, boardExit(shopApp, segvExit))
+	run(t, device, snap())
+	if before != 1 || device.crash.crashes != 1 || asksFor(fake, shopApp) != asked {
+		t.Fatalf("%d then %d crashes, %d more asks", before, device.crash.crashes, asksFor(fake, shopApp)-asked)
+	}
+}
+
+// Both apps crash between two checks: the read of the log for one also holds
+// the end of the other.
+func TestIOSBothAppsCrash(t *testing.T) {
+	fake, device := behindMaps(t)
+	logged(fake, 0, boardExit(shopApp, segvExit))
+	logged(fake, 0, boardExit(mapsApp, abortExit))
+	appIs(fake, shopApp, appStateNotRunning)
+	appIs(fake, mapsApp, appStateNotRunning)
+	result := run(t, device, snap())
+	if !isCrash(result) || !strings.Contains(result.ErrorMessage, mapsApp+" stopped: iOS says it crashed: SIGABRT") || device.crash.crashes != 2 || result.ProtocolEvidence[DeviceBackgroundCrashEvidence] == nil {
+		t.Fatalf("%d crashes, %q", device.crash.crashes, result.ErrorMessage)
+	}
+}
+
+// Only the script's own server shows why an app ended, so a device cloud is not
+// asked about an app behind.
+func TestIOSAppBehindOnACloud(t *testing.T) {
+	fake := &fakeAppium{}
+	device := startShop(t, fake, nil)
+	device.ownIOS = false
+	run(t, device, activateApp(mapsApp))
+	asked := asksFor(fake, shopApp)
+	run(t, device, snap())
+	if len(device.ios.behind) != 0 || asksFor(fake, shopApp) != asked {
+		t.Fatalf("%d asks", asksFor(fake, shopApp)-asked)
+	}
+}
+
+// processes makes the app in front answer with these process ids.
+func processes(device *Appium, fake *fakeAppium, onReopen int, exit string) {
+	device.ios.process = shopPID
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	fake.xcui.freeze.infoPID = onReopen
+	if exit != "" {
+		fake.xcui.syslog.lines = append(fake.xcui.syslog.lines, syslogLine{time.Now(), boardExit(shopApp, exit)})
+	}
+}
+
+// A warm launch that brought up a new process was a cold one, although the app
+// never answered that it was not running. A crash logged for it is counted.
+func TestIOSWarmLaunchOfAnAppThatEndedUnseen(t *testing.T) {
+	warm := protocol.Action{Name: "Launch", Type: launchStep, Target: "Search", Params: map[string]any{"mode": LaunchWarm}}
+	for name, test := range map[string]struct {
+		pid     int
+		exit    string
+		crashes int
+		counted string
+	}{
+		"same process": {shopPID, "", 0, LaunchWarm},
+		"memory":       {shopPID + 7, jetsamExit, 0, LaunchCold},
+		"crash":        {shopPID + 7, segvExit, 1, ""},
+	} {
+		fake := &fakeAppium{}
+		device := startShop(t, fake, nil)
+		processes(device, fake, test.pid, test.exit)
+		setStates(fake, appStateForeground, appStateForeground, appStateBackground, appStateForeground)
+		result := run(t, device, warm)
+		if device.crash.crashes != test.crashes || result.Success != (test.crashes == 0) || result.DeviceLaunch != test.counted {
+			t.Errorf("%s: %d crashes, launch %q, %q", name, device.crash.crashes, result.DeviceLaunch, result.ErrorMessage)
+			continue
+		}
+		if test.crashes == 1 {
+			if !isCrash(result) || !strings.Contains(result.ErrorMessage, "SIGSEGV") || strings.Contains(result.ErrorMessage, "not running") {
+				t.Errorf("%s: %q", name, result.ErrorMessage)
+			}
+			// The app runs again already.
+			opened := activated(fake)
+			if after := run(t, device, snap()); !after.Success || activated(fake) != opened || device.crash.crashes != 1 {
+				t.Errorf("%s: started again, %q", name, after.ErrorMessage)
+			}
+			continue
+		}
+		want := protocol.DeviceMetricLaunchWarmMs
+		if test.counted == LaunchCold {
+			want = protocol.DeviceMetricLaunchColdMs
+		}
+		if metric, _ := launchMeasure(t, result); metric != want || launchEvidence(t, result)["counted_as"] != test.counted {
+			t.Errorf("%s: %s, %v", name, metric, launchEvidence(t, result))
+		}
+		if logReads(fake) != 0 && test.pid == shopPID {
+			t.Errorf("%s: %d reads of the log", name, logReads(fake))
+		}
+	}
+}
+
+// The process is asked for before the app is sent away when it is not known.
+func TestIOSWarmLaunchNotesTheProcess(t *testing.T) {
+	fake := &fakeAppium{}
+	device := startShop(t, fake, nil)
+	setStates(fake, appStateForeground, appStateForeground, appStateBackground, appStateForeground)
+	run(t, device, protocol.Action{Name: "Launch", Type: launchStep, Target: "Search", Params: map[string]any{"mode": LaunchWarm}})
+	if fake.xcui.freeze.infoAsks != 2 || device.ios.process != shopPID {
+		t.Fatalf("%d asks, known %v", fake.xcui.freeze.infoAsks, device.ios.process == shopPID)
+	}
+}
+
+// So is a crash while mobile: backgroundApp waits, which brings the app back.
+func TestIOSCrashWhileBackgroundAppWaits(t *testing.T) {
+	away := protocol.Action{Name: "Away", Type: "appium_execute", Params: map[string]any{"script": "mobile: backgroundApp", "args": map[string]any{"seconds": float64(5)}}}
+	for exit, crashes := range map[string]int{segvExit: 1, jetsamExit: 0} {
+		fake := &fakeAppium{}
+		device := startShop(t, fake, nil)
+		processes(device, fake, shopPID+7, exit)
+		result := run(t, device, away)
+		if device.crash.crashes != crashes || isCrash(result) != (crashes == 1) {
+			t.Errorf("%s: %d crashes, %q", exit, device.crash.crashes, result.ErrorMessage)
+		}
+	}
+}
+
+// Also when the launch then fails, as the app opens on another screen than the
+// one that the step waits for. iOS ending the app is still no crash.
+func TestIOSCrashDuringAWarmLaunchThatFails(t *testing.T) {
+	warm := protocol.Action{Name: "Launch", Type: launchStep, Target: "Orders", Params: map[string]any{"mode": LaunchWarm, "timeout_ms": float64(300)}}
+	for exit, crashes := range map[string]int{segvExit: 1, jetsamExit: 0} {
+		fake := &fakeAppium{}
+		device := startShop(t, fake, nil)
+		processes(device, fake, shopPID+7, exit)
+		setStates(fake, appStateForeground, appStateForeground, appStateBackground, appStateForeground)
+		result := run(t, device, warm)
+		if result.Success || device.crash.crashes != crashes || isCrash(result) != (crashes == 1) || result.DeviceLaunch != LaunchWarm {
+			t.Errorf("%s: %d crashes, launch %q, %q", exit, device.crash.crashes, result.DeviceLaunch, result.ErrorMessage)
+		}
+		if crashes == 1 && (!strings.Contains(result.ErrorMessage, "SIGSEGV") || !strings.Contains(result.ErrorMessage, "the step's own error")) {
+			t.Errorf("%q", result.ErrorMessage)
+		}
+	}
+}
+
+// An app that came back to the front without a step that opened it is the one
+// expected there: its end counts, whatever ended it, and it is started again.
+func TestIOSAppBehindThatCameBackIsInFront(t *testing.T) {
+	for name, back := range map[string]int{"back": appStateForeground, "still behind": appStateBackground} {
+		fake, device := behindMaps(t)
+		appIs(fake, mapsApp, appStateBackground)
+		appIs(fake, shopApp, back)
+		if result := run(t, device, snap()); !result.Success {
+			t.Fatalf("%s: %q", name, result.ErrorMessage)
+		}
+		logged(fake, 0, boardExit(shopApp, jetsamExit))
+		appIs(fake, shopApp, appStateNotRunning)
+		result, opened := run(t, device, snap()), activated(fake)
+		run(t, device, snap())
+		crashes, front, starts := 0, mapsApp, 0
+		if back == appStateForeground {
+			crashes, front, starts = 1, shopApp, 1
+		}
+		if device.crash.crashes != crashes || isCrash(result) != (crashes == 1) || device.ios.name != front || activated(fake)-opened != starts {
+			t.Errorf("%s: %d crashes, %s in front, %d starts, %q", name, device.crash.crashes, device.ios.name, activated(fake)-opened, result.ErrorMessage)
+		}
+	}
+	// Two apps side by side are both in front: the one opened last stays.
+	fake, device := behindMaps(t)
+	appIs(fake, shopApp, appStateForeground)
+	if run(t, device, snap()); device.ios.name != mapsApp {
+		t.Errorf("%s in front", device.ios.name)
+	}
+}
+
+// One that did not run as the script left it, or that the script closed behind,
+// is followed too when a link in the other app opens it: its crash counts and it
+// is started again.
+func TestIOSClosedAppThatALinkOpens(t *testing.T) {
+	closeShop := func(t *testing.T, fake *fakeAppium, device *Appium) {
+		run(t, device, terminateShop)
+		appIs(fake, shopApp, appStateNotRunning)
+	}
+	for name, leave := range map[string]func(*testing.T, *fakeAppium, *Appium){
+		"closed, then left": func(t *testing.T, fake *fakeAppium, device *Appium) {
+			closeShop(t, fake, device)
+			run(t, device, activateApp(mapsApp))
+		},
+		"left, then closed": func(t *testing.T, fake *fakeAppium, device *Appium) {
+			appIs(fake, shopApp, appStateBackground)
+			run(t, device, activateApp(mapsApp))
+			closeShop(t, fake, device)
+		},
+		"ended by iOS": func(t *testing.T, fake *fakeAppium, device *Appium) {
+			appIs(fake, shopApp, appStateBackground)
+			run(t, device, snap())
+			appIs(fake, shopApp, appStateNotRunning)
+			run(t, device, snap())
+			run(t, device, activateApp(mapsApp))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeAppium{}
+			device := startShop(t, fake, nil)
+			leave(t, fake, device)
+			run(t, device, snap())
+			if device.ios.name != mapsApp || device.crash.crashes != 0 {
+				t.Fatalf("%s in front, %d crashes", device.ios.name, device.crash.crashes)
+			}
+			// Right after a close the app may still answer.
+			for i := range device.ios.behind {
+				if s := &device.ios.behind[i]; !s.closedAt.IsZero() {
+					s.closedAt = time.Now().Add(-closingApp)
+				}
+			}
+			appIs(fake, mapsApp, appStateBackground)
+			appIs(fake, shopApp, appStateForeground)
+			if result := run(t, device, snap()); !result.Success || device.ios.name != shopApp || appNote(result) != nil {
+				t.Fatalf("%s in front, %v, %q", device.ios.name, appNote(result), result.ErrorMessage)
+			}
+			logged(fake, 0, boardExit(shopApp, segvExit))
+			appIs(fake, shopApp, appStateNotRunning)
+			result, opened := run(t, device, snap()), activated(fake)
+			after := run(t, device, snap())
+			if !isCrash(result) || device.crash.crashes != 1 || !after.Success || activated(fake) != opened+1 {
+				t.Errorf("%d crashes, %d starts, %q, %q", device.crash.crashes, activated(fake)-opened, result.ErrorMessage, after.ErrorMessage)
+			}
+		})
+	}
+}
+
+// A frozen app whose close is in doubt may still answer that it is in front. It
+// is not followed there, as its end is the script's.
+func TestIOSFrozenAppBehindInClosingIsNotFollowed(t *testing.T) {
+	fake, device := behindMaps(t)
+	run(t, device, terminateShop)
+	device.ios.behind[0].closedAt = time.Now().Add(-time.Minute)
+	device.freeze.behind = iosApp{name: shopApp, pid: shopPID, frozenAt: time.Now(), givenUpAt: time.Now()}
+	appIs(fake, mapsApp, appStateBackground)
+	appIs(fake, shopApp, appStateForeground)
+	asked := asksFor(fake, shopApp)
+	if run(t, device, snap()); device.ios.name != mapsApp || asksFor(fake, shopApp) != asked {
+		t.Errorf("%s in front, %d asks", device.ios.name, asksFor(fake, shopApp)-asked)
+	}
+}
+
+// An app last seen in front that stops counts as a crash and is started again,
+// whatever ended it and whatever is in front by the time APEX asks: the other app
+// may be there only because this one stopped.
+func TestIOSStopInFrontCountsWhateverIsInFrontAfterIt(t *testing.T) {
+	tap := protocol.Action{Name: "Tap", Type: "appium_tap", Target: "Checkout", Params: map[string]any{"timeout_ms": float64(5000), "ready": "Results"}}
+	beside := func(t *testing.T, fake *fakeAppium, device *Appium) {
+		appIs(fake, shopApp, appStateForeground)
+		run(t, device, snap())
+	}
+	for name, test := range map[string]struct {
+		exit   string
+		before func(*testing.T, *fakeAppium, *Appium)
+		step   protocol.Action
+	}{
+		"memory":               {jetsamExit, nil, snap()},
+		"memory during a wait": {jetsamExit, nil, tap},
+		"SIGKILL":              {killExit, nil, snap()},
+		"crash":                {segvExit, nil, snap()},
+		"no reason":            {"", nil, snap()},
+		"side by side":         {jetsamExit, beside, snap()},
+		// It is still "not running" to APEX, which asks about it now and then.
+		"ended, then opened beside": {jetsamExit, func(t *testing.T, fake *fakeAppium, device *Appium) {
+			appIs(fake, shopApp, appStateNotRunning)
+			run(t, device, snap())
+			beside(t, fake, device)
+			if state := device.ios.behind[0].state; state != appStateNotRunning {
+				t.Fatalf("state %d", state)
+			}
+		}, snap()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, device := behindMaps(t)
+			if test.before != nil {
+				test.before(t, fake, device)
+			}
+			if test.exit != "" {
+				logged(fake, 0, boardExit(mapsApp, test.exit))
+			}
+			appIs(fake, mapsApp, appStateNotRunning)
+			appIs(fake, shopApp, appStateForeground)
+			opened := activated(fake)
+			result := run(t, device, test.step)
+			if !isCrash(result) || strings.Contains(result.ErrorMessage, "in the background") {
+				t.Errorf("%q", result.ErrorMessage)
+			}
+			run(t, device, snap())
+			if device.crash.crashes != 1 || activated(fake)-opened != 1 || device.ios.name != mapsApp {
+				t.Errorf("%d crashes, %d starts, %s in front", device.crash.crashes, activated(fake)-opened, device.ios.name)
+			}
+		})
+	}
+}
+
+// A check between the stop of the app in front and its restart finds the other
+// app in front. The restart still comes, also after one that failed.
+func TestIOSRestartIsKeptWhileAnotherAppIsInFront(t *testing.T) {
+	pause := func(_ *testing.T, device *Appium) { device.ios.lookedAt = time.Now().Add(-pauseBeforeCheck) }
+	iteration := func(t *testing.T, device *Appium) {
+		if err := device.BeginIteration(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, test := range map[string]struct {
+		between func(*testing.T, *Appium)
+		fails   int
+	}{
+		"pause":                      {pause, 0},
+		"iteration":                  {iteration, 0},
+		"pause, a start fails":       {pause, 1},
+		"iteration, two starts fail": {iteration, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, device := behindMaps(t)
+			appIs(fake, shopApp, appStateForeground)
+			run(t, device, snap())
+			logged(fake, 0, boardExit(mapsApp, jetsamExit))
+			appIs(fake, mapsApp, appStateNotRunning)
+			if result := run(t, device, snap()); !isCrash(result) {
+				t.Fatalf("%q", result.ErrorMessage)
+			}
+			fails, client := test.fails, device.driver.client
+			device.driver.client = &http.Client{Transport: roundTrip(func(request *http.Request) (*http.Response, error) {
+				if fails > 0 && request.GetBody != nil {
+					body, _ := request.GetBody()
+					if sent, _ := io.ReadAll(body); strings.Contains(string(sent), "mobile: activateApp") {
+						fails--
+						return nil, errors.New("no answer")
+					}
+				}
+				return client.Do(request)
+			})}
+			opened := activated(fake)
+			var last *protocol.Result
+			for range test.fails + 1 {
+				test.between(t, device)
+				if device.ios.name != mapsApp {
+					t.Fatalf("%s in front", device.ios.name)
+				}
+				last = run(t, device, snap())
+			}
+			if last.ProtocolEvidence[DeviceRelaunchEvidence] == nil || activated(fake)-opened != 1 || device.crash.crashes != 1 || device.ios.name != mapsApp {
+				t.Errorf("%d starts, %d crashes, %s in front", activated(fake)-opened, device.crash.crashes, device.ios.name)
+			}
+		})
+	}
+}
+
+// A restart whose command failed although it opened the app is over once the
+// app answers that it runs: it is not opened over another one later.
+func TestIOSRestartThatFailedButOpenedTheAppIsOver(t *testing.T) {
+	for name, state := range map[string]int{"in front": appStateForeground, "behind": appStateBackground} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, device := behindMaps(t)
+			logged(fake, 0, boardExit(mapsApp, jetsamExit))
+			appIs(fake, mapsApp, appStateNotRunning)
+			if result := run(t, device, snap()); !isCrash(result) {
+				t.Fatalf("%q", result.ErrorMessage)
+			}
+			toShop := func() {
+				appIs(fake, mapsApp, appStateBackground)
+				appIs(fake, shopApp, appStateForeground)
+			}
+			client := device.driver.client
+			device.driver.client = &http.Client{Transport: roundTrip(func(request *http.Request) (*http.Response, error) {
+				lost := false
+				if request.GetBody != nil {
+					body, _ := request.GetBody()
+					sent, _ := io.ReadAll(body)
+					lost = strings.Contains(string(sent), "mobile: activateApp")
+				}
+				response, err := client.Do(request)
+				if !lost || err != nil {
+					return response, err
+				}
+				_ = response.Body.Close()
+				if state == appStateBackground {
+					// The same step taps a link to the shop.
+					toShop()
+				}
+				return nil, errors.New("no answer")
+			})}
+			opened := activated(fake)
+			run(t, device, snap())
+			if state == appStateForeground {
+				if device.crash.relaunch || device.ios.name != mapsApp {
+					t.Fatalf("restart pending %v, %s in front", device.crash.relaunch, device.ios.name)
+				}
+				toShop()
+			}
+			for range 2 {
+				run(t, device, snap())
+			}
+			if activated(fake)-opened != 1 || device.crash.crashes != 1 || device.crash.relaunch || device.ios.name != shopApp {
+				t.Errorf("%d starts, %d crashes, restart pending %v, %s in front", activated(fake)-opened, device.crash.crashes, device.crash.relaunch, device.ios.name)
+			}
+		})
+	}
+}
+
+// Once that doubt is over, as the log showed the end or the time for it passed,
+// it is any app again: a link opens it, it is followed, and its crash counts.
+func TestIOSFrozenAppBehindWhoseCloseWasGivenUpIsAskedAgain(t *testing.T) {
+	for name, givenUp := range map[string]time.Time{"log showed the end": {}, "doubt passed": time.Now().Add(-closeDoubtLimit)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, device := behindMaps(t)
+			run(t, device, terminateShop)
+			device.ios.behind[0].closedAt = time.Now().Add(-time.Minute)
+			device.freeze.behind = iosApp{name: shopApp, pid: shopPID, frozenAt: time.Now().Add(-time.Minute), givenUpAt: givenUp}
+			appIs(fake, mapsApp, appStateBackground)
+			appIs(fake, shopApp, appStateForeground)
+			if run(t, device, snap()); device.ios.name != shopApp {
+				t.Fatalf("%s in front", device.ios.name)
+			}
+			run(t, device, snap())
+			logged(fake, 0, boardExit(shopApp, segvExit))
+			appIs(fake, shopApp, appStateNotRunning)
+			result, opened := run(t, device, snap()), activated(fake)
+			run(t, device, snap())
+			if !isCrash(result) || device.crash.crashes != 1 || activated(fake) != opened+1 {
+				t.Errorf("%d crashes, %d starts, %q", device.crash.crashes, activated(fake)-opened, result.ErrorMessage)
+			}
+		})
+	}
+}
+
+// An app that ended behind and was opened again beside the one in front is
+// asked about now and then, so its next crash counts.
+func TestIOSEndedAppOpenedBesideTheOther(t *testing.T) {
+	fake, device := behindMaps(t)
+	appIs(fake, shopApp, appStateNotRunning)
+	run(t, device, snap())
+	appIs(fake, shopApp, appStateForeground)
+	asked := asksFor(fake, shopApp)
+	for range endedAppEvery {
+		run(t, device, snap())
+	}
+	if more := asksFor(fake, shopApp) - asked; more != 1 || device.ios.name != mapsApp {
+		t.Fatalf("%d more questions, %s in front", more, device.ios.name)
+	}
+	logged(fake, 0, boardExit(shopApp, segvExit))
+	appIs(fake, shopApp, appStateNotRunning)
+	if result := run(t, device, snap()); device.crash.crashes != 1 || !result.Success || result.ProtocolEvidence[DeviceBackgroundCrashEvidence] == nil {
+		t.Errorf("%d crashes, %q", device.crash.crashes, result.ErrorMessage)
+	}
+}
+
+// One that iOS ended behind and that a link starts again is noticed too, but it
+// is not asked about on each step while the app expected in front is there.
+func TestIOSEndedAppBehindIsAskedOnlyWhenItCanBeInFront(t *testing.T) {
+	fake, device := behindMaps(t)
+	appIs(fake, shopApp, appStateNotRunning)
+	run(t, device, snap())
+	asked := asksFor(fake, shopApp)
+	if run(t, device, snap()); asksFor(fake, shopApp) != asked {
+		t.Errorf("asked %d times more", asksFor(fake, shopApp)-asked)
+	}
+	appIs(fake, mapsApp, appStateBackground)
+	appIs(fake, shopApp, appStateForeground)
+	if run(t, device, snap()); device.ios.name != shopApp || device.ios.state != appStateForeground || device.crash.crashes != 0 {
+		t.Errorf("%s in front, %d crashes", device.ios.name, device.crash.crashes)
+	}
+}
+
+// A crash that is known to be of an app in the background is not taken for one
+// of the app on the screen, although the step failed with neither in front.
+func TestIOSBackgroundCrashIsNotTakenAsInFront(t *testing.T) {
+	fake, device := behindMaps(t)
+	appIs(fake, mapsApp, appStateBackground)
+	logged(fake, 0, boardExit(shopApp, segvExit))
+	appIs(fake, shopApp, appStateNotRunning)
+	result := run(t, device, protocol.Action{Name: "Tap", Type: "appium_tap", Target: "Checkout", Params: map[string]any{"timeout_ms": float64(200)}})
+	if result.Success || isCrash(result) || device.crash.crashes != 1 || device.crash.relaunch || device.ios.name != mapsApp || result.ProtocolEvidence[DeviceBackgroundCrashEvidence] == nil {
+		t.Fatalf("%d crashes, relaunch %v, %q", device.crash.crashes, device.crash.relaunch, result.ErrorMessage)
+	}
+}
+
+// After one question about an app that got no answer in time, a step asks
+// about no other app.
+func TestIOSOneUnansweredQuestionIsEnough(t *testing.T) {
+	const notesApp = "com.example.notes"
+	for name, silent := range map[string]string{"in front": notesApp, "behind": mapsApp} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, device := behindMaps(t)
+			run(t, device, activateApp(notesApp))
+			// Maps is asked about after the shop.
+			if len(device.ios.behind) != 2 || device.ios.behind[1].name != mapsApp {
+				t.Fatalf("%d apps behind", len(device.ios.behind))
+			}
+			slices.Reverse(device.ios.behind)
+			fake.mu.Lock()
+			fake.xcui.app.holdOf = map[string]time.Duration{silent: hubProbeTimeout + time.Second}
+			fake.mu.Unlock()
+			shop, maps := asksFor(fake, shopApp), asksFor(fake, mapsApp)
+			run(t, device, snap())
+			want := 0
+			if silent == mapsApp {
+				want = 1
+			}
+			if asksFor(fake, shopApp) != shop || asksFor(fake, mapsApp)-maps != want {
+				t.Errorf("%d and %d more questions", asksFor(fake, shopApp)-shop, asksFor(fake, mapsApp)-maps)
+			}
+		})
+	}
+}

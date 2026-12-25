@@ -3,11 +3,14 @@ package api
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 // MP7.2: device rows of a baseline comparison. Each run's rows come from its
@@ -73,7 +76,7 @@ const (
 	baselineDeviceUntimedRose = "More runs failed or were not timed than in the baseline"
 	// baselineDeviceBaselineLost starts the qualification of a step row whose
 	// baseline lost clearly more runs (failed or not timed): its P90 lacks
-	// them, so a slower current P90 is not judged.
+	// them, so a slower current P90 they could explain is not judged.
 	baselineDeviceBaselineLost = "The baseline had more runs that failed or were not timed"
 )
 
@@ -316,17 +319,44 @@ func baselineDeviceUntimedRise(current, baseline *BaselineMeasurement, points fl
 }
 
 // baselineDeviceBaselineLostMore qualifies a pair of step rows whose baseline
-// lost clearly more runs, failed or not timed ("" when it did not).
+// lost clearly more runs, failed or not timed ("" when it did not). Whether
+// they hold back a slower P90 is baselineDeviceLossExplains.
 func baselineDeviceBaselineLostMore(current, baseline *BaselineMeasurement, points float64) string {
 	a, b, ok := baselineDeviceStepPair(current, baseline)
 	if !ok {
 		return ""
 	}
 	lostA, lostB := a.Failed+baselineDeviceNotTimed(a), b.Failed+baselineDeviceNotTimed(b)
-	if !baselineDeviceClearlyMore(lostB, b.Runs, lostA, a.Runs, points) && !baselineDeviceClearlyMore(b.Failed, b.Runs, a.Failed, a.Runs, points) {
+	if !baselineDeviceClearlyMore(lostB, b.Runs, lostA, a.Runs, points) {
 		return ""
 	}
-	return fmt.Sprintf("%s: %s against %s in the current run. A slower P90 is not judged, as the baseline's leaves those runs out", baselineDeviceBaselineLost, baselineDeviceShare(lostB, b.Runs), baselineDeviceShare(lostA, a.Runs))
+	return fmt.Sprintf("%s: %s against %s in the current run. The baseline's P90 leaves those runs out", baselineDeviceBaselineLost, baselineDeviceShare(lostB, b.Runs), baselineDeviceShare(lostA, a.Runs))
+}
+
+// baselineDeviceLossExplains reports whether the runs the baseline lost beyond
+// the current run's share could explain the current run's slower P90. They are
+// taken at their worst, slower than every timed run, which moves the
+// baseline's P90 up among its timed runs, to its P95 at most when they are
+// few: a current P90 that is still a regression against that P95 is no
+// artefact of the loss. With more of them (or without a P95) how slow the runs
+// were is not known, so the loss may explain any slowdown.
+func baselineDeviceLossExplains(current, baseline *BaselineMeasurement, metric string, policy BaselineComparisonPolicy) bool {
+	a, b, ok := baselineDeviceStepPair(current, baseline)
+	now, before := baselineDeviceP90(current, metric), baselineDeviceP90(baseline, metric)
+	if !ok || now == nil || before == nil || b.UISamples <= 0 || !slices.Contains(baseline.AvailableStatistics, "p95") {
+		return true
+	}
+	lostA, lostB := float64(a.Failed+baselineDeviceNotTimed(a)), float64(b.Failed+baselineDeviceNotTimed(b))
+	extra := max(lostB-lostA*float64(b.Runs)/float64(a.Runs), 0)
+	rank := 0.9 * (float64(b.UISamples) + extra) / float64(b.UISamples)
+	return rank > 0.95 || !baselineDeviceSlower(*now, max(*before, baseline.P95), policy)
+}
+
+// baselineDeviceSlower reports a time that is a regression against another by
+// the policy's latency thresholds.
+func baselineDeviceSlower(current, baseline float64, policy BaselineComparisonPolicy) bool {
+	delta := current - baseline
+	return delta > 0 && delta >= policy.LatencyMs && (policy.LatencyPct == 0 || baseline == 0 || 100*delta/math.Abs(baseline) >= policy.LatencyPct)
 }
 
 func baselineDeviceStepPair(current, baseline *BaselineMeasurement) (a, b *BaselineDeviceMeasurement, ok bool) {
@@ -643,7 +673,9 @@ func baselineDeviceRunWideLines(s *BaselineComparisonSnapshot) []string {
 // not in comparable conditions (baselineDeviceConditionsQualification), and,
 // for each baseline, a requested device metric that no row compared with it.
 // A row whose failed share rose clearly (baselineDeviceFailedRise) does not
-// pass either: its P90 leaves the failed runs out. It can still regress.
+// pass either: its P90 leaves the failed runs out. It can still regress. A
+// slower P90 against a baseline that lost clearly more runs is judged only when
+// those runs could not explain it (baselineDeviceLossExplains).
 func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []string, v *BaselineRegressionVerdict) {
 	type pair struct{ baseline, metric string }
 	judged := map[pair]bool{}
@@ -651,15 +683,9 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 		if row.Current == nil || row.Current.Device == nil || row.Current.Device.Step == "" {
 			continue
 		}
-		if len(s.Request.RegressionIdentities) > 0 && !slices.Contains(s.Request.RegressionIdentities, row.Name) {
-			continue
-		}
-		if len(s.Request.RegressionProtocols) > 0 && !slices.Contains(s.Request.RegressionProtocols, row.Protocol) {
-			continue
-		}
 		// Groups select the device observer group, as they select a
 		// transaction's workload group.
-		if len(s.Request.RegressionGroups) > 0 && !slices.Contains(s.Request.RegressionGroups, row.Group) {
+		if !baselineRegressionSelects(s.Request, row) {
 			continue
 		}
 		for _, b := range s.Baselines {
@@ -733,20 +759,19 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 					continue
 				}
 				current, baseline := *a, *base
-				delta := current - baseline
-				pct, absolute := s.Policy.LatencyPct, s.Policy.LatencyMs
-				if baseline == 0 && absolute == 0 {
+				if baseline == 0 && s.Policy.LatencyMs == 0 {
 					e.Reason = "Baseline zero requires an absolute threshold"
 					v.Unavailable++
 					v.Evidence = append(v.Evidence, e)
 					continue
 				}
-				regression := delta > 0 && delta >= absolute && (pct == 0 || baseline == 0 || 100*delta/math.Abs(baseline) >= pct)
+				regression := baselineDeviceSlower(current, baseline, s.Policy)
 				e.Current, e.Baseline = &current, &baseline
-				// A slower time against a baseline that lost more runs says
-				// nothing; an equal or faster one is still no regression.
-				if regression && lost != "" {
-					e.Status, e.Reason = "not_evaluated", lost
+				// A slower time says nothing when the runs a baseline lost
+				// could explain it; an equal or faster one is still no
+				// regression.
+				if regression && lost != "" && baselineDeviceLossExplains(row.Current, cell.Measurement, metric, s.Policy) {
+					e.Status, e.Reason = "not_evaluated", lost+", so a slower P90 is not judged"
 					if failed != "" {
 						e.Reason = failed + ". " + e.Reason
 					}
@@ -765,11 +790,15 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 				if regression {
 					e.Status = "regressed"
 					v.Status = "regressed"
+					if lost != "" {
+						e.Reason = lost + ", but they are too few to explain the slower P90"
+					}
 				}
 				v.Evidence = append(v.Evidence, e)
 			}
 		}
 	}
+	holdBaselineTimesForLostDeviceRuns(s, metrics, v)
 	// A requested device metric that no row compared with a baseline is not
 	// a pass against that baseline, whatever the others gave.
 	currentRows := slices.ContainsFunc(s.Devices, func(row BaselineComparisonRow) bool { return row.Current != nil })
@@ -797,6 +826,194 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 			}
 			v.Unavailable++
 			v.Evidence = append(v.Evidence, BaselineRegressionEvidence{BaselineID: b.ID, Metric: metric, Status: "not_evaluated", Reason: reason})
+		}
+	}
+}
+
+// baselineDeviceStep is a device step of a group, or a transaction of it, over
+// all the group's devices. A transaction may be named like one of its steps.
+type baselineDeviceStep struct {
+	group, step string
+	transaction bool
+}
+
+// baselineDeviceStepRuns are its runs: failed ones, and successful ones whose
+// time is not known. The response times leave both out. The already ones are a
+// step's successful runs without a time because its screen was already there.
+type baselineDeviceStepRuns struct{ runs, failed, untimed, already int64 }
+
+// maxBaselineDeviceSteps bounds the steps and transactions a run counts by
+// name; the runs of further ones count together, under no name.
+const maxBaselineDeviceSteps = 2048
+
+// countDeviceRun counts a device step's own row, or its transaction's. It reads
+// the archive's rows and not the run report's device rows, so that neither the
+// report's bounds nor a report that cannot be read hides a run. A successful
+// run counts as not timed when it is tagged so, as the response times go by
+// that tag, and its screen was not already there. A transaction's row does not
+// say that, so such a run counts as not timed there. A launch without a launch time has no tag: the response times
+// include it.
+func (r *baselineComparisonRun) countDeviceRun(tx *TransactionEvent, group string) {
+	key := baselineDeviceStep{group: group, step: tx.ActionName}
+	if tx.BusinessTransaction || tx.Population == "transaction" {
+		key.step, key.transaction = cmp.Or(tx.SourceTransaction, tx.ActionName), true
+	}
+	if r.deviceRuns[key] == nil {
+		if r.deviceRuns == nil {
+			r.deviceRuns = map[baselineDeviceStep]*baselineDeviceStepRuns{}
+		}
+		if len(r.deviceRuns) >= maxBaselineDeviceSteps {
+			key.step = ""
+		}
+		if r.deviceRuns[key] == nil {
+			r.deviceRuns[key] = &baselineDeviceStepRuns{}
+		}
+	}
+	count := r.deviceRuns[key]
+	count.runs++
+	switch {
+	case !tx.Success:
+		count.failed++
+	case !protocol.DeviceRowNotTimed(tx.PropertyDimensions):
+	case protocol.DeviceStepMark(tx.ProtocolEvidence, protocol.DeviceStepReadyBeforeTapKey):
+		count.already++
+	default:
+		count.untimed++
+	}
+}
+
+// withoutAlready is a transaction's runs with as few not timed as there can be
+// when the screens of already runs of its group were already there.
+func (r *baselineDeviceStepRuns) withoutAlready(already int64) *baselineDeviceStepRuns {
+	if r == nil {
+		return nil
+	}
+	fewest := *r
+	fewest.untimed = max(r.untimed-already, 0)
+	return &fewest
+}
+
+// baselineTimesLostPoints is how many percentage points more lost runs hold
+// back a response-time metric: twice the policy's error-rate threshold, so that
+// a few stray runs of one device do not hold back a whole group. A P99 can
+// change with a single point, so it has the plain threshold.
+func baselineTimesLostPoints(metric string, policy BaselineComparisonPolicy) float64 {
+	if metric == "successful_p99" {
+		return policy.ErrorPoints
+	}
+	return 2 * policy.ErrorPoints
+}
+
+// baselineTimesLostRise says that the runs left out of the response times rose
+// clearly over all devices ("" when they did not): by points or more, and by at
+// least baselineDeviceMinExtraFailed runs.
+func baselineTimesLostRise(step baselineDeviceStep, current, baseline *baselineDeviceStepRuns, points float64) string {
+	if current == nil || baseline == nil || current.runs <= 0 || baseline.runs <= 0 {
+		return ""
+	}
+	rose, a, b := baselineDeviceFailedRose, current.failed, baseline.failed
+	if !baselineDeviceClearlyMore(a, current.runs, b, baseline.runs, points) {
+		rose, a, b = baselineDeviceUntimedRose, a+current.untimed, b+baseline.untimed
+		if !baselineDeviceClearlyMore(a, current.runs, b, baseline.runs, points) {
+			return ""
+		}
+	}
+	name := "step " + step.step
+	if step.step == "" {
+		name = "the other steps"
+	}
+	if step.transaction {
+		name = "transaction " + step.step
+	}
+	return fmt.Sprintf("%s: %s against %s, for %s on all devices of group %s. The response times leave these runs out", rose, baselineDeviceShare(a, current.runs), baselineDeviceShare(b, baseline.runs), name, step.group)
+}
+
+// holdBaselineTimesForLostDeviceRuns keeps the transaction response times
+// (successful_p95 among the default metrics) from passing when a device step
+// or a judged transaction lost clearly more runs than in the baseline
+// (baselineTimesLostRise): those times leave such runs out, and no other
+// default metric counts an untimed one. A transaction's own runs show losses
+// spread over many steps, or hidden in a step that runs far more often; they
+// are named only when no step of the group is. Of chosen steps only their own
+// runs count. Chosen transactions are held by any step of their group, but only
+// when one of them lost clearly more runs itself: a step's row does not say
+// which transaction held it. A transaction cannot tell a run whose screen was
+// already there from a lost one, so the group's number of such step runs bounds
+// its losses: it is held when even its fewest rose against the baseline's most,
+// let go when even its most did not rise against the baseline's fewest, and
+// otherwise the steps decide, all of the group's. The counts are the whole
+// run's, over all devices of the group, so another iPad in the baseline changes
+// nothing. Only device rows are held: a mapping can give an HTTP group the name.
+// The evidence names no row.
+func holdBaselineTimesForLostDeviceRuns(s *BaselineComparisonSnapshot, metrics []string, v *BaselineRegressionVerdict) {
+	anyIdentity := s.Request
+	anyIdentity.RegressionIdentities = nil
+	transactions := s.Request.Population == "transaction"
+	chosenTransactions := transactions && len(s.Request.RegressionIdentities) > 0
+	for _, b := range s.Baselines {
+		current, baseline := s.deviceRuns[s.Current.ID], s.deviceRuns[b.ID]
+		steps := slices.SortedFunc(maps.Keys(current), func(x, y baselineDeviceStep) int {
+			return cmp.Or(cmp.Compare(x.group, y.group), cmp.Compare(x.step, y.step))
+		})
+		// Each group's step runs whose screen was already there.
+		alreadyIn := func(of map[baselineDeviceStep]*baselineDeviceStepRuns) map[string]int64 {
+			already := map[string]int64{}
+			for step, runs := range of {
+				already[step.group] += runs.already
+			}
+			return already
+		}
+		currentAlready, baselineAlready := alreadyIn(current), alreadyIn(baseline)
+		for _, metric := range metrics {
+			if metric != "successful_mean" && metric != "successful_p95" && metric != "successful_p99" {
+				continue
+			}
+			points := baselineTimesLostPoints(metric, s.Policy)
+			hold := func(reason string) {
+				v.Unavailable++
+				v.Evidence = append(v.Evidence, BaselineRegressionEvidence{BaselineID: b.ID, Metric: metric, Status: "not_evaluated", Reason: reason})
+			}
+			lost := map[string]bool{} // the groups whose steps hold the chosen transactions
+			var own []baselineDeviceStep
+			ownRose := map[baselineDeviceStep]string{}
+			for _, row := range s.Transactions {
+				if !transactions || !baselineRegressionSelects(s.Request, row) || !strings.EqualFold(strings.TrimSpace(row.Protocol), "appium") {
+					continue
+				}
+				runs := func(of map[baselineDeviceStep]*baselineDeviceStepRuns) *baselineDeviceStepRuns {
+					return cmp.Or(of[baselineDeviceStep{row.Group, row.Name, true}], of[baselineDeviceStep{row.Group, "", true}])
+				}
+				key := baselineDeviceStep{row.Group, row.Name, true}
+				a, b, x, y := runs(current), runs(baseline), currentAlready[row.Group], baselineAlready[row.Group]
+				if x+y > 0 && (a == nil || b == nil || baselineTimesLostRise(key, a, b.withoutAlready(y), points) != "") {
+					lost[row.Group] = true // it may have lost more: the steps decide
+				}
+				// A transaction has a row for each load window.
+				if rose := baselineTimesLostRise(key, a.withoutAlready(x), b, points); rose != "" && ownRose[key] == "" {
+					lost[row.Group], ownRose[key] = true, rose
+					own = append(own, key)
+				}
+			}
+			named := map[string]bool{} // the groups with a step that lost more runs
+			for _, step := range steps {
+				row := BaselineComparisonRow{Name: step.step, Group: step.group, Protocol: "appium"}
+				selected := baselineRegressionSelects(s.Request, row)
+				if chosenTransactions {
+					selected = lost[step.group] && baselineRegressionSelects(anyIdentity, row)
+				}
+				if step.transaction || !selected {
+					continue
+				}
+				if rose := baselineTimesLostRise(step, current[step], baseline[step], points); rose != "" {
+					named[step.group] = true
+					hold(rose)
+				}
+			}
+			for _, key := range own {
+				if !named[key.group] {
+					hold(ownRose[key])
+				}
+			}
 		}
 	}
 }
@@ -850,9 +1067,10 @@ func baselineDeviceFindings(out *BaselineComparisonSnapshot) []BaselineCompariso
 			message := fmt.Sprintf("%s / %s: %s %s", row.Device, row.Name, metric, change)
 			// A step that got slower although its slowest runs are missing
 			// got slower; one that got faster may only have lost them.
-			// Likewise a step faster than a baseline that lost more runs.
+			// Likewise a step faster than a baseline that lost more runs, or
+			// slower than those could explain.
 			limits := slices.DeleteFunc(slices.Clone(cell.Qualification), func(q string) bool {
-				return q == rose && *cell.Delta > 0 || strings.HasPrefix(q, baselineDeviceBaselineLost) && *cell.Delta < 0
+				return q == rose && *cell.Delta > 0 || strings.HasPrefix(q, baselineDeviceBaselineLost) && (*cell.Delta < 0 || !baselineDeviceLossExplains(row.Current, cell.Measurement, baselineDevicePairMetric(row.Current, cell.Measurement), out.Policy))
 			})
 			if len(limits) > 0 {
 				status = "unverified"

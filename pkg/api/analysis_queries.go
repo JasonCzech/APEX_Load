@@ -708,7 +708,7 @@ func (s *Server) checkAnalysisRunArchivePin(ctx context.Context, runID, pinned s
 	if !ok || record == nil {
 		return errors.New("missing_input: completed run archive not found")
 	}
-	if record.ManifestSHA256 == "" || !strings.EqualFold(record.ManifestSHA256, pinned) {
+	if !archiveManifestIsPinned(record, pinned) {
 		return fmt.Errorf("stale: %w: run archive changed since the selection was saved (expected %s, got %s)", errAnalysisDatasetChanged, shortDigest(pinned), shortDigest(record.ManifestSHA256))
 	}
 	manifest, err := loadRunArchiveManifestFromRecord(record)

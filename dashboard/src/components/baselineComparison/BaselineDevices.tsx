@@ -48,7 +48,7 @@ export default function BaselineDevices({ snapshot }: { snapshot: Pick<Compariso
       <li>Each row is one step on one device, or the device's whole run, over each whole run.</li>
       <li>Rows pair by device label and step (by label, group and VUser when a label is shared), an iPad or iPhone by its tag.</li>
       <li>Listed but not judged: a device or step only one run has, a VUser that drove several devices, a mix of cold and warm launches, and an iPad that was not in the same conditions.</li>
-      <li>A step's times cover only the runs that succeeded and were timed. A step with clearly more failed or untimed runs than in the baseline does not pass, and a slower one is not judged against a baseline that lost clearly more.</li>
+      <li>A step's times cover only the runs that succeeded and were timed. A step with clearly more failed or untimed runs than in the baseline does not pass by its device P90. The response times of the acceptance metrics do not pass either when the step lost clearly more runs over all devices of its group. A slower step is not judged when the runs its baseline lost could explain it.</li>
       <li>Device UI P90 and device launch P90 need 100 UI times on each side.</li>
       {spread ? <li>“Between baselines” is how far the baselines’ own P90s of a step are apart. With two runs of the same kind, such as two without load, it is the run-to-run noise: a change no bigger than it says nothing.</li> : null}
     </ul>

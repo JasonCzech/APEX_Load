@@ -10,6 +10,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -38,7 +39,7 @@ func TestMoreNotTimedRunsHoldTheDeviceVerdict(t *testing.T) {
 	if out = compareLostRuns(lostRunsExperience(0, 105, 45, 790), lostRunsExperience(0, 150, 0, 780)); out.Verdict.Status != "passed" {
 		t.Fatalf("already there: %+v", out.Verdict)
 	}
-	if out.RuleVersion != "baseline-comparison-v3" {
+	if out.RuleVersion != "baseline-comparison-v4" {
 		t.Fatalf("rule %s", out.RuleVersion)
 	}
 }
@@ -58,6 +59,91 @@ func TestSlowerThanABaselineThatLostRunsIsNotJudged(t *testing.T) {
 		if out = compareLostRuns(lostRunsExperience(0, 150, 0, 700), baseline); out.Verdict.Status != "passed" {
 			t.Fatalf("%s, faster: %+v", name, out.Verdict)
 		}
+	}
+}
+
+// A few runs the baseline lost do not hide a slowdown they cannot explain.
+func TestSlowdownFewLostBaselineRunsCannotExplainRegresses(t *testing.T) {
+	experience := func(runs, failed, untimed int64, ui, p95 float64) *RunArchiveDeviceExperience {
+		out := lostRunsExperience(failed, 0, 0, ui)
+		out.Devices[0].Steps = runs
+		out.Timings[0].Count, out.Timings[0].NoUITime = runs, untimed
+		if p95 > 0 {
+			out.Timings[0].UIP95Ms = &p95
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		current, baseline *RunArchiveDeviceExperience
+		status, reason    string
+	}{
+		"3 of 300 not timed":          {experience(300, 0, 0, 4000, 4500), experience(300, 0, 3, 800, 900), "regressed", "but they are too few to explain"},
+		"4 of 150 failed":             {experience(150, 0, 0, 4000, 4500), experience(150, 4, 0, 800, 900), "regressed", "but they are too few to explain"},
+		"4 of 150, within its times":  {experience(150, 0, 0, 900, 1000), experience(150, 4, 0, 800, 900), "not_evaluated", "so a slower P90 is not judged"},
+		"3 of 300, a jump to its P95": {experience(300, 0, 0, 4000, 4500), experience(300, 0, 3, 800, 4000), "not_evaluated", "so a slower P90 is not judged"},
+		"40 of 300 not timed":         {experience(300, 0, 0, 4000, 4500), experience(300, 0, 40, 800, 900), "not_evaluated", "so a slower P90 is not judged"},
+		"10 of 150, no known bound":   {experience(150, 0, 0, 4000, 4500), experience(150, 10, 0, 800, 900), "not_evaluated", "so a slower P90 is not judged"},
+		"current lost more":           {experience(150, 0, 45, 1500, 1600), experience(150, 10, 0, 800, 900), "regressed", ""},
+	} {
+		out := compareLostRuns(tc.current, tc.baseline)
+		evidence := out.Verdict.Evidence[0]
+		if out.Verdict.Status != tc.status || !strings.HasSuffix(evidence.Reason, tc.reason) && !strings.Contains(evidence.Reason, tc.reason) || tc.reason == "" && evidence.Reason != "" {
+			t.Errorf("%s: %s %+v", name, out.Verdict.Status, evidence)
+		}
+		want := "unverified"
+		if tc.status == "regressed" && tc.reason != "" {
+			want = "changed"
+		}
+		if !slices.ContainsFunc(out.Findings, func(f BaselineComparisonFinding) bool { return f.Metric == "device UI P90" && f.Status == want }) && tc.reason != "" {
+			t.Errorf("%s: findings %+v", name, out.Findings)
+		}
+	}
+}
+
+// The default metrics, which name no device metric, do not pass a build whose
+// device steps went untimed.
+func TestMoreNotTimedRunsHoldTheDefaultVerdict(t *testing.T) {
+	run := func(id string, experience *RunArchiveDeviceExperience, transaction string) *baselineComparisonRun {
+		timing := experience.Timings[0]
+		out := deviceComparisonRun(id, experience)
+		out.population = "transaction"
+		out.windows = []BaselineLoadWindow{{Group: "devices", BaselineComparisonWindow: BaselineComparisonWindow{StartSeconds: 30, EndSeconds: 630}, Load: 1, Mix: map[string]float64{"devices": 1}}}
+		rows := &baselineTransactionAccumulator{digest: engine.NewDurationSketch(), untimed: timing.NoUITime}
+		for range timing.Count - timing.NoUITime {
+			rows.count++
+			rows.total += 800
+			rows.digest.Add(800)
+		}
+		countTransactionRuns(out, "devices", transaction, timing.Count, timing.Failed, timing.NoUITime)
+		out.transactions = map[baselineTransactionKey]map[int]*baselineTransactionAccumulator{{"devices", "appium", transaction}: {0: rows}}
+		return out
+	}
+	compare := func(current, baseline *RunArchiveDeviceExperience, transaction string, identities ...string) *BaselineComparisonSnapshot {
+		return compareBaselineRuns(run("current", current, transaction), []*baselineComparisonRun{run("baseline", baseline, transaction)},
+			BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, Population: "transaction", RegressionIdentities: identities}, defaultBaselineComparisonPolicy())
+	}
+	untimed, timed := lostRunsExperience(0, 105, 0, 790), lostRunsExperience(0, 150, 0, 780)
+	if out := compare(timed, timed, "Open order"); out.Verdict.Status != "passed" || out.Verdict.Evaluated != 3 {
+		t.Fatalf("all timed: %+v", out.Verdict)
+	}
+	for name, out := range map[string]*BaselineComparisonSnapshot{
+		"all rows":                           compare(untimed, timed, "Open order"),
+		"the step chosen":                    compare(untimed, timed, "Open order", "Open order"),
+		"the transaction holding it, chosen": compare(untimed, timed, "Order", "Order"),
+	} {
+		if out.Verdict.Status != "not_evaluated" || !slices.ContainsFunc(out.Verdict.Evidence, func(e BaselineRegressionEvidence) bool {
+			return e.Metric == "successful_p95" && e.RowID == "" && strings.HasPrefix(e.Reason, "More runs failed or were not timed than in the baseline: 45 of 150")
+		}) {
+			t.Errorf("%s: %+v", name, out.Verdict)
+		}
+	}
+	// A screen that was already there is no slow run gone missing.
+	if out := compare(lostRunsExperience(0, 105, 45, 790), timed, "Open order"); out.Verdict.Status != "passed" {
+		t.Fatalf("already there: %+v", out.Verdict)
+	}
+	// As lost as the baseline is no change.
+	if out := compare(untimed, untimed, "Open order"); out.Verdict.Status != "passed" {
+		t.Fatalf("same share: %+v", out.Verdict)
 	}
 }
 
@@ -164,16 +250,48 @@ func TestDefaultDeviceSLASaysWhichDevicesItLeftOut(t *testing.T) {
 	}
 }
 
+// The difference comes out of two stored runs, also when neither kept any
+// device evidence: the sessions' own records say what was recorded.
 func TestScreenRecordingDifferenceIsNoted(t *testing.T) {
-	device := func(video string) DeviceExperienceDevice {
-		return DeviceExperienceDevice{DeviceKind: string(deviceprovider.DeviceKindReal), OS: "iOS 26.1", videoRecording: video}
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+	server, _ := baselineTestServer(t)
+	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	stored := func(id, provider string, recordings int) *baselineComparisonRun {
+		t.Helper()
+		test := &ManagedTest{ID: id, Name: id, Status: "COMPLETE"}
+		writer, err := newRunArchiveWriter(test, RunArchiveProvenance{Groups: []TestGroup{{Name: "Mobile", Protocol: "appium"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := deviceprovider.SessionRecord{Provider: provider, Platform: "iOS", PlatformVersion: "26.1", DeviceTag: "0a1b2c", DeviceLabel: "iOS 26.1 · 0a1b2c", DeviceKind: deviceprovider.DeviceKindReal, VideoRecordings: recordings}
+		if err := writer.RecordResult(&protocol.Result{Group: "Mobile", VUserID: 1, ActionName: "Open app", StartTime: at, Success: true, ProtocolEvidence: map[string]any{
+			"device_observer": record.Evidence(), deviceStepEvidenceKey: map[string]any{"ui_ms": 420.0},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		archive, err := writer.Finalize("COMPLETE", at.Add(2*time.Second), "", false, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.runner.archives[id] = archive
+		run, err := server.readBaselineComparisonRun(t.Context(), test, BaselineComparisonRequest{Population: "transaction"}, defaultBaselineComparisonPolicy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
 	}
-	limiting, minor := deviceConditionDifferences(device("on"), device("off"))
-	if len(limiting) != 0 || !slices.Contains(minor, "screen recording on in the current run, off in the baseline") {
-		t.Fatalf("%q %q", limiting, minor)
+	with, without := stored("with-video", deviceprovider.Local, 2), stored("without-video", deviceprovider.Local, 0)
+	const want = "screen recording on in the current run, off in the baseline"
+	if notes := strings.Join(baselineDeviceNotes(with, []*baselineComparisonRun{without}), "\n"); !strings.Contains(notes, want) {
+		t.Fatalf("notes %q", notes)
 	}
-	if got := deviceExperienceVideoRecording(DeviceExperienceEvidence{Videos: 1}, nil); got != "on" {
-		t.Fatalf("recording %q", got)
+	if notes := strings.Join(baselineDeviceNotes(with, []*baselineComparisonRun{with}), "\n"); strings.Contains(notes, "screen recording") {
+		t.Fatalf("same recording: %q", notes)
+	}
+	// A device cloud records by itself: its session's count says nothing.
+	if got := deviceExperienceVideoRecording(&DeviceSession{Provider: deviceprovider.BrowserStack, Platform: "iOS"}, DeviceExperienceEvidence{}, nil); got != "" {
+		t.Fatalf("cloud session: recording %q", got)
 	}
 }
 

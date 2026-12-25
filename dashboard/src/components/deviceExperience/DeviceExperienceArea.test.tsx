@@ -37,6 +37,7 @@ vi.mock('recharts', async importOriginal => {
   return { ...actual, ResponsiveContainer: ({ children }: { children: unknown }) => <div data-testid="sparkline">{children as never}</div> }
 })
 
+import { formatDateTime } from '../../utils/dateTime'
 import { deviceSeriesKey } from '../deviceHistorySeries'
 import DeviceExperienceArea from './DeviceExperienceArea'
 
@@ -291,6 +292,27 @@ describe('DeviceExperienceArea', () => {
     expect(video.currentTime).toBe(4.2)
   })
 
+  it('says until when the video and a screenshot are kept, and no date once the files were deleted', async () => {
+    const at = iso(7 * 86_400_000)
+    api.sessions.mockResolvedValue({ ...evidence(true), expires_at: at })
+    api.steps.mockResolvedValue({ ...steps, steps: [{ ...steps.steps[0], screenshot: 'shot-1.png' }] })
+    await renderArea()
+    await act(async () => button('open, 820 ms, passed')!.click())
+    expect(container.querySelector('.device-player-card')?.textContent).toContain(`The video is kept until ${formatDateTime(at)}, then deleted.`)
+    const panel = container.querySelector('[data-testid="device-step-panel"]')!
+    expect(panel.textContent).toContain(`The screenshot is kept until ${formatDateTime(at)}, then deleted.`)
+    expect(panel.querySelector('a[download="shot-1.png"]')?.textContent).toBe('Download screenshot')
+    await renderArea({ ...report, device_experience: { devices: [], evidence_deleted_at: iso(0) } } as unknown as RunArchiveReport)
+    expect(container.textContent).not.toContain('is kept until')
+  })
+
+  it('leads with a device session that never opened', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    const device = { name: 'Mobile, VUser 1', session_key: '1.TW9iaWxl', group: 'Mobile', vuser_id: 1, started: false, failure_reason: 'start the appium session: WebDriverAgent (the helper app) did not start. Appium: Jane’s iPad', steps: 1, failed_steps: 1, evidence: { videos: 0, screenshots: 0, logs: 0 } }
+    await renderArea({ ...report, device_experience: { devices: [device] } } as unknown as RunArchiveReport)
+    expect(container.querySelector('[data-testid="device-answer"]')?.textContent).toBe('The iPad’s session never opened: WebDriverAgent (the helper app) did not start. Nothing was measured on it.')
+  })
+
   it('shows a viewer the lanes and timings and says the video needs editor access', async () => {
     api.sessions.mockResolvedValue(evidence(false))
     await renderArea()
@@ -543,7 +565,7 @@ describe('DeviceExperienceArea', () => {
       expect(viewer().textContent).toContain('Times are elapsed from the run’s start.')
       expect(viewer().textContent).toContain('Line 3: Crash in com.example')
       // The whole scrubbed log downloads from the editor-only artifact route.
-      const download = Array.from(viewer().querySelectorAll('a')).find(item => item.textContent === 'Download')!
+      const download = Array.from(viewer().querySelectorAll('a')).find(item => item.textContent === 'Download log')!
       expect(download.getAttribute('href')).toBe(`http://api.test/api/v1/tests/run-1/archive/device/artifacts/${logName}`)
       expect(download.getAttribute('download')).toBe(logName)
       const level = viewer().querySelector('select') as HTMLSelectElement
@@ -723,9 +745,20 @@ describe('DeviceExperienceArea', () => {
       surface.crossOrigin = true
       await renderArea()
       await act(async () => toggle().click())
-      const anchor = Array.from(viewer().querySelectorAll('a')).find(item => item.textContent === 'Download')!
+      const anchor = Array.from(viewer().querySelectorAll('a')).find(item => item.textContent === 'Download log')!
       expect(anchor.getAttribute('target')).toBe('_blank')
       expect(anchor.getAttribute('rel')).toBe('noopener noreferrer')
+    })
+
+    it('says until when the log is kept, and nothing without a date', async () => {
+      const at = iso(7 * 86_400_000)
+      api.sessions.mockResolvedValue({ ...withLog(true), expires_at: at })
+      api.log.mockResolvedValue(logPage(rows))
+      await renderArea()
+      await act(async () => toggle().click())
+      expect(viewer().textContent).toContain(`The log is kept until ${formatDateTime(at)}, then deleted.`)
+      await renderArea({ ...report, device_experience: { devices: [], evidence_deleted_at: iso(0) } } as unknown as RunArchiveReport)
+      expect(viewer().querySelector('[data-testid="device-log-expiry"]')).toBeNull()
     })
 
     it('reads on, a few pages at most, when a step\'s page ends before the step starts', async () => {

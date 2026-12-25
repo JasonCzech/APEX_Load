@@ -8,14 +8,23 @@ import type { DeviceEvidenceArtifactEntry } from '../../types'
 
 // The desktop app: a media request cannot carry its API capability, so a
 // segment is fetched into memory before it is shown.
-const api = vi.hoisted(() => ({ fetchBlob: vi.fn() }))
+const api = vi.hoisted(() => ({ fetchBlob: vi.fn(), saveFails: true }))
 vi.mock('./deviceExperienceApi', () => ({
   deviceArtifactNeedsFetch: () => true,
+  deviceArtifactPath: (testId: string, artifact: string) => `/api/v1/tests/${testId}/archive/device/artifacts/${artifact}`,
   deviceArtifactUrl: () => 'http://api.test/never-used',
-  deviceArtifactCrossOrigin: () => undefined,
+  deviceArtifactCrossOrigin: () => 'use-credentials',
   fetchDeviceArtifactBlob: api.fetchBlob,
 }))
 
+// The desktop app's resource link, which saves through the native bridge.
+vi.mock('../DesktopApiResourceLink', () => ({
+  default: ({ href, filename, onError, children }: { href: string; filename: string; onError?: (message: string) => void; children: unknown }) => (
+    <button type="button" data-testid="desktop-resource-link" data-href={href} data-filename={filename} onClick={() => { if (api.saveFails) onError?.('desktop API download returned 410 Gone') }}>{children as never}</button>
+  ),
+}))
+
+import { formatDateTime } from '../../utils/dateTime'
 import DeviceVideoPlayer from './DeviceVideoPlayer'
 
 const segments: DeviceEvidenceArtifactEntry[] = [
@@ -37,6 +46,7 @@ describe('DeviceVideoPlayer on the desktop app', () => {
     root = createRoot(container)
     Object.assign(URL, { createObjectURL, revokeObjectURL })
     api.fetchBlob.mockResolvedValue(new Blob(['video']))
+    api.saveFails = true
   })
 
   afterEach(() => {
@@ -46,8 +56,8 @@ describe('DeviceVideoPlayer on the desktop app', () => {
   })
 
   const button = (label: string) => Array.from(container.querySelectorAll('button')).find(item => item.textContent === label)
-  const render = (request?: { artifact: string; offsetSeconds: number; nonce: number }) => act(async () => {
-    root.render(<DeviceVideoPlayer testId="run-1" laneLabel="Pixel 8" segments={segments} canDownload request={request} />)
+  const render = (request?: { artifact: string; offsetSeconds: number; nonce: number }, expiresAt?: string) => act(async () => {
+    root.render(<DeviceVideoPlayer testId="run-1" laneLabel="Pixel 8" segments={segments} canDownload request={request} expiresAt={expiresAt} />)
   })
 
   it('loads a segment only when asked, never by showing it or choosing another, and releases it', async () => {
@@ -58,6 +68,7 @@ describe('DeviceVideoPlayer on the desktop app', () => {
     expect(api.fetchBlob).toHaveBeenCalledTimes(1)
     expect(api.fetchBlob).toHaveBeenCalledWith('run-1', 'seg-1.mp4', expect.any(AbortSignal))
     expect(container.querySelector('video')?.getAttribute('src')).toBe('blob:segment-1')
+    expect(container.querySelector('video')?.hasAttribute('crossorigin')).toBe(false)
 
     // Another segment is not fetched until asked; the one shown is released.
     const select = container.querySelector('select')!
@@ -76,12 +87,33 @@ describe('DeviceVideoPlayer on the desktop app', () => {
     root = createRoot(container)
   })
 
-  it('says when the browser cannot play a segment, and offers it as a download', async () => {
+  it('says when a segment cannot be played without blaming the browser, and saves it through the desktop download', async () => {
     await render({ artifact: 'seg-1.mp4', offsetSeconds: 0, nonce: 1 })
     expect(container.querySelector('[role="alert"]')).toBeNull()
     await act(async () => { container.querySelector('video')!.dispatchEvent(new Event('error')) })
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('This browser could not play the video.')
-    expect(container.querySelector('a[download="seg-1.mp4"]')?.getAttribute('href')).toBe('blob:segment-1')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('The video could not be loaded or played here. Use Download segment')
+    expect(container.textContent).not.toContain('browser')
+    // Never a link to the copy in memory, which the desktop app does not save.
+    expect(container.querySelector('a')).toBeNull()
+    const link = container.querySelector<HTMLButtonElement>('[data-testid="desktop-resource-link"]')!
+    expect([link.dataset.href, link.dataset.filename]).toEqual(['/api/v1/tests/run-1/archive/device/artifacts/seg-1.mp4', 'seg-1.mp4'])
+    await act(async () => link.click())
+    expect(container.textContent).toContain('This video is past its retention.')
+    // The next try starts without the last one's error.
+    api.saveFails = false
+    await act(async () => link.click())
+    expect(container.textContent).not.toContain('This video is past its retention.')
+    // A segment that loads after all is not called unplayable any more.
+    await act(async () => { container.querySelector('video')!.dispatchEvent(new Event('loadedmetadata')) })
+    expect(container.textContent).not.toContain('could not be loaded or played')
+  })
+
+  it('says until when the video is kept, and nothing when the server gave no date', async () => {
+    const at = '2027-01-01T10:05:00Z'
+    await render(undefined, at)
+    expect(container.querySelector('[data-testid="device-video-expiry"]')?.textContent).toBe(`The video is kept until ${formatDateTime(at)}, then deleted. Download it before then to keep it.`)
+    await render()
+    expect(container.querySelector('[data-testid="device-video-expiry"]')).toBeNull()
   })
 
   it('loads the segment "Play from here" asks for', async () => {

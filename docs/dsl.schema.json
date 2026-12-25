@@ -941,7 +941,7 @@
             ]
           },
           "then": {
-            "description": "Brings an app to the foreground, launching it if needed; timed until the element in params.ready shows when it names one.",
+            "description": "Brings an app to the foreground, launching it if needed; timed until the Next screen's element (params.ready) shows when it names one.",
             "properties": {
               "params": {
                 "properties": {
@@ -954,12 +954,12 @@
                     "type": "string"
                   },
                   "ready_using": {
-                    "description": "Locator strategy for params.ready; defaults to accessibility id.",
+                    "description": "Locator strategy for Next screen's element (params.ready); defaults to accessibility id.",
                     "pattern": "^\\s*(?:[aA][cC][cC][eE][sS][sS][iI][bB][iI][lL][iI][tT][yY] [iI][dD]|[iI][dD]|[nN][aA][mM][eE]|[xX][pP][aA][tT][hH]|[cC][lL][aA][sS][sS] [nN][aA][mM][eE]|-[iI][oO][sS] [pP][rR][eE][dD][iI][cC][aA][tT][eE] [sS][tT][rR][iI][nN][gG]|-[iI][oO][sS] [cC][lL][aA][sS][sS] [cC][hH][aA][iI][nN]|-[aA][nN][dD][rR][oO][iI][dD] [uU][iI][aA][uU][tT][oO][mM][aA][tT][oO][rR]|)\\s*$",
                     "type": "string"
                   },
                   "settle": {
-                    "description": "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps.",
+                    "description": "How the step is timed: ready (until the Next screen's element, params.ready, is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or to ready when Next screen's element is set; app launches to ready when it is set, else none, as other steps.",
                     "pattern": "^\\s*(?:[rR][eE][aA][dD][yY]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE]|)\\s*$",
                     "type": "string"
                   },
@@ -1006,7 +1006,7 @@
                     "type": "string"
                   },
                   "ready_using": {
-                    "description": "Locator strategy for params.ready; defaults to accessibility id.",
+                    "description": "Locator strategy for Next screen's element (params.ready); defaults to accessibility id.",
                     "pattern": "^\\s*(?:[aA][cC][cC][eE][sS][sS][iI][bB][iI][lL][iI][tT][yY] [iI][dD]|[iI][dD]|[nN][aA][mM][eE]|[xX][pP][aA][tT][hH]|[cC][lL][aA][sS][sS] [nN][aA][mM][eE]|-[iI][oO][sS] [pP][rR][eE][dD][iI][cC][aA][tT][eE] [sS][tT][rR][iI][nN][gG]|-[iI][oO][sS] [cC][lL][aA][sS][sS] [cC][hH][aA][iI][nN]|-[aA][nN][dD][rR][oO][iI][dD] [uU][iI][aA][uU][tT][oO][mM][aA][tT][oO][rR]|)\\s*$",
                     "type": "string"
                   },
@@ -1015,7 +1015,7 @@
                     "type": "string"
                   },
                   "settle": {
-                    "description": "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps.",
+                    "description": "How the step is timed: ready (until the Next screen's element, params.ready, is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or to ready when Next screen's element is set; app launches to ready when it is set, else none, as other steps.",
                     "pattern": "^\\s*(?:[rR][eE][aA][dD][yY]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE]|)\\s*$",
                     "type": "string"
                   },
@@ -1049,7 +1049,7 @@
             ]
           },
           "then": {
-            "description": "Measures a cold or warm app launch: closes the app (cold) or sends it to the background (warm), starts it, and is timed until its target element shows.",
+            "description": "Measures a cold or warm app launch: closes the app (cold) or sends it to the background (warm), starts it, and is timed until the next screen's element (an element of the app's start screen) shows.",
             "properties": {
               "params": {
                 "properties": {
@@ -1067,11 +1067,11 @@
                     "type": "string"
                   },
                   "timeout_ms": {
-                    "description": "How long to wait for the target after the start command, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds).",
+                    "description": "How long to wait for the next screen's element after the start command, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds).",
                     "type": "integer"
                   },
                   "using": {
-                    "description": "Locator strategy for the target; defaults to accessibility id.",
+                    "description": "Locator strategy for Next screen's element (target); defaults to accessibility id.",
                     "pattern": "^\\s*(?:[aA][cC][cC][eE][sS][sS][iI][bB][iI][lL][iI][tT][yY] [iI][dD]|[iI][dD]|[nN][aA][mM][eE]|[xX][pP][aA][tT][hH]|[cC][lL][aA][sS][sS] [nN][aA][mM][eE]|-[iI][oO][sS] [pP][rR][eE][dD][iI][cC][aA][tT][eE] [sS][tT][rR][iI][nN][gG]|-[iI][oO][sS] [cC][lL][aA][sS][sS] [cC][hH][aA][iI][nN]|-[aA][nN][dD][rR][oO][iI][dD] [uU][iI][aA][uU][tT][oO][mM][aA][tT][oO][rR]|)\\s*$",
                     "type": "string"
                   }
@@ -1082,7 +1082,7 @@
                 "type": "object"
               },
               "target": {
-                "description": "The element that shows the app is ready to use; the launch is timed until it is found. Its accessibility id unless params.using names another locator.",
+                "description": "An element of the app's start screen that shows the app is ready to use; the launch is timed until it is found. Its accessibility id unless you choose another locator. In the script this is target.",
                 "type": "string"
               }
             },
@@ -1132,12 +1132,12 @@
                     "type": "string"
                   },
                   "ready_using": {
-                    "description": "Locator strategy for params.ready; defaults to accessibility id.",
+                    "description": "Locator strategy for Next screen's element (params.ready); defaults to accessibility id.",
                     "pattern": "^\\s*(?:[aA][cC][cC][eE][sS][sS][iI][bB][iI][lL][iI][tT][yY] [iI][dD]|[iI][dD]|[nN][aA][mM][eE]|[xX][pP][aA][tT][hH]|[cC][lL][aA][sS][sS] [nN][aA][mM][eE]|-[iI][oO][sS] [pP][rR][eE][dD][iI][cC][aA][tT][eE] [sS][tT][rR][iI][nN][gG]|-[iI][oO][sS] [cC][lL][aA][sS][sS] [cC][hH][aA][iI][nN]|-[aA][nN][dD][rR][oO][iI][dD] [uU][iI][aA][uU][tT][oO][mM][aA][tT][oO][rR]|)\\s*$",
                     "type": "string"
                   },
                   "settle": {
-                    "description": "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps.",
+                    "description": "How the step is timed: ready (until the Next screen's element, params.ready, is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or to ready when Next screen's element is set; app launches to ready when it is set, else none, as other steps.",
                     "pattern": "^\\s*(?:[rR][eE][aA][dD][yY]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE]|)\\s*$",
                     "type": "string"
                   },
@@ -1228,12 +1228,12 @@
                     "type": "string"
                   },
                   "ready_using": {
-                    "description": "Locator strategy for params.ready; defaults to accessibility id.",
+                    "description": "Locator strategy for Next screen's element (params.ready); defaults to accessibility id.",
                     "pattern": "^\\s*(?:[aA][cC][cC][eE][sS][sS][iI][bB][iI][lL][iI][tT][yY] [iI][dD]|[iI][dD]|[nN][aA][mM][eE]|[xX][pP][aA][tT][hH]|[cC][lL][aA][sS][sS] [nN][aA][mM][eE]|-[iI][oO][sS] [pP][rR][eE][dD][iI][cC][aA][tT][eE] [sS][tT][rR][iI][nN][gG]|-[iI][oO][sS] [cC][lL][aA][sS][sS] [cC][hH][aA][iI][nN]|-[aA][nN][dD][rR][oO][iI][dD] [uU][iI][aA][uU][tT][oO][mM][aA][tT][oO][rR]|)\\s*$",
                     "type": "string"
                   },
                   "settle": {
-                    "description": "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps.",
+                    "description": "How the step is timed: ready (until the Next screen's element, params.ready, is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or to ready when Next screen's element is set; app launches to ready when it is set, else none, as other steps.",
                     "pattern": "^\\s*(?:[rR][eE][aA][dD][yY]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE]|)\\s*$",
                     "type": "string"
                   },

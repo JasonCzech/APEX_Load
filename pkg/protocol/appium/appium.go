@@ -70,8 +70,10 @@ type Appium struct {
 	driver         *webdriver
 	capabilities   map[string]any
 	sessionTimeout time.Duration
-	elementTimeout time.Duration
-	session        string
+	// ownWDALaunchTime: the script writes appium:wdaLaunchTimeout itself.
+	ownWDALaunchTime bool
+	elementTimeout   time.Duration
+	session          string
 	// sessionCapabilities are the capabilities the server answered with: the
 	// device, OS and provider session it actually allocated.
 	sessionCapabilities map[string]any
@@ -301,6 +303,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	}
 	a.takeFreezeLimit()
 	a.sessionTimeout = configDuration(config, "appium_session_timeout_ms", defaultSessionTimeout)
+	a.giveWDALaunchTime()
 	a.elementTimeout = configDuration(config, "appium_element_timeout_ms", defaultElementTimeout)
 	a.launchSteps, _ = config["appium_launch_steps"].(bool)
 	a.timing = parseTimingConfig(config)

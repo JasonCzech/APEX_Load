@@ -228,12 +228,12 @@ export function verdictBlockers(snapshot: ComparisonSnapshot): string[] {
   }
   const transactions = requested.transaction ? caveats(snapshot.transactions) : ''
   if (transactions) out.push(`Comparability caveats: ${transactions}.`)
-  if (requested.device) {
+  const missing = heldEvidenceWithoutRow(snapshot)
+  if (requested.device || missing.length) {
     // The evidence holds only the rows the metrics and the acceptance filters selected.
     const held = heldDevicePairs(snapshot)
     const devices = caveats(snapshot.devices ?? [], (row, baselineId) => held.has(devicePair(row.id, baselineId)))
     if (devices) out.push(`Device steps: ${devices}.`)
-    const missing = heldDeviceEvidence(snapshot).filter(entry => !entry.row_id && entry.reason)
     for (const text of new Set(missing.map(entry => {
       const run = snapshot.baselines.find(item => item.id === entry.baseline_id)
       return `${entry.metric.replace(/_/g, ' ')}${run ? ` against ${run.name || run.id}` : ''}: ${entry.reason}.`
@@ -251,6 +251,11 @@ function requestedMetricKinds(snapshot: ComparisonSnapshot): { transaction: bool
 /** The device checks that gave no verdict. */
 function heldDeviceEvidence(snapshot: ComparisonSnapshot) {
   return (snapshot.verdict?.evidence ?? []).filter(entry => isDeviceRegressionMetric(entry.metric) && entry.status === 'not_evaluated')
+}
+
+/** The checks against a baseline that no row stands for: a device metric no step compared, and a response-time metric held back because a device step lost more runs, over all devices of its group. */
+function heldEvidenceWithoutRow(snapshot: ComparisonSnapshot) {
+  return (snapshot.verdict?.evidence ?? []).filter(entry => !entry.row_id && entry.baseline_id && entry.reason && entry.status === 'not_evaluated')
 }
 
 const devicePair = (rowId: string, baselineId: string) => `${rowId}\n${baselineId}`
@@ -271,7 +276,8 @@ export function verdictAdvice(snapshot: ComparisonSnapshot): string {
   const heldFor = (start: string) => (snapshot.devices ?? []).some(row => Object.entries(row.baselines).some(([baselineId, cell]) => held.has(devicePair(row.id, baselineId)) && cell?.qualification?.some(reason => reason.startsWith(start))))
   if (heldFor('More runs failed than')) out.push('A device step with more failed runs than in the baseline gets no pass, because its times leave the failed runs out. Open the failed runs to see why they failed.')
   if (heldFor('More runs failed or were not timed')) out.push('A device step with more failed or untimed runs than in the baseline gets no pass, because its times leave those runs out. Open the run to see why they failed or were not timed.')
-  if (heldFor('The baseline had more runs')) out.push('A slower device step against a baseline that lost more runs is not judged, because the baseline\u2019s times leave those runs out. Compare with a baseline that lost fewer.')
+  if (heldFor('The baseline had more runs')) out.push('A slower device step is not judged when the runs its baseline lost could explain it, because the baseline\u2019s times leave those runs out. Compare with a baseline that lost fewer.')
+  if (heldEvidenceWithoutRow(snapshot).some(entry => entry.reason?.startsWith('More runs failed'))) out.push('The response times get no pass when a device step has clearly more failed or untimed runs than in the baseline, counted over all devices of its group, because they leave those runs out. Open the run to see why they failed or were not timed.')
   if (heldFor('Launch times mix')) {
     out.push('A launch step that mixes cold and warm launches needs at least 95% of them in one mode, the same one in both runs. Set the same params.mode in both: cold when the system often ends the app in the background, warm for an app the system keeps alive.')
   }

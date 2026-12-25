@@ -17,8 +17,7 @@
         "appium:xcodeSigningId": "Apple Development",
         "appium:updatedWDABundleId": "com.example.webdriveragent",
         "appium:derivedDataPath": "/Users/YOUR_MAC_ACCOUNT/apex-webdriveragent",
-        "appium:usePrebuiltWDA": true,
-        "appium:wdaLaunchTimeout": 80000
+        "appium:usePrebuiltWDA": true
       }
     },
     "pacing": { "type": "fixed_delay", "delay_ms": 5000 },

@@ -55,16 +55,16 @@ func appiumActionSpecs() []ActionSpec {
 	}
 	// stepWait bounds a launch's or a mobile command's wait for its ready
 	// element (or stable screen) when it settles.
-	stepWait := FieldSpec{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: "How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this."}
+	stepWait := FieldSpec{Name: "params.timeout_ms", Kind: FieldKindInt, Label: "Wait at most (ms)", Doc: "How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this."}
 	settle := []FieldSpec{
 		{Name: "params.settle", Kind: FieldKindEnum, Enum: appiumprotocol.SettleModes, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Label: "When the step ends", EnumLabels: map[string]string{
 			appiumprotocol.SettleReady: "When the next screen's element shows", appiumprotocol.SettleStable: "When the screen stops changing", appiumprotocol.SettleNone: "Do not time a screen (the whole step)",
-		}, Doc: "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps."},
+		}, Doc: "How the step is timed: ready (until the Next screen's element, params.ready, is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or to ready when Next screen's element is set; app launches to ready when it is set, else none, as other steps."},
 		{Name: "params.ready", Kind: FieldKindString, Label: "Next screen's element", Doc: "An element that shows the next screen is ready; the step is timed until it is found. Name one that only the next screen has: on an iPad, a step whose element is already on the screen before its command is not timed, and no response-time target judges it. Errors and reports call this params.ready."},
-		{Name: "params.ready_using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Label: "Find the next screen's element by", Doc: "Locator strategy for params.ready; defaults to accessibility id."},
+		{Name: "params.ready_using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Label: "Find the next screen's element by", Doc: "Locator strategy for Next screen's element (params.ready); defaults to accessibility id."},
 	}
 	app := []FieldSpec{
-		{Name: "params.bundle_id", Required: true, Kind: FieldKindString, Doc: "The app's bundle id (iOS) or package (Android)."},
+		{Name: "params.bundle_id", Required: true, Kind: FieldKindString, Label: "App bundle ID or package", Doc: "The app's bundle id (iOS) or package (Android)."},
 	}
 	return []ActionSpec{
 		{
@@ -96,21 +96,23 @@ func appiumActionSpecs() []ActionSpec {
 		{
 			Type:      "appium_activate_app",
 			Protocols: []string{appiumprotocol.ProtocolName},
-			Summary:   "Brings an app to the foreground, launching it if needed; timed until the element in params.ready shows when it names one.",
+			Summary:   "Brings an app to the foreground, launching it if needed; timed until the Next screen's element (params.ready) shows when it names one.",
 			Fields:    append(append(slices.Clone(app), stepWait), settle...),
 			Validate:  validateAppiumAppAction,
 		},
 		{
 			Type:      "appium_launch_app",
 			Protocols: []string{appiumprotocol.ProtocolName},
-			Summary:   "Measures a cold or warm app launch: closes the app (cold) or sends it to the background (warm), starts it, and is timed until its target element shows.",
+			Summary:   "Measures a cold or warm app launch: closes the app (cold) or sends it to the background (warm), starts it, and is timed until the next screen's element (an element of the app's start screen) shows.",
 			Fields: []FieldSpec{
-				{Name: "params.mode", Required: true, Kind: FieldKindEnum, Enum: appiumprotocol.LaunchModes, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, Doc: "cold (close the app first, so the launch starts its process) or warm (send it to the background first, so the launch brings it back)."},
-				{Name: "target", Required: true, Kind: FieldKindString, Doc: "The element that shows the app is ready to use; the launch is timed until it is found. Its accessibility id unless params.using names another locator."},
-				{Name: "params.using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Doc: "Locator strategy for the target; defaults to accessibility id."},
-				{Name: "params.bundle_id", Kind: FieldKindString, Doc: "The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options), then config.appium.app.id. Required when neither the capabilities (appium:appPackage, appium:bundleId or appium:app) nor config.appium.app name the app, and when appium:app comes with appium:autoLaunch false; on Android with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found. On iOS appium:app alone does not name the app: set appium:bundleId or config.appium.app.id."},
-				{Name: "params.activity", Kind: FieldKindString, Doc: "Android only: the activity to start (\".Main\", a full class name, or package/class, the package being the launched app's); defaults to the session's appium:appActivity when the app is the session's (one a launch may not start leaves the app activated, with a note). On a UiAutomator2 session the activity is started with am start -W and the launch reports the OS's launch time (os_launch_ms); otherwise the app is activated and the OS reports none."},
-				{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: "How long to wait for the target after the start command, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds)."},
+				{Name: "params.mode", Required: true, Kind: FieldKindEnum, Enum: appiumprotocol.LaunchModes, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, Label: "Launch type", EnumLabels: map[string]string{
+					appiumprotocol.LaunchCold: "Cold: close the app first", appiumprotocol.LaunchWarm: "Warm: send the app to the background first",
+				}, Doc: "cold (close the app first, so the launch starts its process) or warm (send it to the background first, so the launch brings it back)."},
+				{Name: "target", Required: true, Kind: FieldKindString, Label: "Next screen's element", Doc: "An element of the app's start screen that shows the app is ready to use; the launch is timed until it is found. Its accessibility id unless you choose another locator. In the script this is target."},
+				{Name: "params.using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Label: "Find the next screen's element by", Doc: "Locator strategy for Next screen's element (target); defaults to accessibility id."},
+				{Name: "params.bundle_id", Kind: FieldKindString, Label: "App bundle ID or package", Doc: "The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options), then config.appium.app.id. Required when neither the capabilities (appium:appPackage, appium:bundleId or appium:app) nor config.appium.app name the app, and when appium:app comes with appium:autoLaunch false; on Android with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found. On iOS appium:app alone does not name the app: set appium:bundleId or config.appium.app.id."},
+				{Name: "params.activity", Kind: FieldKindString, Label: "Android activity", Doc: "Android only: the activity to start (\".Main\", a full class name, or package/class, the package being the launched app's); defaults to the session's appium:appActivity when the app is the session's (one a launch may not start leaves the app activated, with a note). On a UiAutomator2 session the activity is started with am start -W and the launch reports the OS's launch time (os_launch_ms); otherwise the app is activated and the OS reports none."},
+				{Name: "params.timeout_ms", Kind: FieldKindInt, Label: "Wait at most (ms)", Doc: "How long to wait for the next screen's element after the start command, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds)."},
 			},
 			Validate: validateAppiumLaunchAction,
 		},
@@ -215,18 +217,18 @@ func validateAppiumLaunchAction(index int, action Action) []string {
 	var issues []string
 	mode, _ := actionParamStringValue(action.Params, "mode")
 	if !slices.Contains(appiumprotocol.LaunchModes, strings.ToLower(strings.TrimSpace(mode))) {
-		issues = append(issues, fmt.Sprintf("%s: appium_launch_app requires params.mode, one of %s", label, strings.Join(appiumprotocol.LaunchModes, ", ")))
+		issues = append(issues, fmt.Sprintf("%s: appium_launch_app requires Launch type (params.mode), one of %s", label, strings.Join(appiumprotocol.LaunchModes, ", ")))
 	}
 	if strings.TrimSpace(action.Target) == "" {
-		issues = append(issues, fmt.Sprintf("%s: appium_launch_app requires a target, the element that shows the app is ready", label))
+		issues = append(issues, fmt.Sprintf("%s: appium_launch_app requires Next screen's element (target), an element that shows the app is ready", label))
 	}
 	if using, ok := actionParamStringValue(action.Params, "using"); ok && strings.TrimSpace(using) != "" &&
 		!isAllowedValue(strings.ToLower(strings.TrimSpace(using)), appiumprotocol.Locators...) {
-		issues = append(issues, fmt.Sprintf("%s: Find the element by (params.using) must be one of %s", label, strings.Join(appiumprotocol.Locators, ", ")))
+		issues = append(issues, fmt.Sprintf("%s: Find the next screen's element by (params.using) must be one of %s", label, strings.Join(appiumprotocol.Locators, ", ")))
 	}
 	for _, key := range []string{"settle", "ready", "ready_using"} {
 		if _, set := action.Params[key]; set {
-			issues = append(issues, fmt.Sprintf("%s: appium_launch_app is always timed until its target shows; params.%s does not apply", label, key))
+			issues = append(issues, fmt.Sprintf("%s: appium_launch_app is always timed until its Next screen's element (target) shows; params.%s does not apply", label, key))
 		}
 	}
 	for _, key := range []string{"bundle_id", "activity"} {
@@ -305,7 +307,7 @@ func appiumLaunchAppIssues(script *Script) []string {
 		switch {
 		case bundle != "" || sessionApp:
 		case ios:
-			issues = append(issues, label+": appium_launch_app on iOS needs the app's bundle id: set appium:bundleId in config.appium.capabilities, config.appium.app.id, or params.bundle_id (appium:app alone does not name the app)")
+			issues = append(issues, label+": appium_launch_app on iOS needs the app's bundle id: enter App bundle ID in iPad setup (appium:bundleId), App ID (config.appium.app.id), or the step's App bundle ID or package (params.bundle_id). An app file or reference alone does not name the app")
 		default:
 			issues = append(issues, label+": appium_launch_app needs params.bundle_id, or config.appium.capabilities naming the app (appium:appPackage, appium:bundleId, or appium:app without appium:autoLaunch false) or config.appium.app.id")
 		}

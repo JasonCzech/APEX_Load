@@ -39,7 +39,7 @@ import {
   stagePeakVUsers,
   type ObserverRoleClampSnapshot,
 } from './observerGroupModel'
-import { deviceCountText } from './deviceGroupModel'
+import { deviceCountText, groupInitUnavailableNote } from './deviceGroupModel'
 
 interface Props {
   scenarioMode: ScenarioMode
@@ -453,7 +453,7 @@ export default function CreateTestGroupsEditor({
                 onChange={(event) => onUpdateGroup(idx, { initialization: event.target.value as ScenarioDraftGroup['initialization'] })}
               >
                 <option value="at_runtime">At runtime</option>
-                <option value="at_once" disabled={Boolean(group.deviceCount)}>At once{group.deviceCount ? ' (not with a device list)' : ''}</option>
+                <option value="at_once" disabled={Boolean(group.deviceCount || group.singleDevice)}>At once{groupInitUnavailableNote(group)}</option>
               </select>
             </label>
             <label className="medium">

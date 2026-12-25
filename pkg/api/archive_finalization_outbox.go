@@ -424,6 +424,7 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		record.TrendPointJSON = ""
 	}
 	var materializationLease *archiveMaterializationLease
+	var deviceDeletion *deviceEvidenceDeletion
 	// Refreshes always operate on a token-private copy. This is required for
 	// filesystem archives too: adjunct generation writes manifest/report files,
 	// and doing that in the currently catalogued directory would expose partial
@@ -440,7 +441,7 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 				defer materializationLease.Release()
 				// Device files past their retention are not copied into
 				// the new version (archive_device_retention.go).
-				deletion, err := tr.deviceEvidenceToDelete(ctx, test, catalogRecord)
+				deletion, err := tr.deviceEvidenceToDelete(ctx, test, catalogRecord, retentionOnly)
 				if err != nil {
 					return fmt.Errorf("plan expired device evidence deletion: %w", err)
 				}
@@ -458,6 +459,7 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 				// catalog manifest. Preserve the new intent's URI, but use the
 				// source's trust anchor until adjunct generation refreshes it.
 				record.ManifestSHA256 = catalogRecord.ManifestSHA256
+				deviceDeletion = deletion
 				if deletion != nil {
 					if err := refreshRunArchiveManifestTrust(record); err != nil {
 						return fmt.Errorf("anchor the manifest without expired device evidence: %w", err)
@@ -532,6 +534,7 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		}
 	}
 	tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
+	tr.recordDeviceEvidenceDeletion(test, deviceDeletion)
 	if err := markPublishedArchiveSource(record); err != nil {
 		slog.Warn("confirmed archive source retained without cleanup receipt", "test_id", job.TestID, "error", err)
 	}

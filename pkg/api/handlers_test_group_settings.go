@@ -802,7 +802,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	newGroup.RuntimeState = oldGroup.RuntimeState
 	newGroup.earlyEnd = oldGroup.earlyEnd
 	newGroup.EndedAt = cloneTimePtr(oldGroup.EndedAt)
-	newGroup.deviceStagesDropped = newGroup.deviceStagesDropped || (oldGroup.deviceStagesDropped && isDeviceGroup(newGroup))
+	newGroup.deviceStagesDropped = newGroup.deviceStagesDropped || (oldGroup.deviceStagesDropped && (isDeviceGroup(newGroup) || runsSingleDevice(newGroup)))
 	if scriptDeviceAppSource(newGroup.script) == scriptDeviceAppSource(oldGroup.script) {
 		newGroup.DeviceApp = oldGroup.DeviceApp
 	}

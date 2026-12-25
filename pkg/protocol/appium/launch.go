@@ -375,10 +375,10 @@ func (a *Appium) launchActivity(action *protocol.Action, bundle string) (activit
 func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result *protocol.Result) error {
 	mode := strings.ToLower(strings.TrimSpace(stringParam(action, "mode")))
 	if !slices.Contains(LaunchModes, mode) {
-		return fmt.Errorf("%s needs params.mode, one of %s", action.Type, strings.Join(LaunchModes, ", "))
+		return fmt.Errorf("%s needs Launch type (params.mode), one of %s", action.Type, strings.Join(LaunchModes, ", "))
 	}
 	if strings.TrimSpace(action.Target) == "" {
-		return fmt.Errorf("%s needs a target, the element that shows the app is ready", action.Type)
+		return fmt.Errorf("%s needs Next screen's element (target), an element that shows the app is ready", action.Type)
 	}
 	outcome := &launchOutcome{requested: mode, stateBefore: appStateUnknown, unmet: appStateUnknown}
 	if a.step != nil {

@@ -33,9 +33,10 @@ func (m *BaselineMeasurement) attempts() int64 {
 
 // baselineTimesOnly reports a qualification that holds back a row's times and
 // not its throughput or error share: one side's times may include the driver's
-// idle wait, or the row's iPad was not in comparable conditions.
+// idle wait, or the row's iPad was not in comparable conditions, or nothing says
+// whether it was.
 func baselineTimesOnly(qualification string) bool {
-	return strings.HasPrefix(qualification, baselineIdleWaitOneSide) || strings.HasPrefix(qualification, baselineDeviceConditionsDiffer)
+	return strings.HasPrefix(qualification, baselineIdleWaitOneSide) || strings.HasPrefix(qualification, baselineDeviceConditionsDiffer) || strings.HasPrefix(qualification, baselineDeviceConditionsUnknown)
 }
 
 // baselineCellLimited reports whether a cell's qualifications limit a

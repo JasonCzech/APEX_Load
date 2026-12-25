@@ -6,6 +6,7 @@ package api
 // and scale-ramps, goal-target control, and pending-test promotion.
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -180,7 +181,9 @@ func (tr *TestRunner) StartTestWithOptions(id string, opts StartTestOptions) err
 
 func (tr *TestRunner) StartTestWithActor(id string, opts StartTestOptions, actor testCreationActor) error {
 	opts.actor = actor
-	return tr.StartTestWithOptions(id, opts)
+	err := tr.StartTestWithOptions(id, opts)
+	tr.auditFailedShakeout(err)
+	return err
 }
 
 type testActorAttributionSnapshot struct {
@@ -242,6 +245,11 @@ func restoreTestStoppedByActor(test *ManagedTest, snapshot testActorAttributionS
 // term. Execution-plan goroutines use the pinned form so an old goroutine can
 // never adopt a later term after this process loses and reacquires leadership.
 func (tr *TestRunner) startTestWithOptionsAndExpectedTerm(id string, opts StartTestOptions, expectedTerm *executionLeaseTerm) (startErr error) {
+	if expectedTerm != nil {
+		// A start on a given term is APEX's own (a schedule, an execution plan,
+		// a recovery). The start route audits its own, with its user.
+		defer func() { tr.auditFailedShakeout(startErr) }()
+	}
 	parent := telemetry.Detach(opts.traceContext)
 	ctx, span := otel.Tracer("github.com/jasonczech/apexload/pkg/api").Start(
 		parent,
@@ -343,7 +351,8 @@ func (tr *TestRunner) prepareTestForExecutionWithOptionsAndExpectedTerm(id strin
 	// A completed shakeout may still be waiting for its durable outcome write
 	// after a transient storage interruption. Finish that transition before any
 	// new admission work so retrying Start never replays external actions.
-	if err := tr.resumePendingScriptShakeoutOutcomeForIdentity(id, expectedTerm, opts.expectedRecoveryIdentity); err != nil {
+	// What it returns is this start's own error, which its caller audits.
+	if err := tr.finishPendingScriptShakeoutOutcome(id, expectedTerm, opts.expectedRecoveryIdentity); err != nil {
 		return nil, err
 	}
 	if err := tr.validateCIRunPolicyForStart(id); err != nil {
@@ -2545,7 +2554,15 @@ func (tr *TestRunner) resumePendingScriptShakeoutOutcome(id string, expectedTerm
 	return tr.resumePendingScriptShakeoutOutcomeForIdentity(id, expectedTerm, nil)
 }
 
+// resumePendingScriptShakeoutOutcomeForIdentity finishes, and audits, the
+// stored outcome of a shakeout outside a start.
 func (tr *TestRunner) resumePendingScriptShakeoutOutcomeForIdentity(id string, expectedTerm *executionLeaseTerm, expectedIdentity *queuedStartRecoveryIdentity) error {
+	err := tr.finishPendingScriptShakeoutOutcome(id, expectedTerm, expectedIdentity)
+	tr.auditFailedShakeout(err)
+	return err
+}
+
+func (tr *TestRunner) finishPendingScriptShakeoutOutcome(id string, expectedTerm *executionLeaseTerm, expectedIdentity *queuedStartRecoveryIdentity) error {
 	if err := tr.validateExpectedStartTerm(expectedTerm); err != nil {
 		return err
 	}
@@ -7732,6 +7749,7 @@ func (tr *TestRunner) runScenarioScheduledTestWithTerm(test *ManagedTest, leaseT
 				}
 				tr.mu.Unlock()
 			} else {
+				tr.auditFailedShakeout(dispatchErr)
 				var gateErr *ScriptShakeoutGateError
 				if !errors.As(dispatchErr, &gateErr) && !errors.Is(dispatchErr, errNotExecutionLeader) {
 					tr.mu.Lock()
@@ -9175,14 +9193,8 @@ func (tr *TestRunner) promotePendingTestsWithTerm(leaseTerm executionLeaseTerm) 
 					return err
 				}
 				evidence := err.Error()
-				tr.mu.RLock()
-				pCur := tr.tests[pendingOutcomeID]
-				tr.mu.RUnlock()
 				if gateErr.Report != nil {
 					evidence = formatScriptShakeoutEvidence(*gateErr.Report)
-					if pCur != nil {
-						tr.recordSystemTestAudit("test.script_shakeout.review", "blocked", pCur, map[string]any{"report": *gateErr.Report})
-					}
 				}
 				if advErr := tr.advanceActiveSequentialPlanShakeoutReview(pendingOutcomeID, evidence, leaseTerm); advErr != nil && !errors.Is(advErr, errNotExecutionLeader) {
 					slog.Warn("sequential execution-plan SHAKEOUT_REVIEW advance failed after resumed pending shakeout", "test_id", pendingOutcomeID, "error", advErr)
@@ -10284,6 +10296,21 @@ func (tr *TestRunner) deferPendingPromotionGateWithTerm(id, message string, leas
 	return tr.markTestPendingLockedWithExpectedTerm(test, reason, &leaseTerm)
 }
 
+// auditFailedShakeout writes the shakeout report of a run that err holds for
+// review into the audit log: the run's own error leaves a device driver's words
+// out. An err of another kind, or one from before any shakeout, writes nothing.
+// The caller must not hold tr.mu.
+func (tr *TestRunner) auditFailedShakeout(err error) {
+	var gateErr *ScriptShakeoutGateError
+	if tr == nil || !errors.As(err, &gateErr) || gateErr.Report == nil || len(gateErr.Report.Results) == 0 {
+		return
+	}
+	tr.mu.RLock()
+	test := tr.tests[gateErr.TestID]
+	tr.mu.RUnlock()
+	tr.recordSystemTestAudit("test.script_shakeout.review", "blocked", test, map[string]any{"report": *gateErr.Report})
+}
+
 func (tr *TestRunner) recordSystemTestAudit(action string, status string, test *ManagedTest, details map[string]any) {
 	if tr == nil || tr.scenarioStore == nil || test == nil {
 		return
@@ -10459,8 +10486,9 @@ func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeout
 		shakeoutScript := *withUploadedDeviceApp(group.Script, deviceApps[group.Name])
 		shakeoutScript.Config.RunLogic.Iterations = 1
 
-		ctx, cancel := context.WithTimeout(operationCtx, 30*time.Second)
+		ctx, cancel := context.WithTimeout(operationCtx, scriptShakeoutGroupTimeout)
 		warnings, err := runGroupShakeout(ctx, group.Name, &shakeoutScript, testID, resolvers[index])
+		limitEnded := errors.Is(ctx.Err(), context.DeadlineExceeded)
 		cancel()
 		result.Warnings = warnings
 		if operationErr := operationCtx.Err(); operationErr != nil {
@@ -10470,6 +10498,9 @@ func (tr *TestRunner) runScriptShakeoutReport(test *ManagedTest) (ScriptShakeout
 		if err != nil {
 			result.Status = "failed"
 			result.Error = err.Error()
+			if isAppiumProtocol(group.Script.Protocol) {
+				result.runError = plainDeviceShakeoutError(result.Error, opensOwnIPad(group.Script), limitEnded)
+			}
 			report.Passed = false
 		}
 		report.Results = append(report.Results, result)
@@ -10497,7 +10528,7 @@ func formatScriptShakeoutEvidence(report ScriptShakeoutReport) string {
 		if result.ScriptName != "" {
 			label = fmt.Sprintf("%s (%s)", result.GroupName, result.ScriptName)
 		}
-		lines = append(lines, fmt.Sprintf("- %s: %s", label, result.Error))
+		lines = append(lines, fmt.Sprintf("- %s: %s", label, cmp.Or(result.runError, result.Error)))
 	}
 	return strings.Join(lines, "\n")
 }

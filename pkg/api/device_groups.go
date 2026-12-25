@@ -118,15 +118,72 @@ func rampsWithoutStages(group TestGroup) (rampUp, rampDown string) {
 	return rampUp, rampDown
 }
 
+// normalizeSingleDeviceEntry makes a closed Appium group of one VUser and no
+// device list run as a list of one does: its device opens at the start offset
+// and stays to the end of the run. A list refuses load stages and at_once;
+// tests of a single device that have them run today, so they are left out here
+// and stagesDropped has the run say so. For one VUser at_once means at_runtime,
+// except that a device that cannot open would then stop the whole run. In a
+// goal-oriented run the stages of a load group are its goal's, and stay.
+func normalizeSingleDeviceEntry(index int, group *CreateGroupEntry, protocol, role, scenarioMode string) (stagesDropped bool, err error) {
+	if !isAppiumProtocol(protocol) {
+		return false, nil
+	}
+	peak := maxStageTargetVUsers(group.Stages)
+	shaped := group.stagesFromLoadShape && role == GroupRoleObserver
+	if cmp.Or(group.VUsers, peak) != 1 || (peak > 1 && !shaped) {
+		return false, nil
+	}
+	if strings.EqualFold(strings.TrimSpace(group.InitStrategy), "at_once") {
+		group.InitStrategy = "at_runtime"
+	}
+	vuserDriven := normalizeScenarioMode(scenarioMode) == "vuser_driven"
+	if len(group.Stages) == 0 || (role != GroupRoleObserver && !vuserDriven) {
+		return false, nil
+	}
+	if !shaped {
+		// Stages that no group could run are still refused.
+		if _, _, _, err := loadStageCompatibility(group.Stages, index, !vuserDriven); err != nil {
+			return false, err
+		}
+	}
+	// Stages stand in for the group's ramps, which had no part in its run.
+	group.VUsers, group.Stages, group.RampUp, group.RampDown = 1, nil, "", ""
+	return true, nil
+}
+
+// runsSingleDevice reports a compiled group that normalizeSingleDeviceEntry
+// can have changed.
+func runsSingleDevice(group TestGroup) bool {
+	return group.DeviceCount == 0 && group.SingleDeviceCount == 1 && len(group.Stages) == 0
+}
+
 func markLoadShapeStages(groups []CreateGroupEntry, shaped bool) {
 	for index := range groups {
 		groups[index].stagesFromLoadShape = groups[index].stagesFromLoadShape || shaped
 	}
 }
 
-// deviceStagesDroppedFinding is the run warning for load-shape stages that a
-// device group does not run.
+// deviceStagesDroppedFinding is the run warning for load stages that a group
+// of devices does not run: a load shape's, or a single device's own.
 func deviceStagesDroppedFinding(scope string, group TestGroup) RuntimeSettingsFinding {
+	if group.DeviceCount == 0 {
+		return RuntimeSettingsFinding{
+			ID:                "single_device_stages_dropped",
+			Scope:             scope,
+			Group:             group.Name,
+			ScriptID:          group.ScriptID,
+			ScriptName:        group.ScriptName,
+			Protocol:          group.Protocol,
+			Area:              "Devices",
+			Concept:           "Load stages",
+			Status:            "needs_review",
+			Severity:          "warning",
+			Summary:           fmt.Sprintf("Group %q runs one device, so load stages do not apply to it: the device starts at the group's start offset and runs to the end of the run.", group.Name),
+			RecommendedAction: "If the stages started the device later or ended it before the end of the run, they no longer do: it runs from its start offset to the end of the run, which can take more device time. To start it later, set the group's start offset.",
+			Evidence:          []string{"stages"},
+		}
+	}
 	return RuntimeSettingsFinding{
 		ID:         "device_list_stages_dropped",
 		Scope:      scope,

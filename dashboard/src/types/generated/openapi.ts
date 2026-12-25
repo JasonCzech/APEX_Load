@@ -6130,6 +6130,7 @@ export interface operations {
                 "evidence"?: Record<string, unknown>;
                 "failed_steps"?: number;
                 "failure_reason"?: string;
+                "failure_reason_plain"?: string;
                 "first_step_at"?: string;
                 "group"?: string;
                 "last_step_at"?: string;
@@ -6151,6 +6152,7 @@ export interface operations {
                 "steps"?: number;
                 "thermal_end"?: string;
                 "thermal_start"?: string;
+                "video_recording"?: string;
                 "vuser_id"?: number;
                 "window_size"?: string;
               }>;
@@ -6873,8 +6875,10 @@ export interface operations {
                 "source_identity"?: string;
               }) | null;
               "device_evidence_deleted"?: ({
+                "content_sha256"?: string;
                 "deleted_at"?: string;
                 "files"?: Array<string>;
+                "replaced_manifest_sha256"?: Array<string>;
                 "retention_days"?: number;
               }) | null;
               "device_evidence_file"?: string;
@@ -102705,8 +102709,10 @@ export interface operations {
               "source_identity"?: string;
             }) | null;
             "device_evidence_deleted"?: ({
+              "content_sha256"?: string;
               "deleted_at": string;
               "files": Array<string>;
+              "replaced_manifest_sha256"?: Array<string>;
               "retention_days": number;
             }) | null;
             "device_evidence_file"?: string;
@@ -110855,6 +110861,7 @@ export interface operations {
                 };
                 "failed_steps": number;
                 "failure_reason"?: string;
+                "failure_reason_plain"?: string;
                 "first_step_at"?: string;
                 "group": string;
                 "last_step_at"?: string;
@@ -110876,6 +110883,7 @@ export interface operations {
                 "steps": number;
                 "thermal_end"?: string;
                 "thermal_start"?: string;
+                "video_recording"?: string;
                 "vuser_id": number;
                 "window_size"?: string;
               }>;
@@ -111878,8 +111886,10 @@ export interface operations {
                 "source_identity"?: string;
               }) | null;
               "device_evidence_deleted"?: ({
+                "content_sha256"?: string;
                 "deleted_at": string;
                 "files": Array<string>;
+                "replaced_manifest_sha256"?: Array<string>;
                 "retention_days": number;
               }) | null;
               "device_evidence_file"?: string;

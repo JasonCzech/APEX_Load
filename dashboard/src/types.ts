@@ -3235,6 +3235,8 @@ export interface DeviceExperienceDevice {
   vuser_id: number
   started: boolean
   failure_reason?: string
+  /** Why the session never opened, in APEX's own plain words (no driver text); absent in older archives. */
+  failure_reason_plain?: string
   provider?: string
   dashboard_url?: string
   device_label?: string
@@ -3276,6 +3278,8 @@ export interface DeviceExperienceDevice {
   evidence: DeviceExperienceEvidence
   /** Why screenshots and video were not kept: a secret-store value reached the device. */
   pixels_note?: string
+  /** "on" or "off" where the run tells whether an iPad's screen was recorded. */
+  video_recording?: string
 }
 
 export interface DeviceExperienceEvidence {
@@ -3692,6 +3696,8 @@ export interface ScenarioDraftGroup {
   vusers: number
   /** How many devices the group's effective device list names (resolveDeviceGroup); absent without one. */
   deviceCount?: number
+  /** Set when the draft is read as it runs: an Appium group of one VUser and no device list. */
+  singleDevice?: boolean
   /** The source run's override rows set its device list, so deviceCount does not speak for the run's script. */
   deviceCountFromOverride?: boolean
   /** Set by resolveDeviceGroup: only the run's own script, not loaded here, knows if it lists devices. */

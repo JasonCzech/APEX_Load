@@ -122,7 +122,7 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 }).Parse(`<h2>Baseline comparison</h2>
 {{if .Report.BaselineComparison}}{{$c := .Report.BaselineComparison}}<p>Advisory comparison {{$c.ID}} · rule {{$c.RuleVersion}} · {{$c.CreatedAt}}</p>
 {{range javaLines $c}}<p>{{.}}</p>{{end}}
-{{with $c.Verdict}}<p><strong>Regression verdict: {{tokenLabel .Status}}</strong> · {{.Evaluated}} evaluated · {{.Unavailable}} unavailable</p>{{range .Evidence}}<p>{{.Metric}}: {{tokenLabel .Status}} · row {{.RowID}} · baseline {{.BaselineID}} · current {{observed .Current}} / baseline {{observed .Baseline}} · {{.Reason}}</p>{{end}}{{end}}
+{{with $c.Verdict}}<p><strong>Regression verdict: {{tokenLabel .Status}}</strong> · {{.Evaluated}} evaluated · {{.Unavailable}} unavailable</p>{{range .Evidence}}<p>{{.Metric}}: {{tokenLabel .Status}}{{with .RowID}} · row {{.}}{{end}} · baseline {{.BaselineID}} · current {{observed .Current}} / baseline {{observed .Baseline}} · {{.Reason}}</p>{{end}}{{end}}
 <p>Current run: {{$c.Current.Name}} · {{$c.Current.ReleaseName}}{{with appBuild $c.Current}} · app {{.}}{{end}}</p>
 {{range $c.DeviceNotes}}<p>{{.}}</p>{{end}}
 {{range $c.Warnings}}<p>{{.}}</p>{{end}}

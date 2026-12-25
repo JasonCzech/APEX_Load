@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -159,16 +160,105 @@ func (a *Appium) explainNoSession(ctx context.Context, requested time.Time, err 
 	switch {
 	case errors.As(err, &notAwaited):
 		build := ""
-		if a.sessionTimeout < maxSessionTimeout {
+		if a.sessionTimeout < maxSessionTimeout && !a.preinstalledWDA() {
 			build = fmt.Sprintf(" A first WebDriverAgent build takes minutes: raise Session start timeout (session_timeout_ms) to %d.", maxSessionTimeout.Milliseconds())
 		}
 		return fmt.Errorf("no session after %s. Check the iPad is not locked and trusts the Mac.%s Else see the Appium log (a hanging xcodebuild -showBuildSettings shows there). Appium: %w", time.Since(requested).Round(time.Second), build, err)
+	case errors.As(err, &answer) && helperDidNotStart(answer.message) && a.preinstalledWDA():
+		return fmt.Errorf("WebDriverAgent (the helper app) did not start. The script uses the one that is already on the iPad (appium:usePreinstalledWDA), so nothing is built: check that it is there and that its signature is still valid. Unlock the iPad, check it trusts the Mac and Developer Mode is on. Appium: %w", err)
 	case errors.As(err, &answer) && helperDidNotStart(answer.message):
+		if advice := a.raiseWDALaunchTime(answer.message); advice != "" {
+			return fmt.Errorf("WebDriverAgent (the helper app) was not ready in time. %s Also unlock the iPad, and check it trusts the Mac and Developer Mode is on. Else see the Appium log for the xcodebuild or signing error. Appium: %w", advice, err)
+		}
 		return fmt.Errorf("WebDriverAgent (the helper app) did not start. Unlock the iPad, check it trusts the Mac and Developer Mode is on. Else see the Appium log for the xcodebuild or signing error. Appium: %w", err)
 	case errors.As(err, &answer) && strings.Contains(answer.message, startsNoSession):
 		return fmt.Errorf("WebDriverAgent (the helper app) runs but could not open a session, often because the app under test did not start. Open the app by hand on the iPad, and check its bundle id and that the iPad trusts its certificate. Appium: %w", err)
 	}
 	return err
+}
+
+// raiseWDALaunchTime says which setting gives WebDriverAgent more time, when the
+// driver gave up waiting for it; empty for another failure, and when the
+// session start timeout is the longest already.
+func (a *Appium) raiseWDALaunchTime(said string) string {
+	switch {
+	case !strings.Contains(said, wdaLaunchTimeout):
+		return ""
+	case a.ownWDALaunchTime:
+		return "A first build takes minutes, and the script sets appium:wdaLaunchTimeout itself: remove it from Capabilities, so that it follows Session start timeout (session_timeout_ms), or raise it."
+	case a.sessionTimeout < maxSessionTimeout:
+		return fmt.Sprintf("A first build takes minutes: raise Session start timeout (session_timeout_ms) to %d, which also gives the build more time.", maxSessionTimeout.Milliseconds())
+	}
+	return ""
+}
+
+const (
+	// wdaLaunchTimeout is the capability, in milliseconds, for how long the
+	// XCUITest driver waits for WebDriverAgent, its build included. Raising
+	// the session start timeout alone would not give a first build more time.
+	wdaLaunchTimeout = "wdaLaunchTimeout"
+	// driverWDALaunchTime is what the driver waits by without one.
+	driverWDALaunchTime = time.Minute
+	// The driver starts WebDriverAgent once on a real device and twice on a
+	// simulator, with a pause between two starts, unless the script says how
+	// often and how far apart.
+	wdaStartupRetries       = "wdaStartupRetries"
+	wdaStartupRetryInterval = "wdaStartupRetryInterval"
+	simulatorWDAStarts      = 2
+	driverWDARetryPause     = 10 * time.Second
+)
+
+// preinstalledWDA reports a script that has the driver start the WebDriverAgent
+// already on the device, and build none.
+func (a *Appium) preinstalledWDA() bool {
+	return deviceprovider.CapabilityOn(a.capabilities, "usePreinstalledWDA")
+}
+
+// wdaStarts is how often the driver starts WebDriverAgent before it gives up,
+// and what it pauses between two starts.
+func (a *Appium) wdaStarts() (starts int, pause time.Duration) {
+	starts, pause = 1, driverWDARetryPause
+	if a.preinstalledWDA() {
+		return starts, pause
+	}
+	if slices.ContainsFunc(a.namedUDIDs, deviceprovider.SimulatorUDID) {
+		starts = simulatorWDAStarts
+	}
+	// The driver takes 0 as not written.
+	if written, _ := deviceprovider.CapabilityNumber(a.capabilities, wdaStartupRetries); written >= 1 {
+		starts = int(min(written, maxSessionTimeout.Seconds()))
+	}
+	if written, _ := deviceprovider.CapabilityNumber(a.capabilities, wdaStartupRetryInterval); written > 0 {
+		pause = time.Duration(min(written, float64(maxSessionTimeout.Milliseconds()))) * time.Millisecond
+	}
+	return starts, pause
+}
+
+// giveWDALaunchTime derives the driver's wait for WebDriverAgent from the
+// session start timeout, unless the script writes it or runs WebDriverAgent
+// itself. The driver looks once a second, timeout/500ms times, so it really
+// waits twice the value, and longer where WebDriverAgent answers slowly: two
+// fifths of the session's time, shared by the starts it makes, normally keeps
+// the driver's own answer inside it. A share below the driver's default leaves
+// that default, as a build that fits in it today must still fit: the driver can
+// then go on after APEX gave up. Requests to WebDriverAgent have a limit of their own
+// (wdaConnectionTimeout, 4 minutes), which no build runs into.
+func (a *Appium) giveWDALaunchTime() {
+	a.ownWDALaunchTime = false
+	if !a.ownIOS || len(deviceprovider.WebDriverAgentURLs(a.capabilities)) > 0 {
+		return
+	}
+	if a.ownWDALaunchTime = deviceprovider.CapabilityWritten(a.capabilities, wdaLaunchTimeout); a.ownWDALaunchTime {
+		return
+	}
+	starts, pause := a.wdaStarts()
+	wait := (a.sessionTimeout - time.Duration(starts-1)*pause) * 2 / 5 / time.Duration(starts)
+	if wait <= driverWDALaunchTime {
+		return
+	}
+	// A copy: the map can be the script's own.
+	a.capabilities = maps.Clone(a.capabilities)
+	a.capabilities["appium:"+wdaLaunchTimeout] = wait.Milliseconds()
 }
 
 // maxSessionTimeout is the longest session_timeout_ms a script may set.

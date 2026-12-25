@@ -174,6 +174,7 @@ func sameBrowserPanelRunInput(a, b storage.BrowserPanelRunInput) bool {
 // bindBrowserPanelInputs records only the publications actually read under the
 // native-series materialization leases. Pins never assert baseline eligibility.
 func bindBrowserPanelInputs(q storage.AnalyticsQuery, response *NativeArchiveResponse) error {
+	adoptPinnedManifests(q, response)
 	if err := validateBrowserPanelUnion(q, response); err != nil {
 		return err
 	}
@@ -416,7 +417,7 @@ func (s *Server) verifySavedPanelSourcePin(ctx context.Context, projectID string
 		if err != nil || record == nil || record.TestID != pin.RunID {
 			return "missing_input", "pinned run archive was deleted or is unavailable"
 		}
-		if strings.ToLower(record.ManifestSHA256) != pin.ManifestSHA256 {
+		if !archiveManifestIsPinned(record, pin.ManifestSHA256) {
 			return "stale", "pinned run archive manifest SHA-256 changed since save"
 		}
 		manifest, err := loadRunArchiveManifestFromRecord(record)
@@ -465,6 +466,7 @@ func (s *Server) bindAndVerifySavedPanelInputs(ctx context.Context, projectID st
 	if response == nil {
 		return nil
 	}
+	adoptPinnedManifests(q, response)
 	pins := buildSavedPanelInputsFromArchive(q, response)
 	if q.PanelInputs == nil {
 		if pins != nil {

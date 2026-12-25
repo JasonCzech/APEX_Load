@@ -1,9 +1,20 @@
 package api
 
 import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 func p90(v float64) *float64 { return &v }
@@ -28,11 +39,54 @@ func deviceComparisonManifest() *RunArchiveManifest {
 }
 
 func deviceComparisonRun(id string, experience *RunArchiveDeviceExperience) *baselineComparisonRun {
-	return &baselineComparisonRun{
+	run := &baselineComparisonRun{
 		identity:  BaselineRunIdentity{ID: id, Status: "COMPLETE", ArchiveAvailable: true},
 		manifest:  deviceComparisonManifest(),
 		resources: map[string]baselineResourceSeries{},
 		devices:   baselineDeviceMeasurements(experience, nil),
+	}
+	if experience == nil {
+		return run
+	}
+	groups := map[string]string{}
+	for _, device := range experience.Devices {
+		groups[device.SessionKey] = device.Group
+	}
+	for _, timing := range experience.Timings {
+		untimed := timing.NoUITime - timing.ReadyBeforeTap
+		if timing.UIUnavailable == deviceExperienceCommandOnly {
+			untimed = 0
+		}
+		countDeviceRuns(run, groups[timing.SessionKey], timing.Step, timing.Count, timing.Failed, untimed, timing.ReadyBeforeTap)
+	}
+	return run
+}
+
+// countDeviceRuns feeds a run the archive rows of a device step: runs in all,
+// the failed ones, the ones whose time is not known and the ones whose screen
+// was already there.
+func countDeviceRuns(run *baselineComparisonRun, group, step string, runs, failed, untimed, already int64) {
+	for i := range runs {
+		tx := TransactionEvent{ActionName: step, Success: i >= failed}
+		if tx.Success && i < failed+untimed+already {
+			tx.PropertyDimensions = map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionNotTimed}
+			if i >= failed+untimed {
+				tx.ProtocolEvidence = map[string]any{deviceStepEvidenceKey: map[string]any{protocol.DeviceStepReadyBeforeTapKey: true}}
+			}
+		}
+		run.countDeviceRun(&tx, group)
+	}
+}
+
+// countTransactionRuns feeds a run the archive rows of a transaction that holds
+// device steps.
+func countTransactionRuns(run *baselineComparisonRun, group, name string, runs, failed, untimed int64) {
+	for i := range runs {
+		tx := TransactionEvent{ActionName: "end", SourceTransaction: name, Population: "transaction", Success: i >= failed}
+		if tx.Success && i < failed+untimed {
+			tx.PropertyDimensions = map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionNotTimed}
+		}
+		run.countDeviceRun(&tx, group)
 	}
 }
 
@@ -693,5 +747,340 @@ func TestBaselineDeviceStepWithMoreFailedRunsDoesNotPass(t *testing.T) {
 	_, row = compare(all, experience(150, 0, 480, 780))
 	if got, want := baselineDeviceMeasurementText(row.Current), "no run of the step succeeded · 150 of 150 runs failed"; got != want {
 		t.Fatalf("all failed %q, want %q", got, want)
+	}
+}
+
+// The response times do not pass when a device step lost clearly more runs
+// than in the baseline, over all devices of the group and whichever device ran
+// it, whether or not transactions are chosen for acceptance.
+func TestLostDeviceRunsHoldTheResponseTimes(t *testing.T) {
+	const lostRuns, failedRuns = "More runs failed or were not timed than in the baseline: ", "More runs failed than in the baseline: "
+	type step struct {
+		device                        int // its VUser; devices of a tag of their own
+		name                          string
+		runs, failed, untimed, launch int64
+		transaction                   string // "" is the case's, or the step's own name
+		already                       int64  // the screen was already there
+		loops                         int64  // runs of the step in one of its transaction; 0 is 1
+	}
+	run := func(id, tag, transaction string, unreadable, mergedHTTP bool, steps ...step) *baselineComparisonRun {
+		experience, sums := &RunArchiveDeviceExperience{}, map[string]step{}
+		totals := map[string]*baselineTransactionAccumulator{}
+		seen := map[int]bool{}
+		for _, s := range steps {
+			session, name := fmt.Sprintf("devices/%d", s.device), fmt.Sprintf("iPad %d · %s%d", s.device, tag, s.device)
+			if !seen[s.device] {
+				seen[s.device] = true
+				experience.Devices = append(experience.Devices, DeviceExperienceDevice{Name: name, SessionKey: session, Group: "devices", VUserID: s.device, DeviceLabel: name, Started: true})
+			}
+			timing := deviceTiming(name, session, s.name, s.runs, 800, s.launch > 0)
+			// A launch without a launch time has no UI time in the report.
+			timing.Failed, timing.NoUITime = s.failed, s.untimed+s.launch+s.already
+			timing.ReadyBeforeTap = s.already
+			experience.Timings = append(experience.Timings, timing)
+			sum := sums[s.name]
+			sums[s.name] = step{runs: sum.runs + s.runs, failed: sum.failed + s.failed, untimed: sum.untimed + s.untimed, already: sum.already + s.already}
+			// Every step of a transaction runs once in it, and no two lose the same run.
+			name = cmp.Or(s.transaction, transaction, s.name)
+			total := totals[name]
+			if total == nil {
+				total = &baselineTransactionAccumulator{digest: engine.NewDurationSketch()}
+				totals[name] = total
+			}
+			if s.transaction == "" {
+				total.count += s.runs
+			} else {
+				total.count = s.runs / max(s.loops, 1)
+			}
+			total.errors += s.failed
+			total.untimed += s.untimed + s.already // its row does not tell them apart
+		}
+		out := deviceComparisonRun(id, experience)
+		if unreadable {
+			out.devices, out.identity.DevicesUnavailable = nil, "device observer rows are unavailable (the run report could not be read)"
+		}
+		out.deviceRuns = nil
+		out.population = "transaction"
+		out.windows = []BaselineLoadWindow{{Group: "devices", BaselineComparisonWindow: BaselineComparisonWindow{StartSeconds: 30, EndSeconds: 630}, Load: 1, Mix: map[string]float64{"devices": 1}}}
+		out.transactions = map[baselineTransactionKey]map[int]*baselineTransactionAccumulator{}
+		for name, sum := range sums {
+			countDeviceRuns(out, "devices", name, sum.runs, sum.failed, sum.untimed, sum.already)
+		}
+		for name, rows := range totals {
+			countTransactionRuns(out, "devices", name, rows.count, rows.errors, rows.untimed)
+			rows.count -= rows.untimed
+			for range rows.count - rows.errors {
+				rows.total += 800
+				rows.digest.Add(800)
+			}
+			out.transactions[baselineTransactionKey{"devices", "appium", name}] = map[int]*baselineTransactionAccumulator{0: rows}
+		}
+		if mergedHTTP {
+			// A group mapping gave an HTTP group the iPad group's name.
+			rows := &baselineTransactionAccumulator{digest: engine.NewDurationSketch(), count: 150, total: 150 * 800}
+			for range rows.count {
+				rows.digest.Add(800)
+			}
+			out.transactions[baselineTransactionKey{"devices", "http", "Order"}] = map[int]*baselineTransactionAccumulator{0: rows}
+		}
+		return out
+	}
+	tenDevices := func(failed, untimed int64) []step {
+		var out []step
+		for device := 1; device <= 10; device++ {
+			out = append(out, step{device: device, name: "Open order", runs: 20})
+		}
+		out[0].failed, out[0].untimed = failed, untimed
+		return out
+	}
+	open := func(failed, untimed int64) []step {
+		return []step{{device: 1, name: "Open order", runs: 150, failed: failed, untimed: untimed}}
+	}
+	// Two steps of 150 runs, each in the transaction named.
+	two := func(first, second string, openUntimed, searchUntimed int64) []step {
+		return []step{{device: 1, name: "Open order", runs: 150, untimed: openUntimed, transaction: first}, {device: 1, name: "Search", runs: 150, untimed: searchUntimed, transaction: second}}
+	}
+	// Ten steps of one transaction, each with its own lost runs.
+	tenSteps := func(untimed, already int64) []step {
+		var out []step
+		for i := range 10 {
+			out = append(out, step{device: 1, name: fmt.Sprintf("Step %d", i), runs: 150, untimed: untimed, transaction: "Order"})
+		}
+		out[0].already = already
+		return out
+	}
+	// Order opens an order once; Browse does it in a loop, 3,000 times in all.
+	shared := func(untimed int64) []step {
+		return []step{{device: 1, name: "Open order", runs: 150, untimed: untimed, transaction: "Order"}, {device: 1, name: "Open order", runs: 3000, transaction: "Browse", loops: 20}}
+	}
+	alreadyThere := func(steps []step, orderAlready int64) []step {
+		steps[0].already = orderAlready
+		return steps
+	}
+	const orderLost20 = lostRuns + "20 of 150 (13.3%) against 0 of 150 (0.0%), for transaction Order on all devices of group devices."
+	many := func(untimed int64) []step {
+		return []step{{device: 1, name: "Open order", runs: 2000, untimed: untimed}}
+	}
+	for name, tc := range map[string]struct {
+		metric            string // "" is successful_p95
+		population        string // "" is transaction
+		current, baseline []step
+		baselineTag       string
+		transaction       string
+		unreadable        bool
+		identities        []string
+		mergedHTTP        bool // the group also has an HTTP transaction Order
+		protocols         []string
+		reason            string // "" passes
+	}{
+		"same iPad":                        {current: open(0, 45), baseline: open(0, 0), reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Open order on all devices of group devices."},
+		"another iPad":                     {current: open(0, 45), baseline: open(0, 0), baselineTag: "b", reason: lostRuns + "45 of 150"},
+		"report not readable":              {current: open(0, 45), baseline: open(0, 0), unreadable: true, reason: lostRuns + "45 of 150"},
+		"report not readable, none lost":   {current: open(0, 0), baseline: open(0, 0), unreadable: true},
+		"one noisy device of ten, untimed": {current: tenDevices(0, 3), baseline: tenDevices(0, 0)},
+		"one noisy device of ten, failed":  {current: tenDevices(3, 0), baseline: tenDevices(0, 0)},
+		"one dead device of ten":           {current: tenDevices(0, 20), baseline: tenDevices(0, 0), reason: lostRuns + "20 of 200"},
+		"another step lost runs": {identities: []string{"Open order"},
+			current:  []step{{device: 1, name: "Open order", runs: 150, untimed: 1}, {device: 1, name: "Search", runs: 150, untimed: 45}},
+			baseline: []step{{device: 1, name: "Open order", runs: 150, untimed: 1}, {device: 1, name: "Search", runs: 150}}},
+		"the chosen step lost runs": {identities: []string{"Search"},
+			current:  []step{{device: 1, name: "Open order", runs: 150, untimed: 1}, {device: 1, name: "Search", runs: 150, untimed: 45}},
+			baseline: []step{{device: 1, name: "Open order", runs: 150, untimed: 1}, {device: 1, name: "Search", runs: 150}},
+			reason:   lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Search"},
+		"launches without a launch time": {
+			current:  []step{{device: 1, name: "Launch app", runs: 150, launch: 6}},
+			baseline: []step{{device: 1, name: "Launch app", runs: 150, launch: 1}}},
+		"failed, nothing chosen":                       {current: open(45, 0), baseline: open(0, 0), transaction: "Order", reason: failedRuns + "45 of 150"},
+		"failed, the transaction holding it is chosen": {current: open(45, 0), baseline: open(0, 0), transaction: "Order", identities: []string{"Order"}, reason: failedRuns + "45 of 150"},
+		"another transaction's step lost runs":         {identities: []string{"Order"}, current: two("Order", "Browse", 0, 45), baseline: two("Order", "Browse", 0, 0)},
+		"the chosen transaction's step lost runs": {identities: []string{"Browse"}, current: two("Order", "Browse", 0, 45), baseline: two("Order", "Browse", 0, 0),
+			reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Search"},
+		"a transaction named like one of its steps": {identities: []string{"Open order"}, current: two("Open order", "Open order", 0, 45), baseline: two("Open order", "Open order", 0, 0),
+			reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Search"},
+		"a chosen step of the action population": {population: "action", identities: []string{"Open order"}, current: two("", "", 0, 45), baseline: two("", "", 0, 0)},
+		"a chosen step of the action population lost runs": {population: "action", identities: []string{"Search"}, current: two("", "", 0, 45), baseline: two("", "", 0, 0),
+			reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Search"},
+		"1.9% untimed, P99":                            {metric: "successful_p99", current: many(38), baseline: many(0), reason: lostRuns + "38 of 2000 (1.9%)"},
+		"1.9% untimed, P99, the transaction is chosen": {metric: "successful_p99", identities: []string{"Order"}, transaction: "Order", current: many(38), baseline: many(0), reason: lostRuns + "38 of 2000 (1.9%)"},
+		"0.9% untimed, P99":                            {metric: "successful_p99", current: many(18), baseline: many(0)},
+		"1.9% untimed, P95":                            {current: many(38), baseline: many(0)},
+		"1.9% untimed, mean":                           {metric: "successful_mean", current: many(38), baseline: many(0)},
+		// A transaction's row does not say that a screen was already there.
+		"already there before, untimed now": {identities: []string{"Order"}, transaction: "Order", current: open(0, 45), baseline: alreadyThere(open(0, 0), 45),
+			reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Open order"},
+		// Nothing shows that Order lost none of them, so the step decides.
+		"more already there, another transaction's step lost runs": {identities: []string{"Order"}, current: alreadyThere(two("Order", "Browse", 0, 45), 45), baseline: two("Order", "Browse", 0, 0),
+			reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Search"},
+		"more already there, none lost":                 {identities: []string{"Order"}, transaction: "Order", current: alreadyThere(open(0, 0), 45), baseline: open(0, 0)},
+		"more already there, none lost, nothing chosen": {transaction: "Order", current: alreadyThere(open(0, 0), 45), baseline: open(0, 0)},
+		"ten steps lost two runs each":                  {current: tenSteps(2, 0), baseline: tenSteps(0, 0), reason: orderLost20},
+		"ten steps lost two runs each, chosen":          {identities: []string{"Order"}, current: tenSteps(2, 0), baseline: tenSteps(0, 0), reason: orderLost20},
+		"ten steps lost two runs each, another is chosen": {identities: []string{"Browse"},
+			current:  append(tenSteps(2, 0), step{device: 1, name: "Search", runs: 150, transaction: "Browse"}),
+			baseline: append(tenSteps(0, 0), step{device: 1, name: "Search", runs: 150, transaction: "Browse"})},
+		// One screen that was already there explains one run at most.
+		"ten steps lost two runs each, one already there": {current: tenSteps(2, 1), baseline: tenSteps(0, 0), reason: orderLost20},
+		"ten steps lost two runs each, one already there before": {current: tenSteps(2, 0), baseline: tenSteps(0, 1),
+			reason: lostRuns + "20 of 150 (13.3%) against 1 of 150 (0.7%), for transaction Order"},
+		"one already there, another transaction's step lost runs":        {identities: []string{"Order"}, current: alreadyThere(two("Order", "Browse", 0, 45), 1), baseline: two("Order", "Browse", 0, 0)},
+		"one already there before, another transaction's step lost runs": {identities: []string{"Order"}, current: two("Order", "Browse", 0, 45), baseline: alreadyThere(two("Order", "Browse", 0, 0), 1)},
+		"one already there, the chosen transaction's step lost runs": {identities: []string{"Browse"}, current: alreadyThere(two("Order", "Browse", 0, 45), 1), baseline: two("Order", "Browse", 0, 0),
+			reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Search"},
+		"already there before, failed now":                {identities: []string{"Order"}, transaction: "Order", current: open(45, 0), baseline: alreadyThere(open(0, 0), 45), reason: failedRuns + "45 of 150"},
+		"an HTTP group of the same name is judged":        {mergedHTTP: true, protocols: []string{"http"}, identities: []string{"Order"}, current: tenSteps(2, 0), baseline: tenSteps(0, 0)},
+		"an HTTP group of the same name, both are judged": {mergedHTTP: true, identities: []string{"Order"}, current: tenSteps(2, 0), baseline: tenSteps(0, 0), reason: orderLost20},
+		"ten steps lost as many before":                   {current: tenSteps(2, 0), baseline: tenSteps(2, 0)},
+		"ten steps, one with already there runs":          {current: tenSteps(0, 45), baseline: tenSteps(0, 0)},
+		"ten steps of the action population":              {population: "action", current: tenSteps(2, 0), baseline: tenSteps(0, 0)},
+		"a shared step hides the loss":                    {current: shared(45), baseline: shared(0), reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for transaction Order"},
+		"a shared step hides the loss, chosen":            {identities: []string{"Order"}, current: shared(45), baseline: shared(0), reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for transaction Order"},
+		"a shared step, the other one is chosen":          {identities: []string{"Browse"}, current: shared(45), baseline: shared(0)},
+		"untimed, the transaction holding it":             {current: open(0, 45), baseline: open(0, 0), transaction: "Order", identities: []string{"Order"}, reason: lostRuns + "45 of 150"},
+	} {
+		request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, Population: cmp.Or(tc.population, "transaction"), RegressionIdentities: tc.identities, RegressionProtocols: tc.protocols, RegressionMetrics: []string{cmp.Or(tc.metric, "successful_p95")}}
+		out := compareBaselineRuns(run("current", "a", tc.transaction, false, tc.mergedHTTP, tc.current...), []*baselineComparisonRun{run("baseline", cmp.Or(tc.baselineTag, "a"), tc.transaction, tc.unreadable, tc.mergedHTTP, tc.baseline...)}, request, defaultBaselineComparisonPolicy())
+		var held []string
+		for _, e := range out.Verdict.Evidence {
+			if e.Status == "not_evaluated" {
+				held = append(held, e.Reason)
+			}
+		}
+		if tc.reason == "" {
+			if out.Verdict.Status != "passed" {
+				t.Errorf("%s: %s %q", name, out.Verdict.Status, held)
+			}
+			continue
+		}
+		if out.Verdict.Status != "not_evaluated" || len(held) != 1 || !strings.HasPrefix(held[0], tc.reason) || !strings.HasSuffix(held[0], "The response times leave these runs out") {
+			t.Errorf("%s: %s %q", name, out.Verdict.Status, held)
+		}
+	}
+}
+
+// Screens that were already there never let a chosen transaction of ONE step
+// pass that itself lost clearly more runs, whichever transaction of the group
+// they are in, and never hold one alone. Losses spread over several steps can
+// still pass when the bound is unclear and the steps decide (a known limit,
+// stated in the user guide).
+func TestAlreadyThereRunsNeverHideALostTransaction(t *testing.T) {
+	counts := []int64{0, 1, 2, 4, 20, 45}
+	policy := defaultBaselineComparisonPolicy()
+	points := baselineTimesLostPoints("successful_p95", policy)
+	type side struct{ failed, untimed, already, other int64 }
+	var sides []side
+	for _, failed := range []int64{0, 3, 45} {
+		for _, untimed := range counts {
+			for _, already := range counts {
+				for _, other := range []int64{0, 1, 45} {
+					sides = append(sides, side{failed, untimed, already, other})
+				}
+			}
+		}
+	}
+	runs := make([]map[baselineDeviceStep]*baselineDeviceStepRuns, len(sides))
+	for i, s := range sides {
+		runs[i] = map[baselineDeviceStep]*baselineDeviceStepRuns{
+			{"devices", "Open order", false}: {runs: 150, failed: s.failed, untimed: s.untimed, already: s.already},
+			{"devices", "Search", false}:     {runs: 150, already: s.other},
+			{"devices", "Order", true}:       {runs: 150, failed: s.failed, untimed: s.untimed + s.already},
+			{"devices", "Browse", true}:      {runs: 150, untimed: s.other},
+		}
+	}
+	for i, now := range sides {
+		for j, before := range sides {
+			snapshot := &BaselineComparisonSnapshot{Policy: policy, Current: BaselineRunIdentity{ID: "current"}, Baselines: []BaselineRunIdentity{{ID: "baseline"}},
+				Request:      BaselineComparisonRequest{Population: "transaction", RegressionIdentities: []string{"Order"}},
+				Transactions: []BaselineComparisonRow{{Name: "Order", Group: "devices", Protocol: "appium"}, {Name: "Browse", Group: "devices", Protocol: "appium"}},
+				deviceRuns:   map[string]map[baselineDeviceStep]*baselineDeviceStepRuns{"current": runs[i], "baseline": runs[j]}}
+			v := &BaselineRegressionVerdict{}
+			holdBaselineTimesForLostDeviceRuns(snapshot, []string{"successful_p95"}, v)
+			rose := baselineDeviceClearlyMore(now.failed, 150, before.failed, 150, points) || baselineDeviceClearlyMore(now.failed+now.untimed, 150, before.failed+before.untimed, 150, points)
+			if held := v.Unavailable > 0; held != rose {
+				t.Fatalf("now %+v, before %+v: held %v, want %v", now, before, held, rose)
+			}
+		}
+	}
+}
+
+// The hold belongs to no row, so the report prints none.
+func TestVerdictEvidenceWithoutARowPrintsNone(t *testing.T) {
+	out := compareBaselineRuns(deviceComparisonRun("current", nil), []*baselineComparisonRun{deviceComparisonRun("baseline", nil)}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}}, defaultBaselineComparisonPolicy())
+	out.Verdict = &BaselineRegressionVerdict{Status: "not_evaluated", Evidence: []BaselineRegressionEvidence{
+		{BaselineID: "baseline", Metric: "successful_p95", Status: "not_evaluated", Reason: "held"},
+		{BaselineID: "baseline", RowID: "tx/0", Metric: "error_rate_pct", Status: "passed"},
+	}}
+	html, err := baselineComparisonReportRenderer().HTML(&runArchiveHTMLReportData{Report: &RunArchiveReport{BaselineComparison: out}, Profile: RunArchiveReportProfile{ID: "standard"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(html); strings.Contains(text, "row  ·") || !strings.Contains(text, " · row tx/0 · baseline baseline") || strings.Count(text, " · row ") != 1 {
+		t.Fatalf("evidence lines:\n%s", text)
+	}
+}
+
+// The counts come from the archive's own rows: a launch that only lacks its
+// launch time is in the response times, a transaction's row counts apart from
+// the step of its name, and the group has the comparison's name. A session
+// record on a row says that the group had an iPad.
+func TestDeviceStepRunsAreReadFromTheArchive(t *testing.T) {
+	server, store := baselineTestServer(t)
+	test := comparisonArchiveFixture(t, server, store, "run", 100, 100)
+	dir := server.runner.archives["run"].ArchivePath
+	manifest, err := loadRunArchiveManifestFromRecord(server.runner.archives["run"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Provenance.Groups[1].Protocol = "appium"
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := manifest.Provenance.StartedAt.Add(40 * time.Second)
+	untimed := map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionNotTimed}
+	row := func(change func(*TransactionEvent)) any {
+		tx := TransactionEvent{Timestamp: at, Group: "search", ActionName: "Open order", Success: true, DurationMs: 100}
+		change(&tx)
+		return tx
+	}
+	writeJSONL(t, filepath.Join(dir, "transactions.jsonl"),
+		row(func(tx *TransactionEvent) {}),
+		row(func(tx *TransactionEvent) { tx.Success = false }),
+		row(func(tx *TransactionEvent) { tx.PropertyDimensions = untimed }),
+		row(func(tx *TransactionEvent) {
+			tx.PropertyDimensions = untimed
+			tx.ProtocolEvidence = map[string]any{deviceStepEvidenceKey: map[string]any{protocol.DeviceStepReadyBeforeTapKey: true}}
+		}),
+		row(func(tx *TransactionEvent) {
+			tx.ProtocolEvidence = map[string]any{deviceLaunchEvidenceKey: map[string]any{"not_counted": "the app's state could not be read"},
+				deviceprovider.EvidenceKey: map[string]any{"provider": "local", "platform": "iOS", "device_kind": "real"}}
+		}),
+		row(func(tx *TransactionEvent) { tx.BusinessTransaction, tx.PropertyDimensions = true, untimed }),
+		row(func(tx *TransactionEvent) {
+			tx.Population, tx.ActionName, tx.SourceTransaction, tx.Success = "transaction", "end", "Order", false
+		}),
+		row(func(tx *TransactionEvent) { tx.Group = "checkout" }),
+	)
+	policy := defaultBaselineComparisonPolicy()
+	policy.GroupMappings = map[string]string{"run/search": "iPads"}
+	run, err := server.readBaselineComparisonRun(t.Context(), test, BaselineComparisonRequest{Population: "transaction"}, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := map[baselineDeviceStep]baselineDeviceStepRuns{}
+	for step, runs := range run.deviceRuns {
+		counted[step] = *runs
+	}
+	if want := (map[baselineDeviceStep]baselineDeviceStepRuns{
+		{"iPads", "Open order", false}: {runs: 5, failed: 1, untimed: 1, already: 1},
+		{"iPads", "Open order", true}:  {runs: 1, untimed: 1},
+		{"iPads", "Order", true}:       {runs: 1, failed: 1},
+	}); !maps.Equal(counted, want) {
+		t.Fatalf("counted %+v, want %+v", counted, want)
+	}
+	if want := map[string]bool{"iPads": true}; !maps.Equal(run.iosGroups, want) {
+		t.Fatalf("groups with an iPad: %v", run.iosGroups)
 	}
 }

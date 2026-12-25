@@ -500,6 +500,8 @@ func TestAuthorCapabilitiesAreKept(t *testing.T) {
 	} {
 		capabilities := withUDID(realUDID)
 		maps.Copy(capabilities, written)
+		// Written too, so APEX has nothing to add.
+		capabilities["appium:wdaLaunchTimeout"] = 90_000.0
 		t.Run(name, func(t *testing.T) {
 			fake := &fakeAppium{}
 			if _, err := startAppiumWith(t, fake, capabilities, local(nil)); err != nil {
@@ -1092,6 +1094,97 @@ func TestIOSSessionThatNeverOpensNamesTheUsualCauses(t *testing.T) {
 		text := device.explainNoSession(context.Background(), time.Now(), unanswered).Error()
 		if strings.Contains(text, "600000") != advised {
 			t.Errorf("at %s: %s", timeout, text)
+		}
+	}
+}
+
+// The driver limits WebDriverAgent's first build by a capability of its own, so
+// the session start timeout must reach it, or raising that changes nothing.
+func TestWDALaunchTimeoutFollowsTheSessionTimeout(t *testing.T) {
+	const capability = "appium:wdaLaunchTimeout"
+	for name, test := range map[string]struct {
+		capabilities map[string]any
+		sessionMs    float64
+		want         any
+	}{
+		"ten minutes":       {nil, 600_000, 240_000.0},
+		"default":           {nil, 0, 72_000.0},
+		"short":             {nil, 90_000, nil},
+		"written":           {map[string]any{capability: 100_000.0}, 600_000, 100_000.0},
+		"written, options":  {map[string]any{"appium:options": map[string]any{"wdaLaunchTimeout": 100_000.0}}, 600_000, nil},
+		"simulator":         {map[string]any{"appium:udid": simulatorUDID}, 600_000, 118_000.0},
+		"simulator, short":  {map[string]any{"appium:udid": simulatorUDID}, 0, nil},
+		"three starts":      {map[string]any{"appium:wdaStartupRetries": 3.0, "appium:wdaStartupRetryInterval": 30_000.0}, 600_000, 72_000.0},
+		"retries 0":         {map[string]any{"appium:wdaStartupRetries": 0.0}, 600_000, 240_000.0},
+		"already installed": {map[string]any{"appium:usePreinstalledWDA": true, "appium:wdaStartupRetries": 3.0}, 600_000, 240_000.0},
+		"own WebDriver app": {map[string]any{"appium:webDriverAgentUrl": "http://10.0.0.7:8100"}, 600_000, nil},
+	} {
+		capabilities := withUDID(realUDID)
+		maps.Copy(capabilities, test.capabilities)
+		before := maps.Clone(capabilities)
+		extra := map[string]any{}
+		if test.sessionMs > 0 {
+			extra["appium_session_timeout_ms"] = test.sessionMs
+		}
+		fake := &fakeAppium{xcui: fakeXCUITest{device: fakeIOSDevice{infos: []map[string]any{realInfo(0)}}}}
+		device, err := startAppiumWith(t, fake, capabilities, local(extra))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := sent(fake)[capability]; got != test.want {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
+		}
+		starts, pause := device.wdaStarts()
+		if wait, _ := test.want.(float64); wait > 0 && 2*wait*float64(starts)+float64((starts-1)*int(pause.Milliseconds())) >= float64(device.sessionTimeout.Milliseconds()) {
+			t.Errorf("%s: the driver can wait longer than the session's %s", name, device.sessionTimeout)
+		}
+		if !reflect.DeepEqual(capabilities, before) {
+			t.Errorf("%s: the script's own map was written to", name)
+		}
+	}
+	for name, test := range map[string]struct {
+		capabilities map[string]any
+		provider     string
+	}{
+		"android": {map[string]any{"platformName": "Android"}, "local"},
+		"cloud":   {ipad, "kobiton"},
+	} {
+		device := &Appium{capabilities: test.capabilities, sessionTimeout: maxSessionTimeout, ownIOS: deviceprovider.OwnIOS(test.provider, test.capabilities)}
+		if device.giveWDALaunchTime(); deviceprovider.CapabilityWritten(device.capabilities, wdaLaunchTimeout) {
+			t.Errorf("%s: %v", name, device.capabilities)
+		}
+	}
+}
+
+// A driver that gave up on WebDriverAgent is answered with the setting that
+// gives the build more time.
+func TestWDALaunchTimeoutAdvice(t *testing.T) {
+	gaveUp := &webdriverError{code: "session not created", message: "Unable to launch WebDriverAgent. Original error: We were not able to retrieve the /status response from the WebDriverAgent server after 72000ms timeout.Try to increase the value of 'appium:wdaLaunchTimeout' capability as a possible workaround."}
+	for name, test := range map[string]struct {
+		device     *Appium
+		want, lack string
+	}{
+		"derived":           {&Appium{sessionTimeout: defaultSessionTimeout}, "raise Session start timeout (session_timeout_ms) to 600000", "remove it"},
+		"written":           {&Appium{sessionTimeout: maxSessionTimeout, ownWDALaunchTime: true}, "sets appium:wdaLaunchTimeout itself: remove it", "600000"},
+		"longest":           {&Appium{sessionTimeout: maxSessionTimeout}, "did not start. Unlock the iPad", "raise"},
+		"already installed": {&Appium{sessionTimeout: defaultSessionTimeout, capabilities: map[string]any{"appium:usePreinstalledWDA": true}}, "already on the iPad (appium:usePreinstalledWDA)", "first build"},
+	} {
+		test.device.ownIOS = true
+		err := test.device.explainNoSession(context.Background(), time.Now(), gaveUp)
+		if text := err.Error(); !errors.Is(err, gaveUp) || !strings.Contains(text, test.want) || strings.Contains(text, test.lack) || !strings.Contains(text, "nlock the iPad") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Nothing is built for a WebDriverAgent that is on the iPad already, so a
+// session without an answer is not told to give a build more time.
+func TestNoBuildAdviceForAPreinstalledHelper(t *testing.T) {
+	for _, preinstalled := range []bool{false, true} {
+		device := &Appium{ownIOS: true, sessionTimeout: defaultSessionTimeout, capabilities: map[string]any{"appium:options": map[string]any{"usePreinstalledWDA": preinstalled}}}
+		err := device.explainNoSession(context.Background(), time.Now(), sessionNotAwaited(context.DeadlineExceeded))
+		if strings.Contains(err.Error(), "first WebDriverAgent build") == preinstalled {
+			t.Errorf("preinstalled %v: %v", preinstalled, err)
 		}
 	}
 }

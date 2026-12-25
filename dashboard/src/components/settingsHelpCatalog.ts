@@ -305,7 +305,7 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
     'retention',
     destinationTitle('retention'),
     'Set archive retention policies, default and HAR retention windows, and the browser HAR artifact storage path, then dry-run or apply pruning on demand.',
-    'Pruning is not scheduled: expired archives are removed only when someone runs Apply Retention. Save pending retention edits before running Plan Retention or Apply Retention; applied pruning permanently removes expired archives.',
+    'Run archives and HAR files are pruned only when someone runs Apply Retention. Device videos, screenshots and device logs are different: APEX checks every hour and deletes them once Device evidence retention days have passed, even when Retention Enabled is off. Save pending retention edits before running Plan Retention or Apply Retention; applied pruning permanently removes expired archives.',
     true,
     destinationDocsHref('retention'),
   ),
@@ -703,7 +703,7 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     destinationId: 'retention',
     scopeLabel: 'Entire deployment',
     whatItDoes: 'Enables archive expiration planning and pruning using the retention windows below when Plan Retention or Apply Retention is run.',
-    implications: 'Pruning is not scheduled: expired archives stay until Apply Retention is run. Pending edits to retention must be saved before executing Plan Retention or Apply Retention.',
+    implications: 'Expired run archives and HAR files stay until Apply Retention is run. This switch does not cover device files: device videos, screenshots and device logs are deleted after Device evidence retention days even when it is off. Pending edits to retention must be saved before executing Plan Retention or Apply Retention.',
   },
   {
     key: 'archive_retention.default_retention_days',
@@ -712,7 +712,7 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     scopeLabel: 'Entire deployment',
     bounds: 'Integer >= 1 day',
     whatItDoes: 'Sets the number of days run archives are retained before becoming eligible for pruning.',
-    implications: 'Lowering this value marks older completed archives as prune candidates the next time Plan Retention or Apply Retention is run; nothing is pruned on a schedule.',
+    implications: 'Lowering this value marks older completed archives as prune candidates the next time Plan Retention or Apply Retention is run; no run archive is pruned on a schedule. Device files have their own window, Device evidence retention days, and are deleted without Apply Retention.',
   },
   {
     key: 'archive_retention.har_retention_days',
@@ -728,9 +728,9 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     label: 'Device evidence retention days',
     destinationId: 'retention',
     scopeLabel: 'Entire deployment',
-    bounds: 'Integer >= 1 day (7 by default)',
-    whatItDoes: 'Sets how many days after a run its device screen recordings, screenshots and device logs can be downloaded.',
-    implications: 'They can show personal data on the device, so after this window they stop being served and APEX deletes the files from the run archive, on disk or in object storage, at its next hourly check. The rest of the run stays, and its integrity check records when the files were deleted. A shorter value deletes older files at the next check; they cannot be brought back. Copies that are not the archive, such as bucket object versions, backups or downloads, are not touched.',
+    bounds: 'Integer >= 1 day (7 by default), or -1 to keep the files',
+    whatItDoes: 'Sets how many days after a run its device videos, screenshots and device logs are kept. -1 keeps them as long as the run archive.',
+    implications: 'They can show personal data on the device, so after this window APEX deletes the files from the run archive, on disk or in object storage, at its next hourly check, even when Retention Enabled is off. The first check comes about an hour after an upgraded controller first starts; a later start waits only for the rest of that hour, and at least 5 minutes. Exempt is only a run whose retention policy has a compliance class other than standard and keeps it longer: its files stay until that policy ends. Pinned baselines and runs in saved comparisons are not exempt, but a saved comparison still works afterwards. Each deletion is in the audit log. The rest of the run stays, and its integrity check records when the files were deleted. A shorter value deletes older files at the next check; they cannot be brought back. Copies that are not the archive, such as bucket object versions, backups or downloads, are not touched. APEXLOAD_ARCHIVE_DEVICE_EVIDENCE_RETENTION_DAYS on the controller overrides this value; off keeps the files.',
   },
   {
     key: 'archive_retention.har_artifact_dir',
@@ -2212,7 +2212,7 @@ function resolveFieldRawForSystem(
     case 'archive_retention.har_retention_days':
       return { valueText: formatDraftOrNumber(draft, settings.archive_retention.har_retention_days ?? 7, 'days') }
     case 'archive_retention.device_evidence_retention_days':
-      return { valueText: formatDraftOrNumber(draft, settings.archive_retention.device_evidence_retention_days ?? 7, 'days') }
+      return { valueText: (draft ?? String(settings.archive_retention.device_evidence_retention_days ?? 7)).trim() === '-1' ? 'Kept with the archive' : formatDraftOrNumber(draft, settings.archive_retention.device_evidence_retention_days || 7, 'days') }
     case 'archive_retention.har_artifact_dir':
       return { valueText: formatCatalogText(settings.archive_retention.har_artifact_dir, 'Controller default') }
     case 'thresholds.max_error_rate_pct':

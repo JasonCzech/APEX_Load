@@ -152,11 +152,15 @@ type DeviceExperienceDevice struct {
 	// FailureReason is then its first error.
 	Started       bool   `json:"started"`
 	FailureReason string `json:"failure_reason,omitempty"`
-	Provider      string `json:"provider,omitempty"`
-	DashboardURL  string `json:"dashboard_url,omitempty"`
-	DeviceLabel   string `json:"device_label,omitempty"`
-	Model         string `json:"model,omitempty"`
-	OS            string `json:"os,omitempty"`
+	// FailureReasonPlain is why that session did not open in APEX's own
+	// words, without any of the driver's or the device's. Empty when no
+	// error was recorded.
+	FailureReasonPlain string `json:"failure_reason_plain,omitempty"`
+	Provider           string `json:"provider,omitempty"`
+	DashboardURL       string `json:"dashboard_url,omitempty"`
+	DeviceLabel        string `json:"device_label,omitempty"`
+	Model              string `json:"model,omitempty"`
+	OS                 string `json:"os,omitempty"`
 	// DeviceTag, DeviceKind, WindowSize, Orientation, ThermalStart and
 	// ThermalEnd are the DeviceSession fields; all but the tag are an iOS
 	// device's only, and empty is unknown.
@@ -210,6 +214,10 @@ type DeviceExperienceDevice struct {
 	// PixelsNote says why the device's screenshots and video were not kept:
 	// a secret-store value reached the device. Empty when none did.
 	PixelsNote string `json:"pixels_note,omitempty"`
+	// VideoRecording is "on" or "off" as far as the run tells whether the
+	// screen of an iPad on its own Appium server was recorded, else empty. A
+	// run comparison reads it from the stored report.
+	VideoRecording string `json:"video_recording,omitempty"`
 
 	// labelCrashes are Crashes and NotResponding by the device label of the
 	// rows that counted them (before the device metrics add any), so a
@@ -223,9 +231,6 @@ type DeviceExperienceDevice struct {
 	// could not run.
 	noHangWatch       bool
 	freezeUnavailable string
-	// videoRecording is "on" or "off" as far as the session's evidence
-	// tells whether its screen was recorded, else empty.
-	videoRecording string
 }
 
 // deviceExperienceCrashCount is a count of crashes and not-responding
@@ -1083,6 +1088,9 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 			// A session that never opened: its failure and its counts, in
 			// no other table.
 			device.FailureReason = deviceExperienceFailureReason(e.failure.FailureReason)
+			if strings.TrimSpace(e.failure.FailureReason) != "" {
+				device.FailureReasonPlain = plainDeviceSessionReason(e.failure.FailureReason)
+			}
 			device.Steps, device.FailedSteps = e.failure.Steps, e.failure.FailedSteps
 			if acc != nil {
 				device.FirstStepAt, device.LastStepAt = acc.first, acc.last
@@ -1145,7 +1153,7 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 		}
 		device.Evidence = deviceExperienceEvidenceFor(evidence[e.key], in.evidenceNote)
 		device.PixelsNote = deviceExperiencePixelsNote(e.session, evidence[e.key])
-		device.videoRecording = deviceExperienceVideoRecording(device.Evidence, evidence[e.key])
+		device.VideoRecording = deviceExperienceVideoRecording(e.session, device.Evidence, evidence[e.key])
 		out.Devices = append(out.Devices, device)
 	}
 
@@ -1836,10 +1844,20 @@ func deviceExperienceEvidenceFor(sessions []protocol.DeviceEvidenceSession, note
 
 // deviceExperienceVideoRecording is "on" for a device whose screen was
 // recorded (a clip was kept, or a session record counts recordings), "off"
-// when its records count none, and empty when the evidence does not tell.
-func deviceExperienceVideoRecording(evidence DeviceExperienceEvidence, sessions []protocol.DeviceEvidenceSession) string {
+// when its records count none, and empty when neither tells. A run without
+// video often keeps no evidence at all, so the session's own record counts
+// too; a device cloud's says nothing, as the cloud records by itself.
+func deviceExperienceVideoRecording(session *DeviceSession, evidence DeviceExperienceEvidence, sessions []protocol.DeviceEvidenceSession) string {
 	if evidence.Videos > 0 {
 		return "on"
+	}
+	if session != nil && strings.EqualFold(session.Platform, "ios") && !deviceprovider.IsCloud(session.Provider) {
+		if session.VideoRecordings > 0 {
+			return "on"
+		}
+		if len(sessions) == 0 {
+			return "off"
+		}
 	}
 	known := false
 	for _, session := range sessions {

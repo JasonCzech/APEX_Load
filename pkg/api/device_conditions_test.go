@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
@@ -500,6 +501,51 @@ func TestTransactionsOfAnIPadInOtherConditionsAreNotJudged(t *testing.T) {
 			if finding.Metric == "successful P95" && (finding.Status == "unverified") != (groups[finding.RowID] == "devices" && tc.reason != "") {
 				t.Errorf("%s: finding %+v", name, finding)
 			}
+		}
+	}
+}
+
+// When a run's report cannot be read, nothing says whether the iPads were in
+// comparable conditions: the response times of a group that had one get no
+// verdict, and the reason names the run. The rest is judged as before.
+func TestUnreadableReportHoldsTheTimesOfIPadGroups(t *testing.T) {
+	const why = "device observer rows are unavailable (the run report could not be read)"
+	const record = deviceprovider.EvidenceKey
+	unread := func(run *baselineComparisonRun, session map[string]any) *baselineComparisonRun {
+		run.devices, run.identity.DevicesUnavailable = nil, why
+		run.noteIOSGroup(&TransactionEvent{ProtocolEvidence: map[string]any{record: session}}, "devices")
+		return run
+	}
+	iPad := map[string]any{"provider": "local", "platform": "iOS", "device_kind": "real"}
+	android := map[string]any{"provider": "local", "platform": "Android"}
+	read := func(id string) *baselineComparisonRun { return iPadComparisonRun(id, iPadExperience(800, nil)) }
+	for name, tc := range map[string]struct {
+		current, baseline *baselineComparisonRun
+		reason            string
+	}{
+		"both read":           {read("current"), read("baseline"), ""},
+		"baseline not read":   {read("current"), unread(read("baseline"), iPad), "the baseline's " + why},
+		"current not read":    {unread(read("current"), iPad), read("baseline"), "the current run's " + why},
+		"neither read":        {unread(read("current"), iPad), unread(read("baseline"), iPad), "the current run's " + why},
+		"Android, not read":   {unread(read("current"), android), unread(read("baseline"), android), ""},
+		"no record, not read": {read("current"), unread(read("baseline"), nil), "the baseline's " + why},
+	} {
+		out := compareBaselineRuns(deviceTransactions(tc.current, 600), []*baselineComparisonRun{deviceTransactions(tc.baseline, 600)}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, Population: "transaction"}, defaultBaselineComparisonPolicy())
+		groups := map[string]string{}
+		for _, row := range out.Transactions {
+			groups[row.ID] = row.Group
+		}
+		for _, evidence := range out.Verdict.Evidence {
+			status, reason := "passed", ""
+			if evidence.Metric == "successful_p95" && groups[evidence.RowID] == "devices" && tc.reason != "" {
+				status, reason = "not_evaluated", "Device conditions could not be compared: "+tc.reason
+			}
+			if evidence.Status != status || evidence.Reason != reason {
+				t.Errorf("%s: %s: %+v, want %s %q", name, groups[evidence.RowID], evidence, status, reason)
+			}
+		}
+		if len(out.Verdict.Evidence) != 6 {
+			t.Errorf("%s: %d pieces of evidence", name, len(out.Verdict.Evidence))
 		}
 	}
 }

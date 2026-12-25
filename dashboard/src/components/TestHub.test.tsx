@@ -10159,6 +10159,39 @@ describe('TestHub', () => {
     expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('40')
   })
 
+  it('runs a one-device observer from start to end beside a stepped ramp, and offers it no stages and no shared initialization', async () => {
+    const scripts = [
+      { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z', script: { config: { base_url: '', appium: {} } } },
+      { id: 'script-http', name: 'Orders API', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+    ]
+    const stored = {
+      id: 'scn-one-device', name: 'One device under a ramp', duration: '5m', scenario_mode: 'vuser_driven',
+      scripts: [
+        { order: 0, script_id: 'script-http', script_name: 'Orders API', protocol: 'http', vusers: 20 },
+        { order: 1, script_id: 'script-appium', script_name: 'iPad Search', protocol: 'appium', role: 'observer', vusers: 1, initialization: 'at_once' },
+      ],
+      created_at: '', updated_at: '', script_count: 2,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts, count: 2 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await flushPromises()
+    const init = (index: number) => container.querySelector<HTMLSelectElement>(`#scenario-group-init-${index}`)
+    expect(init(1)!.value).toBe('at_runtime')
+    expect(init(1)!.querySelector<HTMLOptionElement>('option[value="at_once"]')!.disabled).toBe(true)
+    expect(init(0)!.querySelector<HTMLOptionElement>('option[value="at_once"]')!.disabled).toBe(false)
+    await selectManualShapeByName('Stepped Ramp')
+    await clickButton('Save scenario')
+    await flushPromises()
+    const payload = apiMock.updateScenario.mock.calls[0][1]
+    expect(payload.groups[0].stages?.length).toBeGreaterThan(0)
+    expect(payload.groups[1]).toMatchObject({ role: 'observer', vusers: 1, initialization: 'at_runtime' })
+    expect(payload.groups[1].stages ?? []).toEqual([])
+    expect(payload.groups[1].ramp_down).toBeUndefined()
+  })
+
   it('holds an Appium observer at its own size on the stepped ramp timeline that sizes the load groups', async () => {
     const scripts = [
       { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },

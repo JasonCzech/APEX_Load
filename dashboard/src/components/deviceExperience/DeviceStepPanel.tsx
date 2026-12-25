@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react'
 
 import type { DeviceStepRow } from '../../types'
 import { reportTime } from '../runReport/metricVocabulary'
-import { outcomeText, stepCrashKind, stepStartedAt, type PlacedStep, type VideoSeek } from './deviceLaneModel'
+import DeviceArtifactDownload from './DeviceArtifactDownload'
+import { deviceEvidenceExpiryText, outcomeText, stepCrashKind, stepStartedAt, type PlacedStep, type VideoSeek } from './deviceLaneModel'
 import { useDeviceArtifactSource } from './useDeviceArtifactSource'
 
 interface Props {
@@ -14,6 +15,8 @@ interface Props {
   clock?: boolean
   canDownload: boolean
   expired?: boolean
+  /** When the screenshot stops being shown and is deleted (the list's expires_at). */
+  expiresAt?: string
   /** The device evidence list could not be read: what video and screenshots exist, and whether they may be shown, is unknown. */
   evidenceUnavailable?: boolean
   /** The device evidence list is still loading: what video and screenshots exist is not known yet. */
@@ -68,13 +71,13 @@ function timings(row: DeviceStepRow): Array<[string, string]> {
 /** What limits the step's times, in plain words. */
 function timingNotes(row: DeviceStepRow): string[] {
   const notes: string[] = []
-  if (row.ready_before_tap) notes.push('The element the step waits for was on the screen before the command, so there was no change to time. The step is judged against no target. Name an element in params.ready that only the next screen has.')
+  if (row.ready_before_tap) notes.push('The element the step waits for was on the screen before the command, so there was no change to time. The step is judged against no target. In Next screen’s element (params.ready), name one that only the next screen has.')
   if (row.ready_at_first_look) notes.push('The first look after the command already found the screen. It may have come sooner than the UI time says.')
   if (row.idle_wait_included) notes.push('These times may include the driver’s wait for the app to be still. It can add many seconds while something on the screen moves.')
   return notes
 }
 
-function StepScreenshot({ testId, artifact, canDownload, expired, evidenceUnavailable, evidenceLoading }: { testId: string; artifact: string; canDownload: boolean; expired: boolean; evidenceUnavailable: boolean; evidenceLoading: boolean }) {
+function StepScreenshot({ testId, artifact, canDownload, expired, expiresAt, evidenceUnavailable, evidenceLoading }: { testId: string; artifact: string; canDownload: boolean; expired: boolean; expiresAt?: string; evidenceUnavailable: boolean; evidenceLoading: boolean }) {
   const source = useDeviceArtifactSource(testId, artifact, canDownload && !expired && !evidenceUnavailable && !evidenceLoading)
   if (evidenceLoading) return <p className="device-video-note">Loading the device evidence list…</p>
   if (evidenceUnavailable) return <p className="device-video-note">The step kept a screenshot, but the device evidence list could not be loaded, so it cannot be shown.</p>
@@ -89,7 +92,13 @@ function StepScreenshot({ testId, artifact, canDownload, expired, evidenceUnavai
     )
   }
   if (!source.src) return <p className="device-video-note">Loading the screenshot…</p>
-  return <img className="device-step-screenshot" src={source.src} alt="Device screen after the step" />
+  const expiryNote = deviceEvidenceExpiryText('The screenshot', expiresAt)
+  return (
+    <>
+      <img className="device-step-screenshot" src={source.src} alt="Device screen after the step" />
+      <p className="device-video-note">{expiryNote && `${expiryNote} `}<DeviceArtifactDownload testId={testId} name={artifact} what="screenshot" label="Download screenshot" /></p>
+    </>
+  )
 }
 
 /**
@@ -103,7 +112,7 @@ function seekNote(seek: VideoSeek): string {
   return seek.approximate ? `${where} (approximate)` : where
 }
 
-export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock = false, canDownload, expired = false, evidenceUnavailable = false, evidenceLoading = false, seek, onPlayFromHere, onClose, focusRequest }: Props) {
+export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock = false, canDownload, expired = false, expiresAt, evidenceUnavailable = false, evidenceLoading = false, seek, onPlayFromHere, onClose, focusRequest }: Props) {
   const panel = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const opener = useRef<HTMLElement | null>(null)
@@ -157,7 +166,7 @@ export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock
       {row.screenshot && (
         <section className="device-step-section">
           <h4>Screenshot</h4>
-          <StepScreenshot testId={testId} artifact={row.screenshot} canDownload={canDownload} expired={expired} evidenceUnavailable={evidenceUnavailable} evidenceLoading={evidenceLoading} />
+          <StepScreenshot testId={testId} artifact={row.screenshot} canDownload={canDownload} expired={expired} expiresAt={expiresAt} evidenceUnavailable={evidenceUnavailable} evidenceLoading={evidenceLoading} />
         </section>
       )}
       {(crash || row.has_crash || row.background_crash) && (

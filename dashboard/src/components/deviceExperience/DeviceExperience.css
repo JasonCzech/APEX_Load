@@ -311,6 +311,13 @@
   margin-top: 8px;
 }
 
+.device-video-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
 .device-video-toolbar label {
   display: inline-flex;
   align-items: center;

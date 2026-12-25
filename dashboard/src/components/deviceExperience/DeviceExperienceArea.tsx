@@ -223,6 +223,8 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
   const seek = selected ? videoSeekForStep(selected.step.row, selected.lane.recordings) : undefined
   const canDownload = Boolean(evidence?.can_download)
   const expired = Boolean(evidence?.expired)
+  // Files already deleted keep no date, though a longer retention set since gives one.
+  const expiresAt = report.device_experience?.evidence_deleted_at ? undefined : evidence?.expires_at
   const evidenceUnavailable = Boolean(evidenceError)
   const evidenceLoading = !evidence && !evidenceError
   const notes = omissionNotes(report, evidence)
@@ -392,6 +394,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
               omittedText={omittedText}
               canRead={canDownload}
               expired={expired}
+              expiresAt={expiresAt}
               evidenceLoading={evidenceLoading}
               evidenceUnavailable={evidenceUnavailable}
               origin={origin}
@@ -413,6 +416,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
             clock={clock}
             canDownload={canDownload}
             expired={expired}
+            expiresAt={expiresAt}
             evidenceUnavailable={evidenceUnavailable}
             evidenceLoading={evidenceLoading}
             seek={seek}
@@ -431,6 +435,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
               segments={laneVideoSegments(playerLane)}
               canDownload={canDownload}
               expired={expired}
+              expiresAt={expiresAt}
               evidenceUnavailable={evidenceUnavailable}
               evidenceLoading={evidenceLoading}
               request={video?.laneId === playerLane.id ? video : undefined}

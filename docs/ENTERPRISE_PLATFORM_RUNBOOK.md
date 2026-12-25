@@ -44,6 +44,8 @@ Use managed PostgreSQL point-in-time recovery where possible. At minimum:
 3. Test restore into an isolated database before each major release.
 4. Validate counts after restore for domains, repositories, categories, projects, releases, scripts, scenarios, tests, schedules, schedule occurrences, approvals, audit events, service accounts, usage snapshots, and archive metadata.
 
+A controller started on a restored database deletes no old device files in its first hour when the backup is from before the last hourly check that could delete: the database and the archive root (with object storage, the controller's local staging directory) then hold different IDs for the first check. A newer backup, or an archive root restored from the same moment as the database, counts as an ordinary restart, and the deletion can begin after 5 minutes. To keep the files for longer than that, set `APEXLOAD_ARCHIVE_DEVICE_EVIDENCE_RETENTION_DAYS=off` before you start it. Back up and restore the archive root or bucket together with the database: a restored database can name archive copies that were replaced and removed since.
+
 PostgreSQL is the only source of truth for scheduler leases and schedule occurrence reconciliation. Do not use Redis locks as a substitute for database leases.
 
 ### Object Archive Recovery
@@ -51,7 +53,7 @@ PostgreSQL is the only source of truth for scheduler leases and schedule occurre
 Run archives are immutable evidence. Configure bucket/container versioning and lifecycle rules outside APEX Load:
 
 - Keep `manifest.json`, transaction CSV/JSONL, resource samples, summaries, reports, browser evidence, and Parquet artifacts under the same run prefix.
-- Use retention apply events from APEX Load as the audit trail for prune/delete decisions.
+- Use the retention events in the audit log as the trail for prune and delete decisions: `archive.retention.prune` (Apply Retention, run archives), `archive.retention.har_prune` (HAR files) and `archive.retention.device_evidence_delete` (device videos, screenshots and device logs, which the controller deletes by itself; it gives the run, the number of files and bytes by kind, and the days in force).
 - For accidental object deletion, restore the complete run prefix before serving archive downloads.
 - If only local staging data is lost, APEX Load can materialize missing local files from object storage when archive metadata includes object URIs.
 
@@ -2173,12 +2175,79 @@ only `118`, `119` and `120`) to this one. Pick the case that
 matches the install. Each case takes a backup before the roll, because a
 backup is the only way back (see **Rolling back** below).
 
-**Old device files are deleted.** This release deletes device screen recordings,
-screenshots and device logs from run archives once **Device evidence retention days**
-(Settings › Archive & HAR retention, 7 by default) have passed, for runs you already have
-too. The primary controller starts soon after it comes up, checks every hour and takes at most 25 runs at a time, so a large backlog takes hours. The files cannot be brought back. Before you upgrade,
-raise the value or download what you need. Each deletion also needs free disk for a copy
-of that run's archive.
+**Old device files are deleted.** This release deletes device videos,
+screenshots and device logs from run archives once **Device evidence retention
+days** (Settings › Archive & HAR retention, 7 by default) have passed, for runs
+you already have too, and even when **Retention Enabled** is off. The files
+cannot be brought back.
+
+- **Before you upgrade,** either back up the archive root (or bucket) together
+  with the database, or switch the deletion off until you are sure you will not
+  roll back. A database backup alone is not enough: see **Rolling back** below.
+- **When it starts.** Nothing is deleted in the first hour after the primary
+  controller of a new version first starts. The controller stores that time under the
+  archive root, so a later start, or another replica on the same archive root that takes
+  over, waits only for the rest of the hour, and at least 5 minutes. At the start it logs
+  one line with the number of runs that have device files past their retention
+  (`runs`), when the deletion begins (`deletion_begins`) and how to change it. It
+  then checks every hour and takes at most 25 runs at a time, so a large backlog
+  takes hours. A controller that only runs for short sessions deletes too, once that
+  hour has passed and a session lasts longer than 5 minutes. If the archive root cannot be
+  written or is not kept over restarts, every start waits the full hour. If you roll back
+  and restore the database from before the upgrade, a later second upgrade waits the full
+  hour again, also with the same build. To have longer than an hour then, set the variable
+  below to `off` before that upgrade too.
+- **How to switch it off.** Before the first start, set
+  `APEXLOAD_ARCHIVE_DEVICE_EVIDENCE_RETENTION_DAYS=off` on every controller. A
+  whole number of days works too. The variable wins over the setting, and the
+  Settings page does not show that. `0`, a negative number or a value that is
+  not a whole number also keeps the files. After the start you can enter `-1` in
+  the setting instead (`0` means the default of 7 days, but only through the API: the
+  Settings page refuses it). The
+  previous release does not accept `-1`; there you can only raise the days.
+- **What is exempt.** Only a run whose retention policy has a compliance class
+  other than `standard` and keeps the run longer: its device files stay until
+  that policy ends. The policy counts even when **Retention Enabled** is off.
+  Pinned baselines, runs in saved comparisons and runs whose interval rows were
+  pruned are not exempt; everything but the device files stays in their
+  archives, and saved comparisons still work.
+- **Disk.** Each deletion writes a new copy of the run's archive without the
+  device files, and the old copy is removed about 35 minutes later (5 minutes
+  more than the archive materialization timeout). A pass stops when about 5 GiB
+  of such copies are waiting. It skips a run whose new copy does not fit in what is left of
+  the 5 GiB, and one for which less than three times the size of its new copy plus 1 GiB is
+  free. An archive whose new copy is larger than 5 GiB is rewritten only when no other copy
+  is waiting; until then the log gives, at each pass that meets such runs, how many it met
+  (at most 25, so there can be more) and the ID and size of one. A pass also stops once 25
+  runs did not fit, these large ones included.
+  With object storage these limits count the controller's local disk only.
+- **Audit.** Each deletion writes the audit event
+  `archive.retention.device_evidence_delete` with the run, the number of files
+  and bytes by kind, and the days in force.
+
+**iPad scripts need new generators.** Upgrade the generators that run them together with
+the controller, before the next iPad run. This is about scripts for an iPad or iPhone on
+your own Appium server, not on a device cloud. The controller gives such a script only to a generator that advertises
+`device_ios_v2`. If there is none, the whole run ends `FAILED` before it starts, its load
+too, and the reason names each older generator: `<generator address> does not advertise
+required runtime feature device_ios_v2`.
+
+**Update all load generators with the controller.** An older one still waits for the
+device when load stages add devices to an Appium group during the run, which holds up the
+load's own ramp. It also does not send why a device did not open, so the run's error has no
+reason.
+
+**A device that does not open no longer fails a run with load.** This is about Appium
+groups without a device list, on Android too, except arrival-rate groups and groups of
+several devices that initialize **At once** (**Init/teardown once per group** in the
+scenario builder). Before, the run failed when such a group's
+device session did not open. Now the load goes on and the run ends `COMPLETE`, with a
+failed **Device session** row in its results. A pipeline that relied on that failure can
+now pass with nothing measured. A run whose groups are all device groups still ends
+`FAILED` when no device opens. To make the pipeline fail, add the
+[device gates](CICD_INTEGRATION.md#device-gates) to the scenario before its first run
+after the upgrade: a `minimum_count` rule for each device step finds 0 and fails the run, and the
+`no-app-crashes` SLA cannot be judged, which fails the build too.
 
 **What runs at the first start.** The first controller of this release that
 starts runs four migrations, `117`, `118`, `119` and `120`. Each runs in a
@@ -2334,7 +2403,11 @@ PostgreSQL, with `APEXLOAD_CONTROLLER_HA` unset.
            claimName: apexload-controller-data
    ```
 
-   Then copy the files out:
+   Then copy the files out. The last copy is the archive root, which the local overlay
+   keeps on the same volume (`/var/lib/apexload/archives`). Leave it out only when device
+   file deletion is switched off (see **Old device files are deleted** above) or the
+   archives are in a bucket. The pod stops after an hour: for a large archive root, raise
+   the `3600` first.
 
    ```bash
    mkdir -p backup
@@ -2345,8 +2418,21 @@ PostgreSQL, with `APEXLOAD_CONTROLLER_HA` unset.
      kubectl -n apexload-local exec apexload-db-copy -- test -e /data/$f &&
        kubectl -n apexload-local cp apexload-db-copy:/data/$f ./backup/$f
    done
+   kubectl -n apexload-local exec apexload-db-copy -- \
+     tar -cf - -C /data archives > ./backup/archives.tar
+   tar -tf ./backup/archives.tar > /dev/null && echo "archive copy is readable"
+   ```
+
+   Delete the pod only after the last check printed `archive copy is readable`:
+
+   ```bash
    kubectl -n apexload-local delete pod apexload-db-copy
    ```
+
+   On a host without Kubernetes, copy the
+   folder that `APEXLOAD_ARCHIVE_DIR` names:
+   `tar -cf backup/archives.tar -C "$(dirname "$APEXLOAD_ARCHIVE_DIR")" "$(basename "$APEXLOAD_ARCHIVE_DIR")"`.
+   With an archive bucket, copy the bucket or rely on its versioning instead.
 
 3. Start this release on the same database: apply this release's manifests
    or chart, and scale the Deployment back to one replica.
@@ -2363,6 +2449,12 @@ Peer TLS does not apply here: with scale-out off there is no peer hop.
    after this backup, and runs in flight at that moment come back in the
    state they had then. For a clean cut and no mixed window at all, scale
    the Deployment to zero first and accept a short outage.
+   Unless device file deletion is switched off (see **Old device files are
+   deleted** above), also back up the archives, right after the database: copy the archive
+   bucket (or rely on its versioning), or pack the archive root (`APEXLOAD_ARCHIVE_DIR`)
+   with the pod and the `tar` command of Case 1, with your own namespace, volume claim and
+   folder. To restore, use the `mv` and `tar` commands
+   under **Rolling back**.
 2. Roll the controller Deployment (`helm upgrade`, or render and apply the
    `*-ha` overlay):
    - The first new pod runs the migrations.
@@ -2454,6 +2546,12 @@ Steps:
    holds no worker-slot runs or slot state. With controllers at zero the
    backup is a clean cut; with one replica running, slot `0` keeps writing.
    A rollback loses everything written after this backup.
+   Unless device file deletion is switched off (see **Old device files are
+   deleted** above), also back up the archives, right after the database: copy the archive
+   bucket (or rely on its versioning), or pack the archive root (`APEXLOAD_ARCHIVE_DIR`)
+   with the pod and the `tar` command of Case 1, with your own namespace, volume claim and
+   folder. To restore, use the `mv` and `tar` commands
+   under **Rolling back**.
 5. Roll: run `helm upgrade`, or render and apply this release's `*-scaleout`
    overlay and scale back up. The on-prem render script refuses an
    `--output` that already exists, so use a new path, or delete the old
@@ -2481,7 +2579,23 @@ refuses the migrated database. To go back:
    refuses. Keep the pause until the previous release is deployed. Then
    scale the Deployment to zero and wait until no controller pod is left.
 2. Restore the backup. Everything written after the backup is lost; if that
-   is not acceptable, roll forward with a fix instead. For PostgreSQL:
+   is not acceptable, roll forward with a fix instead.
+
+   When you upgrade again later, the new release starts deleting old device files again, a
+   full hour after its first start on the restored database. To keep them, set
+   `APEXLOAD_ARCHIVE_DEVICE_EVIDENCE_RETENTION_DAYS=off` before that start.
+
+   Restore the archive root or bucket from the same moment too. If you restore
+   only the database, every run whose device files were deleted since the backup
+   loses its whole archive, not only its video: the restored database names the
+   old copy, which is gone, and the report and transactions answer `404`
+   "archive not found". The audit events in the database you are about to
+   replace list those runs, so save that list first:
+   `SELECT resource_id, created_at FROM audit_events WHERE action = 'archive.retention.device_evidence_delete';`
+   If you have no archive backup, see **Runs whose archive is missing after a
+   rollback** below.
+
+   For PostgreSQL:
    - Restore the dump into an empty database (`pg_restore`, or `psql` for a
      plain-SQL dump), or use point-in-time recovery to a moment before the
      first controller of this release started. Managed point-in-time
@@ -2511,15 +2625,48 @@ refuses the migrated database. To go back:
    kubectl -n apexload-local apply -f apexload-db-copy.yaml
    kubectl -n apexload-local wait --for=condition=Ready pod/apexload-db-copy \
      --timeout=120s
+   kubectl -n apexload-local exec apexload-db-copy -- ls -ln /data
+   ```
+
+   If this lists an `archives.before-rollback`, an earlier rollback left it. Rename it, for
+   example to `archives.earlier-rollback`, before you go on. Do not delete or replace
+   `/data/archives` because of it. Then copy the files back:
+
+   ```bash
    kubectl -n apexload-local exec apexload-db-copy -- \
      rm -f /data/apexload.db-wal /data/apexload.db-shm
    for f in apexload.db apexload.db-wal apexload.db-shm; do
      [ -e ./backup/$f ] &&
        kubectl -n apexload-local cp ./backup/$f apexload-db-copy:/data/$f
    done
-   kubectl -n apexload-local exec apexload-db-copy -- ls -ln /data
+   if [ -e ./backup/archives.tar ]; then
+     kubectl -n apexload-local exec apexload-db-copy -- sh -c \
+       '[ ! -e /data/archives.before-rollback ] &&
+         mv /data/archives /data/archives.before-rollback' &&
+       kubectl -n apexload-local exec -i apexload-db-copy -- \
+         tar -xf - -C /data < ./backup/archives.tar ||
+       echo "THE ARCHIVES WERE NOT RESTORED"
+   fi
+   kubectl -n apexload-local exec apexload-db-copy -- ls -ln /data /data/archives
+   ```
+
+   If it says that the archives were not restored, look at `archives.before-rollback`. Only
+   if this rollback made that folder (it was not in the list before you first ran this
+   block), a try broke off while it unpacked: in the pod, delete the half-unpacked
+   `/data/archives`, if there is one, rename `/data/archives.before-rollback` back to
+   `/data/archives`, and run this second block again. If the folder is from an earlier
+   rollback, `/data/archives` is your complete current archive root: do not delete it.
+   Rename the old folder as above and run this second block again. When the archives are
+   restored, delete the pod:
+
+   ```bash
    kubectl -n apexload-local delete pod apexload-db-copy
    ```
+
+   The volume needs room for both archive folders. Delete `archives.before-rollback` once the
+   old runs open again. Without Kubernetes, rename the archive folder the same way and
+   unpack the copy with `tar -xpf backup/archives.tar -C "$(dirname "$APEXLOAD_ARCHIVE_DIR")"`,
+   as the controller's user.
 
 3. Deploy the previous release on the restored database. With Helm, use
    `helm rollback <release> <revision>` to the revision before the upgrade.
@@ -2536,6 +2683,41 @@ refuses the migrated database. To go back:
    worker slots stay closed. Once every replica runs the previous release
    and is ready, restore `controller_scaling.max_slots`, and check that
    `GET /api/v1/system/controllers` shows the worker slots held again.
+
+**Runs whose archive is missing after a rollback.** First open the report of each run on the
+list you saved. Only a run that answers `404` "archive not found" needs the steps below: the
+old copy of a run whose device files were deleted in the last 35 minutes or so before you
+stopped the controller can still be there.
+
+The newer copy, without the device files, is still on disk under
+`<archive root>/_publication/<token>/<run id>/`. `<token>` is a random ID that APEX made
+for that copy, and it is in no list. This finds the folder:
+
+```bash
+ls -d <archive root>/_publication/*/<run id>
+```
+
+On Kubernetes, run it in the pod from Case 1
+(`kubectl ... exec apexload-db-copy -- sh -c 'ls -d /data/archives/_publication/*/<run id>'`).
+
+A controller catalogs an archive again when the run has no row in `run_archives` and the archive lies in
+`<archive root>/<run id>/`. **This recovery has not been tried against the
+previous release.** A test of this release covers only that the run is picked
+up again. Try one run first, and check its report before you do the others. For each run:
+
+1. Stop every controller and back up the database.
+2. Copy the folder that `ls` printed to
+   `<archive root>/<run id>/`, with the same owner. If there are several copies,
+   take the one with the newest `manifest.json`. If `<archive root>/<run id>/`
+   exists already, move it out of the archive root first.
+3. Delete the run's catalog row:
+   `DELETE FROM run_archives WHERE test_id = '<run id>';`
+4. Start the controller. It checks the files against the manifest and catalogs
+   the archive again. Then open the run's report.
+
+These steps are for archives on a filesystem. With object storage, restore the
+run's old prefix from bucket versioning or a bucket backup instead. The steps do
+not bring the device files back.
 
 #### Rolling upgrades and disabling scale-out
 

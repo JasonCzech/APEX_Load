@@ -2723,7 +2723,7 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 		}
 		own := batch
 		noteRemoteDevicesOpenedLocked(test, target, own.Groups)
-		noteRemoteDeviceSessionErrorsLocked(test, own.Transactions)
+		noteRemoteDeviceSessionErrorsLocked(test, own.Groups)
 		// A terminal lifecycle batch (COMPLETE/FAILED/ABORTED) is a state signal
 		// that the generator emits with no transaction window
 		// (metricsBatchForState). Don't let it erase the metrics already reported

@@ -142,21 +142,17 @@ func deviceRunWarnings(groups []TestGroup, terminationMode string, opened map[st
 	return warnings
 }
 
-// deviceSessionAction names the failed row the engine writes when a device
-// session does not open (engine.deviceSessionInitFailureAction).
-const deviceSessionAction = "Device session"
-
 // noteRemoteDeviceSessionErrorsLocked keeps, per group, why the first device
 // session a generator reported as failed did not open.
-func noteRemoteDeviceSessionErrorsLocked(test *ManagedTest, transactions []generatorrpc.TransactionMetric) {
-	for _, row := range transactions {
-		if row.Success || row.Name != deviceSessionAction || row.ErrorMessage == "" || test.remoteDeviceErrors[row.Group] != "" {
+func noteRemoteDeviceSessionErrorsLocked(test *ManagedTest, groups []generatorrpc.GroupMetric) {
+	for _, group := range groups {
+		if group.DeviceSessionError == "" || test.remoteDeviceErrors[group.Name] != "" {
 			continue
 		}
 		if test.remoteDeviceErrors == nil {
 			test.remoteDeviceErrors = make(map[string]string)
 		}
-		test.remoteDeviceErrors[row.Group] = row.ErrorMessage
+		test.remoteDeviceErrors[group.Name] = group.DeviceSessionError
 	}
 }
 
@@ -172,10 +168,13 @@ func localDeviceErrors(mge *engine.MultiGroupEngine, groups []TestGroup) map[str
 }
 
 // withDeviceSessionError adds, to the reason of a run that opened no device,
-// why the first Appium group without a device list could not: a single
-// device's error says what to do. The advice comes first, so the engine's
-// "start the appium session: " is left off.
+// why the first Appium group without a device list could not. In any other
+// reason it replaces what a session's error says: one that stopped the run,
+// as an arrival-rate group's can, is part of it.
 func withDeviceSessionError(groups []TestGroup, reason string, reasons map[string]string) string {
+	if start := strings.Index(reason, deviceSessionErrorStart); start >= 0 {
+		return reason[:start] + plainDeviceSessionReason(reason[start:]) + deviceSessionDetails
+	}
 	if reason != noDeviceOpenedError {
 		return reason
 	}
@@ -183,10 +182,13 @@ func withDeviceSessionError(groups []TestGroup, reason string, reasons map[strin
 		if isDeviceGroup(group) || group.DeviceCount > 0 || reasons[group.Name] == "" {
 			continue
 		}
-		return reason + ": " + strings.TrimPrefix(reasons[group.Name], "start the appium session: ")
+		return reason + ": " + plainDeviceSessionReason(reasons[group.Name]) + deviceSessionDetails
 	}
 	return reason
 }
+
+// deviceSessionDetails says where the full text is.
+const deviceSessionDetails = ". See the run's Device tab for details."
 
 // deviceGroupsFinalState fails a completed run that consists of device
 // groups only and opened no device at all: no engine sees that, because each

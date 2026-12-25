@@ -123,6 +123,9 @@ func mergeGeneratorStats(left GeneratorStats, right GeneratorStats) GeneratorSta
 	left.ThroughputCapWaiting += right.ThroughputCapWaiting
 	left.ThroughputCapWaitingReported = left.ThroughputCapWaitingReported || right.ThroughputCapWaitingReported
 	left.DevicesOpened += right.DevicesOpened
+	if left.DeviceSessionError == "" {
+		left.DeviceSessionError = right.DeviceSessionError
+	}
 	left.DevicesOpenedReported = left.DevicesOpenedReported || right.DevicesOpenedReported
 	left.CPUPercent = maxFloat64(left.CPUPercent, right.CPUPercent)
 	left.CPUFreePct = maxFloat64(left.CPUFreePct, right.CPUFreePct)

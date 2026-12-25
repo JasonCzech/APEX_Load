@@ -31,6 +31,7 @@ type NativeArchiveBucket struct {
 }
 type NativeArchiveSeries struct {
 	archiveManifestSHA256  string
+	replacedManifests      []string // see replacedArchiveManifests
 	policyPins             []storage.BrowserPanelPolicyPin
 	selectionReceiptSHA256 string
 	manifest               *RunArchiveManifest
@@ -225,6 +226,9 @@ func buildNativeArchiveSeriesForTest(ctx context.Context, record *storage.RunArc
 		return result, errors.New("browser input publication digest unavailable")
 	}
 	result.archiveManifestSHA256 = record.ManifestSHA256
+	if manifest.DeviceEvidenceDeleted != nil {
+		result.replacedManifests = replacedArchiveManifests(record)
+	}
 	result.manifest = manifest
 	policyPins, pinErr := browserPanelPolicyPinsFromManifest(manifest)
 	if (q.QueryVersion == 5 || q.PanelInputs != nil) && pinErr != nil {

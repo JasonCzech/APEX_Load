@@ -1,4 +1,5 @@
 import type { AppiumAppConfig, AppiumConfig } from '../types/scripts'
+import { appiumTargetsIOS } from './appiumIPadModel'
 import { appiumAppWith } from './appiumRuntimeModel'
 import type { AppiumAppUpload } from './useAppiumAppUpload'
 
@@ -72,7 +73,7 @@ export default function AppiumAppFields({ config, cloudLabel, appUpload, onChang
       <label data-catalog-path="config.appium.app.id">
         <span>App ID</span>
         <input autoComplete="off" spellCheck={false} value={app.id || ''} onChange={e => set({ id: e.target.value })} placeholder="com.example.shop" />
-        <span className="field-hint">Bundle ID or package name, for app launches and crash detection.</span>
+        <span className="field-hint">Bundle ID or package name, for app launches and crash detection.{appiumTargetsIOS(config) && ' It does not open the app: App bundle ID in iPad setup does.'}</span>
       </label>
       <label data-catalog-path="config.appium.app.version">
         <span>App version</span>

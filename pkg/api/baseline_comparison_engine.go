@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -55,6 +56,12 @@ type baselineComparisonRun struct {
 	// devices are the run's device observer rows by device and step, from
 	// its report's device experience (MP7.2).
 	devices []baselineDeviceEntry
+	// deviceRuns count the run's device step and transaction runs by group,
+	// over all devices (countDeviceRun).
+	deviceRuns map[baselineDeviceStep]*baselineDeviceStepRuns
+	// iosGroups are the groups whose archive rows name an iOS device
+	// (noteIOSGroup), also when the run report cannot be read.
+	iosGroups map[string]bool
 	// idleWaitSteps counts the run's device step runs that may include the
 	// driver's idle wait.
 	idleWaitSteps int64
@@ -185,6 +192,11 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 	}
 	cells := 0
 	err = forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
+		if strings.EqualFold(strings.TrimSpace(groups[tx.Group]), "appium") {
+			group := cmp.Or(p.GroupMappings[t.ID+"/"+tx.Group], tx.Group)
+			r.countDeviceRun(tx, group)
+			r.noteIOSGroup(tx, group)
+		}
 		if archiveEventPopulation(*tx) != request.Population {
 			return nil
 		}
@@ -380,6 +392,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 	out.Workload = &BaselineWorkloadQualification{Current: currentWorkload, Baselines: map[string]rca.WorkloadQualification{}}
 	qualifications := map[string][]string{}
 	groupConditions := map[string]map[string]string{}
+	out.deviceRuns = map[string]map[baselineDeviceStep]*baselineDeviceStepRuns{current.identity.ID: current.deviceRuns}
 	keys := map[baselineTransactionKey]bool{}
 	for k := range current.transactions {
 		keys[k] = true
@@ -387,6 +400,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 	for _, b := range baselines {
 		out.Baselines = append(out.Baselines, b.identity)
 		out.Telemetry = append(out.Telemetry, b.telemetry)
+		out.deviceRuns[b.identity.ID] = b.deviceRuns
 		groupConditions[b.identity.ID] = baselineGroupConditions(current, b)
 		for _, warning := range b.warnings {
 			out.Warnings = append(out.Warnings, b.identity.Name+": "+warning)

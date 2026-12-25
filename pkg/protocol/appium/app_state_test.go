@@ -30,6 +30,8 @@ type fakeIOSApp struct {
 	asks    int
 	asked   []string
 	askedAt []time.Time
+	// stateOf are the states of single apps, which go before states.
+	stateOf map[string]int
 	// crashOnTap stops the app with the next tap. Its state still says "in
 	// front" for crashLag (4 at 22 ms, 1 by 0.7 s in the lab); no element is
 	// found any more, and a screen read shows the Home screen. With
@@ -47,6 +49,8 @@ type fakeIOSApp struct {
 	refusals int
 	// hold is how long a state read takes to answer.
 	hold time.Duration
+	// holdOf is the same for single apps.
+	holdOf map[string]time.Duration
 	// unknown: the server does not know the state command.
 	unknown bool
 	// oddRefusal: it refuses the command as a hub might, in words that do
@@ -81,9 +85,9 @@ func (f *fakeAppium) answerIOSApp(method, path, script string, body map[string]a
 		x.asks++
 		x.asked = append(x.asked, fmt.Sprint(options["bundleId"]))
 		x.askedAt = append(x.askedAt, time.Now())
-		if x.hold > 0 {
+		if hold := max(x.hold, x.holdOf[fmt.Sprint(options["bundleId"])]); hold > 0 {
 			f.mu.Unlock()
-			time.Sleep(x.hold)
+			time.Sleep(hold)
 			f.mu.Lock()
 		}
 		switch {
@@ -96,6 +100,8 @@ func (f *fakeAppium) answerIOSApp(method, path, script string, body map[string]a
 			reply(405, map[string]any{"error": "unknown method", "message": "Unknown mobile command 'mobile: queryAppState'"})
 		case x.oddRefusal:
 			reply(400, map[string]any{"error": "invalid argument", "message": "the script is not allowed"})
+		case x.stateOf[fmt.Sprint(options["bundleId"])] != 0:
+			reply(200, x.stateOf[fmt.Sprint(options["bundleId"])])
 		case len(x.states) > 0:
 			reply(200, x.states[min(x.asks, len(x.states))-1])
 		case stopped && time.Since(x.crashedAt) >= x.crashLag:
@@ -105,6 +111,12 @@ func (f *fakeAppium) answerIOSApp(method, path, script string, body map[string]a
 		}
 	case x.wdaGone:
 		refuse()
+	case script == "mobile: activateApp" && len(x.stateOf) > 0:
+		// It runs again, and what was in front no longer is.
+		args, _ := body["args"].([]any)
+		options, _ := args[0].(map[string]any)
+		x.stateOf[fmt.Sprint(options["bundleId"])] = appStateForeground
+		return false
 	case script == "mobile: isAppInstalled":
 		reply(200, !x.missing)
 	case script == "mobile: activateApp" && stopped:
@@ -361,11 +373,13 @@ func TestIOSAppClosedByScriptIsNotACrash(t *testing.T) {
 		"no space": execute("mobile:launchApp", map[string]any{"bundleId": mapsApp}), "simctl": execute("mobile: simctl", map[string]any{"command": "launch", "args": []any{"--terminate-running-process", mapsApp, "-v"}})} {
 		fake := &fakeAppium{}
 		device := startShop(t, fake, nil)
-		setStates(fake, appStateForeground, appStateForeground, appStateNotRunning)
+		appIs(fake, shopApp, appStateBackground)
+		appIs(fake, mapsApp, appStateForeground)
 		run(t, device, step)
+		appIs(fake, mapsApp, appStateNotRunning)
 		result := run(t, device, snap())
 		asked := fake.xcui.app.asked
-		if !isCrash(result) || !strings.Contains(result.ErrorMessage, mapsApp) || asked[len(asked)-1] != mapsApp {
+		if !isCrash(result) || !strings.Contains(result.ErrorMessage, mapsApp) || !slices.Contains(asked, mapsApp) {
 			t.Fatalf("%s: %q, asked %v", name, result.ErrorMessage, asked)
 		}
 	}

@@ -256,6 +256,15 @@ func (w *crashWatch) watching(pkg string) bool {
 	return pkg != "" && slices.ContainsFunc(w.apps, func(app watchedApp) bool { return app.pkg == pkg })
 }
 
+// watchedFrom is where a watched app came from; one that is not watched yet
+// comes from a step.
+func (w *crashWatch) watchedFrom(pkg string) string {
+	if index := slices.IndexFunc(w.apps, func(app watchedApp) bool { return app.pkg == pkg }); index >= 0 {
+		return w.apps[index].from
+	}
+	return crashWatchFromStep
+}
+
 // appList is the watched packages, most recent first.
 func (w *crashWatch) appList() []string {
 	out := make([]string, len(w.apps))
@@ -645,8 +654,9 @@ func (w *crashWatch) count(events []crashEvent) {
 // when no event (found or pending) is of the app in front, the step did not
 // itself bring an app forward or may have (mayBringAppForward), and
 // queryAppState says the app thought in front is not in the foreground (an
-// error counts as in front). It picks one event, the latest (then the
-// smallest package name), and returns whether it promoted one and the app
+// error counts as in front). An event known to be of an app in the background
+// (iOS) is never it. It picks one event, the latest (then the smallest package
+// name), and returns whether it promoted one and the app
 // that had been thought in front.
 func (a *Appium) promoteBackgroundCrash(ctx context.Context, action *protocol.Action, pending, found []crashEvent, brought string) (bool, string) {
 	w := a.crash
@@ -656,7 +666,7 @@ func (a *Appium) promoteBackgroundCrash(ctx context.Context, action *protocol.Ac
 	}
 	pick := -1
 	for i, event := range found {
-		if event.app != "" && (pick < 0 || event.at.After(found[pick].at) || (event.at.Equal(found[pick].at) && event.app < found[pick].app)) {
+		if event.app != "" && !event.background && (pick < 0 || event.at.After(found[pick].at) || (event.at.Equal(found[pick].at) && event.app < found[pick].app)) {
 			pick = i
 		}
 	}
@@ -691,11 +701,7 @@ func mayBringAppForward(action *protocol.Action) bool {
 // the app in front again and the next step relaunches it.
 func (w *crashWatch) takeFront(event *crashEvent) {
 	event.front = true
-	from := crashWatchFromStep
-	if index := slices.IndexFunc(w.apps, func(app watchedApp) bool { return app.pkg == event.app }); index >= 0 {
-		from = w.apps[index].from
-	}
-	w.bringForward(event.app, from)
+	w.bringForward(event.app, w.watchedFrom(event.app))
 	w.relaunch, w.relaunchApp, w.relaunchTries = true, event.app, 0
 	w.crashed = w.crashed || event.kind == crashKindCrash
 }
@@ -808,7 +814,9 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 		a.addStopReason(ctx, &stopped[i])
 	}
 	found = append(found, stopped...)
-	if len(stopped) == 0 {
+	// Only a stop of the app in front explains a step that got no answer: an
+	// app behind another one that crashed says nothing about a freeze.
+	if !slices.ContainsFunc(stopped, func(e crashEvent) bool { return w.inFront(e) }) {
 		if froze := a.appFroze(ctx, action, err); len(froze) > 0 {
 			found = append(found, froze...)
 			// The device did answer: that the app is frozen.

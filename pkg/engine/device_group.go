@@ -34,6 +34,9 @@ type deviceSessionCounts struct {
 	failed []int
 	// firstError is why the first of them did not.
 	firstError error
+	// reserved holds the latest reservation of each VUser id
+	// (vuserIdentity.handle): an ended VUser's id is given out again.
+	reserved map[int]*deviceReservation
 }
 
 // opensDeviceSessions reports a group whose VUsers open their sessions the
@@ -42,20 +45,28 @@ func opensDeviceSessions(group GroupConfig) bool {
 	return group.Script != nil && strings.EqualFold(strings.TrimSpace(group.Script.Protocol), "appium") && !isOpenWorkload(group.Script)
 }
 
+// deviceReservation is what a scale-down leaves for one reserved VUser.
+type deviceReservation struct {
+	// taken: a scale-down took the VUser before its device ran, so its place
+	// is gone. Read and written under mge.mu.
+	taken bool
+}
+
 // reservedDevice is a VUser of a device group that counts in the run before
 // its session is asked for.
 type reservedDevice struct {
 	identity vuserIdentity
 	// ctx ends when the launch closes or the group shrinks below the VUser.
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx         context.Context
+	cancel      context.CancelFunc
+	reservation *deviceReservation
 }
 
 func (mge *MultiGroupEngine) resetDeviceSessionsLocked() {
 	mge.deviceSessions = make(map[string]*deviceSessionCounts)
 	for _, group := range mge.groups {
 		if opensDeviceSessions(group) {
-			mge.deviceSessions[group.Name] = &deviceSessionCounts{}
+			mge.deviceSessions[group.Name] = &deviceSessionCounts{reserved: make(map[int]*deviceReservation)}
 		}
 	}
 }
@@ -69,8 +80,13 @@ func (mge *MultiGroupEngine) resetDeviceSessionsLocked() {
 func (mge *MultiGroupEngine) reserveDeviceGroup(group GroupConfig, wg *sync.WaitGroup) ([]reservedDevice, error) {
 	mge.mu.Lock()
 	defer mge.mu.Unlock()
-	reserved := make([]reservedDevice, 0, group.VUsers)
-	for range group.VUsers {
+	return mge.reserveDevicesLocked(group, group.VUsers, wg)
+}
+
+// reserveDevicesLocked is reserveDeviceGroup for count VUsers of the group.
+func (mge *MultiGroupEngine) reserveDevicesLocked(group GroupConfig, count int, wg *sync.WaitGroup) ([]reservedDevice, error) {
+	reserved := make([]reservedDevice, 0, count)
+	for range count {
 		identity, err := mge.allocateVUserIdentityLocked(group.Name)
 		if err != nil {
 			return reserved, fmt.Errorf("group %q allocate vuser id: %w", group.Name, err)
@@ -80,7 +96,11 @@ func (mge *MultiGroupEngine) reserveDeviceGroup(group GroupConfig, wg *sync.Wait
 		wg.Add(1)
 		mge.vuserCancels[identity.handle] = cancel
 		mge.vuserGroups[identity.handle] = group.Name
-		reserved = append(reserved, reservedDevice{identity: identity, ctx: ctx, cancel: cancel})
+		device := reservedDevice{identity: identity, ctx: ctx, cancel: cancel, reservation: &deviceReservation{}}
+		if counts := mge.deviceSessions[group.Name]; counts != nil {
+			counts.reserved[identity.handle] = device.reservation
+		}
+		reserved = append(reserved, device)
 	}
 	mge.limitDeviceRendezvousLocked(group.Name)
 	mge.signalVUserChangeLocked()
@@ -131,6 +151,35 @@ func (mge *MultiGroupEngine) openingDevicesLocked() int {
 func (mge *MultiGroupEngine) releaseReservedDevice(device reservedDevice, wg *sync.WaitGroup) {
 	device.cancel()
 	mge.finishReservedVUser(device.identity.handle, wg)
+}
+
+// addDevicesLocked is ScaleVUsers adding VUsers to a group without a device
+// list. The VUsers are admitted here and open their sessions on their own
+// goroutines, as at the start of the run: a session can take minutes, and the
+// caller holds up every other scale of the run while it waits. One that does
+// not open leaves its failed row, and the scale stands.
+func (mge *MultiGroupEngine) addDevicesLocked(group GroupConfig, protoConfig map[string]any, count int) error {
+	open := &deviceprovider.OpenDevices{}
+	open.Hide(mge.otherDeviceUDIDsLocked(group.Name)...)
+	protoConfig[deviceprovider.ConfigOpenDevicesKey] = open
+	wg := mge.wg
+	devices, err := mge.reserveDevicesLocked(group, count, wg)
+	if err != nil {
+		mge.mu.Unlock()
+		for _, device := range devices {
+			mge.releaseReservedDevice(device, wg)
+		}
+		mge.mu.Lock()
+		return err
+	}
+	wg.Add(len(devices))
+	for _, device := range devices {
+		go func() {
+			defer wg.Done()
+			mge.openReservedDevice(group, protoConfig, device, 0, wg)
+		}()
+	}
+	return nil
 }
 
 // launchDeviceGroup opens the reserved VUsers' sessions, each on its own
@@ -221,23 +270,30 @@ func (mge *MultiGroupEngine) openReservedDevice(group GroupConfig, protoConfig m
 	prepared, err := mge.prepareVUser(device.identity, group, protoConfig, wg, true)
 	switch {
 	case err != nil && (mge.launchCtx.Err() == nil || mge.deviceCutOff(group, device.identity.handle)):
-		mge.deviceSettled(group, device.identity.local, scrubSensitiveError(err, group.RedactionConfig))
+		mge.deviceSettled(group, device, scrubSensitiveError(err, group.RedactionConfig))
 	case prepared != nil && mge.activatePreparedVUserWithAdmission(prepared, mge.launchCtx):
-		mge.deviceSettled(group, device.identity.local, nil)
+		mge.deviceSettled(group, device, nil)
 	}
 }
 
-// deviceSettled notes that the device at the given place runs (err nil), or
+// deviceSettled notes that the VUser's device runs (err nil), or
 // failed. The last one to settle completes the run's steady population, which the end of
 // the initial ramp could not see.
-func (mge *MultiGroupEngine) deviceSettled(group GroupConfig, local int, err error) {
+func (mge *MultiGroupEngine) deviceSettled(group GroupConfig, device reservedDevice, err error) {
 	mge.mu.Lock()
 	defer mge.mu.Unlock()
 	if counts := mge.deviceSessions[group.Name]; counts != nil && err != nil {
 		if counts.firstError == nil {
 			counts.firstError = err
 		}
-		counts.failed = append(counts.failed, local)
+		// Its teardown can take long. A scale-down in that time took this
+		// VUser, so its place is gone already: counted here, the next one would
+		// take it once more and leave a running device. Its context alone does
+		// not tell that once the launch has closed: that ends it too.
+		taken := device.reservation != nil && device.reservation.taken
+		if !taken && (device.ctx.Err() == nil || mge.launchCtx.Err() != nil) {
+			counts.failed = append(counts.failed, device.identity.local)
+		}
 		mge.limitDeviceRendezvousLocked(group.Name)
 	}
 	if !mge.browserProofPhaseActive {

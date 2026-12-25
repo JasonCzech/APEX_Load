@@ -865,12 +865,12 @@ func TestBrowserSteadyPhaseWaitsForDevices(t *testing.T) {
 	mge.resetDeviceSessionsLocked()
 	before := len(events)
 	mge.browserSourcePhaseLocked(true)
-	mge.deviceSettled(phones, 0, errors.New("refused"))
+	mge.deviceSettled(phones, reservedDevice{identity: vuserIdentity{local: 0}, ctx: context.Background()}, errors.New("refused"))
 	if len(events) != before {
 		t.Fatal("steady while a device still opens")
 	}
 	mge.vuserRunning[2] = struct{}{}
-	mge.deviceSettled(phones, 1, nil)
+	mge.deviceSettled(phones, reservedDevice{identity: vuserIdentity{local: 1}, ctx: context.Background()}, nil)
 	if len(events) != before+1 || events[before].Kind != "steady" {
 		t.Fatalf("after the last device settled: %+v", events)
 	}

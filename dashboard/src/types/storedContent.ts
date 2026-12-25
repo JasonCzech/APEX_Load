@@ -155,6 +155,8 @@ export interface StoredScenario {
     vusers: number
     /** Set by storedScenarioAsRun, never stored: how many devices the group's list names. */
     device_count?: number
+    /** Set by storedScenarioAsRun: an Appium group of one VUser and no device list. */
+    single_device?: boolean
     ramp_up?: string
 		ramp_down?: string
 		start_offset?: string

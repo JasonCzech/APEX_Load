@@ -194,7 +194,7 @@ export const SCENARIO_FIELD_HELP: Readonly<Record<string, ScenarioFieldHelpEntry
     defaultValue: 'Init/teardown per VUser',
     options: [
       { value: 'at_runtime', label: 'Init/teardown per VUser', description: 'Each virtual user runs init before its iterations and teardown when exiting.' },
-      { value: 'at_once', label: 'Init/teardown once per group', description: 'Runs group initialization once before traffic begins and teardown after completion.' },
+      { value: 'at_once', label: 'Init/teardown once per group', description: 'Runs group initialization once before traffic begins and teardown after completion. Not for a group of devices: each device signs in for itself.' },
     ],
   },
   'model.family': {

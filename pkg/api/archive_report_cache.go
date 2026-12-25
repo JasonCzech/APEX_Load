@@ -367,8 +367,9 @@ func (c *archiveReadCaches) cachedRunArchiveReport(record *storage.RunArchiveRec
 // rows' not_responding_unavailable and crash reasons, and launches not counted;
 // IOS3: the device rows' device_kind, window_size, orientation and thermal
 // states, and the section's device_notes, and again for the findings on them and
-// the wording of the notes; IOS5: why a timing row's runs were not timed).
-const runArchiveReportComputationRevision = "report-compute.ios7"
+// the wording of the notes; IOS5: why a timing row's runs were not timed, and
+// again for the device rows' video_recording).
+const runArchiveReportComputationRevision = "report-compute.ios8"
 
 func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {
 	if record == nil {

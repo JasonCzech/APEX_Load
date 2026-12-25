@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { DeviceEvidenceArtifactEntry } from '../../types'
+import DeviceArtifactDownload from './DeviceArtifactDownload'
 import { deviceArtifactCrossOrigin, deviceArtifactNeedsFetch } from './deviceExperienceApi'
+import { deviceEvidenceExpiryText } from './deviceLaneModel'
 import { useDeviceArtifactSource } from './useDeviceArtifactSource'
 
 /** A request to show a segment from an offset; nonce makes a repeat request seek again. */
@@ -17,6 +19,8 @@ interface Props {
   segments: DeviceEvidenceArtifactEntry[]
   canDownload: boolean
   expired?: boolean
+  /** When the video stops being shown and is deleted (the list's expires_at). */
+  expiresAt?: string
   /** The device evidence list could not be read: what video exists is unknown. */
   evidenceUnavailable?: boolean
   /** The device evidence list is still loading: what video exists is not known yet. */
@@ -44,7 +48,7 @@ function segmentText(segment: DeviceEvidenceArtifactEntry, index: number): strin
  * when asked ("Play from here" or "Load video"), never by opening the area
  * or choosing another lane or segment.
  */
-export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDownload, expired = false, evidenceUnavailable = false, evidenceLoading = false, request }: Props) {
+export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDownload, expired = false, expiresAt, evidenceUnavailable = false, evidenceLoading = false, request }: Props) {
   const [chosen, setChosen] = useState<string | undefined>(undefined)
   // The segment the user asked to load (desktop app only).
   const [asked, setAsked] = useState<string | undefined>(undefined)
@@ -54,7 +58,7 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
   const source = useDeviceArtifactSource(testId, artifact, available && (!fetchFirst || asked === artifact))
   const video = useRef<HTMLVideoElement | null>(null)
   const pending = useRef<number | undefined>(undefined)
-  // The segment this browser could not play.
+  // The segment the player gave an error for: it could not be loaded, or not be played.
   const [unplayable, setUnplayable] = useState<string | undefined>(undefined)
   // Play from here on a segment whose fetch failed fetches it again.
   const failedFetch = useRef<string | undefined>(undefined)
@@ -91,6 +95,7 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
   if (!canDownload) {
     return <p className="device-video-note" role="note">Screen video needs editor access to this project. You can still read the steps and their timings.</p>
   }
+  const expiryNote = deviceEvidenceExpiryText('The video', expiresAt)
   return (
     <div className="device-video" data-testid="device-video">
       <div className="device-video-toolbar">
@@ -100,7 +105,9 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
             {segments.map((segment, index) => <option key={segment.name} value={segment.name}>{segmentText(segment, index)}</option>)}
           </select>
         </label>
+        {artifact && <DeviceArtifactDownload key={artifact} testId={testId} name={artifact} what="video" label="Download segment" />}
       </div>
+      {expiryNote && <p className="device-video-note" role="note" data-testid="device-video-expiry">{expiryNote}</p>}
       {fetchFirst && asked !== artifact && (
         <p className="device-video-note">
           <button type="button" className="btn btn-sm btn-secondary" onClick={() => setAsked(artifact)}>Load video</button>
@@ -116,7 +123,7 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
       {source.loading && <p className="device-video-note">Loading the video…</p>}
       {source.src && unplayable === artifact && (
         <p className="device-video-note" role="alert">
-          This browser could not play the video. <a href={source.src} download={artifact}>Download the segment</a> and open it in a video player.
+          The video could not be loaded or played here. Use Download segment and open the file in a video player. If the download fails too, reload the page.
         </p>
       )}
       {source.src && (
@@ -126,7 +133,8 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
           data-artifact={artifact}
           className="device-video-player"
           src={source.src}
-          crossOrigin={deviceArtifactCrossOrigin()}
+          // A clip fetched into memory (blob:) needs no cookies.
+          crossOrigin={fetchFirst ? undefined : deviceArtifactCrossOrigin()}
           controls
           // Screen recordings have no sound, so there is nothing to caption.
           muted
@@ -135,6 +143,7 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
           aria-label={`Screen video of ${laneLabel}`}
           onError={() => setUnplayable(artifact)}
           onLoadedMetadata={event => {
+            setUnplayable(undefined)
             if (pending.current === undefined) return
             event.currentTarget.currentTime = pending.current
             pending.current = undefined

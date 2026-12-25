@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const baselineComparisonRuleVersion = "baseline-comparison-v3"
+const baselineComparisonRuleVersion = "baseline-comparison-v4"
 const maxBaselineComparisonWindows = 128
 const maxBaselineComparisonCells = 4096
 
@@ -131,6 +131,10 @@ type BaselineComparisonSnapshot struct {
 	// OS version, window, orientation, thermal state) differ from the current
 	// run's. None for runs that did not record them.
 	DeviceNotes []string `json:"device_notes,omitempty"`
+
+	// deviceRuns are each run's device step and transaction runs, by run ID, while its
+	// verdict is made (holdBaselineTimesForLostDeviceRuns).
+	deviceRuns map[string]map[baselineDeviceStep]*baselineDeviceStepRuns
 }
 
 // BaselineMetricSLAComparison is one metric SLA across the compared runs.

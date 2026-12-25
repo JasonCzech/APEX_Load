@@ -88,8 +88,21 @@ export function ipadUDID(config: AppiumConfig): string {
   return capabilityText(config.capabilities, 'udid')
 }
 
+/** The app the session opens, as it is sent (appium:bundleId). An App ID is never sent: ipadUnopenedAppID. */
 export function ipadBundleID(config: AppiumConfig): string {
-  return capabilityText(config.capabilities, 'bundleId') || config.app?.id || ''
+  return capabilityText(config.capabilities, 'bundleId')
+}
+
+/**
+ * The App ID of a script whose session opens no app: it only names the app,
+ * so without a step that opens it the session stays on the Home screen
+ * (dsl.AppiumIOSWarnings knows the steps too). '' when the session opens one.
+ */
+export function ipadUnopenedAppID(config: AppiumConfig): string {
+  const opens = ipadBundleID(config) || config.app?.ref || config.app?.file || ['app', 'browserName'].some(name => capabilityText(config.capabilities, name))
+    // Kobiton's own spelling (deviceprovider.appCapability).
+    || capabilityText(config.capabilities, 'kobiton:app')
+  return opens ? '' : (config.app?.id || '').trim()
 }
 
 /** A udid that names one device: not blank and not "auto". */
@@ -122,18 +135,24 @@ export function withIPadUDID(config: AppiumConfig, text: string): AppiumConfig {
   return ipadUDID(config) ? next : withLocalProvider(next)
 }
 
+/** Whether the App ID names the app of the bundle id, so that it follows a change of it. */
+export function ipadAppIDFollows(config: AppiumConfig): boolean {
+  return !!config.app?.id && config.app.id === ipadBundleID(config)
+}
+
 /**
  * The config with the app's bundle id written as appium:bundleId. An App ID
- * that named the same app follows it.
+ * that named the same app follows it, but a cleared field never removes the
+ * App ID: it is then the one from before the field was edited, and follows
+ * the next value typed if it followed the field before.
  */
-export function withIPadBundleID(config: AppiumConfig, text: string): AppiumConfig {
+export function withIPadBundleID(config: AppiumConfig, text: string, edited?: { appID?: string; follows: boolean }): AppiumConfig {
   const value = written(text)
   let next = withCapability(config, 'bundleId', value)
   const id = config.app?.id
   const before = capabilityText(config.capabilities, 'bundleId')
-  if (id && (!before || before === id)) {
-    next = { ...next, app: appiumAppWith(config.app, { id: value }) }
-    if (!next.app) delete next.app
+  if (id && (before === id || (before === '' && edited?.follows))) {
+    next = { ...next, app: appiumAppWith(config.app, { id: value ?? (edited?.appID || id) }) }
   }
   return ipadBundleID(config) ? next : withLocalProvider(next)
 }

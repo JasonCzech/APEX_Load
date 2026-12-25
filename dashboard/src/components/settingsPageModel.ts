@@ -843,8 +843,8 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
     push('capacity', 'retention', 'archive_retention.har_retention_days', 'HAR retention days must be an integer >= 1.')
   }
   if (settings.archive_retention.device_evidence_retention_days !== undefined &&
-      (!Number.isInteger(settings.archive_retention.device_evidence_retention_days) || settings.archive_retention.device_evidence_retention_days < 1)) {
-    push('capacity', 'retention', 'archive_retention.device_evidence_retention_days', 'Device evidence retention days must be an integer >= 1.')
+      (!Number.isInteger(settings.archive_retention.device_evidence_retention_days) || (settings.archive_retention.device_evidence_retention_days < 1 && settings.archive_retention.device_evidence_retention_days !== -1))) {
+    push('capacity', 'retention', 'archive_retention.device_evidence_retention_days', 'Device evidence retention days must be an integer >= 1, or -1 to keep the files.')
   }
   const blackoutWindowError = validateScheduleWindowPair('Blackout', settings.schedule_defaults.blackout_start_time, settings.schedule_defaults.blackout_end_time)
   if (blackoutWindowError) push('general', 'governance', 'schedule_defaults.blackout', blackoutWindowError)

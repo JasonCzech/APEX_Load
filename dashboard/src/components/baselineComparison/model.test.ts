@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comparisonMagnitude, comparisonRequestSignature, defaultPolicy, deviceMeasurementText, difference, measurementValue, metricSlaComparisonLimit, metricSlaComparisonRows, number, resourceMeanLabel, resourceProviderLabel, verdictAdvice, type ComparisonRequest, type ComparisonSnapshot, type ComparisonRow, type Measurement, type MetricSlaComparison, type MetricSlaComparisonSide, type RunIdentity } from './model'
+import { comparisonMagnitude, comparisonRequestSignature, defaultPolicy, deviceMeasurementText, difference, measurementValue, metricSlaComparisonLimit, metricSlaComparisonRows, number, resourceMeanLabel, resourceProviderLabel, verdictAdvice, verdictBlockers, type ComparisonRequest, type ComparisonSnapshot, type ComparisonRow, type Measurement, type MetricSlaComparison, type MetricSlaComparisonSide, type RunIdentity } from './model'
 
 describe('baseline comparison presentation', () => {
   it('says how many of a step\'s times may include the idle wait', () => {
@@ -22,6 +22,18 @@ describe('baseline comparison presentation', () => {
     } as unknown as ComparisonSnapshot
     expect(verdictAdvice(snapshot)).toContain('gets no pass, because its times leave the failed runs out')
     expect(verdictAdvice({ ...snapshot, devices: [] })).not.toContain('gets no pass')
+  })
+
+  it('explains a default verdict held back by untimed device runs', () => {
+    const reason = 'More runs failed or were not timed than in the baseline: 45 of 150 (30.0%) against 0 of 150 (0.0%), for step Open order on all devices of group devices. The response times leave these runs out'
+    const snapshot = {
+      current: { id: 'c', name: 'Current', status: 'COMPLETE' }, baselines: [{ id: 'a', name: 'Baseline', status: 'COMPLETE' }], setup: [], transactions: [],
+      request: { baseline_ids: ['a'] },
+      verdict: { status: 'not_evaluated', metrics: ['successful_p95', 'successful_throughput', 'error_rate_pct'], evidence: [{ row_id: '', baseline_id: 'a', metric: 'successful_p95', status: 'not_evaluated', reason }] },
+      devices: [{ id: 'device/1', baselines: {} }],
+    } as unknown as ComparisonSnapshot
+    expect(verdictBlockers(snapshot)).toEqual([`successful p95 against Baseline: ${reason}.`])
+    expect(verdictAdvice(snapshot)).toContain('The response times get no pass when a device step has clearly more failed or untimed runs')
   })
 
   it('does not invent a percentage for zero or missing baselines', () => {

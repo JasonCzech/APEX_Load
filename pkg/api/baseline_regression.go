@@ -166,6 +166,14 @@ func baselineRegressionValue(m *BaselineMeasurement, metric string) (float64, bo
 	}
 	return sum / float64(count), true
 }
+
+// baselineRegressionSelects reports a row the request's acceptance
+// selections choose (every row when it names none).
+func baselineRegressionSelects(r BaselineComparisonRequest, row BaselineComparisonRow) bool {
+	chosen := func(list []string, value string) bool { return len(list) == 0 || slices.Contains(list, value) }
+	return chosen(r.RegressionIdentities, row.Name) && chosen(r.RegressionProtocols, row.Protocol) && chosen(r.RegressionGroups, row.Group)
+}
+
 func evaluateBaselineRegression(s *BaselineComparisonSnapshot) *BaselineRegressionVerdict {
 	metrics := slices.Clone(s.Request.RegressionMetrics)
 	if len(metrics) == 0 {
@@ -173,13 +181,7 @@ func evaluateBaselineRegression(s *BaselineComparisonSnapshot) *BaselineRegressi
 	}
 	v := &BaselineRegressionVerdict{Status: "passed", Metrics: metrics, Evidence: []BaselineRegressionEvidence{}}
 	for _, row := range s.Transactions {
-		if len(s.Request.RegressionIdentities) > 0 && !slices.Contains(s.Request.RegressionIdentities, row.Name) {
-			continue
-		}
-		if len(s.Request.RegressionProtocols) > 0 && !slices.Contains(s.Request.RegressionProtocols, row.Protocol) {
-			continue
-		}
-		if len(s.Request.RegressionGroups) > 0 && !slices.Contains(s.Request.RegressionGroups, row.Group) {
+		if !baselineRegressionSelects(s.Request, row) {
 			continue
 		}
 		for _, b := range s.Baselines {

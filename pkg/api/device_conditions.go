@@ -234,6 +234,10 @@ func deviceConditionNames(names []string) string {
 // was not in comparable conditions in the two runs.
 const baselineDeviceConditionsDiffer = "Device conditions differ"
 
+// baselineDeviceConditionsUnknown starts the qualification of a row whose iPad
+// cannot be compared, because a run's device rows could not be read.
+const baselineDeviceConditionsUnknown = "Device conditions could not be compared"
+
 // ownIOSDevice reports a device of an iOS session on the script's own Appium
 // server, also in an archive that did not record what kind it was. A device
 // cloud's is not one.
@@ -282,7 +286,7 @@ func deviceConditionDifferences(current, baseline DeviceExperienceDevice) (limit
 	limiting = append(limiting, differ("window size", current.WindowSize, baseline.WindowSize)...)
 	limiting = append(limiting, differ("orientation", current.Orientation, baseline.Orientation)...)
 	// Recording may slow a device: a difference is noted, not held.
-	minor = append(minor, differ("screen recording", current.videoRecording, baseline.videoRecording)...)
+	minor = append(minor, differ("screen recording", current.VideoRecording, baseline.VideoRecording)...)
 	if simulator := string(deviceprovider.DeviceKindSimulator); current.DeviceKind == simulator || baseline.DeviceKind == simulator {
 		return limiting, minor // a simulator's thermal state is not a device's
 	}
@@ -329,9 +333,28 @@ func baselineDeviceConditionsQualification(current, baseline DeviceExperienceDev
 
 // baselineGroupConditions are the qualifications of the transaction rows of
 // each group whose iPads were not the same, or not in comparable conditions, in
-// the two runs: the group's transactions hold its steps.
+// the two runs: the group's transactions hold its steps. When a run's device
+// rows could not be read, no group that had an iPad can be compared.
 func baselineGroupConditions(current, baseline *baselineComparisonRun) map[string]string {
 	out := map[string]string{}
+	unread := ""
+	if why := baseline.identity.DevicesUnavailable; why != "" {
+		unread = "the baseline's " + why
+	}
+	if why := current.identity.DevicesUnavailable; why != "" {
+		unread = "the current run's " + why
+	}
+	if unread != "" {
+		for _, run := range []*baselineComparisonRun{current, baseline} {
+			for group := range run.iosGroups {
+				out[group] = baselineDeviceConditionsUnknown + ": " + unread
+			}
+			for _, entry := range iosDevices(run.devices) {
+				out[entry.group] = baselineDeviceConditionsUnknown + ": " + unread
+			}
+		}
+		return out
+	}
 	for _, group := range iosDevicesByGroup(current.devices, baseline.devices) {
 		var texts []string
 		for _, pair := range group.pairs {
@@ -353,6 +376,23 @@ func baselineGroupConditions(current, baseline *baselineComparisonRun) map[strin
 		}
 	}
 	return out
+}
+
+// noteIOSGroup notes a group of which a row's session record names an iOS
+// device whose conditions a comparison looks at (ownIOSDevice).
+func (r *baselineComparisonRun) noteIOSGroup(tx *TransactionEvent, group string) {
+	raw, present := tx.ProtocolEvidence[deviceprovider.EvidenceKey]
+	if !present || r.iosGroups[group] {
+		return
+	}
+	record, ok := deviceprovider.RecordFromEvidence(raw)
+	if !ok || !ownIOSDevice(DeviceExperienceDevice{DeviceKind: string(record.DeviceKind), OS: record.Platform, Provider: record.Provider}) {
+		return
+	}
+	if r.iosGroups == nil {
+		r.iosGroups = map[string]bool{}
+	}
+	r.iosGroups[group] = true
 }
 
 // baselineDeviceNotes are each compared run's notes on its iOS devices, then

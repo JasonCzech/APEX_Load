@@ -103,6 +103,19 @@ func TestSecurityHeadersAllowLoopbackRecordingBridgeConnections(t *testing.T) {
 	}
 }
 
+func TestSecurityHeadersAllowBlobMediaForDeviceVideo(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	resp := httptest.NewRecorder()
+	securityHeadersMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(resp, req)
+
+	csp := resp.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "media-src 'self' blob:;") {
+		t.Fatalf("Content-Security-Policy = %q, want media-src 'self' blob: so a fetched device video can play", csp)
+	}
+}
+
 func TestTrustedHeaderAuthRequiresIdentityForSystemSettings(t *testing.T) {
 	server := NewServer(ServerConfig{MaxConcurrent: 2, Addr: ":8080"})
 	enableTrustedHeaderAuth(t, server)

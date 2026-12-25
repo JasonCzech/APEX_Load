@@ -2612,7 +2612,15 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 		mge.abortPreparedVUser(prepared)
 		return nil, nil //nolint:nilerr // a cancelled VUser or launch prepares nothing; only an initialization failure is an error
 	}
+	cancelReserved := mge.vuserCancels[identity.handle]
 	mge.vuserCancels[identity.handle] = cancelVUser
+	if cancelReserved != nil {
+		// openReservedDevice reads from its context that a scale-down took it.
+		mge.vuserCancels[identity.handle] = func() {
+			cancelReserved()
+			cancelVUser()
+		}
+	}
 	if mge.vuserRetires == nil {
 		mge.vuserRetires = make(map[int]context.CancelFunc)
 	}
@@ -3781,6 +3789,19 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
 		mge.hideListedDevicesLocked(protoConfig, *group)
 
+		added := 0
+		if opensDeviceSessions(*group) {
+			if err := mge.addDevicesLocked(*group, protoConfig, delta); err != nil {
+				group.VUsers = currentVUsers
+				mge.limitDeviceRendezvousLocked(group.Name)
+				if resourceErr := mge.reconcileRuntimeResourceCapacityLocked(); resourceErr != nil {
+					slog.Error("failed to reconcile runtime resources after scale rollback", "err", resourceErr)
+				}
+				return err
+			}
+			added = delta
+		}
+
 		spawnedIDs := make([]int, 0, delta)
 		rollbackScaleUp := func() {
 			group.VUsers = currentVUsers
@@ -3798,7 +3819,7 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 				slog.Error("failed to reconcile java_vuser capacity after scale rollback", "group", groupName, "err", err)
 			}
 		}
-		for i := 0; i < delta; i++ {
+		for i := added; i < delta; i++ {
 			identity, err := mge.allocateVUserIdentityLocked(group.Name)
 			if err != nil {
 				rollbackScaleUp()
@@ -3864,6 +3885,9 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 			go mge.holdScaleGuard(mge.loopCtx, mge.wg)
 		}
 		for _, id := range ids[:toRemove] {
+			if _, running := mge.vuserRunning[id]; counts != nil && !running && counts.reserved[id] != nil {
+				counts.reserved[id].taken = true
+			}
 			mge.vuserStopping[id] = true
 			mge.vuserCancels[id]()
 		}

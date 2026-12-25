@@ -38,7 +38,7 @@ func OwnIOS(provider string, capabilities map[string]any) bool {
 	return err == nil && !slices.Contains(cloudProviders, known.Name()) && AsksForIOS(capabilities)
 }
 
-const writeUDID = `write the device's udid as appium:udid`
+const writeUDID = `enter the iPad's UDID in iPad setup (appium:udid)`
 
 // ValidateIOSDevice checks how a script chooses its iPad on its own Appium
 // server, before a run; it says nothing about Android or a device cloud.
@@ -431,6 +431,14 @@ func IOSAppDataWarning(provider string, app App, capabilities map[string]any) st
 	}
 	return "The session installs the app. On a real iPad this first removes the installed app and its data, the sign-in too. " + keepsOld + " " + byHand
 }
+
+// CapabilityOn reports a capability that the script switches on, in any form.
+func CapabilityOn(capabilities map[string]any, name string) bool {
+	return switchedOn(capabilities, name)
+}
+
+// SimulatorUDID reports a udid of the shape that simulators have.
+func SimulatorUDID(udid string) bool { return simulatorUDID.MatchString(strings.TrimSpace(udid)) }
 
 func switchedOn(capabilities map[string]any, name string) bool {
 	return slices.ContainsFunc(capabilityPlaces(capabilities, name), func(place capabilityPlace) bool {

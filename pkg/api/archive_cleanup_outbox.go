@@ -320,13 +320,17 @@ func (s *Server) startArchiveCleanupRetry() {
 	if s == nil || s.archiveCleanupOutbox() == nil || s.archiveCleanupCancel != nil {
 		return
 	}
+	if s.runner != nil {
+		// Set before any archive work starts; the first sweep clears it.
+		s.runner.deviceDeletionWaits.Store(true)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	if !s.launchBackground(func() {
 		defer close(done)
 		ticker := time.NewTicker(archiveCleanupRetryInterval)
 		defer ticker.Stop()
-		var deviceSwept time.Time
+		deviceSweep := deviceEvidenceSweeper{server: s}
 		runSweep := func() {
 			if !s.isPrimaryExecutionLeader() {
 				return
@@ -349,10 +353,7 @@ func (s *Server) startArchiveCleanupRetry() {
 			}
 			// Last, and on its own deadline: republishing large archives
 			// must not use up the other cleanups' time.
-			if time.Since(deviceSwept) >= deviceEvidenceSweepInterval {
-				deviceSwept = time.Now()
-				runWithOwnDeadline(ctx, deviceEvidenceSweepTimeout, s.deleteExpiredDeviceEvidence)
-			}
+			deviceSweep.tick(ctx, time.Now())
 		}
 		runSweep()
 		for {

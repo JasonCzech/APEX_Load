@@ -55,6 +55,8 @@ export interface ScenarioFormGroup {
   vusers: number
   /** How many devices the group's effective device list names (resolveDeviceGroup); absent without one. */
   deviceCount?: number
+  /** An Appium group of one VUser and no device list (resolveDeviceGroup). */
+  singleDevice?: boolean
   ramp_up: string
 	ramp_down: string
 	start_offset?: string

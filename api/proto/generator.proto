@@ -872,6 +872,10 @@ message GroupMetric {
   // for any other group and from a generator that predates it, which is not
   // zero.
   optional int32 devices_opened = 10;
+  // device_session_error is why the first of the group's device sessions that
+  // failed did not open; empty when none failed. It can hold the driver's own
+  // words, so the controller shows only its own reason for it.
+  string device_session_error = 11;
 }
 
 // HTTPVersionMix counts HTTP actions by negotiated version (1.1, 2, 3,

@@ -142,7 +142,7 @@ import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } fr
 import { useModalDialog } from '../hooks/useModalDialog'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
-import { deviceCountText, deviceGroupsProblem } from './deviceGroupModel'
+import { deviceCountText, deviceGroupsProblem, groupInitUnavailableNote } from './deviceGroupModel'
 import { effectiveGroupVUsers, maxVUsersForRole, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
 import { trafficProfileMappingForGroup, trafficProfilePeak } from './trafficProfilePreviewModel'
 import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, runtimeRowCoversPath, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
@@ -4972,7 +4972,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                       <span>Initialization <ChangedBadge changed={groupEditChanges.initialization} /></span>
                       <select className="settings-input" value={groupEditDraft.initialization} onChange={event => setGroupEditDraft(prev => ({ ...prev, initialization: event.target.value as 'at_runtime' | 'at_once' }))}>
                         <option value="at_runtime">At runtime</option>
-                        <option value="at_once" disabled={Boolean(editingGroup.device_count)}>At once{editingGroup.device_count ? ' (not with a device list)' : ''}</option>
+                        <option value="at_once" disabled={Boolean(editingGroup.device_count || editingGroup.single_device)}>At once{groupInitUnavailableNote({ deviceCount: editingGroup.device_count, singleDevice: editingGroup.single_device })}</option>
                       </select>
                     </label>
                     <div className={changedFieldClass(groupEditChanges.ramp_up)}>

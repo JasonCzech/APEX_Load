@@ -1373,9 +1373,24 @@ load runs; the load does not wait for it. The opening time comes out of this gro
 run time only: an iPad that takes 3 minutes to open in a 5-minute peak leaves 2 minutes
 to measure, and the first start on a real iPad can take up to 10. Give the group time
 for both. A device that cannot open does not stop the load: the report names its group,
-device SLAs end **Inconclusive**, and a run with no other group fails. Its transactions
+device SLAs end **Inconclusive**, and a run with no other group fails. Two kinds of group
+can still fail the whole run: an arrival-rate group, and a group of several devices without
+a [device list](#several-devices-in-one-group) that initializes **At once** (**Init/teardown once per group** in the scenario
+builder). Its transactions
 appear in the run's
-report next to the load's, by group. One group can also measure several devices at
+report next to the load's, by group.
+
+A group of one device takes no load stages. Its device runs from the start offset to the
+end of the run, also under a load shape. If the group had stages, they are left out and a
+runtime settings warning says so. The group always initializes for its own VUser: the scenario
+builder calls this **Initialization scope** › **Init/teardown per VUser**, and the group
+settings of a run call it **Initialization** › **At runtime**. The other choice (**Init/teardown
+once per group**, or **At once**) is not offered for it, and a saved test that has it runs
+without it. This is about
+an Appium group of one VUser without a device list. An arrival-rate group, and the stages of
+a load group in a goal-oriented run, stay as they are.
+
+One group can also measure several devices at
 once: see [Several devices in one group](#several-devices-in-one-group).
 
 #### Start here: measure an iPad app
@@ -1446,7 +1461,10 @@ fields next to the provider (`config.appium.app`):
   first. If the file can no longer be added to the script, for example because the
   Source tab has edits you have not applied, a message says so.
 - **App ID**: the bundle ID or package name. App launches and crash detection use it
-  when neither the step nor the capabilities name an app.
+  when neither the step nor the capabilities name an app. On an iPad it does not open the
+  app: enter **App bundle ID** in **iPad setup**, or begin with an app launch step.
+  Otherwise the session starts on the Home screen, and on your own Appium server APEX warns
+  in the script check and at launch.
 - **App version** and **App build**: shown only when neither the cloud nor the device
   says which version ran. Choosing another file clears them, and so does
   **Remove file**: fill them in after you choose the file.
@@ -1481,7 +1499,7 @@ Appium does not generate load: give the group one virtual user per device. A
 Set the group's **Role** to **Observer canary**. A new group that uses an Appium
 script starts that way, with one virtual user. A stepped ramp or closed-VUser model
 runs an observer group at its own size along the model's timing, winding down with any
-ramp-down: the model's load numbers size only the load groups. Under such a model an
+ramp-down (a group of one device runs to the end of the run instead): the model's load numbers size only the load groups. Under such a model an
 observer keeps the size it had when it became an observer. An observer group keeps its size while goal-based scaling resizes the load groups, so the
 device is never added or dropped mid-run. A traffic profile resizes every group it maps,
 so leave observer groups out of its mappings; the launch check warns when it maps one.
@@ -1498,10 +1516,10 @@ timeout runs out.
 
 A step's time is what the person sees: a tap ends when
 the next screen is ready, not when the Appium server answers. An app launch is timed
-that way when it names its ready element (`params.ready`); otherwise it is timed as
+that way when it names its **Next screen's element** (`params.ready`, with
+`params.ready_using` for its locator); otherwise it is timed as
 before, since launching an app already in front changes nothing on screen. Name
-the element that shows the next screen in the step's `params.ready`, which the step form
-calls **Next screen's element** (with `params.ready_using` for its locator) and the step ends when it appears;
+the element that shows the next screen in **Next screen's element**, and the step ends when it appears;
 otherwise it ends when the screen has changed from the one before the step and then
 stops changing for the stable window (500 ms by default; the time counted runs to the
 first moment the final screen showed, not to the end of the window). A tap that leaves the
@@ -1510,32 +1528,32 @@ the screen has not changed when the step's element wait runs out, the step fails
 timeout. Any visible change counts as the next screen, though: a button the tap
 disables, an inline "Signing in…" label, a field gaining focus or a box being ticked.
 So for any tap that waits on a backend, name the element of the screen after it in
-`params.ready`. Set `params.settle: none` on a tap that leaves the screen as it is (a tap on
+**Next screen's element**. Set `params.settle: none` on a tap that leaves the screen as it is (a tap on
 the selected tab), or it fails after its whole wait. A loading spinner is not the next screen
 when APEX can recognize it: an Android `ProgressBar` reporting 0 (or an empty level), or
 an iOS activity indicator that is turning (one left on screen after it stopped, with the
 value 0 or the label "Progress halted", is not loading). Other loading animations (a pull-to-refresh circle, a Lottie animation, a
 skeleton shimmer, a Flutter indicator) look like a still screen in the page source and
-settle the step; use `params.ready` on those screens. With a recognized spinner, the step
+settle the step; fill in **Next screen's element** on those screens. With a recognized spinner, the step
 runs until the screen after it. That may be the same screen again, and is timed as a successful step whether it was a
 refresh, a failed request shown only in a message, or a background indicator; name an
-element only the expected screen has in `params.ready` to tell them apart. A progress
+element only the expected screen has in **Next screen's element** to tell them apart. A progress
 bar showing a level, such as a storage bar, is part of the screen like any other
 content, so a page-load bar that pauses for the stable window settles the step there;
-use `params.ready` for such screens too. A
+fill in **Next screen's element** for such screens too. A
 screen that never stops changing (a carousel, an animation) fails the step as a
 timeout, which a step retry does not repeat, since the tap was carried out; nor does
 it repeat a tap that was sent but got no answer, which the device may have carried
 out. A step
 with a short wait of its own (`params.timeout_ms`) still gets the stable window plus a
-second for its screen. With `params.ready`, name an element only the next screen has:
+second for its screen. In **Next screen's element**, name an element only the next screen has:
 on Android one already on the old screen is found at once, and on an iPad the step is not
 timed (see [Timing on an iPad](#timing-on-an-ipad) below). The Appium server's round trip, measured at the start of each
 iteration, is subtracted, so a distant device cloud does not make the app look slower.
 Finding the element and confirming the screen is overhead and is left out of the step
 and of any transaction around it, in load runs and debug runs alike. Typing and mobile
-commands are timed as before unless they set `params.settle` or name a ready element
-(`params.ready`, which times them until it is found); waits,
+commands are timed as before unless they set `params.settle` or name a **Next screen's
+element** (which times them until it is found); waits,
 screenshots and closing the app always time the whole step. Choosing the Appium
 protocol for a script in the script editor makes each step its own transaction
 (**Automatic transaction wrapping: Per action**, under Runtime settings › Run logic &
@@ -1563,7 +1581,7 @@ its quiet time to every step) and put back afterwards. On an iPad the driver's w
 a still app are switched off the same way. With the
 **Screenshots** probe, anything that moves on its own (a blinking cursor in a focused
 field, the status-bar clock) counts as a change and can keep the screen from ever
-settling: prefer the page source, or name the ready element. Device steps inside a
+settling: prefer the page source, or name the next screen's element. Device steps inside a
 parallel block keep their overhead in the transaction around the block, and that
 transaction is not marked a transition. Every Appium
 script with a tap, or any timing setting, needs generators that advertise
@@ -1575,22 +1593,23 @@ built-in 2-second target below also needs generators that advertise
 
 What differs from Android on an iOS session (XCUITest):
 
-- **Name `params.ready` on every step that waits on the backend.** Use the accessibility
-  id of an element that shows the backend's data, such as the first result row, not the
-  screen's title: a title often shows before the data does. The locator must match one
+- **Fill in Next screen's element (`params.ready`) on every step that waits on the
+  backend.** Use the accessibility id of an element that shows the backend's data, such as
+  the first result row, not the screen's title: a title often shows before the data does. The locator must match one
   element only. A short name such as "General" can match a heading as well as the row
   you mean.
-- **The old screen is never the next screen.** Without `params.ready`, a step whose
+- **The old screen is never the next screen.** Without **Next screen's element**, a step whose
   screen is the same as before the tap fails when its wait runs out ("the screen is the
   same as before the tap"), also when something else showed for a moment in between,
   such as a highlighted row. A refresh that brings back the same list passes when a
   loading indicator was seen, with the **Screenshots** probe too: APEX then asks the
   driver whether an indicator is turning. When the list comes back so fast that no
-  indicator is seen, the step fails too: name something that changes in `params.ready`,
-  such as a time stamp, or set `params.settle: none`. If APEX could not read the screen
+  indicator is seen, the step fails too: name something that changes in **Next screen's
+  element**, such as a time stamp, or set **When the step ends** to **Do not time a
+  screen** (`params.settle: none`). If APEX could not read the screen
   before the tap, the step passes but is not timed.
-- **A screen that was already there is not timed.** APEX looks for the `params.ready`
-  element before the command, outside the step's time. If it is there, APEX looks again
+- **A screen that was already there is not timed.** APEX looks for the **Next screen's
+  element** before the command, outside the step's time. If it is there, APEX looks again
   half a second later, since a screen that is just sliding away still has its elements.
   A look that got no answer, or did not find it, is repeated once. If a look gets no answer
   twice, the step is timed only
@@ -1609,13 +1628,13 @@ What differs from Android on an iOS session (XCUITest):
   average and percentile. A step, or an interval of a chart, without a timed run has no
   response time: it shows a gap or **Not timed**, never the time its command took. A
   launch measured with **appium_launch_app** is always timed. **appium_activate_app**
-  with `params.ready` follows the rule above: when the app is already in front and shows
+  with **Next screen's element** follows the rule above: when the app is already in front and shows
   that element, the step is not timed. Use **appium_launch_app** to measure launches.
 - **A tap tried again** reads the old screen twice. If the two reads differ, the step is not
   timed.
 - **The time ends when the next screen appears, not when its animation is over.** iOS slides
   a new screen in for about a third of a second, and its elements can be found from the
-  start of the slide. With `params.ready`, on a simulator, the slide had begun about 0.2
+  start of the slide. With **Next screen's element**, on a simulator, the slide had begun about 0.2
   seconds before the time that APEX reports and ended about 0.1 seconds after it. A step
   that waits for a still screen instead (`stable`) ended about 0.2 seconds after the slide.
 - **The first look can come late.** When the first look after the command already finds
@@ -1632,8 +1651,8 @@ What differs from Android on an iOS session (XCUITest):
   the setting could not be changed and the command used up the step's wait, the step
   still has at least 4 seconds after the command to show its next screen. Ask the
   provider of the Appium server or device cloud to allow the `waitForIdleTimeout` and
-  `animationCoolOffTimeout` settings, and give a step that changes the screen a
-  `params.ready`.
+  `animationCoolOffTimeout` settings, and fill in **Next screen's element** on a
+  step that changes the screen.
 - **A quick result reads slower than it is.** On a simulator a tap command took about 0.35
   seconds even with the waits off, and APEX can look at the screen only after it. A result
   that showed 0.2 seconds after the tap was sent was reported at 0.4 seconds. One that came
@@ -1851,7 +1870,8 @@ server also needs `device_ios_v2`.
   watched app that is not the one in front (the capabilities' app after the
   script switched to another) is counted and shown on the step
   (`device_background_crash`, warning `appium_background_app_crash`), but
-  the step does not fail and that app is not started again. "In front" is
+  the step does not fail and that app is not started again. On an iPad this needs your own
+  Appium server (see [App stopped or frozen on an iPad](#app-stopped-or-frozen-on-an-ipad)). "In front" is
   the app the script last activated or launched, except that when a step
   fails, a watched app crashed during it, the app thought in front did not
   crash and is not in the foreground, and the step could not have opened
@@ -1907,9 +1927,41 @@ nor the reading of the log is part of the step's time.
   crash, such as SIGSEGV or SIGABRT: the step then fails with "crashed while it was in the
   background", and APEX does not start the app again. An end to free memory, or one whose
   reason APEX cannot read (also on a device cloud), does not count: the step's detail then
-  says "The app ended in the background". The same holds for an end to free memory found
-  after a pause that follows a tap with `params.settle: none`, as the app may have left the
-  front by then.
+  says "The app ended in the background". APEX says so only when it saw that the app had
+  left the front, or when the script sent it away.
+- **An app last seen in front.** It counts as stopped in front, also when iOS ended it to
+  free memory, and the next step starts it again. That is also so when another app is in
+  front by the time APEX asks: APEX cannot tell whether that app came first, or appeared only
+  because this one stopped. So if a script uses two apps, and the other app ends in the very
+  step that comes back to the tested app, that counts as a crash of the other app, and the next
+  step opens it again. If you want the tested app then, open it with a step.
+  After a step that does not wait for its screen (typing, gestures, a tap with `params.settle: none`) APEX may not have seen the app
+  leave. If iOS then ended it to free memory or with SIGKILL, the text adds "it was not seen
+  to leave the front, but may have".
+- **An app the script left for another one.** On your own Appium server with the XCUITest
+  driver, APEX also asks after each step about the apps the script used before, up to three.
+  If iOS logged a crash of one, it counts and is shown on the step, but the step does not
+  fail and APEX does not start that app again. An app that iOS ended to free memory does not
+  count. If that app comes back to the front without a step that opens it, for example after
+  a tap in the other app, APEX treats it as the app in front from then on. It does so only
+  once the app it expected in front answers that it is not there, and not while that app
+  stopped in front and is still to be started again. On a device cloud,
+  APEX asks only about the app the script opened last.
+- **An app that iOS started again.** An app can crash while a warm launch or
+  `mobile: backgroundApp` with a time has it in the background, and the same step then starts
+  it again before APEX asks. On your own Appium server with the XCUITest driver, APEX
+  compares the app's process before and after such a step. If it is a new process, a warm
+  launch is counted as a cold one, with the warning `appium_launch_mode_mismatch`. If iOS
+  logged a crash, the step fails with `app_crash:`, also when the launch itself failed because
+  its screen did not come.
+- **Crashes that APEX can miss.** The process cannot be compared on a device cloud, when the
+  iPad does not name the app's process, or when the script itself had put the app in the
+  background before the launch. Such a crash is then not counted, and a cold launch can be
+  counted as a warm one. A crash in the background is also missed when the device's log no
+  longer holds it or cannot be read. When a step returns from another app to the tested app,
+  and the tested app crashes before APEX has seen it in front, a crash that iOS logged is
+  counted as one in the background and the app is not started again; an end that iOS did not
+  log is not counted.
 - **The app left the front.** When another app or the Home screen is in front after a
   step, such as a browser that a link opened, the step's detail says "The app left
   the front". The step does not fail for that.
@@ -2102,14 +2154,20 @@ run archive.
   order, so collecting the archive again lists the same ones.
 - **How long they are kept.** Videos and screenshots can be downloaded for
   **Device evidence retention days** (Settings › Archive & HAR retention, 7
-  by default) after the run, for videos, screenshots and device logs. After that the download
+  by default) after the run, for videos, screenshots and device logs. The player and the
+  step's screenshot show the date. After that the download
   answers that the evidence has expired, and APEX deletes the files from the run archive, on
-  disk or in object storage (it checks every hour, a limited number of runs at a time). The
-  rest of the run stays, and the archive's integrity check says how many files were deleted
+  disk or in object storage (it checks every hour, a limited number of runs at a time, and
+  not in the first hour after the controller starts). This happens even when archive
+  retention is switched off. An administrator can keep the files instead, for all runs
+  (`-1`) or, with a compliance policy, for some. The
+  rest of the run stays, a saved comparison still works, and the archive's integrity check
+  says how many files were deleted
   and when. A shorter setting deletes older files at the next check, and they cannot be
   brought back. **Upgrading to a version that deletes them also deletes the older files of
-  runs you already have**: before you upgrade, raise the setting or download what you want to
-  keep. Bucket object versions, backups and downloaded copies are not touched. APEX writes
+  runs you already have**: before you upgrade, download what you want to keep, or ask your
+  administrator to raise the setting or
+  [switch the deletion off](ENTERPRISE_PLATFORM_RUNBOOK.md#upgrading-an-existing-install-to-this-release). Bucket object versions, backups and downloaded copies are not touched. APEX writes
   the local files so that only the controller's own account can read them (on a load
   generator, the generator's account). On Windows these file modes set no access list: the
   files keep the folder's permissions, so restrict the archive folder. Files written by an
@@ -2227,10 +2285,10 @@ whole device log in the run archive. The generator needs feature
 #### App launch timing
 
 One **appium_launch_app** step measures a cold or a warm launch
-of the app. Set `params.mode` to `cold` (the step closes the app first, skipping that
+of the app. Set **Launch type** (`params.mode`) to `cold` (the step closes the app first, skipping that
 when it is not running, and confirms it stopped) or `warm` (it sends the app to the
-background first and confirms it left the front), and name in `target` (with
-`params.using` for its locator, accessibility id by default) an element that proves the
+background first and confirms it left the front), and name in **Next screen's element**
+(here the step's `target`, with `params.using` for its locator, accessibility id by default) an element that proves the
 app is usable, such as its main list or toolbar. The app is `params.bundle_id`, or the
 session's `appium:appPackage` (Android) or `appium:bundleId` (iOS), also inside
 `appium:options`, or the script's **App ID** (`config.appium.app.id`). On an iPad or iPhone
@@ -2249,7 +2307,7 @@ it activates the app, and the evidence's `activity_note` says why. Android's own
 (an activity that does not exist, or an `Error:` line in Android's answer) fail the step
 at once.
 
-The step's time, `launch_ms`, is the time until the ready element is usable: from the
+The step's time, `launch_ms`, is the time until the next screen's element is usable: from the
 start command to the first look that finds it, less the Appium server's round trip.
 Preparing the app is left out, also when the launch fails after its start command. It
 is the step's duration, so it reaches transaction rows, SLAs and baselines like any
@@ -2279,7 +2337,8 @@ step's time.
   background, or of an app that was not running, comes out cold) still succeeds, with
   the warning `appium_launch_mode_mismatch`, and is counted under the mode that
   happened. Android's hot launch counts as warm. Without an OS report, the app's state
-  just before the start decides (not running: cold). Apps the OS keeps alive (alarms,
+  just before the start decides (not running: cold). On an iPad with your own Appium server,
+  a new process after a warm launch also makes it a cold one. Apps the OS keeps alive (alarms,
   services) cannot be cold-launched reliably; Android Settings reports itself not running
   even in front and is unsuitable for launch timing.
 - **An iPad that does not say where the app is.** Before a warm launch APEX sends an app
@@ -2288,14 +2347,14 @@ step's time.
   `appium_launch_state_unknown` and counts no launch time. As in the next item, its row
   still carries the `device_launch` tag and the step's duration.
 - **Android gave up its own wait.** When Android's launch report times out
-  (`Status: timeout`), the step still succeeds if the ready element appears, with the
+  (`Status: timeout`), the step still succeeds if the next screen's element appears, with the
   warning `appium_launch_os_status`, but its time includes Android's whole wait, so it
   is not counted as a launch time (`launch_cold_ms`, `launch_warm_ms`). Its row still
   carries its `device_launch` tag and that duration into transaction rows, percentiles
-  and SLAs: exclude rows that carry `appium_launch_os_status` from launch figures. The ready element's wait (`params.timeout_ms`) runs
+  and SLAs: exclude rows that carry `appium_launch_os_status` from launch figures. The wait for the next screen's element (`params.timeout_ms`) runs
   from the start command; if the start command answers after it has run out, the step
   still looks once before it fails.
-- **An iPad app zooms open.** A warm launch's time ends when the ready element can be
+- **An iPad app zooms open.** A warm launch's time ends when the next screen's element can be
   found, which on an iPad is before the opening animation is over. Taps sent during that
   animation can land on the wrong button, so after a command that opens an app or brings
   it back to the front, APEX waits 1 second from the command's answer before it goes on.
@@ -2303,7 +2362,7 @@ step's time.
 - **First launch after install.** The first cold launch after an install includes the
   app's first-run work: run a warm-up iteration first, or leave the first iteration out
   of the comparison.
-- **A ready element that never shows** fails the step as a timeout; its evidence and
+- **A next screen's element that never shows** fails the step as a timeout; its evidence and
   error keep the launch state the OS reported.
 - **Where the times go.** Each launch is tagged `device_launch: cold` or `warm` (a
   transaction holding a launch and another settled step: `multiple`); a retried launch
@@ -2431,9 +2490,9 @@ If the iPad is managed (MDM), its management can forbid Developer Mode; ask firs
    folder and **Let Xcode register this iPad**. Open **Advanced** under Transport &
    connections and set **Session start timeout** to `600000`. Add the two steps of the example
    below (an app launch and a tap with **Next screen's element**) and save. A new Appium
-   script records each step's time on its own already. `appium:wdaLaunchTimeout` and
-   `appium:showXcodeLog` have no field: add them under **Capabilities (JSON)** if you want
-   them.
+   script records each step's time on its own already. The **Session start timeout** also
+   gives the build of WebDriverAgent its time: APEX sets `appium:wdaLaunchTimeout` from it.
+   `appium:showXcodeLog` has no field: add it under **Capabilities (JSON)** if you want it.
    Or use the JSON instead: open the script's **DSL** tab, choose **Edit in Full Script
    JSON**, paste the example below and replace its placeholders, then choose **Apply
    changes** and save.
@@ -2471,7 +2530,6 @@ The example is complete for this first session:
         "appium:updatedWDABundleId": "com.example.webdriveragent",
         "appium:derivedDataPath": "/Users/YOUR_MAC_ACCOUNT/apex-webdriveragent",
         "appium:allowProvisioningDeviceRegistration": true,
-        "appium:wdaLaunchTimeout": 240000,
         "appium:showXcodeLog": true
       }
     },
@@ -2503,7 +2561,7 @@ screen. The app keeps its sign-in.
 | `appium:updatedWDABundleId` | a bundle ID of your own for WebDriverAgent, which no other app has |
 | `appium:derivedDataPath` | a fixed folder on the Mac, for the built WebDriverAgent |
 | `appium:allowProvisioningDeviceRegistration` | `true` for the first start: it lets Xcode create the signing profile. **It can also add the iPad to your Apple team.** For an iPad that is registered already it adds nothing, but Xcode still needs it to create the profile |
-| `appium:wdaLaunchTimeout` | how long the driver waits for WebDriverAgent, its build included. It can really wait twice this value or longer, so keep twice the value below the session start timeout: `240000` with the example's 10 minutes, `80000` with the default of 3 minutes |
+| `appium:wdaLaunchTimeout` | leave it out. It is how long the driver waits for WebDriverAgent, its build included, and APEX sets it to two fifths of **Session start timeout**: `240000` with the example's 10 minutes, `72000` with the default of 3 minutes. The driver really waits twice this value or longer. It starts WebDriverAgent once on a real iPad and twice on a simulator, or as often as `appium:wdaStartupRetries` says. APEX divides the time by the number of starts (`118000` on a simulator with 10 minutes), but never goes below the driver's own 60 seconds. On a simulator with the default 3 minutes, or with several `appium:wdaStartupRetries`, the driver can therefore go on trying after APEX gave up: set a longer **Session start timeout** there. If you write it yourself, yours is used: keep twice the value, times the number of starts, below the session start timeout |
 | `appium:showXcodeLog` | `true`, for the first start only: the Appium window then shows why a build failed |
 
 If you may not use `appium:allowProvisioningDeviceRegistration`, run
@@ -2517,7 +2575,8 @@ Change the script for all later runs:
 - Set `appium:usePrebuiltWDA` to `true`. Appium then starts the WebDriverAgent it has
   built, so keep `appium:derivedDataPath` as it is.
 - Remove `appium:allowProvisioningDeviceRegistration` and `appium:showXcodeLog`.
-- Set `appium:wdaLaunchTimeout` to `80000` and remove `session_timeout_ms`.
+- Clear **Session start timeout** (`session_timeout_ms`), and remove `appium:wdaLaunchTimeout`
+  if you wrote it.
 
 Go back to the values of the first session, without `appium:usePrebuiltWDA`, for one start
 after an update of Xcode, iPadOS or the Appium driver, and when the signing has ended.
@@ -2538,6 +2597,14 @@ yourself always wins.
   then open another iPad. A simulator that the script did not name is refused when the
   session opens. If a lost session on a real iPad is renewed on such a simulator,
   APEX refuses that too but keeps trying, because the iPad may come back.
+- **Time for WebDriverAgent.** APEX sets `appium:wdaLaunchTimeout` from **Session start
+  timeout** when that gives more than the driver's own 60 seconds, unless the script writes it
+  or names an `appium:webDriverAgentUrl`. When the driver gives up waiting, the error names
+  the setting to raise. If **Session start timeout** is already at its longest, 10 minutes
+  (`600000`), and the script does not write `appium:wdaLaunchTimeout`, there is nothing to
+  raise: the error then says what to check on the iPad, and to look in the Appium log for the
+  build or signing error. With `appium:usePreinstalledWDA` nothing is built, so the error
+  says to check the installed WebDriverAgent instead.
 - **Long pauses.** APEX sets `appium:newCommandTimeout` to 300 seconds, and warns when a
   think time or the pacing can be longer. Appium ends a session that gets no command for
   that long. Do not count on the device metrics: on an iPad only the battery reading is a
@@ -2653,12 +2720,14 @@ a real one. A simulator needs none of the steps below.
 - **A secret and a stuck recording.** If the iPad's recording would not stop before a secret
   was typed, and the file stayed on the iPad, the clean-up note says that it may show the
   secret.
-- **Playback.** If the browser cannot play a clip, download it from the player.
+- **Playback.** The clip plays in the run report, in a browser or in the desktop app (not
+  yet tried in the built desktop app). **Download segment** in the player saves the clip. Use
+  it when the clip does not play, and open the file in a video player.
 
 ##### What a simulator can and cannot show
 
 It is good for writing and checking a script:
-its steps, its `ready` elements and how the results look. It cannot show how fast the iPad
+its steps, its next screen's elements and how the results look. It cannot show how fast the iPad
 is, whether it gets hot, whether signing and the USB connection work, whether two iPads
 share one Mac without trouble, or how your real app and its sign-in behave there.
 
@@ -2913,7 +2982,9 @@ generator opened, stays readable there.
   can any other group while a load group with a list still runs. Goals that hold only SLAs
   are allowed.
 - **No phone opened.** If a run has only device groups, with a list or without one, and no
-  session opened, it ends **FAILED** with "no device session could be opened" and why. That
+  session opened, it ends **FAILED** with "no device session could be opened". For a group
+  without a list a short reason follows. The Appium driver's own words are not in the run's
+  error, as they can name the device: read them in the report's **Device** tab. That
   includes a run you
   stop before the first phone has opened; an aborted run stays **ABORTED**. Beside a load
   group the run completes, and its report warns that the group has no device results.
@@ -3065,9 +3136,29 @@ share of failed runs is up on the baseline's by the policy's error-rate threshol
 default) or more, and by at least 3 runs, the row says **More runs failed than in the
 baseline** and does not pass: it is **Not evaluated**, or **Regressed** when its P90 got
 slower anyway. The same holds when failed plus not-timed runs rise that clearly (runs
-whose screen was already there do not count). The other way round, when the baseline lost
-clearly more runs than the current one and only the P90 is slower, there is no verdict,
-because the baseline's slowest runs are missing from its P90. A command-only step (one that never settles on a screen)
+whose screen was already there do not count). The
+response times of the acceptance metrics, such as the default successful P95, do not pass
+either when a device step lost clearly more runs than in the baseline. For this, the runs
+of the step are counted over all devices of its group, so another iPad in the baseline
+makes no difference, and the share must be up by twice the error-rate threshold (2 points
+by default) or more, and by at least 3 runs. For the successful P99 the threshold itself
+is enough (1 point by default), because a few slow runs can change it. Launches without a
+launch time do not count here, because the response times include them. If you compare
+actions and choose a device step for acceptance, only its own runs count. If you choose a
+transaction, all steps of its group count, whatever their names, but only when the
+transaction itself also lost clearly more runs than in the baseline. If you compare
+transactions, one that is judged and itself lost clearly more runs is enough, also when
+its losses are spread over many steps. A transaction does not show which of its runs only
+had a screen that was already there, so when the number of such runs in the group could
+change the answer, the steps decide. In that case losses that are spread thinly over
+many steps, with no single step clearly worse, can still pass: check the step table's
+**Not timed** counts as well. When the report of a
+run cannot be read, the response times of a group that ran on an iPad or iPhone on your own
+Appium server are **Not evaluated**, because nothing shows whether the devices were in the
+same conditions. The other way round, when the baseline lost clearly more runs than the
+current one, a slower P90 is **Regressed** only if the extra lost runs are few (up to about
+5% of the timed ones) and the P90 is also clearly slower than the baseline's P95.
+Otherwise there is no verdict, because those runs could explain the difference. A command-only step (one that never settles on a screen)
 has no UI time and is not judged, but clearly more failed runs still do not pass. A launch step is judged only by **device launch p90**;
 when all its launches failed in one run it has no launch time there and is **Not
 evaluated**. Each baseline counts on its own: a requested device metric that no step
@@ -3079,7 +3170,7 @@ marked and its time gets no verdict, because the difference can be the wait and 
 app. If both have them, the time is judged. The same applies to a transaction row that is
 or contains such a step, and to the average response time in the release trend. For an
 iPad the comparison also lists, above the table, each run whose device was a simulator,
-not confirmed or hot, and how the iPad's conditions differ between the runs. Setup differences are stated once above
+not confirmed or hot, and how the iPad's conditions differ between the runs, including whether the screen was recorded in one run only. Setup differences are stated once above
 the table, not in every row. A row whose
 iPad had another iPadOS version, window size or orientation, or was hot in one run only,
 is marked **Device conditions differ** and gets no verdict. That holds too when the other
@@ -3175,7 +3266,10 @@ Three things can happen between "start" and "running":
   single-pass canary of each script group (`SHAKEOUT`) before committing the full load.
   A clean shakeout promotes the run automatically; a failing shakeout parks it in
   `SHAKEOUT_REVIEW` so you can inspect the evidence and either override and continue or
-  cancel. This is the single most valuable safety net in the product: a broken script
+  cancel. For a device script the run shows a short reason, such as
+  `the step "Search" failed: no element matched within 15s`. The full error, if it was
+  recorded, is in the audit log, which a system administrator can read. Each group has 30 seconds, so open a new iPad once before the run: a first
+  WebDriverAgent build takes minutes. This is the single most valuable safety net in the product: a broken script
   fails one canary user instead of a thousand.
 - **Capacity preview.** Before a large run, APEX Load estimates the generator capacity
   it needs so a shortfall surfaces before the run starts rather than halfway through
@@ -3652,7 +3746,7 @@ The report is arranged as questions, one section each:
   the run's environment, or its first target ("Target: host:port") when no environment
   was recorded.
 - **Browser** — shown for runs with browser evidence.
-- **Device** — shown for runs with a device observer session or an Appium group. A one-line summary comes first, then **Step timings** (the worst step first; **P95 over target** marks a slow one) and **Device outcomes** with the same notes as the exports, then the run's VUsers, response time, errors and device UI time (mean per interval), then one lane per device in
+- **Device** — shown for runs with a device observer session or an Appium group. A one-line summary comes first; it starts with any device whose session never opened, and why. Then **Step timings** (the worst step first: those that never succeeded, or lost at least 2 runs and more than 1 in 20 to failures or time-outs, then those over their target, then the slowest; **P95 over target** marks a slow one) and **Device outcomes** with the same notes as the exports, then the run's VUsers, response time, errors and device UI time (mean per interval), then one lane per device in
   device-label order on the same time axis, with one cursor across them all. A lane
   draws a bar per step, as long as its UI time, coloured by outcome (passed, failed,
   crashed, app closed or not responding); a bar timed from its command starts when the
@@ -3670,7 +3764,9 @@ The report is arranged as questions, one section each:
   network time to the Appium server, how much the UI time may be high, the time before the
   command was sent, the screenshot and the crash excerpt, and **Play from here** opens the session's
   screen video at the step. In the desktop app a video segment loads only when you
-  press **Play from here** or **Load video**. Video and screenshots need editor
+  press **Play from here** or **Load video**. **Download segment** saves the clip, and a note
+  says until when it is kept. **Download screenshot** in the step's panel saves its picture.
+  Video and screenshots need editor
   access; a viewer sees the lanes and timings. Step times are on the load generator's
   clock, the clock the load uses; a crash excerpt's time is the device's own. A lane
   whose session kept its device log has a **Device log** below the lanes, collapsed
@@ -3680,7 +3776,8 @@ The report is arranged as questions, one section each:
   (whatever the filters, with some lines before it) and selects its step (the crashed
   step whose crash excerpt holds that line, loading the lane's steps if they are not
   loaded yet). Changing a filter keeps the log's place. A marker line shows where
-  lines were left out. **Download** saves the whole scrubbed log (in the desktop app
+  lines were left out. A note says until when the log is kept. **Download log** saves the
+  whole scrubbed log (in the desktop app
   through its save dialog). A lane whose log was not kept says why. Times are elapsed
   from the run's start, or in your time zone (named) on the clock axis. With a
   measured clock offset the log is linked both ways: selecting a step on its lane or
@@ -4079,7 +4176,8 @@ one. `apexctl ci run --metric-slas-file` adds overrides and SLAs for one run; se
 [CI/CD Integration](CICD_INTEGRATION.md#metric-slas).
 
 Add `--format json` for a machine-readable result object (`status`, `sla_evaluated`,
-`sla_breached`, `sla_details`, `transactions`, `errors`, `tps`, `duration_ms`), and
+`sla_breached`, `sla_details`, `transactions`, `errors`, `tps`, `duration_ms`, and `device_notes` when an iOS device was a
+simulator or not confirmed), and
 `--junit <path>` for a JUnit XML report your CI test reporter can render. CLI threshold
 flags take precedence over thresholds declared in the script's goal config. The
 [CI/CD Integration](CICD_INTEGRATION.md) reference has copy-ready GitHub Actions gates for both

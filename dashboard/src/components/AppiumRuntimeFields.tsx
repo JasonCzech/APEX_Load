@@ -16,7 +16,7 @@ import { secretReferenceNames } from './protocolRuntimeOptions'
 import {
   APPIUM_DEFAULT_METRICS_INTERVAL_MS, APPIUM_DEFAULT_STABLE_MS, APPIUM_MAX_METRICS_INTERVAL_MS, APPIUM_MAX_STABLE_MS, APPIUM_MIN_METRICS_INTERVAL_MS,
   APPIUM_DEFAULT_IOS_VIDEO_SEGMENT_SECONDS, APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS, APPIUM_MAX_VIDEO_SEGMENT_SECONDS, APPIUM_MIN_VIDEO_SEGMENT_SECONDS,
-  APPIUM_DEVICE_CLOUDS, appiumDefaultVideoSegmentSeconds, appiumDeviceCloud, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumOptionsForCloud, appiumProviderFor, appiumProviderWithOptions, appiumTimingWith,
+  APPIUM_DEVICE_CLOUDS, APPIUM_EVIDENCE_RETENTION_NOTE, appiumDefaultVideoSegmentSeconds, appiumDeviceCloud, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumOptionsForCloud, appiumProviderFor, appiumProviderWithOptions, appiumTimingWith,
 } from './appiumRuntimeModel'
 import type { AppiumEvidenceConfig, AppiumMetricsConfig, AppiumTimingConfig } from '../types/scripts'
 
@@ -274,12 +274,19 @@ export default function AppiumRuntimeFields({
         >
         <div className="form-grid">
           <label data-catalog-path="config.appium.session_timeout_ms">
-            <span>Session start timeout (ms)</span>
+            <span id={named('session')}>Session start timeout (ms)</span>
             <MillisecondsInput
+              aria-labelledby={named('session')}
+              aria-describedby={ios && !cloud ? hinted('session') : undefined}
               valueMs={current.session_timeout_ms}
               fallbackMs={180000}
               onChangeMs={value => onChange({ ...current, session_timeout_ms: value || undefined })}
             />
+            {ios && !cloud && (
+              <span id={hinted('session')} className="field-hint">
+                Use 600000 for the first start on an iPad: it also gives the build of the helper app more time (APEX sets appium:wdaLaunchTimeout from it, unless Capabilities do).
+              </span>
+            )}
           </label>
           <label data-catalog-path="config.appium.element_timeout_ms">
             <span>Element wait (ms)</span>
@@ -333,7 +340,7 @@ export default function AppiumRuntimeFields({
               )}
             </select>
             <span id={hinted('settle')} className="field-hint">
-              Taps end when the step&apos;s ready element shows, or else when the screen has changed and holds; app launches only with a ready element. Finding the element and the server round trip are left out.
+              Taps end when the element named in the step&apos;s &quot;Next screen&apos;s element&quot; field shows, or else when the screen has changed and holds; app launches only when they name one. Finding the element and the server round trip are left out.
             </span>
           </label>
           <label data-catalog-path="config.appium.timing.stable_ms">
@@ -476,12 +483,14 @@ export default function AppiumRuntimeFields({
               checked={evidence.device_log === true}
               // On iOS it keeps nothing; one that is on can still be turned off.
               disabled={ios && evidence.device_log !== true}
-              aria-describedby={ios ? deviceLogHintId : undefined}
+              aria-describedby={deviceLogHintId}
               onChange={e => setEvidence({ device_log: e.target.checked || undefined })}
             />
             <span>Keep the device log</span>
           </label>
-          {ios && <span id={deviceLogHintId} className="field-hint appium-wide">Android only; on an iPad APEX reads the log only to say why the app stopped.</span>}
+          <span id={deviceLogHintId} className="field-hint appium-wide">
+            {ios ? 'Android only; on an iPad APEX reads the log only to say why the app stopped.' : APPIUM_EVIDENCE_RETENTION_NOTE}
+          </span>
         </div>
         </AppiumAdvanced>
       </CanonicalSubGroup>

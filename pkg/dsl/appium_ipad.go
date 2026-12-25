@@ -84,27 +84,54 @@ func AppiumIOSWarnings(script *Script) []string {
 	return warnings
 }
 
-// appiumNamedAppWarning is for an iPad script that names no app at all: the
-// session then opens on the Home screen.
+// appiumNamedAppWarning is for an iPad script that opens no app: the session
+// then opens on the Home screen. The script's App ID (config.appium.app.id) opens
+// none by itself; a launch step does. A tap on the app's icon there cannot be
+// told from any other tap, so such a script is warned too.
 func appiumNamedAppWarning(script *Script) string {
 	cfg := script.Config.Appium
-	if !deviceprovider.OwnIOS(cfg.Provider.Name, cfg.Capabilities) || cfg.App.ID != "" || cfg.App.Ref != "" {
+	if !deviceprovider.OwnIOS(cfg.Provider.Name, cfg.Capabilities) || cfg.App.Ref != "" {
 		return ""
 	}
-	for _, name := range []string{"bundleId", "app", "browserName"} {
+	for _, name := range []string{"bundleId", "app", "browserName", "initialDeeplinkUrl"} {
 		if deviceprovider.CapabilityWritten(cfg.Capabilities, name) {
 			return ""
 		}
 	}
-	named := false
+	opened := false
 	visitScriptActions(script, func(_ string, action Action) {
-		bundle, _ := action.Params["bundle_id"].(string)
-		named = named || strings.TrimSpace(bundle) != ""
+		opened = opened || appiumOpensApp(action, cfg.App.ID)
 	})
-	if named {
+	if opened {
 		return ""
 	}
-	return "The script names no app, so the session opens on the Home screen and a crash of your app may not be counted. Add the installed app's bundle ID as appium:bundleId in config.appium.capabilities. To find it, run on the Mac: xcrun devicectl device info apps --include-all-apps --device <udid>."
+	if id := strings.TrimSpace(cfg.App.ID); id != "" {
+		return fmt.Sprintf("The script does not seem to open the app: its App ID (config.appium.app.id) only names it, so the session opens on the Home screen. Enter %s as App bundle ID in iPad setup (appium:bundleId in config.appium.capabilities), or start with an app launch step.", id)
+	}
+	return "The script does not seem to open an app, so the session opens on the Home screen and a crash of your app may not be counted. Add the installed app's bundle ID as appium:bundleId in config.appium.capabilities. To find it, run on the Mac: xcrun devicectl device info apps --include-all-apps --device <udid>."
+}
+
+// appiumOpensApp reports a step that brings an app to the front. A launch step
+// without a bundle id opens the app of the script's App ID.
+func appiumOpensApp(action Action, appID string) bool {
+	bundle, _ := action.Params["bundle_id"].(string)
+	switch strings.ToLower(strings.TrimSpace(action.Type)) {
+	case "appium_launch_app":
+		return strings.TrimSpace(bundle) != "" || strings.TrimSpace(appID) != ""
+	case "appium_activate_app":
+		return strings.TrimSpace(bundle) != ""
+	case "appium_execute":
+		command, _ := action.Params["script"].(string)
+		switch strings.ToLower(strings.Join(strings.Fields(command), "")) {
+		case "mobile:launchapp", "mobile:activateapp", "mobile:deeplink":
+			return true
+		case "mobile:simctl":
+			args, _ := action.Params["args"].(map[string]any)
+			simctl, _ := args["command"].(string)
+			return simctl == "launch" || simctl == "openurl"
+		}
+	}
+	return false
 }
 
 // appiumFreezeCheckWarning says when an accessibilityDeadline the script

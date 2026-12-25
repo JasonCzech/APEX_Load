@@ -1,11 +1,11 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 
 import type { AppiumConfig } from '../types/scripts'
 import {
-  IPAD_SIGNING_IDENTITY, ipadAppDataWarning, ipadBundleID, ipadCapability, ipadUDID, capabilitySwitchedOn, withIPadBundleID, withIPadKeepSignedIn,
+  IPAD_SIGNING_IDENTITY, ipadAppDataWarning, ipadAppIDFollows, ipadBundleID, ipadCapability, ipadUDID, ipadUnopenedAppID, capabilitySwitchedOn, withIPadBundleID, withIPadKeepSignedIn,
   withIPadProvisioning, withIPadSigning, withIPadTeamID, withIPadUDID,
 } from './appiumIPadModel'
-import { appiumDeviceCloud, appiumEvidenceWith } from './appiumRuntimeModel'
+import { APPIUM_EVIDENCE_RETENTION_NOTE, appiumDeviceCloud, appiumEvidenceWith } from './appiumRuntimeModel'
 import { preserveWorkspaceScopeHref } from '../workspaceScopeHref'
 import { secretReferenceNames } from './protocolRuntimeOptions'
 
@@ -26,7 +26,7 @@ const SIGNING_FIELDS = [
 export function AppiumVideoNote({ id, cloud }: { id: string; cloud: boolean }) {
   return (
     <span id={id} className="field-hint">
-      The video shows everything on the screen, the sign-in and notifications too, so use synthetic data and a test account.
+      The video shows everything on the screen, the sign-in and notifications too, so use synthetic data and a test account. {APPIUM_EVIDENCE_RETENTION_NOTE}
       {!cloud && <>
         {' '}A real iPad on your own Appium server needs iPadOS 18 or newer and a root tunnel on its Mac. Recording may slow the iPad.{' '}
         <a href={preserveWorkspaceScopeHref(HELD_IPADS_HELP, window.location.hash)} target="_blank" rel="noreferrer">Set up video: Held iPads in Help</a>
@@ -51,12 +51,15 @@ export default function AppiumIPadSetup({ config, connection, localChosen, capab
   onChange: (config: AppiumConfig) => void
 }) {
   const id = useId()
+  const bundleField = useRef<HTMLInputElement>(null)
+  // The App ID as the bundle ID field was entered: clearing the field brings it back. follows: typing changes both.
+  const edited = useRef<{ appID?: string; follows: boolean }>({ follows: false })
+  const [usedAppID, setUsedAppID] = useState('')
   const provider = (config.provider?.name || '').trim().toLowerCase()
   const cloud = appiumDeviceCloud(provider)
   const udid = ipadUDID(config)
   const listed = (config.devices?.length ?? 0) > 0
-  // While the author has emptied the bundle id field, it does not refill with the App ID under the cursor.
-  const [bundleCleared, setBundleCleared] = useState(false)
+  const unopenedAppID = ipadUnopenedAppID(config)
   const teamNeedsIdentity = !!ipadCapability(config, 'xcodeOrgId') && !ipadCapability(config, 'xcodeSigningId')
   const udidReferences = secretReferenceNames(udid)
   const udidOff = !udid && (listed
@@ -76,6 +79,14 @@ export default function AppiumIPadSetup({ config, connection, localChosen, capab
         : ''
   const warning = ipadAppDataWarning(config)
   const video = config.evidence?.video === true
+
+  const fillFromAppID = () => {
+    onChange(withIPadBundleID(config, unopenedAppID))
+    setUsedAppID(unopenedAppID)
+    // The button goes away with this change; focus moves to the field it filled.
+    bundleField.current?.focus()
+    edited.current = { appID: unopenedAppID, follows: true }
+  }
 
   return (
     <div className="appium-ipad-setup" role="group" aria-labelledby={`${id}-title`}>
@@ -121,18 +132,28 @@ export default function AppiumIPadSetup({ config, connection, localChosen, capab
         <div className="runtime-field-with-tip">
           <label htmlFor={`${id}-bundle`}>App bundle ID</label>
           <input
+            ref={bundleField}
             id={`${id}-bundle`}
             autoComplete="off"
             spellCheck={false}
-            value={bundleCleared && !ipadCapability(config, 'bundleId') ? '' : ipadBundleID(config)}
+            value={ipadBundleID(config)}
             disabled={capabilitiesBroken}
             aria-describedby={`${id}-bundle-hint`}
             placeholder="com.example.shop"
-            onChange={event => { setBundleCleared(event.target.value.trim() === ''); onChange(withIPadBundleID(config, event.target.value)) }}
-            onBlur={() => setBundleCleared(false)}
+            onFocus={() => { edited.current = { appID: config.app?.id, follows: ipadAppIDFollows(config) } }}
+            onChange={event => onChange(withIPadBundleID(config, event.target.value, edited.current))}
           />
+          {unopenedAppID && (
+            <span className="field-hint" data-unopened-app>
+              The App ID {unopenedAppID} does not open the app by itself.{' '}
+              <button type="button" className="btn btn-secondary btn-sm" disabled={capabilitiesBroken} onClick={fillFromAppID}>Use it as App bundle ID</button>
+            </span>
+          )}
+          <span className="sr-only" role="status" data-app-id-used>
+            {usedAppID && usedAppID === ipadBundleID(config) && `App bundle ID set to ${usedAppID}.`}
+          </span>
           <span id={`${id}-bundle-hint`} className="field-hint">
-            The app as installed on the iPad; without it the session opens on the Home screen. To find it, ask the app&apos;s developers{!cloud && ', or run on the Mac: xcrun devicectl device info apps --include-all-apps --device followed by the UDID'}.
+            The app as installed on the iPad; without it the session opens on the Home screen, unless the script names an app file or a step opens the app. To find it, ask the app&apos;s developers{!cloud && ', or run on the Mac: xcrun devicectl device info apps --include-all-apps --device followed by the UDID'}.
           </span>
         </div>
         <div className="full-width">
@@ -206,7 +227,7 @@ export default function AppiumIPadSetup({ config, connection, localChosen, capab
           </div>
         )}
         {!cloud && <span className="full-width field-hint">
-          The first start on an iPad builds a helper app and can take minutes. If it times out, set Session start timeout (under Advanced, in Transport &amp; connections) to 600000 ms. Opening time counts as the group&apos;s run time, so give the group that long on top of what it measures. Help, Held iPads has a complete example and the settings for later runs.
+          The first start on an iPad builds a helper app and can take minutes. For it, set Session start timeout (under Advanced, in Transport &amp; connections) to 600000 ms: the build then gets more time too, unless Capabilities set appium:wdaLaunchTimeout. Opening time counts as the group&apos;s run time, so give the group that long on top of what it measures. Help, Held iPads has a complete example and the settings for later runs.
         </span>}
       </div>
     </div>

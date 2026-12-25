@@ -16974,6 +16974,8 @@ paths:
                                 format: int64
                               failure_reason:
                                 type: string
+                              failure_reason_plain:
+                                type: string
                               first_step_at:
                                 type: string
                                 format: date-time
@@ -17027,6 +17029,8 @@ paths:
                               thermal_end:
                                 type: string
                               thermal_start:
+                                type: string
+                              video_recording:
                                 type: string
                               vuser_id:
                                 type: integer
@@ -18946,10 +18950,16 @@ paths:
                         device_evidence_deleted:
                           type: object
                           properties:
+                            content_sha256:
+                              type: string
                             deleted_at:
                               type: string
                               format: date-time
                             files:
+                              type: array
+                              items:
+                                type: string
+                            replaced_manifest_sha256:
                               type: array
                               items:
                                 type: string
@@ -548789,10 +548799,16 @@ paths:
                   device_evidence_deleted:
                     type: object
                     properties:
+                      content_sha256:
+                        type: string
                       deleted_at:
                         type: string
                         format: date-time
                       files:
+                        type: array
+                        items:
+                          type: string
+                      replaced_manifest_sha256:
                         type: array
                         items:
                           type: string
@@ -576201,6 +576217,8 @@ paths:
                               format: int64
                             failure_reason:
                               type: string
+                            failure_reason_plain:
+                              type: string
                             first_step_at:
                               type: string
                               format: date-time
@@ -576254,6 +576272,8 @@ paths:
                             thermal_end:
                               type: string
                             thermal_start:
+                              type: string
+                            video_recording:
                               type: string
                             vuser_id:
                               type: integer
@@ -579319,10 +579339,16 @@ paths:
                       device_evidence_deleted:
                         type: object
                         properties:
+                          content_sha256:
+                            type: string
                           deleted_at:
                             type: string
                             format: date-time
                           files:
+                            type: array
+                            items:
+                              type: string
+                          replaced_manifest_sha256:
                             type: array
                             items:
                               type: string

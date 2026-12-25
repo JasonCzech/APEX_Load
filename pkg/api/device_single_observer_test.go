@@ -23,14 +23,14 @@ func TestSingleDeviceThatNeverOpenedIsJudged(t *testing.T) {
 	}
 
 	test := &ManagedTest{}
-	noteRemoteDeviceSessionErrorsLocked(test, []generatorrpc.TransactionMetric{
-		{Group: "Load", Name: "GET /", ErrorMessage: "refused"},
-		{Group: "iPad", Name: deviceSessionAction, ErrorMessage: "start the appium session: unlock the iPad (after 3 s)"},
-		{Group: "iPad", Name: deviceSessionAction, ErrorMessage: "start the appium session: later (after 1 s)"},
+	noteRemoteDeviceSessionErrorsLocked(test, []generatorrpc.GroupMetric{
+		{Name: "Load"},
+		{Name: "iPad", DeviceSessionError: "start the appium session: the iPad is busy"},
+		{Name: "iPad", DeviceSessionError: "start the appium session: timed out"},
 	})
 	status, reason = deviceGroupsFinalState([]TestGroup{ipad}, none, "COMPLETE", "")
 	reason = withDeviceSessionError([]TestGroup{ipad}, reason, test.remoteDeviceErrors)
-	if want := noDeviceOpenedError + ": unlock the iPad (after 3 s)"; status != "FAILED" || reason != want {
+	if want := noDeviceOpenedError + ": the Appium server refused the session" + deviceSessionDetails; status != "FAILED" || reason != want {
 		t.Fatalf("alone: %s %q, want %q", status, reason, want)
 	}
 	if got := withDeviceSessionError([]TestGroup{ipad}, "something else", test.remoteDeviceErrors); got != "something else" {

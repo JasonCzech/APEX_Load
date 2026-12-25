@@ -160,6 +160,7 @@ import {
   OBSERVER_MAX_VUSERS,
   remapIndexMapOnRemove,
   restoreObserverRoleSnapshot,
+  scaleGroupStagesToPeak,
   validateAggregateVUserDemand,
   validateGroupExecutionEnvelope,
   type ObserverRoleClampSnapshot,
@@ -204,7 +205,7 @@ import TrafficProfileRunSettings from './TrafficProfileRunSettings'
 import ConfiguredGeneratorChips from './ConfiguredGeneratorChips'
 import { formatEstimate } from './generatorNames'
 import { trafficProfileMappingForGroup } from './trafficProfilePreviewModel'
-import { CSV_DRIVEN_SHAPE_ID, deviceCountText, deviceGroupsProblem } from './deviceGroupModel'
+import { CSV_DRIVEN_SHAPE_ID, SINGLE_DEVICE_STAGES_NOTE, deviceCountText, deviceGroupsProblem, groupInitUnavailableNote } from './deviceGroupModel'
 import { useEffectiveInputs } from './useEffectiveInputs'
 import { groupOverridesFor, normalizeGroupName, overrideCount } from './inputsModel'
 import { type EffectiveInputsGroup, type EffectiveInputsIssue, type EffectiveInputsRequest, type EffectiveInputsResponse, type GroupParameterOverrides } from '../types/inputs'
@@ -3479,6 +3480,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       ),
     }))
     setLoadModelValidation(null)
+  }
+
+  // A group of one device hides the stages the form still holds for it: more
+  // VUsers bring them back, at the new size.
+  const updateActiveGroupVUsers = (vusers: number) => {
+    const stages = activeStageGroup.singleDevice ? form.groups[activeGroupIndex]?.stages : undefined
+    updateScenarioGroup(activeGroupIndex, stages?.length ? { vusers, stages: scaleGroupStagesToPeak(stages, vusers) } : { vusers })
   }
 
 	const updateSteppedRamp = (definitionPatch?: Partial<SteppedRampDefinition>, scope?: 'scenario' | 'group', durationOverride?: string) => {
@@ -7019,7 +7027,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       </div>
                       <select id={`scenario-group-init-${index}`} className="settings-input" value={group.initialization} onChange={event => updateScenarioGroup(index, { initialization: event.target.value as ScenarioFormGroup['initialization'] })}>
                         <option value="at_runtime">Init/teardown per VUser</option>
-                        <option value="at_once">Init/teardown once per group</option>
+                        <option value="at_once" disabled={Boolean(group.deviceCount || group.singleDevice)}>Init/teardown once per group{groupInitUnavailableNote(group)}</option>
                       </select>
                     </div>
                   </div>
@@ -7111,6 +7119,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 	      // An observer runs at its own size for the whole model: the model's numbers size the load groups.
 	      const guidedObserverNote = activeStageGroup.deviceCount
 	        ? <p className="scenario-assignment-copy secondary" data-testid="guided-observer-note">{activeGroupLabel} runs one VUser per listed device for the whole run ({deviceCountText(activeStageGroup.deviceCount)}); this profile does not size it.</p>
+	        : activeStageGroup.singleDevice && !isGoalDriven
+	        ? <p className="scenario-assignment-copy secondary" data-testid="guided-observer-note">{activeGroupLabel} runs one device from its start offset to the end of the run; this profile does not size or ramp it.</p>
 	        : activeStageGroup.role === 'observer'
 	        ? <p className="scenario-assignment-copy secondary" data-testid="guided-observer-note">{activeGroupLabel} is an observer canary: it follows this profile's timing at its own {activeStageGroup.vusers} VUser{activeStageGroup.vusers === 1 ? '' : 's'}; the VUser numbers here do not size it.</p>
 	        : null
@@ -7419,9 +7429,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                           onPointerUp={releaseVUserSliderMax}
                           onPointerCancel={releaseVUserSliderMax}
                           onBlur={releaseVUserSliderMax}
-                          onChange={event => updateScenarioGroup(activeGroupIndex, {
-                            vusers: clampVUsersForRole(Number(event.target.value), activeStageGroup.role, activeGroupScript?.protocol, 1),
-                          })}
+                          onChange={event => updateActiveGroupVUsers(clampVUsersForRole(Number(event.target.value), activeStageGroup.role, activeGroupScript?.protocol, 1))}
                         />
                         <input
                           id="scenario-group-vusers-input"
@@ -7431,9 +7439,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                           min={1}
                           max={activeGroupVUserMax}
                           value={activeStageGroup.vusers}
-                          onChange={event => updateScenarioGroup(activeGroupIndex, {
-                            vusers: clampVUsersForRole(Number(event.target.value), activeStageGroup.role, activeGroupScript?.protocol, 1),
-                          })}
+                          onChange={event => updateActiveGroupVUsers(clampVUsersForRole(Number(event.target.value), activeStageGroup.role, activeGroupScript?.protocol, 1))}
                         />
                       </div>
 					</div>}
@@ -7527,12 +7533,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     Use simple ramp
                   </button>
                 )}
-                {!activeStageGroup.deviceCount && <button type="button" className="btn btn-secondary" onClick={activeStageGroup.stages.length > 0 ? addStage : enableDefaultStages}>
+                {!activeStageGroup.deviceCount && !activeStageGroup.singleDevice && <button type="button" className="btn btn-secondary" onClick={activeStageGroup.stages.length > 0 ? addStage : enableDefaultStages}>
                   {activeStageGroup.stages.length > 0 ? '+ Add stage' : 'Enable stages'}
                 </button>}
               </div>
             </div>
-            {selectedShape && !activeStageGroup.deviceCount && (
+            {selectedShape && !activeStageGroup.deviceCount && !activeStageGroup.singleDevice && (
               <p className="scenario-assignment-copy secondary">
                 Regeneration uses the selected {selectedShape.support.name} shape plus {activeGroupLabel}'s current peak and scenario duration.
               </p>
@@ -7589,7 +7595,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <p className="scenario-assignment-copy secondary">Peak staged VUsers: {maxStageVUsers(activeStageGroup.stages) || 0}. Validation will reject stages missing duration plus either VUsers or TPS.</p>
               </div>
             ) : (
-              <p className="scenario-assignment-copy secondary">{activeStageGroup.deviceCount ? `This group has a device list (${deviceCountText(activeStageGroup.deviceCount)}): it runs one VUser per device from start to end, so it takes no stages.` : 'Simple ramp is active for this group. Enable advanced stages to define stair-step intervals and per-step VUser/TPS targets.'}</p>
+              <p className="scenario-assignment-copy secondary">{activeStageGroup.deviceCount ? `This group has a device list (${deviceCountText(activeStageGroup.deviceCount)}): it runs one VUser per device from start to end, so it takes no stages.` : activeStageGroup.singleDevice ? SINGLE_DEVICE_STAGES_NOTE : 'Simple ramp is active for this group. Enable advanced stages to define stair-step intervals and per-step VUser/TPS targets.'}</p>
             )}
             </div>
           </div>

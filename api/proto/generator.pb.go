@@ -5136,8 +5136,12 @@ type GroupMetric struct {
 	// for any other group and from a generator that predates it, which is not
 	// zero.
 	DevicesOpened *int32 `protobuf:"varint,10,opt,name=devices_opened,json=devicesOpened,proto3,oneof" json:"devices_opened,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// device_session_error is why the first of the group's device sessions that
+	// failed did not open; empty when none failed. It can hold the driver's own
+	// words, so the controller shows only its own reason for it.
+	DeviceSessionError string `protobuf:"bytes,11,opt,name=device_session_error,json=deviceSessionError,proto3" json:"device_session_error,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *GroupMetric) Reset() {
@@ -5238,6 +5242,13 @@ func (x *GroupMetric) GetDevicesOpened() int32 {
 		return *x.DevicesOpened
 	}
 	return 0
+}
+
+func (x *GroupMetric) GetDeviceSessionError() string {
+	if x != nil {
+		return x.DeviceSessionError
+	}
+	return ""
 }
 
 // HTTPVersionMix counts HTTP actions by negotiated version (1.1, 2, 3,
@@ -11483,7 +11494,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x1ftest_dropped_subscriber_batches\x18\t \x01(\x03H\x00R\x1ctestDroppedSubscriberBatches\x88\x01\x01\x12/\n" +
 	"\x13collection_sequence\x18\n" +
 	" \x01(\x04R\x12collectionSequenceB\"\n" +
-	" _test_dropped_subscriber_batches\"\x94\x04\n" +
+	" _test_dropped_subscriber_batches\"\xc6\x04\n" +
 	"\vGroupMetric\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
 	"\ractive_vusers\x18\x02 \x01(\x05R\factiveVusers\x126\n" +
@@ -11495,7 +11506,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x16throughput_cap_waiting\x18\b \x01(\x01H\x01R\x14throughputCapWaiting\x88\x01\x01\x12\x1c\n" +
 	"\tcompleted\x18\t \x01(\bR\tcompleted\x12*\n" +
 	"\x0edevices_opened\x18\n" +
-	" \x01(\x05H\x02R\rdevicesOpened\x88\x01\x01B\x17\n" +
+	" \x01(\x05H\x02R\rdevicesOpened\x88\x01\x01\x120\n" +
+	"\x14device_session_error\x18\v \x01(\tR\x12deviceSessionErrorB\x17\n" +
 	"\x15_completed_iterationsB\x19\n" +
 	"\x17_throughput_cap_waitingB\x11\n" +
 	"\x0f_devices_opened\"\xb6\x06\n" +

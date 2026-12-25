@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppiumConfig, ScriptDefinition } from '../types/scripts'
 import RuntimeFields from './AppiumRuntimeFields'
-import { ipadFreezeCheck, withIPadFreezeCheck } from './appiumIPadModel'
+import { ipadFreezeCheck, ipadUnopenedAppID, withIPadFreezeCheck } from './appiumIPadModel'
 import { appiumAppFileProblem, appiumAppWith, appiumDeviceSummary, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
 import { CanonicalGroupFilterContext } from './runtime-settings/canonicalGroupFilter'
 import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
@@ -699,14 +699,91 @@ describe('the iPad setup', () => {
     }
   })
 
-  it('clears a bundle id that differs from the App ID without refilling it under the cursor', async () => {
-    await mount({ capabilities: { platformName: 'iOS', 'appium:bundleId': 'com.example.a' }, app: { id: 'com.example.b' } })
-    await act(async () => text('App bundle ID').focus())
+  it('shows only the bundle id that is sent, and offers an App ID that opens nothing', async () => {
+    await mount({ capabilities: { platformName: 'iOS' }, app: { id: 'com.example.b' } })
+    expect(text('App bundle ID').value).toBe('')
+    expect(setup().querySelector('[data-unopened-app]')!.textContent).toContain('The App ID com.example.b does not open the app by itself.')
+    await click(setup().querySelector<HTMLButtonElement>('[data-unopened-app] button')!)
+    expect(config.capabilities).toEqual({ platformName: 'iOS', 'appium:bundleId': 'com.example.b' })
+    expect(config.app).toEqual({ id: 'com.example.b' })
+    expect(text('App bundle ID').value).toBe('com.example.b')
+    expect(setup().querySelector('[data-unopened-app]')).toBeNull()
+
+    // The keyboard goes on in the field, and the change is said.
+    expect(document.activeElement).toBe(text('App bundle ID'))
+    expect(setup().querySelector('[data-app-id-used]')!.textContent).toBe('App bundle ID set to com.example.b.')
+
+    // Clearing the field, at once or letter by letter, undoes the button only.
+    for (const step of [[''], ['com.example', 'c', '']]) {
+      for (const value of step) await type(text('App bundle ID'), value)
+      expect(config).toEqual({ capabilities: { platformName: 'iOS' }, app: { id: 'com.example.b' } })
+      await click(setup().querySelector<HTMLButtonElement>('[data-unopened-app] button')!)
+    }
+
+    // Another App ID stays as it is.
+    await type(text('App bundle ID'), 'com.example.a')
+    await type(raw(), '{"platformName": "iOS", "appium:bundleId": "com.example.c"}')
     await type(text('App bundle ID'), '')
     expect(text('App bundle ID').value).toBe('')
+    expect(config.app).toEqual({ id: 'com.example.a' })
+  })
+
+  it('lets an App ID that followed the bundle ID follow what is typed after clearing it', async () => {
+    const both = (id: string) => ({ capabilities: { platformName: 'iOS', 'appium:bundleId': id }, app: { id } })
+    await mount(both('com.example.shopp'))
+    await act(async () => text('App bundle ID').focus())
+    await type(text('App bundle ID'), '')
+    expect(config.app).toEqual({ id: 'com.example.shopp' })
+    for (const value of ['c', 'com.example.shop']) await type(text('App bundle ID'), value)
+    expect(config).toEqual(both('com.example.shop'))
+
+    // Also one that the button filled in.
+    await type(text('App bundle ID'), '')
     await act(async () => text('App bundle ID').blur())
-    // The App ID is still there and is shown once the field is left.
-    expect(text('App bundle ID').value).toBe('com.example.b')
+    await click(setup().querySelector<HTMLButtonElement>('[data-unopened-app] button')!)
+    await type(text('App bundle ID'), '')
+    await type(text('App bundle ID'), 'com.example.new')
+    expect(config).toEqual(both('com.example.new'))
+  })
+
+  it('leaves an App ID that names another app when the bundle ID is cleared and typed again', async () => {
+    await mount({ capabilities: { platformName: 'iOS', 'appium:bundleId': 'com.example.a' }, app: { id: 'com.example.b' } })
+    await act(async () => text('App bundle ID').focus())
+    for (const value of ['', 'com.example.c']) await type(text('App bundle ID'), value)
+    expect(config).toEqual({ capabilities: { platformName: 'iOS', 'appium:bundleId': 'com.example.c' }, app: { id: 'com.example.b' } })
+  })
+
+  it('knows what else opens an app', () => {
+    const app = { id: 'com.example.shop' }
+    expect(ipadUnopenedAppID({ capabilities: { platformName: 'iOS' }, app })).toBe('com.example.shop')
+    expect(ipadUnopenedAppID({ capabilities: { platformName: 'iOS', 'kobiton:app': 'kobiton-store:v123' }, app })).toBe('')
+    expect(ipadUnopenedAppID({ capabilities: { platformName: 'iOS' }, app: { ...app, ref: '/builds/shop.ipa' } })).toBe('')
+    expect(ipadUnopenedAppID({ capabilities: { 'appium:options': { app: '/builds/shop.ipa' } }, app })).toBe('')
+    expect(ipadUnopenedAppID({ capabilities: { browserName: 'Safari' }, app })).toBe('')
+    expect(ipadUnopenedAppID({ capabilities: { platformName: 'iOS' } })).toBe('')
+  })
+
+  it('says beside the switches how long the files are kept', async () => {
+    await mount(NEW_IPAD)
+    expect(setup().textContent).toContain('deleted some time after the run: 7 days, unless')
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await mount({ capabilities: { platformName: 'Android' } })
+    for (const name of ['Record the device screen', 'Keep the device log']) {
+      expect(document.getElementById(box(name).getAttribute('aria-describedby')!)!.textContent).toContain('Device evidence retention days')
+    }
+  })
+
+  it('says that the session start timeout also gives the helper app time, on an own iPad only', async () => {
+    await mount(NEW_IPAD)
+    const field = () => container.querySelector('[data-catalog-path="config.appium.session_timeout_ms"]')!
+    expect(field().textContent).toContain('appium:wdaLaunchTimeout')
+    for (const other of [{ ...NEW_IPAD, provider: { name: 'kobiton' } }, { capabilities: { platformName: 'Android' } }]) {
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      await mount(other)
+      expect(field().textContent).not.toContain('appium:wdaLaunchTimeout')
+    }
   })
 
   it('has fields for signing, and fills the identity a team ID needs', async () => {

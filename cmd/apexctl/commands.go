@@ -219,6 +219,9 @@ func waitCmd() {
 			out["sla_evaluated"] = sla.Evaluated
 			out["sla_breached"] = sla.Breached
 			out["sla_incomplete"] = sla.Incomplete
+			if len(sla.DeviceNotes) > 0 {
+				out["device_notes"] = sla.DeviceNotes
+			}
 			if len(sla.Details) > 0 {
 				out["sla_details"] = sla.Details
 			}
@@ -382,6 +385,9 @@ func statusJSONOutput(report *runcontract.SLABreachReport, failed bool) map[stri
 		"sla_breached":   report.SLABreached,
 		"sla_incomplete": report.SLAIncomplete,
 		"failed":         failed,
+	}
+	if len(report.DeviceNotes) > 0 {
+		out["device_notes"] = report.DeviceNotes
 	}
 	if len(report.Details) > 0 {
 		out["sla_details"] = report.Details

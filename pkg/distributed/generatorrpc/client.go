@@ -424,6 +424,9 @@ type GroupMetric struct {
 	// opened so far in the run; nil for any other group and from a generator
 	// that predates it.
 	DevicesOpened *int32
+	// DeviceSessionError is why the group's first failed device session did
+	// not open. It can hold the driver's own words.
+	DeviceSessionError string
 }
 
 type MetricAggregate struct {
@@ -801,6 +804,7 @@ type GeneratorStats struct {
 	// in the batch's stats.
 	DevicesOpened         int32
 	DevicesOpenedReported bool
+	DeviceSessionError    string
 
 	CompletedIterations int64
 	// ThroughputCapWaiting is the mean number of the group's VUsers that
@@ -3187,6 +3191,7 @@ func groupMetricsFromProto(in []*pb.GroupMetric) []GroupMetric {
 		if group.DevicesOpened != nil {
 			opened := max(group.GetDevicesOpened(), 0)
 			groups[len(groups)-1].DevicesOpened = &opened
+			groups[len(groups)-1].DeviceSessionError = group.GetDeviceSessionError()
 		}
 	}
 	return groups

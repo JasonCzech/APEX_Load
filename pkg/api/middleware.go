@@ -1274,6 +1274,9 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 		"script-src 'self' " + LightDashboardScriptCSPSource() + "; " +
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
 		"img-src 'self' data: blob:; " +
+		// Device video is played from a blob: address when the page has to
+		// fetch the clip itself (the desktop workspace opened in a browser).
+		"media-src 'self' blob:; " +
 		"font-src 'self' data: https://fonts.gstatic.com; " +
 		"connect-src 'self' ws: wss: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; " +
 		"worker-src 'self' blob:; " +

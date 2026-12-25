@@ -43,11 +43,14 @@ const (
 
 // What a stop's text says when the log named no reason.
 const (
-	stopNotAsked       = "iOS does not say why"
-	stopNotLogged      = "the device's log does not say why"
-	stopLogCut         = "the device's log did not reach back far enough to say why"
-	stopLogEmpty       = "the device's log has nothing from that time, so the reason is not known"
-	stopLogUnread      = "the device's log could not be read, so the reason is not known"
+	stopNotAsked  = "iOS does not say why"
+	stopNotLogged = "the device's log does not say why"
+	stopLogCut    = "the device's log did not reach back far enough to say why"
+	stopLogEmpty  = "the device's log has nothing from that time, so the reason is not known"
+	stopLogUnread = "the device's log could not be read, so the reason is not known"
+	// mayHaveLeft follows the reason of an end that iOS chose, after a step that
+	// was not followed to its screen: nothing showed the app leaving the front.
+	mayHaveLeft        = "; it was not seen to leave the front, but may have"
 	stopInUnknownWords = "iOS logged that the app ended, in a form APEX Load does not know yet"
 )
 
@@ -61,6 +64,9 @@ func (a *Appium) addStopReason(ctx context.Context, event *crashEvent) {
 	if a.readsStopReason() && !event.reasoned {
 		exit := a.stopReason(ctx, event.app, a.expectedApp().aliveFrom)
 		event.note, event.closed, event.reasoned = exit.reason, exit.fromOutside, true
+		if event.unsure && exit.byMemory {
+			event.note += mayHaveLeft
+		}
 	}
 }
 
@@ -116,6 +122,10 @@ func (a *Appium) readHostLog(ctx context.Context) (hostLog, error) {
 	var log hostLog
 	err := a.driver.call(readCtx, http.MethodPost, "/session/"+url.PathEscape(a.session)+logPaths[0], map[string]string{"type": iosLogType}, &log)
 	a.takeOwnExit(log.entries)
+	if err == nil {
+		// Each entry is read once, whichever app the read is for.
+		a.noteExitsBehind(log)
+	}
 	return log, err
 }
 

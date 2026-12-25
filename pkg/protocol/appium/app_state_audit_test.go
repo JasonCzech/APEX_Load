@@ -121,33 +121,53 @@ func TestIOSCrashInAPauseIsNotBlamedOnTheNextStep(t *testing.T) {
 	}
 }
 
-// After a tap that did not settle the app may have left the front: an end for
-// memory found after a pause is then no crash.
-func TestIOSMemoryEndAfterAnUnsettledTapIsNoCrash(t *testing.T) {
-	for name, test := range map[string]struct {
-		exit    string
-		pause   bool
-		crashes int
-	}{
-		"memory, after a pause":  {jetsamExit, true, 0},
-		"crash, after a pause":   {segvExit, true, 1},
-		"memory, on the tap too": {jetsamExit, false, 1},
-	} {
+// An app last seen in front stopped there, whatever ended it and however long
+// the pause was after a step that did not settle.
+func TestIOSEndInFrontAfterAnUnsettledStepIsACrash(t *testing.T) {
+	steps := map[string]protocol.Action{
+		"tap":    tap(map[string]any{"settle": "none"}),
+		"typing": {Name: "Type", Type: "appium_type", Target: "Search", Value: "shoes"},
+		"swipe":  {Name: "Swipe", Type: "appium_execute", Params: map[string]any{"script": "mobile: swipe", "args": map[string]any{"direction": "up"}}},
+	}
+	for name, step := range steps {
+		for _, exit := range []string{jetsamExit, killExit} {
+			fake := &fakeAppium{}
+			device := startShop(t, fake, nil)
+			if result := run(t, device, step); !result.Success {
+				t.Fatal(result.ErrorMessage)
+			}
+			logged(fake, 0, boardExit(shopApp, exit))
+			// Two answers before the step, one as the restart waits for the end.
+			setStates(fake, appStateNotRunning, appStateNotRunning, appStateNotRunning, appStateForeground)
+			paused(device)
+			result := run(t, device, snap())
+			if !isCrash(result) || device.crash.crashes != 1 || appNote(result) != nil || !strings.Contains(result.ErrorMessage, mayHaveLeft) || strings.Contains(result.ErrorMessage, inBack) {
+				t.Errorf("%s, %s: %d crashes, %q %v", name, exit, device.crash.crashes, result.ErrorMessage, appNote(result))
+			}
+			if after := run(t, device, snap()); !after.Success || activated(fake) != 1 {
+				t.Errorf("%s, %s: started %d times, then %q", name, exit, activated(fake), after.ErrorMessage)
+			}
+		}
+	}
+}
+
+// Where an answer, or the script, showed that it had left the front, iOS ending
+// it is no crash, after such a step too.
+func TestIOSEndAfterItWasSeenToLeaveIsNoCrash(t *testing.T) {
+	for name, step := range map[string]protocol.Action{"seen": tap(map[string]any{"settle": "none"}), "sent away": homeButton} {
 		fake := &fakeAppium{}
 		device := startShop(t, fake, nil)
-		if !test.pause {
-			logged(fake, 0, boardExit(shopApp, test.exit))
-			setStates(fake, appStateNotRunning)
+		if name == "seen" {
+			setStates(fake, appStateBackground)
+		} else {
+			setStates(fake, appStateSuspended)
 		}
-		result := run(t, device, tap(map[string]any{"settle": "none"}))
-		if test.pause {
-			logged(fake, 0, boardExit(shopApp, test.exit))
-			setStates(fake, appStateNotRunning, appStateNotRunning, appStateForeground)
-			paused(device)
-			result = run(t, device, activateShop)
-		}
-		if device.crash.crashes != test.crashes || result.Success != (test.crashes == 0) {
-			t.Errorf("%s: %d crashes, %q", name, device.crash.crashes, result.ErrorMessage)
+		run(t, device, step)
+		logged(fake, 0, boardExit(shopApp, jetsamExit))
+		setStates(fake, appStateNotRunning)
+		paused(device)
+		if result := run(t, device, snap()); !result.Success || device.crash.crashes != 0 || appNote(result) != AppEndedInBackground {
+			t.Errorf("%s: %d crashes, %q %v", name, device.crash.crashes, result.ErrorMessage, appNote(result))
 		}
 	}
 }

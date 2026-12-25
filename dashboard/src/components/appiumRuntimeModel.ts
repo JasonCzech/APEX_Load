@@ -142,6 +142,9 @@ function serverHost(serverURL: string): string {
   }
 }
 
+/** Said where device evidence is switched on; the editor does not load the system settings, so the number is the default. */
+export const APPIUM_EVIDENCE_RETENTION_NOTE = 'Device video, screenshots and logs are deleted some time after the run: 7 days, unless your administrator changed Device evidence retention days in Settings. Download what you want to keep.'
+
 /** Device screen recording segment bounds (config.appium.evidence.video_segment_seconds). */
 export const APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS = 120
 export const APPIUM_DEFAULT_IOS_VIDEO_SEGMENT_SECONDS = 60

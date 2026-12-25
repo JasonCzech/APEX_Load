@@ -185,7 +185,7 @@ func TestDeviceEvidenceRetentionExpiresDownloads(t *testing.T) {
 	if reply := harDownloadRequest(t, server, deviceBase+"/artifacts/"+deviceVideoName, "device-editor", harEditor); reply.Code != http.StatusOK {
 		t.Fatalf("download within a 30-day retention: %d", reply.Code)
 	}
-	if err := validateArchiveRetentionSettings(ArchiveRetentionSettings{DefaultRetentionDays: 1, DeviceEvidenceRetentionDays: -1}); err == nil {
+	if err := validateArchiveRetentionSettings(ArchiveRetentionSettings{DefaultRetentionDays: 1, DeviceEvidenceRetentionDays: -2}); err == nil {
 		t.Fatal("a negative device evidence retention was accepted")
 	}
 }

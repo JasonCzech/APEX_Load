@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -46,7 +47,7 @@ func (tr *TestRunner) recoverUploadedArchiveWithoutSource(ctx context.Context, j
 	if err != nil {
 		return true, err
 	}
-	bucket, err := runtime.openBucket(ctx)
+	bucket, err := openArchiveObjectBucket(ctx, runtime)
 	if err != nil {
 		return true, err
 	}
@@ -66,7 +67,25 @@ func (tr *TestRunner) recoverUploadedArchiveWithoutSource(ctx context.Context, j
 	// The crash may precede creation of the snapshot-backfill dirty intent.
 	// Schedule one normal refresh atomically with catalog completion, preserving
 	// any newer dirty token. Never edit an already uploaded immutable version.
-	identity.RequireAdjunctRefresh = true
+	// A version that only lost its expired device files skipped no such step;
+	// a refresh would rewrite it, and saved comparisons would read as stale.
+	test := managedTestFromRecord(durable)
+	canDrop := tr.archiveRefreshOutbox() != nil && tr.isExecutionLeader()
+	deviceDeletion, deviceDeletionOnly, err := tr.uploadedDeviceDeletion(ctx, job.TestID, inspection.manifest, data)
+	if err != nil {
+		// The files of a held deletion may still be in the catalogued version:
+		// the job is tried again rather than committed on a failed read.
+		if canDrop && !errors.Is(err, errCataloguedManifestGone) && tr.deviceDeletionHeld(ctx, test, record) {
+			return true, fmt.Errorf("an interrupted deletion of old device files must not be completed now, and the current archive could not be read: %w", err)
+		}
+		slog.Warn("could not tell which device files an interrupted publication deleted; the deletion gets no audit event", "test_id", job.TestID, "error", err)
+	}
+	identity.RequireAdjunctRefresh = !deviceDeletionOnly
+	if deviceDeletion != nil && canDrop {
+		if dropped, err := tr.dropHeldDeviceDeletion(ctx, job, test, deviceDeletionOnly); dropped || err != nil {
+			return true, err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
@@ -78,6 +97,8 @@ func (tr *TestRunner) recoverUploadedArchiveWithoutSource(ctx context.Context, j
 		return true, err
 	}
 	if committed {
+		tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
+		tr.recordDeviceEvidenceDeletion(test, deviceDeletion)
 		tr.attachFinalizedRunArchive(job.TestID, record, identity)
 	}
 	return true, nil

@@ -174,11 +174,24 @@ func TestIOSScriptWithoutAnAppWarns(t *testing.T) {
 		delete(script.Config.Appium.Capabilities, "appium:bundleId")
 		return script
 	}
-	if warnings := AppiumIOSWarnings(bare("local")); len(warnings) != 1 || !strings.Contains(warnings[0], "names no app") || strings.Contains(warnings[0], testIPad) {
+	if warnings := AppiumIOSWarnings(bare("local")); len(warnings) != 1 || !strings.Contains(warnings[0], "does not seem to open an app") || strings.Contains(warnings[0], testIPad) {
 		t.Errorf("no app: %q", warnings)
 	}
 	for name, change := range map[string]func(*Script){
-		"App ID": func(s *Script) { s.Config.Appium.App.ID = "com.example.shop" },
+		"App ID and a launch step": func(s *Script) {
+			s.Config.Appium.App.ID = "com.example.shop"
+			s.Actions = append(s.Actions, Action{Name: "Open", Type: "appium_launch_app", Target: "Home", Params: map[string]any{"mode": "cold"}})
+		},
+		"a launch command": func(s *Script) {
+			s.Actions = append(s.Actions, Action{Name: "Open", Type: "appium_execute", Params: map[string]any{"script": "mobile: launchApp", "args": map[string]any{"bundleId": "com.example.shop"}}})
+		},
+		"a simulator's launch command": func(s *Script) {
+			s.Actions = append(s.Actions, Action{Name: "Open", Type: "appium_execute", Params: map[string]any{"script": "mobile: simctl", "args": map[string]any{"command": "launch", "args": []any{"com.example.shop"}}}})
+		},
+		"a simulator's link": func(s *Script) {
+			s.Actions = append(s.Actions, Action{Name: "Open", Type: "appium_execute", Params: map[string]any{"script": "mobile: simctl", "args": map[string]any{"command": "openurl", "args": []any{"shop://home"}}}})
+		},
+		"a first link": func(s *Script) { s.Config.Appium.Capabilities["appium:initialDeeplinkUrl"] = "shop://home" },
 		"a launch step's bundle id": func(s *Script) {
 			s.Actions = append(s.Actions, Action{Name: "Open", Type: "appium_activate_app", Params: map[string]any{"bundle_id": "com.example.shop"}})
 		},
@@ -189,6 +202,30 @@ func TestIOSScriptWithoutAnAppWarns(t *testing.T) {
 		change(script)
 		if warnings := AppiumIOSWarnings(script); len(warnings) != 0 {
 			t.Errorf("%s: %q", name, warnings)
+		}
+	}
+}
+
+// An App ID names the app and opens nothing, and neither does closing the app.
+func TestIOSAppIDAloneWarns(t *testing.T) {
+	for name, change := range map[string]func(*Script){
+		"taps only": func(*Script) {},
+		"a closing step": func(s *Script) {
+			s.Actions = append(s.Actions, Action{Name: "Grant", Type: "appium_execute", Params: map[string]any{"script": "mobile: simctl", "args": map[string]any{"command": "privacy", "args": []any{"grant", "camera"}}}})
+			s.Actions = append(s.Actions, Action{Name: "Close", Type: "appium_terminate_app", Params: map[string]any{"bundle_id": "com.example.shop"}})
+		},
+	} {
+		script := ipadScript("local", map[string]any{"appium:udid": testIPad})
+		delete(script.Config.Appium.Capabilities, "appium:bundleId")
+		script.Config.Appium.App.ID = "com.example.shop"
+		change(script)
+		warnings := AppiumIOSWarnings(script)
+		if len(warnings) != 1 || !strings.Contains(warnings[0], "does not seem to open the app") || !strings.Contains(warnings[0], "Enter com.example.shop as App bundle ID") {
+			t.Errorf("%s: %q", name, warnings)
+		}
+		script.Config.Appium.Capabilities["appium:bundleId"] = "com.example.shop"
+		if warnings := AppiumIOSWarnings(script); len(warnings) != 0 {
+			t.Errorf("%s, with a bundle id: %q", name, warnings)
 		}
 	}
 }

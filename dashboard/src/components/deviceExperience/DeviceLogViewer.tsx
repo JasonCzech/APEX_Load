@@ -4,8 +4,9 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import type { DeviceEvidenceArtifactEntry, DeviceLogRow, DeviceSessionLog } from '../../types'
 import { getErrorMessage } from '../../utils/errorUtils'
 import { reportTime } from '../runReport/metricVocabulary'
-import DesktopApiResourceLink from '../DesktopApiResourceLink'
-import { deviceArtifactCrossOrigin, deviceArtifactNeedsFetch, deviceArtifactPath, deviceArtifactUrl, deviceExperienceApi } from './deviceExperienceApi'
+import DeviceArtifactDownload from './DeviceArtifactDownload'
+import { deviceExperienceApi } from './deviceExperienceApi'
+import { deviceEvidenceExpiryText } from './deviceLaneModel'
 import {
   crashExcerptRows,
   crashLineForExcerpt,
@@ -68,6 +69,8 @@ interface Props {
   omittedText?: string
   canRead: boolean
   expired?: boolean
+  /** When the log stops being shown and is deleted (the list's expires_at). */
+  expiresAt?: string
   evidenceLoading?: boolean
   evidenceUnavailable?: boolean
   origin?: number
@@ -154,42 +157,8 @@ function samePlace(request: PageRequest): PageRequest {
   return {}
 }
 
-/** A failed download's text for a device log. */
-function logDownloadError(message: string): string {
-  // The status as the fetch fallback ("(403 …)") or the native save
-  // ("returned 403 …") words it.
-  if (/\b403\b/.test(message)) return 'The device log needs editor access.'
-  if (/\b410\b/.test(message)) return 'This device log is past its retention.'
-  return message
-}
-
 function crashLabel(kind: string): string {
   return kind === 'app_not_responding' ? 'Not responding' : kind === 'native_crash' ? 'Native crash' : 'Crash'
-}
-
-/**
- * The whole scrubbed log from the editor-only artifact route: a download
- * link in a browser (opened in a new tab when the API is on another origin,
- * where a browser ignores download); on the desktop app (whose API
- * capability a link cannot carry) the shared desktop resource link saves it
- * through the native bridge.
- */
-function DeviceLogDownload({ testId, name }: { testId: string; name: string }) {
-  const [error, setError] = useState('')
-  if (deviceArtifactNeedsFetch()) {
-    return (
-      <>
-        <DesktopApiResourceLink className="btn btn-sm btn-ghost" href={deviceArtifactPath(testId, name)} filename={name} mode="download" onError={message => setError(logDownloadError(message))}>Download</DesktopApiResourceLink>
-        {error && <span className="device-log-note" role="alert">{error}</span>}
-      </>
-    )
-  }
-  const otherOrigin = deviceArtifactCrossOrigin() !== undefined
-  return (
-    <a className="btn btn-sm btn-ghost" href={deviceArtifactUrl(testId, name)} download={name} target={otherOrigin ? '_blank' : undefined} rel={otherOrigin ? 'noopener noreferrer' : undefined}>
-      Download
-    </a>
-  )
 }
 
 /**
@@ -201,7 +170,7 @@ function DeviceLogDownload({ testId, name }: { testId: string; name: string }) {
  * timeline: choosing it selects the step at that time, and selecting a step
  * shows the log from that step.
  */
-export default function DeviceLogViewer({ testId, laneLabel, sessionKey, logs, omitted, omittedText, canRead, expired = false, evidenceLoading = false, evidenceUnavailable = false, origin, clock = false, focus, onSelectTime }: Props) {
+export default function DeviceLogViewer({ testId, laneLabel, sessionKey, logs, omitted, omittedText, canRead, expired = false, expiresAt, evidenceLoading = false, evidenceUnavailable = false, origin, clock = false, focus, onSelectTime }: Props) {
   const [open, setOpen] = useState(false)
   const [logName, setLogName] = useState<string | undefined>(undefined)
   const [filters, setFilters] = useState<DeviceLogFilters>(NO_DEVICE_LOG_FILTERS)
@@ -466,6 +435,7 @@ export default function DeviceLogViewer({ testId, laneLabel, sessionKey, logs, o
   // A page's notes, counts and cursor show only once it is in.
   const data = pageData
   const noRows = state.status === 'ready' && rows.length === 0
+  const expiryNote = deviceEvidenceExpiryText('The log', expiresAt)
   const summary = logs.length === 0 ? 'not kept' : logs.length === 1 ? deviceLogSize(logs[0].bytes) : `${logs.length.toLocaleString()} logs`
 
   return (
@@ -531,7 +501,7 @@ export default function DeviceLogViewer({ testId, laneLabel, sessionKey, logs, o
             {state.moved && (
               <button type="button" className="btn btn-sm btn-ghost" onClick={startOver}>From the start</button>
             )}
-            {current && <DeviceLogDownload testId={testId} name={current.name} />}
+            {current && <DeviceArtifactDownload key={current.name} what="device log" testId={testId} name={current.name} label="Download log" />}
           </div>
           <p className="run-report-muted device-log-note">
             {deviceLogClockNote(info, logData?.linkable)}{' '}
@@ -540,6 +510,7 @@ export default function DeviceLogViewer({ testId, laneLabel, sessionKey, logs, o
             {omitted > 0 && omittedText ? ` ${omitted.toLocaleString()} of this lane's device logs were not kept: ${omittedText}.` : ''}
             {data?.crashes_truncated ? ' Only the first crashes are listed.' : ''}
           </p>
+          {expiryNote && <p className="run-report-muted device-log-note" role="note" data-testid="device-log-expiry">{expiryNote}</p>}
           {(data?.notes ?? []).map(note => <p key={note} className="run-report-muted device-log-note" role="note">{note}</p>)}
           {state.status === 'ready' && state.focusMissed && (
             <p className="run-report-muted device-log-note" role="note">

@@ -3483,6 +3483,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		if err := checkDeviceGroupEntry(index, name, group, groupIsOpenModel); err != nil {
 			return TestGroup{}, engine.GroupConfig{}, err
 		}
+	} else if !groupIsOpenModel {
+		if deviceStagesDropped, err = normalizeSingleDeviceEntry(index, &group, script.Protocol, role, scenarioMode); err != nil {
+			return TestGroup{}, engine.GroupConfig{}, err
+		}
 	}
 
 	vusers := group.VUsers
