@@ -3,6 +3,7 @@ package rca
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -702,7 +703,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			readyReplicas[place] = s
 		}
 	}
-	named := newEntities(graph)
+	named, ties := newEntities(graph), newChainGraph(graph)
 	all := signatures.All()
 	merged := map[string]*Hypothesis{}
 	// loose are those whose evidence nothing connects to their symptom: what
@@ -1080,7 +1081,20 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		}
 		became := map[string]string{}
 		for _, sig := range all {
-			if r := results[sig.Name]; r.Verdict == signatures.Supported {
+			if results[sig.Name].Verdict != signatures.Supported {
+				continue
+			}
+			best := Hypothesis{}
+			for i, part := range causesApart(sig, ctx, results[sig.Name], byID, ties) {
+				ctx, r, results, corroborated := part.ctx, part.result, results, corroborated
+				if part.apart {
+					results = maps.Clone(results)
+					results[sig.Name] = r
+					// The events on one of them are none of the others'.
+					absorbed := corroborated.absorbed
+					corroborated = named.corroborate(all, results, causes, byID)
+					corroborated.absorbed = absorbed
+				}
 				h := buildHypothesis(sig, r, symptom, causes, causeNodes, results, supported, phaseRef, fits, temporal, walk, ctx.Available, tuned.Signatures)
 				if best := strongestConnected(r.Supporting, tuned.Signatures); best != nil {
 					h.Path = walk.path(causeNodes[best.AnomalyID])
@@ -1111,9 +1125,13 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if attribution := states.attributions[symptom.ID]; attribution != nil {
 					h.explain(attribution, walk.located(r.Supporting, byID, reached, apart), slowedPhases(sig), graph.Resolve)
 				}
-				became[sig.Name] = merge(h, r)
-				if slices.Contains(corroborated.absorbed, sig.Name) && became[signatures.ProviderEvent.Name] == "" {
-					became[signatures.ProviderEvent.Name] = became[sig.Name]
+				id := merge(h, r)
+				// The verdict is of all of them, and names the surest.
+				if i == 0 || confidenceOrder(h.Confidence) < confidenceOrder(best.Confidence) || h.Confidence == best.Confidence && h.Score > best.Score {
+					best, became[sig.Name] = h, id
+				}
+				if slices.Contains(corroborated.absorbed, sig.Name) && len(corroborated.events[sig.Name]) > 0 && became[signatures.ProviderEvent.Name] == "" {
+					became[signatures.ProviderEvent.Name] = id
 				}
 			}
 		}
@@ -1309,6 +1327,67 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		return hypotheses, verdicts, OutcomeInsufficientEvidence, limitations
 	}
 	return hypotheses, verdicts, OutcomeNoSupportedHypothesis, limitations
+}
+
+// MaxCausesApart is how many things that changed one signature tells apart for a
+// symptom. When more did, what they have in common is likelier than that many
+// causes, so they are one hypothesis.
+const MaxCausesApart = 4
+
+// causePart is what a signature says of a symptom from one of the things that
+// changed, and what it was judged on. apart says there are others.
+type causePart struct {
+	ctx    signatures.Context
+	result signatures.Result
+	apart  bool
+}
+
+// causesApart divides a supported result between the things its connected
+// evidence is of, where each is a cause by itself: a database, a pool or a
+// dependency. Those the graph relates, one behind the other or by a name, are one.
+// Each is judged without the others' changes, and must hold on its own.
+func causesApart(sig signatures.Signature, ctx signatures.Context, r signatures.Result, byID map[string]Series, ties *chainGraph) []causePart {
+	whole := []causePart{{ctx: ctx, result: r}}
+	if !signatures.Downstream(sig.Name) && sig.Name != signatures.DatabaseWait.Name && sig.Name != signatures.PoolExhaustion.Name {
+		return whole
+	}
+	var things [][]signatures.Observation
+	for _, o := range r.Supporting {
+		if !o.Connected {
+			continue
+		}
+		one := []signatures.Observation{o}
+		things = slices.DeleteFunc(things, func(thing []signatures.Observation) bool {
+			same := slices.ContainsFunc(thing, func(other signatures.Observation) bool {
+				return other.Entity == o.Entity || ties.tie(byID[other.Series], byID[o.Series]) != notTied
+			})
+			if same {
+				one = append(one, thing...)
+			}
+			return same
+		})
+		things = append(things, one)
+	}
+	if len(things) < 2 || len(things) > MaxCausesApart {
+		return whole
+	}
+	var out []causePart
+	for i := range things {
+		others := map[string]bool{}
+		for j, thing := range things {
+			for _, o := range thing {
+				others[o.AnomalyID] = others[o.AnomalyID] || i != j
+			}
+		}
+		of := ctx
+		of.Observations = slices.DeleteFunc(slices.Clone(ctx.Observations), func(o signatures.Observation) bool { return others[o.AnomalyID] })
+		result := sig.Judge(of)
+		if result.Verdict != signatures.Supported {
+			return whole
+		}
+		out = append(out, causePart{of, result, true})
+	}
+	return out
 }
 
 // falsificationResult is a signature's as a hypothesis keeps it.
@@ -1566,27 +1645,39 @@ func strongestState(states []signatures.State) *signatures.State {
 // rankDeeperFirst lifts a hypothesis about something behind a dependency just
 // above the one that only names the dependency, when they share a symptom:
 // the deeper cause says why the dependency slowed or failed. One that is less
-// certain is lifted only when some of its evidence did not follow the symptom.
+// certain is lifted only when some of its evidence did not follow the symptom. The
+// two are one fault only when the cause is no less certain and lies behind every
+// dependency named: another that slowed has a cause of its own.
 func rankDeeperFirst(hypotheses []Hypothesis, walker graphWalker) []Hypothesis {
 	for i := 0; i < len(hypotheses); i++ {
 		if !signatures.Downstream(hypotheses[i].Signature) {
 			continue
 		}
 		behind := walker.reach(hypotheses[i].Nodes)
+		var each []map[string]bool
 		for _, id := range hypotheses[i].Nodes {
 			delete(behind, id)
+			each = append(each, walker.reach([]string{id}))
 		}
 		deeper := func(h Hypothesis) bool {
 			return !signatures.Downstream(h.Signature) && aboutSystem(h.Signature) && slices.ContainsFunc(h.Nodes, func(id string) bool { return behind[id] }) &&
 				shareAny(h.Symptoms, hypotheses[i].Symptoms) &&
 				(confidenceOrder(h.Confidence) <= confidenceOrder(hypotheses[i].Confidence) || !h.onlyFollows(hypotheses[i].Symptoms))
 		}
+		accounts := func(h Hypothesis) bool {
+			return confidenceOrder(h.earned) <= confidenceOrder(hypotheses[i].earned) && !slices.ContainsFunc(each, func(reached map[string]bool) bool {
+				return !slices.ContainsFunc(h.Nodes, func(id string) bool { return behind[id] && reached[id] })
+			})
+		}
 		var above, below []Hypothesis
 		var names []string
 		behindIt := ""
 		for j, h := range hypotheses {
 			if j != i && deeper(h) {
-				names, behindIt = append(names, h.Signature), cmp.Or(behindIt, h.ID)
+				names = append(names, h.Signature)
+				if behindIt == "" && accounts(h) {
+					behindIt = h.ID
+				}
 			}
 			switch {
 			case j <= i:

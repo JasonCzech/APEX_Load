@@ -2082,9 +2082,16 @@ device's launch and screen times.
   symptoms explained. A supported cause that
   lies behind a slow or failing dependency and explains one of the same
   symptoms then ranks just above that dependency's own hypothesis, because it
-  says why the dependency slowed. The best 100 are kept.
+  says why the dependency slowed. The two are one fault only when that cause's
+  evidence earned no less confidence and it lies behind every dependency the
+  other names. The best 100 are kept.
 - **What is one cause.** A symptom's connected evidence identifies its cause, so
-  two databases that wait behind different transactions are two hypotheses.
+  two databases that wait behind different transactions are two hypotheses. So are
+  two behind one transaction, and two pools or two slow or failing dependencies of
+  it, unless the graph relates them (one behind the other): each is judged by
+  itself, and the signature's verdict names the surest. When more than four
+  changed (`MaxCausesApart`), or one would not be supported alone, they stay one
+  hypothesis.
   Evidence connected to one symptom and not to another says nothing certain of
   the other, so the two never share a hypothesis or its confidence. Where a
   connected cause of at least `medium` confidence (other than one that only
