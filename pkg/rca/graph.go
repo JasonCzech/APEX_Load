@@ -276,7 +276,27 @@ func DependencyLabel(kind, target string) string {
 	if kind == "" {
 		return target
 	}
+	switch kind {
+	case "http", "websocket", "soap", "java_http":
+		// One host, however a script wrote it: letter case, or its scheme's own
+		// port. What follows a # is an operation, whose case counts.
+		host, operation, named := strings.Cut(target, "#")
+		host = strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(host), ":443"), ":80")
+		if target = host; named {
+			target += "#" + operation
+		}
+	}
 	return kind + ":" + target
+}
+
+// CanonicalDependency is a label as DependencyLabel gives it now, for one kept
+// from before.
+func CanonicalDependency(label string) string {
+	kind, target, named := strings.Cut(label, ":")
+	if !named {
+		return label
+	}
+	return DependencyLabel(kind, target)
 }
 func DependencyNodeID(label string) string { return NodeDependency + ":" + label }
 

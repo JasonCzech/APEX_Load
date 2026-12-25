@@ -47,6 +47,23 @@ func nodeOf(g Graph, id string) *GraphNode {
 	return nil
 }
 
+// One host is one dependency however a script wrote it.
+func TestDependencyLabelNamesOneHostOnce(t *testing.T) {
+	for _, c := range [][3]string{
+		{"http", "API.Shop.test:443", "http:api.shop.test"},
+		{"http", "api.shop.test:80", "http:api.shop.test"},
+		{"http", "api.shop.test:8443", "http:api.shop.test:8443"},
+		{"soap", "Shop.test:443#PlaceOrder", "soap:shop.test#PlaceOrder"},
+		{"websocket", "[::1]:443", "websocket:[::1]"},
+		{"kafka", "Orders:80", "kafka:Orders:80"},
+		{"", "Orders", "Orders"},
+	} {
+		if got := DependencyLabel(c[0], c[1]); got != c[2] || CanonicalDependency(got) != got || CanonicalDependency(c[0]+":"+c[1]) != c[2] && c[0] != "" {
+			t.Errorf("%q %q: %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}
+
 func TestGraphFromSmartscapeAndArchiveDependencies(t *testing.T) {
 	graph, limitations := BuildGraph(graphFixture(), nil)
 	api := DependencyNodeID("http:https://api.shop.local:443/cart")

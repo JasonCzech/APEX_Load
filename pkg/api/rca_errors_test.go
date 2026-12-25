@@ -181,6 +181,12 @@ func TestRCAMarkedTransactionFailsAsItsRequestDid(t *testing.T) {
 	}
 }
 
+func TestRCAErrorSignatureNamesNobody(t *testing.T) {
+	if got := rcaErrorSignature("session_lost: observer 1 (Jo.Perf+1@acme.test) was sent to sign in"); got != "session_lost: observer # (<email>) was sent to sign in" {
+		t.Fatal(got)
+	}
+}
+
 // Only HTTP answers with an HTTP status: other adapters record 500 whatever
 // failed, and gRPC its own codes.
 func TestRCAErrorStatusIsOnlyHTTPs(t *testing.T) {

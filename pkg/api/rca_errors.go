@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -443,12 +444,14 @@ func firstFailureBefore(a, b rca.FirstFailure) bool {
 }
 
 // rcaErrorSignature is error text fit to publish, to agents too: without
-// invisible characters, scrubbed again with the rules for bare tokens the
+// invisible characters and email addresses, scrubbed again with the rules for bare tokens the
 // archive leaves out, and with its numbers and IDs replaced.
 func rcaErrorSignature(message string) string {
-	text := stripAgentUnsafeRunes(strings.ToValidUTF8(message, "\uFFFD"), true)
+	text := emailAddress.ReplaceAllString(stripAgentUnsafeRunes(strings.ToValidUTF8(message, "\uFFFD"), true), "<email>")
 	return truncateRunes(normalizeArchiveErrorSignature(scrub.Value(text, scrub.Policy{})), maxErrorSignatureRunes)
 }
+
+var emailAddress = regexp.MustCompile(`[\w.!%+-]+@[\w-]+(?:\.[\w-]+)+`)
 
 // entry is a transaction's or action's counts, or nil once they gave way.
 func (c *errorCollector) entry(dimension, name string) *errorStats {
