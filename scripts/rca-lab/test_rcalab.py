@@ -103,6 +103,14 @@ class LabCase(unittest.TestCase):
         return json.loads((self.state / "ownership.json").read_text())
 
 
+class ClockTest(LabCase):
+    def test_skew_is_the_nodes_time_less_this_hosts(self):
+        self.up()
+        lab, times = self.lab(), iter((100.0, 100.4))
+        with mock.patch("rcalab.time.time", lambda: next(times)), mock.patch.object(Lab, "node", lambda _, *args: "102.700000000\n" if args == ("date", "+%s.%N") else ""):
+            self.assertAlmostEqual(lab.clock_skew_ms(), 2500)
+
+
 class OwnershipTest(LabCase):
     def test_up_records_what_it_makes_and_down_removes_only_that(self):
         self.host.containers[OTHER] = "someone-elses-cluster"

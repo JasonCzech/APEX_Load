@@ -26,7 +26,8 @@ type node struct {
 	_    [112]byte
 }
 
-const nodeBytes = 120
+// nodeBytes is what the allocator gives a node: its size class, not its size.
+const nodeBytes = 128
 
 // run replaces the work under way. The collector's works needs both of its
 // settings.

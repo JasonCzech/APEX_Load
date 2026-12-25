@@ -32,6 +32,7 @@ from rcalab import REPO, Lab, LabError, run, utc, without_paths, write_json
 STATE_SCHEMA = "apexload.rca_collection.v1"
 POLL = 5            # seconds between two looks at a run
 LOOKS = 5           # tries to look at it
+QUIET = 60          # seconds between the probe before a fault, whose load differs by kind, and the fault: the span of the longest query
 START_WAIT = 600    # seconds a run may take to come up
 END_WAIT = 1800     # seconds a run may take to end once its phases are over
 ADD_WAIT = 1800     # seconds its archive and analysis may take
@@ -106,6 +107,8 @@ class Collection:
         # apexctl checks the plan and says what its trials are and in which order: this
         # script and the labels cannot disagree on that.
         self.plan = json.loads(execute([apexctl, "rca", "trial", "plan", "--plan", str(self.plan_file)]).stdout)
+        for warning in self.plan.get("warnings", []):
+            say("the plan: " + warning)
         for trial in self.plan["trials"]:
             for fault in trial["faults"]:
                 if fault["kind"] not in rcafaults.FAULTS:
@@ -292,19 +295,26 @@ class Collection:
             if status in ENDED or time.monotonic() > deadline:
                 raise Discard("run_failed", f"the run did not come up: {status}")
             time.sleep(POLL)
-        self.stay(run_id, seconds["warm_up"] + seconds["steady"], "before the fault")
-        began = time.monotonic()
-        entries = []
+        before = seconds["warm_up"] + seconds["steady"]
+        quiet = min(QUIET, before)
+        self.stay(run_id, before - quiet, "before the fault")
+        entries, began = [], []
+
+        def ready() -> None:
+            # The first one starts the phase, once what its probe did has passed.
+            if not began:
+                self.stay(run_id, quiet, "before the fault")
+                began.append(time.monotonic())
         try:
             for fault in faults:
-                entries.append(rcafaults.apply(self.lab, fault["kind"], self.changes(fault), with_others=bool(entries)))
+                entries.append(rcafaults.apply(self.lab, fault["kind"], self.changes(fault), with_others=bool(entries), before_it=ready))
         except LabError as err:
             raise Discard("fault_unverified", str(err)) from None
         # A restart ends by itself, so its end is watched for at once. With other faults it
         # cannot be told from theirs, and counts until they are out.
         if [entry["kind"] for entry in entries] == ["restart"]:
             self.clear(entries.pop())
-        self.stay(run_id, seconds["fault"] - (time.monotonic() - began), "with the fault in force")
+        self.stay(run_id, seconds["fault"] - (time.monotonic() - began[0]), "with the fault in force")
         for entry in reversed(entries):
             self.clear(entry)
         self.stay(run_id, seconds["recovery"], "while the system recovered")

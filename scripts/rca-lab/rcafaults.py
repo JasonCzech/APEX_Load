@@ -37,6 +37,8 @@ CLEAR_WAIT = 150  # seconds its effect may take to go, a cold service's warm-up 
 CPU_WINDOW = 5
 WARM_SLACK_MS = 20  # how much slower than before it a restarted service may be, and be warm
 CONTROL_SLACK_MS = 100  # how much slower than before it a control may get
+FELT_MS = 20      # how much slower a client is served at least, for there to be a symptom: about what the engine takes for one
+MAX_SKEW_MS = 1000  # between this host's clock, which times the faults, and the node's, which times the metrics
 THROTTLED_SHARE = 0.3   # of the generator's periods; the engine calls a run suspect from 0.1
 NETEM = ("tc", "qdisc", "show", "dev", "eth0")
 
@@ -81,9 +83,10 @@ def cpu(lab: Lab, _params: dict) -> dict:
 def collector(lab: Lab, _params: dict) -> dict:
     name = "go_cpu_classes_gc_total_cpu_seconds_total"
     began, first = time.monotonic(), _samples(lab.scrape("service"), name)
-    time.sleep(CPU_WINDOW)
+    # The collector's work may take the service to its CPU limit, which is then no error.
+    seen = cpu(lab, _params)
     last, ended = _samples(lab.scrape("service"), name), time.monotonic()
-    return {**client(lab, _params), "gc_cpu_cores": round((last - first) / (ended - began), 4)}
+    return {**seen, "gc_cpu_cores": round((last - first) / (ended - began), 4)}
 
 
 def pool(lab: Lab, _params: dict) -> dict:
@@ -178,6 +181,14 @@ def slower(before: dict, now: dict, ms: float) -> bool:
     return before["median_ms"] is not None and now["median_ms"] is not None and now["median_ms"] >= before["median_ms"] + ms
 
 
+def felt(before: dict, now: dict) -> bool:
+    """Whether a client is served slower, or fails where it did not: without that there is
+    no symptom, and an analysis that names no cause is right."""
+    def failing(seen: dict) -> int:
+        return sum(n for status, n in seen["statuses"].items() if status == "0" or status >= "400")
+    return slower(before, now, FELT_MS) or failing(now) > failing(before)
+
+
 # --- the faults ---------------------------------------------------------------------------
 
 @dataclasses.dataclass(frozen=True)
@@ -194,42 +205,54 @@ class Fault:
     settings: dict = dataclasses.field(default_factory=dict)
     # What a client is answered because of it, besides 200.
     answers: tuple = ()
+    # What it is known to bring about besides: naming that too is not wrong.
+    consequences: tuple = ()
+    # Whether what holds checks says nothing of clients, so that felt has to as well.
+    unseen: bool = False
 
 
 FAULTS = {
     "cpu": Fault("busy loops in the service, up to its CPU limit", "service", {"cpu_workers": 4},
                  ("resource_pressure", "cpu_throttling"), cpu,
-                 lambda _b, n, _p: n["cpu_of_limit"] >= 0.9 and n["throttled_periods"] > 0, {"service": ("cpu_workers",)}),
+                 lambda _b, n, _p: n["cpu_of_limit"] >= 0.9 and n["throttled_periods"] > 0, {"service": ("cpu_workers",)}, unseen=True),
     "gc": Fault("allocation churn under a low heap limit", "service", {"gc_live_mib": 64, "gc_churn_mib": 100},
                 ("garbage_collection",), collector,
-                lambda _b, n, _p: n["gc_cpu_cores"] >= 0.1, {"service": ("gc_live_mib", "gc_churn_mib")}),
+                lambda _b, n, _p: n["gc_cpu_cores"] >= 0.1, {"service": ("gc_live_mib", "gc_churn_mib")},
+                # It retains memory, and marks it many times a second under a limit of half a CPU.
+                consequences=("resource_pressure", "cpu_throttling"), unseen=True),
     "pool": Fault("a small database pool whose connections are held", "service", {"pool_max": 2, "pool_hold_ms": 200},
                   ("pool_exhaustion",), pool,
                   lambda b, n, p: n["database_sessions"] <= p["pool_max"] and slower(b, n, p["pool_hold_ms"]), {"service": ("pool_max", "pool_hold_ms")}),
     "lock": Fault("transactions that hold every stock row", "postgres", {"lock_hold_ms": 2000},
                   ("database_wait",), lock,
-                  lambda b, n, p: n["blocked_sessions"] > 0 and slower(b, n, p["lock_hold_ms"] / 10), {"exporter": ("lock_hold_ms",)}),
+                  lambda b, n, p: n["blocked_sessions"] > 0 and slower(b, n, p["lock_hold_ms"] / 10), {"exporter": ("lock_hold_ms",)},
+                  # Orders that wait hold the service's connections.
+                  consequences=("pool_exhaustion",)),
     "restart": Fault("the service's pod is deleted, and the new one warms up slowly", "service", {},
                      ("cold_start",), pod_and_client,
-                     lambda b, n, _p: n["pod_uid"] != b["pod_uid"] and slower(b, n, 100)),
+                     lambda b, n, _p: n["pod_uid"] != b["pod_uid"] and slower(b, n, 100),
+                     # While there is no pod the gateway's calls fail, and it makes them again.
+                     consequences=("retries",)),
     "consumer_lag": Fault("the consumer takes longer over each message", "consumer", {"consumer_delay_ms": 500},
                           ("consumer_lag",), lag,
-                          lambda b, n, p: n["messages_behind"] >= 3 and slower(b, n, p["consumer_delay_ms"]), {"consumer": ("consumer_delay_ms",)}),
+                          lambda b, n, p: n["messages_behind"] >= 3 and slower(b, n, p["consumer_delay_ms"]), {"consumer": ("consumer_delay_ms",)},
+                          # A request that waited 10 s gets a 504, and the gateway makes it again.
+                          consequences=("retries",)),
     "rate_limit": Fault("the gateway refuses what is over a quota", "gateway", {"quota_rps": 20},
                         ("rate_limited",), refused,
                         lambda _b, n, _p: n["refused_share"] >= 0.3, {"gateway": ("quota_rps",)}, ("429",)),
     "retry_storm": Fault("the service fails a share of calls and the gateway keeps trying", "service", {"fail_percent": 60, "retry_attempts": 5},
                          ("retries",), amplification,
-                         lambda _b, n, _p: n["calls_per_request"] >= 1.5, {"service": ("fail_percent",), "gateway": ("retry_attempts",)}, ("503",)),
+                         lambda _b, n, _p: n["calls_per_request"] >= 1.5, {"service": ("fail_percent",), "gateway": ("retry_attempts",)}, ("503",), unseen=True),
     "network_db": Fault("delay and loss from the service to the database", "service", {"netem_delay_ms": 50, "netem_loss_percent": 5},
                         ("network_loss",), network,
-                        lambda b, n, p: n["delayed_packets"] > 0 and slower(b, n, 0.8 * p["netem_delay_ms"])),
+                        lambda b, n, p: n["delayed_packets"] > 0 and n["dropped_packets"] > 0 and slower(b, n, 0.8 * p["netem_delay_ms"])),
     "downstream": Fault("the service takes longer over each answer", "service", {"delay_ms": 300},
                         ("downstream_slowdown",), client,
                         lambda b, n, p: slower(b, n, 0.8 * p["delay_ms"]), {"service": ("delay_ms",)}),
     "payload": Fault("larger catalog answers", "service", {"payload_kib": 512},
                      ("payload_growth",), client,
-                     lambda _b, n, p: (n["mean_bytes"] or 0) >= 0.9 * 1024 * p["payload_kib"], {"service": ("payload_kib",)}),
+                     lambda _b, n, p: (n["mean_bytes"] or 0) >= 0.9 * 1024 * p["payload_kib"], {"service": ("payload_kib",)}, unseen=True),
     # A control too: the system is well, and what it is measured with is not.
     "generator": Fault("the load generator gets half of the CPU it needs, and the system is left alone", "generator", {"cpu_percent_of_used": 50},
                        ("load_generator",), generator,
@@ -354,27 +377,39 @@ def open_faults(lab: Lab) -> list[dict]:
     return [f for f in lab.journal() if f["cleared_at"] is None]
 
 
-def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False) -> dict:
+def in_step(lab: Lab) -> float:
+    """By how many milliseconds the node's clock is ahead of this host's; more than a little
+    and a fault's times say nothing of when the metrics changed."""
+    skew = round(lab.clock_skew_ms())
+    if abs(skew) > MAX_SKEW_MS:
+        raise LabError(f"the node's clock is {skew} ms ahead of this host's, and at most {MAX_SKEW_MS} ms either way will do: restart Docker, or wait until it is set")
+    return skew
+
+
+def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False, before_it: Callable[[], None] = lambda: None) -> dict:
+    """Put a fault in and verify it. before_it is called when all is ready for it."""
     fault, params, others = FAULTS[kind], parameters(kind, changes), open_faults(lab)
     if others and (not with_others or kind in ALONE or any(o["kind"] in (kind, *ALONE) for o in others)):
         raise LabError("already in force: " + ", ".join(o["kind"] for o in others))
     if kind == "restart" and any(o["target"] == "service" for o in others):
         raise LabError("a restart would undo the faults the service already has")
+    skew = in_step(lab)
     before = fault.measure(lab, params)
     if fault.holds(before, before, params) != (kind == "healthy") or not others and not answering(before, before, []):
         raise LabError(f"the system is not well before the fault: {before}")
     if kind == "generator":
         generator_quota(before, params)  # Whether there is one, before anything is recorded.
+    before_it()
     number = len(lab.journal()) + 1
     entry = {"id": f"{lab.owned['run_id']}-{number:04d}", "kind": kind, "target": fault.target, "parameters": params,
-             "expected_signatures": list(fault.expected), "applied_at": utc(), "cleared_at": None, "verified": False,
-             "clear_verified": False, "evidence": {"before": before}}
+             "expected_signatures": list(fault.expected), "expected_consequences": list(fault.consequences), "applied_at": utc(), "cleared_at": None,
+             "verified": False, "clear_verified": False, "clock_skew_ms": [skew], "evidence": {"before": before}}
     # Recorded first: a fault that is in force is always in the journal.
     lab.save_fault(entry)
     try:
         put_in(lab, kind, params, before)
         entry["verified"], entry["evidence"]["during"] = look_until(
-            lambda: fault.measure(lab, params), lambda seen: fault.holds(before, seen, params), HOLD_WAIT, once=kind == "healthy")
+            lambda: fault.measure(lab, params), lambda seen: fault.holds(before, seen, params) and (not fault.unseen or felt(before, seen)), HOLD_WAIT, once=kind == "healthy")
         if entry["verified"]:
             entry["evidence"]["containers"] = lab.containers()
         lab.save_fault(entry)
@@ -417,6 +452,11 @@ def clear(lab: Lab, entry: dict, check: bool = True) -> dict:
     entry["clear_verified"], entry["evidence"]["after"] = look_until(
         lambda: FAULTS[kind].measure(lab, params), gone, CLEAR_WAIT, once=kind == "healthy")
     entry["clear_verified_at"] = utc()
+    if check and entry["verified"]:
+        try:
+            entry.setdefault("clock_skew_ms", []).append(in_step(lab))
+        except LabError as err:
+            entry["verified"], entry["error"] = False, str(err)
     entry["cleared_at"] = entry["cleared_at"] or entry["clear_verified_at"]
     lab.save_fault(entry)
     return entry

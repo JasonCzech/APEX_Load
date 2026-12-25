@@ -193,6 +193,13 @@ class Lab:
             raise LabError("the lab was not finished: run down, then up")
         return self.execute(["docker", "exec", self.owned["node_id"], *args], timeout=timeout).stdout
 
+    def clock_skew_ms(self) -> float:
+        """How far the node's clock, which Prometheus stamps its samples with, is ahead of
+        this host's. On Docker Desktop they are two, and part when the host sleeps."""
+        began = time.time()
+        there = float(self.node("date", "+%s.%N"))
+        return (there - (began + time.time()) / 2) * 1000
+
     def pod(self, app: str) -> dict:
         """The app's one pod that is not on its way out."""
         pods = [p for p in json.loads(self.kubectl("get", "pods", "-l", "app=" + app, "-o", "json"))["items"]

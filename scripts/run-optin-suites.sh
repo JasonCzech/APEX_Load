@@ -259,7 +259,7 @@ run_suite "root-cause v2 on synthetic archives (50 seeds of each fault shape)" \
 run_suite "full PostgreSQL storage and API suites" \
   "--all and APEXLOAD_TEST_POSTGRES_URL (dedicated test database)" \
   "[[ ${run_all} == 1 && -n \"\${APEXLOAD_TEST_POSTGRES_URL:-}\" ]]" \
-  go test -tags postgres_integration -p 1 -timeout=150m -count=1 ./pkg/storage ./pkg/api
+  go test -tags postgres_integration -p 1 -timeout=150m -count=1 ./pkg/storage ./pkg/api ./cmd/apexrca-sut
 
 run_suite "multi-slot D5 scale-out PostgreSQL soak" \
   "--all and APEXLOAD_TEST_POSTGRES_URL (dedicated test database)" \

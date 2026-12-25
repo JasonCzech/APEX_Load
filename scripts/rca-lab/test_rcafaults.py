@@ -29,7 +29,7 @@ class FakeLab(Lab):
         self.set, self.netem, self.uid, self.cold = {}, False, 1, 0
         self.broken, self.deaf = set(), False
         self.restarts, self.sick, self.slow = {}, 0, 0
-        self.saturated = False
+        self.saturated, self.unfelt, self.lossless, self.skew_ms = False, False, False, 0
         self.quota, self.generator_starts, self.idle, self.generator_ticks = 0, 1, False, 0
         self.counts, self.gc, self.usage = {"gateway": 0.0, "service": 0.0}, 0.0, 0
 
@@ -89,6 +89,9 @@ class FakeLab(Lab):
             self.uid, self.cold = self.uid + 1, 3
         return LAG_SHOWN if self.value("consumer_delay_ms") else LAG_SHOWN.replace("9  ", "0  ")
 
+    def clock_skew_ms(self):
+        return self.skew_ms
+
     def node(self, *args, **_):
         if args[-1].endswith("cpu.max"):
             return "50000 100000\n"
@@ -98,7 +101,7 @@ class FakeLab(Lab):
             return f"usage_usec {self.usage * (10 ** 9 if busy else 1)}\nnr_throttled {self.usage * busy}\n"
         if "qdisc" in args and ("add" in args or "del" in args):
             self.netem = "add" in args
-        return NETEM_SHOWN if self.netem else "qdisc noqueue 0: root refcnt 2\n"
+        return (NETEM_SHOWN.replace("dropped 2", "dropped 0") if self.lossless else NETEM_SHOWN) if self.netem else "qdisc noqueue 0: root refcnt 2\n"
 
     def burst(self, method, path, requests, concurrency):
         self.cold = max(self.cold - 1, 0)
@@ -110,7 +113,8 @@ class FakeLab(Lab):
         # So many bursts in which an unplanned problem fails half of the rest.
         failed, self.sick = (requests - refused) // 2 if self.sick else 0, max(self.sick - 1, 0)
         wait = (10 + self.value("delay_ms") + 5 * self.value("pool_hold_ms") + self.value("lock_hold_ms") + 5 * self.value("consumer_delay_ms")
-                + 60 * self.netem + 400 * (self.cold > 0) + self.slow)
+                + 60 * self.netem + 400 * (self.cold > 0) + self.slow
+                + sum(30 for name in ("cpu_workers", "gc_churn_mib", "fail_percent", "payload_kib") if self.value(name) and not self.unfelt))
         return {"statuses": {"200": requests - refused - failed, **({"429": refused} if refused else {}), **({"502": failed} if failed else {})}, "median_ms": float(wait),
                 "mean_bytes": 1024 * (self.value("payload_kib") or 2)}
 
@@ -144,6 +148,56 @@ class FaultsTest(unittest.TestCase):
         fault, = self.lab.journal()
         self.assertFalse(fault["verified"])
         self.assertIsNotNone(fault["cleared_at"])
+
+    def test_a_fault_no_client_feels_is_no_label(self):
+        # An analysis that names no cause of nothing is right.
+        for kind in ("cpu", "gc", "retry_storm", "payload"):
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.lab.unfelt = True
+                with self.assertRaisesRegex(LabError, "did not show"):
+                    rcafaults.apply(self.lab, kind, [])
+                self.assertFalse(self.lab.journal()[0]["verified"] or any(self.lab.set.values()))
+        # Failures are felt, however fast they are.
+        before = {"statuses": {"200": 9, "503": 1}, "median_ms": 10.0}
+        for statuses, now, felt in (({"200": 10}, 25.0, False), ({"200": 10}, 30.0, True), ({"200": 8, "503": 2}, 10.0, True), ({"0": 10}, None, True)):
+            with self.subTest(statuses=statuses, now=now):
+                self.assertEqual(rcafaults.felt(before, {"statuses": statuses, "median_ms": now}), felt)
+
+    def test_network_loss_needs_a_lost_packet(self):
+        self.lab.lossless = True
+        with self.assertRaisesRegex(LabError, "did not show"):
+            rcafaults.apply(self.lab, "network_db", [])
+
+    def test_the_collectors_probe_says_what_the_cpu_limit_did(self):
+        during = rcafaults.apply(self.lab, "gc", [])["evidence"]["during"]
+        self.assertLessEqual({"gc_cpu_cores", "cpu_of_limit", "throttled_periods", "median_ms"}, set(during))
+
+    def test_clocks_that_part_make_no_label(self):
+        for skew in (-1500, 1500):
+            with self.subTest(skew=skew):
+                self.setUp()
+                self.lab.skew_ms = skew
+                with self.assertRaisesRegex(LabError, "clock"):
+                    rcafaults.apply(self.lab, "downstream", [])
+                self.assertEqual(self.lab.journal(), [])
+                self.lab.skew_ms = 40
+                entry = rcafaults.apply(self.lab, "downstream", [])
+                self.lab.skew_ms = skew
+                rcafaults.clear(self.lab, entry)
+                saved, = self.lab.journal()
+                self.assertEqual((saved["verified"], saved["clear_verified"], saved["clock_skew_ms"]), (False, True, [40]))
+                self.assertIn("clock", saved["error"])
+        self.setUp()
+        self.lab.skew_ms = 40
+        entry = rcafaults.clear(self.lab, rcafaults.apply(self.lab, "downstream", []))
+        self.assertEqual((entry["verified"], entry["clock_skew_ms"]), (True, [40, 40]))
+
+    def test_the_journal_says_what_a_fault_brings_about(self):
+        for kind, consequence in (("consumer_lag", "retries"), ("lock", "pool_exhaustion"), ("restart", "retries"), ("gc", "resource_pressure")):
+            with self.subTest(kind=kind):
+                self.setUp()
+                self.assertIn(consequence, rcafaults.apply(self.lab, kind, [])["expected_consequences"])
 
     def test_half_a_fault_is_taken_out_or_stays_open(self):
         # The service takes its half and the gateway does not answer, then or later.
@@ -378,7 +432,8 @@ class AgreementTest(unittest.TestCase):
         known = set()
         for path in (REPO / "pkg/rca/signatures").glob("*.go"):
             known |= set(re.findall(r'^\tName:\s+"(\w+)"', path.read_text(), re.M))
-        expected = {signature for fault in FAULTS.values() for signature in fault.expected}
+        expected = {signature for fault in FAULTS.values() for signature in (*fault.expected, *fault.consequences)}
+        self.assertFalse([kind for kind, fault in FAULTS.items() if set(fault.expected) & set(fault.consequences)])
         self.assertTrue(expected and expected <= known, expected - known)
 
     def test_enough_classes_for_the_corpus(self):
