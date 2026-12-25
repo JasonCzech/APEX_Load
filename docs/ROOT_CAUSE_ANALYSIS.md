@@ -1384,7 +1384,10 @@ device's launch and screen times.
   is one of the evidence kinds or `none`; `polarity` is `higher_is_worse` or
   `lower_is_worse` and defaults to the kind's own. A decision that confirms the
   kind and polarity a metric is declared with and gives no bound keeps its
-  declared limit, and none stops a metric from being another's limit. Decisions are revisioned
+  declared limit, and none stops a metric from being another's limit. `bound` is in
+  `unit`, or without one in the metric's own. When `unit` is not the unit the metric
+  is reported in, the bound is not used, a declared limit stays, and the analysis
+  says so (`metric_semantics_bound_unit`). Decisions are revisioned
   and have their own allowance of 1,000 per project. They are frozen into the
   evidence revision with their digest, the analysis's `metric_kinds` input, so
   a changed decision makes a new analysis. Of two that name one metric, the

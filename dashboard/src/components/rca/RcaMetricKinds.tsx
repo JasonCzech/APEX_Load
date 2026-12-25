@@ -75,12 +75,12 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
   // write saves a change of the decision read, and tells another person's change
   // of it from the controller's other refusals by what the metric's decision is
   // now.
-  const write = async (about: RcaMetricKindDefinition, read: RcaMetricKindDecision | undefined, done: string, run: () => Promise<unknown>) => {
+  const write = async (about: RcaMetricKindDefinition, read: RcaMetricKindDecision | undefined, done: string, run: () => Promise<unknown>, text = 'An analysis uses it once its run is analyzed again.') => {
     setBusy(true)
     setNotice(null)
     try {
       await run()
-      setNotice({ tone: 'success', title: done, text: 'An analysis uses it once its run is analyzed again.' })
+      setNotice({ tone: 'success', title: done, text })
       finish()
       setReload(value => value + 1)
     } catch (err) {
@@ -108,7 +108,9 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
     const current = editing || decisionFor(decisions || [], definition)
     void write(definition, current, current ? 'Decision changed' : 'Decision saved', () => current
       ? rcaMetricKindsApi.update(projectId, current, definition)
-      : rcaMetricKindsApi.create(projectId, clipRcaName(metricName(definition)), definition))
+      : rcaMetricKindsApi.create(projectId, clipRcaName(metricName(definition)), definition),
+    // The controller learns a metric's unit from its values, not when this is saved.
+    definition.bound !== undefined && definition.unit ? `An analysis uses it once its run is analyzed again, and the limit only if the metric is reported in ${definition.unit}. One that cannot use the limit says so in its limitations.` : undefined)
   }
   const edit = (row: RcaMetricKindDecision) => {
     setNotice(null)
@@ -177,6 +179,7 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
         <label className="settings-field">Limit it cannot pass (optional) <input className="settings-input" type="number" min={0} step="any" {...field('bound')} /></label>
       </>}
       <label className="settings-field">Unit (optional) <input className="settings-input" maxLength={64} {...field('unit')} /></label>
+      {draft.kind !== NONE && draft.bound.trim() !== '' && <p className="analysis-policy-note" role="note">The limit is used only if this is the unit the metric is reported in. Leave it empty to give the limit in the metric&apos;s own unit.</p>}
       {replaces && <p className="analysis-policy-note" role="note">This metric has a decision, which saving replaces.</p>}
       <div className="settings-inline-actions">
         <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>Save decision</button>

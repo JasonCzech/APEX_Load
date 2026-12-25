@@ -1918,6 +1918,7 @@ var rcaCodeTitles = map[string]string{
 	limitationProviderEventsCut:                  "Some provider events left out",
 	limitationRollingBaselineCut:                 "Some earlier runs not read",
 	rca.LimitationRollingInsufficient:            "Too few comparable earlier runs",
+	limitationMetricSemanticsBoundUnit:           "Decided limits in another unit than their metric's",
 	limitationRowWindowsWidened:                  "Counted on wider windows",
 	rca.LimitationChangesTruncated:               "More changes since the baseline than listed",
 	rca.LimitationSeriesCoarsened:                "Long series judged on wider buckets",

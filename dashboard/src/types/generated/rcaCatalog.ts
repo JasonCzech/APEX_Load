@@ -284,6 +284,7 @@ export const RCA_CODE_TITLES: Readonly<Record<string, string>> = {
   "management_series_truncated": "Some broker state left out",
   "mapping_opportunities_truncated": "More mappings to decide than shown",
   "messaging_dimensions_cut": "Some queues and topics left out",
+  "metric_semantics_bound_unit": "Decided limits in another unit than their metric's",
   "metric_semantics_keyword_only": "Metrics read from their names alone",
   "metric_semantics_override_conflict": "Conflicting decisions on what a metric measures",
   "mix_changed": "Transaction mix changed",

@@ -59,6 +59,19 @@ describe('RcaMetricKinds', () => {
     expect(control('Source ID')!.value).toBe('')
   })
 
+  it('does not promise that a limit in some unit will be used', async () => {
+    await render()
+    await set('Source ID', 'prom')
+    await set('Metric', 'busy')
+    await set('Measures', 'pool')
+    expect(container.textContent).not.toContain('The limit is used only if')
+    await set('Limit', '100')
+    expect(container.textContent).toContain('The limit is used only if this is the unit the metric is reported in.')
+    await set('Unit', 'connections')
+    await submit()
+    expect(container.textContent).toContain('the limit only if the metric is reported in connections.')
+  })
+
   it('gives a metric that is evidence of nothing no limit or direction', async () => {
     await render()
     await set('Source ID', 'prom')

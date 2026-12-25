@@ -2034,7 +2034,7 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 // that evidence was missing or cut, so they do not make the detection
 // coverage partial.
 var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, rca.LimitationSeriesCoarsened: true,
-	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationMetricSemanticsKeywordOnly: true, limitationMetricSemanticsOverrideConflict: true,
+	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationMetricSemanticsKeywordOnly: true, limitationMetricSemanticsOverrideConflict: true, limitationMetricSemanticsBoundUnit: true,
 	// The provider_events row says these.
 	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,

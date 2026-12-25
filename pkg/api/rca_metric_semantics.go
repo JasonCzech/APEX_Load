@@ -25,6 +25,7 @@ import (
 const (
 	limitationMetricSemanticsKeywordOnly      = "metric_semantics_keyword_only"
 	limitationMetricSemanticsOverrideConflict = "metric_semantics_override_conflict"
+	limitationMetricSemanticsBoundUnit        = "metric_semantics_bound_unit"
 )
 
 // Bounds on an operator's decision about a metric. A metric name is as long
@@ -103,10 +104,15 @@ func (m rcaMetricKind) semantics(unit string) signatures.Semantics {
 	if out.Kind == metricsemantics.KindNone {
 		out.Kind = ""
 	}
-	if m.Bound != nil && sameUnit(m.Unit, unit) {
+	if m.bounds(unit) {
 		out.Bound = signatures.Bound{Value: *m.Bound, Source: signatures.BoundOperator}
 	}
 	return out
+}
+
+// bounds reports whether the decision's limit applies to values in unit.
+func (m rcaMetricKind) bounds(unit string) bool {
+	return m.Bound != nil && sameUnit(m.Unit, unit)
 }
 
 // sourceMetric names a metric of a monitor source or an imported source.
@@ -124,6 +130,9 @@ type rcaMetricSemantics struct {
 	// was read by are conflicts, and those read by name alone keywords.
 	repeated, conflicts map[sourceMetric]bool
 	keywords            map[sourceMetric]string
+	// otherUnits are the metrics whose decided limit was not used, for it is in
+	// another unit than theirs, and both units.
+	otherUnits map[sourceMetric]string
 }
 
 type readExpression struct {
@@ -140,7 +149,7 @@ type readExpression struct {
 // decisions, which are in ID order: the first about a metric applies.
 func newRCAMetricSemantics(manifest *RunArchiveManifest, decisions []rcaMetricKind) *rcaMetricSemantics {
 	m := &rcaMetricSemantics{queries: map[sourceMetric]prometheus.Query{}, read: map[sourceMetric]readExpression{}, overrides: map[sourceMetric]rcaMetricKind{},
-		repeated: map[sourceMetric]bool{}, conflicts: map[sourceMetric]bool{}, keywords: map[sourceMetric]string{}}
+		repeated: map[sourceMetric]bool{}, conflicts: map[sourceMetric]bool{}, keywords: map[sourceMetric]string{}, otherUnits: map[sourceMetric]string{}}
 	for _, coverage := range manifest.MonitorCoverage {
 		if coverage.PrometheusSelection == nil {
 			continue
@@ -163,7 +172,8 @@ func newRCAMetricSemantics(manifest *RunArchiveManifest, decisions []rcaMetricKi
 // decided is the operator's decision about a metric, over what that is declared
 // to be. It says what the metric measures and leaves what it does not speak of:
 // that the metric is the limit of another and, where the two agree on the kind
-// and which way it worsens, the limit it has.
+// and which way it worsens, the limit it has. A limit decided in another unit
+// than the metric's is none, and is said to be.
 func (m *rcaMetricSemantics) decided(key sourceMetric, unit string, declared signatures.Semantics) (signatures.Semantics, string, bool) {
 	decision, ok := m.overrides[key]
 	if !ok {
@@ -172,11 +182,14 @@ func (m *rcaMetricSemantics) decided(key sourceMetric, unit string, declared sig
 	if m.repeated[key] {
 		m.conflicts[key] = true
 	}
+	if decision.Bound != nil && !decision.bounds(unit) {
+		m.otherUnits[key] = fmt.Sprintf(" (limit in %s, metric in %s)", decision.Unit, unit)
+	}
 	out := decision.semantics(unit)
 	out.Metric = declared.Metric
 	if out.Kind == declared.Kind && out.Polarity == declared.Polarity {
 		out.Summed, out.Blended = declared.Summed, declared.Blended
-		if decision.Bound == nil {
+		if !decision.bounds(unit) {
 			out.Bound, out.LimitedBy = declared.Bound, declared.LimitedBy
 		}
 	}
@@ -370,6 +383,10 @@ func (m *rcaMetricSemantics) limitations() []rca.Limitation {
 	if len(m.conflicts) > 0 {
 		out = append(out, rca.Limitation{Code: limitationMetricSemanticsOverrideConflict, Detail: fmt.Sprintf("more than one rca_metric_kind decision names each of %d metrics, and the one with the lowest ID applied: %s",
 			len(m.conflicts), listSourceMetrics(m.conflicts, func(bool) string { return "" }))})
+	}
+	if len(m.otherUnits) > 0 {
+		out = append(out, rca.Limitation{Code: limitationMetricSemanticsBoundUnit, Detail: fmt.Sprintf("the limit that an rca_metric_kind decision gives %d metrics was not used, for it is in another unit than the metric: %s; give it in the metric's unit",
+			len(m.otherUnits), listSourceMetrics(m.otherUnits, func(units string) string { return units }))})
 	}
 	return out
 }

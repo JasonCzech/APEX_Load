@@ -149,8 +149,23 @@ func TestRCAMetricKindDecisionsComeFirst(t *testing.T) {
 	if got, role, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: metricsemantics.KindNone})); got.Kind != "" || got.Source != signatures.SourceOverride || role != rca.RoleContext {
 		t.Fatalf("none: %+v %q", got, role)
 	}
-	if got, _, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: signatures.KindCPU, Bound: &bound, Unit: "cores"})); got.Bound.Source != "" {
+	if got, _, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: signatures.KindCPU, Bound: &bound, Unit: "cores"})); got.Bound.Source == signatures.BoundOperator {
 		t.Fatalf("a bound in another unit: %+v", got)
+	}
+	// A decided limit in another unit is not used, is said not to be, and does
+	// not take the limit the metric is declared with.
+	cpu := func(bound float64, unit string) (signatures.Bound, []rca.Limitation) {
+		got, _, m := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: signatures.KindCPU, Bound: &bound, Unit: unit}))
+		return got.Bound, m.limitations()
+	}
+	if got, said := cpu(0.9, "ratio"); got != (signatures.Bound{Value: 100, Source: signatures.BoundDeclared}) || limitationCodes(said) != limitationMetricSemanticsBoundUnit ||
+		!strings.Contains(said[0].Detail, "prom/host_cpu_percent (limit in ratio, metric in %)") {
+		t.Fatalf("a limit in another unit: %+v %v", got, said)
+	}
+	for _, unit := range []string{"", "%", "percent"} {
+		if got, said := cpu(90, unit); got != (signatures.Bound{Value: 90, Source: signatures.BoundOperator}) || len(said) != 0 {
+			t.Fatalf("a limit in %q: %+v %v", unit, got, said)
+		}
 	}
 	// A decision keeps the limit of what it only confirms, and a metric that is
 	// a limit stays one.
