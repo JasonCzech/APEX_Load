@@ -854,12 +854,17 @@ evidence.
   was always the same keeps the scale above. So does a bucket with nothing in it
   when more in a row are empty than ever were in the baseline, or than chance would
   string together (1%): at one completion a second an outage of three seconds is
-  found, and where single seconds were empty all along, one of five. Where more than
-  half of the buckets are empty, chance is 0.1%, the rate is judged by its mean too, and its
-  buckets are taken to vary at least as arrivals at random do: a completion every
-  third second that stops is found after about 20 seconds. With arrivals at
-  random, 200 s of nothing was found in 198 of 200 runs at 0.5 a second, 182 at 0.3,
-  150 at 0.2 and 77 at 0.1. A steady rate of 0.3 to 1 a second at random still shows
+  found, and where single seconds were empty all along, one of five. Where half of the
+  buckets or more are empty, the rate is judged by its mean too, and its
+  buckets are taken to vary at least as arrivals at random do. Completions may then
+  come several at once, as those of VUsers paced in lockstep do: they are taken to
+  arrive in groups as large as the median bucket that has any. Where more than half
+  are empty, chance is 0.1%: a completion, or a group, every third second that stops
+  is found after about 20 seconds, and one every tenth after about 65. The anomaly
+  begins at the first of the empty buckets. A shorter stop is not found, nor may be any
+  of a rate with something in fewer than about one bucket in ten. With arrivals at
+  random, 200 s of nothing was found in 200 of 200 runs at 0.5 a second, 186 at 0.3,
+  155 at 0.2 and 82 at 0.1. A steady rate of 0.3 to 1 a second at random still shows
   a change that is none in a fifth to two fifths of 400 s runs, mostly a rise from
   the few buckets its baseline began with. A change that arrives while noise still holds an
   anomaly open gets its own: the anomaly is cut where two levels fit it best,
@@ -1661,9 +1666,18 @@ device's launch and screen times.
   windows and in numbers of their own, so which seems to begin first is chance.
   Their order is unknown (`same_requests` in the chain), and neither a lag, a
   dose nor ending together counts for it. A dependency that changed only once the
-  symptom was under way still counts as later. One that was back to usual before the
-  symptom began, by more than both onsets' uncertainty, does not hold the change: it
-  is no evidence for it, and the verdict's reasons say so. Such evidence says where the
+  symptom was under way still counts as later. A transaction is
+  counted when it completes, which can be long after the call that slowed or failed
+  it. A dependency that was back to usual before the symptom began, by more than both
+  onsets' uncertainty, is therefore still evidence for as long as a transaction takes:
+  its p95 before the symptom, or in its first three buckets if that is longer, and the
+  p95 of its pauses, which its times leave out and the run's rows tell. The reasons
+  say how long before it was back. Where its change ended less than that after the
+  symptom began, the transaction's steps in the symptom's windows may be of later
+  calls, and do not say what the dependency added. One that was back longer before is
+  no evidence, and the verdict's reasons say so; it counts against the cause only when
+  the pauses are known. Distributions rebuilt from rows count a transaction where it
+  began, and allow for none of this. Such evidence says where the
   change is. Connected and large enough, it is `medium`. It is `high` only when
   most of the change is shown to be there: the symptom's own calls to the
   dependency hold at least half of it (as its steps measured, else at one call

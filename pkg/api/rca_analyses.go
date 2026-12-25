@@ -126,7 +126,8 @@ const (
 // archive.18: the series behind the leading hypotheses are kept as charts beside
 // the assessment, which does not rest on them.
 // archive.19: a time the run held a judged load at, that late or missing interval
-// summaries keep out of every steady level, is said (steady_time_not_judged).
+// summaries keep out of every steady level, is said (steady_time_not_judged),
+// and how long transactions paused inside, which their times leave out, is read.
 const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row

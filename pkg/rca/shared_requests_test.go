@@ -275,6 +275,124 @@ func TestADependencyThatWasBackBeforeTheSymptomIsNoPlaceOfIt(t *testing.T) {
 	}
 }
 
+// longCheckout is a transaction of about a minute that pays and reads a cart. For 40 s
+// from 200 s its payments change, and it itself for as long, some seconds later.
+func longCheckout(later int, failed bool, pauses time.Duration, known, cart bool) (GraphInput, []Series) {
+	rng := rand.New(rand.NewSource(26))
+	pulse := func(from int, before, by, noise float64) []float64 {
+		values := noisy(rng, callsSeconds, before, noise)
+		for i := from; i < from+40; i++ {
+			values[i] += by
+		}
+		return values
+	}
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments")}}
+	usual := 60_000.0
+	if pauses > 0 {
+		usual -= float64(pauses.Milliseconds())
+	}
+	slower, metric, kind := 9_000.0, "server_ms", signatures.KindDownstreamLatency
+	var series []Series
+	if failed {
+		metric, kind = "error_rate", signatures.KindDownstreamErrors
+		rate := onSeconds(detectSeries("transaction/checkout/error_rate", pulse(200+later, 1, 30, .3)))
+		rate.Kind, rate.Unit = SeriesErrorRate, "%"
+		series, slower = append(series, rate), 0
+	}
+	p95 := onSeconds(detectSeries("transaction/checkout/p95_ms", pulse(200+later, usual, slower, 100)))
+	p95.Pauses, p95.PausesKnown = pauses, known
+	series = append(series, p95)
+	of := func(label string, by float64) Series {
+		s := onSeconds(downstreamSeries(label, metric, kind, pulse(200, 80, by, 1.5)))
+		if failed {
+			s = onSeconds(downstreamSeries(label, metric, kind, pulse(200, 1, by/300, .3)))
+			s.Kind, s.Unit = SeriesErrorRate, "%"
+		}
+		return s
+	}
+	series = append(series, of("http:payments", 9_000))
+	if cart {
+		graph.Calls = append(graph.Calls, call("checkout", "GET /cart", "cart"))
+		series = append(series, of("http:cart", 0))
+	}
+	return graph, series
+}
+
+// A transaction is counted when it completes, after the rest of its steps and its
+// pauses: a dependency that was back by then may still hold its change, for as long
+// as a transaction takes.
+func TestATransactionCompletesLongAfterTheCallThatChangedIt(t *testing.T) {
+	const minute = time.Minute
+	for name, tc := range map[string]struct {
+		later              int
+		pauses             time.Duration
+		known, cart, found bool
+		reason             string
+	}{
+		"45 s later":                  {45, 0, true, true, true, ""},
+		"60 s later":                  {60, 0, true, true, true, ""},
+		"90 s later":                  {90, 0, true, true, true, ""},
+		"60 s later, payments alone":  {60, 0, true, false, true, ""},
+		"half a minute of it paused":  {90, 30 * time.Second, true, true, true, ""},
+		"pauses not known":            {90, -1, false, true, true, ""},
+		"after any could complete":    {150, 0, true, true, false, "so the change is not shown to be in them"},
+		"after any, pauses not known": {150, 0, false, true, false, "whose length is not known"},
+		"after most of a minute more": {150, minute - time.Second, true, true, false, "longer than those transactions took"},
+	} {
+		for signature, failed := range map[string]bool{"downstream_slowdown": false, "downstream_errors": true} {
+			graph, series := longCheckout(tc.later, failed, max(tc.pauses, 0), tc.known, tc.cart)
+			out := analyzeCalls(graph, nil, series...)
+			h := hypothesisFor(out.Hypotheses, signature)
+			if (h != nil) != tc.found {
+				t.Errorf("%s, %s: %+v", name, signature, h)
+				continue
+			}
+			if h == nil {
+				if v := verdictOf(t, out, signature); !reasonWith(v.Reasons, ReasonOverBefore) || !reasonWith(v.Reasons, tc.reason) {
+					t.Errorf("%s, %s: %+v", name, signature, v)
+				}
+				continue
+			}
+			want := ConfidenceMedium
+			if tc.cart {
+				want = ConfidenceHigh
+			}
+			if h.Confidence != want || !h.LocatesOnly || !reasonWith(h.ConfidenceReasons, "can take to complete") {
+				t.Errorf("%s, %s: %s %v", name, signature, h.Confidence, h.ConfidenceReasons)
+			}
+		}
+	}
+}
+
+// Over the windows a long transaction was slow in, its calls had long been usual
+// again: its steps then say nothing of what these added.
+func TestStepsOfALongTransactionDoNotRuleOutItsCall(t *testing.T) {
+	for _, later := range []int{38, 45, 90} {
+		graph, series := longCheckout(later, false, 0, true, true)
+		during := func(from int, before, after float64) func(int) float64 {
+			return func(i int) float64 {
+				if i >= from && i < from+40 {
+					return after
+				}
+				return before
+			}
+		}
+		steps := stepSeconds("checkout", during(200+later, 50_000, 59_000), map[string]func(int) float64{"POST /pay": during(200, 70, 9_070), "GET /cart": during(200, 60, 60)})
+		if h := hypothesisFor(analyzeCalls(graph, steps, series...).Hypotheses, "downstream_slowdown"); h == nil || h.Confidence != ConfidenceHigh {
+			t.Errorf("%d s later: %+v", later, h)
+		}
+	}
+}
+
+// Results counted where they started show a change no later than its call.
+func TestResultsCountedAtTheirStartDoNotTrailTheirCalls(t *testing.T) {
+	graph, series := longCheckout(90, false, 0, true, true)
+	series[0].CountedAtStart = true
+	if h := hypothesisFor(analyzeCalls(graph, nil, series...).Hypotheses, "downstream_slowdown"); h != nil {
+		t.Errorf("%+v", h)
+	}
+}
+
 // One call each cannot make a transaction slower by a tenth of what the calls are:
 // then few transactions make them, and most of the change is not shown to be there
 // unless the symptom's own steps say so.

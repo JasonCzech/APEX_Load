@@ -312,7 +312,9 @@ func TestDropsOfRandomArrivals(t *testing.T) {
 
 // With nothing in most buckets a single completion is no change, and an outage is.
 func TestARateWithMostBucketsEmpty(t *testing.T) {
-	for name, pattern := range map[string][]float64{"1,0,0": {1, 0, 0}, "1,0,0,0": {1, 0, 0, 0}, "1,1,0,0,0": {1, 1, 0, 0, 0}, "0,0,2": {0, 0, 1, 0, 2}} {
+	for name, pattern := range map[string][]float64{"1,0,0": {1, 0, 0}, "1,0,0,0": {1, 0, 0, 0}, "1,1,0,0,0": {1, 1, 0, 0, 0}, "0,0,1,0,2": {0, 0, 1, 0, 2},
+		// Completions of VUsers in lockstep come several at once.
+		"0,0,2": {0, 0, 2}, "3,0,0,0,0": {3, 0, 0, 0, 0}, "0,0,3,0,0,2": {0, 0, 3, 0, 0, 2}, "20,0,0,0,0": {20, 0, 0, 0, 0}, "0,2": {0, 2}, "0,5": {0, 5}} {
 		if anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(repeating(400, pattern...))}}); len(anomalies) != 0 {
 			t.Errorf("%s: %+v", name, anomalies)
 		}
@@ -339,6 +341,37 @@ func TestARateWithMostBucketsEmpty(t *testing.T) {
 		if runs > 10 {
 			t.Errorf("%g a second: an outage in %d of 200 steady runs", rate, runs)
 		}
+	}
+}
+
+// Five completions every ten seconds that stop are found, though a run of nine
+// empty buckets is usual.
+func TestARateOfGroupsFarApartThatStops(t *testing.T) {
+	pattern := []float64{5, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(append(repeating(200, pattern...), repeating(200, 0)...))}})
+	if len(anomalies) != 1 || anomalies[0].Direction != DirectionDecrease || anomalies[0].Recovered || (anomalies[0].Onset.Sub(detectStart)-200*time.Second).Abs() > 25*time.Second {
+		t.Errorf("%+v", anomalies)
+	}
+	// Groups at random: their stops are found, and steady ones seldom seem to stop.
+	stopped, steady := 0, 0
+	for seed := range int64(200) {
+		values := randomBuckets(rand.New(rand.NewSource(seed)), 400, func(int) float64 { return .3 })
+		for i := range values {
+			values[i] *= 3
+		}
+		fell := func() bool {
+			anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(values)}})
+			return slices.ContainsFunc(anomalies, func(a Anomaly) bool { return a.Direction == DirectionDecrease && !a.FDRRejected })
+		}
+		if fell() {
+			steady++
+		}
+		if clear(values[200:]); fell() {
+			stopped++
+		}
+	}
+	if stopped < 170 || steady > 25 {
+		t.Errorf("groups of three: %d of 200 stops found, and one in %d of 200 steady runs", stopped, steady)
 	}
 }
 

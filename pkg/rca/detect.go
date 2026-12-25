@@ -135,6 +135,13 @@ type Series struct {
 	// ClockUnmeasured says its clock was never compared with the controller's,
 	// and nothing bounds how far off it is.
 	ClockUnmeasured bool
+	// CountedAtStart says each result is counted when it started. All others are
+	// when they completed, which for a transaction can be long after a call it made.
+	CountedAtStart bool
+	// Pauses is how long a transaction was paused inside, for think time, which its
+	// times leave out: longer in one of twenty. PausesKnown says it was read.
+	Pauses      time.Duration
+	PausesKnown bool
 	// Window is what each value is a rate or an average over, where that is
 	// known and may be longer than Bucket.
 	Window time.Duration
@@ -1305,25 +1312,32 @@ func unitFloor(s Series, p DetectParams) float64 {
 // rate that is no whole number per bucket do for good. The median and the deviation
 // from it are then those of whole completions: they jump by one, or say that nothing
 // varies. A rate that was always the same has no steps: one completion less is a
-// change of it. An incident among the buckets is left out. Where most buckets have
-// nothing in them (usual is 0), a few say little of how they vary, and it is taken
-// to be by as much as completions at random do, as if one more had come.
+// change of it. An incident among the buckets is left out. Where half of the buckets
+// or more have nothing in them, completions may come several at once, as those of
+// VUsers in lockstep do: the steps are then as large as such a group usually is. A
+// few buckets say little of how these vary, and it is taken to be by as much as
+// groups at random do, as if one more had come.
 func completionSteps(s Series, sorted []float64, usual, spread float64) (mean, deviation float64, ok bool) {
-	if s.Kind != SeriesThroughput || s.Unit != "1/s" || s.Bucket <= 0 || s.sampled() || usual < 0 {
+	if s.Kind != SeriesThroughput || s.Unit != "1/s" || s.Bucket <= 0 || s.sampled() || usual < 0 || len(sorted) == 0 {
 		return 0, 0, false
 	}
 	one := 1 / s.Bucket.Seconds()
+	step, empty := one, sorted[(len(sorted)-1)/2] == 0
+	if empty {
+		held := sorted[sort.Search(len(sorted), func(i int) bool { return sorted[i] > 0 }):]
+		usual, spread, step = 0, 0, math.Max(one, medianSorted(held))
+	}
 	if spread > completionMaxSpread*one {
 		return 0, 0, false
 	}
 	stepped, n, sum, squares := 0, 0.0, 0.0, 0.0
 	for _, v := range sorted {
 		away := v - usual
-		if math.Abs(away) > baselineAdmitZ*math.Max(one, spread) {
+		if math.Abs(away) > baselineAdmitZ*math.Max(step, spread) {
 			continue
 		}
 		n, sum, squares = n+1, sum+away, squares+away*away
-		if math.Abs(away) > one/4 && math.Abs(away) < one*3/2 {
+		if math.Abs(away) > one/4 && (empty || math.Abs(away) < one*3/2) {
 			stepped++
 		}
 	}
@@ -1331,8 +1345,8 @@ func completionSteps(s Series, sorted []float64, usual, spread float64) (mean, d
 		return 0, 0, false
 	}
 	mean, deviation = usual+sum/n, math.Sqrt(math.Max(0, squares/n-sum/n*sum/n))
-	if usual == 0 {
-		deviation = math.Max(deviation, math.Sqrt((mean+one/n)*one))
+	if empty {
+		deviation = math.Max(deviation, math.Sqrt((mean+step/n)*step))
 	}
 	return mean, deviation, true
 }
@@ -1801,6 +1815,17 @@ func (d *detector) score(ref reference, point SeriesPoint) float64 {
 		// It had stopped since the first of them, which is where the onset is.
 		for i := len(d.zs) - 1; i >= 0 && i > len(d.zs)-d.empty; i-- {
 			d.zs[i] = z
+		}
+		// Too few of them had looked unusual to keep the sum above zero, so the
+		// onset may lie before it last was, but in no earlier anomaly.
+		began := max(len(d.zs)-d.empty, -1)
+		for _, step := range d.steps {
+			began = max(began, step.to-1)
+		}
+		for k := range d.dirs {
+			if dir := &d.dirs[k]; dir.sign < 0 && !dir.active && dir.spike < 0 {
+				dir.lastZero = min(dir.lastZero, began)
+			}
 		}
 	}
 	return z

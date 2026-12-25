@@ -290,8 +290,33 @@ func TestRCAReconstructedOnsetsAllowForTheTransactionsLength(t *testing.T) {
 	}
 	s.widenStartClock()
 	for _, series := range s.reader.list() {
-		if series.ClockUncertainty != time.Minute {
+		if series.ClockUncertainty != time.Minute || !series.CountedAtStart {
 			t.Fatalf("%s: %s", series.ID, series.ClockUncertainty)
+		}
+	}
+}
+
+// A transaction's times leave its think time out, though it completes that much
+// later: the rows say how much, for its series.
+func TestRCATransactionsCarryTheirPauses(t *testing.T) {
+	c := newRCARowCollectors(&RunArchiveManifest{}, nil, "")
+	for i := range 100 {
+		paused := 0.0
+		if i >= 50 {
+			paused = 30_000
+		}
+		c.add(&TransactionEvent{Timestamp: exemplarFixtureStart, ActionName: "Check/out", Population: "transaction", BusinessTransaction: true, DurationMs: 2_000, ElapsedMs: 2_000 + paused, Success: true})
+		// One without a span of its own took its duration.
+		c.add(&TransactionEvent{Timestamp: exemplarFixtureStart, ActionName: "Browse", Population: "transaction", BusinessTransaction: true, DurationMs: 2_000, Success: true})
+	}
+	series := []rca.Series{{ID: "transaction/Check/out/p95_ms"}, {ID: "transaction/Browse/p95_ms"}, {ID: "transaction/Unseen/p95_ms"}, {ID: "action/GET /a/p95_ms"}, {ID: "dependency/http:a/server_ms"}}
+	c.pauses.set(series)
+	if got := series[0]; !got.PausesKnown || (got.Pauses-30*time.Second).Abs() > time.Second {
+		t.Errorf("%s %v", got.Pauses, got.PausesKnown)
+	}
+	for i, known := range []bool{true, false, true, false} {
+		if got := series[i+1]; got.PausesKnown != known || got.Pauses != 0 {
+			t.Errorf("%s: %s %v", got.ID, got.Pauses, got.PausesKnown)
 		}
 	}
 }
