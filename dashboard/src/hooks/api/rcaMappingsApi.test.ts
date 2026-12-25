@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { RcaMappingDecision } from '../../types/rca'
-import { rcaMappingsApi } from './rcaMappingsApi'
+import { rcaMappingsApi, rcaMetricKindsApi } from './rcaMappingsApi'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -49,5 +49,15 @@ describe('root-cause mappings API', () => {
     await rcaMappingsApi.analyzeAgain(run)
     await rcaMappingsApi.analyzeAgain({ ...run, baseline_test_id: 'run-0', browser_symptoms: true, enrich: true })
     expect(calls().map(c => c.body)).toEqual([{}, { baseline_test_id: 'run-0', browser_symptoms: true, enrich: true }])
+  })
+
+  it('keeps what metrics measure apart from the mappings', async () => {
+    const calls = answer([])
+    const definition = { source_id: 'prom', metric: 'busy', kind: 'pool', bound: 20 }
+    await rcaMetricKindsApi.list('p1')
+    await rcaMetricKindsApi.create('p1', 'busy of prom', definition)
+    await rcaMetricKindsApi.update('p1', { id: 'k1', name: 'busy', revision: 2, created_at: '', definition }, { ...definition, kind: 'cpu' })
+    expect(calls().map(c => `${c.method} ${c.path.replace(/^.*\/analysis\//, '')}`)).toEqual(['GET rca-metric-kinds', 'POST rca-metric-kinds', 'PUT rca-metric-kinds/k1'])
+    expect(calls()[2].body).toEqual({ name: 'busy', revision: 2, definition: { ...definition, kind: 'cpu' } })
   })
 })

@@ -232,8 +232,8 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
   'rca-mappings': makeDestinationHelp(
     'rca-mappings',
     destinationTitle('rca-mappings'),
-    'Decide what the dependencies your runs call are in monitoring, those that would raise root-cause confidence most first.',
-    'An approval connects that component’s evidence to every transaction that calls the dependency. Each decision saves at once; analyze a run again to use it.',
+    'Decide what the dependencies your runs call are in monitoring, those that would raise root-cause confidence most first, and what your sources’ metrics measure.',
+    'An approval connects that component’s evidence to every transaction that calls the dependency. Say what a metric measures only where analyses read it wrongly or by its name alone. Each decision saves at once; analyze a run again to use it.',
     false,
     destinationDocsHref('rca-mappings'),
   ),

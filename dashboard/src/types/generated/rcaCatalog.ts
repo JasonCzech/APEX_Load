@@ -407,3 +407,212 @@ export const RCA_REASON_CONNECTED_ELSEWHERE: string = "nothing connects this evi
 
 /** The fewest earlier runs whose spread judges a run's levels. */
 export const RCA_ROLLING_MIN_RUNS: number = 3
+
+/** What a project can decide that a metric measures, and the way each worsens unless it is said otherwise. */
+export const RCA_METRIC_KINDS: readonly { name: string; label: string; polarity: string }[] = [
+  {
+    "name": "none",
+    "label": "Evidence of nothing",
+    "polarity": "neutral"
+  },
+  {
+    "name": "cpu",
+    "label": "CPU",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "cpu_throttle",
+    "label": "CPU throttling",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "memory",
+    "label": "Memory",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "gc",
+    "label": "Garbage collection",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "pool",
+    "label": "Connection or worker pool",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "threads",
+    "label": "Threads in use",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "thread_queue",
+    "label": "Work waiting for a thread",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "disk_busy",
+    "label": "Disk time in use",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "disk_queue",
+    "label": "Disk queue",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "net_loss",
+    "label": "Packets lost or sent again",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "db_wait",
+    "label": "Database waits",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "db_query_time",
+    "label": "Database statement time",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "db_replication_lag",
+    "label": "Database replication lag",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "cache_hit",
+    "label": "Cache hit ratio",
+    "polarity": "lower_is_worse"
+  },
+  {
+    "name": "breaker_open",
+    "label": "Circuit breaker open",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "scaling",
+    "label": "Replicas, restarts and kills",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "replicas_desired",
+    "label": "Replicas wanted",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "replicas_ready",
+    "label": "Replicas ready",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "node_condition",
+    "label": "Node pressure or not ready",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "eviction",
+    "label": "Pod evictions",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "deploy_event",
+    "label": "Deployment under way",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "retries",
+    "label": "Retries",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "rate_limit",
+    "label": "Rate limiting",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "consumer_lag",
+    "label": "Consumer lag",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "rebalance",
+    "label": "Consumer rebalances",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "dead_letters",
+    "label": "Dead letters",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "queue_depth",
+    "label": "Queue depth",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "arrival_rate",
+    "label": "Queue arrival rate",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "residence_time",
+    "label": "Time in queue",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "kv_cache",
+    "label": "KV cache",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "gpu_compute",
+    "label": "GPU compute",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "inference_queue",
+    "label": "Inference queue",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "preemption",
+    "label": "Inference preemptions",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "inference_phase_time",
+    "label": "Prefill or decode time",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "gpu_thermal",
+    "label": "GPU temperature or power",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "ttft",
+    "label": "Time to first token",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "tpot",
+    "label": "Time per output token",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "latency",
+    "label": "Latency",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "errors",
+    "label": "Errors",
+    "polarity": "higher_is_worse"
+  },
+  {
+    "name": "throughput",
+    "label": "Throughput",
+    "polarity": "lower_is_worse"
+  }
+]

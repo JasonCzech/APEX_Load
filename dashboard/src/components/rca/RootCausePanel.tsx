@@ -129,6 +129,7 @@ export interface RcaHypothesisActions {
 }
 
 const RcaMappings = lazy(() => import('./RcaMappings'))
+const RcaMetricKinds = lazy(() => import('./RcaMetricKinds'))
 
 // RcaUndecidedMappings lead from a hypothesis to the mappings whose approval
 // would help it, where they are decided.
@@ -382,6 +383,7 @@ function RcaNarrativeText({ narrative }: { narrative: RcaNarrative }) {
 export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, projectId, canAcceptCauses = false, scenarioId, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
   const api = useApi()
   const [enrich, setEnrich] = useState(false)
+  const [metricKindsOpen, setMetricKindsOpen] = useState(false)
   const [mappings, setMappings] = useState<{ open: boolean; linked?: RcaMappingCandidate }>({ open: false })
   // What a cancel here came to; it takes the focus the removed button had.
   const [cancelNotice, setCancelNotice] = useState<{ testId: string; id: string; text: string } | null>(null)
@@ -538,6 +540,12 @@ export default function RootCausePanel({ testId, model, report, history, history
           <summary>Dependency mappings{assessment.mapping_opportunities?.length ? ` (${assessment.mapping_opportunities.length} undecided in this run)` : ''}</summary>
           {mappings.open && <LazyLoadBoundary title="The dependency mappings could not be loaded.">
             <Suspense fallback={<LoadingState what="mappings" inline />}><RcaMappings key={projectId} projectId={projectId} canEdit={canAnalyze} linked={mappings.linked} /></Suspense>
+          </LazyLoadBoundary>}
+        </details>}
+        {projectId && analysisEnabled && <details open={metricKindsOpen} onToggle={event => setMetricKindsOpen(event.currentTarget.open)}>
+          <summary>What metrics measure</summary>
+          {metricKindsOpen && <LazyLoadBoundary title="The metric decisions could not be loaded.">
+            <Suspense fallback={<LoadingState what="metric decisions" inline />}><RcaMetricKinds key={projectId} projectId={projectId} canEdit={canAnalyze} /></Suspense>
           </LazyLoadBoundary>}
         </details>}
         {breached.length > 0 && <details open>

@@ -45,7 +45,7 @@ export function rcaCandidateDecided(decisions: RcaMappingDecision[], candidate: 
     || decisions.some(d => d.definition.dependency === candidate.dependency && d.definition.decision === 'approved')
 }
 
-function clip(text: string): string {
+export function clipRcaName(text: string): string {
   let bytes = 0
   let out = ''
   for (const char of text) {
@@ -59,9 +59,9 @@ function clip(text: string): string {
 export function rcaMappingDefinition(candidate: RcaMappingCandidate, decision: RcaMappingDefinition['decision']): RcaMappingDefinition {
   return candidate.node_id
     ? { dependency: candidate.dependency, node_id: candidate.node_id, decision }
-    : { dependency: candidate.dependency, provider: candidate.provider, entity_id: candidate.entity_id, entity_name: clip(candidate.label) || undefined, decision }
+    : { dependency: candidate.dependency, provider: candidate.provider, entity_id: candidate.entity_id, entity_name: clipRcaName(candidate.label) || undefined, decision }
 }
 
 export const rcaMappingPair = (definition: RcaMappingDefinition) => `${definition.dependency} is ${rcaMappingTargetText(definition)}`
 
-export const rcaMappingName = (definition: RcaMappingDefinition) => clip(rcaMappingPair(definition))
+export const rcaMappingName = (definition: RcaMappingDefinition) => clipRcaName(rcaMappingPair(definition))

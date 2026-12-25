@@ -155,6 +155,7 @@ import { useSectionListKeys } from './ux/useSectionListKeys'
 const DatabaseBrowserPage = lazy(() => import('./DatabaseBrowserPage'))
 const ControllersPage = lazy(() => import('./ControllersPage'))
 const RcaMappings = lazy(() => import('./rca/RcaMappings'))
+const RcaMetricKinds = lazy(() => import('./rca/RcaMetricKinds'))
 const AdminSupportSettingsPanel = lazy(() => import('./AdminSupportSettingsPanel'))
 
 const NOTIFICATION_FORMAT_OPTIONS = [
@@ -6670,6 +6671,8 @@ export default function SettingsPage({
                     <LazyLoadBoundary title="The root-cause mappings could not be loaded.">
                       <Suspense fallback={<LoadingState what="root-cause mappings" inline />}>
                         <RcaMappings key={selectedProject.id} projectId={selectedProject.id} canEdit={canManageScripts || canManageProjects || canManageSystem} />
+                        <h3>What metrics measure</h3>
+                        <RcaMetricKinds key={`${selectedProject.id}-metrics`} projectId={selectedProject.id} canEdit={canManageScripts || canManageProjects || canManageSystem} />
                       </Suspense>
                     </LazyLoadBoundary>
                   )}

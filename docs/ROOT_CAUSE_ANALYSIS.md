@@ -1369,8 +1369,10 @@ device's launch and screen times.
     run already had, at least half of it, came before these changes and is not
     explained by them. When the budget ran out before the hypotheses were
     judged, the changes are listed and explain nothing.
-- **Metric decisions.** An editor records one as an `rca_metric_kind`
-  definition at `/api/v1/analysis/rca-metric-kinds?project_id=…` (GET, POST;
+- **Metric decisions.** An editor makes one in the run report's Root cause
+  panel (**What metrics measure**), in Settings › Workspaces › Root-cause
+  mappings or with `apexctl rca metric-kinds`; each revises the metric's
+  decision when it has one. It is an `rca_metric_kind` definition at `/api/v1/analysis/rca-metric-kinds?project_id=…` (GET, POST;
   GET, PUT and DELETE by ID; viewer to read; available where the project
   computes root-cause analyses) with `{source_id, metric, kind, polarity?,
   bound?, unit?}`. `source_id` is the monitor source, or an imported dataset's
@@ -2820,7 +2822,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   than printing the last state as if it were final;
   `apexctl rca mappings candidates|list|approve|reject|delete --project ID`
   decides mappings (`approve` and `reject` take `--candidate ID` or a pair, and
-  `--revision` refuses if the decision changed since it was read); MCP tools
+  `--revision` refuses if the decision changed since it was read);
+  `apexctl rca metric-kinds list|set|delete --project ID` decides what metrics
+  measure (`set --source ID --metric NAME --kind KIND`, with `--polarity`,
+  `--bound`, `--unit` and `--revision`), and `kinds` lists the kinds; MCP tools
   `run_rca_analyze`, `run_rca_status`, `run_rca_assessment`,
   `run_rca_bundle`, `run_rca_check_narration`, `run_rca_critiques` and
   `run_rca_critique_add`, and `rca_mapping_candidates`, `rca_mapping_list`,

@@ -55,6 +55,9 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	if kind == "rca" && action == "mappings" {
 		return executeRCAMappingsCommand(ctx, args[1:], out)
 	}
+	if kind == "rca" && action == "metric-kinds" {
+		return executeRCAMetricKindsCommand(ctx, args[1:], out)
+	}
 	if kind == "analysis" && action == "browser-resources" {
 		return runBrowserResourcesCommand(ctx, args[1:], out)
 	}

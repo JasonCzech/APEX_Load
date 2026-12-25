@@ -381,15 +381,32 @@ export interface RcaMappingDefinition {
   decision: 'approved' | 'rejected'
 }
 
-export interface RcaMappingDecision {
+// RcaDecision is a project's decision, as the controller stores its revisions.
+export interface RcaDecision<Definition> {
   id: string
   name: string
   revision: number
   created_at: string
   // deleted marks the last revision of a decision that was deleted.
   deleted?: boolean
-  definition: RcaMappingDefinition
+  definition: Definition
 }
+
+export type RcaMappingDecision = RcaDecision<RcaMappingDefinition>
+
+// RcaMetricKindDefinition says what one source's metric measures (Go
+// rcaMetricKindDefinition). kind is one of RCA_METRIC_KINDS; without a polarity
+// the kind's own applies; bound is the value the metric cannot pass.
+export interface RcaMetricKindDefinition {
+  source_id: string
+  metric: string
+  kind: string
+  polarity?: string
+  bound?: number
+  unit?: string
+}
+
+export type RcaMetricKindDecision = RcaDecision<RcaMetricKindDefinition>
 
 export type RcaVerdict = 'supported' | 'contradicted' | 'missing_evidence'
 

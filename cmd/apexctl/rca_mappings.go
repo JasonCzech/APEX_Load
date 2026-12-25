@@ -32,9 +32,9 @@ Analyze a run again to use a decision (apexctl rca analyze).
 Common flags: --api URL --api-key KEY --bearer-token TOKEN`
 
 const (
-	rcaMappingsPage       = 100
-	rcaMappingsPerProject = 1000
-	rcaMappingsRoute      = "/api/v1/analysis/rca-mappings"
+	rcaDecisionsPage       = 100
+	rcaDecisionsPerProject = 1000
+	rcaMappingsRoute       = "/api/v1/analysis/rca-mappings"
 )
 
 // rcaMapping is a mapping decision as the controller stores it.
@@ -118,7 +118,7 @@ func executeRCAMappingsCommand(ctx context.Context, args []string, out io.Writer
 		}
 		return writeIndentedJSON(out, data, "mapping candidates response")
 	case "list":
-		decisions, err := client.rcaMappings(ctx, scope)
+		decisions, err := client.rcaDecisions(ctx, rcaMappingsRoute, scope)
 		if err != nil {
 			return err
 		}
@@ -147,32 +147,33 @@ func executeRCAMappingsCommand(ctx context.Context, args []string, out io.Writer
 	return client.decideRCAMapping(ctx, scope, pair, *revision, out)
 }
 
-// rcaMappings reads every page of a project's mapping decisions. The
-// controller lists a deleted one by its last revision; it decides nothing.
-func (c *ApiClient) rcaMappings(ctx context.Context, scope url.Values) ([]json.RawMessage, error) {
+// rcaDecisions reads every page of a project's decisions at a route: those about
+// mappings, or about what metrics measure. The controller lists a deleted one by
+// its last revision; it decides nothing.
+func (c *ApiClient) rcaDecisions(ctx context.Context, route string, scope url.Values) ([]json.RawMessage, error) {
 	decisions := []json.RawMessage{}
-	for offset := 0; offset < rcaMappingsPerProject; offset += rcaMappingsPage {
-		query := url.Values{"project_id": scope["project_id"], "limit": {strconv.Itoa(rcaMappingsPage)}, "offset": {strconv.Itoa(offset)}}
-		data, err := c.workflowRequest(ctx, http.MethodGet, rcaMappingsRoute+"?"+query.Encode(), nil, "")
+	for offset := 0; offset < rcaDecisionsPerProject; offset += rcaDecisionsPage {
+		query := url.Values{"project_id": scope["project_id"], "limit": {strconv.Itoa(rcaDecisionsPage)}, "offset": {strconv.Itoa(offset)}}
+		data, err := c.workflowRequest(ctx, http.MethodGet, route+"?"+query.Encode(), nil, "")
 		if err != nil {
 			return nil, err
 		}
 		var page []json.RawMessage
 		if err := json.Unmarshal(data, &page); err != nil {
-			return nil, fmt.Errorf("decode mappings: %w", err)
+			return nil, fmt.Errorf("decode decisions: %w", err)
 		}
 		for _, row := range page {
 			var decision struct {
 				Deleted bool `json:"deleted"`
 			}
 			if err := json.Unmarshal(row, &decision); err != nil {
-				return nil, fmt.Errorf("decode mapping: %w", err)
+				return nil, fmt.Errorf("decode decision: %w", err)
 			}
 			if !decision.Deleted {
 				decisions = append(decisions, row)
 			}
 		}
-		if len(page) < rcaMappingsPage {
+		if len(page) < rcaDecisionsPage {
 			break
 		}
 	}
@@ -209,7 +210,7 @@ func (c *ApiClient) rcaMappingCandidate(ctx context.Context, scope url.Values, i
 // decision, or as its first. The approval of two that contradict each other is
 // the one in force, so that is the one revised.
 func (c *ApiClient) decideRCAMapping(ctx context.Context, scope url.Values, pair rcaMapping, expected int64, out io.Writer) error {
-	rows, err := c.rcaMappings(ctx, scope)
+	rows, err := c.rcaDecisions(ctx, rcaMappingsRoute, scope)
 	if err != nil {
 		return err
 	}

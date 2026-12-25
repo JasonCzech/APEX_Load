@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/metricsemantics"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
@@ -115,6 +116,18 @@ func GenerateRCACatalogTS() ([]byte, error) {
 		return nil, err
 	}
 	if err := write("The fewest earlier runs whose spread judges a run's levels.", "RCA_ROLLING_MIN_RUNS", "number", rca.RollingMinRuns); err != nil {
+		return nil, err
+	}
+	type metricKind struct {
+		Name     string `json:"name"`
+		Label    string `json:"label"`
+		Polarity string `json:"polarity"`
+	}
+	var kinds []metricKind
+	for _, k := range metricsemantics.Kinds() {
+		kinds = append(kinds, metricKind(k))
+	}
+	if err := write("What a project can decide that a metric measures, and the way each worsens unless it is said otherwise.", "RCA_METRIC_KINDS", "readonly { name: string; label: string; polarity: string }[]", kinds); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
