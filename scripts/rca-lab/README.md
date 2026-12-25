@@ -50,7 +50,8 @@ The gateway is at `http://127.0.0.1:18480` and Prometheus at
 `http://127.0.0.1:18490` (`--gateway-port`, `--prometheus-port`). Both listen on the
 loopback address only. Run the load generator outside the cluster, or a CPU fault
 starves it too. `queries.json` has the monitor queries for a `prometheus-query`
-source and the evidence kind of each; `kind` is not a field of the source.
+source and the evidence kind of each; `kind` is not a field of the source, and a query's
+`id` is its name.
 The container CPU rates are over 60 s, as the kubelet samples a container only every 10
 to 20 s; so they rise and fall up to a minute after the CPU does.
 
@@ -171,6 +172,8 @@ corpus. **It has not been run live either.** Before the first trial you need:
   baselines;
 - `apexctl` of this commit, and `APEXLOAD_API_KEY` or `APEXLOAD_BEARER_TOKEN` if the
   controller asks for one;
+- a [collector agent](#the-collector-agent) in the lab, and through it the
+  `prometheus-query` source;
 - a run request: the JSON body of `POST /api/v1/tests`, for steady load on the lab's
   gateway with the sources of `queries.json`. Its duration must cover every phase and
   the probes: 20 minutes for the phases below. It must not stop early or fail
@@ -181,6 +184,32 @@ python3 scripts/rca-lab/collect.py --plan plan.json --dry-run    # check it, and
 python3 scripts/rca-lab/collect.py --plan plan.json --limit 3    # a first few
 python3 scripts/rca-lab/collect.py --plan plan.json              # the rest
 ```
+
+### The collector agent
+
+A controller connects to no loopback address, so it cannot ask the lab's Prometheus on
+this host's port 18490. The product's own collector agent asks it from inside the cluster:
+
+1. Start the controller with `APEXLOAD_MONITOR_SIGNING_SEED` (32 random bytes, base64;
+   keep it) and the project's ID in `APEXLOAD_RUN_MONITOR_PROJECTS`.
+2. Register a collector for the project with the pack `prometheus-query`
+   (`POST /api/v1/monitoring/collectors`). The answer has its ID and, only this once, its token.
+3. Run it in the lab. `--monitor-public-key` is the public half of the seed, base64:
+
+   ```bash
+   APEXLOAD_COLLECTOR_TOKEN=... python3 scripts/rca-lab/rcalab.py agent --controller-port 8080 \
+     --collector-id ID --monitor-public-key KEY
+   ```
+
+4. Create a Prometheus connection with `collection_mode` `collector`, that collector, the
+   endpoint `http://prometheus.rca-lab.svc.cluster.local:9090`, `allow_private_http` and the
+   approved range `10.96.0.0/16`. Test it, then enable it.
+5. Create the source on that connection, with the queries of `queries.json`.
+
+The agent reaches the controller as `host.docker.internal`, which Docker Desktop leads to
+this host's loopback address; on another Docker engine it may not. Its token goes that
+way unencrypted, but does not leave the host. The agent approves the lab's Prometheus and
+nothing else. `agent` again replaces it, for another token. `down` removes it and its image.
 
 [`plan.example.json`](plan.example.json) (`apexload.rca_trial_plan.v1`) has the corpus's
 minimum of classes and controls. A plan has:

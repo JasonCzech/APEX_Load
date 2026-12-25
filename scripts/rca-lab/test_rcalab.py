@@ -127,6 +127,39 @@ class OwnershipTest(LabCase):
         self.assertFalse(any("prune" in c or "--force" in c or "-f" in c for c in self.host.commands))
         self.assertFalse((self.state / "ownership.json").exists())
 
+    def agent(self, token="secret-token"):
+        self.lab().agent(18500, "collector-1", "a2V5", token, say=lambda _: None)
+
+    def test_the_agent_is_the_labs_and_goes_with_it(self):
+        before = dict(self.host.images)
+        self.up()
+        self.agent()
+        tag = "apexrca-lab/collector-agent:" + self.record()["run_id"]
+        self.assertEqual(self.record()["images"][tag], "sha256:built")
+        self.assertIn(tag, self.imported)
+        self.assertFalse(any("secret-token" in word for command in self.host.commands for word in command))
+        # A second one, for another token: another pod of the same image.
+        builds = len(self.host.ran("docker", "build"))
+        self.agent("another")
+        self.assertEqual(len(self.host.ran("docker", "build")), builds)
+        self.assertEqual(sum("delete" in c for c in self.host.ran("kubectl")), 2)
+        self.down()
+        self.assertEqual(self.host.images, before)
+
+    def test_an_agent_that_was_not_loaded_is_built_again_and_still_removed(self):
+        before = dict(self.host.images)
+        self.up()
+        with mock.patch.object(rcalab, "stream_import", side_effect=LabError("no")), self.assertRaises(LabError):
+            self.agent()
+        self.agent()
+        self.assertEqual(sum("collector-agent" in tag for tag in self.imported), 1)
+        self.down()
+        self.assertEqual(self.host.images, before)
+
+    def test_no_agent_without_a_lab(self):
+        with self.assertRaisesRegex(LabError, "no lab"):
+            self.agent()
+
     def test_a_second_up_is_refused(self):
         self.up()
         self.host.commands.clear()
@@ -319,6 +352,15 @@ class ObjectsTest(unittest.TestCase):
         for name, service in self.named("Service").items():
             ports = {p["containerPort"] for p in self.workloads[name]["spec"]["template"]["spec"]["containers"][0]["ports"]}
             self.assertTrue({p["targetPort"] for p in service["spec"]["ports"]} <= ports, name)
+
+    def test_the_agent_approves_the_labs_prometheus_only(self):
+        secret, config, workload = rcamanifests.agent_objects("image", "http://host.docker.internal:18500", "collector-1", "a2V5", "secret-token")
+        target, = json.loads(config["data"]["targets.json"])
+        self.assertEqual((target["pack"], target["destination"], target["prometheus"]["endpoint"]), ("prometheus-query", *[rcamanifests.PROMETHEUS_ORIGIN] * 2))
+        self.assertEqual(target["prometheus"]["approved_cidrs"], [rcamanifests.SERVICE_RANGE])
+        self.assertEqual(secret["stringData"], {"token": "secret-token"})
+        self.assertNotIn("secret-token", json.dumps([config, workload]))
+        self.assertFalse(workload["spec"]["template"]["spec"]["automountServiceAccountToken"])
 
     def test_the_password_is_only_in_the_secret(self):
         holders = [o["kind"] for o in self.objects if "the-password" in json.dumps(o)]
