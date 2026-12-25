@@ -2658,7 +2658,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   else a workload (a pod counts as its workload, so a rollout keeps the key), a kind
   of device (never one serial), a dependency or other infrastructure. Without a place
   it is the series, without its source and labels. A cause that names what changed
-  since the baseline is keyed by the kinds of change.
+  since the baseline is keyed by the changes themselves, each with what it was before
+  and after: another build is another cause, and accepting one accepts no other.
   `pkg/api/rca_history.go` compares each run, by its latest completed analysis, with
   the newest earlier run whose workload the baseline qualification does not refuse.
   A cause in both is `recurring`. One in only one of them is `new` or `resolved`

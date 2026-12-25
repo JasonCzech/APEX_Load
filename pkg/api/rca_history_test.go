@@ -108,6 +108,38 @@ func TestRCAHistoryComparesRuns(t *testing.T) {
 	}
 }
 
+// Two runs that differ from their baseline by other changes do not share a cause,
+// and neither says that the other's is gone.
+func TestRCAHistoryTellsChangesApart(t *testing.T) {
+	facts := func(run, baseline, after string) rcaCauseFacts {
+		changes := rca.OrderRunChanges([]rca.RunChange{{Kind: rca.ChangeBuild, Scope: rca.ChangeScopeRun, Before: "x", After: after}})
+		a := &rca.Assessment{Changes: changes, Hypotheses: []rca.Hypothesis{{ID: "h1", Signature: signatures.ChangeIntroduced.Name, Supporting: changes[0].Evidence}}}
+		a.KeyCauses()
+		payload := rcaAnalysisPayload{Assessment: a, Record: &rcaCauseRecord{Measured: rca.MeasureCauses(a, rca.AnalysisInput{Detection: rca.DetectionInput{Baseline: &rca.DetectionBaseline{TestID: baseline}}})}}
+		payload.Record.Measured.Run = run
+		return rcaCauseFactsOf(payload)
+	}
+	before := facts("night-1", "good", "commit-a")
+	for name, c := range map[string]struct {
+		current     rcaCauseFacts
+		found, gone string
+	}{
+		"the same commit":                     {facts("night-2", "good", "commit-a"), "build recurring", ""},
+		"another commit":                      {facts("night-2", "good", "commit-b"), "build unknown", "build unknown"},
+		"another commit since the run before": {facts("night-2", "night-1", "commit-b"), "build new", "build unknown"},
+	} {
+		found, gone := rcaCompareRuns(c.current, &before)
+		if rcaStatuses(found) != c.found || rcaStatuses(gone) != c.gone {
+			t.Errorf("%s: found %+v, gone %+v", name, found, gone)
+		}
+	}
+	// An accepted commit does not quiet the next one.
+	accepted := map[string]*ReportAcceptedCause{before.causes[0].CauseKey: {Text: "known"}}
+	if next := facts("night-2", "good", "commit-b"); accepted[next.causes[0].CauseKey] != nil {
+		t.Fatal("accepting a build accepted another")
+	}
+}
+
 func TestRCAHistoryPlaces(t *testing.T) {
 	a := &rca.Assessment{Graph: rca.Graph{Nodes: []rca.GraphNode{{ID: "entity:dynatrace:SERVICE-1", Label: "checkout"}}}}
 	for locus, want := range map[string]string{

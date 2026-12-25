@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -91,6 +92,8 @@ func (f rcaCauseFacts) missed(c rcaCause, by rcaCauseFacts, what string) string 
 		return what + " was analyzed by another version of the engine, which may judge it differently"
 	case f.validity == rca.ValidityInvalid:
 		return what + " was invalid"
+	case c.Signature == signatures.ChangeIntroduced.Name && (f.measured.Run == "" || f.measured.Run != by.measured.Baseline) && f.changed():
+		return what + " differed from its baseline too, by other changes"
 	}
 	switch f.measured.Missed(by.measured, c.CauseKey, c.Signature, c.Locus) {
 	case "":
@@ -99,6 +102,11 @@ func (f rcaCauseFacts) missed(c rcaCause, by rcaCauseFacts, what string) string 
 		return "it showed against a baseline run, and " + what + " was compared with another one or none"
 	}
 	return what + " did not measure what would show it"
+}
+
+// changed reports whether one of the causes is what changed since the baseline.
+func (f rcaCauseFacts) changed() bool {
+	return slices.ContainsFunc(f.causes, func(c rcaCause) bool { return c.Signature == signatures.ChangeIntroduced.Name })
 }
 
 func (f rcaCauseFacts) has(key string) bool {
