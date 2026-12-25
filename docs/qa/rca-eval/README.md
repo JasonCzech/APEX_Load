@@ -196,14 +196,38 @@ Until the engine has a confidence model, hypotheses state no probability. The
 often, and the last two are absent. They are absent too when only some of the
 assessments state one.
 
-### What waits for the corpus
+### Fitting the confidence model
 
-- Fitting the model (two parameters, on the calibration split only) and choosing
-  the least probability for each word. No fitting code exists yet.
-- The precision of each word, from the held-out split.
-- Writing both to `pkg/rca/confidence_model.json`, which is `null` until then.
-  The loader checks the file. A model of another scoring fingerprint is not
-  used, and analyses say `confidence_model_stale` until it is fitted again.
+```bash
+apexctl rca confidence fit --corpus docs/qa/rca-eval --model-version confidence.v1 --out pkg/rca/confidence_model.json
+```
+
+No model has been fitted, because there is no corpus: `pkg/rca/confidence_model.json`
+is `null` and the engine says `confidence_uncalibrated`. The command refuses a corpus
+that does not meet the minimums above, an assessment of another engine version than
+its own build's, and one whose words another model already lowered.
+
+| Step | How |
+| --- | --- |
+| Observations | The first hypothesis of each controlled trial, right or wrong as `reliability` counts it. One trial is one observation |
+| Curve | `1/(1+e^-(intercept + slope × score))`, fitted to the calibration split. The slope, of scores in standard deviations, has a ridge penalty of 1, so perfectly divided trials do not make it infinite. With no wrong trials, no right ones, one score for all, or a slope that is not positive, there is no model |
+| `high` | The lowest probability from 0.90 up, at or above which at least 90% of the calibration trials were right, with a lower end of the Wilson 95% interval of at least 0.75. It takes 12 trials without a wrong one, 36 of 40, or the like |
+| `medium` | The same from 0.60 up, with 60% and 0.45 |
+| No such probability | The word is never given |
+| Precision of each word | From the held-out split, with the words the model leaves them; absent below 10 trials |
+
+It writes the model to `--out` and prints it with what the calibration trials show for
+each word and the `reliability` of both splits: Brier score, five bins, calibration
+error and precision per word. That of the calibration split flatters the model.
+Reading the held-out trials is an evaluation by them, so it is logged in
+[`ledger.json`](#held-out-ledger) first. Where a lowered word leaves another
+hypothesis with a stronger one, that is taken to rank first; only a replay with the
+model built in shows the exact order.
+
+The engine reads the file when it is built, so its version changes. Replay the corpus
+with it and score the held-out split. A later change to how the engine scores makes
+the model stale: it is set aside, and analyses say `confidence_model_stale` until it
+is fitted again.
 
 ## Running the harness
 

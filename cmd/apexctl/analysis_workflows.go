@@ -46,6 +46,9 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	if kind == "rca" && action == "eval" {
 		return executeRCAEval(ctx, args[1:], out)
 	}
+	if kind == "rca" && action == "confidence" {
+		return executeRCAConfidence(args[1:], out)
+	}
 	if kind == "rca" && action == "trial" {
 		return executeRCATrialCommand(ctx, args[1:], out)
 	}

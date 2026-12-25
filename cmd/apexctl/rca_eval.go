@@ -102,16 +102,9 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 		}
 		trials = manifest.TrialsIn(*split)
 	}
-	assessments := make(map[string]rca.Assessment, len(trials))
-	for _, t := range trials {
-		a, err := readRCAEvalAssessment(*corpus, t.Assessment)
-		if err != nil {
-			return fmt.Errorf("trial %s: %w", t.ID, err)
-		}
-		if err := t.CheckAssessment(a); err != nil {
-			return fmt.Errorf("trial %s: %s: %w", t.ID, t.Assessment, err)
-		}
-		assessments[t.ID] = a
+	assessments, err := readRCAEvalAssessments(*corpus, trials)
+	if err != nil {
+		return err
 	}
 	scores, err := rca.ScoreEvaluation(manifest, assessments, *split)
 	if err != nil {
@@ -238,6 +231,23 @@ func readBounded(path string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("%s exceeds %d bytes", path, limit)
 	}
 	return data, nil
+}
+
+// readRCAEvalAssessments reads the assessments of trials, each of which has to be
+// of the evidence its trial pins.
+func readRCAEvalAssessments(corpus string, trials []rca.EvalTrial) (map[string]rca.Assessment, error) {
+	assessments := make(map[string]rca.Assessment, len(trials))
+	for _, t := range trials {
+		a, err := readRCAEvalAssessment(corpus, t.Assessment)
+		if err != nil {
+			return nil, fmt.Errorf("trial %s: %w", t.ID, err)
+		}
+		if err := t.CheckAssessment(a); err != nil {
+			return nil, fmt.Errorf("trial %s: %s: %w", t.ID, t.Assessment, err)
+		}
+		assessments[t.ID] = a
+	}
+	return assessments, nil
 }
 
 // readRCAEvalAssessment reads an assessment saved bare or as an analysis or

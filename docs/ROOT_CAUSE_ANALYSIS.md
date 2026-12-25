@@ -1937,6 +1937,8 @@ device's launch and screen times.
   version without the model). On any other it is not used, and
   `confidence_model_stale` says so. The fingerprint does not cover the archive
   adapter's version, so a change of adapter that moves scores needs a new fit too.
+  `apexctl rca confidence fit` makes the file from a corpus that meets its
+  minimums ([how](qa/rca-eval/README.md#fitting-the-confidence-model)).
 - **Hypotheses** carry the symptoms they explain (one cause behind several
   symptoms, or seen both over time and against the baseline, is one
   hypothesis: the same signature on the same evidence series, connected to each
