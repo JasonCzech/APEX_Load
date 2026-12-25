@@ -325,11 +325,21 @@ func ownRequests(s Series, evidence string) bool {
 	return false
 }
 
+// overBefore reports whether a cause's change had ended before a symptom began, by
+// more than both onsets' uncertainty.
+func overBefore(cause, symptom Anomaly) bool {
+	return !cause.End.Add(cause.OnsetUncertainty + symptom.OnsetUncertainty).After(symptom.Onset)
+}
+
 // sharedOrder is onsetOrder for a cause measured on the symptom's own requests.
 // Their series put those on different windows and in different numbers, so which
 // seems to begin first is chance. A dependency that changed only once the symptom
-// was under way is still not where that began.
+// was under way is still not where that began, and nor is one that was back by then:
+// those requests do not hold the change.
 func sharedOrder(cause, symptom Anomaly) string {
+	if overBefore(cause, symptom) {
+		return signatures.Follows
+	}
 	if order := onsetOrder(cause, symptom); order != signatures.Precedes {
 		return order
 	}
@@ -607,7 +617,7 @@ func (e earlierEpisodes) explain(a Anomaly) (explained bool, reason string) {
 	if e.underWay[seriesDirection{a.Series, a.Direction}] {
 		return true, ""
 	}
-	if !a.End.Add(a.OnsetUncertainty+e.symptom.OnsetUncertainty).After(e.symptom.Onset) && slices.ContainsFunc(e.before, func(b Anomaly) bool {
+	if overBefore(a, e.symptom) && slices.ContainsFunc(e.before, func(b Anomaly) bool {
 		return accountsFor(b, a)
 	}) {
 		return true, a.Series + " changed with an earlier episode of the symptom, and was back when this one began"
@@ -923,10 +933,19 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if walk.excludes(s.ID, evidence, connected) || walk.excludesDevice(s, connected) {
 				continue
 			}
-			if reason := drained(a, symptom, evidence); reason != "" {
+			// That its requests are the symptom's is known only where a call of it is.
+			shared := connected && ownRequests(s, evidence) && !DeviceSeries(symptom.Series)
+			reason, against := drained(a, symptom, evidence), connected
+			if shared && overBefore(a, symptom) {
+				// What ended with its load level, or in a gap, was not seen to go back.
+				if reason, against = a.Series+ReasonOverBefore, a.Recovered; !a.Recovered {
+					reason = a.Series + ReasonNotSeenAtOnset
+				}
+			}
+			if reason != "" {
 				available := ctx.Available[evidence]
 				available.Slight = append(available.Slight, reason)
-				available.SlightConnected = available.SlightConnected || connected
+				available.SlightConnected = available.SlightConnected || against
 				ctx.Available[evidence] = available
 				continue
 			}
@@ -1010,8 +1029,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 			causes[a.ID] = a
 			causeNodes[a.ID] = named.nodesOf(s)
-			// That its requests are the symptom's is known only where a call of it is.
-			order, shared := onsetOrder(a, symptom), connected && ownRequests(s, evidence) && !DeviceSeries(symptom.Series)
+			order := onsetOrder(a, symptom)
 			if shared {
 				order = sharedOrder(a, symptom)
 				fit := fits[a.ID]
@@ -1490,8 +1508,11 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 
 // Reasons a hypothesis gives for evidence measured on the symptom's own requests.
 const (
-	ReasonLocatesOnly  = "the evidence is measured on the symptom's own requests: it says where the change is, not what came first, and the cause inside the dependency is not known from it"
-	ReasonSameRequests = "the evidence is measured on the symptom's own requests, so which of the two came first is not known"
+	ReasonLocatesOnly = "the evidence is measured on the symptom's own requests: it says where the change is, not what came first, and the cause inside the dependency is not known from it"
+	// ReasonOverBefore and ReasonNotSeenAtOnset follow the name of a series.
+	ReasonOverBefore     = " is measured on the symptom's own requests and was back to usual before the symptom began, so the change is not in them"
+	ReasonNotSeenAtOnset = " is measured on the symptom's own requests and was not seen to be changed when the symptom began, so nothing shows the change to be in them"
+	ReasonSameRequests   = "the evidence is measured on the symptom's own requests, so which of the two came first is not known"
 )
 
 // locates reports whether what a signature is of is a place: a dependency, or a

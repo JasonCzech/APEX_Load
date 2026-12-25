@@ -21,6 +21,10 @@ const (
 	// DependencyMostShare is the least that shows a symptom's change to be in its
 	// requests to one dependency (dependencyFit.located).
 	DependencyMostShare = 0.5
+	// DependencyPlausibleShare is the most of a symptom's change that one call each
+	// may seem to account for. A dependency that changed by more was not called so by
+	// each transaction, and how much of the change is there is not known.
+	DependencyPlausibleShare = 1.5
 	// DependencyAssumedCalls is how often a transaction is taken to call a
 	// dependency when only the two changes are known, not its own calls.
 	DependencyAssumedCalls = 5
@@ -412,6 +416,9 @@ type dependencyFit struct {
 	// not known: as its steps measured, or else at one call each.
 	share    float64
 	measured bool
+	// excess is how many times the symptom's change one call each would have made,
+	// where that is too much to be so (DependencyPlausibleShare); else 0.
+	excess float64
 	// steady names another dependency it calls that had not changed, and changed
 	// those that had.
 	steady  string
@@ -448,6 +455,8 @@ func (f dependencyFit) spread(dependency string, phases float64) string {
 		return fmt.Sprintf("the symptom's own requests to %s account for %.0f%% of its change; where the rest is was not found", dependency, f.share*100)
 	case f.byPhases(phases) && len(f.unseen) > 0:
 		return "the change is not shown to be in the symptom's requests to " + dependency + ": whether those to " + nameSome(f.unseen) + " had changed is not known"
+	case f.excess > 0:
+		return fmt.Sprintf("at one request each, those to %s would have changed the symptom by %.1f times as much as it did, so not every transaction made one, and how much of the change is in them is not known", dependency, f.excess)
 	case f.share > 0 && f.share < DependencyMostShare:
 		return fmt.Sprintf("at one request each, those to %s account for %.0f%% of the symptom's change; where the rest is was not found", dependency, f.share*100)
 	}
@@ -497,6 +506,14 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 	if others == 0 && symptom.Effect > 0 {
 		alone = math.Max(0, cause.Effect/symptom.Effect)
 	}
+	atOneEach := func(f dependencyFit) dependencyFit {
+		if alone > DependencyPlausibleShare {
+			f.excess = alone
+		} else {
+			f.share = alone
+		}
+		return f
+	}
 	slowed := evidence == signatures.KindDownstreamLatency || evidence == signatures.KindPayloadSize
 	failed := evidence == signatures.KindDownstreamErrors
 	switch {
@@ -509,14 +526,13 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 		// Pooled with other callers, a small rise may hide the symptom's own.
 		f := bySize(cause.Effect*DependencyAssumedCalls/symptom.Effect, fmt.Sprintf("%s rose by %s against the symptom's %s, too little to explain it unless each transaction calls it many times", name, millis(cause.Effect), millis(symptom.Effect)), others == 0)
 		if f.ceiling == ConfidenceHigh {
-			shared.share = alone
-			return shared
+			return atOneEach(shared)
 		}
 		return f
 	case others > 0 && known && (slowed && evidence == signatures.KindDownstreamLatency && ms >= cause.Effect*DependencyMaterialShare || failed && failures >= ContributionMinFailures):
 		return dependencyFit{ceiling: ConfidenceHigh}
 	case kind == signatures.KindErrors && failed:
-		shared.share = alone
+		return atOneEach(shared)
 	}
 	return shared
 }

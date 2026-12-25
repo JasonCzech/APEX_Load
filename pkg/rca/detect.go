@@ -1305,9 +1305,11 @@ func unitFloor(s Series, p DetectParams) float64 {
 // rate that is no whole number per bucket do for good. The median and the deviation
 // from it are then those of whole completions: they jump by one, or say that nothing
 // varies. A rate that was always the same has no steps: one completion less is a
-// change of it. An incident among the buckets is left out.
+// change of it. An incident among the buckets is left out. Where most buckets have
+// nothing in them (usual is 0), a few say little of how they vary, and it is taken
+// to be by as much as completions at random do, as if one more had come.
 func completionSteps(s Series, sorted []float64, usual, spread float64) (mean, deviation float64, ok bool) {
-	if s.Kind != SeriesThroughput || s.Unit != "1/s" || s.Bucket <= 0 || s.sampled() || usual <= 0 {
+	if s.Kind != SeriesThroughput || s.Unit != "1/s" || s.Bucket <= 0 || s.sampled() || usual < 0 {
 		return 0, 0, false
 	}
 	one := 1 / s.Bucket.Seconds()
@@ -1328,11 +1330,16 @@ func completionSteps(s Series, sorted []float64, usual, spread float64) (mean, d
 	if stepped == 0 || float64(stepped) < completionStepShare*float64(len(sorted)) {
 		return 0, 0, false
 	}
-	return usual + sum/n, math.Sqrt(math.Max(0, squares/n-sum/n*sum/n)), true
+	mean, deviation = usual+sum/n, math.Sqrt(math.Max(0, squares/n-sum/n*sum/n))
+	if usual == 0 {
+		deviation = math.Max(deviation, math.Sqrt((mean+one/n)*one))
+	}
+	return mean, deviation, true
 }
 
 // emptyRun is how many buckets in a row may have nothing in them: the most that
-// did, or as many as chance strings together where they fall anywhere.
+// did, or as many as chance strings together where they fall anywhere. Where most
+// are empty such runs are common, and a longer one is asked for.
 func emptyRun(points []SeriesPoint) int {
 	most, run, empty := 0, 0, 0
 	for _, p := range points {
@@ -1346,8 +1353,11 @@ func emptyRun(points []SeriesPoint) int {
 	if empty == 0 || empty == len(points) {
 		return most
 	}
-	share := float64(empty) / float64(len(points))
-	return max(most, int(math.Ceil(math.Log(emptyRunChance)/math.Log(share)))-1)
+	share, chance := float64(empty)/float64(len(points)), emptyRunChance
+	if share > 0.5 {
+		chance = mostlyEmptyRunChance
+	}
+	return max(most, int(math.Ceil(math.Log(chance)/math.Log(share)))-1)
 }
 
 // segments splits a series' time-ordered points into the level spans that
@@ -1543,8 +1553,10 @@ const (
 	completionMaxSpread  = 1.5
 	completionScaleFloor = 0.4
 	// emptyRunChance is that of a run of empty buckets long enough to say that a
-	// rate stopped, were they independent.
-	emptyRunChance = 0.01
+	// rate stopped, were they independent, and mostlyEmptyRunChance that where most
+	// buckets are empty anyway.
+	emptyRunChance       = 0.01
+	mostlyEmptyRunChance = 0.001
 )
 
 // maxDeviceBursts bounds the bursts one device series keeps (plus its first
@@ -1987,14 +1999,18 @@ func (d *detector) close(dir *direction, end, last int, recovered bool) {
 // its anomaly ended, 0 for none. An anomaly ends once RecoveryBuckets in a row are
 // back, which one that keeps going up and down about its usual level may never
 // have. It is back on average where as many buckets as a baseline takes are
-// within K of the baseline's own average, by a standard error more.
+// within K of the baseline's own average, by a standard error more, and what
+// follows bears it out (stayedBack).
 func (d *detector) returned(dir *direction, end, last int) int {
 	p := d.o.params
 	n := p.minBaseline(d.series)
 	if last+1-n <= dir.onset {
 		return 0
 	}
-	most, sum, squares := d.usualScore(dir)+p.K, 0.0, 0.0
+	usual := d.usualScore(dir)
+	most, sum, squares := usual+p.K, 0.0, 0.0
+	// away is the sum of the scores from the onset to the window.
+	away, next := dir.sign*d.zs[dir.onset], 0
 	for i := dir.onset + 1; i <= last; i++ {
 		x := dir.sign * d.zs[i]
 		sum, squares = sum+x, squares+x*x
@@ -2006,13 +2022,37 @@ func (d *detector) returned(dir *direction, end, last int) int {
 			return 0
 		}
 		mean := sum / float64(n)
-		if mean+math.Sqrt(math.Max(0, squares/float64(n)-mean*mean)/float64(n)) <= most {
-			return from
+		if from >= next && mean+math.Sqrt(math.Max(0, squares/float64(n)-mean*mean)/float64(n)) <= most {
+			back, until := d.stayedBack(dir, from, last, usual, away/float64(from-dir.onset))
+			if back {
+				return from
+			}
+			// Nor is it back from any bucket up to there.
+			next = until + 1
 		}
 		x = dir.sign * d.zs[from]
-		sum, squares = sum-x, squares-x*x
+		sum, squares, away = sum-x, squares-x*x, away+x
 	}
 	return 0
+}
+
+// stayedBack reports whether the buckets from from on say that a series is at its
+// usual score rather than still at the level of its anomaly, and else the bucket
+// that spoke for the latter. A few of a mild change look usual by chance, or by
+// turns, so the less it was the more of them it takes: the likelihood of the one
+// against that of the other must reach what an onset takes (H).
+func (d *detector) stayedBack(dir *direction, from, last int, usual, level float64) (bool, int) {
+	apart, sum := level-usual, 0.0
+	for i := from; i <= last; i++ {
+		sum += apart * (usual + apart/2 - dir.sign*d.zs[i])
+		if sum >= d.o.params.H {
+			return true, i
+		}
+		if sum <= 0 {
+			return false, i
+		}
+	}
+	return false, last
 }
 
 // usualScore is how far to an anomaly's side its baseline's own buckets lie on

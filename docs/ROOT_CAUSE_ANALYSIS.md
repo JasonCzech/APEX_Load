@@ -818,7 +818,10 @@ evidence.
   goes up and down about its usual level may never have three in a row, so an
   anomaly also ends, as `recovered`, from the bucket where as many buckets as a
   baseline takes are back: their average, and a standard error more, is within k
-  of the baseline's own average. If that leaves fewer than three buckets it was a
+  of the baseline's own average, and the buckets from there on are likelier by h
+  to be usual than to be at the anomaly's level. A change of about the noise, or of
+  every other bucket, looks usual for ten buckets now and then, so it takes more of
+  them to end. If that leaves fewer than three buckets it was a
   spike. What follows is watched afresh. A rate of completions that goes up and
   down by one completion in at least a twentieth of its baseline's buckets is
   judged by their mean and standard deviation instead, with a scale of at least
@@ -830,12 +833,35 @@ evidence.
   change of less than a fifth of a completion a bucket is not, nor on any bucket
   one of less than 0.05 a second (half of `throughput_floor_per_s`): from 0.9 a
   second a fall of a quarter can go unseen. The more the arrivals vary by
-  themselves, the larger a change of a low rate must be: at random arrivals of 2.5
-  a second, one of 40% is found less than half the time in 200 seconds. A rate that
+  themselves, the larger or longer a change must be. With arrivals at random on
+  one-second buckets, of 200 synthetic runs each, a drop was found in this many
+  (`TestDropsOfRandomArrivals`):
+
+  | Drop, a second | for 20 s | for 60 s | for 200 s |
+  |---|---|---|---|
+  | 5 to 0 | 200 | | |
+  | 5 to 1 | 174 | | |
+  | 5 to 2.5 | 54 | | |
+  | 5 to 3 | 27 | 93 | 169 |
+  | 4 to 2.4 | 14 | 91 | 122 |
+  | 8 to 6 | 5 | | 123 |
+  | 2.5 to 1.5 | | | 49 |
+
+  So a halving of 5 a second for 20 s goes unseen about three times in four, which
+  `detect.v7` found more often than not. It also reported changes of steady rates of
+  4 to 8 a second about twice as often or more: a smaller scale finds more of the drops
+  and brings those back. A rate that
   was always the same keeps the scale above. So does a bucket with nothing in it
   when more in a row are empty than ever were in the baseline, or than chance would
   string together (1%): at one completion a second an outage of three seconds is
-  found, and where single seconds were empty all along, one of five. A change that arrives while noise still holds an
+  found, and where single seconds were empty all along, one of five. Where more than
+  half of the buckets are empty, chance is 0.1%, the rate is judged by its mean too, and its
+  buckets are taken to vary at least as arrivals at random do: a completion every
+  third second that stops is found after about 20 seconds. With arrivals at
+  random, 200 s of nothing was found in 198 of 200 runs at 0.5 a second, 182 at 0.3,
+  150 at 0.2 and 77 at 0.1. A steady rate of 0.3 to 1 a second at random still shows
+  a change that is none in a fifth to two fifths of 400 s runs, mostly a rise from
+  the few buckets its baseline began with. A change that arrives while noise still holds an
   anomaly open gets its own: the anomaly is cut where two levels fit it best,
   when the first stays within three deviations of the baseline, the second is at
   least 5 (`spike_h`) further out, and at least half of that rise came at once,
@@ -1635,11 +1661,15 @@ device's launch and screen times.
   windows and in numbers of their own, so which seems to begin first is chance.
   Their order is unknown (`same_requests` in the chain), and neither a lag, a
   dose nor ending together counts for it. A dependency that changed only once the
-  symptom was under way still counts as later. Such evidence says where the
+  symptom was under way still counts as later. One that was back to usual before the
+  symptom began, by more than both onsets' uncertainty, does not hold the change: it
+  is no evidence for it, and the verdict's reasons say so. Such evidence says where the
   change is. Connected and large enough, it is `medium`. It is `high` only when
   most of the change is shown to be there: the symptom's own calls to the
   dependency hold at least half of it (as its steps measured, else at one call
-  each where nobody else makes them; only where neither is known, by the phase of
+  each where nobody else makes them, if that is not over one and a half times the
+  symptom's change, as then not every transaction made one and the share is not
+  known; only where neither is known, by the phase of
   its time anatomy that the evidence measures, and then every other dependency it
   calls must have been judged and not have risen, as phases are of all its calls),
   another dependency the symptom calls was judged and had not changed when it

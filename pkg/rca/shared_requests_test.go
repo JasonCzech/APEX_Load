@@ -236,3 +236,65 @@ func TestPhasesLocateAChangeOnlyWithNoOtherPlaceForIt(t *testing.T) {
 		}
 	}
 }
+
+// A dependency whose requests were back to usual when the symptom began does not
+// hold its change, however clearly it changed before: the cause was not found.
+func TestADependencyThatWasBackBeforeTheSymptomIsNoPlaceOfIt(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments"), call("checkout", "GET /cart", "cart")}}
+	pulse := func(rng *rand.Rand, from, to int, before, after, noise float64) []float64 {
+		values := noisy(rng, callsSeconds, before, noise)
+		for i := from; i < to; i++ {
+			values[i] += after - before
+		}
+		return values
+	}
+	rate := func(s Series) Series {
+		s.Kind, s.Unit = SeriesErrorRate, "%"
+		return onSeconds(s)
+	}
+	for name, tc := range map[string]struct {
+		from, to int
+		found    bool
+	}{"long before": {100, 140, false}, "before": {200, 240, false}, "just before": {270, 300, false}, "until it began": {270, 310, true}, "under way": {270, 340, true}} {
+		rng := rand.New(rand.NewSource(24))
+		slow := analyzeCalls(graph, nil, symptomP95(rng, "checkout", 300, 900), serverTime(rng, "http:cart", 60, 60),
+			onSeconds(downstreamSeries("http:payments", "server_ms", signatures.KindDownstreamLatency, pulse(rng, tc.from, tc.to, 80, 680, 1.5))))
+		failed := analyzeCalls(graph, nil,
+			rate(detectSeries("transaction/checkout/error_rate", stepped(rng, callsSeconds, callsCauseAt+10, 1, 30, .3))),
+			rate(downstreamSeries("http:cart", "error_rate", signatures.KindDownstreamErrors, noisy(rng, callsSeconds, 1, .3))),
+			rate(downstreamSeries("http:payments", "error_rate", signatures.KindDownstreamErrors, pulse(rng, tc.from, tc.to, 1, 30, .3))))
+		for signature, out := range map[string]Assessment{"downstream_slowdown": slow, "downstream_errors": failed} {
+			h := hypothesisFor(out.Hypotheses, signature)
+			if (h != nil) != tc.found {
+				t.Errorf("%s, %s: %+v", name, signature, h)
+			}
+			if v := verdictOf(t, out, signature); !tc.found && tc.from > 100 && (v.Verdict != signatures.Contradicted || !reasonWith(v.Reasons, ReasonOverBefore)) {
+				t.Errorf("%s, %s: %+v", name, signature, v)
+			}
+		}
+	}
+}
+
+// One call each cannot make a transaction slower by a tenth of what the calls are:
+// then few transactions make them, and most of the change is not shown to be there
+// unless the symptom's own steps say so.
+func TestADependencyThatChangedByFarMoreDoesNotLocateTheSymptom(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments"), call("checkout", "GET /cart", "cart")}}
+	for name, tc := range map[string]struct {
+		payments           float64
+		steps              *StepEvidence
+		confidence, reason string
+	}{
+		"as much":                    {280, nil, ConfidenceHigh, "most of the change"},
+		"a little more":              {360, nil, ConfidenceHigh, "most of the change"},
+		"twice":                      {480, nil, ConfidenceMedium, "times as much as it did"},
+		"thirty times":               {6080, nil, ConfidenceMedium, "changed the symptom by 30."},
+		"thirty times, by its steps": {6080, stepSeconds("checkout", fromCause(200, 400), map[string]func(int) float64{"POST /pay": fromCause(20, 210)}), ConfidenceHigh, "most of the change"},
+	} {
+		rng := rand.New(rand.NewSource(25))
+		h := hypothesisFor(analyzeCalls(graph, tc.steps, symptomP95(rng, "checkout", 300, 500), serverTime(rng, "http:payments", 80, tc.payments), serverTime(rng, "http:cart", 60, 60)).Hypotheses, "downstream_slowdown")
+		if h == nil || h.Confidence != tc.confidence || !h.LocatesOnly || !reasonWith(h.ConfidenceReasons, tc.reason) {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}

@@ -250,3 +250,124 @@ func TestTwoShortBucketsAreNoChangeOfASteppedRate(t *testing.T) {
 		}
 	}
 }
+
+// randomBuckets are the completions in each second of ones that arrive at random.
+func randomBuckets(rng *rand.Rand, n int, rate func(second int) float64) []float64 {
+	out := make([]float64, n)
+	for i := range out {
+		for left := math.Exp(-rate(i)) / rng.Float64(); left < 1; left /= rng.Float64() {
+			out[i]++
+		}
+	}
+	return out
+}
+
+// dropsFound counts the runs, of 200, whose decreases that are not set aside cover
+// at least half of a drop at 200 s.
+func dropsFound(t *testing.T, before, after float64, long int) int {
+	t.Helper()
+	found := 0
+	for seed := range int64(200) {
+		values := randomBuckets(rand.New(rand.NewSource(seed)), 400, func(second int) float64 {
+			if second >= 200 && second < 200+long {
+				return after
+			}
+			return before
+		})
+		anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(values)}})
+		from, covered := detectStart.Add(200*time.Second), time.Duration(0)
+		to := from.Add(time.Duration(long) * time.Second)
+		for _, a := range anomalies {
+			if a.Direction == DirectionDecrease && !a.FDRRejected {
+				covered += max(0, earliest(a.End, to).Sub(latest(a.Onset, from)))
+			}
+		}
+		if 2*covered >= to.Sub(from) {
+			found++
+		}
+	}
+	return found
+}
+
+// What is found of drops when completions arrive at random, as
+// docs/ROOT_CAUSE_ANALYSIS.md states it. The upper limits hold the text to what is
+// missed: a detector that finds more needs it changed.
+func TestDropsOfRandomArrivals(t *testing.T) {
+	for _, tc := range []struct {
+		before, after float64
+		long          int
+		least, most   int
+	}{
+		{5, 0, 20, 196, 200}, {5, 1, 20, 160, 190}, {5, 2.5, 20, 40, 80}, {5, 3, 20, 15, 50}, {4, 2.4, 20, 5, 35}, {8, 6, 20, 0, 20},
+		{5, 3, 60, 75, 120}, {4, 2.4, 60, 75, 120},
+		{5, 3, 200, 150, 190}, {4, 2.4, 200, 100, 145}, {8, 6, 200, 100, 145}, {2.5, 1.5, 200, 35, 75},
+		// Outages of rates that leave many buckets, or most, empty.
+		{1, 0, 200, 190, 200}, {.8, 0, 200, 190, 200}, {.5, 0, 200, 190, 200}, {.3, 0, 200, 170, 200}, {.2, 0, 200, 130, 175}, {.1, 0, 200, 60, 110},
+	} {
+		if got := dropsFound(t, tc.before, tc.after, tc.long); got < tc.least || got > tc.most {
+			t.Errorf("%g to %g a second for %d s: found in %d of 200, want %d to %d", tc.before, tc.after, tc.long, got, tc.least, tc.most)
+		}
+	}
+}
+
+// With nothing in most buckets a single completion is no change, and an outage is.
+func TestARateWithMostBucketsEmpty(t *testing.T) {
+	for name, pattern := range map[string][]float64{"1,0,0": {1, 0, 0}, "1,0,0,0": {1, 0, 0, 0}, "1,1,0,0,0": {1, 1, 0, 0, 0}, "0,0,2": {0, 0, 1, 0, 2}} {
+		if anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(repeating(400, pattern...))}}); len(anomalies) != 0 {
+			t.Errorf("%s: %+v", name, anomalies)
+		}
+		anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(append(repeating(200, pattern...), repeating(200, 0)...))}})
+		if len(anomalies) != 1 || anomalies[0].Direction != DirectionDecrease || anomalies[0].Recovered || anomalies[0].FDRRejected || (anomalies[0].Onset.Sub(detectStart)-200*time.Second).Abs() > 25*time.Second {
+			t.Errorf("%s, then nothing: %+v", name, anomalies)
+		}
+	}
+	short := repeating(400, 1, 0, 0)
+	clear(short[200:222])
+	if anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(short)}}); len(anomalies) != 1 || !anomalies[0].Recovered {
+		t.Errorf("1,0,0 with 22 s of nothing: %+v", anomalies)
+	}
+	// Of steady rates at random, few runs show an outage.
+	for _, rate := range []float64{.1, .3, .5} {
+		runs := 0
+		for seed := range int64(200) {
+			values := randomBuckets(rand.New(rand.NewSource(1000+seed)), 400, func(int) float64 { return rate })
+			anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(400), Series: []Series{completions(values)}})
+			if slices.ContainsFunc(anomalies, func(a Anomaly) bool { return a.Direction == DirectionDecrease && !a.FDRRejected }) {
+				runs++
+			}
+		}
+		if runs > 10 {
+			t.Errorf("%g a second: an outage in %d of 200 steady runs", rate, runs)
+		}
+	}
+}
+
+// A slowdown of about its noise, or of every second or third bucket, looks usual for
+// ten buckets now and then. While it goes on it is not over.
+func TestAMildSlowdownThatGoesOnIsNotCutShort(t *testing.T) {
+	for _, tc := range []struct {
+		by           float64
+		every, least int
+	}{{8, 1, 38}, {16, 2, 42}, {20, 3, 20}, {20, 2, 90}} {
+		whole := 0
+		for seed := range int64(100) {
+			values := noisy(rand.New(rand.NewSource(seed)), 600, 200, 10)
+			for i := 200; i < 600; i += tc.every {
+				values[i] += tc.by
+			}
+			anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(600), Series: []Series{onSeconds(detectSeries("transaction/checkout/p95_ms", values))}})
+			covered := time.Duration(0)
+			for _, a := range anomalies {
+				if a.Direction == DirectionIncrease {
+					covered += a.End.Sub(latest(a.Onset, detectStart.Add(200*time.Second)))
+				}
+			}
+			if covered > 300*time.Second {
+				whole++
+			}
+		}
+		if whole < tc.least {
+			t.Errorf("%g ms on one bucket in %d for 400 s: over 300 s of it in %d of 100 runs, want %d", tc.by, tc.every, whole, tc.least)
+		}
+	}
+}

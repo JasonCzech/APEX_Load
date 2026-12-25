@@ -260,8 +260,8 @@ type Availability struct {
 	// Unmeasured names what the symptom depends on that no series of the kind
 	// measured, so the others' silence is no contradiction either.
 	Unmeasured string
-	// Slight are the kind's changes too small to explain the symptom, or that an
-	// earlier episode of it already accounts for, each as a reason.
+	// Slight are the kind's changes too small to explain the symptom, over before
+	// it, or that an earlier episode of it already accounts for, each as a reason.
 	Slight []string
 	// SlightConnected says one of those is connected to the symptom.
 	SlightConnected bool
