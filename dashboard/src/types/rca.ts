@@ -279,8 +279,8 @@ export interface RcaHypothesis {
   // The one of symptoms the confidence and its reasons are for; absent in older
   // analyses.
   confidence_symptom?: string
-  // How likely one that scored like this is right, by the assessment's
-  // confidence_model; absent without one.
+  // How likely a leading cause that scored like this is right, by the
+  // assessment's confidence_model; absent without one and on all but the first.
   probability?: number
   // Set when the run's validity, not the evidence, limits the confidence;
   // window is the part of the symptom's time it comes from, absent when it
@@ -1043,8 +1043,9 @@ export interface ReportRootCauseHypothesis {
   rank: number
   title: string
   confidence?: string
-  // probability is how likely a cause that scored like this one is right;
-  // probability_text says it. Absent without a confidence model.
+  // probability is how likely a leading cause that scored like this one is right;
+  // probability_text says it. Absent without a confidence model, and on all but
+  // the first.
   probability?: number
   probability_text?: string
   // severity is how much what a v2 hypothesis explains cost the run (an

@@ -507,7 +507,7 @@ describe('RootCausePanel', () => {
     expect(container.textContent).not.toContain('Probability:')
     expect(container.textContent).not.toContain('How confidence was measured')
     const view = rcaTestReportView()
-    view.hypotheses[0].probability_text = 'about 81.5% of the labelled trials\' causes that scored like this one were right'
+    view.hypotheses[0].probability_text = 'about 81.5% of the labelled trials\' leading causes that scored like this one were right'
     view.confidence_model = ['Model m1 was fitted to 48 labelled trials and checked on 40 others.', 'Medium confidence: not given, for the labelled trials do not support it.']
     await render(model(rcaTestResponse({ view })))
     expect(container.querySelector('[aria-label="Hypothesis 1: Resource pressure"]')!.textContent).toContain('Probability: about 81.5% of the labelled trials')

@@ -128,8 +128,12 @@ func TestAnalyzeWithAConfidenceModel(t *testing.T) {
 	if a.ConfidenceModel != strict || len(a.Hypotheses) != len(rules.Hypotheses) || hasLimitation(a.Limitations, LimitationConfidenceUncalibrated) || hasLimitation(a.Limitations, LimitationConfidenceModelStale) || hasLimitation(a.Limitations, LimitationValidityCapsConfidence) {
 		t.Fatalf("%v %+v", words(a), a.Limitations)
 	}
-	for _, h := range a.Hypotheses {
-		if h.Confidence != ConfidenceLow || h.Probability == nil {
+	if len(a.Hypotheses) < 2 {
+		t.Fatal("no second hypothesis to tell apart from the first")
+	}
+	for i, h := range a.Hypotheses {
+		// The model was measured on first hypotheses only.
+		if h.Confidence != ConfidenceLow || (h.Probability != nil) != (i == 0) {
 			t.Fatalf("%+v", h)
 		}
 	}

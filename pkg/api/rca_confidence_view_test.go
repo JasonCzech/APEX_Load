@@ -30,7 +30,7 @@ func TestRootCauseConfidenceModelView(t *testing.T) {
 	if !slices.Equal(view.ConfidenceModel, want) {
 		t.Fatalf("model says\n%s\nwant\n%s", strings.Join(view.ConfidenceModel, "\n"), strings.Join(want, "\n"))
 	}
-	if got := view.Hypotheses[0].ProbabilityText; got != "about 81.5% of the labelled trials' causes that scored like this one were right" {
+	if got := view.Hypotheses[0].ProbabilityText; got != "about 81.5% of the labelled trials' leading causes that scored like this one were right" {
 		t.Fatalf("probability says %q", got)
 	}
 	if got := view.Hypotheses[0].probabilityCell(); got != "0.815" {

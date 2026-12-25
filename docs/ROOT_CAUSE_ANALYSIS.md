@@ -1956,12 +1956,12 @@ device's launch and screen times.
   assessment with a `high` or `medium` hypothesis says so
   (`confidence_uncalibrated`); `low` claims nothing that needs it. The engine
   reads an embedded model, `pkg/rca/confidence_model.json`, which is `null` until
-  one is fitted to the corpus. With one, `probability` is how likely a
+  one is fitted to the corpus. With one, `probability` is how likely a leading
   hypothesis of its score is right (a logistic curve, of the score before it is
   halved for following from another). Only the first hypothesis has it, for the
   trials measure no other. `confidence_model` gives the model,
   its trials, and the least probability and held-out precision of each word. The
-  panel and every Engineer export then say each hypothesis's probability and "How
+  panel and every Engineer export then say the first hypothesis's probability and "How
   confidence was measured", with a word fewer than 10 held-out trials had as not
   measured; without a model they show neither. The
   model only lowers a word; the rules and the validity caps stay as ceilings,

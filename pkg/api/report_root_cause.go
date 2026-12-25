@@ -831,8 +831,9 @@ type ReportRootCauseHypothesis struct {
 	// its confidence, and a v1 finding's own.
 	Confidence string `json:"confidence,omitempty"`
 	Severity   string `json:"severity,omitempty"`
-	// Probability is how likely a cause that scored like this one is right, by
-	// ConfidenceModel, and ProbabilityText says it; absent without a model.
+	// Probability is how likely a leading cause that scored like this one is
+	// right, by ConfidenceModel, and ProbabilityText says it; absent without a
+	// model and on all but the first, for which alone it was measured.
 	Probability     *float64 `json:"probability,omitempty"`
 	ProbabilityText string   `json:"probability_text,omitempty"`
 	// Impact says the size, the reach and the SLA consequence of what it
@@ -1109,7 +1110,7 @@ func rcaProbabilityText(probability *float64) string {
 	if probability == nil {
 		return ""
 	}
-	return "about " + rcaShareText(*probability) + " of the labelled trials' causes that scored like this one were right"
+	return "about " + rcaShareText(*probability) + " of the labelled trials' leading causes that scored like this one were right"
 }
 
 // probabilityCell is the hypothesis's probability for a table: a share of one.

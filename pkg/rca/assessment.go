@@ -352,8 +352,9 @@ type Hypothesis struct {
 	// ConfidenceSymptom is the one of Symptoms that Confidence and its reasons
 	// were judged for; the evidence may earn less for the others.
 	ConfidenceSymptom string `json:"confidence_symptom,omitempty"`
-	// Probability is how likely one that scored like this is right, by the
-	// ConfidenceModel; absent without one.
+	// Probability is how likely a leading cause that scored like this is right,
+	// by the ConfidenceModel. Absent without one, and on every hypothesis but
+	// the first: how often the others are right was not measured.
 	Probability   *float64      `json:"probability,omitempty"`
 	Chain         []ChainStep   `json:"chain"`
 	Supporting    []EvidenceRef `json:"supporting"`
@@ -649,6 +650,7 @@ func analyze(input AnalysisInput, params Params, budgeter *Budgeter, confidence 
 			out.introduce(input.Detection.Series)
 		}
 	}
+	keepLeadingProbability(out.Hypotheses)
 	if limitation, unmeasured := confidence.unmeasuredConfidence(params, out.Hypotheses); unmeasured {
 		out.Limitations = append(out.Limitations, limitation)
 	}

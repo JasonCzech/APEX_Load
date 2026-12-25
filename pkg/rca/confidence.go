@@ -149,9 +149,21 @@ func (m *ConfidenceModel) judge(h *Hypothesis) {
 	if confidenceOrder(h.Confidence) >= confidenceOrder(word) {
 		return
 	}
-	h.ConfidenceReasons = append(slices.Clone(h.ConfidenceReasons), fmt.Sprintf("of the labelled trials' causes that scored like this one, about %.0f%% were right, and the trials do not support %s confidence at that", 100*probability, h.Confidence))
+	h.ConfidenceReasons = append(slices.Clone(h.ConfidenceReasons), fmt.Sprintf("of the labelled trials' leading causes that scored like this one, about %.0f%% were right, and the trials do not support %s confidence at that", 100*probability, h.Confidence))
 	// What limits it now is no longer the run's validity.
 	h.Confidence, h.ConfidenceCap = word, nil
+}
+
+// keepLeadingProbability leaves a probability on the first of the ranked
+// hypotheses only: the model is fitted to and checked on each trial's first, and
+// those behind it are wrong far more often. Their words were lowered all the
+// same, which claims no more than the rules do.
+func keepLeadingProbability(ranked []Hypothesis) {
+	for i := range ranked {
+		if i > 0 {
+			ranked[i].Probability = nil
+		}
+	}
 }
 
 // inEffect is the model when it was fitted to scores like this engine's, else
