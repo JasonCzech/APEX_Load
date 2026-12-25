@@ -383,9 +383,48 @@ func (l callLag) holds(cause, symptom Anomaly) bool {
 
 // stepsApart reports whether most calls the symptom's transactions made of a
 // dependency as they show in its windows may be from after its change: then how
-// these calls changed over those windows does not say what it added.
+// these calls changed over those windows does not say what it added. It does where
+// most of the symptom is from after any call that it changed could complete.
 func (l callLag) stepsApart(cause, symptom Anomaly) bool {
-	return l.known && cause.End.Sub(symptom.Onset) < l.longest && cause.End.Before(symptom.End)
+	return l.known && cause.End.Sub(symptom.Onset) < l.longest && cause.End.Before(symptom.End) &&
+		2*symptom.End.Sub(l.reach(cause, symptom)) <= symptom.End.Sub(symptom.Onset)
+}
+
+// reach is until when the symptom's transactions may complete that a cause's change
+// is in.
+func (l callLag) reach(cause, symptom Anomaly) time.Time {
+	return cause.End.Add(l.longest + cause.OnsetUncertainty + symptom.OnsetUncertainty)
+}
+
+// outlived says why a cause's change is not shown to be most of the symptom's, or "":
+// the symptom went on for longer after it than its transactions take. later are the
+// changes of the cause's series in time order. What it became, or came back as before
+// then, is still it, unless it was far less. Noise can put the end of a change off by
+// some buckets: slack is how much of that is let pass, up to a quarter of the symptom.
+func (l callLag) outlived(cause, symptom Anomaly, later []Anomaly, slack time.Duration) string {
+	last, reach := cause, l.reach(cause, symptom)
+	for _, e := range later {
+		if e.Scope == cause.Scope && e.Direction == cause.Direction && e.End.After(last.End) && !e.Onset.After(reach) && math.Abs(e.Effect) >= DependencyMostShare*math.Abs(cause.Effect) {
+			last, reach = e, l.reach(e, symptom)
+		}
+	}
+	if symptom.End.Sub(reach) <= min(slack, symptom.End.Sub(symptom.Onset)/4) {
+		return ""
+	}
+	was := " was back to usual "
+	if !last.Recovered {
+		was = " was last seen to be changed "
+	}
+	reason := cause.Series + was + symptom.End.Sub(last.End).Round(time.Second).String() + " before the symptom was over"
+	switch {
+	case !l.known:
+		reason += ", and how long the symptom's transactions take is not known"
+	case !l.paused:
+		reason += fmt.Sprintf(", longer than those transactions took (p95 %s without pauses, whose length is not known)", l.longest.Round(time.Millisecond))
+	default:
+		reason += fmt.Sprintf(", longer than those transactions took (p95 %s)", l.longest.Round(time.Millisecond))
+	}
+	return reason + ", so most of the change is not shown to be in those requests"
 }
 
 // ended says why a change that the symptom's requests do not hold is no evidence,
@@ -1022,7 +1061,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if connected && callEvidence(s.ID, evidence) && observed(a, s) == DirectionIncrease {
 				steps := changes[symptom.ID]
 				if shared && lag.stepsApart(a, symptom) {
-					steps = nil
+					steps = walk.leftFor(DependencyNodeID(causeDependency(a.Series, seriesNodes(s))), kind, steps)
 				}
 				fit := walk.fit(symptom, a, seriesNodes(s), kind, evidence, steps)
 				if fit.slight {
@@ -1113,6 +1152,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				fit.steady, fit.changed, fit.unseen = walk.beside(symptom, seriesNodes(s), kind, evidence, series, bySeries, func(other Series) bool {
 					return !judged.Judged(symptom.Scope, other.ID) || movementOf(other).Unjudged
 				})
+				if !fit.measured {
+					// Its steps would have said how much of the whole symptom it was.
+					of := byID[symptom.Series]
+					slack := max(time.Duration(params.minBaseline(of))*of.Bucket, time.Duration(params.minBaseline(s))*s.Bucket)
+					fit.outlived = lag.outlived(a, symptom, bySeries[a.Series], slack)
+				}
 				fits[a.ID] = fit
 			}
 			ctx.Observations = append(ctx.Observations, signatures.Observation{

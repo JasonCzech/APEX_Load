@@ -404,6 +404,35 @@ func (w symptomWalk) ownChange(dependency string, change *stepChange) (ms, failu
 	return ms, failures, known
 }
 
+// leftFor is what a symptom's steps say of its calls to a dependency where they may
+// be of other calls than those that changed: these added no more than its other steps
+// leave of the change. nil where that is most of it, which says nothing.
+func (w symptomWalk) leftFor(dependency, kind string, change *stepChange) *stepChange {
+	if _, _, known := w.ownChange(dependency, change); !known {
+		return nil
+	}
+	left := stepChange{totalMs: change.totalMs, totalErrors: change.addedFailures(), ms: map[string]float64{}, errors: map[string]float64{}, atMost: true}
+	own := ""
+	for _, call := range w.graph.calls.calls[w.inside[0]] {
+		if call.dependency == dependency {
+			own = call.action
+			left.ms[own], left.errors[own] = 0, 0
+		}
+	}
+	restMs, restErrors := left.totalMs, left.totalErrors
+	for action, ms := range change.ms {
+		if _, is := left.ms[action]; !is {
+			restMs -= math.Max(ms, 0)
+			restErrors -= math.Max(change.errors[action], 0)
+		}
+	}
+	left.ms[own], left.errors[own] = math.Max(restMs, 0), math.Max(restErrors, 0)
+	if kind == signatures.KindErrors && restErrors >= DependencyMostShare*left.totalErrors || kind != signatures.KindErrors && restMs >= DependencyMostShare*left.totalMs {
+		return nil
+	}
+	return &left
+}
+
 // dependencyFit is how far a dependency's change can explain a symptom's.
 type dependencyFit struct {
 	// slight says it is too small to be a cause at all.
@@ -413,12 +442,16 @@ type dependencyFit struct {
 	// note is what else is to be said of it.
 	note string
 	// share is how much of the symptom's change its own calls account for, 0 when
-	// not known: as its steps measured, or else at one call each.
-	share    float64
-	measured bool
+	// not known: as its steps measured, or else at one call each. atMost says that
+	// they only measured what is left for these calls.
+	share            float64
+	measured, atMost bool
 	// excess is how many times the symptom's change one call each would have made,
 	// where that is too much to be so (DependencyPlausibleShare); else 0.
 	excess float64
+	// outlived is why the change is not shown to be most of the symptom's, which went
+	// on long after it (callLag.outlived), or "".
+	outlived string
 	// steady names another dependency it calls that had not changed, and changed
 	// those that had.
 	steady  string
@@ -429,15 +462,16 @@ type dependencyFit struct {
 }
 
 // located reports whether the symptom's change is shown to be in its calls to the
-// dependency: they hold most of it, and of the others it calls one was flat and
-// none had changed. The phases of its time that the signature is of count over all
-// its calls. They say it only where the share of these is not known, and every
-// other dependency was flat: the time may else be another's.
+// dependency: they hold most of it, for as long as it lasted, and of the others it
+// calls one was flat and none had changed. Unless its steps measured their share,
+// every other dependency must have been flat: how often it called this one is not
+// known then, and the time may be another's. The phases of its time that the signature
+// is of count over all its calls, and say it only where nothing else tells the share.
 func (f dependencyFit) located(phases float64) bool {
-	if f.steady == "" || len(f.changed) > 0 {
+	if f.steady == "" || len(f.changed) > 0 || f.outlived != "" || !f.measured && len(f.unseen) > 0 {
 		return false
 	}
-	return f.share >= DependencyMostShare || f.byPhases(phases) && len(f.unseen) == 0
+	return f.share >= DependencyMostShare || f.byPhases(phases)
 }
 
 // byPhases reports whether only the phases say how much of the change is of the
@@ -451,14 +485,25 @@ func (f dependencyFit) spread(dependency string, phases float64) string {
 	switch {
 	case len(f.changed) > 0:
 		return "the change is not in the symptom's requests to one dependency alone: those to " + nameSome(uniqueSorted(append([]string{dependency}, f.changed...))) + " had all changed by then"
+	case f.outlived != "":
+		return f.outlived
 	case f.measured && f.share < DependencyMostShare:
-		return fmt.Sprintf("the symptom's own requests to %s account for %.0f%% of its change; where the rest is was not found", dependency, f.share*100)
+		return fmt.Sprintf("the symptom's own requests to %s account for %s%.0f%% of its change; where the rest is was not found", dependency, atMost(f.atMost), f.share*100)
+	case !f.measured && f.share >= DependencyMostShare && len(f.unseen) > 0:
+		return "the change is not shown to be in the symptom's requests to " + dependency + ": how often it made them is not known, nor whether those to " + nameSome(f.unseen) + " had changed"
 	case f.byPhases(phases) && len(f.unseen) > 0:
 		return "the change is not shown to be in the symptom's requests to " + dependency + ": whether those to " + nameSome(f.unseen) + " had changed is not known"
 	case f.excess > 0:
 		return fmt.Sprintf("at one request each, those to %s would have changed the symptom by %.1f times as much as it did, so not every transaction made one, and how much of the change is in them is not known", dependency, f.excess)
 	case f.share > 0 && f.share < DependencyMostShare:
 		return fmt.Sprintf("at one request each, those to %s account for %.0f%% of the symptom's change; where the rest is was not found", dependency, f.share*100)
+	}
+	return ""
+}
+
+func atMost(is bool) string {
+	if is {
+		return "at most "
 	}
 	return ""
 }
@@ -491,7 +536,7 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 		if !known {
 			return dependencyFit{ceiling: ConfidenceHigh}
 		}
-		return dependencyFit{ceiling: ConfidenceHigh, share: share, measured: true}
+		return dependencyFit{ceiling: ConfidenceHigh, share: share, measured: true, atMost: change.atMost}
 	}
 	shared := dependencyFit{ceiling: ConfidenceHigh}
 	if others > 0 {
@@ -518,10 +563,10 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 	failed := evidence == signatures.KindDownstreamErrors
 	switch {
 	case kind == signatures.KindLatency && slowed && known && change.grew(symptom.Effect):
-		return bySize(ms/change.totalMs, fmt.Sprintf("the symptom's own calls to %s account for %s of the %s its mean changed by (%.0f%%)", name, millis(ms), millis(change.totalMs), ms/change.totalMs*100), true)
+		return bySize(ms/change.totalMs, fmt.Sprintf("the symptom's own calls to %s account for %s%s of the %s its mean changed by (%.0f%%)", name, atMost(change.atMost), millis(ms), millis(change.totalMs), ms/change.totalMs*100), true)
 	case kind == signatures.KindErrors && failed && known && change.addedFailures() >= ContributionMinFailures:
 		added := change.addedFailures()
-		return bySize(failures/added, fmt.Sprintf("the symptom's own calls to %s account for %.0f of its %.0f added failures (%.0f%%)", name, math.Max(failures, 0), added, math.Max(failures/added*100, 0)), true)
+		return bySize(failures/added, fmt.Sprintf("the symptom's own calls to %s account for %s%.0f of its %.0f added failures (%.0f%%)", name, atMost(change.atMost), math.Max(failures, 0), added, math.Max(failures/added*100, 0)), true)
 	case kind == signatures.KindLatency && (evidence == signatures.KindDownstreamLatency || evidence == signatures.KindConsumerLag && cause.Unit == "ms") && symptom.Effect > 0:
 		// Pooled with other callers, a small rise may hide the symptom's own.
 		f := bySize(cause.Effect*DependencyAssumedCalls/symptom.Effect, fmt.Sprintf("%s rose by %s against the symptom's %s, too little to explain it unless each transaction calls it many times", name, millis(cause.Effect), millis(symptom.Effect)), others == 0)

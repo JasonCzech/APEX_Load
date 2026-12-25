@@ -375,6 +375,69 @@ func TestARateOfGroupsFarApartThatStops(t *testing.T) {
 	}
 }
 
+// Groups that come smaller, or less often, but still come are not told from usual ones,
+// nor is a stop shorter than chance could make: docs/ROOT_CAUSE_ANALYSIS.md says so. A
+// detector that finds them needs it changed.
+func TestAGroupedRateThatOnlyFallsIsNotFound(t *testing.T) {
+	groups := func(every int, size float64) []float64 {
+		pattern := make([]float64, every)
+		pattern[0] = size
+		return pattern
+	}
+	for name, values := range map[string][]float64{
+		"20 to 2 every 5 s":       append(repeating(200, groups(5, 20)...), repeating(400, groups(5, 2)...)...),
+		"50 to 10 every 3 s":      append(repeating(200, groups(3, 50)...), repeating(400, groups(3, 10)...)...),
+		"20 every 5 s to 15 s":    append(repeating(200, groups(5, 20)...), repeating(400, groups(15, 20)...)...),
+		"20 every 5 s, 20 s none": slices.Concat(repeating(200, groups(5, 20)...), repeating(20, 0), repeating(380, groups(5, 20)...)),
+	} {
+		if anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(600), Series: []Series{completions(values)}}); slices.ContainsFunc(anomalies, func(a Anomaly) bool { return a.Direction == DirectionDecrease }) {
+			t.Errorf("%s: %+v", name, anomalies)
+		}
+	}
+}
+
+// An outage of the baseline run is not how its rate goes, and hides none as long, or
+// shorter, in the run compared with it. Pauses that come again are.
+func TestAnOutageOfTheBaselineHidesNoOther(t *testing.T) {
+	const n = 600
+	with := func(outages ...[2]int) Series {
+		values := repeating(n, 1, 0, 0)
+		for _, o := range outages {
+			clear(values[o[0] : o[0]+o[1]])
+		}
+		return completions(values)
+	}
+	for _, before := range []int{0, 30, 60} {
+		for _, long := range []int{25, 40} {
+			anomalies, _, _ := detect(t, DetectionInput{Levels: secondLevel(n), Series: []Series{with([2]int{0, long})},
+				Baseline: &DetectionBaseline{Levels: secondLevel(n), Series: []Series{with([2]int{300, before})}}})
+			if !slices.ContainsFunc(anomalies, func(a Anomaly) bool {
+				return a.Scope == ScopeLoad && a.Direction == DirectionDecrease && a.Recovered && a.Onset.Sub(detectStart) < 5*time.Second
+			}) {
+				t.Errorf("%d s after a baseline run with one of %d s: %+v", long, before, anomalies)
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		values []float64
+		want   int
+	}{
+		"never empty":            {repeating(100, 1), 0},
+		"always empty":           {repeating(100, 0), 100},
+		"one in a hundred":       {append(repeating(99, 1), 0), 1},
+		"one outage":             {slices.Concat(repeating(60, 1), repeating(9, 0), repeating(60, 1)), 0},
+		"one outage at its end":  {slices.Concat(repeating(120, 1), repeating(9, 0)), 0},
+		"two":                    {slices.Concat(repeating(60, 1), repeating(9, 0), repeating(60, 1), repeating(6, 0), repeating(60, 1)), 9},
+		"too much of it":         {slices.Concat(repeating(20, 1), repeating(20, 0), repeating(20, 1)), 20},
+		"one among usual gaps":   {slices.Concat(repeating(150, 1, 0, 0), repeating(40, 0), repeating(150, 1, 0, 0)), 16},
+		"groups with a long gap": {repeating(200, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0), 65},
+	} {
+		if got := emptyRun(completions(tc.values).Points, 3); got != tc.want {
+			t.Errorf("%s: %d, want %d", name, got, tc.want)
+		}
+	}
+}
+
 // A slowdown of about its noise, or of every second or third bucket, looks usual for
 // ten buckets now and then. While it goes on it is not over.
 func TestAMildSlowdownThatGoesOnIsNotCutShort(t *testing.T) {

@@ -131,6 +131,10 @@ func TestSharedRequestsMayBothBeFirst(t *testing.T) {
 	if got := MayBeFirst([]Anomaly{at("dependency/http:payments/server_ms", 1), at("transaction/checkout/p95_ms", 3), at("dynatrace/cpu", 5)}); !slices.Equal(got, []bool{true, true, false}) {
 		t.Fatal(got)
 	}
+	// One that changed once the transaction had is later.
+	if got := MayBeFirst([]Anomaly{at("transaction/checkout/p95_ms", 1), at("dependency/http:payments/server_ms", 30)}); !slices.Equal(got, []bool{true, false}) {
+		t.Fatal(got)
+	}
 	if got := MayBeFirst([]Anomaly{at("dependency/kafka:orders/broker/depth", 1), at("transaction/checkout/p95_ms", 3)}); !slices.Equal(got, []bool{true, false}) {
 		t.Fatal(got)
 	}
@@ -211,7 +215,8 @@ func TestPhasesLocateAChangeOnlyWithNoOtherPlaceForIt(t *testing.T) {
 	}{
 		"a quarter, another unmeasured": {"server_ms", signatures.KindDownstreamLatency, "downstream_slowdown", "server", 2700, false, ConfidenceMedium, "account for 26% of the symptom's change"},
 		"a quarter, the others flat":    {"server_ms", signatures.KindDownstreamLatency, "downstream_slowdown", "server", 2700, true, ConfidenceMedium, "account for 26% of the symptom's change"},
-		"most, another unmeasured":      {"server_ms", signatures.KindDownstreamLatency, "downstream_slowdown", "server", 1000, false, ConfidenceHigh, "most of the change"},
+		"most, another unmeasured":      {"server_ms", signatures.KindDownstreamLatency, "downstream_slowdown", "server", 1000, false, ConfidenceMedium, "how often it made them is not known, nor whether those to http:inventory had changed"},
+		"most, the others flat":         {"server_ms", signatures.KindDownstreamLatency, "downstream_slowdown", "server", 1000, true, ConfidenceHigh, "most of the change"},
 		"no share, another unmeasured":  {"dns_ms", signatures.KindDNS, "network_phase", "dns", 900, false, ConfidenceMedium, "whether those to http:inventory had changed is not known"},
 		"no share, the others flat":     {"dns_ms", signatures.KindDNS, "network_phase", "dns", 900, true, ConfidenceHigh, "most of the change"},
 		"another phase's time":          {"dns_ms", signatures.KindDNS, "network_phase", "tls", 900, true, ConfidenceMedium, ""},
@@ -353,9 +358,13 @@ func TestATransactionCompletesLongAfterTheCallThatChangedIt(t *testing.T) {
 				}
 				continue
 			}
+			// 90 s after, the last of them ended later than any could complete.
 			want := ConfidenceMedium
-			if tc.cart {
+			if tc.cart && tc.later < 90 {
 				want = ConfidenceHigh
+			}
+			if tc.later >= 90 && !reasonWith(h.ConfidenceReasons, "was back to usual 1m30s before the symptom was over, longer than those transactions took") {
+				t.Errorf("%s, %s: %v", name, signature, h.ConfidenceReasons)
 			}
 			if h.Confidence != want || !h.LocatesOnly || !reasonWith(h.ConfidenceReasons, "can take to complete") {
 				t.Errorf("%s, %s: %s %v", name, signature, h.Confidence, h.ConfidenceReasons)
@@ -367,7 +376,7 @@ func TestATransactionCompletesLongAfterTheCallThatChangedIt(t *testing.T) {
 // Over the windows a long transaction was slow in, its calls had long been usual
 // again: its steps then say nothing of what these added.
 func TestStepsOfALongTransactionDoNotRuleOutItsCall(t *testing.T) {
-	for _, later := range []int{38, 45, 90} {
+	for later, want := range map[int]string{38: ConfidenceHigh, 45: ConfidenceHigh, 90: ConfidenceMedium} {
 		graph, series := longCheckout(later, false, 0, true, true)
 		during := func(from int, before, after float64) func(int) float64 {
 			return func(i int) float64 {
@@ -378,8 +387,127 @@ func TestStepsOfALongTransactionDoNotRuleOutItsCall(t *testing.T) {
 			}
 		}
 		steps := stepSeconds("checkout", during(200+later, 50_000, 59_000), map[string]func(int) float64{"POST /pay": during(200, 70, 9_070), "GET /cart": during(200, 60, 60)})
-		if h := hypothesisFor(analyzeCalls(graph, steps, series...).Hypotheses, "downstream_slowdown"); h == nil || h.Confidence != ConfidenceHigh {
+		if h := hypothesisFor(analyzeCalls(graph, steps, series...).Hypotheses, "downstream_slowdown"); h == nil || h.Confidence != want {
 			t.Errorf("%d s later: %+v", later, h)
+		}
+		// They still say what other steps added, and so how much is left for it.
+		for left, want := range map[float64]string{0: "", 1_500: ConfidenceLow, 3_500: ConfidenceMedium} {
+			steps := stepSeconds("checkout", during(200+later, 50_000, 59_000), map[string]func(int) float64{"POST /pay": during(200, 70, 9_070), "GET /stock": during(200+later, 60, 9_060-left)})
+			h := hypothesisFor(analyzeCalls(graph, steps, series...).Hypotheses, "downstream_slowdown")
+			if (h == nil) != (want == "") || h != nil && (h.Confidence != want || !reasonWith(h.ConfidenceReasons, "account for at most") && later < 90) {
+				t.Errorf("%d s later, %g ms not in another step: %+v", later, left, h)
+			}
+		}
+	}
+}
+
+// slowedOnce is a checkout that slows by 6 s at 200 s and goes on so for 290 s. Its
+// payments slowed by as much for only some seconds of it, and its cart did not.
+func slowedOnce(seed int64, usual float64, payments func(second int) float64) (GraphInput, []Series) {
+	rng := rand.New(rand.NewSource(seed))
+	at := func(before, noise float64, by func(int) float64) []float64 {
+		values := noisy(rng, callsSeconds, before, noise)
+		for i := range values {
+			values[i] += by(i)
+		}
+		return values
+	}
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments"), call("checkout", "GET /stock", "inventory"), call("checkout", "GET /cart", "cart")}}
+	of := func(label string, by func(int) float64) Series {
+		return onSeconds(downstreamSeries(label, "server_ms", signatures.KindDownstreamLatency, at(80, 1.5, by)))
+	}
+	flat := func(int) float64 { return 0 }
+	return graph, []Series{onSeconds(detectSeries("transaction/checkout/p95_ms", at(usual, 20, func(i int) float64 {
+		if i >= 200 && i < 490 {
+			return 6_000
+		}
+		return 0
+	}))), of("http:payments", payments), of("http:inventory", flat), of("http:cart", flat)}
+}
+
+// A dependency that was slow for a while cannot hold a slowdown that goes on for
+// minutes after any transaction it slowed was over. Where the symptom's steps show the
+// time in another call, it is no place of it at all.
+func TestABriefChangeDoesNotLocateALastingOne(t *testing.T) {
+	between := func(from, to int, by float64) func(int) float64 {
+		return func(i int) float64 {
+			if i >= from && i < to {
+				return by
+			}
+			return 0
+		}
+	}
+	for _, usual := range []float64{2_000, 12_000} {
+		for _, long := range []int{8, 15, 30, 60} {
+			graph, series := slowedOnce(31, usual, between(200, 200+long, 6_000))
+			h := hypothesisFor(analyzeCalls(graph, nil, series...).Hypotheses, "downstream_slowdown")
+			if h == nil || h.Confidence != ConfidenceMedium || !reasonWith(h.ConfidenceReasons, "before the symptom was over, longer than those transactions took") || reasonWith(h.ConfidenceReasons, "most of the change is in") {
+				t.Errorf("%g ms, slow for %d s: %+v", usual, long, h)
+			}
+			// Its stock takes all of the time, and nothing else measures that.
+			graph, series = slowedOnce(31, usual, between(200, 200+long, 6_000))
+			series = append(series[:2], series[3])
+			during := func(before float64, by func(int) float64) func(int) float64 {
+				return func(i int) float64 { return before + by(i) }
+			}
+			steps := stepSeconds("checkout", during(usual, between(200, 490, 6_000)), map[string]func(int) float64{"POST /pay": during(80, between(200, 200+long, 6_000)), "GET /stock": during(80, between(200, 490, 6_000)), "GET /cart": during(80, between(0, 0, 0))})
+			if h := hypothesisFor(analyzeCalls(graph, steps, series...).Hypotheses, "downstream_slowdown"); h != nil && h.Confidence != ConfidenceLow {
+				t.Errorf("%g ms, slow for %d s, with steps: %s %v", usual, long, h.Confidence, h.ConfidenceReasons)
+			}
+		}
+	}
+	// It lasted as long, or came back before the transactions of the first were over.
+	for name, payments := range map[string]func(int) float64{
+		"as long": between(200, 490, 6_000),
+		"twice":   func(i int) float64 { return between(200, 300, 6_000)(i) + between(304, 490, 6_000)(i) },
+	} {
+		for seed := range int64(20) {
+			graph, series := slowedOnce(seed, 2_000, payments)
+			if h := hypothesisFor(analyzeCalls(graph, nil, series...).Hypotheses, "downstream_slowdown"); h == nil || h.Confidence != ConfidenceHigh {
+				t.Errorf("%s, seed %d: %+v", name, seed, h)
+			}
+		}
+	}
+	// Noise that puts the end of either off does not make one outlast the other.
+	for seed := range int64(20) {
+		rng := rand.New(rand.NewSource(seed))
+		pulse := func(before, noise, by float64) []float64 {
+			values := noisy(rng, callsSeconds, before, noise)
+			for i := 300; i < 320; i++ {
+				values[i] += by
+			}
+			return values
+		}
+		graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments"), call("checkout", "GET /cart", "cart")}}
+		h := hypothesisFor(analyzeCalls(graph, nil, onSeconds(detectSeries("transaction/checkout/p95_ms", pulse(300, 30, 300))),
+			onSeconds(downstreamSeries("http:payments", "server_ms", signatures.KindDownstreamLatency, pulse(80, 15, 280))), serverTime(rng, "http:cart", 60, 60)).Hypotheses, "downstream_slowdown")
+		if h == nil || h.Confidence != ConfidenceHigh {
+			t.Errorf("20 s of both, seed %d: %+v", seed, h)
+		}
+	}
+	// What it came back as was far less.
+	graph, series := slowedOnce(31, 2_000, func(i int) float64 { return between(200, 208, 6_000)(i) + between(208, 490, 200)(i) })
+	if h := hypothesisFor(analyzeCalls(graph, nil, series...).Hypotheses, "downstream_slowdown"); h == nil || h.Confidence == ConfidenceHigh {
+		t.Errorf("far less after: %+v", h)
+	}
+}
+
+// Of an unmeasured dependency it is not known whether it changed. That most of the
+// change is in another's requests is then only shown by the symptom's steps.
+func TestAnUnmeasuredDependencyLeavesTheChangeUnlocated(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments"), call("checkout", "GET /stock", "inventory"), call("checkout", "GET /cart", "cart")}}
+	steps := stepSeconds("checkout", fromCause(200, 800), map[string]func(int) float64{"POST /pay": fromCause(20, 420)})
+	for name, tc := range map[string]struct {
+		steps              *StepEvidence
+		confidence, reason string
+	}{
+		"one call each":   {nil, ConfidenceMedium, "nor whether those to http:inventory had changed"},
+		"as steps showed": {steps, ConfidenceHigh, "most of the change"},
+	} {
+		rng := rand.New(rand.NewSource(32))
+		h := hypothesisFor(analyzeCalls(graph, tc.steps, symptomP95(rng, "checkout", 300, 900), serverTime(rng, "http:payments", 80, 400), serverTime(rng, "http:cart", 60, 60)).Hypotheses, "downstream_slowdown")
+		if h == nil || h.Confidence != tc.confidence || !reasonWith(h.ConfidenceReasons, tc.reason) {
+			t.Errorf("%s: %+v", name, h)
 		}
 	}
 }

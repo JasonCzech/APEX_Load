@@ -1119,7 +1119,7 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 	out := reference{median: median, scale: scale, unstepped: scale, noise: s.Noise, spread: spread, buckets: len(points)}
 	if mean, deviation, ok := completionSteps(s, sorted, median, spread); ok {
 		least := math.Max(relative*mean, unitFloor(s, p))
-		out.median, out.spread, out.stepped, out.unstepped, out.empties = mean, deviation, true, least, emptyRun(points)
+		out.median, out.spread, out.stepped, out.unstepped, out.empties = mean, deviation, true, least, emptyRun(points, p.ConfirmBuckets)
 		out.scale = math.Max(least, math.Max(deviation, completionScaleFloor/s.Bucket.Seconds()))
 	}
 	if s.Kind == SeriesLatency && !s.sampled() {
@@ -1353,25 +1353,40 @@ func completionSteps(s Series, sorted []float64, usual, spread float64) (mean, d
 
 // emptyRun is how many buckets in a row may have nothing in them: the most that
 // did, or as many as chance strings together where they fall anywhere. Where most
-// are empty such runs are common, and a longer one is asked for.
-func emptyRun(points []SeriesPoint) int {
-	most, run, empty := 0, 0, 0
-	for _, p := range points {
-		if run++; p.Value != 0 {
-			run = 0
-		} else {
-			empty++
+// are empty such runs are common, and a longer one is asked for. One run that is
+// longer than that by the other buckets, and long enough to confirm a change, was an
+// outage, not what is usual. Two such are how the rate goes, and so is one that is
+// much of the baseline.
+func emptyRun(points []SeriesPoint, confirm int) int {
+	most, second, run, empty := 0, 0, 0, 0
+	for i, p := range points {
+		if p.Value == 0 {
+			run, empty = run+1, empty+1
 		}
-		most = max(most, run)
+		if p.Value != 0 || i == len(points)-1 {
+			most, second, run = max(most, run), max(second, min(most, run)), 0
+		}
 	}
 	if empty == 0 || empty == len(points) {
 		return most
 	}
-	share, chance := float64(empty)/float64(len(points)), emptyRunChance
+	if most >= confirm && float64(most) <= incidentMaxShare*float64(len(points)) {
+		// As if one more had been empty: none in the rest is not never.
+		if usual := chanceEmptyRun(empty-most+1, len(points)-most+1); most > usual && second <= usual {
+			return usual
+		}
+	}
+	return max(most, chanceEmptyRun(empty, len(points)))
+}
+
+// chanceEmptyRun is the longest run of empty buckets that chance makes of so many
+// of n.
+func chanceEmptyRun(empty, n int) int {
+	share, chance := float64(empty)/float64(n), emptyRunChance
 	if share > 0.5 {
 		chance = mostlyEmptyRunChance
 	}
-	return max(most, int(math.Ceil(math.Log(chance)/math.Log(share)))-1)
+	return int(math.Ceil(math.Log(chance)/math.Log(share))) - 1
 }
 
 // segments splits a series' time-ordered points into the level spans that

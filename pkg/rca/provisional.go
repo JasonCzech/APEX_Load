@@ -182,29 +182,25 @@ func (s Series) measuredIn(level LoadLevel) bool {
 }
 
 // MayBeFirst reports, of each change, whether it may have begun before all the
-// others: none began earlier by more than both onsets' uncertainty. Between a
-// transaction or an action and a dependency's requests, which may be the same
-// ones, the order is not known.
+// others: none began earlier by more than both onsets' uncertainty. A dependency's
+// requests may be those of a transaction or an action, whose results come after them:
+// that they seem to have changed before it says nothing. One that changed later is
+// later (sharedOrder).
 func MayBeFirst(changes []Anomaly) []bool {
 	out := make([]bool, len(changes))
 	for i, a := range changes {
 		out[i] = !slices.ContainsFunc(changes, func(b Anomaly) bool {
-			return onsetOrder(b, a) == signatures.Precedes && !mayShareRequests(a.Series, b.Series)
+			return onsetOrder(b, a) == signatures.Precedes && !mayBeRequestsOf(b.Series, a.Series)
 		})
 	}
 	return out
 }
 
-// mayShareRequests reports whether one series is of a transaction or an action and
-// the other of the run's requests to a dependency.
-func mayShareRequests(a, b string) bool {
-	results := func(id string) bool {
-		return strings.HasPrefix(id, NodeTransaction+"/") || strings.HasPrefix(id, NodeAction+"/")
-	}
-	requests := func(id string) bool {
-		return strings.HasPrefix(id, NodeDependency+"/") && !strings.Contains(id, "/"+SeriesBroker+"/") && !strings.Contains(id, "/"+SeriesMessaging+"/")
-	}
-	return results(a) && requests(b) || requests(a) && results(b)
+// mayBeRequestsOf reports whether one series is of the run's requests to a dependency,
+// and the other of a transaction or an action that may have made them.
+func mayBeRequestsOf(requests, results string) bool {
+	return strings.HasPrefix(requests, NodeDependency+"/") && !strings.Contains(requests, "/"+SeriesBroker+"/") && !strings.Contains(requests, "/"+SeriesMessaging+"/") &&
+		(strings.HasPrefix(results, NodeTransaction+"/") || strings.HasPrefix(results, NodeAction+"/"))
 }
 
 // Holds reports whether the level was under way at a time.

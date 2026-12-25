@@ -862,7 +862,13 @@ evidence.
   are empty, chance is 0.1%: a completion, or a group, every third second that stops
   is found after about 20 seconds, and one every tenth after about 65. The anomaly
   begins at the first of the empty buckets. A shorter stop is not found, nor may be any
-  of a rate with something in fewer than about one bucket in ten. With arrivals at
+  of a rate with something in fewer than about one bucket in ten. Where completions come
+  in groups, only a stop is found: groups that lose most of their completions for good,
+  as 20 every 5 s that become 2, or that come a third as often, are not, nor is a stop of
+  20 s among groups every 5 s (`TestAGroupedRateThatOnlyFallsIsNotFound`). An outage in
+  the baseline does not make later ones usual: one run of empty buckets of a quarter of
+  it or less, of three or more and longer than chance makes of the others, is left out.
+  Two such are taken for how the rate goes. With arrivals at
   random, 200 s of nothing was found in 200 of 200 runs at 0.5 a second, 186 at 0.3,
   155 at 0.2 and 82 at 0.1. A steady rate of 0.3 to 1 a second at random still shows
   a change that is none in a fifth to two fifths of 400 s runs, mostly a rise from
@@ -1674,20 +1680,25 @@ device's launch and screen times.
   p95 of its pauses, which its times leave out and the run's rows tell. The reasons
   say how long before it was back. Where its change ended less than that after the
   symptom began, the transaction's steps in the symptom's windows may be of later
-  calls, and do not say what the dependency added. One that was back longer before is
+  calls. They then say only what its other steps leave for the dependency, unless most of
+  the symptom is from after any call that changed could complete. One that was back longer before is
   no evidence, and the verdict's reasons say so; it counts against the cause only when
   the pauses are known. Distributions rebuilt from rows count a transaction where it
   began, and allow for none of this. Such evidence says where the
   change is. Connected and large enough, it is `medium`. It is `high` only when
-  most of the change is shown to be there: the symptom's own calls to the
-  dependency hold at least half of it (as its steps measured, else at one call
+  most of the change is shown to be there. Unless its steps measured that, the symptom
+  must not have gone on after the dependency was back for longer than a transaction takes
+  (and both onsets' uncertainty, and, as noise puts ends off, a quarter of the symptom or
+  as many buckets as a baseline takes, whichever is less). The symptom's own calls to the
+  dependency must hold at least half of it (as its steps measured, else at one call
   each where nobody else makes them, if that is not over one and a half times the
   symptom's change, as then not every transaction made one and the share is not
   known; only where neither is known, by the phase of
-  its time anatomy that the evidence measures, and then every other dependency it
-  calls must have been judged and not have risen, as phases are of all its calls),
-  another dependency the symptom calls was judged and had not changed when it
-  began, and none that it calls had risen by then by enough to matter (a
+  its time anatomy that the evidence measures). Unless its steps measured it, every
+  other dependency it calls must have been judged, as how often it called this one is
+  not known, and phases are of all its calls. In every case another dependency the
+  symptom calls must have been judged and not have changed when it began, and none
+  that it calls may have risen by then by enough to matter (a
   twentieth of the symptom's change, where the two compare). Otherwise the
   reasons name every dependency that had changed, or say how much of the change
   is accounted for. A transaction with one dependency therefore gives `medium`.
@@ -3026,7 +3037,9 @@ was not read.
 
 **What moved first.** Every change has the uncertainty of its start
 (`onset_uncertainty_ms`). When more than one may have been first, `order_unclear`
-is set, those have `may_be_first`, and the panel names no first one. `pattern` says
+is set, those have `may_be_first`, and the panel names no first one. A dependency's
+requests that seem to change before a transaction or an action do not order the two,
+as they may be its own; ones that changed later are later. `pattern` says
 that a change is no step: more variable (`dispersion`), in the slowest results only
 (`tail`) or in `bursts`.
 

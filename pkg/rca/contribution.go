@@ -199,6 +199,9 @@ func contributedSeries(id string) (name string, latency, ok bool) {
 type stepChange struct {
 	totalMs, totalErrors float64
 	ms, errors           map[string]float64
+	// atMost says that a dependency's steps are only what the others leave of the
+	// change (symptomWalk.leftFor).
+	atMost bool
 }
 
 // grew reports whether the mean moved enough, and the way the anomaly did,
