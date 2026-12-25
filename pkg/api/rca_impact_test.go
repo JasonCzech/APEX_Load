@@ -28,10 +28,10 @@ func TestRCAImpactText(t *testing.T) {
 	a := impactTestAssessment()
 	view := reportRootCauseFromV2(a, nil)
 	want := []string{
-		"Critical impact: an SLA was breached and 62% of the run's transactions were affected meanwhile.",
+		"Critical impact: an SLA was breached in transactions that made up 62% of all completed meanwhile.",
 		"Checkout · p95 latency rose from 600 ms to 900 ms (+50%) against the baseline run.",
-		"SLA breached: Checkout: p95 duration ms ≤ 500 ms, observed 900 ms, 400 ms (80%) past it.",
-		"Affected 1 of 5 transactions (Checkout), 62% of those completed meanwhile. 2 were judged unaffected. Not judged: Refund. Also changed or in breach, without being explained by it: Login.",
+		"SLA breached: Checkout: p95 duration ≤ 500 ms, observed 900 ms, 400 ms (80%) past it.",
+		"Affected 1 of 5 transactions (Checkout), which made up 62% of all completed meanwhile. Not affected: Browse, Search. Not judged: Refund. Also changed or in breach, without being explained by it: Login.",
 		"Devices: Pixel 8.",
 		"It had recovered 3 min after it began.",
 	}
@@ -41,7 +41,7 @@ func TestRCAImpactText(t *testing.T) {
 	}
 	lines := narrativeLines(view.Narrative)
 	for _, line := range []string{
-		"magnitude: " + want[1] + " It breached Checkout: p95 duration ms ≤ 500 ms, observed 900 ms, 400 ms (80%) past it. " + want[0],
+		"magnitude: " + want[1] + " It breached Checkout: p95 duration ≤ 500 ms, observed 900 ms, 400 ms (80%) past it. " + want[0],
 		"affected: It covers Checkout · p95 latency. " + want[3] + " No supported cause explains Login · error rate. Devices: Pixel 8 (missed 30 of 40); Pixel 9.",
 	} {
 		if !slices.Contains(lines, line) {
@@ -75,6 +75,19 @@ func TestRCAImpactText(t *testing.T) {
 	}
 }
 
+// How much of the run was in what failed is not how much of it failed.
+func TestRCAImpactOfAnErrorRateSaysTheRate(t *testing.T) {
+	a := impactTestAssessment()
+	was, is := 0.0, 2.0
+	x, i := &a.Anomalies[1], a.Hypotheses[0].Impact
+	x.Series, x.Unit = "transaction/Checkout/error_rate", "%"
+	i.Unit, i.Before, i.After = "%", &was, &is
+	got := reportRootCauseFromV2(a, nil).Hypotheses[0].Impact[0]
+	if want := "Critical impact: an SLA was breached in transactions that made up 62% of all completed meanwhile, with Checkout · error rate at 2%."; got != want {
+		t.Errorf("%q", got)
+	}
+}
+
 // What is not linked to a breached limit is said to have breached none only when the
 // run did not, which an analysis from before targets were recorded cannot tell.
 func TestRCAImpactWithoutABreachOfItsOwn(t *testing.T) {
@@ -84,7 +97,7 @@ func TestRCAImpactWithoutABreachOfItsOwn(t *testing.T) {
 		want   string
 	}{
 		"passed":                         {func(a *rca.Assessment) { a.Acceptance.Status = rca.AcceptancePassed }, "no SLA was breached."},
-		"no criteria":                    {func(a *rca.Assessment) { a.Acceptance.Status = rca.AcceptanceNotConfigured }, "no SLA was breached."},
+		"no criteria":                    {func(a *rca.Assessment) { a.Acceptance.Status = rca.AcceptanceNotConfigured }, "no SLA is set to judge it by, so it may matter more than this says."},
 		"breached, by what not recorded": {func(a *rca.Assessment) { a.Acceptance.Status = rca.AcceptanceBreached }, "the run breached an SLA, but nothing links that to what this explains."},
 		"another change breached":        {func(a *rca.Assessment) { a.Anomalies[2].Targets = []rca.Target{failed} }, "the run breached an SLA, but nothing links that to what this explains."},
 		"a limit without a change":       {func(a *rca.Assessment) { a.StateSymptoms = []rca.StateSymptom{{Target: failed}} }, "the run breached an SLA, but nothing links that to what this explains."},
@@ -165,6 +178,12 @@ func TestRCASizeText(t *testing.T) {
 		"45 s": rcaLastedText(45 * time.Second), "2 min 5 s": rcaLastedText(125 * time.Second), "1 h 30 min": rcaLastedText(90 * time.Minute), "2 h": rcaLastedText(2 * time.Hour)} {
 		if got != want {
 			t.Errorf("%q, not %q", got, want)
+		}
+	}
+	// A share is not rounded onto the one that makes an impact critical, nor onto all.
+	for want, share := range map[string]float64{"just under 50%": 49.7, "50%": 50.2, "just under 100%": 99.6, "100%": 100, "49%": 49.4} {
+		if got := rcaReachShareText(share); got != want {
+			t.Errorf("%v%% reads %q, not %q", share, got, want)
 		}
 	}
 	level := rca.Anomaly{Series: "transaction/Checkout/p95_ms", Scope: rca.ScopeLevel, Effect: 300, Unit: "ms"}

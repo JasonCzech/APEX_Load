@@ -23,10 +23,10 @@
 
 ## Impact
 
-- Critical impact: an SLA was breached and 62% of the run's transactions were affected meanwhile.
+- Critical impact: an SLA was breached in transactions that made up 62% of all completed meanwhile.
 - Checkout · p95 latency rose from 600 ms to 900 ms \(+50%\) against the baseline run.
-- SLA breached: Checkout: p95 duration ms ≤ 500 ms, observed 900 ms, 400 ms \(80%\) past it.
-- Affected 1 of 5 transactions \(Checkout\), 62% of those completed meanwhile. 2 were judged unaffected. Not judged: Refund. Also changed or in breach, without being explained by it: Login.
+- SLA breached: Checkout: p95 duration ≤ 500 ms, observed 900 ms, 400 ms \(80%\) past it.
+- Affected 1 of 5 transactions \(Checkout\), which made up 62% of all completed meanwhile. Not affected: Browse, Search. Not judged: Refund. Also changed or in breach, without being explained by it: Login.
 - Devices: Pixel 8.
 - It had recovered 2 min after it began.
 

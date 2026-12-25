@@ -160,6 +160,23 @@ func rcaCausedBy(confidence string) string {
 	return "coincided with"
 }
 
+// rcaSuspectText ends the headline of a suspect run.
+const rcaSuspectText = "The run is suspect."
+
+// rcaDisproved reports a hypothesis whose check for what would disprove it was met.
+// Its confidence was judged without that, so no text words it by its confidence alone.
+func rcaDisproved(h rca.Hypothesis) bool {
+	return h.FalsificationResult != nil && h.FalsificationResult.Status == signatures.FalsificationFails
+}
+
+// rcaWordedConfidence is the confidence a hypothesis's cause is worded by.
+func rcaWordedConfidence(h rca.Hypothesis) string {
+	if rcaDisproved(h) {
+		return rca.ConfidenceLow
+	}
+	return h.Confidence
+}
+
 // rcaLocatesOnlyText qualifies a cause that is a place, known from the symptom's
 // own requests.
 const rcaLocatesOnlyText = "That is where the run's own requests changed; what caused it there is not known."
@@ -283,6 +300,25 @@ func (n *rcaNarrator) validityReasons() string {
 	return " (" + rcaListed(reasons, "; ") + ")"
 }
 
+// validity says whether the run's results can be relied on. Of an invalid run that
+// is said before anything else.
+func (n *rcaNarrator) validity() {
+	text := ""
+	switch verdict := n.a.Validity.Verdict; verdict {
+	case "", rca.ValidityInvalid:
+		return
+	case rca.ValidityValid:
+		text = "The run is valid, so its results can be relied on"
+	case rca.ValiditySuspect:
+		text = "The run is suspect" + n.validityReasons() + ", so its results may not describe the system under test"
+	case rca.ValidityUnknown:
+		text = "Whether the run is valid is not known" + n.validityReasons()
+	default:
+		text = rcaValidityTitle(verdict) + n.validityReasons()
+	}
+	n.add(rcaClaimCertainty, "", text, []string{n.a.AnalysisID})
+}
+
 // symptoms are what the run has to explain, the furthest from its baseline
 // first: the changes for the worse in its results that chance does not explain,
 // then the limits it breached without one, failures first.
@@ -385,8 +421,10 @@ func (n *rcaNarrator) supported() string {
 		symptom string
 		count   int
 		causes  []string
+		worded  string
 	}
 	var statements []statement
+	var disproved []string
 	for _, h := range leads {
 		symptom := rcaConfidenceSymptom(h)
 		i := slices.IndexFunc(statements, func(s statement) bool {
@@ -394,16 +432,15 @@ func (n *rcaNarrator) supported() string {
 		})
 		if i < 0 {
 			i = len(statements)
-			statements = append(statements, statement{symptom: symptom, count: len(h.Symptoms)})
+			statements = append(statements, statement{symptom: symptom, count: len(h.Symptoms), worded: rcaWordedConfidence(h)})
+		}
+		if rcaDisproved(h) {
+			statements[i].worded = rca.ConfidenceLow
+			disproved = appendUniqueStrings(disproved, rcaCauseNoun(h.Signature))
 		}
 		statements[i].causes = append(statements[i].causes, rcaCauseNoun(h.Signature))
 	}
 	top := leads[0]
-	joined := rcaCausedBy(top.Confidence)
-	sure := ""
-	if top.Confidence != "" {
-		sure = " (" + top.Confidence + " confidence)"
-	}
 	var sentences []string
 	for i, s := range statements {
 		causes := s.causes[0]
@@ -411,6 +448,7 @@ func (n *rcaNarrator) supported() string {
 			causes = strings.Join(s.causes[:last], ", ") + " or " + s.causes[last]
 		}
 		var text string
+		joined, cause := rcaCausedBy(s.worded), s.worded == rca.ConfidenceHigh || s.worded == rca.ConfidenceMedium
 		switch {
 		case s.symptom == "":
 			// An analysis from before the engine said which symptom the
@@ -419,11 +457,11 @@ func (n *rcaNarrator) supported() string {
 			if s.count == 0 {
 				subject = "A change"
 			}
-			if top.Confidence == rca.ConfidenceHigh || top.Confidence == rca.ConfidenceMedium {
+			if cause {
 				subject += " is"
 			}
 			text = subject + " " + joined + " " + causes
-		case top.Confidence == rca.ConfidenceHigh || top.Confidence == rca.ConfidenceMedium:
+		case cause:
 			text = n.happened(s.symptom) + ", " + joined + " " + causes
 		default:
 			text = n.happened(s.symptom) + ", which " + joined + " " + causes
@@ -431,7 +469,13 @@ func (n *rcaNarrator) supported() string {
 		if i > 0 {
 			text = "As well supported: " + text
 		}
-		sentences = append(sentences, text+sure+".")
+		if top.Confidence != "" && s.worded == top.Confidence {
+			text += " (" + top.Confidence + " confidence)"
+		}
+		sentences = append(sentences, text+".")
+	}
+	if len(disproved) > 0 {
+		sentences = append(sentences, "The cause is unsettled: what would disprove "+strings.Join(disproved, " and ")+" was observed.")
 	}
 	var places []string
 	for _, h := range leads {
@@ -443,6 +487,9 @@ func (n *rcaNarrator) supported() string {
 		sentences = append(sentences, rcaLocatesOnlyText)
 	} else if len(places) > 0 {
 		sentences = append(sentences, "Of "+strings.Join(places, " and ")+", only the place is known: "+rcaLowerFirst(rcaLocatesOnlyText))
+	}
+	if n.a.Validity.Verdict == rca.ValiditySuspect {
+		sentences = append(sentences, rcaSuspectText)
 	}
 	for _, h := range leads {
 		n.explained(h, len(leads) > 1)
@@ -460,6 +507,9 @@ func (n *rcaNarrator) supported() string {
 	n.affected(top.ID, top.Symptoms, top.Nodes)
 	for _, h := range leads {
 		n.confidence(h, len(leads) > 1)
+	}
+	if n.a.Validity.Verdict != rca.ValidityValid {
+		n.validity()
 	}
 	n.ruledOut(top.ID, symptom)
 	for _, h := range leads {
@@ -480,7 +530,7 @@ func (n *rcaNarrator) supported() string {
 func (n *rcaNarrator) nextChecks(h rca.Hypothesis, of int) {
 	f := h.FalsificationResult
 	if h.Falsification != "" && (f == nil || f.Status == signatures.FalsificationNotChecked) {
-		text := rcaFullStop("Look for what would disprove " + rcaCauseNoun(h.Signature) + ": " + rcaLowerFirst(rcaReasonCodesInWords(h.Falsification)))
+		text := rcaFullStop("Look for what would disprove " + rcaCauseNoun(h.Signature) + ": " + strings.TrimPrefix(rcaLowerFirst(rcaReasonCodesInWords(h.Falsification)), "this is wrong if "))
 		if f != nil {
 			text += " Not checked: " + rcaDisproofReason(f, n.words, strings.TrimSpace)
 		}
@@ -729,7 +779,7 @@ func (n *rcaNarrator) devices(symptoms, nodes []string) []string {
 func (n *rcaNarrator) confidence(h rca.Hypothesis, several bool) {
 	var reasons []string
 	for _, reason := range h.ConfidenceReasons {
-		reasons = append(reasons, rcaLowerFirst(n.words.say(reason, rcaReasonText)))
+		reasons = append(reasons, n.words.say(reason, func(text string) string { return rcaLowerFirst(rcaReasonText(text)) }))
 	}
 	text := firstNonEmpty(capitalizeFirst(h.Confidence), "Unrecorded") + " confidence"
 	if several {
@@ -814,6 +864,23 @@ func (n *rcaNarrator) missing(symptom string) {
 	if len(unmeasured) > 0 {
 		n.add(rcaClaimMissing, "", "Causes that could not be judged: "+rcaListed(unmeasured, ", "), []string{symptom})
 	}
+	if n.a.Detection.Status == rca.DetectionPartial {
+		text := "Not all of what was measured was judged for changes"
+		var reasons []string
+		for _, l := range n.a.Limitations {
+			limit, used, _ := strings.Cut(l.Detail, ":")
+			switch {
+			case l.Code == rca.LimitationBudgetTruncated && slices.Contains([]string{rca.BudgetSeries, rca.BudgetSeriesPoints, rca.BudgetWallTime, rca.BudgetHeap}, limit):
+				reasons = append(reasons, rcaLowerFirst(rcaHumanize(limit))+","+used)
+			case slices.Contains([]string{rca.BrowserClockUnavailable, rca.BrowserSourceCoverageUnavailable, rca.BrowserTimelineUnavailable}, l.Code):
+				reasons = append(reasons, rcaLowerFirst(rcaHumanize(l.Code)))
+			}
+		}
+		if len(reasons) > 0 {
+			text += ": " + rcaListed(reasons, "; ")
+		}
+		n.add(rcaClaimMissing, "", text, nil)
+	}
 	if n.trimmed() {
 		n.add(rcaClaimMissing, "", "The analysis was cut to fit its size limit, so some of what it found is not listed", nil)
 	}
@@ -839,12 +906,17 @@ func (n *rcaNarrator) unsupported(template string, symptoms []string) string {
 		text = n.happened(lead) + ", but there was too little evidence to judge any cause."
 	case template == rcaNarrativeNoSymptom && n.trimmed():
 		text = "The analysis lists no change in this run's results, but it was cut to fit its size limit, so one may be missing."
+	case template == rcaNarrativeNoSymptom && a.Detection.Status == rca.DetectionPartial:
+		text = "No change to explain was found in what was judged of this run's results, but not all of it was judged."
 	case template == rcaNarrativeNoSymptom:
 		text = "No change to explain was found in this run's results."
+	case a.Outcome == rca.OutcomeSupported:
+		// Its hypotheses were cut to fit the size limit.
+		text = n.happened(lead) + ". The analysis supports a cause, but was cut to fit its size limit and no longer lists it."
 	default:
 		text = n.happened(lead) + ", and the evidence supports no cause for it."
 	}
-	if others := len(symptoms) - 1 - len(failed); others > 0 {
+	if others := len(symptoms) - 1 - len(failed); others > 0 && a.Outcome != rca.OutcomeSupported {
 		text += fmt.Sprintf(" The same holds for %s.", reportCountNoun(int64(others), "other change or breached target", "other changes and breached targets"))
 	}
 	switch {
@@ -872,17 +944,18 @@ func (n *rcaNarrator) unsupported(template string, symptoms []string) string {
 		}
 		n.add(rcaClaimWhat, "", what, []string{lead})
 	default:
-		n.add(rcaClaimWhat, "", n.happened(lead)+". No known cause that was judged is supported", []string{lead})
+		what = "No known cause that was judged is supported"
+		if a.Outcome == rca.OutcomeSupported {
+			what = "The supported cause is no longer listed"
+		}
+		n.add(rcaClaimWhat, "", n.happened(lead)+". "+what, []string{lead})
 	}
 	if lead != "" {
 		n.when("", lead)
 		n.magnitude("", lead)
 		n.affected("", symptoms, nil)
 	}
-	if a.Validity.Verdict != rca.ValidityInvalid && a.Validity.Verdict != "" {
-		sure := rcaValidityTitle(a.Validity.Verdict) + n.validityReasons()
-		n.add(rcaClaimCertainty, "", sure, []string{a.AnalysisID})
-	}
+	n.validity()
 	n.ruledOut("", lead)
 	var checks []string
 	for _, g := range a.CoverageGuidance {

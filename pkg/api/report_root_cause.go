@@ -208,7 +208,12 @@ func rcaTargetText(t rca.Target) string {
 		unit = " " + unit
 	}
 	name := t.Name + ": "
-	if metric := strings.TrimSpace(t.Statistic + " " + strings.ReplaceAll(t.Metric, "_", " ")); t.Source == rca.TargetTransactionSLA {
+	// The amounts say the unit.
+	measured := t.Metric
+	if suffix := map[string]string{"ms": "_ms", "%": "_pct"}[t.Unit]; suffix != "" {
+		measured = strings.TrimSuffix(measured, suffix)
+	}
+	if metric := strings.TrimSpace(t.Statistic + " " + strings.ReplaceAll(measured, "_", " ")); t.Source == rca.TargetTransactionSLA {
 		name += "met by "
 	} else {
 		name += metric + " "

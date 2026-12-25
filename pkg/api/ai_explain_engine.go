@@ -147,6 +147,9 @@ func (response *AIExplainResponse) explainReport(report *RunArchiveReport, answe
 	response.Citations = []AICitation{{Label: "Archive report", Path: base + "/report"}}
 	if view.Source == reportRootCauseV2 {
 		section := AIExplainSection{Title: "Root Cause", Status: view.Outcome, Summary: view.Summary, Details: append([]string{}, view.Notes...), Evidence: []string{base + "/root-cause/v2"}}
+		if view.Validity != "" {
+			section.Details = append(section.Details, "Run validity: "+rcaValidityTitle(view.Validity)+reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)))
+		}
 		for _, h := range view.Hypotheses {
 			section.Details = append(section.Details, fmt.Sprintf("#%d %s (%s)", h.Rank, h.Title, h.Strength()))
 		}

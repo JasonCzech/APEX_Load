@@ -858,7 +858,7 @@ func TestNarrationQuotesCiteWhatTheyTell(t *testing.T) {
 	for confidence, wording := range map[string]string{rca.ConfidenceHigh: "most likely caused by", rca.ConfidenceMedium: "consistent with"} {
 		text := "Checkout · p95 latency rose by 300 ms, " + wording + " resource pressure (" + confidence + " confidence)"
 		bundle := narrationCorpusBundle(confidence)
-		if headline := narrativeOf(&bundle.Assessment).Headline; strings.TrimSuffix(headline, ".") != text {
+		if headline := narrativeOf(&bundle.Assessment).Headline; headline != text+". The run is suspect." {
 			t.Fatalf("the headline is %q", headline)
 		}
 		checkNarrationSentences(t, bundle, []narrationSentence{

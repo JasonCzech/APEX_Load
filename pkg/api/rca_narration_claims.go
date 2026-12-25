@@ -191,6 +191,9 @@ func (f *narrationFacts) quote(n *RCANarrative) {
 		headline = f.leads
 	}
 	f.quotes = append(f.quotes, narrationQuote{text: n.Headline, refs: headline})
+	if told, suspect := strings.CutSuffix(n.Headline, " "+rcaSuspectText); suspect {
+		f.quotes = append(f.quotes, narrationQuote{text: told, refs: headline})
+	}
 	for _, c := range n.Claims {
 		refs := c.References
 		if len(refs) == 0 {

@@ -1750,8 +1750,12 @@ func (j *narrationJudge) cause() {
 		j.claimIssue(narrationOverstatedCause, "the analysis supports no hypothesis")
 		return
 	}
-	if rank := narrationConfidenceRank(h.Confidence); says > rank {
-		detail := fmt.Sprintf("the hypothesis has %s confidence, which is written %q", firstNonEmpty(h.Confidence, "low"), rcaCausedBy(h.Confidence))
+	// One whose disproof was observed is worded as the analysis words it.
+	if worded := rcaWordedConfidence(h); says > narrationConfidenceRank(worded) {
+		detail := fmt.Sprintf("the hypothesis has %s confidence, which is written %q", firstNonEmpty(h.Confidence, "low"), rcaCausedBy(worded))
+		if rcaDisproved(h) {
+			detail = fmt.Sprintf("what would disprove the hypothesis was observed, which is written %q", rcaCausedBy(worded))
+		}
 		if verb == "" {
 			detail = "a sentence that names a cause and a change is read as saying that one made the other; " + detail
 		}

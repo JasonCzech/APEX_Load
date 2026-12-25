@@ -169,7 +169,7 @@ describe('root cause block', () => {
   it('lists breached targets and does not say nothing was found', async () => {
     const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
     const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ outcome: 'no_supported_hypothesis', hypotheses: [], anomalies: [], state_symptoms: [{ target, state: 'not_judged' }] })) }))
-    expect(snapshot.tables!.find(t => t.caption === 'Breached targets')?.rows[0].slice(0, 2)).toEqual(['Checkout: p95 duration ms ≤ 500 ms', 'Failed'])
+    expect(snapshot.tables!.find(t => t.caption === 'Breached targets')?.rows[0].slice(0, 2)).toEqual(['Checkout: p95 duration ≤ 500 ms', 'Failed'])
     expect(snapshot.notes?.some(note => note.includes('disprove'))).toBe(false)
   })
 

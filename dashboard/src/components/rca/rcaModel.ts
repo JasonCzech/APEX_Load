@@ -677,7 +677,9 @@ export function rcaTargetAmounts(...values: number[]): string[] {
 export function rcaTargetText(t: RcaTarget): string {
   const unit = !t.unit || t.unit === '%' ? t.unit || '' : t.unit === '1/s' ? '/s' : ` ${t.unit}`
   const [limit, observed] = rcaTargetAmounts(...(t.observed === undefined ? [t.threshold] : [t.threshold, t.observed]))
-  const measure = t.source === 'transaction_sla' ? 'met by' : `${t.statistic || ''} ${t.metric.replace(/_/g, ' ')}`.trim()
+  // The amounts say the unit.
+  const suffix = t.unit === 'ms' ? /_ms$/ : t.unit === '%' ? /_pct$/ : /$^/
+  const measure = t.source === 'transaction_sla' ? 'met by' : `${t.statistic || ''} ${t.metric.replace(suffix, '').replace(/_/g, ' ')}`.trim()
   return `${t.name}: ${measure} ${RCA_COMPARATOR_TEXTS[t.comparator] || t.comparator} ${limit}${unit}${t.observed === undefined ? '' : `, observed ${observed}${unit}`}`
 }
 

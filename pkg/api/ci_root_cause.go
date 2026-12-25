@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,6 +109,12 @@ func rcaAnswerLine(a *rca.Assessment, completedAt *time.Time) string {
 		if leads[0].Confidence != "" {
 			cause += ", " + leads[0].Confidence + " confidence"
 		}
+		switch met := slices.ContainsFunc(leads, rcaDisproved); {
+		case met && len(leads) == 1:
+			cause += ", but its disproof check was met"
+		case met:
+			cause += ", but a disproof check was met"
+		}
 		if len(others) > 0 {
 			cause += "; as well supported for another change: " + strings.Join(others, ", ")
 		}
@@ -119,6 +126,8 @@ func rcaAnswerLine(a *rca.Assessment, completedAt *time.Time) string {
 		symptom, cause = symptoms[0], "no cause supported"
 		if a.Outcome == rca.OutcomeInsufficientEvidence {
 			cause = "too little evidence to judge a cause"
+		} else if a.Outcome == rca.OutcomeSupported {
+			cause = "its supported cause was cut to fit the analysis's size limit"
 		}
 	}
 	x, changed := n.anomalies[symptom]
@@ -127,8 +136,11 @@ func rcaAnswerLine(a *rca.Assessment, completedAt *time.Time) string {
 		return "" // Cut from the assessment, or from before the engine told which.
 	}
 	line := n.happenedLine(symptom, x, completedAt) + ": " + cause
-	if a.Validity.Verdict == rca.ValidityInvalid {
+	switch a.Validity.Verdict {
+	case rca.ValidityInvalid:
 		line = "Invalid run: " + line
+	case rca.ValiditySuspect:
+		line = "Suspect run: " + line
 	}
 	return line
 }

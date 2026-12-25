@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // reportRootCauseDecision is the root-cause detail of a report whose readers
@@ -75,11 +76,13 @@ func rcaDecision(a *rca.Assessment, hypotheses []ReportRootCauseHypothesis, unex
 		until, critical, unlinked := "while a cause is looked for", false, len(hypotheses) > 0
 		if i := slices.IndexFunc(hypotheses, func(h ReportRootCauseHypothesis) bool { return h.breach }); i >= 0 {
 			critical, unlinked = hypotheses[i].Severity == rca.ImpactCritical, false
-			switch hypotheses[i].Confidence {
-			case "":
-			case rca.ConfidenceHigh:
+			switch confidence := hypotheses[i].Confidence; {
+			case hypotheses[i].DisproofStatus == signatures.FalsificationFails:
+				until = "until the cause is settled (what would disprove the likely one was observed)"
+			case confidence == "":
+			case confidence == rca.ConfidenceHigh:
 				until = "until the likely cause is fixed"
-			case rca.ConfidenceMedium:
+			case confidence == rca.ConfidenceMedium:
 				until = "while the likely cause is confirmed"
 			default:
 				until = "while what coincided with it is looked into"

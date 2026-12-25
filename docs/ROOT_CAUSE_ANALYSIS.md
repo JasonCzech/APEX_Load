@@ -1564,7 +1564,8 @@ device's launch and screen times.
   and an owner. It is advice and no part of the fingerprint, so rewording it
   re-analyzes nothing. `pkg/api/rca_next_steps.go` turns it into `next_steps` on the
   report model's hypothesis, at most five: two checks that name the component,
-  dependency, transaction, device or generator, one that would connect its evidence
+  dependency, transaction, device or generator (a check made on something else, to
+  compare it with that, holds `{it}` where the name goes), one that would connect its evidence
   (undecided mappings) or measure a competing cause (coverage guidance), then links,
   then fixes, of which one always has a place. A hypothesis whose disproof check was
   met is to be settled first and has no fixes. `next_actions` are the leading
@@ -2565,7 +2566,11 @@ summary's view lists its own findings the same way, with no hypothesis.
   `insufficient_evidence`; an invalid run's narrative leads with that, whichever
   it is. The wording follows the confidence: high is "most likely caused by",
   medium "consistent with", low "coincided with", and none says what the root
-  cause is. A cause of medium or high confidence that is only a place
+  cause is. A hypothesis whose disproof check was met reads "coincided with" at any
+  confidence, and the headline says that the cause is unsettled, as the decision and
+  the CI answer line do. The headline of a suspect run says so, one where not all was
+  judged says that, and one whose hypotheses were cut to fit says a cause was
+  supported. A cause of medium or high confidence that is only a place
   (`locates_only`) is said to be one, in the headline, which names it where another
   cause is as well supported, and where it is explained
   (`rca_narrative.v2`). Hypotheses of the same confidence and score that do not

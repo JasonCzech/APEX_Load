@@ -51,7 +51,7 @@ describe('rcaModel', () => {
     a.anomalies[1].targets = [{ ...target, id: 'w', name: 'Checkout', status: 'warning', observed: 1234.5678 }]
     a.state_symptoms = [{ state: 'no_onset', target: { ...target, id: 's', source: 'transaction_sla', name: 'shop / Search within 200 ms', metric: 'met_pct', comparator: 'gte', threshold: 90, unit: '%', status: 'fail' } }]
     const found = rcaBreachedTargets(a, iso => iso)
-    expect(found.map(t => t.text)).toEqual(['shop / Search within 200 ms: met by ≥ 90%', 'Checkout: p95 duration ms ≤ 500 ms, observed 1234.57 ms'])
+    expect(found.map(t => t.text)).toEqual(['shop / Search within 200 ms: met by ≥ 90%', 'Checkout: p95 duration ≤ 500 ms, observed 1234.57 ms'])
     expect(found[0].findings).toEqual(['No change found at any one steady load: it held throughout, was breached only while the load changed, or drifted too slowly to detect'])
     expect(found[1].findings[0]).toBe('Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05T12:03:20Z')
     expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
@@ -82,9 +82,9 @@ describe('rcaModel', () => {
     const h = { ...a.hypotheses[0], symptoms: [target.id], states: ['held'], chain: [] }
     a.hypotheses = [h]
     expect(rcaUnexplainedTargetCount(a)).toBe(0)
-    expect(rcaSymptomLabel(a, target.id)).toBe('Checkout: p95 duration ms ≤ 100 ms')
+    expect(rcaSymptomLabel(a, target.id)).toBe('Checkout: p95 duration ≤ 100 ms')
     expect(rcaStateLines(h, a)).toEqual(['pool_used · Prometheus stayed at 98% of its limit at vusers=50'])
-    expect(rcaHypothesisSentence(h, a)).toContain('explains Checkout: p95 duration ms ≤ 100 ms.')
+    expect(rcaHypothesisSentence(h, a)).toContain('explains Checkout: p95 duration ≤ 100 ms.')
     expect(rcaHypothesisNoteDraft(h, a, 'link')).toContain('- Cause: pool_used · Prometheus stayed at 98% of its limit at vusers=50')
   })
 
