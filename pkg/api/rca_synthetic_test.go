@@ -33,7 +33,7 @@ func syntheticSeeds() uint64 {
 }
 
 // missShare is what today's engine may get wrong: the share of a shape's seeds
-// whose fault it misses. Fifty seeds miss at most 12% (the drift) and 4% of any
+// whose fault it misses. Fifty seeds miss at most 12% (the drift) and 2% of any
 // other shape. Lower it when that improves.
 const missShare = 0.13
 
@@ -491,28 +491,24 @@ func TestRCASyntheticLabelsNameKnownSignatures(t *testing.T) {
 	}
 }
 
-// This pins what the engine gets wrong today, on a seed that shows it. It is no
-// requirement: when the engine is fixed it fails, and is then replaced by the
-// right answer (checkTruth) and missShare lowered.
-func TestRCASyntheticKnownDefects(t *testing.T) {
+// On this seed noise opens an onset of the slowed transaction minutes before
+// the fault, and is not back at the baseline when the fault arrives. The two
+// were once one anomaly with the noise's onset, so that the symptom seemed to
+// precede its cause and the true cause was ruled out.
+func TestRCASyntheticFaultKeepsItsOnsetAfterNoise(t *testing.T) {
 	enableSyntheticRCA(t)
-
-	// An onset that noise opened stays open until three intervals in a row
-	// are back at the baseline. A real fault that arrives before then joins
-	// it: one anomaly with the fault's size and the noise's onset, minutes
-	// too early. The symptom then seems to precede its cause, so the true
-	// cause is ruled out, however plainly it was measured.
-	t.Run("weak_onset_absorbs_the_fault", func(t *testing.T) {
-		t.Parallel()
-		server, store := syntheticRCAServer(t)
-		run := syntheticArchive(t, server, store, rcafixture.ShapeStep, 10, nil)
-		a := completedRCAAssessment(t, server, run.id, map[string]any{})
-		symptom, cause := run.Truth.Targets[0], run.Truth.ExpectedSignatures[0]
-		found := strongIncreases(a, rca.ScopeTime, targetSeries(symptom))
-		if len(found) != 1 || symptom.Start.Sub(found[0].Onset) < 2*time.Minute || checkOnset(a, cause.Metric, causeSeries(cause), cause.FaultStart, 0) != nil || expectedHypothesis(a, cause) != nil {
-			t.Fatalf("the engine changed: if %s now begins at its fault and %s is found, assert that instead\n%s", symptom.Transaction, cause.Signature, describeSynthetic(run, a))
-		}
-	})
+	server, store := syntheticRCAServer(t)
+	run := syntheticArchive(t, server, store, rcafixture.ShapeStep, 10, nil)
+	a := completedRCAAssessment(t, server, run.id, map[string]any{})
+	symptom := targetSeries(run.Truth.Targets[0])
+	if !slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool {
+		return symptom(x.Series) && x.Scope == rca.ScopeTime && run.Truth.Targets[0].Start.Sub(x.Onset) > 2*time.Minute
+	}) {
+		t.Fatalf("noise no longer opens an onset on this seed: choose one where it does\n%s", describeSynthetic(run, a))
+	}
+	if err := checkTruth(run, a, 0); err != nil {
+		t.Fatalf("%v\n%s", err, describeSynthetic(run, a))
+	}
 }
 
 // In a run where nothing is wrong, noise moves two signals by a few deviations:

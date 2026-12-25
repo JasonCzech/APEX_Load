@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 )
@@ -374,5 +375,42 @@ func TestAnomalyCapKeepsCausesBeforeJointSlices(t *testing.T) {
 	}
 	if kept, cut, _ := keepAnomalies(anomalies, 10, nil, nil, LeadMargin); cut != 0 || len(kept) != 4 {
 		t.Fatal("cut within the cap")
+	}
+}
+
+// Noise that opened an onset and has not settled when a change arrives keeps
+// its own, and so does the change. A gradual change is not cut in two.
+func TestDetectAChangeAfterNoiseKeepsItsOnset(t *testing.T) {
+	const changeAt = 130
+	for seed := int64(1); seed <= 20; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		values := noisy(rng, 200, 300, 20)
+		for i := 110; i < changeAt; i++ {
+			values[i] += 40 // two deviations: beyond the allowance, no fault
+		}
+		for i := changeAt; i < len(values); i++ {
+			values[i] += 500
+		}
+		s := detectSeries("transaction/checkout/p95_ms", values)
+		anomalies, _, _ := detect(t, DetectionInput{Series: []Series{s}, Levels: oneLevel(200)})
+		var strong []Anomaly
+		for _, a := range anomalies {
+			if a.Direction == DirectionIncrease && a.PeakZ > 10 {
+				strong = append(strong, a)
+			}
+		}
+		if want := detectStart.Add(changeAt * detectBucket); len(strong) != 1 || strong[0].Onset.Sub(want).Abs() > detectBucket || strong[0].Effect < 400 {
+			t.Errorf("seed %d: %+v", seed, anomalies)
+		}
+
+		ramp := noisy(rng, 200, 300, 20)
+		for i := 110; i < len(ramp); i++ {
+			ramp[i] += float64(i-110) * 10
+		}
+		anomalies, _, _ = detect(t, DetectionInput{Series: []Series{detectSeries("transaction/checkout/p95_ms", ramp)}, Levels: oneLevel(200)})
+		anomalies = slices.DeleteFunc(anomalies, func(a Anomaly) bool { return a.Direction != DirectionIncrease })
+		if len(anomalies) != 1 {
+			t.Errorf("seed %d: a gradual change gave %+v", seed, anomalies)
+		}
 	}
 }

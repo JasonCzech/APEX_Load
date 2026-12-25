@@ -804,7 +804,12 @@ evidence.
   change cannot complete it. The onset is the maximum-likelihood change point
   since the CUSUM last left zero. Its uncertainty spans every change point
   within two log-likelihood units, plus one bucket and the series' clock
-  uncertainty (WP2.2). Three in-band buckets end an anomaly as `recovered`. An
+  uncertainty (WP2.2). Three in-band buckets end an anomaly as `recovered`. A
+  change that arrives while noise still holds an anomaly open gets its own: the
+  anomaly is cut where two levels fit it best, when the first stays within
+  three deviations of the baseline, the second is at least 5 (`spike_h`)
+  further out, and at least half of that rise came at once, from the three
+  buckets before to the three after. A gradual change is not cut. An
   excursion of one or two buckets that starts more than 5 (`spike_h`) beyond k is a
   spike: listed under `detection.spikes` with its largest value, how many
   buckets it lasted and when it ended, never an onset. It is over once a bucket

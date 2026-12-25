@@ -1448,10 +1448,13 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 
 // baselineAdmitZ is how far a quiet bucket may sit from the baseline and
 // still join it; onsetSupport how far below the best change point's score a
-// start may be and still widen the onset's uncertainty.
+// start may be and still widen the onset's uncertainty. arrivalShare is how much
+// of the difference between two levels a change must make at once to begin
+// where the second does (arrival).
 const (
 	baselineAdmitZ = 3
 	onsetSupport   = 4
+	arrivalShare   = 0.5
 )
 
 // maxDeviceBursts bounds the bursts one device series keeps (plus its first
@@ -1840,23 +1843,99 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 		endAt = d.points[len(d.points)-1].At.Add(s.Bucket)
 		end = len(d.points)
 	}
-	values := pointValues(d.points[dir.onset:end])
+	at, spread := d.arrival(dir, end)
+	if at == 0 {
+		d.record(dir, dir.onset, end, onsetAt, endAt, recovered, dir.uncertainty, dir.peak)
+	} else {
+		peakOf := func(from, to int) float64 {
+			peak := 0.0
+			for _, z := range d.zs[from:to] {
+				peak = math.Max(peak, dir.sign*z)
+			}
+			return peak
+		}
+		changed := d.points[at].At
+		d.record(dir, dir.onset, at, onsetAt, changed, false, dir.uncertainty, peakOf(dir.onset, at))
+		d.record(dir, at, end, changed, endAt, recovered, spread+s.Bucket+s.clock(), peakOf(at, end))
+	}
+	dir.against, dir.active = nil, false
+}
+
+// arrival is the bucket at which a change began in earnest within an anomaly
+// that noise opened, 0 for none, and how far off it may be. Noise keeps an
+// anomaly open until RecoveryBuckets in a row are back, and a change that
+// arrives before then would take the noise's onset. It is where two levels fit
+// the scores best, the later one farther out, when
+//   - what came before is no further out than a baseline's own buckets go,
+//   - the two levels differ by what one bucket far out alone adds (SpikeH),
+//     and the buckets on either side by arrivalShare of that, so that a gradual
+//     change keeps its start.
+func (d *detector) arrival(dir *direction, end int) (int, time.Duration) {
+	p := d.o.params
+	zs, n := d.zs[dir.onset:end], end-dir.onset
+	side := p.ConfirmBuckets
+	if n < 2*side {
+		return 0, 0
+	}
+	mean := func(from, to int) float64 {
+		sum := 0.0
+		for _, z := range zs[from:to] {
+			sum += dir.sign * z
+		}
+		return sum / float64(to-from)
+	}
+	total := mean(0, n) * float64(n)
+	gains := make([]float64, n)
+	at, best, before := 0, 0.0, 0.0
+	for t := 1; t < n; t++ {
+		before += dir.sign * zs[t-1]
+		if t < side || n-t < side {
+			continue
+		}
+		low, high := before/float64(t), (total-before)/float64(n-t)
+		if high > low {
+			gains[t] = float64(t) * float64(n-t) / float64(n) * (high - low) * (high - low)
+		}
+		if gains[t] > best {
+			at, best = t, gains[t]
+		}
+	}
+	if at == 0 {
+		return 0, 0
+	}
+	low, high := mean(0, at), mean(at, n)
+	jump := mean(at, at+side) - mean(at-side, at)
+	if low > baselineAdmitZ || high-low < p.SpikeH || jump < arrivalShare*(high-low) {
+		return 0, 0
+	}
+	var spread time.Duration
+	for t, gain := range gains {
+		if gain > 0 && best-gain <= onsetSupport {
+			spread = max(spread, absDuration(d.points[dir.onset+t].At.Sub(d.points[dir.onset+at].At)))
+		}
+	}
+	return dir.onset + at, spread
+}
+
+// record adds the anomaly of the buckets from from to end (exclusive).
+func (d *detector) record(dir *direction, from, end int, onsetAt, endAt time.Time, recovered bool, uncertainty time.Duration, peak float64) {
+	s := d.series
+	values := pointValues(d.points[from:end])
 	sort.Float64s(values)
 	level := medianSorted(values)
 	if s.sampled() {
-		level, _ = weightedMean(d.points[dir.onset:end])
+		level, _ = weightedMean(d.points[from:end])
 	}
-	d.steps = append(d.steps, indexSpan{dir.onset, end})
+	d.steps = append(d.steps, indexSpan{from, end})
 	a := d.o.anomaly(s, d.scope, dir.sign, "", onsetAt, endAt, recovered)
-	a.OnsetUncertainty, a.Level, a.Baseline = dir.uncertainty, d.level, d.baseline
-	a.PeakZ = dir.sign * dir.peak
+	a.OnsetUncertainty, a.Level, a.Baseline = uncertainty, d.level, d.baseline
+	a.PeakZ = dir.sign * peak
 	a.moved(dir.ref.median, level)
 	a.asBaseline = d.newest != nil && dir.sign*(level-*d.newest) < dir.sign*a.Effect/2
 	d.o.anomalies = append(d.o.anomalies, a)
 	if dir.against != nil {
-		d.o.references[a.ID], dir.against = dir.against, nil
+		d.o.references[a.ID] = dir.against
 	}
-	dir.active = false
 }
 
 // bucketSpans is the time a series' points cover, consecutive buckets
