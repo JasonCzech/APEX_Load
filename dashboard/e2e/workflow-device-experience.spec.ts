@@ -14,6 +14,7 @@ const TERMINAL = new Set(['COMPLETE', 'FAILED', 'ABORTED'])
 const RECORDING = 'e'.repeat(32)
 const SESSION_KEY = '1.TW9iaWxl'
 const DEVICE_LABEL = 'Pixel 8 · Android 15 · a1b2c3'
+const LAST_STEP_END_MS = 4_800
 
 async function runRecord(request: APIRequestContext, testId: string): Promise<Record<string, unknown>> {
   const response = await request.get(`/api/v1/tests/${testId}`)
@@ -95,10 +96,13 @@ test('a run with a device session shows its lane under the load, a step’s deta
     HTMLMediaElement.prototype.play = function play() { seen.plays += 1; return Promise.resolve() }
   })
   const run = await seedLiveRun({ label: 'workflow-device-experience', readyTimeoutMs: READY_TIMEOUT_MS })
-  expect((await request.post(`/api/v1/tests/${run.testId}/stop`)).ok(), 'stop must be accepted').toBeTruthy()
-  await waitForReport(request, run.testId)
   const startedAt = Date.parse(String((await runRecord(request, run.testId)).started_at ?? ''))
   expect(Number.isFinite(startedAt), 'the run records its start').toBe(true)
+  // The lane draws what is on the run's time axis, so the run must outlast the
+  // fixture's last step.
+  await expect.poll(() => Date.now() - startedAt, { timeout: 30_000 }).toBeGreaterThan(LAST_STEP_END_MS + 3_000)
+  expect((await request.post(`/api/v1/tests/${run.testId}/stop`)).ok(), 'stop must be accepted').toBeTruthy()
+  await waitForReport(request, run.testId)
   await serveDeviceSession(page, run.testId, startedAt)
 
   await page.goto(`/#/report/${run.testId}?section=device`)
