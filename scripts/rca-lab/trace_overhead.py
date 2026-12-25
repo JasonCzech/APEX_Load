@@ -137,7 +137,7 @@ class Measurement:
         if status != "COMPLETE":
             raise LabError(f"run {run_id} ended as {status}: its pair was not counted")
         path = f"/tests/{urllib.parse.quote(run_id, safe='')}"
-        self.settle(path)
+        requests = self.settle(path)
         run = self.controller.call("GET", path)
         began = when(run["started_at"]) + datetime.timedelta(seconds=self.warm_up)
         ended = when(run["ended_at"]) - datetime.timedelta(seconds=self.cool_down)
@@ -145,6 +145,11 @@ class Measurement:
         if seconds < MIN_WINDOW:
             raise LabError(f"run {run_id} had {seconds:.0f} s of steady load, fewer than {MIN_WINDOW}: make it longer")
         self.check_context(path, run_id, side)
+        # An interval that was never stored is missing from the archive's distributions
+        # without a word, so they are held to the count of the archived rows.
+        stored = self.controller.call("GET", f"{path}/archive/latency-distribution?population=action")["count"]
+        if stored < requests:
+            raise LabError(f"run {run_id} lost some of its results: its archive's intervals hold {stored} of {requests} requests: its pair was not counted")
         window = urllib.parse.urlencode({"population": "action", "from": began.isoformat(), "to": ended.isoformat()})
         latency = self.controller.call("GET", f"{path}/archive/latency-distribution?{window}")
         # A count that lacks results would read as less throughput.
@@ -159,13 +164,17 @@ class Measurement:
         self.say(f"pair {number}, {side}: {measured['generator_cpu_pct']:.1f}% CPU, {measured['throughput_rps']:.1f} requests/s, p95 {p95:.1f} ms")
         return measured
 
-    def settle(self, path: str) -> None:
+    def settle(self, path: str) -> int:
+        """Waits for the run's archive, and says how many requests its report counts."""
         deadline = time.monotonic() + ARCHIVE_WAIT
         while True:
             why = "it does not match its own hashes"
             try:
                 if self.controller.call("GET", path + "/archive/verify").get("verified"):
-                    return
+                    populations = self.controller.call("GET", path + "/archive/report").get("metric_populations") or {}
+                    if requests := (populations.get("action") or {}).get("transactions"):
+                        return requests
+                    why = "its report counts no requests"
             except LabError as err:
                 why = str(err)
             if time.monotonic() > deadline:

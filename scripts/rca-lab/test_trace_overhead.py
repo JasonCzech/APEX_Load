@@ -22,6 +22,7 @@ class FakeController:
         self.requests, self.aborted, self.others = {}, [], []
         self.leaks, self.sent, self.end, self.finalizing, self.crash_at = False, True, "COMPLETE", 1, None
         self.started, self.ended, self.latency = "2026-01-02T03:00:00.123456789Z", "2026-01-02T03:05:00Z", {}
+        self.reported, self.stored = 30000, 30000
 
     def create(self, request):
         run_id = f"run-{len(self.requests) + 1}"
@@ -55,9 +56,14 @@ class FakeController:
                 if self.finalizing >= 0:
                     raise LabError("still being finalized")
                 return {"verified": True}
+            case "archive/report":
+                return {"metric_populations": {"action": {"transactions": self.reported}} if self.reported else {}}
             case "archive/transactions":
                 sent = self.sent if traced else self.leaks
                 return {"transactions": [{"trace_sent": sent}] * 20 + [{}]}
+            case "archive/latency-distribution" if "from" not in query and "to" not in query:
+                assert query == {"population": "action"}, query
+                return {"count": self.stored, "quality": "sketch"}
             case "archive/latency-distribution":
                 assert query["population"] == "action" and when(query["from"]).strftime("%H:%M") == "03:01" and when(query["to"]).strftime("%H:%M") == "03:04", query
                 return {"count": 22900, "errors": 3, "percentile_curve": [{"p": 50, "ms": 10}, {"p": 95, "ms": 40 + (number % 3) / 10}], "quality": "sketch", **self.latency}
@@ -139,6 +145,7 @@ class MeasurementTest(unittest.TestCase):
     def test_runs_that_do_not_differ_as_they_should(self):
         for state, message in (({"leaks": True}, "traceparent"), ({"sent": False}, "--origin"), ({"end": "FAILED"}, "ended as FAILED"),
                                ({"others": [{"id": "x", "name": "mine"}]}, "share the generator"),
+                               ({"stored": 29000}, "29000 of 30000 requests"), ({"reported": 0}, "counts no requests"),
                                ({"latency": {"incomplete": True}}, "lost some"), ({"latency": {"quality": "scalar"}}, "no distribution"), ({"finalizing": 10 ** 6}, "not ready")):
             with self.subTest(message=message), self.assertRaisesRegex(LabError, message):
                 self.controller = FakeController()
