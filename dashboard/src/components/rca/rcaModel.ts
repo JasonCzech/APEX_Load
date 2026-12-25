@@ -229,6 +229,34 @@ export function formatRcaEffect({ fdr_rejected, pattern, ...anomaly }: Pick<RcaA
   }
 }
 
+// rcaMovedVerb says what a measurement did. Only a step is a rise or a fall of
+// its values as a whole.
+export function rcaMovedVerb(direction: string, pattern?: string): string {
+  const verb = direction === 'increase' ? 'rose' : direction === 'decrease' ? 'fell' : 'changed'
+  switch (pattern) {
+    case undefined:
+    case '':
+      return verb
+    case 'dispersion':
+      return 'became more variable'
+    case 'tail':
+      return `${verb} for its slowest results only`
+    case 'bursts':
+      return `${verb} in short bursts`
+    default:
+      return 'changed'
+  }
+}
+
+// rcaMovedText is rcaMovedVerb with how much an anomaly's measurement moved.
+export function rcaMovedText({ direction, pattern, ...anomaly }: Pick<RcaAnomaly, 'direction' | 'effect' | 'unit' | 'recurring' | 'pattern' | 'fdr_rejected'>): string {
+  const verb = rcaMovedVerb(direction, pattern)
+  if (!pattern) return `${verb} ${formatRcaEffect(anomaly)}`
+  // The sign of a change of spread is the side it strayed to more.
+  if (pattern === 'dispersion') return `${verb} (${formatRcaEffect({ ...anomaly, effect: Math.abs(anomaly.effect) })} spread)`
+  return `${verb} (${formatRcaEffect(anomaly)})`
+}
+
 // RcaWindow is a time window in epoch milliseconds.
 export interface RcaWindow {
   start: number

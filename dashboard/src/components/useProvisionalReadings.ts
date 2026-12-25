@@ -8,6 +8,8 @@ import { parseProvisionalReading, withProvisionalReading } from './provisionalRe
 /** First wait before asking an ended run again whether its own analysis is complete, or after a failure. */
 export const PROVISIONAL_RETRY_MS = 15_000
 export const PROVISIONAL_MAX_RETRY_MS = 60_000
+/** A controller keeps an ended run's readings this long. */
+export const PROVISIONAL_KEPT_MS = 30 * 60_000
 /** Focus and visibility events this close to the last request ask nothing. */
 const REFOCUS_MS = 5_000
 
@@ -32,7 +34,8 @@ function isRefusal(error: unknown): boolean {
  * the metrics stream delivers it (`streamed`). They are read again when the
  * stream opens or loses events (`streamEpoch`), when the page gets focus, and,
  * once the run has ended, until the analysis of its archive replaces them or
- * the controller lets them go.
+ * the controller lets them go. A controller that did not drive the run cannot
+ * say whether they are gone, so it is asked again for as long as they are kept.
  */
 export function useProvisionalReadings({ testId, status, startedAt, streamed, streamEpoch = 0 }: {
   testId?: string
@@ -47,6 +50,8 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
   const [held, setHeld] = useState<Held>(NOTHING)
   const streamedRef = useRef(streamed)
   streamedRef.current = streamed
+  const shownRef = useRef(false)
+  shownRef.current = held.run === run && held.readings.length > 0
 
   useEffect(() => {
     if (!run || !testId) return
@@ -64,6 +69,7 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
     let settled = false
     let tries = 0
     let askedAt = 0
+    const since = Date.now()
     let timer: ReturnType<typeof setTimeout> | undefined
     let controller: AbortController | undefined
 
@@ -82,13 +88,16 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
       try {
         const answer = await fetchProvisionalReadings(testId, signal)
         if (signal.aborted) return
-        const gone = answer.reason === 'disabled' || answer.reason === 'replaced'
+        const elsewhere = answer.reason === 'not_held_here'
+        // Nobody can still have an ended run's readings after that.
+        const expired = ended && elsewhere && Date.now() - since >= PROVISIONAL_KEPT_MS
+        const gone = answer.reason === 'disabled' || answer.reason === 'replaced' || expired
         const readings = gone ? [] : (answer.readings ?? []).flatMap(value => parseProvisionalReading(value, testId) ?? [])
-        settled = ended && (gone || (answer.reason === 'ended' && readings.length === 0))
+        settled = ended && (gone || (answer.reason === 'ended' && readings.length === 0) || (elsewhere && !shownRef.current))
         setHeld(before => {
           const shown = before.run === run ? before : { ...NOTHING, run }
           // Another controller drives the run: only the stream brings its readings.
-          if (answer.reason === 'not_held_here') return shown
+          if (elsewhere && !expired) return shown
           if (gone) return { run, readings: [], replaced: answer.reason === 'replaced' && (shown.replaced || shown.readings.length > 0) }
           // One that arrived while this was being answered may not be in the answer.
           const arrived = streamedRef.current

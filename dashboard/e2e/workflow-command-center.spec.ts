@@ -339,7 +339,7 @@ exportTest('a provisional reading of a load level shows in a live run and gives 
 
   answer = { available: true, reason: 'ended', readings: [reading] }
   await json(await request.post(`/api/v1/tests/${run.testId}/abort`))
-  await expect(panel).toContainText('The full analysis replaces this when it completes.', { timeout: 45_000 })
+  await expect(panel).toContainText('that analysis replaces this when it completes.', { timeout: 45_000 })
   answer = { available: false, reason: 'replaced', readings: [] }
   await expect(panel).toHaveCount(0, { timeout: 75_000 })
   await expect(page.getByRole('region', { name: 'Historical run snapshot', exact: true })).toBeVisible()

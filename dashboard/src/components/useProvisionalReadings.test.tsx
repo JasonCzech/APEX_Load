@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProvisionalReading, ProvisionalReadingsResponse } from '../types/provisionalReading'
 import { provisionalReadingFixture as reading } from './provisionalReadingFixture'
-import { PROVISIONAL_RETRY_MS, useProvisionalReadings, type ProvisionalReadings } from './useProvisionalReadings'
+import { PROVISIONAL_KEPT_MS, PROVISIONAL_MAX_RETRY_MS, PROVISIONAL_RETRY_MS, useProvisionalReadings, type ProvisionalReadings } from './useProvisionalReadings'
 
 const fetchMock = vi.hoisted(() => vi.fn())
 vi.mock('../hooks/api/useProvisionalReadingApi', () => ({ fetchProvisionalReadings: fetchMock }))
@@ -106,6 +106,31 @@ describe('useProvisionalReadings', () => {
     const asked = fetchMock.mock.calls.length
     await wait(600_000)
     await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(fetchMock).toHaveBeenCalledTimes(asked)
+  })
+
+  it('keeps an ended run\'s readings on a page whose controller did not drive it, and still sees them replaced', async () => {
+    fetchMock.mockResolvedValue(answer('not_held_here'))
+    await render({ streamed: reading() })
+    await render({ streamed: reading(), status: 'COMPLETE' })
+    await wait(PROVISIONAL_RETRY_MS)
+    expect(sequences()).toEqual([1])
+    fetchMock.mockResolvedValue(answer('replaced'))
+    await wait(PROVISIONAL_MAX_RETRY_MS)
+    expect(latest).toEqual({ readings: [], ended: true, replaced: true })
+  })
+
+  it('stops asking such a controller once nobody keeps the readings, or when there is nothing to keep', async () => {
+    fetchMock.mockResolvedValue(answer('not_held_here'))
+    await render({ status: 'COMPLETE' })
+    await wait(600_000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await render({ streamed: reading() })
+    await render({ streamed: reading(), status: 'COMPLETE' })
+    await wait(PROVISIONAL_KEPT_MS + PROVISIONAL_MAX_RETRY_MS)
+    expect(latest).toEqual({ readings: [], ended: true, replaced: false })
+    const asked = fetchMock.mock.calls.length
+    await wait(600_000)
     expect(fetchMock).toHaveBeenCalledTimes(asked)
   })
 

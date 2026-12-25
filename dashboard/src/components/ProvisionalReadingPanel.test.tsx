@@ -33,7 +33,7 @@ describe('ProvisionalReadingPanel', () => {
     expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(/^20 VUsers, .+ to .+: 3 changes$/)
     expect(text()).toContain('It is in doubt whether this level carried its load: A load generator held high CPU')
     expect(text()).toMatch(/Checkout P95 rose at .+ \(\+240 ms\)/)
-    expect(text()).toContain('2 more moved later.')
+    expect(text()).toContain('2 more changes are not listed.')
     expect(text()).toContain('Resource pressure · Low confidence')
     expect(text()).toContain('Based on Orders CPU (+30%)')
     expect(Array.from(container.querySelectorAll('li')).map(item => item.textContent)).toContain('Comparison with a baseline run')
@@ -43,7 +43,7 @@ describe('ProvisionalReadingPanel', () => {
 
   it('never says that a level without changes is healthy', async () => {
     await show([reading({ state: 'nothing_found', changes: [], possible_explanations: [], validity: { verdict: 'valid', reasons: [] } })])
-    expect(text()).toContain('No change was found within this level. That does not mean the run is healthy.')
+    expect(text()).toContain('No change was found within this level. That does not mean the run is healthy: a change that came with the load step is not looked for.')
     expect(text()).not.toContain('Possible explanations')
     expect(text()).toContain('Still missing')
   })
@@ -56,9 +56,36 @@ describe('ProvisionalReadingPanel', () => {
     expect(earlier?.textContent).toContain('Checkout P95')
   })
 
-  it('says that the full analysis takes over once the run has ended, and renders nothing without readings', async () => {
+  it('says how exactly each start is known, and only names a first change when it can be told', async () => {
+    const [change] = reading().changes
+    await show([reading({ changes: [{ ...change, onset_uncertainty_ms: 60_000, may_be_first: true }, { ...change, title: 'Search P95' }] })])
+    expect(text()).toContain('What moved first')
+    expect(text()).toMatch(/Checkout P95 rose at .+ ± 60 s \(\+240 ms\)/)
+    expect(text()).not.toContain('may have been first')
+    expect(container.querySelector('ol')).toBeNull()
+
+    await show([reading({ order_unclear: true, changes: [{ ...change, may_be_first: true }, { ...change, title: 'Search P95', may_be_first: true }, { ...change, title: 'Pay P95' }] })])
+    expect(text()).not.toContain('What moved first')
+    expect(text()).toContain('Which of these moved first cannot be told')
+    expect(Array.from(container.querySelectorAll('li')).filter(item => item.textContent?.includes('may have been first'))).toHaveLength(2)
+  })
+
+  it('does not say that a change of spread or of the slowest results is a rise', async () => {
+    const [change] = reading().changes
+    await show([reading({ changes: [{ ...change, pattern: 'dispersion', amount: '+40 ms spread' }, { ...change, title: 'Search P95', pattern: 'tail' }] })])
+    expect(text()).toMatch(/Checkout P95 became more variable at .+ \(\+40 ms spread\)/)
+    expect(text()).toContain('Search P95 rose for its slowest results only at')
+  })
+
+  it('says when only the last part of a level was read', async () => {
+    await show([reading({ level: { ...reading().level, read_from: '2026-12-20T10:03:00Z' } })])
+    expect(text()).toMatch(/Only the level since .+ was read: the controller no longer holds its first part/)
+    expect(text()).not.toContain('What moved first')
+  })
+
+  it('says that an analysis takes over if there is one once the run has ended, and renders nothing without readings', async () => {
     await show([reading()], true)
-    expect(text()).toContain('The run has ended. The full analysis replaces this when it completes.')
+    expect(text()).toContain('The run has ended. If the whole run is analyzed, that analysis replaces this when it completes. A project that does not analyze its runs automatically needs someone to request it.')
     await show([])
     expect(container.innerHTML).toBe('')
   })

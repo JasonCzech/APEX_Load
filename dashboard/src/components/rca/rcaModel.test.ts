@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { RunArchiveReport } from '../../types'
 import {
   formatRcaEffect,
+  rcaMovedText,
   formatRcaWindow,
   normalizeRcaAssessment,
   normalizeRcaResponse,
@@ -165,6 +166,9 @@ describe('rcaModel', () => {
     expect(formatRcaEffect({ effect: 12.5, unit: '1/s' })).toBe('+12.5/s')
     expect(formatRcaEffect({ effect: Number.NaN, unit: 'ms' })).toBe('Not recorded')
     expect(formatRcaEffect({ effect: 120, unit: 'events', recurring: true })).toBe('+120 events, recurring')
+    expect(rcaMovedText({ direction: 'decrease', effect: -40, unit: 'ms' })).toBe('fell −40 ms')
+    expect(rcaMovedText({ direction: 'increase', effect: 40, unit: 'ms', pattern: 'tail' })).toBe('rose for its slowest results only (+40 ms)')
+    expect(rcaMovedText({ direction: 'decrease', effect: -40, unit: 'ms', pattern: 'dispersion' })).toBe('became more variable (+40 ms spread)')
     expect(formatRcaEffect({ effect: 120, unit: 'ms', pattern: 'bursts' })).toBe('+120 ms, in short bursts')
     expect(formatRcaEffect({ effect: 120, unit: 'ms', pattern: 'tail', fdr_rejected: true })).toBe('+120 ms, slowest results only, within chance')
     // A small change keeps two significant digits rather than reading as zero.

@@ -7,9 +7,9 @@ import { formatTimeOfDay } from '../../utils/dateTime'
 import { chartTooltipContentStyle, chartTooltipLabelStyle } from '../chartTooltipTheme'
 import {
   formatRcaDuration,
-  formatRcaEffect,
   formatRcaTime,
   rcaAnomalyWindow,
+  rcaMovedText,
   rcaSeriesLabel,
   rcaTimelineRows,
   rcaValidityLabel,
@@ -103,7 +103,7 @@ export default function RcaTimeline({ assessment, history, anomalies, phases, ph
           {anomalies.map(({ anomaly, role }) => (
             <li key={anomaly.id} data-role={role}>
               <span className="rca-marker" aria-hidden="true" />
-              <strong>{roleLabel[role]}:</strong> {rcaSeriesLabel(assessment, anomaly.series)} {anomaly.direction === 'decrease' ? 'fell' : 'rose'} {formatRcaEffect(anomaly)} from {formatRcaTime(anomaly.onset)}
+              <strong>{roleLabel[role]}:</strong> {rcaSeriesLabel(assessment, anomaly.series)} {rcaMovedText(anomaly)} from {formatRcaTime(anomaly.onset)}
               {anomaly.onset_uncertainty_ns > 0 && <> ± {formatRcaDuration(anomaly.onset_uncertainty_ns)}</>}
               {anomaly.recovered ? <> and recovered by {formatRcaTime(anomaly.end)}</> : <> and had not recovered by {formatRcaTime(anomaly.end)}{anomaly.superseded && ', when a larger change took over'}</>}
             </li>
