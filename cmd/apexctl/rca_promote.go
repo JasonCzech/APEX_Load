@@ -145,12 +145,16 @@ func executeRCATrialPromote(ctx context.Context, args []string, out io.Writer) e
 	var exported struct {
 		Schema     string                 `json:"schema"`
 		Candidates []rcaExportedCandidate `json:"candidates"`
+		Truncated  bool                   `json:"truncated"`
 	}
 	if data, err = readOutsideRCACorpus(*candidatesFile, maxRCAFaultJournalSize); err != nil {
 		return err
 	}
 	if err := json.Unmarshal(data, &exported); err != nil || exported.Schema != rcaTrialCandidatesSchema {
 		return fmt.Errorf("%s is not a %s", *candidatesFile, rcaTrialCandidatesSchema)
+	}
+	if exported.Truncated {
+		return fmt.Errorf("not promoted: %s does not have all the project's verdicts, so one that names another cause may be missing", *candidatesFile)
 	}
 	trial, err := promotion.label(exported.Candidates)
 	if err != nil {
@@ -203,6 +207,7 @@ func (p rcaTrialPromotion) label(candidates []rcaExportedCandidate) (rca.EvalTri
 		trial.Field.ReviewedRunID, trial.Field.ReviewedEvidenceDigest = reviewed.RunID, reviewed.EvidenceDigest
 	}
 	var named []rcaNamedCause
+	var start *time.Time
 	windowsDiffer := false
 	seen := map[string]bool{}
 	for _, r := range p.Reviewers {
@@ -231,14 +236,20 @@ func (p rcaTrialPromotion) label(candidates []rcaExportedCandidate) (rca.EvalTri
 					at = review.ReviewedAt
 				}
 				// A window is of one verdict: a start and an end of two people's are none.
-				// One of a consequence is not the fault's.
-				if l.FaultStart != nil || l.FaultEnd != nil || review.FaultStart == nil || review.FaultEnd == nil || !p.mayBeRoot(cause) {
+				// One of a consequence is not the fault's. A start given alone is not taken,
+				// but may contradict another.
+				if l.FaultStart != nil || l.FaultEnd != nil || review.FaultStart == nil || !p.mayBeRoot(cause) {
+					continue
+				}
+				start = cmp.Or(start, review.FaultStart)
+				windowsDiffer = windowsDiffer || !start.Equal(*review.FaultStart)
+				if review.FaultEnd == nil {
 					continue
 				}
 				if trial.FaultStart == nil {
 					trial.FaultStart, trial.FaultEnd = review.FaultStart, review.FaultEnd
 				}
-				windowsDiffer = windowsDiffer || !trial.FaultStart.Equal(*review.FaultStart) || !trial.FaultEnd.Equal(*review.FaultEnd)
+				windowsDiffer = windowsDiffer || !trial.FaultEnd.Equal(*review.FaultEnd)
 			}
 		}
 		if at.IsZero() {

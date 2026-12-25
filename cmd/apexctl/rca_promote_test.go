@@ -91,6 +91,7 @@ func TestRCATrialPromoteFailsWhenARequirementIsMissing(t *testing.T) {
 		"a name to go by":               {nil, []edit{{`"analyst-2"`, `"bob example"`}}, nil, "other than their name"},
 		"agreement":                     {[]edit{{`"rejected"`, `"confirmed","actual_signature":"garbage_collection"`}}, []edit{{`"Bob Example"`, `"Cid Example"`}}, nil, "named garbage_collection"},
 		"an undisputed verdict":         {[]edit{{`"actual_signature":"pool_exhaustion","status":"candidate"`, `"actual_signature":"pool_exhaustion","status":"disputed"`}}, nil, nil, "contradicts"},
+		"all the verdicts":              {[]edit{{`"project_id":"shop"`, `"project_id":"shop","truncated":true`}}, nil, nil, "does not have all the project's verdicts"},
 		"a cause":                       {nil, []edit{{`"analysis_id":"rca-1"`, `"analysis_id":"rca-2"`}}, nil, "no candidate says"},
 		"evidence":                      {nil, []edit{{`{"kind":"incident_record","reference":"INC-17","shows":"pool at its limit"}`, ``}}, nil, "evidence of the cause"},
 		"evidence beside the analysis":  {nil, []edit{{`INC-17`, `analysis rca-1`}}, nil, "no evidence of the cause"},
@@ -278,7 +279,25 @@ func TestRCATrialPromoteTakesTheWindowOfTheRoot(t *testing.T) {
 	if _, err := promotedBy(label, nil, root(of("Ann", start, later)), root(of("Bob", start, end))); err == nil || !strings.Contains(err.Error(), "do not give one fault window") {
 		t.Error(err)
 	}
+	// A start without an end is not taken, but has to be the same, whoever is first.
+	alone := func(name string, start time.Time) rcaExportedReview {
+		review := of(name, start, end)
+		review.FaultEnd = nil
+		return review
+	}
+	if trial, err := promotedBy(label, nil, root(alone("Ann", start)), root(of("Bob", start, end))); err != nil || !trial.FaultStart.Equal(start) || !trial.FaultEnd.Equal(end) {
+		t.Errorf("%v to %v (%v)", trial.FaultStart, trial.FaultEnd, err)
+	}
+	early := start.Add(-time.Minute)
+	for _, reviews := range [][2]rcaExportedReview{{alone("Ann", early), of("Bob", start, end)}, {of("Ann", start, end), alone("Bob", early)}} {
+		if _, err := promotedBy(label, nil, root(reviews[0]), root(reviews[1])); err == nil || !strings.Contains(err.Error(), "do not give one fault window") {
+			t.Error(err)
+		}
+	}
 	label.FaultStart, label.FaultEnd = &start, &end
+	if _, err := promotedBy(label, nil, root(alone("Ann", early)), root(of("Bob", start, end))); err != nil {
+		t.Error(err)
+	}
 	if trial, err := promotedBy(label, nil, root(of("Ann", start, later)), root(of("Bob", start, end))); err != nil || !trial.FaultEnd.Equal(end) {
 		t.Error(err)
 	}
