@@ -373,3 +373,30 @@ func TestFieldTrialNeedsEverythingItsLabelRestsOn(t *testing.T) {
 		}
 	}
 }
+
+// A run and its copy are one incident, which is one trial.
+func TestAnIncidentIsOneTrial(t *testing.T) {
+	copyOf := func(reviewed ...string) EvalManifest {
+		manifest, _ := evalCorpus()
+		for i, run := range reviewed {
+			manifest.Trials[i] = fieldTrial(manifest.Trials[i])
+			manifest.Trials[i].Field.ReviewedRunID = run
+		}
+		return manifest
+	}
+	if err := copyOf("run-a", "run-b").Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, manifest := range map[string]EvalManifest{"a copy and its run": copyOf("run-cpu-2"), "a run and its copy": copyOf("", "run-cpu-1"), "two copies": copyOf("run-a", "run-a")} {
+		if err := manifest.Validate(); err == nil || !strings.Contains(err.Error(), "is another trial's") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	manifest := copyOf("run-a")
+	for i := 0; EvalSplit(manifest.Trials[0].Seed) != SplitHeldOut; i++ {
+		manifest.Trials[0].Seed = fmt.Sprint("copy-", i)
+	}
+	if manifest.HeldOutRuns()["run-a"] != manifest.Trials[0].ID {
+		t.Error("the run a held-out trial is a copy of may be calibrated with")
+	}
+}

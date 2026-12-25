@@ -2776,7 +2776,7 @@ summary's view lists its own findings the same way, with no hypothesis.
   which records one of them as a field trial and fails when a second reviewer who
   names the same cause at the same place,
   independent evidence of the cause, the fault's window, the archive or the removal
-  of customers' names is missing
+  of customers' names is missing, or when anybody else named another cause
   ([Promoting a candidate](qa/rca-eval/README.md#promoting-a-candidate)); `--wait DURATION` (at most 10m) on `analyze`,
   `status` and `show` polls until the analysis ends (`show`: until an
   automatic analysis completes), and exits 3 (controller or transport

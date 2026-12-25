@@ -426,12 +426,30 @@ func TestRCATrialCandidatesOfOneCauseAreNotDisputed(t *testing.T) {
 		"another than this hypothesis":  {verdict("bob", "h", storage.RCAVerdictActualCause, "", "The pool was full"), "disputed"},
 		"none of the hypotheses is it":  {verdict("bob", "", storage.RCAVerdictRejected, "", ""), "disputed"},
 		"another hypothesis is not one": {verdict("bob", "h2", storage.RCAVerdictRejected, "", ""), "candidate"},
+		"another, and not hypothesis 2": {verdict("bob", "h2", storage.RCAVerdictActualCause, "garbage_collection", ""), "disputed"},
+		"the same, not hypothesis 2":    {verdict("bob", "h2", storage.RCAVerdictActualCause, "pool_exhaustion", ""), "candidate"},
 	} {
 		for _, verdicts := range [][]storage.RCAProjectVerdict{{confirmed, tc.other}, {tc.other, confirmed}} {
 			for _, c := range newRCATrialCandidates(verdicts) {
 				if c.Status != tc.want {
 					t.Errorf("%s: %s is %s", name, c.Verdict, c.Status)
 				}
+			}
+		}
+	}
+	// Naming one of two confirmed causes contradicts neither. A robot confirms none.
+	second := verdict("ann", "h9", storage.RCAVerdictConfirmed, "garbage_collection", "")
+	for _, tc := range []struct{ kind, signature, want string }{{"user", "pool_exhaustion", "candidate"}, {"user", "garbage_collection", "candidate"}, {"user", "retries", "disputed"}, {"service_account", "garbage_collection", "disputed"}} {
+		second.AuthorKind = tc.kind
+		if tc.kind != "user" {
+			second.CreatedBy = "robot"
+		}
+		for _, c := range newRCATrialCandidates([]storage.RCAProjectVerdict{confirmed, second, verdict("bob", "", storage.RCAVerdictActualCause, tc.signature, "")}) {
+			if c.HypothesisID != "h9" && c.Status != tc.want {
+				t.Errorf("%s names %s: %s %s is %s", tc.kind, tc.signature, c.HypothesisID, c.Verdict, c.Status)
+			}
+			if tc.want == "candidate" && c.Status != tc.want {
+				t.Errorf("%s: %s is %s", tc.signature, c.HypothesisID, c.Status)
 			}
 		}
 	}

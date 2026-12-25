@@ -52,7 +52,8 @@ type rcaPromotedLabel struct {
 	ID    string `json:"id"`
 	Class string `json:"class"`
 	Case  string `json:"case,omitempty"`
-	// FaultStart and FaultEnd are needed where no reviewer gave both.
+	// FaultStart and FaultEnd are needed where no reviewer who named a root gave
+	// both, or two gave others.
 	FaultStart         *time.Time          `json:"fault_start,omitempty"`
 	FaultEnd           *time.Time          `json:"fault_end,omitempty"`
 	ExpectedSignatures []rca.EvalSignature `json:"expected_signatures,omitempty"`
@@ -113,6 +114,12 @@ type rcaNamedCause struct {
 	signature   string
 	place       string
 	words       bool
+	// actual says that they gave it as the cause, and confirmed no hypothesis.
+	actual bool
+}
+
+func (c rcaExportedCandidate) namedBy(reviewer string, independent bool) rcaNamedCause {
+	return rcaNamedCause{reviewer: reviewer, independent: independent, signature: c.ActualSignature, place: c.place(), words: c.ActualCause != "", actual: c.Verdict == "actual_cause"}
 }
 
 func executeRCATrialPromote(ctx context.Context, args []string, out io.Writer) error {
@@ -196,6 +203,7 @@ func (p rcaTrialPromotion) label(candidates []rcaExportedCandidate) (rca.EvalTri
 		trial.Field.ReviewedRunID, trial.Field.ReviewedEvidenceDigest = reviewed.RunID, reviewed.EvidenceDigest
 	}
 	var named []rcaNamedCause
+	windowsDiffer := false
 	seen := map[string]bool{}
 	for _, r := range p.Reviewers {
 		if seen[r.Name] {
@@ -211,7 +219,7 @@ func (p rcaTrialPromotion) label(candidates []rcaExportedCandidate) (rca.EvalTri
 				if review.Reviewer != r.Name || !review.byPerson() {
 					continue
 				}
-				cause := rcaNamedCause{reviewer: r.Name, independent: r.Independent, signature: c.ActualSignature, place: c.place(), words: c.ActualCause != ""}
+				cause := c.namedBy(r.Name, r.Independent)
 				switch {
 				case c.Status != "candidate":
 					return trial, fmt.Errorf("another analyst contradicts the verdict of %q: settle that first", r.Name)
@@ -223,9 +231,14 @@ func (p rcaTrialPromotion) label(candidates []rcaExportedCandidate) (rca.EvalTri
 					at = review.ReviewedAt
 				}
 				// A window is of one verdict: a start and an end of two people's are none.
-				if l.FaultStart == nil && l.FaultEnd == nil && trial.FaultEnd == nil && review.FaultStart != nil && review.FaultEnd != nil {
+				// One of a consequence is not the fault's.
+				if l.FaultStart != nil || l.FaultEnd != nil || review.FaultStart == nil || review.FaultEnd == nil || !p.mayBeRoot(cause) {
+					continue
+				}
+				if trial.FaultStart == nil {
 					trial.FaultStart, trial.FaultEnd = review.FaultStart, review.FaultEnd
 				}
+				windowsDiffer = windowsDiffer || !trial.FaultStart.Equal(*review.FaultStart) || !trial.FaultEnd.Equal(*review.FaultEnd)
 			}
 		}
 		if at.IsZero() {
@@ -236,13 +249,16 @@ func (p rcaTrialPromotion) label(candidates []rcaExportedCandidate) (rca.EvalTri
 	if err := p.checkCauseAgreed(named); err != nil {
 		return trial, err
 	}
-	// The export cannot tell whether a cause in somebody's own words is another.
-	for _, c := range causes {
-		for _, review := range c.Reviews {
-			if c.HypothesisID == "" && c.ActualSignature == "" && review.byPerson() && !seen[review.Reviewer] {
-				return trial, fmt.Errorf("%q says in their own words what the cause was: list them as a reviewer if it is the same, or settle that first", review.Reviewer)
-			}
+	for _, c := range named {
+		if len(l.ExpectedSignatures) > 0 && c.signature != "" && !p.fits(c, l.ExpectedSignatures, named) {
+			return trial, fmt.Errorf("%q named %s as the cause, which the trial or another reviewer contradicts: settle that first", c.reviewer, describeRCACause(c.signature, c.place))
 		}
+	}
+	if err := p.checkOthersAgree(causes, named, seen); err != nil {
+		return trial, err
+	}
+	if windowsDiffer {
+		return trial, errors.New("the reviewers do not give one fault window: say in trial which fault_start and fault_end are right")
 	}
 	return trial, nil
 }
@@ -259,6 +275,73 @@ func (p rcaTrialPromotion) names() rcaRemovedNames {
 // expects reports whether a cause somebody named may be an expected one.
 func (p rcaTrialPromotion) expects(s rca.EvalSignature, c rcaNamedCause) bool {
 	return c.signature == s.Signature && (s.TargetEntity == "" || c.place == "" || rca.IsEntity(cmp.Or(p.Places[c.place], c.place), s.TargetEntity))
+}
+
+// mayBeRoot reports whether a cause somebody named may be a root of the trial's.
+func (p rcaTrialPromotion) mayBeRoot(c rcaNamedCause) bool {
+	return c.signature == "" || len(p.Trial.ExpectedSignatures) == 0 ||
+		slices.ContainsFunc(p.Trial.ExpectedSignatures, func(s rca.EvalSignature) bool { return s.Role == rca.EvalRoleRoot && p.expects(s, c) })
+}
+
+// fits reports whether a cause somebody named is an expected one, and at no other
+// place than a reviewer puts that root. Who gives a consequence as the cause says
+// that the root is not it.
+func (p rcaTrialPromotion) fits(c rcaNamedCause, expected []rca.EvalSignature, named []rcaNamedCause) bool {
+	return slices.ContainsFunc(expected, func(s rca.EvalSignature) bool {
+		if !p.expects(s, c) {
+			return false
+		}
+		if s.Role == rca.EvalRoleConsequence {
+			return !c.actual
+		}
+		here, elsewhere := map[string]bool{c.reviewer: true}, []string{}
+		for _, other := range named {
+			switch {
+			case c.place == "" || other.place == "" || !p.expects(s, other):
+			case other.place == c.place:
+				here[other.reviewer] = true
+			default:
+				elsewhere = append(elsewhere, other.reviewer)
+			}
+		}
+		return !slices.ContainsFunc(elsewhere, func(reviewer string) bool { return !here[reviewer] })
+	})
+}
+
+// checkOthersAgree fails when somebody who is not listed as a reviewer names a cause
+// that is not plainly the trial's: another, or one in their own words, which only a
+// reader can tell from it.
+func (p rcaTrialPromotion) checkOthersAgree(causes []rcaExportedCandidate, named []rcaNamedCause, listed map[string]bool) error {
+	expected := p.Trial.ExpectedSignatures
+	if len(expected) == 0 {
+		expected = p.namedByAll(named)
+	}
+	for _, c := range causes {
+		for _, review := range c.Reviews {
+			if !review.byPerson() || listed[review.Reviewer] {
+				continue
+			}
+			cause := c.namedBy(review.Reviewer, false)
+			switch {
+			case cause.words:
+				return fmt.Errorf("%q says in their own words what the cause was: list them as a reviewer if it is the same, or settle that first", review.Reviewer)
+			case !p.fits(cause, expected, named):
+				return fmt.Errorf("%q, who is not listed as a reviewer, named %s, which is not the cause the trial expects or not where the reviewers put it: settle that first", review.Reviewer, describeRCACause(cause.signature, cause.place))
+			}
+		}
+	}
+	return nil
+}
+
+// namedByAll are the causes that every reviewer named, or may mean.
+func (p rcaTrialPromotion) namedByAll(named []rcaNamedCause) []rca.EvalSignature {
+	var out []rca.EvalSignature
+	for _, c := range named {
+		if s := (rca.EvalSignature{Signature: c.signature}); len(p.agreed(s, named)) == len(p.Reviewers) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // agreed are the most reviewers who may all mean one expected cause, at one place, or
@@ -304,9 +387,7 @@ func (p rcaTrialPromotion) checkCauseAgreed(named []rcaNamedCause) error {
 	}
 	switch {
 	case roots == 0:
-		if !slices.ContainsFunc(named, func(c rcaNamedCause) bool {
-			return len(p.agreed(rca.EvalSignature{Signature: c.signature}, named)) == len(p.Reviewers)
-		}) {
+		if len(p.namedByAll(named)) == 0 {
 			return fmt.Errorf("a second reviewer who judged on their own is missing: the reviewers do not name one cause, %d of them independently", rca.MinFieldReviewers)
 		}
 		return nil
@@ -397,14 +478,24 @@ func (n rcaRemovedNames) foundIn(text string) string {
 	return ""
 }
 
+// scriptsWithoutWordSpaces are those that write words, or a name and its particles,
+// without a space between them.
+var scriptsWithoutWordSpaces = []*unicode.RangeTable{unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Bopomofo, unicode.Hangul, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Tibetan}
+
 // hasWholeName reports whether a text has a name that is no part of a longer word,
-// in capitals or not.
+// in capitals or not. Beside a letter of a script without spaces between words,
+// where a word ends cannot be told, and the name counts.
 func hasWholeName(text, name string) bool {
 	text, name = strings.ToLower(text), strings.ToLower(strings.TrimSpace(name))
 	if name == "" {
 		return false
 	}
-	inWord := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+	inWord := func(r rune) bool {
+		return (r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)) && r != 'ー' && r != 'ｰ' && !unicode.In(r, scriptsWithoutWordSpaces...)
+	}
+	joined := func(a, b rune) bool { return inWord(a) && inWord(b) }
+	first, _ := utf8.DecodeRuneInString(name)
+	last, _ := utf8.DecodeLastRuneInString(name)
 	for from := 0; ; {
 		at := strings.Index(text[from:], name)
 		if at < 0 {
@@ -413,7 +504,7 @@ func hasWholeName(text, name string) bool {
 		start := from + at
 		before, _ := utf8.DecodeLastRuneInString(text[:start])
 		after, _ := utf8.DecodeRuneInString(text[start+len(name):])
-		if !inWord(before) && !inWord(after) {
+		if !joined(before, first) && !joined(last, after) {
 			return true
 		}
 		_, size := utf8.DecodeRuneInString(text[start:])

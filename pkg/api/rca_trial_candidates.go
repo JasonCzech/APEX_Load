@@ -106,19 +106,26 @@ var rcaTrialCandidateNotes = []string{
 	"Names of customers' systems, devices and people may be in here. Keep the file out of the repository.",
 }
 
-// rcaVerdictsDisagree reports whether two verdicts on one analysis cannot both be
-// right. A cause in somebody's own words may be the confirmed one, which only a
-// reader can tell.
-func rcaVerdictsDisagree(a, b storage.RCAVerdict) bool {
-	if a.AnalysisID != b.AnalysisID {
+// rcaVerdictByPerson reports whether a verdict is somebody's review: an automation's
+// is nobody's, and who an imported one is from is only what a file says.
+func rcaVerdictByPerson(v storage.RCAVerdict) bool {
+	return v.AuthorKind != "service_account" && v.AuthorKind != rcaImportedAuthor
+}
+
+// rcaVerdictsDisagree reports whether two people's verdicts on one analysis cannot
+// both be right. A cause in somebody's own words may be the confirmed one, which only
+// a reader can tell. One given by its signature is as good as confirmed where a person
+// confirmed that signature, and several confirmed causes stand together.
+func rcaVerdictsDisagree(a, b storage.RCAVerdict, confirmed map[[2]string]bool) bool {
+	if a.AnalysisID != b.AnalysisID || a.CreatedBy == b.CreatedBy {
 		return false
 	}
 	if b.Verdict == storage.RCAVerdictConfirmed {
 		a, b = b, a
 	}
 	if a.Verdict == storage.RCAVerdictConfirmed {
-		if b.Verdict == storage.RCAVerdictActualCause && b.Hypothesis == "" {
-			return b.ActualSignature != "" && b.ActualSignature != a.Signature
+		if b.Verdict == storage.RCAVerdictActualCause && b.Hypothesis != a.Hypothesis {
+			return b.ActualSignature != "" && b.ActualSignature != a.Signature && !confirmed[[2]string{b.AnalysisID, b.ActualSignature}]
 		}
 		return b.Verdict != storage.RCAVerdictConfirmed && (b.Hypothesis == "" || b.Hypothesis == a.Hypothesis)
 	}
@@ -132,6 +139,13 @@ func newRCATrialCandidates(verdicts []storage.RCAProjectVerdict) []RCATrialCandi
 		candidate RCATrialCandidate
 		people    map[string]bool
 		archived  bool
+	}
+	// The signatures people confirmed, by the analysis.
+	confirmed := map[[2]string]bool{}
+	for _, v := range verdicts {
+		if v.Verdict == storage.RCAVerdictConfirmed && rcaVerdictByPerson(v.RCAVerdict) {
+			confirmed[[2]string{v.AnalysisID, v.Signature}] = true
+		}
 	}
 	var groups []*group
 	at := map[string]*group{}
@@ -154,9 +168,7 @@ func newRCATrialCandidates(verdicts []storage.RCAProjectVerdict) []RCATrialCandi
 		c := &g.candidate
 		name := rcaVerdictView(v.RCAVerdict, v.Revision).Author
 		c.Reviews = append(c.Reviews, RCATrialReview{Reviewer: name, Kind: v.AuthorKind, ReviewedAt: v.CreatedAt, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note})
-		// An automation's verdict is nobody's review, and who an imported one is
-		// from is only what a file says.
-		if v.AuthorKind != "service_account" && v.AuthorKind != rcaImportedAuthor {
+		if rcaVerdictByPerson(v.RCAVerdict) {
 			if !g.people[v.CreatedBy] {
 				g.people[v.CreatedBy] = true
 				c.Reviewers = append(c.Reviewers, name)
@@ -166,7 +178,9 @@ func newRCATrialCandidates(verdicts []storage.RCAProjectVerdict) []RCATrialCandi
 				c.FaultStart, c.FaultEnd = v.FaultStart, v.FaultEnd
 			}
 		}
-		if slices.ContainsFunc(verdicts, func(other storage.RCAProjectVerdict) bool { return rcaVerdictsDisagree(v.RCAVerdict, other.RCAVerdict) }) {
+		if slices.ContainsFunc(verdicts, func(other storage.RCAProjectVerdict) bool {
+			return rcaVerdictsDisagree(v.RCAVerdict, other.RCAVerdict, confirmed)
+		}) {
 			c.Status = "disputed"
 		}
 	}

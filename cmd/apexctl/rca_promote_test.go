@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
 )
@@ -189,14 +190,48 @@ func TestRCATrialPromoteNeedsTwoWhoNameOneCause(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
 	}
-	// What somebody who is not listed says in their own words may contradict them.
-	other := words
-	other.Reviews = []rcaExportedReview{{Reviewer: "Dee", Kind: "user"}}
-	p, verdicts := promotionOf(pool(""), nil, orders, bare, other)
-	p.Reviewers = p.Reviewers[:2]
-	verdicts[2].Reviews = other.Reviews
-	if _, err := p.label(verdicts); err == nil || !strings.Contains(err.Error(), `"Dee" says in their own words`) {
-		t.Error(err)
+	// What somebody who is not listed says may contradict them.
+	on := func(hypothesis string, c rcaExportedCandidate) rcaExportedCandidate {
+		c.HypothesisID = hypothesis
+		return c
+	}
+	both := pool("")
+	both.ExpectedSignatures = append(both.ExpectedSignatures, rca.EvalSignature{Signature: "garbage_collection", Role: rca.EvalRoleConsequence})
+	const inWords, another = `"Dee" says in their own words`, `"Dee", who is not listed as a reviewer, named `
+	for name, tc := range map[string]struct {
+		label rcaPromotedLabel
+		other rcaExportedCandidate
+		kind  string
+		want  string
+	}{
+		"their own words":                         {pool(""), words, "user", inWords},
+		"their own words on another hypothesis":   {pool(""), on("h2", actual("", "DNS outage")), "user", inWords},
+		"their own words beside the signature":    {pool(""), actual("pool_exhaustion", "in cart, not orders"), "user", inWords},
+		"their own words, an outcome expected":    {abstains, words, "user", inWords},
+		"another signature":                       {pool(""), gc, "user", another + "garbage_collection"},
+		"another signature on another hypothesis": {pool(""), on("h2", gc), "user", another + "garbage_collection"},
+		"another signature, an outcome expected":  {abstains, on("h2", gc), "user", another + "garbage_collection"},
+		"another place":                           {pool(""), cart, "user", another + `pool_exhaustion at "service:cart-db"`},
+		"another place, an outcome expected":      {abstains, cart, "user", another},
+		"the consequence as the cause":            {both, gc, "user", another + "garbage_collection"},
+		"the consequence":                         {both, confirmed("h9", "garbage_collection", "service:cart-db"), "user", ""},
+		"the same signature":                      {pool(""), on("h2", bare), "user", ""},
+		"the same place":                          {pool(""), orders, "user", ""},
+		"the same place, an outcome expected":     {abstains, orders, "user", ""},
+		"a robot":                                 {pool(""), gc, "service_account", ""},
+	} {
+		p, verdicts := promotionOf(tc.label, nil, orders, bare, tc.other)
+		p.Reviewers = p.Reviewers[:2]
+		verdicts[2].Reviews = []rcaExportedReview{{Reviewer: "Dee", Kind: tc.kind}}
+		if _, err := p.label(verdicts); tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+	// A third who is listed is no better.
+	for name, third := range map[string]rcaExportedCandidate{"another place": cart, "the consequence as the cause": gc} {
+		if _, err := promotedBy(both, nil, orders, orders, third); err == nil || !strings.Contains(err.Error(), "the trial or another reviewer contradicts") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -218,6 +253,34 @@ func TestRCATrialPromoteTakesTheWindowOfAListedReviewer(t *testing.T) {
 	trial, err := promotedBy(label, nil, verdict(), verdict(rcaExportedReview{Reviewer: "Bob", Kind: "user", ReviewedAt: end, FaultStart: &start, FaultEnd: &end}))
 	if err != nil || trial.FaultStart == nil || !trial.FaultStart.Equal(start) || !trial.FaultEnd.Equal(end) {
 		t.Errorf("%v to %v (%v)", trial.FaultStart, trial.FaultEnd, err)
+	}
+}
+
+// The start of a consequence is not the fault's, and of two windows none is right by
+// who is listed first.
+func TestRCATrialPromoteTakesTheWindowOfTheRoot(t *testing.T) {
+	label := rcaPromotedLabel{ExpectedSignatures: []rca.EvalSignature{{Signature: "pool_exhaustion", Role: rca.EvalRoleRoot}, {Signature: "garbage_collection", Role: rca.EvalRoleConsequence}}}
+	start, end, later := trialRunStart.Add(8*time.Minute), trialRunStart.Add(12*time.Minute), trialRunStart.Add(25*time.Minute)
+	of := func(name string, start, end time.Time) rcaExportedReview {
+		return rcaExportedReview{Reviewer: name, Kind: "user", ReviewedAt: trialRunStart, FaultStart: &start, FaultEnd: &end}
+	}
+	gc := rcaExportedCandidate{AnalysisID: "rca-1", RunID: "run-1", Status: "candidate", Verdict: "confirmed", HypothesisID: "h9", ActualSignature: "garbage_collection", Reviews: []rcaExportedReview{of("Ann", end, later)}}
+	root := func(reviews ...rcaExportedReview) rcaExportedCandidate {
+		return rcaExportedCandidate{Verdict: "confirmed", HypothesisID: "h", ActualSignature: "pool_exhaustion", Reviews: reviews}
+	}
+	p, verdicts := promotionOf(label, nil, root(), root(of("Bob", start, end)))
+	if trial, err := p.label(append([]rcaExportedCandidate{gc}, verdicts...)); err != nil || !trial.FaultStart.Equal(start) || !trial.FaultEnd.Equal(end) {
+		t.Errorf("%v to %v (%v)", trial.FaultStart, trial.FaultEnd, err)
+	}
+	if _, err := promotedBy(label, nil, root(of("Ann", start, end)), root(of("Bob", start, end))); err != nil {
+		t.Error(err)
+	}
+	if _, err := promotedBy(label, nil, root(of("Ann", start, later)), root(of("Bob", start, end))); err == nil || !strings.Contains(err.Error(), "do not give one fault window") {
+		t.Error(err)
+	}
+	label.FaultStart, label.FaultEnd = &start, &end
+	if trial, err := promotedBy(label, nil, root(of("Ann", start, later)), root(of("Bob", start, end))); err != nil || !trial.FaultEnd.Equal(end) {
+		t.Error(err)
 	}
 }
 
@@ -253,6 +316,12 @@ func TestHasWholeName(t *testing.T) {
 	for text, want := range map[string]bool{"expected": false, "ask ED.": true, "Ed": true, "edited by ed": true, "ed_1": false, "\u00e9ed ed\u00e9": false} {
 		if hasWholeName(text, "Ed") != want {
 			t.Errorf("%q: want %v", text, want)
+		}
+	}
+	// Where words have no spaces between them, a name may be beside any letter.
+	for _, tc := range [][2]string{{"reported by 田中さん", "田中"}, {"田中san", "田中"}, {"Annさん", "Ann"}, {"マリーsan", "マリー"}, {"김철수가", "김철수"}, {"คุณสมชายแจ้ง", "สมชาย"}} {
+		if !hasWholeName(tc[0], tc[1]) {
+			t.Errorf("%q: no %q", tc[0], tc[1])
 		}
 	}
 }

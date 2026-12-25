@@ -424,12 +424,26 @@ func (t EvalTrial) CheckAssessment(a Assessment) error {
 	return nil
 }
 
-// HeldOutRuns are the runs of the held-out trials, with whose each is.
+// incidentRuns are the runs that hold what a trial is of: its own, and the one it is
+// a copy of.
+func (t EvalTrial) incidentRuns() []string {
+	var runs []string
+	if t.RunID != "" {
+		runs = append(runs, t.RunID)
+	}
+	if t.Field != nil && t.Field.ReviewedRunID != "" && t.Field.ReviewedRunID != t.RunID {
+		runs = append(runs, t.Field.ReviewedRunID)
+	}
+	return runs
+}
+
+// HeldOutRuns are the runs of the held-out trials, with whose each is, and those they
+// are copies of.
 func (m EvalManifest) HeldOutRuns() map[string]string {
 	runs := map[string]string{}
 	for _, t := range m.TrialsIn(SplitHeldOut) {
-		if t.RunID != "" {
-			runs[t.RunID] = t.ID
+		for _, run := range t.incidentRuns() {
+			runs[run] = t.ID
 		}
 	}
 	return runs
@@ -445,7 +459,8 @@ func EvalSplit(seed string) string {
 	return SplitHeldOut
 }
 
-// Validate checks a manifest: unique trial IDs, seeds, runs and assessments, a
+// Validate checks a manifest: unique trial IDs, seeds, runs (what a run is a copy of
+// included) and assessments, a
 // recorded split that matches its seed, labels a fault trial needs, what a field
 // trial's label rests on, and that no
 // calibration trial is compared with a held-out one's run.
@@ -457,7 +472,7 @@ func (m EvalManifest) Validate() error {
 	for _, s := range signatures.All() {
 		known[s.Name] = true
 	}
-	ids, seeds, runs, files := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]string{}
+	ids, seeds, runs, files := map[string]bool{}, map[string]bool{}, map[string]string{}, map[string]string{}
 	heldOut := m.HeldOutRuns()
 	for _, t := range m.Trials {
 		signaturesExpected := t.ExpectedSignature != "" || len(t.ExpectedSignatures) > 0
@@ -467,9 +482,13 @@ func (m EvalManifest) Validate() error {
 		if err := errors.Join(t.checkContext(m.Schema), t.checkEvidence(m.Schema), t.checkField()); err != nil {
 			return fmt.Errorf("trial %s: %w", t.ID, err)
 		}
+		for _, run := range t.incidentRuns() {
+			if other, taken := runs[run]; taken {
+				return fmt.Errorf("trial %s: run %s is another trial's, or what it is a copy of: %s's", t.ID, run, other)
+			}
+			runs[run] = t.ID
+		}
 		switch {
-		case t.RunID != "" && runs[t.RunID]:
-			return fmt.Errorf("trial %s: run %s is another trial's", t.ID, t.RunID)
 		case t.ID == "" || ids[t.ID]:
 			return fmt.Errorf("trial %q: missing or duplicate ID", t.ID)
 		case t.Seed == "" || seeds[t.Seed]:
@@ -493,7 +512,7 @@ func (m EvalManifest) Validate() error {
 		case t.Class != HealthyClass && (t.FaultStart == nil || !signaturesExpected && t.ExpectedOutcome == "" && t.ExpectedValidity == ""):
 			return fmt.Errorf("trial %s: a fault trial needs a fault start and an expected signature, outcome or validity", t.ID)
 		}
-		ids[t.ID], seeds[t.Seed], runs[t.RunID], files[path.Clean(t.Assessment)] = true, true, true, t.ID
+		ids[t.ID], seeds[t.Seed], files[path.Clean(t.Assessment)] = true, true, t.ID
 	}
 	return nil
 }

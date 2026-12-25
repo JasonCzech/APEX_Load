@@ -367,8 +367,10 @@ it.
 A candidate is not a trial. Its `needs` list what it lacks: a second reviewer who judged
 on their own, evidence of the cause that is not from the analysis, the fault's start and
 end, the run's archive, and customers' names removed. `disputed` marks one that another
-analyst contradicts. A cause in somebody's own words beside a confirmed one is not
-marked, as only a reader can tell whether it is the same. Customers' archives never enter the repository.
+analyst contradicts. Who gives, by its signature, a cause that a person confirmed
+contradicts no other confirmed cause: one may be the consequence of the other. A cause in
+somebody's own words beside a confirmed one is not marked for that, as only a reader can
+tell whether it is the same. Customers' archives never enter the repository.
 
 ### Promoting a candidate
 
@@ -406,15 +408,18 @@ It fails and records nothing when any of these is missing:
 | A second reviewer | Two people whose verdicts in the candidates name each root the trial expects (one of them, where `any` is right) at the same place, by its signature or in their own words, both `independent`: they judged without knowing the other's verdict. Verdicts of service accounts and imported ones do not count, and neither does a disputed one. Where the trial expects no signature, all the reviewers have to name one cause. `name` is the candidates' name for the person, `as` the corpus's |
 | One place | A confirmed hypothesis puts the cause at the candidate's `target_entity`. A root's `target_entity` has to be there, by whole ID or by the entity ID that ends it, for each reviewer who confirmed one, and at least one reviewer has to have named a place, so or in their own words. Where the recorded run calls the place something else, `places` in the promotion file says so: `{"service:acme-orders": "service:orders"}` |
 | Evidence of the cause that is not from the analysis | At least one `incident_record`, `change_log` or `metric`, with a reference that is not the analysis itself |
-| A known fault window | `fault_start` and a later `fault_end`, of one listed reviewer's verdict or of `trial`, that overlap the run |
-| A retained archive | The controller has the run's archive, and it matches its own hashes. Its digest is pinned. `run_id` names another run than the candidate's, where a cleaned copy is what is kept; the trial's `field` then has the `reviewed_run_id` and its `reviewed_evidence_digest` |
-| Customers' identifiers removed | None of `removed_names`, nor a reviewer's `name` as a whole word, is in the trial or in the assessment, in capitals or not |
+| A known fault window | `fault_start` and a later `fault_end`, of a listed reviewer's verdict on a root or in their own words, or of `trial`, that overlap the run. A window given with a consequence is not taken, and where the reviewers give different ones `trial` has to say which is right |
+| A retained archive | The controller has the run's archive, and it matches its own hashes. Its digest is pinned. `run_id` names another run than the candidate's, where a cleaned copy is what is kept; the trial's `field` then has the `reviewed_run_id` and its `reviewed_evidence_digest`. No other trial may have either run |
+| Customers' identifiers removed | None of `removed_names`, nor a reviewer's `name` as a whole word, is in the trial or in the assessment, in capitals or not. In a script without spaces between words, such as Chinese, Japanese or Thai, and in Korean, a reviewer's `name` is refused inside a longer word too |
 
 A program cannot tell whether the reviewers were independent, whether the evidence
 shows the cause, whether a cause in somebody's own words is the one the trial expects,
 whether the run `run_id` names is a copy of the reviewed one, or whether
-`removed_names` is complete: whoever promotes the candidate answers for those. Somebody
-who gave a cause in their own words and is not listed as a reviewer stops the promotion. Only the names listed are looked for, and only in what
+`removed_names` is complete: whoever promotes the candidate answers for those. Anybody
+who named a cause and is not listed as a reviewer stops the promotion, unless they named
+one the trial expects, by its signature alone, and put it nowhere else than the reviewers
+do. So does a listed reviewer who puts a root elsewhere than another, or who gives as the
+actual cause what the trial has as a consequence. Only the names listed are looked for, and only in what
 enters the corpus, not in the archive's other files. Of the analysis, only the
 assessment is saved, without device logs. The run may have failed. A replay
 (`apexctl rca eval --replay`) saves a new assessment, which can name what the old one
