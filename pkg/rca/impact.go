@@ -61,11 +61,13 @@ type Impact struct {
 	// SLA is the breached limit that weighs most; absent without one.
 	SLA *ImpactSLA `json:"sla,omitempty"`
 	// Start and End span the symptoms, and Ongoing says that what ended last
-	// had not recovered by then. All are absent when every symptom is a breach
-	// without a change.
-	Start   *time.Time `json:"start,omitempty"`
-	End     *time.Time `json:"end,omitempty"`
-	Ongoing bool       `json:"ongoing,omitempty"`
+	// had not recovered when its load level ended. Superseded says instead that a
+	// larger change of the same series, which is none of the symptoms, began
+	// then. All are absent when every symptom is a breach without a change.
+	Start      *time.Time `json:"start,omitempty"`
+	End        *time.Time `json:"end,omitempty"`
+	Ongoing    bool       `json:"ongoing,omitempty"`
+	Superseded bool       `json:"superseded,omitempty"`
 	// Reach is how much of the run was affected; absent when that was not
 	// judged, or when no transaction or action was.
 	Reach *ImpactReach `json:"reach,omitempty"`
@@ -263,7 +265,7 @@ func measureImpact(a *Assessment, h Hypothesis) (*Impact, []Anomaly, []Target) {
 		if out.Start == nil || x.Onset.Before(*out.Start) {
 			out.Start = &x.Onset
 		}
-		if out.End == nil || x.End.After(*out.End) || x.End.Equal(*out.End) && !x.Recovered {
+		if out.End == nil || x.End.After(*out.End) || x.End.Equal(*out.End) && x.outlook() > last.outlook() {
 			last = x
 			out.End = &last.End
 		}
@@ -276,7 +278,9 @@ func measureImpact(a *Assessment, h Hypothesis) (*Impact, []Anomaly, []Target) {
 			primary[t.ID] = true
 		}
 	}
-	out.Ongoing = out.End != nil && !last.Recovered
+	if out.End != nil {
+		out.Ongoing, out.Superseded = last.outlook() == 2, last.outlook() == 1
+	}
 	slas := make([]ImpactSLA, 0, len(breached))
 	for _, t := range breached {
 		slas = append(slas, NewImpactSLA(t))
@@ -288,6 +292,18 @@ func measureImpact(a *Assessment, h Hypothesis) (*Impact, []Anomaly, []Target) {
 	}
 	out.judge(material, a.Validity.Verdict)
 	return out, changes, states
+}
+
+// outlook is how open an anomaly was at its end: 0 when it had recovered, 1 when
+// a larger change took over, and 2 when its load level ended first.
+func (a Anomaly) outlook() int {
+	switch {
+	case a.Recovered:
+		return 0
+	case a.Superseded:
+		return 1
+	}
+	return 2
 }
 
 // judge is the severity of what is known of an impact.

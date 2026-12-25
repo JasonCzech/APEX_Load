@@ -810,7 +810,9 @@ evidence.
   anomaly is cut where two levels fit it best, when the first stays within
   three deviations of the baseline, the second is at least 5 (`spike_h`)
   further out, and at least half of that rise came at once, from the three
-  buckets before to the three after. A gradual change is not cut. An
+  buckets before to the three after. A gradual change is not cut. The first part
+  is marked `superseded`: a larger change took over at its end, not the end of its
+  load level, so the texts do not say that it lasted that long. An
   excursion of one or two buckets that starts more than 5 (`spike_h`) beyond k is a
   spike: listed under `detection.spikes` with its largest value, how many
   buckets it lasted and when it ended, never an onset. It is over once a bucket

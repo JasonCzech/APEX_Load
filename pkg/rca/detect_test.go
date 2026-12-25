@@ -382,6 +382,7 @@ func TestAnomalyCapKeepsCausesBeforeJointSlices(t *testing.T) {
 // its own, and so does the change. A gradual change is not cut in two.
 func TestDetectAChangeAfterNoiseKeepsItsOnset(t *testing.T) {
 	const changeAt = 130
+	superseded := 0
 	for seed := int64(1); seed <= 20; seed++ {
 		rng := rand.New(rand.NewSource(seed))
 		values := noisy(rng, 200, 300, 20)
@@ -402,6 +403,16 @@ func TestDetectAChangeAfterNoiseKeepsItsOnset(t *testing.T) {
 		if want := detectStart.Add(changeAt * detectBucket); len(strong) != 1 || strong[0].Onset.Sub(want).Abs() > detectBucket || strong[0].Effect < 400 {
 			t.Errorf("seed %d: %+v", seed, anomalies)
 		}
+		for _, a := range anomalies {
+			// The noise's own part ends where the change began, not with its level.
+			ended := a.End.Equal(detectStart.Add(200 * detectBucket))
+			if cut := len(strong) == 1 && a.End.Equal(strong[0].Onset); a.Superseded != (cut && !a.Recovered) || a.Superseded && ended {
+				t.Errorf("seed %d: superseded %t: %+v", seed, a.Superseded, a)
+			}
+			if a.Superseded {
+				superseded++
+			}
+		}
 
 		ramp := noisy(rng, 200, 300, 20)
 		for i := 110; i < len(ramp); i++ {
@@ -412,5 +423,8 @@ func TestDetectAChangeAfterNoiseKeepsItsOnset(t *testing.T) {
 		if len(anomalies) != 1 {
 			t.Errorf("seed %d: a gradual change gave %+v", seed, anomalies)
 		}
+	}
+	if superseded == 0 {
+		t.Error("no seed cut an anomaly")
 	}
 }

@@ -36840,6 +36840,7 @@ export interface operations {
                   "samples": number;
                 }) | null;
                 "success_shift"?: string;
+                "superseded"?: boolean;
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
@@ -37162,6 +37163,7 @@ export interface operations {
                   "severity_capped"?: boolean;
                   "sla"?: (Record<string, unknown>) | null;
                   "start"?: (string) | null;
+                  "superseded"?: boolean;
                   "symptom": string;
                   "unit"?: string;
                 }) | null;
@@ -96867,6 +96869,7 @@ export interface operations {
                   "samples": number;
                 }) | null;
                 "success_shift"?: string;
+                "superseded"?: boolean;
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
@@ -97189,6 +97192,7 @@ export interface operations {
                   "severity_capped"?: boolean;
                   "sla"?: (Record<string, unknown>) | null;
                   "start"?: (string) | null;
+                  "superseded"?: boolean;
                   "symptom": string;
                   "unit"?: string;
                 }) | null;
@@ -97829,6 +97833,7 @@ export interface operations {
                   "samples": number;
                 }) | null;
                 "success_shift"?: string;
+                "superseded"?: boolean;
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
@@ -98151,6 +98156,7 @@ export interface operations {
                   "severity_capped"?: boolean;
                   "sla"?: (Record<string, unknown>) | null;
                   "start"?: (string) | null;
+                  "superseded"?: boolean;
                   "symptom": string;
                   "unit"?: string;
                 }) | null;
@@ -98803,6 +98809,7 @@ export interface operations {
                   "samples": number;
                 }) | null;
                 "success_shift"?: string;
+                "superseded"?: boolean;
                 "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
@@ -99125,6 +99132,7 @@ export interface operations {
                   "severity_capped"?: boolean;
                   "sla"?: (Record<string, unknown>) | null;
                   "start"?: (string) | null;
+                  "superseded"?: boolean;
                   "symptom": string;
                   "unit"?: string;
                 }) | null;

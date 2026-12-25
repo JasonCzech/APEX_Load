@@ -49,6 +49,8 @@ export interface RcaAnomaly {
   scope: 'time' | 'load' | 'level'
   direction: 'increase' | 'decrease'
   recovered: boolean
+  // superseded says that a larger change of the series took over at end.
+  superseded?: boolean
   // recurring says that surges of events like this one kept coming back
   // before it.
   recurring?: boolean
@@ -253,6 +255,8 @@ export interface RcaImpact {
   start?: string | null
   end?: string | null
   ongoing?: boolean
+  // A larger change of the same series, none of the symptoms, began at end.
+  superseded?: boolean
   reach?: { of: 'transactions' | 'actions' | string; share_pct?: number | null; affected: RcaImpactNames; unaffected: RcaImpactNames; unjudged: RcaImpactNames; otherwise: RcaImpactNames } | null
   devices?: RcaImpactNames | null
 }

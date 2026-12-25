@@ -125,6 +125,16 @@ func TestFalsifyByMoreThanMovement(t *testing.T) {
 	}
 }
 
+// A symptom that gave way to a larger change did not end with its load level.
+func TestFalsifyScalingOfASupersededSymptom(t *testing.T) {
+	o := cause(KindReplicasDesired, true)
+	o.Replicas = &ReplicaGap{Short: true, ReadyFor: time.Minute}
+	got := AutoscalingLag.Falsify(Context{Symptom: Observation{Superseded: true}}, Result{Supporting: []Observation{o}})
+	if got.Status != FalsificationNotChecked || strings.Contains(got.Reason, "load changed") || !strings.Contains(got.Reason, "larger change") {
+		t.Errorf("%+v", got)
+	}
+}
+
 // A check settles nothing by a cause that was long over while the symptom went
 // on; a queue that drained meanwhile is what its check looks for.
 func TestFalsifyWhenTheCauseEndedFirst(t *testing.T) {

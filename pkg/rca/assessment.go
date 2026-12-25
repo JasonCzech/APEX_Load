@@ -235,8 +235,9 @@ type Anomaly struct {
 	// does not say.
 	Nodes []string  `json:"nodes,omitempty"`
 	Onset time.Time `json:"onset"`
-	// End is where in-band buckets resumed when Recovered, otherwise the end
-	// of the level span the anomaly was found in.
+	// End is where in-band buckets resumed when Recovered, where a larger change
+	// of the series began when Superseded, otherwise the end of the level span
+	// the anomaly was found in.
 	End              time.Time     `json:"end"`
 	OnsetUncertainty time.Duration `json:"onset_uncertainty_ns"`
 	// Scope is time (against earlier intervals at the same load in this run),
@@ -246,6 +247,9 @@ type Anomaly struct {
 	Scope     string `json:"scope"`
 	Direction string `json:"direction"`
 	Recovered bool   `json:"recovered"`
+	// Superseded says that a larger change of the same series, an anomaly of its
+	// own, took over at End, so whether this one recovered is not known.
+	Superseded bool `json:"superseded,omitempty"`
 	// Pattern is what kind of change it is when no step: bursts (short
 	// excursions that kept coming, Effect being theirs), dispersion (values
 	// varied more about the same middle, Effect being how much more) or tail

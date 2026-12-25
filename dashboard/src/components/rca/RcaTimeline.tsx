@@ -105,7 +105,7 @@ export default function RcaTimeline({ assessment, history, anomalies, phases, ph
               <span className="rca-marker" aria-hidden="true" />
               <strong>{roleLabel[role]}:</strong> {rcaSeriesLabel(assessment, anomaly.series)} {anomaly.direction === 'decrease' ? 'fell' : 'rose'} {formatRcaEffect(anomaly)} from {formatRcaTime(anomaly.onset)}
               {anomaly.onset_uncertainty_ns > 0 && <> ± {formatRcaDuration(anomaly.onset_uncertainty_ns)}</>}
-              {anomaly.recovered ? <> and recovered by {formatRcaTime(anomaly.end)}</> : <> and had not recovered by {formatRcaTime(anomaly.end)}</>}
+              {anomaly.recovered ? <> and recovered by {formatRcaTime(anomaly.end)}</> : <> and had not recovered by {formatRcaTime(anomaly.end)}{anomaly.superseded && ', when a larger change took over'}</>}
             </li>
           ))}
           {concerns.map(c => <li key={`validity-${c.start}`} data-role="validity"><span className="rca-marker" aria-hidden="true" />{rcaValidityLabel(c.verdict)} from {formatRcaTime(c.start)} to {formatRcaTime(c.end)}: symptoms here may come from the load generators</li>)}

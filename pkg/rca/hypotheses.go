@@ -610,7 +610,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		apart := walk.apart(reached)
 		devices := walker.reachedDevices(reached)
 		ctx := signatures.Context{
-			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle), Recovered: symptom.Recovered},
+			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle), Recovered: symptom.Recovered, Superseded: symptom.Superseded},
 			Available: map[string]signatures.Availability{},
 			Weights:   &tuned.Signatures,
 		}

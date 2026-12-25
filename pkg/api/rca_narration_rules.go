@@ -1162,7 +1162,7 @@ func (j *narrationJudge) moments() {
 		if role == "end" {
 			at, what = x.End, "recovered"
 			if !x.Recovered {
-				j.tokenIssue(narrationWrongBinding, t, rcaSeriesTitle(x.Series)+" had not recovered when its load level ended")
+				j.tokenIssue(narrationWrongBinding, t, rcaSeriesTitle(x.Series)+rcaUnrecoveredText(x))
 				continue
 			}
 		}
@@ -1827,7 +1827,7 @@ func (j *narrationJudge) states() {
 				j.claimIssue(narrationWrongBinding, rcaSeriesTitle(x.Series)+" recovered")
 			}
 		} else if over && !x.Recovered {
-			j.claimIssue(narrationWrongBinding, rcaSeriesTitle(x.Series)+" had not recovered when its load level ended")
+			j.claimIssue(narrationWrongBinding, rcaSeriesTitle(x.Series)+rcaUnrecoveredText(x))
 		}
 		if x.Recovered && j.any(narrationWordSet("ongoing persisted persists continued continues unrecovered permanent permanently")) {
 			j.claimIssue(narrationWrongBinding, rcaSeriesTitle(x.Series)+" recovered")
@@ -1966,4 +1966,12 @@ func (j *narrationJudge) order() {
 	if first.Onset.IsZero() || second.Onset.IsZero() || !first.Onset.Add(first.OnsetUncertainty).Before(second.Onset.Add(-second.OnsetUncertainty)) {
 		j.claimIssue(narrationWrongBinding, "the onsets, with their uncertainty, do not show that order")
 	}
+}
+
+// rcaUnrecoveredText says when it was last seen that a change had not recovered.
+func rcaUnrecoveredText(x rca.Anomaly) string {
+	if x.Superseded {
+		return " had not recovered when a larger change took over"
+	}
+	return " had not recovered when its load level ended"
 }

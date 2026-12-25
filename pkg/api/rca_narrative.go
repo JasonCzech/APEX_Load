@@ -554,9 +554,12 @@ func (n *rcaNarrator) when(hypothesis, id string) {
 		if !x.End.IsZero() {
 			ended := rcaMoment(id, "end", x.End)
 			values = append(values, ended)
-			if x.Recovered {
+			switch {
+			case x.Recovered:
 				text += " and had recovered by " + ended.Text
-			} else {
+			case x.Superseded:
+				text += " and had not recovered by " + ended.Text + ", when a larger change took over"
+			default:
 				text += " and had not recovered when its load level ended at " + ended.Text
 			}
 		}

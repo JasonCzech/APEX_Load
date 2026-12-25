@@ -1856,6 +1856,7 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 		}
 		changed := d.points[at].At
 		d.record(dir, dir.onset, at, onsetAt, changed, false, dir.uncertainty, peakOf(dir.onset, at))
+		d.o.anomalies[len(d.o.anomalies)-1].Superseded = true
 		d.record(dir, at, end, changed, endAt, recovered, spread+s.Bucket+s.clock(), peakOf(at, end))
 	}
 	dir.against, dir.active = nil, false

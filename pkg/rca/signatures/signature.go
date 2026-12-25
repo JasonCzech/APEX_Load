@@ -219,6 +219,8 @@ type Observation struct {
 	AtBound bool
 	// Recovered says, of a symptom, that it ended before its load level did.
 	Recovered bool
+	// Superseded says, of a symptom, that a larger change of it began first.
+	Superseded bool
 	// Beside is how what tells the observation's cause from another moved on
 	// the same thing: a database's waits beside its statement time, a
 	// container's CPU beside its throttling, a device's CPU and frames beside

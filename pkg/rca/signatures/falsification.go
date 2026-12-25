@@ -235,6 +235,8 @@ func disproveScaling(ctx Context, _ Result, decisive []Observation) Falsificatio
 		return falsified(FalsificationNotChecked, "the replicas wanted were not all ready before the symptom ended", nil, ids)
 	case lasted > replicasReadyLong:
 		return falsified(FalsificationFails, fmt.Sprintf("the symptom lasted another %s once the replicas wanted were ready", lasted.Round(time.Second)), nil, ids)
+	case ctx.Symptom.Superseded:
+		return falsified(FalsificationNotChecked, fmt.Sprintf("the symptom gave way to a larger change %s after the replicas wanted were ready, before it could end", lasted.Round(time.Second)), nil, ids)
 	case !ctx.Symptom.Recovered:
 		return falsified(FalsificationNotChecked, fmt.Sprintf("the load changed %s after the replicas wanted were ready, before the symptom could end", lasted.Round(time.Second)), nil, ids)
 	}

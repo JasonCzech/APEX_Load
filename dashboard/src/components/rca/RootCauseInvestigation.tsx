@@ -170,7 +170,7 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
           {causes.length + held.length === 0 ? <p className="run-report-muted">No cause anomaly is cited; the hypothesis rests on the absence of competing evidence.</p> : (
             <ul className="rca-evidence-list">{causes.map(({ anomaly }) => (
               <li key={anomaly.id}>
-                <strong>{rcaSeriesLabel(assessment, anomaly.series)}</strong> {formatRcaEffect(anomaly)} (peak z {formatNumber(Math.abs(anomaly.peak_z), 1)}), onset {formatRcaTime(anomaly.onset)}{anomaly.onset_uncertainty_ns > 0 && <> ± {formatRcaDuration(anomaly.onset_uncertainty_ns)}</>}, {anomaly.scope === 'load' ? `against the baseline at ${anomaly.level || 'its load level'}` : anomaly.scope === 'level' ? `as the load grew, from ${anomaly.level}` : 'over time'}{anomaly.recovered ? ', recovered' : ', not recovered'}.
+                <strong>{rcaSeriesLabel(assessment, anomaly.series)}</strong> {formatRcaEffect(anomaly)} (peak z {formatNumber(Math.abs(anomaly.peak_z), 1)}), onset {formatRcaTime(anomaly.onset)}{anomaly.onset_uncertainty_ns > 0 && <> ± {formatRcaDuration(anomaly.onset_uncertainty_ns)}</>}, {anomaly.scope === 'load' ? `against the baseline at ${anomaly.level || 'its load level'}` : anomaly.scope === 'level' ? `as the load grew, from ${anomaly.level}` : 'over time'}{anomaly.recovered ? ', recovered' : anomaly.superseded ? ', until a larger change took over' : ', not recovered'}.
                 {anomaly.evidence.map((ref, i) => <code key={i} className="rca-locator">{ref.locator}</code>)}
               </li>
             ))}{held.map(text => <li key={text}>{text}.</li>)}</ul>

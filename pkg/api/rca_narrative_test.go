@@ -238,6 +238,10 @@ func TestRCANarrativeEdgeCases(t *testing.T) {
 	if text := strings.Join(narrativeLines(narrativeOf(a)), "\n"); !strings.Contains(text, "± 10 s and had not recovered when its load level ended at Oct 5, 2026, 12:06:20 PM UTC.") {
 		t.Errorf("unrecovered: %s", text)
 	}
+	a.Anomalies[1].Superseded = true
+	if text := strings.Join(narrativeLines(narrativeOf(a)), "\n"); !strings.Contains(text, "± 10 s and had not recovered by Oct 5, 2026, 12:06:20 PM UTC, when a larger change took over.") || strings.Contains(text, "load level ended") {
+		t.Errorf("superseded: %s", text)
+	}
 	a.Anomalies, a.Verdicts = nil, nil
 	if body, _ := json.Marshal(narrativeLines(narrativeOf(a))); regexp.MustCompile(`\b(cpu|slow|login)\b[^ ]`).Match(body) {
 		t.Errorf("an ID is printed: %s", body)

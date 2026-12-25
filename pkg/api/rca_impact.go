@@ -41,10 +41,10 @@ func rcaImpactShare(i *rca.Impact) *float64 {
 }
 
 // rcaSpan is a stretch of time in which something was changed, and whether it had
-// recovered at its end.
+// recovered at its end or a larger change took over there.
 type rcaSpan struct {
-	start, end time.Time
-	recovered  bool
+	start, end            time.Time
+	recovered, superseded bool
 }
 
 // rcaSpansOf are the stretches in which what a hypothesis explains was changed, in
@@ -53,7 +53,7 @@ func rcaSpansOf(a *rca.Assessment, h rca.Hypothesis) []rcaSpan {
 	var all, out []rcaSpan
 	for _, x := range a.Anomalies {
 		if slices.Contains(h.Symptoms, x.ID) && !x.Onset.IsZero() && !x.End.IsZero() {
-			all = append(all, rcaSpan{x.Onset, x.End, x.Recovered})
+			all = append(all, rcaSpan{x.Onset, x.End, x.Recovered, x.Superseded})
 		}
 	}
 	slices.SortStableFunc(all, func(x, y rcaSpan) int { return x.start.Compare(y.start) })
@@ -63,9 +63,12 @@ func rcaSpansOf(a *rca.Assessment, h rca.Hypothesis) []rcaSpan {
 		case last < 0 || out[last].recovered && s.start.After(out[last].end):
 			out = append(out, s)
 		case s.end.After(out[last].end):
-			out[last].end, out[last].recovered = s.end, s.recovered
+			out[last].end, out[last].recovered, out[last].superseded = s.end, s.recovered, s.superseded
 		case s.end.Equal(out[last].end):
-			out[last].recovered = out[last].recovered && s.recovered
+			ongoing := func(s rcaSpan) bool { return !s.recovered && !s.superseded }
+			if ongoing(s) || out[last].recovered {
+				out[last].recovered, out[last].superseded = s.recovered, s.superseded
+			}
 		}
 	}
 	return out
@@ -99,17 +102,23 @@ func rcaImpactLines(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact, symptom 
 		}
 		last := spans[len(spans)-1]
 		line := fmt.Sprintf("It came %d times, for %s in all over %s, and had ", len(spans), rcaLastedText(lasted), rcaLastedText(last.end.Sub(spans[0].start)))
-		if last.recovered {
+		switch {
+		case last.recovered:
 			line += "recovered each time."
-		} else {
+		case last.superseded:
+			line += "not recovered the last time when a larger change took over."
+		default:
 			line += "not recovered the last time when its load level ended."
 		}
 		lines = append(lines, line)
 	} else if i.Start != nil && i.End != nil {
 		lasted := i.End.Sub(*i.Start)
-		if i.Ongoing {
+		switch {
+		case i.Superseded:
+			lines = append(lines, "It had not recovered when a larger change took over, "+rcaLastedText(lasted)+" after it began.")
+		case i.Ongoing:
 			lines = append(lines, "It had not recovered when its load level ended, "+rcaLastedText(lasted)+" after it began.")
-		} else {
+		default:
 			lines = append(lines, "It had recovered "+rcaLastedText(lasted)+" after it began.")
 		}
 	}

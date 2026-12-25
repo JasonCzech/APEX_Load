@@ -591499,6 +591499,8 @@ paths:
                               nullable: true
                             success_shift:
                               type: string
+                            superseded:
+                              type: boolean
                             targets:
                               type: array
                               items:
@@ -592601,6 +592603,8 @@ paths:
                                   type: string
                                   format: date-time
                                   nullable: true
+                                superseded:
+                                  type: boolean
                                 symptom:
                                   type: string
                                 unit:
@@ -594595,6 +594599,8 @@ paths:
                               nullable: true
                             success_shift:
                               type: string
+                            superseded:
+                              type: boolean
                             targets:
                               type: array
                               items:
@@ -595697,6 +595703,8 @@ paths:
                                   type: string
                                   format: date-time
                                   nullable: true
+                                superseded:
+                                  type: boolean
                                 symptom:
                                   type: string
                                 unit:
@@ -596707,6 +596715,8 @@ paths:
                               nullable: true
                             success_shift:
                               type: string
+                            superseded:
+                              type: boolean
                             targets:
                               type: array
                               items:
@@ -597809,6 +597819,8 @@ paths:
                                   type: string
                                   format: date-time
                                   nullable: true
+                                superseded:
+                                  type: boolean
                                 symptom:
                                   type: string
                                 unit:
@@ -601078,6 +601090,8 @@ paths:
                               nullable: true
                             success_shift:
                               type: string
+                            superseded:
+                              type: boolean
                             targets:
                               type: array
                               items:
@@ -602180,6 +602194,8 @@ paths:
                                   type: string
                                   format: date-time
                                   nullable: true
+                                superseded:
+                                  type: boolean
                                 symptom:
                                   type: string
                                 unit:
