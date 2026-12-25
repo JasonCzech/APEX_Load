@@ -49,6 +49,8 @@ func TestChangeIntroduced(t *testing.T) {
 		"nothing known to have changed":      {[]RunChange{unsaid}, steady, ""},
 		"identical runs":                     {nil, steady, ""},
 		"no slower than earlier runs varied": {[]RunChange{scriptChange("shop")}, []float64{200, 290, 230, 260}, ""},
+		"no slower than one of them":         {[]RunChange{scriptChange("shop")}, []float64{200, 260, 210, 235}, ""},
+		"steady at the edge of them":         {[]RunChange{scriptChange("shop")}, []float64{170, 260, 200, 230}, ""},
 		"no slower than the baseline":        {[]RunChange{scriptChange("shop")}, []float64{260, 261, 259}, ""},
 		// The change before the baseline slowed it; this one did not.
 		"as slow as the baseline already was":  {[]RunChange{scriptChange("shop")}, []float64{260, 200, 201, 199, 202}, ""},
@@ -169,14 +171,15 @@ func TestRollingReference(t *testing.T) {
 		refs   []reference
 		median float64
 		runs   int
-		scale  func(float64) bool
+		scale  float64
+		apart  func(float64) bool
 	}{
-		"two are too few":        {[]reference{ref(100, 5), ref(200, 9)}, 100, 0, func(s float64) bool { return s == 5 }},
-		"runs alike":             {[]reference{ref(100, 5), ref(100, 5), ref(100, 5)}, 100, 3, func(s float64) bool { return s == 5 }},
-		"runs apart widen it":    {[]reference{ref(100, 5), ref(140, 5), ref(120, 5)}, 120, 3, func(s float64) bool { return s > 25 && s < 35 }},
-		"one odd run is one run": {[]reference{ref(400, 90), ref(100, 5), ref(101, 5), ref(99, 5), ref(100, 5)}, 100, 5, func(s float64) bool { return s > 5 && s < 6 }},
+		"two are too few":        {[]reference{ref(100, 5), ref(200, 9)}, 100, 0, 5, func(s float64) bool { return s == 0 }},
+		"runs alike":             {[]reference{ref(100, 5), ref(100, 5), ref(100, 5)}, 100, 3, 5, func(s float64) bool { return s == 0 }},
+		"runs apart say nothing": {[]reference{ref(100, 5), ref(140, 5), ref(120, 5)}, 120, 3, 5, func(s float64) bool { return s > 50 && s < 70 }},
+		"one odd run is one run": {[]reference{ref(400, 90), ref(100, 5), ref(101, 5), ref(99, 5), ref(100, 5)}, 100, 5, 5, func(s float64) bool { return s > 0 && s < 6 }},
 	} {
-		if got, runs := o.rolling(tc.refs); got.median != tc.median || runs != tc.runs || !tc.scale(got.scale) {
+		if got, runs := o.rolling(tc.refs); got.median != tc.median || runs != tc.runs || got.scale != tc.scale || !tc.apart(got.apart) {
 			t.Errorf("%s: %+v over %d", name, got, runs)
 		}
 	}
@@ -193,5 +196,26 @@ func TestRollingReference(t *testing.T) {
 	}
 	if _, ok := run.at(s, LoadLevel{VUsers: 500}, .05); ok {
 		t.Error("another load")
+	}
+}
+
+// Runs of another length may have a series on wider buckets, which are not
+// compared: that the baseline run stood alone is said.
+func TestEarlierRunsOnOtherBucketsAreMissed(t *testing.T) {
+	rng := rand.New(rand.NewSource(23))
+	latency := func() []Series { return []Series{detectSeries(checkoutP95, noisy(rng, 60, 200, 5))} }
+	for wide, said := range map[int]bool{0: false, 1: false, 2: true, 3: true} {
+		baseline := &DetectionBaseline{TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(60), Series: latency()}
+		for i := range 3 {
+			of := latency()
+			if i < wide {
+				of[0] = coarsenTo(of[0], 2*of[0].Bucket)
+			}
+			baseline.History = append(baseline.History, SummarizeRun("earlier", oneLevel(60), of, DefaultDetectParams))
+		}
+		_, _, limitations := detect(t, DetectionInput{Levels: oneLevel(60), Series: latency(), Baseline: baseline})
+		if hasLimitation(limitations, LimitationRollingInsufficient) != said {
+			t.Errorf("%d of 3 on wider buckets: %+v", wide, limitations)
+		}
 	}
 }

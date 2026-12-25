@@ -105,7 +105,7 @@ func (p Params) ScoringFingerprint() string {
 		[]any{MaxAnomalyTargets, MaxTargetDevices, MaxStateSymptoms, TargetLoadChange, StateMinShare, StateMinBuckets, StateLimitAge, MaxStateEvidence},
 		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
-		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, RollingRuns, RollingMinRuns, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
+		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, RollingRuns, RollingMinRuns, RunApartSDs, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
 		[]any{LagMinPairs, LagMinCorrelation, LagMinSigmas, LagPeakWidth, LagMinSideShare, LagStretches, MaxLevelShifts, LagMaxShifts, LagMinCoverage, CoRecoveryBuckets, MaxTemporalCauses, MaxTemporalPairs},
 		[]any{AttributionTailShare, AttributionMinTail, AttributionMinErrors, MaxAttributions, MaxAttributionComponents, MaxAttributedTransactions, MaxAttributedCalls},
 		[]any{MaxChainHops, SecondaryFactor, ClusterOverlap, MaxChainEvidence, MaxChainComparisons, MaxUnexplainedSymptoms},

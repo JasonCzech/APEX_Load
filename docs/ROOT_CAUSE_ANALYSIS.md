@@ -206,7 +206,8 @@ evidence.
   sources whose observation semantics are not known are skipped, and the sources
   are named with their packs and counts (`monitor_semantics_unknown`). A series longer
   than the point budget is judged on wider buckets over its whole span, not
-  cut at its start (`series_coarsened`). Every
+  cut at its start (`series_coarsened`); a rate or mean of requests is then the
+  mean over all of them, not over its buckets. Every
   transaction and action series also carries the identity of its MetricPoint
   projection; its readable ID is unchanged. Equal identities name the same
   measurement but never by themselves authorize a baseline comparison, which
@@ -790,10 +791,13 @@ evidence.
   (`insufficient_baseline`).
 - **Rolling baseline.** When three to five earlier runs were selected
   automatically, a symptom's `load` anomaly is judged by all of them: around
-  the median of the runs' medians, with a scale that adds how much the runs
-  differ from each other to how much one varies (root of the sum of squares),
-  so what differs from run to run anyway is no change (`detect.v7`).
-  `baseline.runs` says how many there were. Causes compare with the selected
+  the median of the runs' medians, on the scale by which one run varies. A run's
+  place among the others is one draw, however many buckets it has, so only what
+  lies more than two standard deviations of the runs' medians (robust, as below)
+  from the middle counts: what differs from run to run anyway is no change.
+  `baseline.runs` says how many there were. Runs that had the series on buckets of
+  another width, as a much longer run may, do not compare; with fewer than three
+  left the baseline run stands alone, and `rolling_baseline_insufficient` says so. Causes compare with the selected
   run. Only summaries of the other runs are kept, never their points.
 - **Statistic.** Robust z = (x − median) / max(1.4826 × MAD, 5% of the median,
   unit floor): 5 ms of latency, 0.5 points of error rate, 0.1 requests per
@@ -858,7 +862,9 @@ evidence.
     and the results beyond the baseline's percentile are compared. The anomaly
     is on the p95 series, its effect the change of the percentile that moved.
     A slower tail that also raised the bucket p95s is a step, unless the steps
-    up together cover less than half of it. A p95 that fell meanwhile, as when
+    up together cover less than half of it. They stay even then when nothing looks
+    slower without them, and so does one that began with typical results slower
+    too. A p95 that fell meanwhile, as when
     fewer results are slow but those far slower, is reported beside the tail.
 
   A pattern's start is less certain than a step's, so a hypothesis that

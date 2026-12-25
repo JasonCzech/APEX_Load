@@ -56,17 +56,32 @@ func SummarizeRun(testID string, levels []LoadLevel, series []Series, params Det
 // at is the run's reference for a series at a load, false when the run held
 // none, or measured it on buckets or in terms that do not compare.
 func (h RunHistory) at(s Series, load LoadLevel, tolerance float64) (reference, bool) {
-	for _, r := range h.series[s.ID] {
-		if sameLoad(load, r.load, tolerance) && r.of.Contract == s.Contract && r.of.Per == s.Per && r.of.Unit == s.Unit && max(s.Bucket, r.of.Bucket)*10 <= min(s.Bucket, r.of.Bucket)*11 {
-			return r.reference, true
-		}
-	}
-	return reference{}, false
+	r, ok, _ := h.find(s, load, tolerance)
+	return r, ok
 }
 
+// find is at, and whether only the width of its buckets sets the run apart.
+func (h RunHistory) find(s Series, load LoadLevel, tolerance float64) (found reference, ok, otherWidth bool) {
+	for _, r := range h.series[s.ID] {
+		if !sameLoad(load, r.load, tolerance) || r.of.Contract != s.Contract || r.of.Per != s.Per || r.of.Unit != s.Unit {
+			continue
+		}
+		if max(s.Bucket, r.of.Bucket)*10 <= min(s.Bucket, r.of.Bucket)*11 {
+			return r.reference, true, false
+		}
+		otherWidth = true
+	}
+	return reference{}, false, otherWidth
+}
+
+// RunApartSDs is how many standard deviations of the runs' usual values a value
+// of another run may lie from their middle and say nothing.
+const RunApartSDs = 2.0
+
 // rolling is a reference over several runs: the middle of their usual values,
-// and as spread both that within a run and that between them. It is the first
-// alone, and 0 runs, when there are too few.
+// the spread within a run, and apart how far from that middle runs lie anyway. A
+// run's place among the others is one draw, however many buckets it has, so it is
+// no spread of theirs. It is the first alone, and 0 runs, when there are too few.
 func (o *detectOutput) rolling(refs []reference) (reference, int) {
 	if len(refs) < RollingMinRuns {
 		return refs[0], 0
@@ -85,7 +100,7 @@ func (o *detectOutput) rolling(refs []reference) (reference, int) {
 		between[i] = math.Abs(c - out.median)
 	}
 	sort.Float64s(between)
-	out.scale = math.Hypot(medianSorted(within), o.params.MADScale*medianSorted(between))
+	out.scale, out.apart = medianSorted(within), RunApartSDs*o.params.MADScale*medianSorted(between)
 	out.spread = math.Min(out.spread, out.scale)
 	return out, len(refs)
 }
