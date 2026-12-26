@@ -71,11 +71,13 @@ func rcaImpactLines(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact, symptom 
 // onset is of and, when that is not all it explains, whether the rest outlasted it.
 func rcaLastedLine(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact) string {
 	course, ok := rcaCourseOf(a, h.Symptoms, rcaOnsetSymptom(a.Anomalies, h))
+	stored := false
 	if !ok || course.end().IsZero() {
 		// The changes were cut to fit the size limit.
 		if ok || i.Start == nil || i.End == nil {
 			return ""
 		}
+		stored = true
 		course.spans = []rcaSpan{{start: *i.Start, end: *i.End, recovered: !i.Ongoing && !i.Superseded, superseded: i.Superseded}}
 	}
 	explained := rcaSymptomsOf(a, h)
@@ -83,17 +85,25 @@ func rcaLastedLine(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact) string {
 	if slices.ContainsFunc(explained, func(x rca.Anomaly) bool { return x.Series != course.first.Series }) {
 		what = rcaSeriesTitle(course.first.Series)
 	}
-	text := fmt.Sprintf("%s had %s, %s after it began.", what, course.recovery(), rcaLastedText(course.end().Sub(course.spans[0].start)))
+	over, note, again := rcaLastedText(course.end().Sub(course.spans[0].start)), course.durationNote(), course.episodesText()
+	text := fmt.Sprintf("%s had %s, %s after it began.", what, course.recovery(), over)
 	switch {
-	case course.episodes() > 0:
-		text = fmt.Sprintf("%s came in %d episodes, for %s in all over %s, and had %s.", what, course.episodes(), rcaLastedText(course.lasted()), rcaLastedText(course.end().Sub(course.spans[0].start)), course.recovery())
+	case note != "" && again != "":
+		text = fmt.Sprintf("%s came %s and had %s. It was %s.", what, again, course.recovery(), note)
+	case note != "":
+		text = fmt.Sprintf("%s had %s. It was %s.", what, course.recovery(), note)
+	case stored:
+		// From the first change to the end of the last, which may be more than one.
+		text = fmt.Sprintf("%s had %s.", what, course.recovery())
+	case again != "":
+		text = fmt.Sprintf("%s came %s, for %s in all over %s, and had %s.", what, again, rcaLastedText(course.seen()), over, course.recovery())
 	case course.last().recovered:
-		text = fmt.Sprintf("%s had recovered %s after it began.", what, rcaLastedText(course.end().Sub(course.spans[0].start)))
+		text = fmt.Sprintf("%s had recovered %s after it began.", what, over)
 	}
 	// Another may have been left changed: another series, or this one measured against
 	// something else.
 	left := slices.ContainsFunc(explained, func(x rca.Anomaly) bool {
-		if rcaSameChange(x, course.first) {
+		if rca.SameChange(x, course.first) {
 			return false
 		}
 		other, ok := rcaCourseOf(a, h.Symptoms, x.ID)

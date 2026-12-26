@@ -158,6 +158,7 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 	}
 	add(onset, h.onsetText(location))
 	add("Recovery", h.recoveryText(location))
+	add("Duration", capitalizeFirst(h.DurationNote))
 	add("Detail", h.Detail)
 	add("Added time", h.AddedTime)
 	add("Path", strings.Join(h.Path, " → "))
@@ -428,7 +429,7 @@ const rcaSlideHypothesisKey = "Hypothesis "
 var rcaSlideLabels = map[string]string{
 	"chain": "Evidence", "evidence": "Archived evidence", "contradicting": "Contradicting evidence", "falsification": "Would disprove it",
 	"disproof_check": "Disproof check", "competing": "Also supported", "limitations": "Limitation", "owner": "Likely owner",
-	"accepted": "Accepted cause", "relation": "Related causes",
+	"accepted": "Accepted cause", "relation": "Related causes", "duration_note": "Duration",
 }
 
 // rcaSlideCells are a hypothesis's measures that its onset and recovery say in words,
@@ -477,6 +478,8 @@ func rcaSlideRows(rows []pptxCSVRow, view *ReportRootCause, hypotheses []ReportR
 				}
 			case row.Metric == "recovery":
 				row.Value = h.recoveryText(location)
+			case row.Metric == "duration_note":
+				row.Value = capitalizeFirst(row.Value)
 			}
 		}
 		if rcaNumberedKey.MatchString(row.Key) {

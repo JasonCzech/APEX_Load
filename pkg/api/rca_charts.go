@@ -104,6 +104,9 @@ type RCAChartSeries struct {
 	// Episodes is how often a symptom came, absent when it came once. It is made
 	// for the response and is not stored.
 	Episodes int `json:"episodes,omitempty"`
+	// DurationNote is as a hypothesis's (ReportRootCauseHypothesis.DurationNote). It is
+	// made for the response and is not stored.
+	DurationNote string `json:"duration_note,omitempty"`
 	// Extreme is highest or lowest when each value is that of its step, not the
 	// median, which would hide a change that came in bursts or in the tail.
 	Extreme string `json:"extreme,omitempty"`
@@ -553,7 +556,7 @@ func rcaChartOnset(a *rca.Assessment, h rca.Hypothesis, changes map[string]*rca.
 		s.Onset, s.OnsetUncertaintyMs, s.ChangedThroughout = &onset, first.OnsetUncertainty.Milliseconds(), rcaChangedThroughout(a, *first)
 		if slices.Contains(h.Symptoms, x.ID) {
 			if course, ok := rcaCourseOf(a, h.Symptoms, x.ID); ok {
-				s.Episodes = course.episodes()
+				s.Episodes, s.DurationNote = course.episodes(), course.durationNote()
 				return
 			}
 		}
@@ -703,7 +706,10 @@ func rcaDocumentChartSpec(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 			panel.Note = "already differed when first judged"
 		} else if s.Onset != nil {
 			uncertainty := time.Duration(s.OnsetUncertaintyMs) * time.Millisecond
-			panel.Note = "began " + s.Onset.Round(time.Second).In(location).Format("3:04:05 PM") + rcaUncertaintyText(s.OnsetUncertaintyMs) + rcaEpisodesText(s.Episodes)
+			panel.Note = "began " + s.Onset.Round(time.Second).In(location).Format("3:04:05 PM") + rcaUncertaintyText(s.OnsetUncertaintyMs)
+			if again := rcaEpisodesText(s.Episodes, s.DurationNote); again != "" {
+				panel.Note += ", " + again
+			}
 			if !s.Onset.Before(chart.Start) {
 				onset := place(*s.Onset)
 				panel.Onset = &onset

@@ -101,6 +101,9 @@ type RCAHandoffWhen struct {
 	// End is when it had recovered, or was last seen changed, as Recovery says.
 	End      *time.Time `json:"end,omitempty"`
 	Recovery string     `json:"recovery,omitempty"`
+	// DurationNote says how long it was seen changed where it is not known whether it
+	// lasted in between: Onset to End is then no duration.
+	DurationNote string `json:"duration_note,omitempty"`
 	// ChangedThroughout says that nothing began at Onset: what it explains already
 	// differed from the baseline run when it was first judged.
 	ChangedThroughout bool `json:"changed_throughout,omitempty"`
@@ -172,7 +175,7 @@ func newRCAHandoff(a *rca.Assessment, view *ReportRootCause, h ReportRootCauseHy
 	out := RCAHandoff{
 		Schema: rcaHandoffSchema, AnalysisID: view.AnalysisID, Revision: view.Revision, HypothesisID: h.ID, Rank: h.Rank, Title: h.Title,
 		What: rcaHandoffItems(h.Explains), Confidence: h.Confidence, Severity: h.Severity, Impact: rcaHandoffItems(h.Impact),
-		When:     RCAHandoffWhen{Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, OnsetSymptom: h.OnsetSymptom, Episodes: h.Episodes, End: h.EndedAt, Recovery: h.Recovery, ChangedThroughout: h.ChangedThroughout},
+		When:     RCAHandoffWhen{Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, OnsetSymptom: h.OnsetSymptom, Episodes: h.Episodes, End: h.EndedAt, Recovery: h.Recovery, DurationNote: h.DurationNote, ChangedThroughout: h.ChangedThroughout},
 		Validity: rcaValidityTitle(view.Validity) + rcaValidityReasonsSuffix(view.ValidityReasons), Acceptance: rcaHumanize(view.Acceptance),
 		Falsification: h.Falsification, DisproofStatus: h.DisproofStatus, Disproof: h.Disproof, Owner: h.Owner,
 		Exemplars: []RCAHandoffExemplar{}, Links: []RCAHandoffLink{},
@@ -522,7 +525,7 @@ func renderRCAHandoffMarkdown(h *RCAHandoff) string {
 	if h.DisproofStatus == signatures.FalsificationFails {
 		line("Caution", rcaDisprovedText)
 	}
-	when := ReportRootCauseHypothesis{Onset: h.When.Onset, OnsetUncertaintyMs: h.When.OnsetUncertaintyMs, OnsetSymptom: h.When.OnsetSymptom, Episodes: h.When.Episodes, EndedAt: h.When.End, Recovery: h.When.Recovery}
+	when := ReportRootCauseHypothesis{Onset: h.When.Onset, OnsetUncertaintyMs: h.When.OnsetUncertaintyMs, OnsetSymptom: h.When.OnsetSymptom, Episodes: h.When.Episodes, EndedAt: h.When.End, Recovery: h.When.Recovery, DurationNote: h.When.DurationNote}
 	if h.When.Onset != nil {
 		began := "Began"
 		if h.When.ChangedThroughout {
@@ -531,6 +534,7 @@ func renderRCAHandoffMarkdown(h *RCAHandoff) string {
 		line(began, when.onsetText(time.UTC))
 	}
 	line("Recovery", when.recoveryText(time.UTC))
+	line("Duration", capitalizeFirst(when.DurationNote))
 	line("Run validity", rcaTimesIn(h.Validity, time.UTC))
 	line("Acceptance criteria", rcaTimesIn(h.Acceptance, time.UTC))
 	if target := rcaHandoffURL(h.ReportURL); target != "" {

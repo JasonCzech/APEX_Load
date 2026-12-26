@@ -198,8 +198,10 @@ func (n *rcaNarrator) happenedLine(id string, among []string, x rca.Anomaly, com
 		layout = "15:04 UTC"
 	}
 	again := ""
-	if count := course.episodes(); count > 0 {
-		again = fmt.Sprintf(", in %d episodes", count)
+	for _, more := range []string{course.episodesText(), course.durationNote()} {
+		if more != "" {
+			again += ", " + more
+		}
 	}
 	if rcaChangedThroughout(n.a, course.first) {
 		return line + " since its load level began, judged from " + onset.Format(layout) + again

@@ -114,12 +114,20 @@ func TestRCAEpisodesReadTheSameEverywhere(t *testing.T) {
 	}
 }
 
-// quietAfterALevel gives episodesTestAssessment two levels of one load: its second change
-// ends with the first, and what is moved by 10 minutes begins well into the second.
-func quietAfterALevel(a *rca.Assessment) *rca.Assessment {
-	end := time.Date(2026, 10, 5, 12, 6, 10, 0, time.UTC)
-	a.Detection.Params = rca.DefaultDetectParams
-	a.Detection.Levels = []rca.LoadLevel{{Start: end.Add(-6 * time.Minute), End: end, VUsers: 10}, {Start: end.Add(3 * time.Minute), End: end.Add(time.Hour), VUsers: 10}}
+// quietAfterALevel is episodesTestAssessment with its second change left when its load
+// level ended, and the next one ten minutes on, before which it was judged quiet.
+func quietAfterALevel() *rca.Assessment {
+	a := episodesTestAssessment()
+	for i := range a.Anomalies {
+		x := &a.Anomalies[i]
+		x.Recovered = !strings.HasSuffix(x.ID, "e2")
+		if strings.HasSuffix(x.ID, "e3") || strings.HasSuffix(x.ID, "e4") {
+			x.Onset, x.End = x.Onset.Add(10*time.Minute), x.End.Add(10*time.Minute)
+		}
+		if strings.HasSuffix(x.ID, "e3") {
+			x.SincePrevious = rca.SincePreviousQuiet
+		}
+	}
 	return a
 }
 
@@ -127,7 +135,7 @@ func TestRCACourse(t *testing.T) {
 	a := episodesTestAssessment()
 	among := a.Hypotheses[0].Symptoms
 	of := func(change func(id string, x *rca.Anomaly)) rcaCourse {
-		b := quietAfterALevel(episodesTestAssessment())
+		b := episodesTestAssessment()
 		for i := range b.Anomalies {
 			change(b.Anomalies[i].ID, &b.Anomalies[i])
 		}
@@ -145,20 +153,20 @@ func TestRCACourse(t *testing.T) {
 		"gave way":        {func(id string, x *rca.Anomaly) { x.Superseded = id == "e4" }, "e1", 4, "not recovered the last time when a larger change took over"},
 		"never recovered": {func(_ string, x *rca.Anomaly) { x.Recovered = false }, "e1", 0, "not recovered when its load level ended"},
 		"quiet after a level": {func(id string, x *rca.Anomaly) {
-			// The second was still there when its level ended; the next began long after.
 			x.Recovered = id != "e2"
-			if id == "e3" || id == "e4" {
-				x.Onset, x.End = x.Onset.Add(10*time.Minute), x.End.Add(10*time.Minute)
+			if id == "e3" {
+				x.SincePrevious = rca.SincePreviousQuiet
 			}
 		}, "e1", 4, "recovered the last time"},
-		"quiet after giving way": {func(id string, x *rca.Anomaly) {
-			// What took over may be no change of this symptom, so nothing says that it was quiet.
-			x.Recovered, x.Superseded = false, true
-			if id == "e4" {
-				x.Onset, x.End = x.Onset.Add(10*time.Minute), x.End.Add(10*time.Minute)
+		"not judged after a level": {func(id string, x *rca.Anomaly) {
+			x.Recovered = id != "e2"
+			if id == "e3" {
+				x.SincePrevious = rca.SincePreviousNotJudged
 			}
-		}, "e1", 0, "not recovered when a larger change took over"},
-		"no known end": {func(id string, x *rca.Anomaly) { x.End = time.Time{} }, "e1", 0, ""},
+		}, "e1", 3, "recovered the last time"},
+		"before it was recorded":            {func(id string, x *rca.Anomaly) { x.Recovered = id != "e2" }, "e1", 3, "recovered the last time"},
+		"gave way to one that is not known": {func(_ string, x *rca.Anomaly) { x.Recovered, x.Superseded = false, true }, "e1", 0, "not recovered when a larger change took over"},
+		"no known end":                      {func(id string, x *rca.Anomaly) { x.End = time.Time{} }, "e1", 0, ""},
 		"of other series": {func(id string, x *rca.Anomaly) {
 			if id != "e3" {
 				x.Series = "transaction/Login/error_rate"
@@ -183,6 +191,14 @@ func TestRCACourse(t *testing.T) {
 		if got := of(tc.change); got.first.ID != tc.first || got.episodes() != tc.episodes || got.recovery() != tc.recovery {
 			t.Errorf("%s: from %s, %d episodes, %q", name, got.first.ID, got.episodes(), got.recovery())
 		}
+	}
+	// One that is not told of ended the stretch before it all the same.
+	b := episodesTestAssessment()
+	for i := range b.Anomalies {
+		b.Anomalies[i].Recovered = b.Anomalies[i].ID == "e2"
+	}
+	if got, _ := rcaCourseOf(b, []string{"e1", "e3"}, "e3"); got.episodes() != 2 || got.durationNote() != "" {
+		t.Errorf("around one that is not told of: %+v", got.spans)
 	}
 	if _, ok := rcaCourseOf(a, among, "gone"); ok {
 		t.Error("a change that is not listed has a course")
@@ -216,13 +232,7 @@ func TestRCAImpactTellsOfEverySymptomLeftChanged(t *testing.T) {
 // The narrative does not call a symptom recovered each time that was once left
 // changed when its level ended.
 func TestRCANarrativeOfASymptomLeftChangedOnce(t *testing.T) {
-	a := quietAfterALevel(episodesTestAssessment())
-	for i, x := range a.Anomalies {
-		a.Anomalies[i].Recovered = x.ID != "e2"
-		if x.ID == "e3" || x.ID == "e4" {
-			a.Anomalies[i].Onset, a.Anomalies[i].End = x.Onset.Add(10*time.Minute), x.End.Add(10*time.Minute)
-		}
-	}
+	a := quietAfterALevel()
 	text := strings.Join(narrativeLines(newRCANarrative(a, newRCASeriesWords(a))), "\n")
 	if !strings.Contains(text, "It came in 4 episodes and had recovered the last time by ") || strings.Contains(text, "each time") {
 		t.Error(text)

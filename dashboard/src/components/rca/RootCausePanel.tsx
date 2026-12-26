@@ -213,6 +213,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
       <p><strong>Explains:</strong> {told?.explains?.join('; ') || 'No symptom recorded'}</p>
       {told?.onset && <p><strong>Onset:</strong> {rcaToldOnset(told, formatRcaTime)}</p>}
       {told?.recovery && <p><strong>Recovery:</strong> {rcaToldRecovery(told, formatRcaTime)}</p>}
+      {told?.duration_note && <p><strong>Duration:</strong> {rcaSentence(told.duration_note)}</p>}
       {(told?.impact?.length ?? 0) > 0 && <div><strong>Impact:</strong><ul aria-label="Impact">{told!.impact!.map(line => <li key={line}>{line}</li>)}</ul></div>}
       {told?.relation?.map(line => <p key={line}><strong>Related causes:</strong> {line}</p>)}
       {told?.added_time && <p><strong>Added time:</strong> {told.added_time}</p>}

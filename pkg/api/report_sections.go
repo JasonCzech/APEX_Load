@@ -265,7 +265,7 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		if view.Source != reportRootCauseV1 {
 			rows = append(rows, [3]string{key, "onset", reportOptionalUTC(h.Onset)}, [3]string{key, "onset_uncertainty_ms", h.onsetUncertaintyCell()},
 				[3]string{key, "onset_symptom", h.OnsetSymptom}, [3]string{key, "changed_throughout", h.changedThroughoutCell()}, [3]string{key, "episodes", h.episodesCell()}, [3]string{key, "recovery", h.Recovery}, [3]string{key, "ended_at", reportOptionalUTC(h.EndedAt)},
-				[3]string{key, "window_end", reportOptionalUTC(h.WindowEnd)}, [3]string{key, "confidence_reasons", strings.Join(h.Reasons, "; ")})
+				[3]string{key, "window_end", reportOptionalUTC(h.WindowEnd)}, [3]string{key, "confidence_reasons", strings.Join(h.Reasons, "; ")}, [3]string{key, "duration_note", h.DurationNote})
 		}
 	}
 	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {

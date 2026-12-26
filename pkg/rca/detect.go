@@ -734,6 +734,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		}
 		return anomalies[i].ID < anomalies[j].ID
 	})
+	out.judged.sincePrevious(anomalies, kindOf, detection.Levels, params)
 	// As for anomalies, detail fills only the room symptoms and causes leave.
 	var primarySpikes, detailSpikes []Spike
 	for _, spike := range out.spikes {
@@ -1398,6 +1399,20 @@ func LevelGroups(levels []LoadLevel) [][]int {
 // SameLevel reports whether detection compares two levels.
 func SameLevel(a, b LoadLevel) bool { return sameLoad(a, b, DefaultDetectParams.LevelTolerance) }
 
+// referenceGroups groups the levels that share what a series is compared with within
+// the run: those of one load, but for browser documents, whose every level is judged
+// by itself.
+func (s Series) referenceGroups(levels []LoadLevel, tolerance float64) [][]int {
+	if s.Kind != SeriesBrowserDocument {
+		return levelGroups(levels, tolerance)
+	}
+	groups := make([][]int, len(levels))
+	for i := range levels {
+		groups[i] = []int{i}
+	}
+	return groups
+}
+
 // inRun compares each bucket with earlier buckets at the same load in this
 // run. The baseline is the first buckets of the level, so a slow drift is
 // measured against where the level began.
@@ -1405,14 +1420,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 	p, whole := o.params, s
 	spans := segments(s, levels)
 	short := false
-	groups := levelGroups(levels, p.LevelTolerance)
-	if s.Kind == SeriesBrowserDocument {
-		groups = make([][]int, len(levels))
-		for i := range levels {
-			groups[i] = []int{i}
-		}
-	}
-	for _, group := range groups {
+	for _, group := range s.referenceGroups(levels, p.LevelTolerance) {
 		// Levels of one load share their baseline, and so their bucket.
 		s := whole.over(levels[group[0]])
 		minimum := p.minBaseline(s)

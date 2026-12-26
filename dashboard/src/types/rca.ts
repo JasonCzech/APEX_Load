@@ -51,6 +51,9 @@ export interface RcaAnomaly {
   recovered: boolean
   // superseded says that a larger change of the series took over at end.
   superseded?: boolean
+  // since_previous is what is known of the series since the change like it that ended
+  // before this one began; only quiet says that they are two.
+  since_previous?: 'quiet' | 'not_judged' | 'not_comparable'
   // recurring says that surges of events like this one kept coming back
   // before it.
   recurring?: boolean
@@ -1116,6 +1119,10 @@ export interface ReportRootCauseHypothesis {
   episodes?: number
   recovery?: string
   ended_at?: string
+  // duration_note says how long it was seen changed, where it is not known whether it
+  // lasted in between: onset to ended_at is then no duration, and episodes the fewest
+  // there were.
+  duration_note?: string
   // It is where the symptom's own requests changed; what caused it is not known.
   place_only?: boolean
   // Nothing began at onset: it already differed from the baseline run when its
@@ -1253,6 +1260,8 @@ export interface RcaChartSeries {
   onset_uncertainty_ms?: number
   // As a hypothesis's changed_throughout.
   changed_throughout?: boolean
+  // As a hypothesis's.
+  duration_note?: string
   // Each value is the highest or lowest of its step, where a median would hide
   // the change.
   extreme?: 'highest' | 'lowest'

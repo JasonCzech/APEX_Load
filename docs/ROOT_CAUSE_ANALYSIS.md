@@ -2876,11 +2876,16 @@ summary's view lists its own findings the same way, with no hypothesis.
   symptom the confidence is for (`onset_symptom`) first changed. When it came and went,
   `episodes` counts how often, `recovery` says whether it had recovered the last time
   and `ended_at` when it was last seen changed. A change that gave way to a larger one
-  goes on. One that had not recovered when its load level ended goes on as well, unless
-  it was judged quiet before the next began: a ramp, a pause and the time a level takes
-  to settle are never judged, and a level at another load that is compared with its own
-  beginning does not tell. Where nothing is known of the time between, the narrative
-  says that it was not judged. One place works these out
+  goes on. Two changes are separate episodes only where the earlier one had recovered or
+  the engine says that the series was judged quiet between them, which it records on the
+  later change as `since_previous`: `quiet`, `not_judged` (a ramp, a pause and the time a
+  level takes to settle never are, and what other series lacked does not matter) or
+  `not_comparable` (without a baseline run each load is compared with its own beginning,
+  which may have been changed already). Everywhere else, and in every analysis from
+  before that was recorded, it is not known whether the change lasted in between. No
+  surface then gives the time from the first onset to the last end as how long it
+  lasted: `duration_note` says for how long it was seen changed and that the rest is not
+  known, and `episodes` is the fewest there were. One place works these out
   (`pkg/api/rca_course.go`), so the narrative, the chart captions, the CI line, the
   hand-off and every export state the same onset and the same recovery; the CSV and the
   ZIP's hypotheses table hold them, with the end of its window, and new

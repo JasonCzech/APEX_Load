@@ -8309,6 +8309,7 @@ export interface operations {
                 "detail"?: string;
                 "disproof"?: string;
                 "disproof_status"?: "holds" | "fails" | "not_checked";
+                "duration_note"?: string;
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -8375,6 +8376,7 @@ export interface operations {
                 "detail"?: string;
                 "disproof"?: string;
                 "disproof_status"?: "holds" | "fails" | "not_checked";
+                "duration_note"?: string;
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -8523,6 +8525,7 @@ export interface operations {
                 "detail"?: string;
                 "disproof"?: string;
                 "disproof_status"?: "holds" | "fails" | "not_checked";
+                "duration_note"?: string;
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -37072,6 +37075,7 @@ export interface operations {
                   "p99_change"?: (number) | null;
                   "samples": number;
                 }) | null;
+                "since_previous"?: string;
                 "success_shift"?: string;
                 "superseded"?: boolean;
                 "targets"?: Array<{
@@ -38152,6 +38156,7 @@ export interface operations {
                 "detail"?: string;
                 "disproof"?: string;
                 "disproof_status"?: "holds" | "fails" | "not_checked";
+                "duration_note"?: string;
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -97431,6 +97436,7 @@ export interface operations {
                   "p99_change"?: (number) | null;
                   "samples": number;
                 }) | null;
+                "since_previous"?: string;
                 "success_shift"?: string;
                 "superseded"?: boolean;
                 "targets"?: Array<{
@@ -98511,6 +98517,7 @@ export interface operations {
                 "detail"?: string;
                 "disproof"?: string;
                 "disproof_status"?: "holds" | "fails" | "not_checked";
+                "duration_note"?: string;
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -98698,6 +98705,7 @@ export interface operations {
                   "p99_change"?: (number) | null;
                   "samples": number;
                 }) | null;
+                "since_previous"?: string;
                 "success_shift"?: string;
                 "superseded"?: boolean;
                 "targets"?: Array<{
@@ -99778,6 +99786,7 @@ export interface operations {
                 "detail"?: string;
                 "disproof"?: string;
                 "disproof_status"?: "holds" | "fails" | "not_checked";
+                "duration_note"?: string;
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -99967,6 +99976,7 @@ export interface operations {
                   "p99_change"?: (number) | null;
                   "samples": number;
                 }) | null;
+                "since_previous"?: string;
                 "success_shift"?: string;
                 "superseded"?: boolean;
                 "targets"?: Array<{
@@ -100816,6 +100826,7 @@ export interface operations {
               "sampled"?: boolean;
               "series": Array<{
                 "changed_throughout"?: boolean;
+                "duration_note"?: string;
                 "episodes"?: number;
                 "extreme"?: "highest" | "lowest";
                 "flat"?: boolean;
@@ -100925,6 +100936,7 @@ export interface operations {
             "what": Array<string>;
             "when": {
               "changed_throughout"?: boolean;
+              "duration_note"?: string;
               "end"?: (string) | null;
               "episodes"?: number;
               "onset"?: (string) | null;
@@ -118516,6 +118528,7 @@ export interface operations {
                 "detail"?: string;
                 "disproof"?: string;
                 "disproof_status"?: "holds" | "fails" | "not_checked";
+                "duration_note"?: string;
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -118592,6 +118605,7 @@ export interface operations {
                 "detail"?: string;
                 "disproof"?: string;
                 "disproof_status"?: "holds" | "fails" | "not_checked";
+                "duration_note"?: string;
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -118750,6 +118764,7 @@ export interface operations {
                 "detail"?: string;
                 "disproof"?: string;
                 "disproof_status"?: "holds" | "fails" | "not_checked";
+                "duration_note"?: string;
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;

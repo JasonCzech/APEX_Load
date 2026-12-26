@@ -22793,6 +22793,8 @@ paths:
                                 - holds
                                 - fails
                                 - not_checked
+                            duration_note:
+                              type: string
                             ended_at:
                               type: string
                               format: date-time
@@ -22999,6 +23001,8 @@ paths:
                                 - holds
                                 - fails
                                 - not_checked
+                            duration_note:
+                              type: string
                             ended_at:
                               type: string
                               format: date-time
@@ -23424,6 +23428,8 @@ paths:
                                   - holds
                                   - fails
                                   - not_checked
+                              duration_note:
+                                type: string
                               ended_at:
                                 type: string
                                 format: date-time
@@ -589276,6 +589282,8 @@ paths:
                               - holds
                               - fails
                               - not_checked
+                          duration_note:
+                            type: string
                           ended_at:
                             type: string
                             format: date-time
@@ -589527,6 +589535,8 @@ paths:
                               - holds
                               - fails
                               - not_checked
+                          duration_note:
+                            type: string
                           ended_at:
                             type: string
                             format: date-time
@@ -590044,6 +590054,8 @@ paths:
                                 - holds
                                 - fails
                                 - not_checked
+                            duration_note:
+                              type: string
                             ended_at:
                               type: string
                               format: date-time
@@ -593092,6 +593104,8 @@ paths:
                                 - kind
                                 - samples
                               nullable: true
+                            since_previous:
+                              type: string
                             success_shift:
                               type: string
                             superseded:
@@ -596587,6 +596601,8 @@ paths:
                                 - holds
                                 - fails
                                 - not_checked
+                            duration_note:
+                              type: string
                             ended_at:
                               type: string
                               format: date-time
@@ -597115,6 +597131,8 @@ paths:
                                 - kind
                                 - samples
                               nullable: true
+                            since_previous:
+                              type: string
                             success_shift:
                               type: string
                             superseded:
@@ -599971,6 +599989,8 @@ paths:
                                 - kind
                                 - samples
                               nullable: true
+                            since_previous:
+                              type: string
                             success_shift:
                               type: string
                             superseded:
@@ -603466,6 +603486,8 @@ paths:
                                 - holds
                                 - fails
                                 - not_checked
+                            duration_note:
+                              type: string
                             ended_at:
                               type: string
                               format: date-time
@@ -603810,6 +603832,8 @@ paths:
                             properties:
                               changed_throughout:
                                 type: boolean
+                              duration_note:
+                                type: string
                               episodes:
                                 type: integer
                                 format: int64
@@ -604526,6 +604550,8 @@ paths:
                     properties:
                       changed_throughout:
                         type: boolean
+                      duration_note:
+                        type: string
                       end:
                         type: string
                         format: date-time
@@ -605412,6 +605438,8 @@ paths:
                                 - kind
                                 - samples
                               nullable: true
+                            since_previous:
+                              type: string
                             success_shift:
                               type: string
                             superseded:
@@ -608907,6 +608935,8 @@ paths:
                                 - holds
                                 - fails
                                 - not_checked
+                            duration_note:
+                              type: string
                             ended_at:
                               type: string
                               format: date-time
