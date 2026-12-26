@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"encoding/json"
 	"math/rand"
 	"slices"
 	"strings"
@@ -143,6 +144,28 @@ func TestChangeIntroducedOnlyOnceCausesWereJudged(t *testing.T) {
 	}
 	if !skipped || !judged {
 		t.Fatalf("skipped %v, judged %v", skipped, judged)
+	}
+}
+
+// What is only named, as a setting's value never is stored, is told from another
+// change of it by its digest, in every scope it holds for.
+func TestOrderRunChangesTellsNamedChangesApart(t *testing.T) {
+	id := func(digests ...string) string {
+		var changes []RunChange
+		for i, digest := range digests {
+			changes = append(changes, RunChange{Kind: ChangePacing, Scope: []string{"buyers", "sellers"}[i], Digest: digest})
+		}
+		out := OrderRunChanges(changes)
+		if len(out) != 1 || len(out[0].Evidence) != 1 {
+			t.Fatalf("changes %+v", out)
+		}
+		return out[0].Evidence[0].ID
+	}
+	if id("a b", "a c") != id("a b", "a c") || id("a b") == id("a c") || id("a b", "a c") == id("a c", "a b") {
+		t.Fatal("evidence IDs do not follow what changed")
+	}
+	if raw, err := json.Marshal(RunChange{Kind: ChangePacing, Digest: "secret-digest"}); err != nil || strings.Contains(string(raw), "secret-digest") {
+		t.Fatalf("stored %s, %v", raw, err)
 	}
 }
 

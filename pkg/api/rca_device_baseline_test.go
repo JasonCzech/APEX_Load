@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -287,7 +288,7 @@ func TestRCADeviceAppIsNoRuntimeSetting(t *testing.T) {
 		"both do, and another setting changed":                {row("a", "info"), row("b", "debug"), "log.level"},
 		"one names nothing else":                              {nil, appBuildManifest("b").Provenance.Groups[0].RuntimeSettings, ""},
 	} {
-		if got := strings.Join(changedRuntimeSettings(tc.before, tc.after), ","); got != tc.want {
+		if got := strings.Join(slices.Sorted(maps.Keys(changedRuntimeSettings(tc.before, tc.after))), ","); got != tc.want {
 			t.Errorf("%s: %q", name, got)
 		}
 	}

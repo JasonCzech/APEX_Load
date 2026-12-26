@@ -62,6 +62,9 @@ type RunChange struct {
 	Subject string `json:"subject,omitempty"`
 	Before  string `json:"before,omitempty"`
 	After   string `json:"after,omitempty"`
+	// Digest tells what is only named, without its values, from another change of
+	// it. It is part of the evidence ID and is not stored.
+	Digest string `json:"-"`
 	// Uncertain says a difference was recorded that may be of no consequence,
 	// or another change listed here seen twice; of an app build, that nothing
 	// confirms what the devices ran.
@@ -109,7 +112,7 @@ func OrderRunChanges(changes []RunChange) []RunChange {
 		kind, subject, before, after string
 		uncertain, context           bool
 	}
-	scopes, first := map[key][]string{}, []RunChange{}
+	scopes, digests, first := map[key][]string{}, map[key][]string{}, []RunChange{}
 	keyOf := func(c RunChange) key { return key{c.Kind, c.Subject, c.Before, c.After, c.Uncertain, c.Context} }
 	for _, c := range changes {
 		k := keyOf(c)
@@ -117,6 +120,9 @@ func OrderRunChanges(changes []RunChange) []RunChange {
 			first = append(first, c)
 		}
 		scopes[k] = append(scopes[k], c.Scope)
+		if c.Digest != "" {
+			digests[k] = append(digests[k], c.Scope+" "+c.Digest)
+		}
 	}
 	for i := range first {
 		c := &first[i]
@@ -129,7 +135,7 @@ func OrderRunChanges(changes []RunChange) []RunChange {
 		if c.Subject != "" {
 			locator += "/" + c.Subject
 		}
-		c.Evidence = []EvidenceRef{{ID: stableID("evidence", locator, c.Before, c.After), Kind: EvidenceRunProvenance, Locator: locator}}
+		c.Evidence = []EvidenceRef{{ID: stableID("evidence", append([]string{locator, c.Before, c.After}, uniqueSorted(digests[keyOf(*c)])...)...), Kind: EvidenceRunProvenance, Locator: locator}}
 	}
 	weak := func(c RunChange) int {
 		switch {
