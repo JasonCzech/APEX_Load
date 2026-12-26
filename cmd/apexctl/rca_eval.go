@@ -97,14 +97,14 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 			return errors.New("the split has no field trials")
 		}
 	}
-	trials := manifest.TrialsIn(*split)
-	if *requireBars && len(trials) == 0 {
-		return &verdictError{exitCodeTestFailure, rcaNoCorpus + ": the manifest has no held-out trials, so nothing was judged"}
-	}
 	if *gate {
 		if err := checkRCACollected(*corpus, manifest); err != nil {
 			return err
 		}
+	}
+	trials := manifest.TrialsIn(*split)
+	if *requireBars && len(trials) == 0 {
+		return &verdictError{exitCodeTestFailure, rcaNoCorpus + ": the manifest has no held-out trials, so nothing was judged"}
 	}
 	if gaps := manifest.CorpusGaps(); *split != rca.SplitCalibration && !*gate && !*unfinished && len(gaps) > 0 && len(manifest.ControlledHeldOut()) > 0 {
 		return &verdictError{exitCodeTestFailure, "the corpus is not ready, and an engine version is judged by the held-out trials once: " + strings.Join(gaps, "; ") +

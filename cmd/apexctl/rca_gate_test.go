@@ -9,13 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"gopkg.in/yaml.v3"
 )
 
 // rcaGateCorpus is an invented corpus that meets every minimum, whose held-out
@@ -299,6 +302,113 @@ func TestRCAEvalScoresOnlyTheTrialsOwnAssessment(t *testing.T) {
 }
 
 // A bundle that lost hypotheses may have lost a wrong one, so no gate passes on it.
+// The weekly workflow warns while a corpus is being collected and fails of anything
+// else. Its own script decides that by what this command says.
+func TestTheAccuracyWorkflowTellsACorpusBeingCollectedFromAFailure(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("bash is required")
+	}
+	workflow, err := os.ReadFile("../../.github/workflows/rca-accuracy.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Env map[string]string
+				Run string
+			}
+		}
+	}
+	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	script := ""
+	for _, step := range parsed.Jobs["gate"].Steps {
+		if strings.Contains(step.Run, "rca eval") {
+			script = step.Run
+		}
+	}
+	if script == "" {
+		t.Fatal("the workflow does not run the gate")
+	}
+	empty := t.TempDir()
+	for name, body := range map[string]string{"manifest.json": `{"schema":"apexload.rca_eval_manifest.v2","trials":[]}`, "ledger.json": `{"schema":"apexload.rca_eval_ledger.v1","evaluations":[]}`} {
+		if err := os.WriteFile(filepath.Join(empty, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	collecting := rcaGateCorpus(t, rcaBuildEngine(), 0)
+	editRCACorpus(t, collecting, func(m *rca.EvalManifest) { m.Trials = m.Trials[:40] })
+	judged := rcaGateCorpus(t, rcaBuildEngine(), 0)
+	editRCACorpus(t, judged, func(m *rca.EvalManifest) { m.Trials = m.Trials[:40] })
+	if _, err := rcaEval(judged, "--split", "held_out", "--unfinished"); err != nil {
+		t.Fatal(err)
+	}
+	gone := rcaGateCorpus(t, rcaBuildEngine(), 0)
+	if _, err := rcaEval(gone, "--split", "held_out"); err != nil {
+		t.Fatal(err)
+	}
+	editRCACorpus(t, gone, func(m *rca.EvalManifest) { m.Trials = nil })
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, "manifest.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		corpus, event string
+		red           bool
+	}{
+		"no trial yet":               {empty, "schedule", false},
+		"some trials":                {collecting, "schedule", false},
+		"some trials, on request":    {collecting, "workflow_dispatch", true},
+		"an engine was judged by it": {judged, "schedule", true},
+		"its trials are gone":        {gone, "schedule", true},
+		"a manifest that is broken":  {broken, "schedule", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, verdict := rcaEval(tc.corpus, "--gate")
+			if verdict == nil {
+				t.Fatal("the gate passed")
+			}
+			// The build is a stand-in that says what this command says.
+			root := t.TempDir()
+			bin := filepath.Join(root, "bin")
+			corpus := filepath.Join(root, "docs", "qa", "rca-eval")
+			for _, dir := range []string{bin, corpus} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{"manifest.json", "ledger.json"} {
+				if data, err := os.ReadFile(filepath.Join(tc.corpus, name)); err == nil {
+					if err := os.WriteFile(filepath.Join(corpus, name), data, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			said := filepath.Join(root, "said.txt")
+			if err := os.WriteFile(said, []byte("Error: "+verdict.Error()+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			build := "#!/bin/sh\nprintf '#!/bin/sh\\ncat \"%s\" >&2\\nexit 1\\n' '" + said + "' > \"$3\"\nchmod +x \"$3\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "go"), []byte(build), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			summary := filepath.Join(root, "summary.md")
+			command := exec.Command("bash", "-c", script)
+			command.Dir = root
+			command.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "RUNNER_TEMP="+root, "GITHUB_STEP_SUMMARY="+summary, "EVENT="+tc.event)
+			output, err := command.CombinedOutput()
+			if (err != nil) != tc.red || strings.Contains(string(output), "::warning") == tc.red {
+				t.Errorf("red=%v: %v\n%s", tc.red, err, output)
+			}
+			if text, _ := os.ReadFile(summary); !strings.Contains(string(text), strings.TrimSpace(verdict.Error())) {
+				t.Errorf("the summary does not say why: %s", text)
+			}
+		})
+	}
+}
+
 func TestRCAGateNeedsEveryHypothesis(t *testing.T) {
 	corpus := rcaGateCorpus(t, rcaBuildEngine(), 0)
 	manifest, err := readRCAEvalManifest(corpus)

@@ -4,9 +4,9 @@ name: Root-cause accuracy
 # evaluation corpus (docs/qa/rca-eval) against the release bars, each week and on
 # request. It fails closed: without a corpus, with assessments of another engine
 # version than main's, or with an evaluation that ledger.json does not have, it
-# is red and says which. Only while no trial was ever collected does the weekly run
-# end with a warning instead ("no corpus"), so that a red one is news; a run on
-# request is red then too.
+# is red and says which. Only while the trials are being collected, before an engine
+# was ever judged by them, does the weekly run end with a warning instead ("no
+# corpus"), so that a red one is news; a run on request is red then too.
 #
 # It replays nothing. The run archives are on the lab host only; replaying them
 # (apexctl rca eval --replay) and calibrating (TestRCACalibration) happen there.
@@ -51,17 +51,19 @@ jobs:
             > /dev/null 2> rca-accuracy/verdict.txt || status=$?
           cat rca-accuracy/verdict.txt
           uncollected=false
-          if [ "$status" -ne 0 ] && [ "$EVENT" = schedule ] && grep -q 'no corpus' rca-accuracy/verdict.txt \
-            && jq -e '.trials == []' docs/qa/rca-eval/manifest.json > /dev/null \
-            && jq -e '.evaluations == []' docs/qa/rca-eval/ledger.json > /dev/null; then
+          if [ "$status" -ne 0 ] && [ "$EVENT" = schedule ] && grep -q 'no corpus: its trials are still being collected' rca-accuracy/verdict.txt; then
             uncollected=true status=0
-            echo "::warning title=Root-cause accuracy::Nothing was judged: no trials have been collected yet."
+            echo "::warning title=Root-cause accuracy::Nothing was judged: the trials have not all been collected yet."
           fi
           {
             echo "## Root-cause accuracy"
             echo
             if [ "$uncollected" = true ]; then
-              echo "**Nothing was judged.** No trials have been collected yet, so the engine's accuracy is unknown."
+              echo "**Nothing was judged.** The trials have not all been collected yet, so the engine's accuracy is unknown."
+              echo
+              echo '```'
+              cat rca-accuracy/verdict.txt
+              echo '```'
             elif [ "$status" -eq 0 ]; then
               echo "Every release bar is met on the held-out trials."
             else
