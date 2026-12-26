@@ -295,7 +295,8 @@ func TestRCAHistoryLastGoodRunBeyondWhatWasLookedAt(t *testing.T) {
 		"started with the last of the entries": {[]rcaHistoryEntry{entry("b", "production", 5)}, []rcaHistoryEntry{entry("b", "production", 5), entry("a", "staging", 5), entry("c", "staging", 6)}, "a", false},
 		"started with the run itself":          {[]rcaHistoryEntry{entry("b", "production", 0)}, []rcaHistoryEntry{entry("b", "production", 0), entry("a", "staging", 0), entry("c", "staging", 6)}, "c", false},
 		"as many as are looked at":             {nil, elsewhere, "", false},
-		"beyond what is read":                  {nil, append(slices.Clone(elsewhere), entry("d", "staging", 99)), "", true},
+		"the last that is looked at":           {nil, append(slices.Clone(elsewhere), entry("d", "staging", 99)), "d", false},
+		"beyond what is looked at":             {nil, append(slices.Clone(elsewhere), entry("d", "production", 98), entry("e", "staging", 99)), "", true},
 	} {
 		good, older, err := lastGoodRCARun(&goodRuns{left: tc.beyond}, "p", "s", append([]rcaHistoryEntry{of}, tc.entries...))
 		id := ""
