@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -104,10 +105,10 @@ func (c RCANarrativeClaim) textIn(location *time.Location) string {
 	text := c.Text
 	for _, v := range c.Values {
 		if v.At != nil && v.Text != "" {
-			text = strings.ReplaceAll(text, v.Text, formatReportDateTimeIn(*v.At, location))
+			text = strings.ReplaceAll(text, v.Text, formatReportDateTimeIn(v.At.Round(time.Second), location))
 		}
 	}
-	return text
+	return rcaTimesIn(text, location)
 }
 
 // rcaCauseNouns are the signatures whose title does not read as a cause inside a
@@ -223,7 +224,7 @@ func newRCANarrative(a *rca.Assessment, words rcaSeriesWords) *RCANarrative {
 	listed := map[string]string{}
 	for _, v := range a.Verdicts {
 		if v.Series != "" {
-			listed[v.Symptom] = rcaSeriesTitle(v.Series)
+			listed[v.Symptom] = words.title(v.Series)
 		}
 	}
 	for _, x := range a.Anomalies {
@@ -234,7 +235,7 @@ func newRCANarrative(a *rca.Assessment, words rcaSeriesWords) *RCANarrative {
 	}
 	n.label = func(id string) string {
 		if x, ok := n.anomalies[id]; ok {
-			return rcaSeriesTitle(x.Series)
+			return words.title(x.Series)
 		}
 		if t, ok := n.breached[id]; ok {
 			return rcaTargetText(t)
@@ -332,6 +333,13 @@ func (n *rcaNarrator) symptoms() []string {
 		}
 	}
 	slices.SortStableFunc(changes, func(x, y rca.Anomaly) int {
+		// A reader knows a step by its name, and a device it ran on only by a label.
+		if byStep := rcaAuthoredSeries(x.Series); byStep != rcaAuthoredSeries(y.Series) && (strings.HasPrefix(x.Series, rca.SeriesDevice+"/") || strings.HasPrefix(y.Series, rca.SeriesDevice+"/")) {
+			if byStep {
+				return -1
+			}
+			return 1
+		}
 		switch a, b := math.Abs(x.PeakZ), math.Abs(y.PeakZ); {
 		case a > b:
 			return -1
@@ -353,6 +361,29 @@ func (n *rcaNarrator) symptoms() []string {
 		ids = append(ids, t.ID)
 	}
 	return ids
+}
+
+// rcaAuthoredSeries reports a series of a transaction or action of the script.
+func rcaAuthoredSeries(id string) bool {
+	return strings.HasPrefix(id, rca.NodeTransaction+"/") || strings.HasPrefix(id, rca.NodeAction+"/")
+}
+
+// rcaLoadChangeText says between which loads a run was judged, "" for a steady one.
+func rcaLoadChangeText(levels []rca.LoadLevel) string {
+	load, unit := func(l rca.LoadLevel) float64 { return l.VUsers }, "VUsers"
+	if !slices.ContainsFunc(levels, func(l rca.LoadLevel) bool { return l.VUsers > 0 }) {
+		load, unit = func(l rca.LoadLevel) float64 { return l.Rate }, "arrivals per second"
+	}
+	low, high := math.Inf(1), 0.0
+	for _, l := range levels {
+		if v := load(l); v > 0 {
+			low, high = min(low, v), max(high, v)
+		}
+	}
+	if high <= low || math.IsInf(low, 1) {
+		return ""
+	}
+	return fmt.Sprintf(", while the load went between %s and %s %s", rcaLoadNumber(low), rcaLoadNumber(high), unit)
 }
 
 // rcaChangeWords says how a series moved, by how much and in which way, without what it
@@ -410,6 +441,16 @@ func (n *rcaNarrator) leads() []rca.Hypothesis {
 			leads = append(leads, h)
 		}
 	}
+	// One whose disproof was observed leads no other.
+	slices.SortStableFunc(leads, func(x, y rca.Hypothesis) int {
+		order := func(h rca.Hypothesis) int {
+			if rcaDisproved(h) {
+				return 1
+			}
+			return 0
+		}
+		return order(x) - order(y)
+	})
 	return leads
 }
 
@@ -422,20 +463,21 @@ func (n *rcaNarrator) supported() string {
 		count   int
 		causes  []string
 		worded  string
+		// disproved is that what would disprove these was observed.
+		disproved bool
 	}
 	var statements []statement
 	var disproved []string
 	for _, h := range leads {
 		symptom := rcaConfidenceSymptom(h)
 		i := slices.IndexFunc(statements, func(s statement) bool {
-			return s.symptom == symptom && (symptom != "" || s.count == len(h.Symptoms))
+			return s.symptom == symptom && s.disproved == rcaDisproved(h) && (symptom != "" || s.count == len(h.Symptoms))
 		})
 		if i < 0 {
 			i = len(statements)
-			statements = append(statements, statement{symptom: symptom, count: len(h.Symptoms), worded: rcaWordedConfidence(h)})
+			statements = append(statements, statement{symptom: symptom, count: len(h.Symptoms), worded: rcaWordedConfidence(h), disproved: rcaDisproved(h)})
 		}
 		if rcaDisproved(h) {
-			statements[i].worded = rca.ConfidenceLow
 			disproved = appendUniqueStrings(disproved, rcaCauseNoun(h.Signature))
 		}
 		statements[i].causes = append(statements[i].causes, rcaCauseNoun(h.Signature))
@@ -468,6 +510,9 @@ func (n *rcaNarrator) supported() string {
 		}
 		if i > 0 {
 			text = "As well supported: " + text
+			if s.disproved && !statements[0].disproved {
+				text = "Scored as high: " + strings.TrimPrefix(text, "As well supported: ")
+			}
 		}
 		if top.Confidence != "" && s.worded == top.Confidence {
 			text += " (" + top.Confidence + " confidence)"
@@ -475,7 +520,11 @@ func (n *rcaNarrator) supported() string {
 		sentences = append(sentences, text+".")
 	}
 	if len(disproved) > 0 {
-		sentences = append(sentences, "The cause is unsettled: what would disprove "+strings.Join(disproved, " and ")+" was observed.")
+		text := "What would disprove " + strings.Join(disproved, " and ") + " was observed."
+		if !slices.ContainsFunc(statements, func(s statement) bool { return !s.disproved }) {
+			text = "The cause is unsettled: " + rcaLowerFirst(text)
+		}
+		sentences = append(sentences, text)
 	}
 	var places []string
 	for _, h := range leads {
@@ -494,17 +543,31 @@ func (n *rcaNarrator) supported() string {
 	for _, h := range leads {
 		n.explained(h, len(leads) > 1)
 	}
-	symptom := rcaConfidenceSymptom(top)
-	if symptom == "" && len(top.Symptoms) > 0 {
-		symptom = top.Symptoms[0]
+	symptom := n.symptomOf(top)
+	// Another lead that explains something else has a time, a size and a reach of
+	// its own.
+	var told []rca.Hypothesis
+	for _, h := range leads {
+		if !slices.ContainsFunc(told, func(other rca.Hypothesis) bool { return n.symptomOf(other) == n.symptomOf(h) }) {
+			told = append(told, h)
+		}
 	}
-	n.when(top.ID, symptom)
-	n.magnitude(top.ID, symptom)
-	if text := rcaAddedTimeText(top); text != "" {
-		n.add(rcaClaimMagnitude, top.ID, text, []string{top.ID, top.ExplainsSymptom},
-			RCANarrativeValue{Reference: top.ID, Field: "explains_pct", Value: top.ExplainsPct, Unit: "%"})
+	for _, h := range told {
+		n.when(h.ID, n.symptomOf(h), h.Symptoms)
+		if onset := rcaOnsetSymptom(n.a.Anomalies, h); onset != n.symptomOf(h) {
+			n.when(h.ID, onset, h.Symptoms)
+		}
 	}
-	n.affected(top.ID, top.Symptoms, top.Nodes)
+	for _, h := range told {
+		n.magnitude(h.ID, n.symptomOf(h))
+		if text := rcaAddedTimeText(h); text != "" {
+			n.add(rcaClaimMagnitude, h.ID, text, []string{h.ID, h.ExplainsSymptom},
+				RCANarrativeValue{Reference: h.ID, Field: "explains_pct", Value: h.ExplainsPct, Unit: "%"})
+		}
+	}
+	for _, h := range told {
+		n.affected(h, len(told) > 1, h.ID == told[len(told)-1].ID)
+	}
 	for _, h := range leads {
 		n.confidence(h, len(leads) > 1)
 	}
@@ -530,7 +593,7 @@ func (n *rcaNarrator) supported() string {
 func (n *rcaNarrator) nextChecks(h rca.Hypothesis, of int) {
 	f := h.FalsificationResult
 	if h.Falsification != "" && (f == nil || f.Status == signatures.FalsificationNotChecked) {
-		text := rcaFullStop("Look for what would disprove " + rcaCauseNoun(h.Signature) + ": " + strings.TrimPrefix(rcaLowerFirst(rcaReasonCodesInWords(h.Falsification)), "this is wrong if "))
+		text := rcaFullStop("Look for what would disprove " + rcaCauseNoun(h.Signature) + ": " + rcaDisproofCondition(n.a, h))
 		if f != nil {
 			text += " Not checked: " + rcaDisproofReason(f, n.words, strings.TrimSpace)
 		}
@@ -593,7 +656,7 @@ func (n *rcaNarrator) explained(h rca.Hypothesis, several bool) {
 // write it in its own zone.
 func rcaMoment(reference, field string, at time.Time) RCANarrativeValue {
 	at = at.UTC()
-	return RCANarrativeValue{Reference: reference, Field: field, At: &at, Text: formatReportDateTime(at)}
+	return RCANarrativeValue{Reference: reference, Field: field, At: &at, Text: formatReportDateTime(at.Round(time.Second))}
 }
 
 func rcaNumber(reference, field string, value float64, unit string) []RCANarrativeValue {
@@ -615,12 +678,27 @@ func rcaChangedThroughout(a *rca.Assessment, x rca.Anomaly) bool {
 	})
 }
 
-// when says when a symptom began and whether it ended.
-func (n *rcaNarrator) when(hypothesis, id string) {
-	if x, ok := n.anomalies[id]; ok {
-		if x.Onset.IsZero() {
+// symptomOf is the symptom a hypothesis is told by.
+func (n *rcaNarrator) symptomOf(h rca.Hypothesis) string {
+	if id := rcaConfidenceSymptom(h); id != "" {
+		return id
+	}
+	if id := rcaOnsetSymptom(n.a.Anomalies, h); id != "" || len(h.Symptoms) == 0 {
+		return id
+	}
+	return h.Symptoms[0]
+}
+
+// when says when a symptom first began, how often it came and whether it
+// recovered. among are the symptoms told of with it.
+func (n *rcaNarrator) when(hypothesis, id string, among []string) {
+	if _, ok := n.anomalies[id]; ok {
+		course, ok := rcaCourseOf(n.a.Anomalies, among, id)
+		if !ok {
 			return
 		}
+		x := course.first
+		id = x.ID
 		began := rcaMoment(id, "onset", x.Onset)
 		text := rcaSeriesTitle(x.Series) + " began to change at " + began.Text + rcaUncertaintyText(x.OnsetUncertainty.Milliseconds())
 		if rcaChangedThroughout(n.a, x) {
@@ -630,19 +708,24 @@ func (n *rcaNarrator) when(hypothesis, id string) {
 		if ms := x.OnsetUncertainty.Milliseconds(); ms > 0 {
 			values = append(values, rcaNumber(id, "onset_uncertainty_ns", float64(x.OnsetUncertainty.Nanoseconds()), "ns")...)
 		}
-		if !x.End.IsZero() {
-			ended := rcaMoment(id, "end", x.End)
+		if last := course.last(); !last.end.IsZero() {
+			ended := rcaMoment(course.ended.ID, "end", last.end)
 			values = append(values, ended)
+			each, the, by := "", "", " by "
+			if count := course.episodes(); count > 0 {
+				text += fmt.Sprintf(". It came in %d episodes", count)
+				each, the, by = " each time", " the last time", ", the last time by "
+			}
 			switch {
-			case x.Recovered:
-				text += " and had recovered by " + ended.Text
-			case x.Superseded:
-				text += " and had not recovered by " + ended.Text + ", when a larger change took over"
+			case last.recovered:
+				text += " and had recovered" + each + by + ended.Text
+			case last.superseded:
+				text += " and had not recovered" + the + " by " + ended.Text + ", when a larger change took over"
 			default:
-				text += " and had not recovered when its load level ended at " + ended.Text
+				text += " and had not recovered" + the + " when its load level ended at " + ended.Text
 			}
 		}
-		n.add(rcaClaimWhen, hypothesis, text, []string{id}, values...)
+		n.add(rcaClaimWhen, hypothesis, text, []string{id, course.ended.ID}, values...)
 		return
 	}
 	for _, s := range n.a.StateSymptoms {
@@ -715,9 +798,18 @@ func (n *rcaNarrator) magnitude(hypothesis, id string) {
 	n.add(rcaClaimMagnitude, hypothesis, text+say, refs, append(values, more...)...)
 }
 
-// affected says what else changed, on which devices, and what is left without a
-// cause.
-func (n *rcaNarrator) affected(hypothesis string, symptoms, nodes []string) {
+// affected says what a hypothesis covers and how much of the run that was, by its
+// name when it is one of several, and with the last what no cause explains.
+func (n *rcaNarrator) affected(h rca.Hypothesis, several, last bool) {
+	covers := "It"
+	if several {
+		covers = rcaSignatureTitle(h.Signature)
+	}
+	n.reached(h.ID, covers+" covers ", h.Symptoms, h.Nodes, last)
+}
+
+// reached says what changed, on which devices, and what is left without a cause.
+func (n *rcaNarrator) reached(hypothesis, covers string, symptoms, nodes []string, unexplained bool) {
 	labels := func(ids []string) string {
 		var out []string
 		for _, id := range ids {
@@ -728,17 +820,14 @@ func (n *rcaNarrator) affected(hypothesis string, symptoms, nodes []string) {
 	refs := append([]string{hypothesis}, symptoms...)
 	var text string
 	if len(symptoms) > 0 {
-		text = "It covers " + labels(symptoms) + "."
-		if hypothesis == "" {
-			text = "Changed or breached: " + labels(symptoms) + "."
-		}
+		text = covers + labels(symptoms) + "."
 	}
 	if i := slices.IndexFunc(n.a.Hypotheses, func(h rca.Hypothesis) bool { return h.ID == hypothesis }); i >= 0 {
 		if impact := rcaImpactOf(n.a, n.a.Hypotheses[i]); impact != nil && impact.Reach != nil {
 			text += " " + rcaReachText(impact)
 		}
 	}
-	if hypothesis != "" && len(n.a.UnexplainedSymptoms) > 0 {
+	if unexplained && len(n.a.UnexplainedSymptoms) > 0 {
 		refs = append(refs, n.a.UnexplainedSymptoms[:min(len(n.a.UnexplainedSymptoms), rcaNarrativeItems)]...)
 		text += " No supported cause explains " + labels(n.a.UnexplainedSymptoms) + "."
 	}
@@ -782,7 +871,7 @@ func (n *rcaNarrator) devices(symptoms, nodes []string) []string {
 // confidence says how sure a hypothesis is and why.
 func (n *rcaNarrator) confidence(h rca.Hypothesis, several bool) {
 	var reasons []string
-	for _, reason := range h.ConfidenceReasons {
+	for _, reason := range rcaConfidenceReasons(n.a, h) {
 		reasons = append(reasons, n.words.say(reason, func(text string) string { return rcaLowerFirst(rcaReasonText(text)) }))
 	}
 	text := firstNonEmpty(capitalizeFirst(h.Confidence), "Unrecorded") + " confidence"
@@ -801,7 +890,7 @@ func (n *rcaNarrator) confidence(h rca.Hypothesis, several bool) {
 		text += " " + capitalizeFirst(reportCountNoun(int64(count), "piece of evidence speaks", "pieces of evidence speak")) + " against it."
 	}
 	if f := h.FalsificationResult; f != nil && f.Status != signatures.FalsificationNotChecked {
-		found := " What would disprove it was looked for and not found: "
+		found := " What would disprove it was looked for and was not seen: "
 		if f.Status == signatures.FalsificationFails {
 			found = " What would disprove it was observed: "
 		}
@@ -885,6 +974,9 @@ func (n *rcaNarrator) missing(symptom string) {
 		}
 		n.add(rcaClaimMissing, "", text, nil)
 	}
+	if rcaCausesNotReached(n.a) {
+		n.add(rcaClaimMissing, "", "The analysis ran out of its own time or memory budget before it judged any cause, so this says nothing of what was measured", nil)
+	}
 	if n.trimmed() {
 		n.add(rcaClaimMissing, "", "The analysis was cut to fit its size limit, so some of what it found is not listed", nil)
 	}
@@ -903,7 +995,12 @@ func (n *rcaNarrator) unsupported(template string, symptoms []string) string {
 		failed = rcaFailedStates(a)
 	}
 	var text string
+	unreached := rcaCausesNotReached(a)
 	switch {
+	case unreached && template == rcaNarrativeInsufficient && lead == "":
+		text = "The analysis ran out of its own time or memory budget before it judged any cause. Analyze the run again."
+	case unreached && lead != "":
+		text = n.happened(lead) + ", but the analysis ran out of its own time or memory budget before it judged any cause. Analyze the run again."
 	case template == rcaNarrativeInsufficient && lead == "":
 		text = "There was too little evidence to judge any cause."
 	case template == rcaNarrativeInsufficient:
@@ -921,7 +1018,15 @@ func (n *rcaNarrator) unsupported(template string, symptoms []string) string {
 		text = n.happened(lead) + ", and the evidence supports no cause for it."
 	}
 	if others := len(symptoms) - 1 - len(failed); others > 0 && a.Outcome != rca.OutcomeSupported {
-		text += fmt.Sprintf(" The same holds for %s.", reportCountNoun(int64(others), "other change or breached target", "other changes and breached targets"))
+		var names []string
+		for _, id := range symptoms[1 : 1+others] {
+			names = append(names, n.label(id))
+		}
+		if names = rcaCollapseLabels(names); len(names) <= 2 {
+			text += " The same holds for " + strings.Join(names, " and ") + "."
+		} else {
+			text += fmt.Sprintf(" The same holds for %s.", reportCountNoun(int64(others), "other change or breached target", "other changes and breached targets"))
+		}
 	}
 	switch {
 	case len(failed) == 1:
@@ -932,39 +1037,66 @@ func (n *rcaNarrator) unsupported(template string, symptoms []string) string {
 		text += " The run did breach its acceptance criteria."
 	}
 
+	if a.Validity.Verdict == rca.ValiditySuspect {
+		text += " " + rcaSuspectText
+	}
+
 	what := ""
 	switch template {
 	case rcaNarrativeNoSymptom:
+		if n.trimmed() {
+			n.add(rcaClaimWhat, "", "The analysis lists no change in the run's results, but was cut to fit its size limit, so it does not say that there was none", []string{a.AnalysisID})
+			break
+		}
+		load := rcaLoadChangeText(a.Detection.Levels)
 		if judged := a.Detection.SeriesEvaluated; judged > 0 {
-			what = fmt.Sprintf("Of %s, none that measures the run's results is known to have changed for the worse by more than chance explains", reportCountNoun(int64(judged), "series judged", "series judged"))
+			what = fmt.Sprintf("Of %s, none that measures the run's results is known to have changed for the worse by more than chance explains", reportCountNoun(int64(judged), "series judged", "series judged")) + load
 			n.add(rcaClaimWhat, "", what, []string{a.AnalysisID}, rcaNumber(a.AnalysisID, "detection.series_evaluated", float64(judged), "")...)
 			break
 		}
-		n.add(rcaClaimWhat, "", "None of the run's results is known to have changed for the worse", []string{a.AnalysisID})
+		n.add(rcaClaimWhat, "", "None of the run's results is known to have changed for the worse"+load, []string{a.AnalysisID})
 	case rcaNarrativeInsufficient:
 		what = "Too little was measured to say what caused a change"
+		if unreached {
+			what = "No cause was judged, as the analysis budget ran out first"
+		}
 		if lead != "" {
 			what = n.happened(lead) + ". " + what
 		}
 		n.add(rcaClaimWhat, "", what, []string{lead})
 	default:
 		what = "No known cause that was judged is supported"
+		if unreached {
+			what = "No cause was judged, as the analysis budget ran out first"
+		}
 		if a.Outcome == rca.OutcomeSupported {
 			what = "The supported cause is no longer listed"
 		}
 		n.add(rcaClaimWhat, "", n.happened(lead)+". "+what, []string{lead})
 	}
 	if lead != "" {
-		n.when("", lead)
+		n.when("", lead, symptoms)
 		n.magnitude("", lead)
-		n.affected("", symptoms, nil)
+		n.reached("", "Changed or breached: ", symptoms, nil, false)
 	}
 	n.validity()
 	n.ruledOut("", lead)
+	if unreached {
+		n.add(rcaClaimNextCheck, "", "Analyze the run again: its budget ran out before any cause was judged", []string{a.AnalysisID})
+	}
+	if device := slices.ContainsFunc(symptoms, func(id string) bool { return strings.HasPrefix(n.anomalies[id].Series, rca.SeriesDevice+"/") }); device {
+		step := ""
+		if i := slices.IndexFunc(symptoms, func(id string) bool { return rcaAuthoredSeries(n.anomalies[id].Series) }); i >= 0 {
+			_, step, _ = rcaSeriesPopulation(n.anomalies[symptoms[i]].Series)
+		}
+		for _, text := range rcaDeviceChecks(a, step) {
+			n.add(rcaClaimNextCheck, "", text, []string{lead})
+		}
+	}
 	var checks []string
 	for _, g := range a.CoverageGuidance {
-		if len(g.Suggestions) > 0 {
-			checks = append(checks, "for "+rcaCauseNoun(g.Signature)+", "+rcaLowerFirst(strings.TrimSuffix(g.Suggestions[0].Text, ".")))
+		if text := rcaSuggestionToFollow(g); text != "" {
+			checks = append(checks, "for "+rcaCauseNoun(g.Signature)+", "+rcaLowerFirst(strings.TrimSuffix(text, ".")))
 		}
 	}
 	if len(checks) > 0 {
@@ -972,4 +1104,8 @@ func (n *rcaNarrator) unsupported(template string, symptoms []string) string {
 	}
 	n.missing(lead)
 	return text
+}
+
+func rcaLoadNumber(value float64) string {
+	return strconv.FormatFloat(math.Round(value*100)/100, 'f', -1, 64)
 }

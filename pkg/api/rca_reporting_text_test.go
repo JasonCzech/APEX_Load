@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,7 +22,14 @@ import (
 // declares reads as a sentence.
 func TestRCAValidityReasonTextsAreSentences(t *testing.T) {
 	var rules []string
-	for _, file := range []string{"../rca/validity.go", "../rca/shared_data.go", "../rca/device_validity.go"} {
+	files, err := filepath.Glob("../rca/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -118,7 +126,10 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 	manifest := consistencyMatrixManifest()
 	profile, _ := lookupRunArchiveReportProfile("engineer")
 	const reason, validity = "The evidence is connected to the symptom through the run", "generator statistics are missing"
-	onset := formatReportDateTime(*view.Hypotheses[0].Onset) + " ± 10 s"
+	onset := view.Hypotheses[0].onsetText(time.UTC)
+	if !strings.HasPrefix(onset, formatReportDateTime(*view.Hypotheses[0].Onset)+" ± 10 s") {
+		t.Fatalf("onset %q", onset)
+	}
 	contains := func(format, body string, wants ...string) {
 		t.Helper()
 		for _, want := range wants {
@@ -136,7 +147,7 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	contains("html", rcaSectionHTML(t, string(html), "rca"), onset, reason, validity)
-	contains("pdf", pdfASCIIText(strings.Join(buildRunArchiveReportPDFLines(report, profile, nil, manifest), " ")), "Onset: "+strings.ReplaceAll(onset, "±", "+/-"), "Confidence: "+reason, validity)
+	contains("pdf", pdfASCIIText(strings.Join(buildRunArchiveReportPDFLines(report, profile, nil, manifest), " ")), pdfASCIIText("Onset: "+onset), "Confidence: "+reason, validity)
 
 	parts := func(name string, body []byte, prefix string) string {
 		t.Helper()
@@ -229,12 +240,14 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 	values := map[string]string{}
 	for _, row := range rows {
 		if row[0] == "rca" && row[1] == "hypothesis_1" {
-			metrics = append(metrics, row[2])
+			if row[3] != "" {
+				metrics = append(metrics, row[2])
+			}
 			values[row[2]] = row[3]
 		}
 	}
-	added := []string{"onset", "onset_uncertainty_ms", "window_end", "confidence_reasons"}
-	if len(metrics) < 4 || !slices.Equal(metrics[len(metrics)-4:], added) {
+	added := []string{"onset", "onset_uncertainty_ms", "onset_symptom", "changed_throughout", "episodes", "recovery", "ended_at", "window_end", "confidence_reasons"}
+	if len(metrics) < len(added) || !slices.Equal(metrics[len(metrics)-len(added):], added) {
 		t.Errorf("csv measures %v", metrics)
 	}
 	if values["onset"] != "2026-10-05T12:03:20Z" || values["onset_uncertainty_ms"] != "10000" || values["window_end"] != "2026-10-05T12:07:20Z" || !strings.HasPrefix(values["confidence_reasons"], reason) {
@@ -254,7 +267,7 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Columns are only ever added at the end.
-	if n := slices.Index(table[0], "confidence_reasons") + 1; n < 6 || !slices.Equal(table[0][n-6:n], append([]string{"falsification", "path"}, added...)) ||
+	if n := slices.Index(table[0], "confidence_reasons") + 1; n < 6 || !slices.Equal(table[0][n-6:n], []string{"falsification", "path", "onset", "onset_uncertainty_ms", "window_end", "confidence_reasons"}) ||
 		!slices.Equal(table[1][n-4:n-1], []string{"2026-10-05T12:03:20Z", "10000", "2026-10-05T12:07:20Z"}) || !strings.HasPrefix(table[1][n-1], reason) {
 		t.Errorf("analysis zip %v", table)
 	}
@@ -463,7 +476,7 @@ func TestRootCauseSlidesAndPagesReadAsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	block := pptxBlock{Server: true}
-	pptxShapeServerRows(&block, rcaSlideRows(rows), time.UTC)
+	pptxShapeServerRows(&block, rcaSlideRows(rows, &view, view.Hypotheses, time.UTC), time.UTC)
 	at := func(label string) int {
 		return slices.IndexFunc(block.Points, func(p pptxPoint) bool { return p.Label == label })
 	}
@@ -486,7 +499,7 @@ func TestRootCauseSlidesAndPagesReadAsText(t *testing.T) {
 		if len(f.Notes) == 0 || strings.Contains(f.Body, "Falsification") || strings.Contains(f.Body, "Chain:") {
 			t.Errorf("card %+v", f)
 		}
-		if i == 0 && (f.Key != "Hypothesis 1" || f.Tone != "neutral" || !strings.Contains(f.Body, "Onset uncertainty: ± 10 s")) {
+		if i == 0 && (f.Key != "Hypothesis 1" || f.Tone != "neutral" || !strings.Contains(f.Body, "PM UTC ± 10 s")) {
 			t.Errorf("card %+v", f)
 		}
 	}
@@ -552,6 +565,9 @@ func TestRunValidityMessagesReadAsText(t *testing.T) {
 		t.Setenv("APEXLOAD_PUBLIC_URL", base)
 		if links := rcaNotificationLinks("t-1", "", ""); links != nil {
 			t.Errorf("%s made the link %s", base, links.RootCause)
+		}
+		if link := rcaPublicReportLink("t-1", "", ""); link != "/#/report/t-1?section=diagnostics" {
+			t.Errorf("%s made the condition %s", base, link)
 		}
 	}
 	if got := validityRootCauseDetail(&rca.Validity{Verdict: rca.ValidityInvalid, Reasons: []string{rca.RuleShedArrivals, "some_new_rule"}}); got != "Planned arrivals were dropped, as no VUser was free; some new rule." {

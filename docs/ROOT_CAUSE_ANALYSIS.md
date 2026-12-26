@@ -1628,11 +1628,11 @@ device's launch and screen times.
   `pkg/rca/signatures/falsification.go`) says what became of the check its
   `falsification` text names, for the `confidence_symptom`. It changes neither
   confidence nor rank, which weigh the same evidence.
-  - `holds` ("Disproof check: not met"): evidence connected to the symptom moved as
+  - `holds` ("Disproof check: what would disprove it was not seen"): evidence connected to the symptom moved as
     the cause would or stayed at its limit, and the symptom did not go on for over
     five minutes once all of it was back to normal; `references` are its anomalies
     and states.
-  - `fails` ("met"): every connected indicator that was measured stayed within its
+  - `fails` ("met, as what would disprove it was seen"): every connected indicator that was measured stayed within its
     baseline, or had room, so what supports the hypothesis was measured on
     something else; `references` are the series that stayed. Also when the symptom
     outlasted, by over five minutes, the replicas an `autoscaling_lag` waited for or
@@ -2731,8 +2731,13 @@ summary's view lists its own findings the same way, with no hypothesis.
   Observations follow the hypotheses, apart from them; in the CSV they are
   `observation_N` rows, as are the run summary's findings, which were
   `hypothesis_N` rows before. Each
-  v2 hypothesis carries its onset (its earliest symptom's), the onset's
-  uncertainty and its confidence reasons in every format; the CSV and the
+  v2 hypothesis carries its onset, the onset's
+  uncertainty and its confidence reasons in every format. The onset is when the
+  symptom the confidence is for (`onset_symptom`) first changed. When it came and went,
+  `episodes` counts how often, `recovery` says whether it had recovered the last time
+  and `ended_at` when it was last seen changed. One place works these out
+  (`pkg/api/rca_course.go`), so the narrative, the chart captions, the CI line, the
+  hand-off and every export state the same onset and the same recovery; the CSV and the
   ZIP's hypotheses table hold them, with the end of its window, and new
   columns only follow the ones before them. HTML, PDF, Word and light HTML
   print the same labelled rows (`pkg/api/rca_presentation.go`); PowerPoint and
@@ -2747,7 +2752,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   tables only. The Executive profile (`root_cause_detail: decision`) says in every
   format the headline, the decision needed, the run's validity and acceptance, how
   many causes were considered, and the leading hypothesis's title, confidence,
-  impact and chart; no evidence, locator, identifier or z-score is in it. Of a run
+  impact, chart, onset, recovery, first next step and likely owner; no evidence,
+  locator, identifier or z-score is in it, and a chart calls a provider's metric what
+  the monitoring measured. The same finding is the first of the report's top risks and
+  is in its review summary. Of a run
   summary it says what it is and the first finding's title. The view
   is cut before it is rendered (`pkg/api/rca_audience.go`), so no format has to
   know of it. Light HTML shows at
@@ -2776,7 +2784,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   page's report block print it. A breach goes by the best ranked hypothesis that a
   failed limit is surely linked to, for fixing another cause would not clear it, and
   it says when there is none or when another breach has none; a pass goes by the
-  leading hypothesis. The run summary has none.
+  leading hypothesis. A pass of a run whose validity is suspect or not known asks
+  whether to rely on it or repeat the run. The run summary has none.
 - **Tickets.** `pkg/api/rca_handoff.go` writes one hypothesis for the people who can
   fix it: what changed, where (transactions, path, components, devices and the app
   build they opened), when, the impact, the evidence, the next steps and links. Any
@@ -2796,7 +2805,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   of device (never one serial), a dependency or other infrastructure. Without a place
   it is the series, without its source and labels. A cause that names what changed
   since the baseline is keyed by the changes themselves, each with what it was before
-  and after: another build is another cause, and accepting one accepts no other.
+  and after: another build is another cause, and accepting one accepts no other. A
+  change whose values are not kept, such as a runtime setting or a data file, is keyed
+  by a digest of them.
   `pkg/api/rca_history.go` compares each run, by its latest completed analysis, with
   the newest earlier run whose workload the baseline qualification does not refuse.
   A cause in both is `recurring`. One in only one of them is `new` or `resolved`
@@ -2929,7 +2940,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   version 2 decides for all. Stored critiques keep the check they passed, and the
   panel marks each that passed only version 1, with how many things version 2 rejects.
   One that version 1 decided with no `advisories` passed both, and has no mark; one
-  stored before there were two versions was read by version 1 alone, and has it.
+  stored before there were two versions was read by version 1 alone, and has it. A
+  controller checks at most four narratives at once; more wait for their turn.
   Version 2 reads the narrative one sentence or list item at a time. One of more than
   2 KiB, without the IDs it cites, is not checked and fails (`unchecked_wording`):
   - A claim with a number, a time, a series' name or a causal word cites the IDs it
@@ -3018,10 +3030,15 @@ summary's view lists its own findings the same way, with no hypothesis.
     `instrumental in their growth`. A cause that is
     none of the analysis's passes where it is told by when it happened (`rose by 300 ms
     when the database crashed`), by a verb the check does not know (`the new release
-    strangled Checkout`), or in a sentence that names no change (`The database fell
+    smothered Checkout`), or in a sentence that names no change (`The database fell
     over`). `TestNarrationClaimsKnownLimits` pins examples, not every such wording. A pass therefore means that the citations, numbers, times and directions
     hold and that no overstated cause was recognized, not that there is none; the
-    panel says so above the critiques.
+    panel says so above the critiques. The rules refuse some true sentences too. A
+    change and a denial in one sentence (`was not slowed by the release`) must be said
+    apart, an amount is written in digits with its unit rather than as `a third` or
+    `ten times`, and an amount needs a word that says which way it moved. The name of a
+    transaction that the bundle does not hold (`Refund`) is not known for one, so a
+    claim about it is refused only for what else it says.
 
   Version 1 rejects a narrative that cites a reference ID
   (`anomaly-…`, `hypothesis-…`, `evidence-…` or the analysis ID) the bundle

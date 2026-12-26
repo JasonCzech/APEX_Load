@@ -1968,7 +1968,10 @@ func (h *Hypothesis) sayBreadth() {
 	if len(h.Symptoms) > 1 {
 		h.ConfidenceReasons = append(h.ConfidenceReasons, fmt.Sprintf("the same evidence explains %d symptoms", len(h.Symptoms)))
 	}
-	if len(h.Competing) > 0 {
+	switch {
+	case len(h.Competing) == 1:
+		h.ConfidenceReasons = append(h.ConfidenceReasons, "1 other hypothesis is also supported for these symptoms")
+	case len(h.Competing) > 1:
 		h.ConfidenceReasons = append(h.ConfidenceReasons, fmt.Sprintf("%d other hypotheses are also supported for these symptoms", len(h.Competing)))
 	}
 }

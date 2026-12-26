@@ -68,7 +68,7 @@ func (s *Server) ciRunRootCause(ctx context.Context, test *ManagedTest) *ciRunRo
 			accepted := " This cause is accepted until " + until + "."
 			next := ""
 			if other := summary.AttentionHypothesis; other != nil {
-				next = fmt.Sprintf("#%d %s, %s confidence", other.Rank, sanitizeCIExternalText(other.Title, 256), other.Confidence)
+				next = fmt.Sprintf("rank %d, %s, %s confidence", other.Rank, sanitizeCIExternalText(other.Title, 256), other.Confidence)
 				accepted += " Not accepted: " + next + "."
 			}
 			out.Headline = sanitizeCIExternalText(summary.Headline, ciRootCauseHeadlineMaxBytes-len(accepted)) + accepted
@@ -102,10 +102,11 @@ func rcaAnswerLine(a *rca.Assessment, completedAt *time.Time) string {
 		n.breached[s.Target.ID] = s.Target
 	}
 	symptom, cause := "", ""
+	var among []string
 	switch {
 	case a.Outcome == rca.OutcomeSupported && len(a.Hypotheses) > 0:
 		leads := n.leads()
-		symptom = rcaConfidenceSymptom(leads[0])
+		symptom, among = rcaConfidenceSymptom(leads[0]), leads[0].Symptoms
 		var same, others []string
 		for _, h := range leads {
 			if rcaConfidenceSymptom(h) == symptom {
@@ -122,7 +123,15 @@ func rcaAnswerLine(a *rca.Assessment, completedAt *time.Time) string {
 		case met && len(leads) == 1:
 			cause += ", but its disproof check was met"
 		case met:
-			cause += ", but a disproof check was met"
+			var names []string
+			for _, h := range leads {
+				if rcaDisproved(h) {
+					names = appendUniqueStrings(names, rcaSignatureTitle(h.Signature))
+				}
+			}
+			cause += ", but the disproof check of " + strings.Join(names, " and ") + " was met"
+		case !slices.ContainsFunc(leads, func(h rca.Hypothesis) bool { return !rcaIsPlace(h) }):
+			cause += ", which is only where it happened: what caused it there is not known"
 		}
 		if len(others) > 0 {
 			cause += "; as well supported for another change: " + strings.Join(others, ", ")
@@ -132,9 +141,12 @@ func rcaAnswerLine(a *rca.Assessment, completedAt *time.Time) string {
 		if len(symptoms) == 0 {
 			return ""
 		}
-		symptom, cause = symptoms[0], "no cause supported"
+		symptom, among, cause = symptoms[0], symptoms, "no cause supported"
 		if a.Outcome == rca.OutcomeInsufficientEvidence {
 			cause = "too little evidence to judge a cause"
+			if rcaCausesNotReached(a) {
+				cause = "causes not judged, as the analysis budget ran out first; analyze the run again"
+			}
 		} else if a.Outcome == rca.OutcomeSupported {
 			cause = "its supported cause was cut to fit the analysis's size limit"
 		}
@@ -144,7 +156,7 @@ func rcaAnswerLine(a *rca.Assessment, completedAt *time.Time) string {
 	if !changed && !failed {
 		return "" // Cut from the assessment, or from before the engine told which.
 	}
-	line := n.happenedLine(symptom, x, completedAt) + ": " + cause
+	line := n.happenedLine(symptom, among, x, completedAt) + ": " + cause
 	switch a.Validity.Verdict {
 	case rca.ValidityInvalid:
 		line = "Invalid run: " + line
@@ -154,9 +166,9 @@ func rcaAnswerLine(a *rca.Assessment, completedAt *time.Time) string {
 	return line
 }
 
-// happenedLine is happened, for a change shorter and with its onset. The onset has
-// its date unless the analysis ended that day.
-func (n *rcaNarrator) happenedLine(id string, x rca.Anomaly, completedAt *time.Time) string {
+// happenedLine is happened, for a change shorter, with its first onset and how often
+// it came. The onset has its date unless the analysis ended that day.
+func (n *rcaNarrator) happenedLine(id string, among []string, x rca.Anomaly, completedAt *time.Time) string {
 	if x.ID == "" {
 		return n.happened(id)
 	}
@@ -177,17 +189,22 @@ func (n *rcaNarrator) happenedLine(id string, x rca.Anomaly, completedAt *time.T
 			line += ", " + text + ","
 		}
 	}
-	if x.Onset.IsZero() {
+	course, ok := rcaCourseOf(n.a.Anomalies, among, id)
+	if !ok {
 		return strings.TrimSuffix(line, ",")
 	}
-	onset, layout := x.Onset.UTC(), "2006-01-02 15:04 UTC"
+	onset, layout := course.first.Onset.UTC(), "2006-01-02 15:04 UTC"
 	if completedAt != nil && completedAt.UTC().Format(time.DateOnly) == onset.Format(time.DateOnly) {
 		layout = "15:04 UTC"
 	}
-	if rcaChangedThroughout(n.a, x) {
-		return line + " since its load level began, judged from " + onset.Format(layout)
+	again := ""
+	if count := course.episodes(); count > 0 {
+		again = fmt.Sprintf(", in %d episodes", count)
 	}
-	return line + " from " + onset.Format(layout)
+	if rcaChangedThroughout(n.a, course.first) {
+		return line + " since its load level began, judged from " + onset.Format(layout) + again
+	}
+	return line + " from " + onset.Format(layout) + again
 }
 
 // ciRootCauseText is a CI run's root cause in one line. apexctl prints the Text it

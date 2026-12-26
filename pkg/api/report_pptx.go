@@ -429,7 +429,7 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		block.Subtitle = window
 	}
 	if section.ID == "rca" {
-		rows = rcaSlideRows(rows)
+		rows = rcaSlideRows(rows, data.RootCause, data.RootCauseHypotheses, reportTimeLocation(report))
 	}
 	pptxShapeServerRows(&block, rows, reportTimeLocation(report))
 	if section.ID == "rca" && data.RootCause != nil && len(data.RootCause.Causes) > 0 {
@@ -746,7 +746,7 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 		}
 	}
 	for start < len(block.Findings) {
-		perSlide := 2 * pptxFindingColumns(contentWidth())
+		perSlide := pptxFindingsPerSlide(block.Findings[start:], contentWidth())
 		slide := next()
 		addFindings(&slide, block.Findings[start:min(start+perSlide, len(block.Findings))])
 		slides = append(slides, slide)

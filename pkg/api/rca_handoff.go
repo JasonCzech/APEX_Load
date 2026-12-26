@@ -91,7 +91,13 @@ type RCAHandoffWhere struct {
 type RCAHandoffWhen struct {
 	Onset              *time.Time `json:"onset,omitempty"`
 	OnsetUncertaintyMs int64      `json:"onset_uncertainty_ms,omitempty"`
-	End                *time.Time `json:"end,omitempty"`
+	// OnsetSymptom is what began then, and Episodes how often it came, absent when
+	// it came once.
+	OnsetSymptom string `json:"onset_symptom,omitempty"`
+	Episodes     int    `json:"episodes,omitempty"`
+	// End is when it had recovered, or was last seen changed, as Recovery says.
+	End      *time.Time `json:"end,omitempty"`
+	Recovery string     `json:"recovery,omitempty"`
 	// ChangedThroughout says that nothing began at Onset: what it explains already
 	// differed from the baseline run when it was first judged.
 	ChangedThroughout bool `json:"changed_throughout,omitempty"`
@@ -163,16 +169,23 @@ func newRCAHandoff(a *rca.Assessment, view *ReportRootCause, h ReportRootCauseHy
 	out := RCAHandoff{
 		Schema: rcaHandoffSchema, AnalysisID: view.AnalysisID, Revision: view.Revision, HypothesisID: h.ID, Rank: h.Rank, Title: h.Title,
 		What: rcaHandoffItems(h.Explains), Confidence: h.Confidence, Severity: h.Severity, Impact: rcaHandoffItems(h.Impact),
-		When:     RCAHandoffWhen{Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, End: h.WindowEnd, ChangedThroughout: h.ChangedThroughout},
+		When:     RCAHandoffWhen{Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, OnsetSymptom: h.OnsetSymptom, Episodes: h.Episodes, End: h.EndedAt, Recovery: h.Recovery, ChangedThroughout: h.ChangedThroughout},
 		Validity: rcaValidityTitle(view.Validity) + rcaValidityReasonsSuffix(view.ValidityReasons), Acceptance: rcaHumanize(view.Acceptance),
-		Contradicting: h.Contradicting, Falsification: h.Falsification, Disproof: h.Disproof, NextSteps: []string{}, Owner: h.Owner,
-		Exemplars: []RCAHandoffExemplar{}, Links: []RCAHandoffLink{}, Notes: append(view.notesWithoutObservations(), h.Limitations...),
+		Falsification: h.Falsification, Disproof: h.Disproof, Owner: h.Owner,
+		Exemplars: []RCAHandoffExemplar{}, Links: []RCAHandoffLink{},
 	}
 	if len(h.Explains) > 0 {
 		out.Title += ": " + h.Explains[0]
 	}
+	if len(h.Contradicting) > 0 {
+		out.Contradicting = rcaHandoffItems(h.Contradicting)
+	}
+	notes := append(view.notesWithoutObservations(), h.Limitations...)
 	if text := h.acceptedText(); text != "" {
-		out.Notes = append([]string{text}, out.Notes...)
+		notes = append([]string{text}, notes...)
+	}
+	if len(notes) > 0 {
+		out.Notes = rcaHandoffItems(notes)
 	}
 	evidence := slices.Clone(h.Chain)
 	if h.AddedTime != "" {
@@ -193,15 +206,21 @@ func newRCAHandoff(a *rca.Assessment, view *ReportRootCause, h ReportRootCauseHy
 		of(x.Change, x.Details, x.Hypotheses)
 	}
 	out.Evidence = rcaHandoffItems(evidence)
+	var steps []string
 	for _, step := range h.NextSteps {
 		if step.Kind == rcaStepLink {
 			out.Links = append(out.Links, RCAHandoffLink{Text: step.Text, URL: step.URL})
 		} else {
-			out.NextSteps = append(out.NextSteps, step.Text)
+			steps = append(steps, step.Text)
 		}
 	}
+	out.NextSteps = rcaHandoffItems(steps)
 	source := rcaHypothesisOf(a, h.ID)
-	out.Where.Path = h.Path
+	if out.Where.Path = h.Path; len(h.Path) > maxRCAHandoffItems {
+		// The way in and where it ends matter the most.
+		half := maxRCAHandoffItems / 2
+		out.Where.Path = slices.Concat(h.Path[:half], []string{fmt.Sprintf("%d more in the report", len(h.Path)-2*half)}, h.Path[len(h.Path)-half:])
+	}
 	add := func(names *[]string, name string) {
 		if name != "" && !slices.Contains(*names, name) {
 			*names = append(*names, name)
@@ -370,34 +389,39 @@ func (s *Server) addRCAHandoffRun(ctx context.Context, out *RCAHandoff, a *rca.A
 }
 
 // addRCAHandoffExemplars picks the traced requests of the first transaction or
-// action that changed, and of a transaction's actions: most transactions send no
-// request of their own.
+// action that changed and has any, and of a transaction's actions: most
+// transactions send no request of their own.
 func (s *Server) addRCAHandoffExemplars(out *RCAHandoff, a *rca.Assessment, test *ManagedTest, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) {
 	symptoms := rcaHandoffSymptoms(a, rcaHypothesisOf(a, out.HypothesisID))
 	if len(symptoms) == 0 {
 		out.ExemplarNote = "What changed is of no transaction or action, so there are no exemplar traces of it."
 		return
 	}
-	symptom := symptoms[0]
 	if manifest.ExemplarsFile == "" {
 		out.ExemplarNote = "No exemplar traces were captured for this run. They need trace context on its requests."
 		return
 	}
-	// A nested transaction's actions are below its children.
-	wanted := map[string]bool{symptom.node: true}
-	for grew := true; grew; {
-		grew = false
-		for _, edge := range a.Graph.Edges {
-			if edge.Kind == rca.EdgeContains && edge.Used && wanted[edge.From] && !wanted[edge.To] {
-				wanted[edge.To], grew = true, true
+	wanted, tops := make([]map[string]bool, len(symptoms)), make([]*exemplarTopK, len(symptoms))
+	for i, symptom := range symptoms {
+		// A nested transaction's actions are below its children.
+		wanted[i], tops[i] = map[string]bool{symptom.node: true}, &exemplarTopK{k: maxRCAHandoffExemplars}
+		for grew := true; grew; {
+			grew = false
+			for _, edge := range a.Graph.Edges {
+				if edge.Kind == rca.EdgeContains && edge.Used && wanted[i][edge.From] && !wanted[i][edge.To] {
+					wanted[i][edge.To], grew = true, true
+				}
 			}
 		}
 	}
-	top := &exemplarTopK{k: maxRCAHandoffExemplars}
 	err := forEachArchivedExemplar(record, manifest, func(seq int, x ArchiveExemplar) {
-		if x.Reason != exemplarReasonNearMedian && wanted[x.Population+":"+x.Name] &&
-			(symptom.from.IsZero() || !x.Timestamp.Before(symptom.from)) && (symptom.to.IsZero() || !x.Timestamp.After(symptom.to)) {
-			top.offer(rankedExemplar{ArchiveExemplar: x, seq: seq})
+		if x.Reason == exemplarReasonNearMedian {
+			return
+		}
+		for i, symptom := range symptoms {
+			if wanted[i][x.Population+":"+x.Name] && (symptom.from.IsZero() || !x.Timestamp.Before(symptom.from)) && (symptom.to.IsZero() || !x.Timestamp.After(symptom.to)) {
+				tops[i].offer(rankedExemplar{ArchiveExemplar: x, seq: seq})
+			}
 		}
 	})
 	if err != nil {
@@ -405,6 +429,8 @@ func (s *Server) addRCAHandoffExemplars(out *RCAHandoff, a *rca.Assessment, test
 		out.ExemplarNote = "The run's exemplar traces could not be read."
 		return
 	}
+	of := max(0, slices.IndexFunc(tops, func(top *exemplarTopK) bool { return len(top.ranked()) > 0 }))
+	symptom, top := symptoms[of], tops[of]
 	targets, err := s.runTraceLinkTargets(test)
 	if err != nil {
 		slog.Warn("exemplar trace links unavailable", "test_id", out.TestID, "error", err)
@@ -433,6 +459,9 @@ func (s *Server) addRCAHandoffExemplars(out *RCAHandoff, a *rca.Assessment, test
 		out.ExemplarNote = "Trace IDs are left out where the script redacts run evidence, or is no longer known."
 	case symptom.from.IsZero():
 		out.ExemplarNote = "When this began is not known, so these are of the whole run."
+	}
+	if of > 0 {
+		out.ExemplarNote = strings.TrimSpace("No exemplar trace of " + symptoms[0].name + " was captured while it was changed; these are of " + symptom.name + ". " + out.ExemplarNote)
 	}
 	if len(out.Exemplars) == 0 && manifest.ExemplarsTruncated {
 		out.ExemplarNote += " The run's exemplars were cut to their limit."
@@ -481,17 +510,16 @@ func renderRCAHandoffMarkdown(h *RCAHandoff) string {
 		run = h.TestName + " (" + h.TestID + ")"
 	}
 	line("Run", run)
-	line("Likely cause", strings.TrimSpace(fmt.Sprintf("ranked %d, %s", h.Rank, ReportRootCauseHypothesis{Confidence: h.Confidence, Severity: h.Severity}.Strength())))
+	line("Likely cause", strings.TrimSpace(fmt.Sprintf("ranked %d, %s", h.Rank, ReportRootCauseHypothesis{Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact}.Strength())))
+	when := ReportRootCauseHypothesis{Onset: h.When.Onset, OnsetUncertaintyMs: h.When.OnsetUncertaintyMs, OnsetSymptom: h.When.OnsetSymptom, Episodes: h.When.Episodes, EndedAt: h.When.End, Recovery: h.When.Recovery}
 	if h.When.Onset != nil {
 		began := "Began"
 		if h.When.ChangedThroughout {
 			began = rcaThroughoutTitle
 		}
-		line(began, formatReportDateTimeIn(*h.When.Onset, time.UTC)+rcaUncertaintyText(h.When.OnsetUncertaintyMs))
+		line(began, when.onsetText(time.UTC))
 	}
-	if h.When.End != nil {
-		line("Last change ended", formatReportDateTimeIn(*h.When.End, time.UTC))
-	}
+	line("Recovery", when.recoveryText(time.UTC))
 	line("Run validity", h.Validity)
 	line("Acceptance criteria", h.Acceptance)
 	if target := rcaHandoffURL(h.ReportURL); target != "" {

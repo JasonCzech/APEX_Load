@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // agentFindingInputs is what the finding adapters read.
@@ -639,13 +640,25 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 			role = "consequence"
 		}
 		var window *AgentWindow
-		if hypothesis.Onset != nil && hypothesis.WindowEnd != nil {
-			window = &AgentWindow{From: *hypothesis.Onset, To: *hypothesis.WindowEnd}
+		if hypothesis.windowStart != nil && hypothesis.WindowEnd != nil && !hypothesis.WindowEnd.Before(*hypothesis.windowStart) {
+			window = &AgentWindow{From: *hypothesis.windowStart, To: *hypothesis.WindowEnd}
+		}
+		said := fmt.Sprintf("Likely %s #%d: %s", role, hypothesis.Rank, title) + impact
+		switch {
+		case hypothesis.DisproofStatus == signatures.FalsificationFails:
+			said = fmt.Sprintf("Unsettled %s #%d: %s", role, hypothesis.Rank, title) + impact + "; what would disprove it was observed"
+		case hypothesis.PlaceOnly:
+			said = fmt.Sprintf("Where it happened #%d: %s", hypothesis.Rank, title) + impact + "; what caused it there is not known"
+		case confidence == agentConfidenceLow:
+			said = fmt.Sprintf("Possible %s #%d: %s", role, hypothesis.Rank, title) + impact
+		}
+		if hypothesis.ChangedThroughout {
+			said += "; what it explains already differed from the baseline run when first judged"
 		}
 		findings = append(findings, AgentFinding{
 			Scope: AgentScope{Window: window},
 			ID:    agentRCAFindingID(hypothesis.CauseKey, title), Kind: agentKindRCAHypothesis, Severity: severity, Confidence: confidence,
-			Title:    fmt.Sprintf("Likely %s #%d: %s", role, hypothesis.Rank, title) + impact,
+			Title:    said,
 			Sources:  []string{"rca_" + view.Source},
 			Evidence: evidence,
 			Next:     next,

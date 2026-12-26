@@ -85,6 +85,9 @@ type RCAChartSeries struct {
 	// differed from the baseline run when its load level was first judged. It is
 	// made for the response and is not stored.
 	ChangedThroughout bool `json:"changed_throughout,omitempty"`
+	// Episodes is how often a symptom came, absent when it came once. It is made
+	// for the response and is not stored.
+	Episodes int `json:"episodes,omitempty"`
 	// Extreme is highest or lowest when each value is that of its step, not the
 	// median, which would hide a change that came in bursts or in the tail.
 	Extreme string `json:"extreme,omitempty"`
@@ -161,10 +164,7 @@ func rcaChartsFrom(a *rca.Assessment, series []rca.Series, gaps map[string]time.
 // each, so that none crowds out another. The symptom its confidence is for and
 // the causes before that one come first.
 func rcaChartPicks(a *rca.Assessment, h rca.Hypothesis, byID map[string]*rca.Series, flat []string) []rcaChartPick {
-	changes := make(map[string]*rca.Anomaly, len(a.Anomalies))
-	for i := range a.Anomalies {
-		changes[a.Anomalies[i].ID] = &a.Anomalies[i]
-	}
+	changes := rcaChartChanges(a, h)
 	var groups [3][]rcaChartPick
 	taken := map[string]bool{}
 	add := func(group int, pick rcaChartPick, id string) {
@@ -227,6 +227,30 @@ func rcaChartPicks(a *rca.Assessment, h rca.Hypothesis, byID map[string]*rca.Ser
 		return cmp.Compare(rcaChartRoleOrder(x.role), rcaChartRoleOrder(y.role))
 	})
 	return picks
+}
+
+// rcaChartChanges are an assessment's changes by ID, those a hypothesis explains
+// and those it rests on each as its series's first onset and last end, as every
+// text states them.
+func rcaChartChanges(a *rca.Assessment, h rca.Hypothesis) map[string]*rca.Anomaly {
+	var causes []string
+	for _, step := range h.Chain {
+		causes = append(causes, step.From)
+	}
+	changes := make(map[string]*rca.Anomaly, len(a.Anomalies))
+	for i, x := range a.Anomalies {
+		changes[x.ID] = &a.Anomalies[i]
+		for _, among := range [][]string{h.Symptoms, causes} {
+			if !slices.Contains(among, x.ID) {
+				continue
+			}
+			if course, ok := rcaCourseOf(a.Anomalies, among, x.ID); ok {
+				change := course.change()
+				changes[x.ID] = &change
+			}
+		}
+	}
+	return changes
 }
 
 func rcaChartRoleOrder(role string) int {
@@ -378,6 +402,11 @@ func rcaChartLoadSeries(levels []rca.LoadLevel, start time.Time, step time.Durat
 // series' points hold for no longer than their own moment.
 func rcaChartValues(s rca.Series, sampled bool, extreme string, start time.Time, step time.Duration, n int) []*float64 {
 	out := make([]*float64, n)
+	if sampled {
+		// A sample taken a moment before its step is of that step: samplers drift by
+		// milliseconds, which would leave a step empty and the next with two.
+		start = start.Add(-step / 20)
+	}
 	next, _ := slices.BinarySearchFunc(s.Points, start, func(p rca.SeriesPoint, at time.Time) int { return p.At.Compare(at) })
 	for i := range out {
 		end := start.Add(time.Duration(i+1) * step)
@@ -466,6 +495,7 @@ func rcaChartsOf(payload rcaAnalysisPayload) []RCAHypothesisChart {
 			}
 		}
 	}
+	words := newRCASeriesWords(a)
 	var out []RCAHypothesisChart
 	for _, h := range leading {
 		chart, ok := stored[h.ID]
@@ -475,20 +505,39 @@ func rcaChartsOf(payload rcaAnalysisPayload) []RCAHypothesisChart {
 		chart.Series = slices.Clone(chart.Series)
 		for i := range chart.Series {
 			s := &chart.Series[i]
-			s.Title, s.RoleTitle = rcaSeriesTitle(s.Series), rcaChartRoleTitles[s.Role]
+			s.Title, s.RoleTitle = words.title(s.Series), rcaChartRoleTitles[s.Role]
 			if s.Flat {
 				s.RoleTitle = rcaChartFlatTitle
 			}
 			if s.Role == rcaChartLoad {
 				s.Title = "Steady load"
 			}
-			s.ChangedThroughout = s.Onset != nil && slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool {
-				return x.Series == s.Series && x.Onset.Equal(*s.Onset) && rcaChangedThroughout(a, x)
-			})
+			if s.Onset != nil {
+				rcaChartOnset(a, h, s)
+			}
 		}
 		out = append(out, chart)
 	}
 	return out
+}
+
+// rcaChartOnset states a charted change as the texts do: its first onset, which a
+// chart stored before they were one may not have, and how often it came.
+func rcaChartOnset(a *rca.Assessment, h rca.Hypothesis, s *RCAChartSeries) {
+	changes := rcaChartChanges(a, h)
+	among := h.Symptoms
+	for _, x := range a.Anomalies {
+		first := changes[x.ID]
+		if x.Series != s.Series || !x.Onset.Equal(*s.Onset) && !first.Onset.Equal(*s.Onset) {
+			continue
+		}
+		onset := first.Onset.UTC()
+		s.Onset, s.OnsetUncertaintyMs, s.ChangedThroughout = &onset, first.OnsetUncertainty.Milliseconds(), rcaChangedThroughout(a, *first)
+		if course, ok := rcaCourseOf(a.Anomalies, among, x.ID); ok && slices.Contains(among, x.ID) {
+			s.Episodes = course.episodes()
+			return
+		}
+	}
 }
 
 // rcaExcerptSeries are the excerpts as series, each with the usual distance
@@ -629,10 +678,12 @@ func rcaDocumentChartSpec(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 			panel.Note = "already differed when first judged"
 		} else if s.Onset != nil {
 			uncertainty := time.Duration(s.OnsetUncertaintyMs) * time.Millisecond
-			panel.Note = "began " + s.Onset.In(location).Format("15:04:05") + rcaUncertaintyText(s.OnsetUncertaintyMs)
-			onset := place(*s.Onset)
-			panel.Onset = &onset
-			panel.Band = &reportChartBand{From: place(s.Onset.Add(-uncertainty)), To: place(s.Onset.Add(uncertainty))}
+			panel.Note = "began " + s.Onset.Round(time.Second).In(location).Format("3:04:05 PM") + rcaUncertaintyText(s.OnsetUncertaintyMs) + rcaEpisodesText(s.Episodes)
+			if !s.Onset.Before(chart.Start) {
+				onset := place(*s.Onset)
+				panel.Onset = &onset
+				panel.Band = &reportChartBand{From: place(s.Onset.Add(-uncertainty)), To: place(s.Onset.Add(uncertainty))}
+			}
 		}
 		spec.Panels = append(spec.Panels, panel)
 	}

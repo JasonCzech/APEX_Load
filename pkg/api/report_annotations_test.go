@@ -57,6 +57,7 @@ func TestDefaultReportAnnotationsPassingSLA(t *testing.T) {
 	report.Manifest.SLABreached = false
 	report.Manifest.SLADetails = nil
 	report.ErrorPatterns = nil
+	report.Manifest.Provenance.Groups = []TestGroup{{Name: "buyers"}} // A run that says it had none.
 
 	ann := defaultReportAnnotations(report, "t1", "engineer")
 	if got := ann.SectionComments["sla"]; !strings.Contains(got, "No acceptance criteria") {

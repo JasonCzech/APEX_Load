@@ -107,6 +107,9 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 		if scoped && wholeRunOnlyCriteria {
 			return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Configured acceptance criteria apply to the whole run and cannot be evaluated on a filtered window."}
 		}
+		if archiveSLAState(report.Manifest) == archiveSLAUnknown {
+			return ReportVerdict{Status: reportVerdictNotAssessed, Conditional: true, Explanation: "Whether acceptance criteria were configured is not recorded. Performance acceptance has not been assessed."}
+		}
 		return ReportVerdict{Status: reportVerdictNotAssessed, Conditional: true, Explanation: "No acceptance criteria were configured. Performance acceptance has not been assessed."}
 	}
 	if !evaluated {

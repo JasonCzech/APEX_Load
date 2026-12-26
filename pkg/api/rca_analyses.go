@@ -1796,7 +1796,7 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	case rcaDetectionEvidenceLimited(detection.Limitations):
 		seriesStatus = rca.CoveragePartial
 	}
-	seriesDetail := fmt.Sprintf("%d transaction series, %d dependency series, %d provider series, %d load levels", transactions, dependencies, providers, len(detection.Levels))
+	seriesDetail := fmt.Sprintf("%d transaction series, %d dependency series, %d provider series, %s", transactions, dependencies, providers, reportCountNoun(int64(len(detection.Levels)), "load level", "load levels"))
 	if imported > 0 || joint > 0 {
 		seriesDetail += fmt.Sprintf(", %d imported series, %d joint action-dimension series", imported, joint)
 	}

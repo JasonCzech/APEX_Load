@@ -109,6 +109,9 @@ var runEvidenceKinds = map[string]runEvidence{
 	signatures.KindDeviceHarness:     {"the time to reach the devices through their hub", runEvidenceDevices},
 }
 
+// runEvidenceNotOnIOS begins the text of what no run on iOS alone can measure.
+const runEvidenceNotOnIOS = "This is not available on iOS"
+
 // runEvidenceOn is how the run measures a kind where it drove iOS devices, and
 // any others: what is sampled of the app is read on Android only.
 func runEvidenceOn(kind string, ios, others bool) string {
@@ -119,7 +122,7 @@ func runEvidenceOn(kind string, ios, others bool) string {
 	if others {
 		return text + " It is not available on iOS."
 	}
-	return "This is not available on iOS: ApexLoad reads it on Android devices only."
+	return runEvidenceNotOnIOS + ": APEX Load reads it on Android devices only."
 }
 
 // guidanceKindLabel names a kind inside a sentence.
@@ -129,6 +132,9 @@ func guidanceKindLabel(kind string) string {
 	}
 	if kind == signatures.KindProviderEvent {
 		return "events a monitoring provider recorded"
+	}
+	if kind == signatures.KindValidityAnomaly {
+		return "signs that the run fell behind its load"
 	}
 	k, _ := metricsemantics.KindNamed(kind)
 	label := []rune(cmp.Or(k.Label, kind))
@@ -477,7 +483,7 @@ func suggestMeasuring(kind string, sources []guidanceSource, ios, others bool) [
 	}
 	if _, custom := metricsemantics.KindNamed(kind); custom && len(out) == 0 {
 		out = append(out, rca.CoverageSuggestion{Action: rca.SuggestCustomMetric, Kind: kind,
-			Text: fmt.Sprintf("No shipped preset or pack measures %s: add a query of your own to a monitor source, and an rca_metric_kind decision that its metric is of kind %s.", guidanceKindLabel(kind), kind)})
+			Text: fmt.Sprintf("No shipped preset or pack measures %s: add a query of your own to a monitor source, and record a metric-kind decision (rca_metric_kind) that its metric is of kind %s.", guidanceKindLabel(kind), kind)})
 	}
 	if text := runEvidenceOn(kind, ios, others); text != "" {
 		out = append(out, rca.CoverageSuggestion{Action: rca.SuggestRunEvidence, Kind: kind, Text: text})

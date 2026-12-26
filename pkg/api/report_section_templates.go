@@ -246,6 +246,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     {{end}}
   </div>
   {{if eq .Data.Profile.ID "executive"}}
+    {{with .Data.MainFinding}}<p class="summary-note"><strong>Main finding:</strong> {{.}}</p>{{end}}
     {{with index .Data.Annotations.SectionComments "decision"}}{{if ne . "Not provided"}}<p class="summary-note"><strong>Decision context:</strong> {{.}}</p>{{end}}{{end}}
     {{with index .Data.Annotations.SectionComments "recommendations"}}{{if ne . "Not provided"}}<p class="summary-note"><strong>Recommendation:</strong> {{.}}</p>{{end}}{{end}}
   {{else if eq .Data.Profile.ID "engineer"}}
@@ -283,7 +284,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{if .Report.MetricPopulations}}<table><thead><tr><th>Population</th><th class="num">Count</th><th class="num">Errors</th><th class="num">P95 (ms)</th><th class="num">Average attempts/s (elapsed run)</th></tr></thead><tbody>
 {{range $kind, $metrics := .Report.MetricPopulations}}<tr><td>{{if eq $kind "action"}}Requests / actions{{else if eq $kind "transaction"}}Named transactions{{else}}Unclassified legacy records{{end}}</td><td class="num">{{hint $metrics.Transactions}}</td><td class="num">{{hint $metrics.Errors}}</td><td class="num">{{if gt $metrics.Transactions 0}}{{approx $metrics.PercentileQuality}}{{f0 $metrics.P95Ms}}{{else}}No samples{{end}}</td><td class="num">{{populationRate $metrics.AverageRate}}</td></tr>{{end}}
 </tbody></table>{{end}}
-<p>Execution: {{executionLabel .Report.Manifest.TerminationReason}}. Planned duration: {{.Report.Manifest.Provenance.Duration}}. Elapsed: {{elapsedDuration .Report.Manifest}}. Planned load: {{.Report.Manifest.Provenance.TotalVUsers}} VUsers; observed peak: {{.Report.Overview.PeakActiveVUsers}}. Archive coverage applies to the captured period, not completion of the planned workload.</p>
+<p>Execution: {{executionLabel .Report.Manifest.TerminationReason}}. Planned duration: {{or .Report.Manifest.Provenance.Duration "not recorded"}}. Elapsed: {{elapsedDuration .Report.Manifest}}. Planned load: {{.Report.Manifest.Provenance.TotalVUsers}} VUsers; observed peak: {{.Report.Overview.PeakActiveVUsers}}. Archive coverage applies to the captured period, not completion of the planned workload.</p>
 <div class="verdict">
   <div class="verdict-badge {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Status}}</div>
   <div class="verdict-body {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Explanation}}</div>
@@ -454,7 +455,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <h2>{{sectionTitle "rca"}}</h2>
 {{if .RootCause}}
 <p class="muted">Generated from archived evidence. Analyst findings are reported separately.</p>
-{{range .RootCauseFacts}}<p>{{if .Label}}<strong>{{.Label}}:</strong> {{end}}{{range .Values}}{{.}}{{end}}</p>
+{{range .RootCauseFacts}}<p>{{if .Label}}<strong>{{.Label}}:</strong> {{end}}{{if eq (len .Values) 1}}{{index .Values 0}}{{end}}</p>{{if gt (len .Values) 1}}<ul>{{range .Values}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{end}}
 {{range .RootCauseHypotheses}}
 <div class="finding">

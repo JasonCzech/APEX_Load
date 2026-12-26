@@ -352,6 +352,14 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 	if rootCause == nil && slices.Contains(profile.IncludedSections, "rca") {
 		rootCause = resolvedRootCauseOf(testID, report).View
 	}
+	if finding, ok := reportRootCauseFinding(rootCause, profile); ok && len(annotations.Findings) == 0 {
+		// After a breach, which the verdict rests on.
+		at := 0
+		if assessReportSLA(report).breached {
+			at = min(1, len(findings))
+		}
+		findings = slices.Insert(slices.Clone(findings), at, finding)
+	}
 	rootCause = reportRootCauseForProfile(rootCause, profile)
 
 	return runArchiveHTMLReportData{

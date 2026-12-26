@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"math"
 	"regexp"
 	"slices"
@@ -1393,9 +1394,9 @@ func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFind
 }
 
 // pptxHypothesisLead are a root-cause hypothesis's measures that follow its
-// title and confidence on a slide. They come last in the CSV, where a full
-// slide would cut them.
-var pptxHypothesisLead = []string{"onset", "onset_uncertainty", "onset_uncertainty_ms", "confidence_reasons"}
+// title and confidence on a slide, in this order: what a full slide would
+// otherwise cut is when it began, what it cost and what to do about it.
+var pptxHypothesisLead = []string{"onset", rcaThroughoutTitle, "recovery", "impact", "next_steps", "confidence_reasons", rcaSlideLabels["falsification"]}
 
 // pptxHypothesisItem says an item is a root-cause hypothesis: by the key
 // rcaSlideRows gives it, for one may have no reasons for its confidence.
@@ -1406,18 +1407,23 @@ func pptxHypothesisItem(item *pptxRowItem) bool {
 // pptxHypothesisMetricOrder is a hypothesis's measures in slide order, which is
 // not the CSV's.
 func pptxHypothesisMetricOrder(metrics []string) []string {
-	var first, lead, rest []string
+	var first, lead, rest, last []string
 	for _, metric := range metrics {
 		switch {
 		case metric == "title" || metric == "confidence":
 			first = append(first, metric)
+		case metric == rcaSlideLabels["evidence"]:
+			last = append(last, metric) // Long, and of use only beside the archive.
 		case slices.Contains(pptxHypothesisLead, metric):
 			lead = append(lead, metric)
 		default:
 			rest = append(rest, metric)
 		}
 	}
-	return slices.Concat(first, lead, rest)
+	slices.SortStableFunc(lead, func(x, y string) int {
+		return cmp.Compare(slices.Index(pptxHypothesisLead, x), slices.Index(pptxHypothesisLead, y))
+	})
+	return slices.Concat(first, lead, rest, last)
 }
 
 // pptxRowNoun is what a table's rows are, by its item column's header, for

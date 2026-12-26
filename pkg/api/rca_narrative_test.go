@@ -83,7 +83,7 @@ var narrativeTestMissing = []string{
 func TestRCANarrativeGolden(t *testing.T) {
 	supported := func(sure string) []string {
 		return append([]string{
-			"what: Resource pressure is the leading hypothesis: cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency. It can account for what follows from it: a slow query.",
+			"what: Resource pressure is the leading hypothesis: cpu.time · Dynatrace (+60 pts, changed at 2026-10-05 12:02:20 UTC) began before Checkout · p95 latency. It can account for what follows from it: a slow query.",
 			narrativeTestWhen, narrativeTestMagnitude + narrativeTestImpact,
 			"affected: It covers Checkout · p95 latency. No supported cause explains Login · error rate. Devices: Pixel 8 (missed 30 of 40); Pixel 9.",
 			"certainty: " + sure + " confidence: the evidence began before the symptom.",
@@ -103,14 +103,14 @@ func TestRCANarrativeGolden(t *testing.T) {
 		"medium": {narrativeTestAssessment(rca.ConfidenceMedium), rcaNarrativeSupported, "Checkout · p95 latency rose by 300 ms, consistent with resource pressure (medium confidence).", supported("Medium")},
 		"low":    {narrativeTestAssessment(rca.ConfidenceLow), rcaNarrativeSupported, "Checkout · p95 latency rose by 300 ms, which coincided with resource pressure (low confidence).", supported("Low")},
 		"no supported hypothesis": {unsupportedNarrativeAssessment(rca.OutcomeNoSupportedHypothesis), rcaNarrativeUnsupported,
-			"Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for 1 other change or breached target.", append([]string{
+			"Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for Login · error rate.", append([]string{
 				"what: Checkout · p95 latency rose by 300 ms. No known cause that was judged is supported.", narrativeTestWhen, narrativeTestMagnitude,
 				"affected: Changed or breached: Checkout · p95 latency; Login · error rate. Devices: Pixel 8 (missed 30 of 40).",
 				"certainty: The run is valid, so its results can be relied on.", narrativeTestRuledOut,
 				"next_check: Measure what could not be judged: for database wait, connect the database's monitoring.",
 			}, narrativeTestMissing...)},
 		"insufficient evidence": {unsupportedNarrativeAssessment(rca.OutcomeInsufficientEvidence), rcaNarrativeInsufficient,
-			"Checkout · p95 latency rose by 300 ms, but there was too little evidence to judge any cause. The same holds for 1 other change or breached target.", append([]string{
+			"Checkout · p95 latency rose by 300 ms, but there was too little evidence to judge any cause. The same holds for Login · error rate.", append([]string{
 				"what: Checkout · p95 latency rose by 300 ms. Too little was measured to say what caused a change.", narrativeTestWhen, narrativeTestMagnitude,
 				"affected: Changed or breached: Checkout · p95 latency; Login · error rate. Devices: Pixel 8 (missed 30 of 40).",
 				"certainty: The run is valid, so its results can be relied on.", narrativeTestRuledOut,
@@ -192,7 +192,7 @@ func TestRCANarrativeEdgeCases(t *testing.T) {
 		"an improvement beside it": {func(a *rca.Assessment) {
 			*a = *unsupportedNarrativeAssessment(rca.OutcomeNoSupportedHypothesis)
 			a.Anomalies = append(a.Anomalies, rca.Anomaly{ID: "better", Role: rca.RoleSymptom, Series: "transaction/Search/p95_ms", Direction: rca.DirectionDecrease, Effect: -300, Unit: "ms", PeakZ: -90})
-		}, "Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for 1 other change or breached target."},
+		}, "Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for Login · error rate."},
 		"only improvements": {func(a *rca.Assessment) {
 			*a = *noSymptomNarrativeAssessment()
 			a.Anomalies = []rca.Anomaly{{ID: "better", Role: rca.RoleSymptom, Series: "transaction/Search/p95_ms", Direction: rca.DirectionDecrease, Effect: -300, Unit: "ms", PeakZ: -90},
@@ -227,7 +227,7 @@ func TestRCANarrativeEdgeCases(t *testing.T) {
 			beside := target
 			beside.ID = "t"
 			a.StateSymptoms = []rca.StateSymptom{{Target: beside}}
-		}, "Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for 1 other change or breached target. The run failed one target without a change that explains it: Checkout: p95 duration ≤ 500 ms."},
+		}, "Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for Login · error rate. The run failed one target without a change that explains it: Checkout: p95 duration ≤ 500 ms."},
 	} {
 		if got := headline(tc.change); got != tc.want {
 			t.Errorf("%s: %q", name, got)
