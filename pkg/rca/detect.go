@@ -181,6 +181,10 @@ type Series struct {
 	// Records are events behind the series, in time order, for its anomalies
 	// to cite. There may be fewer than its points count.
 	Records []SeriesEventRecord
+	// Earlier are times of events of a SeriesEvent that its points leave out,
+	// because what was read around them is not known to be all there was. They
+	// only say whether later ones are usual.
+	Earlier []time.Time
 	// Nodes are the graph nodes the series measures. Transaction, action
 	// and dependency series default to their own node.
 	Nodes []string

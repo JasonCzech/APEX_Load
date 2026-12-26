@@ -186,28 +186,30 @@ func (s guidanceSource) eventReads(kind string) []string {
 // ask anything. Nothing clears one when a later poll succeeds.
 var wholePollReads = []string{"collection", "controller", "executor", "query"}
 
+// failed says why a read was refused or failed, and whether it was.
+func (s guidanceSource) failed(key string) (string, bool) {
+	switch read := s.ProviderCoverage[key]; read.Status {
+	case "", "complete", "partial", "truncated", "pending", "no_data", "empty":
+		return "", false
+	default:
+		return cmp.Or(read.Message, rcaHumanize(read.Status)), true
+	}
+}
+
 // refused says why some of a source's events of a kind could not be read, and
 // whether that is so.
 func (s guidanceSource) refused(kind string) (string, bool) {
 	if !s.events[kind] {
 		return "", false
 	}
-	failed := func(key string) (string, bool) {
-		switch read := s.ProviderCoverage[key]; read.Status {
-		case "", "complete", "partial", "truncated", "pending", "no_data", "empty":
-			return "", false
-		default:
-			return cmp.Or(read.Message, rcaHumanize(read.Status)), true
-		}
-	}
 	reads := s.eventReads(kind)
 	for _, key := range reads {
-		if why, is := failed(key); is && !s.polled(key) {
+		if why, is := s.failed(key); is && !s.polled(key) {
 			return why, true
 		}
 	}
 	for _, key := range wholePollReads {
-		if why, is := failed(key); is && !s.recovered(s.ProviderCoverage[key], reads) {
+		if why, is := s.failed(key); is && !s.recovered(s.ProviderCoverage[key], reads) {
 			return why, true
 		}
 	}
@@ -262,6 +264,31 @@ func (s guidanceSource) named() string {
 	return fmt.Sprintf("the %s source %q", s.guidancePack.pack, printableSource(cmp.Or(s.SourceName, s.SourceID)))
 }
 
+// eventsAskedFor are the kinds of events a source was asked for.
+func eventsAskedFor(c RunMonitorCoverage) map[string]bool {
+	out := map[string]bool{}
+	if selection := c.PrometheusSelection; selection != nil {
+		out[signatures.KindProviderEvent] = selection.Alerts || selection.Targets
+	}
+	if selection := c.Dynatrace; selection != nil {
+		events := selection.Events
+		recorded := selection.Problems || events
+		for _, q := range selection.Grail {
+			events = events || q.Kind == "event"
+			recorded = recorded || q.Kind == "event" || q.Kind == "log"
+		}
+		out[signatures.KindProviderEvent], out[signatures.KindDeployEvent] = recorded, events
+	}
+	// Error logs are what an Elastic source records.
+	out[signatures.KindProviderEvent] = out[signatures.KindProviderEvent] || c.Elastic != nil
+	if c.Pack == monitorprovider.PackKubernetes {
+		for _, kind := range kubernetesEventKinds {
+			out[kind] = true
+		}
+	}
+	return out
+}
+
 // guidanceSources reads what each of the run's sources was asked to measure,
 // ordered by ID.
 func guidanceSources(manifest *RunArchiveManifest, series []rca.Series, semantics *rcaMetricSemantics) []guidanceSource {
@@ -280,7 +307,7 @@ func guidanceSources(manifest *RunArchiveManifest, series []rca.Series, semantic
 			continue
 		}
 		seen[coverage.SourceID] = true
-		source := guidanceSource{RunMonitorCoverage: coverage, guidancePack: guidancePacks[i], asked: map[string][]string{}, events: map[string]bool{}, returned: returned[coverage.SourceID] || coverage.Batches > 0}
+		source := guidanceSource{RunMonitorCoverage: coverage, guidancePack: guidancePacks[i], asked: map[string][]string{}, events: eventsAskedFor(coverage), returned: returned[coverage.SourceID] || coverage.Batches > 0}
 		ask := func(point analysis.MetricPoint) {
 			point.Source = coverage.SourceID
 			if measured, _ := semantics.provider(point); measured.Kind != "" {
@@ -291,28 +318,15 @@ func guidanceSources(manifest *RunArchiveManifest, series []rca.Series, semantic
 			for _, q := range selection.Queries {
 				ask(analysis.MetricPoint{MetricName: q.Name, Unit: q.Unit, Provider: &analysis.ProviderMeasurement{QueryID: q.ID, MetricID: q.ID}})
 			}
-			source.events[signatures.KindProviderEvent] = selection.Alerts || selection.Targets
 		}
 		if selection := coverage.Dynatrace; selection != nil {
 			for _, m := range selection.Metrics {
 				ask(analysis.MetricPoint{MetricName: m.Name, Unit: m.Unit, Provider: &analysis.ProviderMeasurement{MetricID: dynatrace.MetricID(m), CatalogPath: m.MetricSelector}})
 			}
-			events := selection.Events
-			recorded := selection.Problems || events
 			for _, q := range selection.Grail {
 				if q.Kind == "metric" {
 					ask(analysis.MetricPoint{MetricName: q.Name, Unit: q.Unit, Provider: &analysis.ProviderMeasurement{MetricID: dynatrace.GrailMetricID(q)}})
 				}
-				events = events || q.Kind == "event"
-				recorded = recorded || q.Kind == "event" || q.Kind == "log"
-			}
-			source.events[signatures.KindProviderEvent], source.events[signatures.KindDeployEvent] = recorded, events
-		}
-		// Error logs are what an Elastic source records.
-		source.events[signatures.KindProviderEvent] = source.events[signatures.KindProviderEvent] || coverage.Elastic != nil
-		if coverage.Pack == monitorprovider.PackKubernetes {
-			for _, kind := range kubernetesEventKinds {
-				source.events[kind] = true
 			}
 		}
 		out = append(out, source)

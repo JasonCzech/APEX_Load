@@ -126,6 +126,10 @@ func (e *rcaEnrichment) digest() string {
 // what its entities are, which is asked once per source.
 type providerPull struct {
 	From, To time.Time
+	// Window is where the window itself begins. What was recorded from From
+	// until then only says whether what is in it is usual: the run may not have
+	// seen it.
+	Window   time.Time
 	Topology bool
 	// Call is asked before every request to the provider. An error means that
 	// no more may be made.
@@ -374,7 +378,11 @@ func (s *Server) pullRCAEnrichment(parent context.Context, analysisID string, pl
 				state.State = enrichmentPartial
 				continue
 			}
-			answer, err := source.pull(s, ctx, source.job, providerPull{From: from, To: to, Topology: source.covered == 0, Call: call, Kubernetes: kubernetes})
+			since := from.Add(-rca.EventHabitSpan)
+			if since.Before(source.job.StartedAt) {
+				since = source.job.StartedAt.UTC()
+			}
+			answer, err := source.pull(s, ctx, source.job, providerPull{From: since, Window: from, To: to, Topology: source.covered == 0, Call: call, Kubernetes: kubernetes})
 			source.covered++
 			if kept.keep(out, source.job.Source.ID, answer) || answer.Partial {
 				state.State, state.Reason = enrichmentPartial, "more was recorded than is kept"
@@ -399,9 +407,26 @@ func (s *Server) pullRCAEnrichment(parent context.Context, analysisID string, pl
 	return out
 }
 
+// inEnrichmentWindows reports whether a diagnostic is of a time that was asked
+// about, and not only of the time before it: it began in a window, or was still
+// open in one.
+func inEnrichmentWindows(windows []rcaEnrichmentWindow, d monitorprovider.Diagnostic) bool {
+	end, err := time.Parse(time.RFC3339Nano, d.Properties["end_time"])
+	open := err != nil && strings.EqualFold(d.Status, "open")
+	if err != nil {
+		end = d.TimestampUTC
+	}
+	return slices.ContainsFunc(windows, func(w rcaEnrichmentWindow) bool {
+		return !d.TimestampUTC.After(w.To) && (open || !end.Before(w.From))
+	})
+}
+
 // enrichmentRoom keeps what the answers hold, once each, within the bounds.
 type enrichmentRoom struct {
-	seen     map[string]bool
+	seen map[string]bool
+	// earlier are the diagnostics from before the windows, which may take half
+	// of the room.
+	earlier  int
 	bytes    int
 	entities int
 }
@@ -416,17 +441,30 @@ func (r *enrichmentRoom) keep(out *rcaEnrichment, source string, answer provider
 		r.bytes += len(body)
 		return true
 	}
+	// Those of the windows first: the others only say whether they are usual.
+	diagnostics, before := []monitorprovider.Diagnostic{}, []monitorprovider.Diagnostic{}
 	for _, d := range answer.Diagnostics {
+		if inEnrichmentWindows(out.Windows, d) {
+			diagnostics = append(diagnostics, d)
+		} else {
+			before = append(before, d)
+		}
+	}
+	inside := len(diagnostics)
+	for i, d := range append(diagnostics, before...) {
 		key := strings.Join([]string{"diagnostic", source, d.Kind, d.ID}, "\x00")
 		if r.seen[key] {
 			continue
 		}
 		row := RunMonitorDiagnostic{SourceID: source, Diagnostic: d}
-		if len(out.Diagnostics) >= rcaEnrichmentMaxDiagnostics || !fits(row) {
+		if len(out.Diagnostics) >= rcaEnrichmentMaxDiagnostics || i >= inside && r.earlier >= rcaEnrichmentMaxDiagnostics/2 || !fits(row) {
 			cut = true
 			continue
 		}
 		r.seen[key] = true
+		if i >= inside {
+			r.earlier++
+		}
 		out.Diagnostics = append(out.Diagnostics, row)
 	}
 	var entities []monitorprovider.Entity
@@ -519,7 +557,11 @@ func (e *providerEvents) addEnrichment(enrichment *rcaEnrichment) {
 	file := e.file
 	defer func() { e.file = file }()
 	e.file = "enrichment"
+	defer func() { e.earlier = false }()
 	for _, row := range enrichment.Diagnostics {
+		// What was read for its habit alone is no news: the time before it was
+		// not read, so nothing says whether it was usual.
+		e.earlier = len(enrichment.Windows) > 0 && !inEnrichmentWindows(enrichment.Windows, row.Diagnostic)
 		e.add(row.SourceID, row.Diagnostic)
 	}
 }

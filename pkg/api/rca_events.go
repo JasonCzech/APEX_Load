@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/elastic"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
@@ -84,6 +85,8 @@ type eventStart struct {
 	entity *eventEntity
 	kind   string
 	record rca.SeriesEventRecord
+	// earlier says it was read only to tell whether later ones are usual.
+	earlier bool
 }
 
 type eventCell struct {
@@ -127,6 +130,10 @@ type providerEvents struct {
 	// bindings are the dependencies the sources were bound to.
 	bindings map[string]string
 
+	// earlier says that what is added is from before the times an enrichment
+	// asked about.
+	earlier bool
+
 	read, used, outside, undated, repeated int
 	cutRare, cutLogs                       int
 	sampled                                []string
@@ -142,6 +149,8 @@ func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummary
 			name := printableSource(c.SourceID)
 			if unread := unreadNamespaces(c); len(unread) > 0 {
 				name += " (namespaces not read in full: " + nameSources(unread) + ")"
+			} else if unread := unreadEventReads(c); len(unread) > 0 {
+				name += " (not read in full: " + nameSources(unread) + ")"
 			}
 			e.sampled = append(e.sampled, name)
 		}
@@ -172,7 +181,78 @@ func eventsSampled(c RunMonitorCoverage) bool {
 			return true
 		}
 	}
-	return len(unreadNamespaces(c)) > 0
+	return len(unreadNamespaces(c)) > 0 || len(unreadEventReads(c)) > 0
+}
+
+// unreadEventReads names what a source was asked for that holds events and was
+// at the end neither read whole nor empty. A read that is only sometimes refused
+// is judged by its last answer, for which those before it are read again.
+func unreadEventReads(c RunMonitorCoverage) []string {
+	s := guidanceSource{RunMonitorCoverage: c, events: eventsAskedFor(c)}
+	i := slices.IndexFunc(guidancePacks, func(p guidancePack) bool { return p.pack == c.Pack })
+	if i < 0 || c.Pack == monitorprovider.PackKubernetes {
+		return nil // unreadNamespaces.
+	}
+	s.guidancePack = guidancePacks[i]
+	reads := s.eventReads(signatures.KindProviderEvent)
+	if c.Elastic != nil {
+		reads = elasticEventReads(c)
+	}
+	var out []string
+	for _, key := range reads {
+		switch status := c.ProviderCoverage[key].Status; status {
+		case "", "complete", "no_data", "empty":
+		default:
+			if !s.polled(key) {
+				name := key
+				if c.Elastic != nil {
+					name = "a log query"
+				}
+				if name = printableSource(name); !slices.Contains(out, name) {
+					out = append(out, name)
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		for _, key := range wholePollReads {
+			if _, is := s.failed(key); is && s.events[signatures.KindProviderEvent] && !s.recovered(c.ProviderCoverage[key], reads) {
+				return []string{"the last polls"}
+			}
+		}
+	}
+	return out
+}
+
+// elasticEventReads are the coverage keys of an Elastic source's log and error
+// queries. The archive names each query by an ID that does not say what it read,
+// so one the operator wrote is known only where none of those reads a metric.
+func elasticEventReads(c RunMonitorCoverage) []string {
+	ids := func(selection elastic.Selection) map[string]bool {
+		out := map[string]bool{}
+		for _, d := range elastic.QuerySignalDefinitions(selection) {
+			out[d.QueryID] = true
+		}
+		return out
+	}
+	of := func(signal string) bool { return slices.Contains(c.Elastic.Signals, signal) }
+	events := ids(elastic.Selection{Logs: of("log"), Errors: of("error")})
+	others := ids(elastic.Selection{Metrics: c.Elastic.Metrics, Traces: true, Transactions: true, ClusterHealth: true, KibanaHealth: true, LogstashHealth: true})
+	written := false
+	for _, q := range c.Elastic.Queries {
+		if q.Signal != "log" && q.Signal != "error" {
+			written = false
+			break
+		}
+		written = true
+	}
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(c.ProviderCoverage)) {
+		if events[key] || written && !others[key] && key != "retention" && key != "archive" && !slices.Contains(wholePollReads, key) {
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 // unreadNamespaces are the namespaces of a kubernetes source whose events were
@@ -458,8 +538,14 @@ func eventLink(link string) string {
 	return u.String()
 }
 
+// eventKey is what an event is known by, whichever source or query read it.
 func eventKey(provider string, d monitorprovider.Diagnostic) string {
-	return provider + "\x00" + d.Kind + "\x00" + d.ID
+	id := d.ID
+	if d.Kind == "event" && d.Backend == "grail" {
+		// Grail's ID is of the query too; the event's own is what it shows.
+		id = firstNonEmpty(d.Properties["display_id"], id)
+	}
+	return provider + "\x00" + d.Kind + "\x00" + id
 }
 
 // unseen leaves out the starts that were counted already, and says whether
@@ -518,7 +604,7 @@ func (e *providerEvents) addRare(source, provider string, d monitorprovider.Diag
 		e.cutRare += count - len(starts)
 	}
 	for _, at := range starts {
-		if !e.inRange(at) {
+		if !e.inRange(at) && !(e.earlier && at.Before(e.from)) {
 			e.outside++
 			continue
 		}
@@ -528,7 +614,7 @@ func (e *providerEvents) addRare(source, provider string, d monitorprovider.Diag
 			continue
 		}
 		this.entity = entity
-		e.rare = append(e.rare, eventStart{entity: entity, kind: kind, record: rca.SeriesEventRecord{At: at.UTC(), Ref: e.reference(source, d)}})
+		e.rare = append(e.rare, eventStart{entity: entity, kind: kind, earlier: e.earlier, record: rca.SeriesEventRecord{At: at.UTC(), Ref: e.reference(source, d)}})
 	}
 	if len(e.rare) >= 2*rca.MaxEventRecords {
 		e.boundRare()
@@ -677,6 +763,7 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 		counts  map[int]int32
 		records []rca.SeriesEventRecord
 		total   int
+		earlier []time.Time
 	}
 	byID := map[string]*events{}
 	at := func(entity *eventEntity, kind string) *events {
@@ -695,6 +782,10 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 	}
 	for _, r := range e.rare {
 		s := at(r.entity, r.kind)
+		if r.earlier {
+			s.earlier = append(s.earlier, r.record.At)
+			continue
+		}
 		s.counts[int(r.record.At.Sub(e.from)/e.bucket)]++
 		s.records = append(s.records, r.record)
 		s.total++
@@ -710,6 +801,7 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 		}
 		s.total += logs.total
 	}
+	maps.DeleteFunc(byID, func(_ string, s *events) bool { return s.total == 0 })
 	ids := slices.SortedFunc(maps.Keys(byID), func(a, b string) int {
 		x, y := byID[a], byID[b]
 		return cmp.Or(cmp.Compare(slices.Index(eventKindOrder, x.kind), slices.Index(eventKindOrder, y.kind)), cmp.Compare(y.total, x.total), cmp.Compare(a, b))
@@ -724,7 +816,7 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 		s := rca.Series{ID: id, Kind: rca.SeriesEvent, Events: rca.EventsRare, Unit: rca.SeriesUnitEvents, Measures: signatures.KindProviderEvent, Role: rca.RoleCause,
 			// A rare event is placed where its bucket starts, so that one
 			// spanning the end of a level is not lost to both sides of it.
-			Observation: rca.ObservationSnapshot, Bucket: e.bucket, Nodes: slices.Clone(x.entity.nodes), Records: x.records,
+			Observation: rca.ObservationSnapshot, Bucket: e.bucket, Nodes: slices.Clone(x.entity.nodes), Records: x.records, Earlier: x.earlier,
 			Evidence: rca.EvidenceRef{Kind: "monitor_diagnostics", Locator: e.file + "#series=" + url.QueryEscape(id)}}
 		switch x.kind {
 		case eventErrorLog:

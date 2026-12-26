@@ -193,7 +193,7 @@ func TestGrailEventAndSampledTraceSummaries(t *testing.T) {
 	}
 	json.Unmarshal([]byte(`{"result":{"records":[{"timestamp":"2026-10-03T12:00:10Z","event.id":"event1","event.name":"warning","event.type":"CUSTOM_ALERT","event.severity":"WARN","event.status":"OPEN"}]}}`), &data)
 	_, evidence, _, err = c.normalizeGrail(q, data, "p", start, start.Add(time.Minute), "run", 120)
-	if err != nil || len(evidence) != 1 || evidence[0].Kind != "event" || evidence[0].Severity != "WARN" || evidence[0].Properties["event_type"] != "CUSTOM_ALERT" {
+	if err != nil || len(evidence) != 1 || evidence[0].Kind != "event" || evidence[0].Severity != "WARN" || evidence[0].Properties["event_type"] != "CUSTOM_ALERT" || evidence[0].Properties["display_id"] != "event1" {
 		t.Fatal(evidence, err)
 	}
 }
