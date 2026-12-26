@@ -16,7 +16,8 @@
 #                     more if a group's test source would pass the planner's cap
 #   --run REGEXP      only tests whose name matches (go test -run syntax,
 #                     top-level tests only), in as few groups as fit; fails
-#                     when none does
+#                     when none does, or when the build leaves out all that do
+#                     (a test behind a tag that --tags does not give)
 #   --tags TAGS       build tags for go test (postgres_integration, ...)
 #   --binary-for TEST compile the test binary holding TEST to --output
 #
@@ -122,6 +123,8 @@ if ((${#mine[@]} == 0)); then
 fi
 
 status=0
+ran=
+run_log="${plan_dir}/run.log"
 for group in "${mine[@]}"; do
   # Stay well under Linux's 128 KiB limit for one argument; every batch of a
   # group reuses its cached test binary.
@@ -132,8 +135,15 @@ for group in "${mine[@]}"; do
   while IFS= read -r pattern; do
     go test -overlay "${plan_dir}/group-${group}.overlay.json" \
       "${tag_flags[@]+"${tag_flags[@]}"}" "${go_flags[@]+"${go_flags[@]}"}" \
-      -run "^(${pattern})\$" ./pkg/api || status=1
+      -run "^(${pattern})\$" ./pkg/api | tee "${run_log}" || status=1
+    # The plan lists a test whatever its build constraints; go test, which applies
+    # them, passes when they leave none.
+    grep -q -e '\[no tests to run\]' -e '\[no test files\]' "${run_log}" || ran=1
   done <<<"${batches}"
   echo "::endgroup::"
 done
+if [[ -n "${run_regex}" && -z "${ran}" ]]; then
+  echo "none of pkg/api's tests matching ${run_regex} is in this build; check --tags and the platform" >&2
+  exit 1
+fi
 exit "${status}"
