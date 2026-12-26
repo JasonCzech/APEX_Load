@@ -149,6 +149,9 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if err := writeRCALedger(*corpus, ledger); err != nil {
+		if len(replayed.trials) > 0 {
+			return fmt.Errorf("the replayed assessments are saved in the corpus, but this evaluation of them is not in its ledger. Run the same command without --replay to score and log them; another replay would replace a result that can be read already: %w", err)
+		}
 		return err
 	}
 	body, err := json.MarshalIndent(scores, "", "  ")
@@ -442,8 +445,9 @@ func noteOtherRCAInputs(corpus string, t rca.EvalTrial, now rca.InputDigests) {
 
 // save puts the replayed assessments in the corpus, and in its manifest what the
 // replaying engine takes the pinned digests to be, so that each is known as its
-// trial's. One that is stopped halfway is mended by replaying again: the ledger does
-// not have its result yet.
+// trial's. One that is stopped halfway is mended by replaying again: not every
+// assessment is there to be read. Once all are, scoring them without a replay logs
+// the result they are.
 func (r rcaReplay) save(corpus string) error {
 	if len(r.trials) == 0 {
 		return nil

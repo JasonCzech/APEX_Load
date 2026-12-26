@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -207,7 +208,7 @@ func calibrateRCA(gaps []string, stages []rcaCalibrationStage, prepare func(rca.
 	for _, stage := range stages {
 		step := rcaCalibrationStep{Stage: stage.name, Chosen: "unchanged"}
 		if !report.Usable {
-			step.Chosen = "none: the corpus is below its own minimums"
+			step.Chosen = "none: the corpus, or its calibration split, is below its minimums"
 		}
 		from := incumbent.Params
 		for _, c := range stage.candidates(from) {
@@ -246,6 +247,38 @@ func rcaCalibrationTrials(manifest rca.EvalManifest) (rca.EvalManifest, error) {
 		return rca.EvalManifest{}, errors.New("no corpus: the manifest has no controlled calibration trials, so there is nothing to calibrate on")
 	}
 	return manifest, nil
+}
+
+// The fewest controlled trials of a fault class, and controls, of the calibration
+// split that a value is chosen by: half of the split's share of the corpus's minimums,
+// as seeds do not divide each class alike.
+const (
+	minRCACalibrationPerClass = rca.MinTrialsPerClass * rca.CalibrationPercent / 200
+	minRCACalibrationControls = rca.MinHealthyControls * rca.CalibrationPercent / 200
+)
+
+// rcaCalibrationGaps are what the corpus lacks as a whole, and what the calibration
+// split, the only trials a value is chosen by, lacks of it.
+func rcaCalibrationGaps(manifest, calibration rca.EvalManifest) []string {
+	gaps := manifest.CorpusGaps()
+	had := map[string]int{rca.HealthyClass: 0}
+	for _, t := range manifest.Trials {
+		if t.Origin != rca.OriginField {
+			had[t.Class] = 0
+		}
+	}
+	for _, t := range calibration.Trials {
+		had[t.Class]++
+	}
+	for _, class := range slices.Sorted(maps.Keys(had)) {
+		switch n := had[class]; {
+		case class == rca.HealthyClass && n < minRCACalibrationControls:
+			gaps = append(gaps, fmt.Sprintf("%d healthy controls in the calibration split, fewer than %d", n, minRCACalibrationControls))
+		case class != rca.HealthyClass && n < minRCACalibrationPerClass:
+			gaps = append(gaps, fmt.Sprintf("class %s has %d trials in the calibration split, fewer than %d", class, n, minRCACalibrationPerClass))
+		}
+	}
+	return gaps
 }
 
 func refuseHeldOut(t rca.EvalTrial, heldOut map[string]string) error {
@@ -519,7 +552,7 @@ func TestRCACalibration(t *testing.T) {
 	if err := checkRCANullTables(stages, rcaNullTables(tables)); err != nil {
 		t.Fatal(err)
 	}
-	report, err := calibrateRCA(manifest.CorpusGaps(), stages, rcaNullTables(tables), func(p rca.Params) (rca.EvalScores, error) {
+	report, err := calibrateRCA(rcaCalibrationGaps(manifest, calibration), stages, rcaNullTables(tables), func(p rca.Params) (rca.EvalScores, error) {
 		return scoreRCACalibration(calibration, evidence, p)
 	})
 	if err != nil {
@@ -536,7 +569,7 @@ func TestRCACalibration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !report.Usable {
-		t.Logf("%d calibration trials; NOT USABLE, nothing was chosen: the corpus is below its own minimums (%s); the comparison alone is written to %s", len(trials), strings.Join(report.Gaps, "; "), out)
+		t.Logf("%d calibration trials; NOT USABLE, nothing was chosen: the corpus, or its calibration split, is below its minimums (%s); the comparison alone is written to %s", len(trials), strings.Join(report.Gaps, "; "), out)
 		return
 	}
 	t.Logf("%d calibration trials; chosen %s, false onsets %+v (defaults %+v); written to %s", len(trials), report.Chosen.Name, *report.Chosen.FalseOnsets, *report.Defaults.FalseOnsets, out)
@@ -620,6 +653,49 @@ func TestRCACalibrationRefusesHeldOutTrials(t *testing.T) {
 	manifest.Trials = heldOut
 	if _, err := rcaCalibrationTrials(manifest); err == nil || !strings.Contains(err.Error(), "no corpus") {
 		t.Fatalf("a corpus of held-out trials only: %v", err)
+	}
+}
+
+// A corpus whose trials fell nearly all to the other split chooses nothing either.
+func TestRCACalibrationGapsAreOfItsOwnSplit(t *testing.T) {
+	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	manifest := rca.EvalManifest{Schema: rca.EvalManifestSchema}
+	add := func(class, split string, n int) {
+		for i := 0; n > 0; i++ {
+			id := fmt.Sprintf("%s-%s-%d", class, split, i)
+			if rca.EvalSplit(id) != split {
+				continue
+			}
+			trial := rca.EvalTrial{ID: id, Seed: id, RunID: "run-" + id, Class: class, Assessment: id + ".json"}
+			if class != rca.HealthyClass {
+				trial.FaultStart, trial.ExpectedSignature = &start, "pool_exhaustion"
+			}
+			manifest.Trials = append(manifest.Trials, trial)
+			n--
+		}
+	}
+	add("enough", rca.SplitCalibration, minRCACalibrationPerClass)
+	add("few", rca.SplitCalibration, minRCACalibrationPerClass-1)
+	add("few", rca.SplitHeldOut, rca.MinTrialsPerClass)
+	add("none", rca.SplitHeldOut, rca.MinTrialsPerClass)
+	add(rca.HealthyClass, rca.SplitCalibration, minRCACalibrationControls-1)
+	add(rca.HealthyClass, rca.SplitHeldOut, rca.MinHealthyControls)
+	own := func() []string {
+		t.Helper()
+		calibration, err := rcaCalibrationTrials(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(rcaCalibrationGaps(manifest, calibration), func(gap string) bool { return !strings.Contains(gap, "calibration split") })
+	}
+	if got, want := own(), []string{"class few has 2 trials in the calibration split, fewer than 3", "14 healthy controls in the calibration split, fewer than 15", "class none has 0 trials in the calibration split, fewer than 3"}; !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	manifest.Trials = nil
+	add("enough", rca.SplitCalibration, minRCACalibrationPerClass)
+	add(rca.HealthyClass, rca.SplitCalibration, minRCACalibrationControls)
+	if got := own(); len(got) != 0 {
+		t.Fatalf("%q", got)
 	}
 }
 
