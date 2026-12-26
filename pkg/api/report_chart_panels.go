@@ -24,7 +24,10 @@ type reportChartPanel struct {
 	// Onset and Band are, in fractional point indices, where the measure's
 	// change began and how uncertain that is.
 	Onset *float64
-	Band  *reportChartBand
+	// Zoom lets the axis start above zero where the values span little of it, so
+	// that a small change of a large value shows.
+	Zoom bool
+	Band *reportChartBand
 }
 
 // The layout of a panel chart, in its displayed size.
@@ -51,8 +54,22 @@ func reportChartPanelsHeight(panels int) int {
 	return reportChartPanelTop + panels*reportChartPanelHeight + reportChartPanelBottom
 }
 
-// scale is the panel's lowest and highest value on its axis, which holds zero.
+// reportChartZoomSpan is the part of its highest value within which a series
+// spans too little to read on an axis from zero.
+const reportChartZoomSpan = 0.25
+
+// scale is the panel's lowest and highest value on its axis, which holds zero
+// unless it is zoomed.
 func (p reportChartPanel) scale() (float64, float64) {
+	if low, ok := p.zoomed(); ok {
+		high := low
+		for _, v := range p.Values {
+			if reportChartFinite(v) {
+				high = math.Max(high, v)
+			}
+		}
+		return low, high
+	}
 	low, high := 0.0, 0.0
 	for _, v := range p.Values {
 		if reportChartFinite(v) {
@@ -63,6 +80,32 @@ func (p reportChartPanel) scale() (float64, float64) {
 		high = 1
 	}
 	return low, high
+}
+
+// zoomed is where a zoomed panel's axis starts, a little below its lowest value;
+// ok is false where the axis holds zero.
+func (p reportChartPanel) zoomed() (float64, bool) {
+	low, high := math.Inf(1), math.Inf(-1)
+	for _, v := range p.Values {
+		if reportChartFinite(v) {
+			low, high = math.Min(low, v), math.Max(high, v)
+		}
+	}
+	span := high - low
+	if !p.Zoom || !(span > 0) || low <= 0 || span >= high*reportChartZoomSpan {
+		return 0, false
+	}
+	return low - span/4, true
+}
+
+// tick writes a value of the axis, a zoomed one to five digits, for its ends
+// differ by little.
+func (p reportChartPanel) tick(v float64) string {
+	if _, ok := p.zoomed(); !ok {
+		return reportChartPanelTick(v)
+	}
+	rounded, _ := strconv.ParseFloat(strconv.FormatFloat(v, 'g', 5, 64), 64)
+	return strconv.FormatFloat(rounded, 'f', -1, 64)
 }
 
 // heading is the panel's title, cut so that its note is always whole.
@@ -123,7 +166,7 @@ func svgPanelChart(spec reportDocumentChartSpec) template.HTML {
 		}
 		for _, v := range []float64{low, high} {
 			fmt.Fprintf(&b, `<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="%s"/>`, left, yAt(v), right, yAt(v), reportChartGrid)
-			text(left-8, yAt(v)+4, 11, reportChartMuted, "end", reportChartPanelTick(v))
+			text(left-8, yAt(v)+4, 11, reportChartMuted, "end", p.tick(v))
 		}
 		for _, mark := range spec.Marks {
 			fmt.Fprintf(&b, `<line data-load-step="" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-dasharray="4 4"/>`, xAt(mark), top, xAt(mark), bottom, reportChartMuted)
@@ -175,7 +218,7 @@ func drawReportPanelChart(img *image.RGBA, spec reportDocumentChartSpec, regular
 		}
 		for _, v := range []float64{low, high} {
 			chartFillRect(img, left, yAt(v), right, yAt(v)+2, chartGrid)
-			chartText(img, regular, left-8*scale, yAt(v)+7, chartMuted, reportChartPanelTick(v), true)
+			chartText(img, regular, left-8*scale, yAt(v)+7, chartMuted, p.tick(v), true)
 		}
 		for _, mark := range spec.Marks {
 			for y := top; y < bottom; y += 16 {

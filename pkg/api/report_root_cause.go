@@ -910,6 +910,9 @@ type ReportRootCauseHypothesis struct {
 	Onset              *time.Time `json:"onset,omitempty"`
 	OnsetUncertaintyMs int64      `json:"onset_uncertainty_ms,omitempty"`
 	WindowEnd          *time.Time `json:"window_end,omitempty"`
+	// ChangedThroughout says that nothing began at Onset: the symptom already
+	// differed from the baseline run when its load level was first judged.
+	ChangedThroughout bool `json:"changed_throughout,omitempty"`
 }
 
 // onsetText states when the hypothesis began and how certain that is, in a
@@ -956,7 +959,7 @@ func reportOptionalUTC(at *time.Time) string {
 // earliest symptom's onset (the earliest cause's when no symptom is left in
 // the assessment) and the latest end of any of them. A symptom that is a
 // breached target has no onset, and a cause's does not stand in for it.
-func (h *ReportRootCauseHypothesis) setSpan(source rca.Hypothesis, anomalies map[string]rca.Anomaly, breached map[string]rca.Target) {
+func (h *ReportRootCauseHypothesis) setSpan(a *rca.Assessment, source rca.Hypothesis, anomalies map[string]rca.Anomaly, breached map[string]rca.Target) {
 	undated := slices.ContainsFunc(source.Symptoms, func(id string) bool { _, ok := breached[id]; return ok })
 	causes := make([]string, 0, len(source.Chain))
 	for _, step := range source.Chain {
@@ -979,6 +982,7 @@ func (h *ReportRootCauseHypothesis) setSpan(source rca.Hypothesis, anomalies map
 		if h.Onset == nil && first != nil && (i == 0 || !undated) {
 			onset := first.Onset.UTC()
 			h.Onset, h.OnsetUncertaintyMs = &onset, first.OnsetUncertainty.Milliseconds()
+			h.ChangedThroughout = rcaChangedThroughout(a, *first)
 		}
 	}
 }
@@ -1195,7 +1199,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			ID: h.ID, CauseKey: facts.causes[i].CauseKey, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence, Probability: h.Probability, ProbabilityText: rcaProbabilityText(h.Probability),
 			Falsification: h.Falsification, AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
 		}
-		out.setSpan(h, anomalies, breached)
+		out.setSpan(a, h, anomalies, breached)
 		if impact := rcaImpactOf(a, h); impact != nil {
 			out.Severity, out.Impact = impact.Severity, rcaImpactLines(a, h, impact, anomalies[impact.Symptom])
 			out.breach = impact.SLA != nil && impact.SLA.Status == rca.TargetFail && !impact.SLA.Ambiguous

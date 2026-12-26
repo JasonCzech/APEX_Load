@@ -137,7 +137,11 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 	add("Explains", strings.Join(h.Explains, "; "))
 	add("Impact", h.Impact...)
 	add("Related causes", h.Relation...)
-	add("Onset", h.onsetText(location))
+	onset := "Onset"
+	if h.ChangedThroughout {
+		onset = rcaThroughoutTitle
+	}
+	add(onset, h.onsetText(location))
 	if h.WindowEnd != nil {
 		add("Last change ended", formatReportDateTimeIn(*h.WindowEnd, location))
 	}

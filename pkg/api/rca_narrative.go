@@ -603,6 +603,10 @@ func rcaNumber(reference, field string, value float64, unit string) []RCANarrati
 	return []RCANarrativeValue{{Reference: reference, Field: field, Value: &value, Unit: unit}}
 }
 
+// rcaThroughoutTitle labels, in place of an onset, when a change that was there
+// throughout was first judged.
+const rcaThroughoutTitle = "Already differed from the baseline run when first judged"
+
 // rcaChangedThroughout reports whether a change against the baseline run was there
 // when its load level was first judged, so that nothing happened at its onset.
 func rcaChangedThroughout(a *rca.Assessment, x rca.Anomaly) bool {

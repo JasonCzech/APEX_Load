@@ -98,6 +98,7 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"hypotheses.evidence":                 nil,
 	"hypotheses.onset":                    nil,
 	"hypotheses.onset_uncertainty_ms":     nil,
+	"hypotheses.changed_throughout":       {rcaTables, "the narrative beside it says when a change was there from the start"},
 	"hypotheses.window_end":               nil,
 
 	"observations.category": nil,
@@ -190,6 +191,8 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"Charts.series.flat":                 {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
 	"Charts.series.values":               {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
 	"Charts.series.onset":                {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.changed_throughout":   {rcaExportFormats, "drawn, not said: TestRootCauseOfARunSlowThroughoutHasNoOnset"},
+	"Charts.series.extreme":              {rcaExportFormats, "drawn, not said: TestRCAChartShowsBursts"},
 	"Charts.series.onset_uncertainty_ms": {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
 	"Charts.load_steps":                  {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
 	"Charts.sampled":                     {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},

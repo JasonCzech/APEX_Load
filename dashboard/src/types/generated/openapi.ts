@@ -8248,6 +8248,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -8296,6 +8297,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -8410,6 +8412,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -10966,6 +10969,7 @@ export interface operations {
               "reason"?: string;
               "source": string;
               "top_hypothesis"?: string;
+              "validity"?: string;
             }) | null;
             "schema_version": string;
             "sections": Array<{
@@ -37664,6 +37668,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -97697,6 +97702,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -98665,6 +98671,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -99436,6 +99443,8 @@ export interface operations {
               "load_steps"?: Array<string>;
               "sampled"?: boolean;
               "series": Array<{
+                "changed_throughout"?: boolean;
+                "extreme"?: string;
                 "flat"?: boolean;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
@@ -99536,6 +99545,7 @@ export interface operations {
             "validity": string;
             "what": Array<string>;
             "when": {
+              "changed_throughout"?: boolean;
               "end"?: (string) | null;
               "onset"?: (string) | null;
               "onset_uncertainty_ms"?: number;
@@ -103549,6 +103559,7 @@ export interface operations {
               "reason"?: string;
               "source": string;
               "top_hypothesis"?: string;
+              "validity"?: string;
             }) | null;
             "root_cause": {
               "confidence": string;
@@ -103563,6 +103574,7 @@ export interface operations {
                 "reason"?: string;
                 "source": string;
                 "top_hypothesis"?: string;
+                "validity"?: string;
               }) | null;
               "schema_version": string;
               "signals"?: Array<{
@@ -117049,6 +117061,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -117108,6 +117121,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -117237,6 +117251,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;

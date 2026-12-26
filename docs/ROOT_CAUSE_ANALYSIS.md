@@ -2329,7 +2329,7 @@ summary's view lists its own findings the same way, with no hypothesis.
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/cancel` | Editor | The cancelled analysis; 409 when it already ended |
 | `GET /api/v1/tests/{id}/archive/root-cause/v2` | Viewer | The latest completed analysis, or `{"state":"none"}` |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle` | Viewer | `apexload.rca_bundle.v2`: the assessment (with its coverage and limitations), the evidence excerpts its reference IDs name and the evidence revision's inventory, at most 256 KiB (`truncated` when something was cut) |
-| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts); 404 when it has none, 409 until the analysis completes |
+| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts); no chart when that one has none, 404 when the analysis has no such hypothesis, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff?hypothesis=&format=markdown\|json` | Viewer | One hypothesis (the leading one unless named) as a ticket, in Markdown or as `apexload.rca_handoff.v1` JSON (see Tickets below); 404 without such a hypothesis, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff?against=` | Viewer | `apexload.rca_revision_diff.v1`: what differs from another analysis of the run, by default the one completed before it (see History below); 404 for an unknown `against`, 409 until both have completed |
 | `GET /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history?run=&limit=` | Viewer | `apexload.rca_history.v1`: what the analyses of the scenario's runs found, the newest run first (10 unless `limit` says, at most 50), as of `run` when named (see History below) |
@@ -2769,7 +2769,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   A step holds its results' median, or the value of a wider bucket that covers its
   middle, and is null without either; the step a change
   began in holds the onset's own value, so a change that lasted hours still
-  shows where it began. `load_steps` say when the load changed. A series with
+  shows where it began. A series that changed in bursts, in its tail or in its
+  spread has its steps' `extreme` (`highest` or `lowest`) instead, which a median
+  would hide. With `changed_throughout`, the series already differed from the
+  baseline run when its load level was first judged, so no onset is drawn. `load_steps` say when the load changed. A series with
   `flat` is an indicator of the same cause that was judged from when the cause
   began until the symptom ended and did not move; it is drawn for contrast and
   does not lower the confidence. The panel, HTML, light HTML, PDF, Word and

@@ -92,6 +92,9 @@ type RCAHandoffWhen struct {
 	Onset              *time.Time `json:"onset,omitempty"`
 	OnsetUncertaintyMs int64      `json:"onset_uncertainty_ms,omitempty"`
 	End                *time.Time `json:"end,omitempty"`
+	// ChangedThroughout says that nothing began at Onset: what it explains already
+	// differed from the baseline run when it was first judged.
+	ChangedThroughout bool `json:"changed_throughout,omitempty"`
 }
 
 // RCAHandoffExemplar is a traced request. A trace ID and its links are absent
@@ -160,7 +163,7 @@ func newRCAHandoff(a *rca.Assessment, view *ReportRootCause, h ReportRootCauseHy
 	out := RCAHandoff{
 		Schema: rcaHandoffSchema, AnalysisID: view.AnalysisID, Revision: view.Revision, HypothesisID: h.ID, Rank: h.Rank, Title: h.Title,
 		What: rcaHandoffItems(h.Explains), Confidence: h.Confidence, Severity: h.Severity, Impact: rcaHandoffItems(h.Impact),
-		When:     RCAHandoffWhen{Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, End: h.WindowEnd},
+		When:     RCAHandoffWhen{Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, End: h.WindowEnd, ChangedThroughout: h.ChangedThroughout},
 		Validity: rcaValidityTitle(view.Validity) + reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)), Acceptance: rcaHumanize(view.Acceptance),
 		Contradicting: h.Contradicting, Falsification: h.Falsification, Disproof: h.Disproof, NextSteps: []string{}, Owner: h.Owner,
 		Exemplars: []RCAHandoffExemplar{}, Links: []RCAHandoffLink{}, Notes: append(view.notesWithoutObservations(), h.Limitations...),
@@ -480,7 +483,11 @@ func renderRCAHandoffMarkdown(h *RCAHandoff) string {
 	line("Run", run)
 	line("Likely cause", strings.TrimSpace(fmt.Sprintf("ranked %d, %s", h.Rank, ReportRootCauseHypothesis{Confidence: h.Confidence, Severity: h.Severity}.Strength())))
 	if h.When.Onset != nil {
-		line("Began", formatReportDateTimeIn(*h.When.Onset, time.UTC)+rcaUncertaintyText(h.When.OnsetUncertaintyMs))
+		began := "Began"
+		if h.When.ChangedThroughout {
+			began = rcaThroughoutTitle
+		}
+		line(began, formatReportDateTimeIn(*h.When.Onset, time.UTC)+rcaUncertaintyText(h.When.OnsetUncertaintyMs))
 	}
 	if h.When.End != nil {
 		line("Last change ended", formatReportDateTimeIn(*h.When.End, time.UTC))

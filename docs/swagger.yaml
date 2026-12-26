@@ -22649,6 +22649,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -22785,6 +22787,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -23117,6 +23121,8 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              changed_throughout:
+                                type: boolean
                               competing:
                                 type: array
                                 items:
@@ -29905,6 +29911,8 @@ paths:
                       source:
                         type: string
                       top_hypothesis:
+                        type: string
+                      validity:
                         type: string
                     required:
                       - headline
@@ -543588,6 +543596,8 @@ paths:
                         type: string
                       top_hypothesis:
                         type: string
+                      validity:
+                        type: string
                     required:
                       - headline
                       - source
@@ -543625,6 +543635,8 @@ paths:
                           source:
                             type: string
                           top_hypothesis:
+                            type: string
+                          validity:
                             type: string
                         required:
                           - headline
@@ -588030,6 +588042,8 @@ paths:
                             type: array
                             items:
                               type: string
+                          changed_throughout:
+                            type: boolean
                           competing:
                             type: array
                             items:
@@ -588200,6 +588214,8 @@ paths:
                             type: array
                             items:
                               type: string
+                          changed_throughout:
+                            type: boolean
                           competing:
                             type: array
                             items:
@@ -588613,6 +588629,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -594221,6 +594239,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -599454,6 +599474,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -599743,6 +599765,10 @@ paths:
                           items:
                             type: object
                             properties:
+                              changed_throughout:
+                                type: boolean
+                              extreme:
+                                type: string
                               flat:
                                 type: boolean
                               onset:
@@ -600371,6 +600397,8 @@ paths:
                   when:
                     type: object
                     properties:
+                      changed_throughout:
+                        type: boolean
                       end:
                         type: string
                         format: date-time
@@ -603841,6 +603869,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
