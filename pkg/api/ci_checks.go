@@ -833,7 +833,7 @@ func ciGitHubCheckSummary(test *ManagedTest, response ciRunResponse, metadata ci
 	if len(response.MonitorRuleResults) > 0 || len(metricSLALines) > 0 {
 		lines = append(lines, "", "Monitoring criteria:")
 		for _, result := range response.MonitorRuleResults {
-			lines = append(lines, "- "+sanitizeCIExternalText(result.Rule.Metric, 128)+": "+sanitizeCIExternalText(result.Status, 32)+"; "+sanitizeCIExternalText(result.Message, 512))
+			lines = append(lines, "- "+ciMarkdownLineText(result.Rule.Metric, 128)+": "+ciMarkdownLineText(result.Status, 32)+"; "+ciMarkdownLineText(result.Message, 512))
 		}
 		lines = append(lines, metricSLALines...)
 	}
@@ -841,7 +841,7 @@ func ciGitHubCheckSummary(test *ManagedTest, response ciRunResponse, metadata ci
 	if responseError == "" && test != nil {
 		responseError = strings.TrimSpace(test.Error)
 	}
-	responseError = sanitizeCIExternalText(responseError, ciExternalErrorMaxBytes)
+	responseError = ciMarkdownLineText(responseError, ciExternalErrorMaxBytes)
 	if responseError != "" {
 		label := "Execution error: "
 		switch response.Outcome {

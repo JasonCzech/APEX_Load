@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
@@ -148,7 +149,8 @@ func (s *Server) notifyRunValidity(testID string) {
 	}
 	summary := "run validity " + validity.Verdict
 	if len(validity.Reasons) > 0 {
-		summary += ": " + rcaValidityReasonList(validity.Reasons)
+		// All of them: a chat message shows no other list of them.
+		summary += ": " + strings.Join(rcaValidityReasonsInOne(validity.Reasons), "; ")
 	}
 	conditions := []string{"run:" + testID}
 	for _, reason := range validity.Reasons {
@@ -189,16 +191,16 @@ const rcaReasonCondition = "reason:"
 // opens it: absolute when the controller knows its public URL
 // (APEXLOAD_PUBLIC_URL), else a path on the controller.
 func rcaPublicReportLink(testID, analysisID, hypothesisID string) string {
-	return ciPublicURL("/" + rcaReportLink(url.PathEscape(testID), analysisID, hypothesisID))
+	return firstNonEmpty(rcaAbsoluteReportLink(testID, analysisID, hypothesisID), "/"+rcaReportLink(url.PathEscape(testID), analysisID, hypothesisID))
 }
 
-// rcaAbsoluteReportLink is rcaPublicReportLink, or empty when the controller does
-// not know its public address: a path opens nothing outside the dashboard.
+// rcaAbsoluteReportLink is rcaReportLink at the public address, or empty when the controller does
+// not know its public address, or has one no path can follow: a path alone opens nothing outside the dashboard.
 func rcaAbsoluteReportLink(testID, analysisID, hypothesisID string) string {
 	if base, err := url.Parse(ciPublicURL("")); err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" || base.RawQuery != "" || base.Fragment != "" {
 		return ""
 	}
-	return rcaPublicReportLink(testID, analysisID, hypothesisID)
+	return ciPublicURL("/" + rcaReportLink(url.PathEscape(testID), analysisID, hypothesisID))
 }
 
 // rcaNotificationLinks link a run's root cause, or are nil without a public
